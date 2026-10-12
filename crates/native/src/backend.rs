@@ -2383,7 +2383,9 @@ fn run_install(
         put_back: None,
     };
     let mut commit_record = |record: &crate::manifest::Record| commit_record(app, shared, paths, record);
-    let new_record = match install::install_at(app, &release, &asset, kind, existing, record, &mut job, Some(&mut commit_record)) {
+    let mut distro = false;
+    let report = by_name.is_none().then_some(&mut distro);
+    let new_record = match install::install_stable(app, (&release, &asset, kind), (existing, record), &mut job, Some(&mut commit_record), report) {
         Ok(new_record) => new_record,
         Err(e) => {
             if let Some((record, root)) = record.zip(guard) {
@@ -2428,6 +2430,10 @@ fn run_install(
         {
             log::warn!("couldn't save the install record: {e}");
         }
+    }
+    if distro {
+        let verb = if existing.is_some() { "updated" } else { "installed" };
+        return Ok(format!("{} {verb} from your distribution's packages", app.name));
     }
     Ok(installed_text(app, existing.is_some(), &release))
 }
