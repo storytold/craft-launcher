@@ -545,6 +545,7 @@ artcraft	AI image and video creation	Kreiranje slika i videa pomoću AI
 	Couldn’t check {app} for updates: {reason}	Couldn’t check {app} for updates: {reason}
 	Couldn’t finish installing the {app} developer build: {reason}	Couldn’t finish installing the {app} developer build: {reason}
 	Couldn’t finish uninstalling the {app} developer build: {reason}	Couldn’t finish uninstalling the {app} developer build: {reason}
+	Couldn’t open the {app} developer build: {reason}	Couldn’t open the {app} developer build: {reason}
 	Couldn’t show the {app} developer build: {reason}	Couldn’t show the {app} developer build: {reason}
 	Couldn’t verify the latest build.	Couldn’t verify the latest build.
 	Installed · {date}	Installed · {date}

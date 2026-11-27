@@ -1,7 +1,7 @@
 //! Pre-release discovery and consent. The same backend contract owns all side effects.
 
 use artcraft_launcher_core::Platform;
-use artcraft_launcher_core::protocol::{Backend, BackendOptions, Command, Event, JobPhase, LatestRelease, NightlyStatus};
+use artcraft_launcher_core::protocol::{Backend, BackendOptions, Command, Event, JobPhase, LatestRelease, NightlyOperation, NightlyStatus};
 use egui::{RichText, Ui};
 use std::collections::BTreeMap;
 
@@ -167,6 +167,7 @@ pub(crate) struct NightlyState {
     statuses: BTreeMap<String, NightlyStatus>,
     checking: bool,
     storage_notices: Vec<(String, String)>,
+    scheduling_error: Option<(String, String)>,
     uninstall: Option<String>,
     uninstall_focus: bool,
 }
@@ -197,6 +198,7 @@ impl NightlyState {
             statuses: BTreeMap::new(),
             checking: false,
             storage_notices: Vec::new(),
+            scheduling_error: None,
             uninstall: None,
             uninstall_focus: false,
         }
@@ -319,24 +321,28 @@ impl NightlyState {
                         entry.job = Some(phase);
                     }
                 }
-                Event::JobFinished { app, result } => {
-                    let phase = self.entries.iter_mut().find(|entry| entry.app.id == app).and_then(|entry| entry.job.take());
-                    if let Err(why) = result {
-                        let label = match phase {
-                            Some(JobPhase::Removing) => tl!("Couldn’t finish uninstalling the {app} developer build: {reason}"),
-                            Some(_) => tl!("Couldn’t finish installing the {app} developer build: {reason}"),
-                            // A job can be refused before it reports progress, and Open does not
-                            // report a phase. This event alone does not identify either action.
-                            None => tl!("{app} developer build: {reason}"),
-                        };
-                        failure_toasts.push(nightly_failure(&app, &why, label));
+                Event::NightlyJobFinished { app, operation, result } => {
+                    // Reserved completions are queued before the next job can report progress.
+                    // Open never reports a phase of its own.
+                    if operation != NightlyOperation::Open
+                        && let Some(entry) = self.entries.iter_mut().find(|entry| entry.app.id == app)
+                    {
+                        entry.job = None;
                     }
+                    if let Err(why) = result {
+                        failure_toasts.push(nightly_job_failure(&app, operation, &why));
+                    }
+                }
+                Event::NightlyJobRefused { app, operation, error } => {
+                    failure_toasts.push(nightly_job_failure(&app, operation, &error));
                 }
                 Event::NightlyRevealFailed { app, error } => {
                     failure_toasts.push(nightly_failure(&app, &error, tl!("Couldn’t show the {app} developer build: {reason}")));
                 }
-                // Native also uses Notice for storage recovery and scheduling problems,
-                // which may replay during discovery. Keep a persistent, scoped explanation.
+                Event::NightlyScheduling { app, result } => {
+                    self.scheduling_error = result.err().map(|why| (app, why));
+                }
+                // Local storage refusals do not recover just because discovery works again.
                 Event::Notice { app, result: Err(why) } if !self.storage_notices.iter().any(|(_, old)| *old == why) => {
                     self.storage_notices.push((app, why));
                     if self.storage_notices.len() > 4 {
@@ -374,6 +380,15 @@ impl NightlyState {
         }
         failure_toasts
     }
+}
+
+fn nightly_job_failure(app: &str, operation: NightlyOperation, why: &str) -> String {
+    let label = match operation {
+        NightlyOperation::Open => tl!("Couldn’t open the {app} developer build: {reason}"),
+        NightlyOperation::Install => tl!("Couldn’t finish installing the {app} developer build: {reason}"),
+        NightlyOperation::Uninstall => tl!("Couldn’t finish uninstalling the {app} developer build: {reason}"),
+    };
+    nightly_failure(app, why, label)
 }
 
 impl LauncherUi {
@@ -456,7 +471,7 @@ impl LauncherUi {
         for entry in &self.nightly.entries {
             let status = self.nightly.statuses.get(entry.app.id);
             failed |= status.is_some_and(|status| status.message.is_some()) || matches!(entry.latest, Some(LatestRelease::Failed(_)));
-            if let Some(at) = status.filter(|status| !status.stale).and_then(|status| status.verified_at)
+            if let Some(at) = status.and_then(|status| status.current_verified_at(now))
                 && matches!(entry.latest, Some(LatestRelease::Found(_) | LatestRelease::None))
             {
                 current += 1;
@@ -468,8 +483,8 @@ impl LauncherUi {
         // be offered as recovery in the summary while that button is disabled.
         let retry = self.nightly.statuses.values().filter_map(|status| status.retry_at).max();
         let wait = retry_line(retry, now).or_else(|| held_back_line(self.nightly.held_back_until, now));
-        if !self.nightly.storage_notices.is_empty() {
-            // A check does not repair local storage. The actionable reason is in Check details.
+        if !self.nightly.storage_notices.is_empty() || self.nightly.scheduling_error.is_some() {
+            // The actionable reason is in Check details.
             let problem = tl!("Developer builds need attention.");
             return Some(wait.map_or_else(|| problem.into(), |wait| format!("{problem} {wait}")));
         }
@@ -506,7 +521,8 @@ impl LauncherUi {
             let response = ui.add(egui::Label::new(RichText::new(summary).color(tokens.ink)).wrap());
             ui.ctx().accesskit_node_builder(response.id, |node| node.set_live(egui::accesskit::Live::Polite));
         }
-        let has_details = !self.nightly.storage_notices.is_empty()
+        let has_details = self.nightly.scheduling_error.is_some()
+            || !self.nightly.storage_notices.is_empty()
             || self.nightly.statuses.values().any(|status| status.verified_at.is_some() || status.attempted_at.is_some() || status.message.is_some());
         if !has_details {
             return;
@@ -515,6 +531,9 @@ impl LauncherUi {
             ui,
             |ui| {
                 self.nightly_storage_notices(ui, true);
+                if let Some((app, why)) = &self.nightly.scheduling_error {
+                    ui.add(egui::Label::new(nightly_failure(app, why, tl!("{app} developer build: {reason}"))).wrap());
+                }
                 for entry in &self.nightly.entries {
                     let Some(status) = self
                         .nightly
@@ -525,7 +544,7 @@ impl LauncherUi {
                         continue;
                     };
                     ui.label(RichText::new(entry.app.name).strong());
-                    if !status.stale && status.verified_at.is_some() {
+                    if status.current_verified_at(now).is_some() {
                         if matches!(entry.latest, Some(LatestRelease::None)) {
                             ui.label(tl!("No developer build is available yet."));
                         } else if matches!(entry.latest, Some(LatestRelease::Found(_)))
@@ -607,7 +626,7 @@ impl LauncherUi {
                     for entry in row {
                         ui.allocate_ui_with_layout(egui::vec2(card_width, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
                             ui.push_id(entry.app.id, |ui| {
-                                self.nightly_card(ui, entry, enabled, &tokens);
+                                self.nightly_card(ui, entry, enabled, now, &tokens);
                             });
                         });
                     }
@@ -617,15 +636,16 @@ impl LauncherUi {
         });
     }
 
-    fn nightly_card(&mut self, ui: &mut Ui, entry: &AppEntry, enabled: bool, tokens: &Tokens) {
+    fn nightly_card(&mut self, ui: &mut Ui, entry: &AppEntry, enabled: bool, now: i64, tokens: &Tokens) {
         let status = enabled.then(|| self.nightly.statuses.get(entry.app.id)).flatten();
         // A date, cached result or retained copy is not an installation capability.
         // The existing UI offer gate is unchanged and Native still revalidates.
+        let needs_verification = status.and_then(|status| status.current_verified_at(now)).is_none();
         let can_install = enabled
             && !nightly_install_is_redundant(entry)
+            && matches!(entry.latest, Some(LatestRelease::Found(_)))
             && entry.installable == Some(true)
-            && status.is_some_and(|status| !status.stale && status.verified_at.is_some());
-        let needs_verification = status.is_none_or(|status| status.stale || status.verified_at.is_none());
+            && !needs_verification;
         let installed = entry.installed.is_some();
         let installed_version = entry.installed.as_ref().and_then(|copy| copy.version.as_ref()).map(ToString::to_string);
         let candidate = (enabled && (!installed || can_install)).then(|| nightly_release_version(entry)).flatten();
@@ -1306,7 +1326,11 @@ mod status_tests {
         ui.nightly.logic(&settings);
         assert!(ui.busy());
         fake.active_jobs.set(false);
-        fake.events.borrow_mut().push(Event::JobFinished { app: "photocraft".into(), result: Ok("finished".into()) });
+        fake.events.borrow_mut().push(Event::NightlyJobFinished {
+            app: "photocraft".into(),
+            operation: NightlyOperation::Uninstall,
+            result: Ok("finished".into()),
+        });
         ui.nightly.logic(&settings);
         assert!(!ui.busy());
         fake.events.borrow_mut().push(Event::CheckStarted);
@@ -1316,7 +1340,11 @@ mod status_tests {
         fake.events.borrow_mut().push(Event::Progress { app: "photocraft".into(), phase: artcraft_launcher_core::protocol::JobPhase::Installing });
         ui.nightly.logic(&settings);
         assert!(ui.busy());
-        fake.events.borrow_mut().push(Event::JobFinished { app: "photocraft".into(), result: Err("cancelled".into()) });
+        fake.events.borrow_mut().push(Event::NightlyJobFinished {
+            app: "photocraft".into(),
+            operation: NightlyOperation::Install,
+            result: Err("cancelled".into()),
+        });
         ui.nightly.logic(&settings);
         assert!(!ui.busy());
     }
@@ -1597,6 +1625,54 @@ mod status_tests {
     }
 
     #[test]
+    fn scheduling_recovery_exposes_checked_time_without_hiding_a_storage_refusal() {
+        let fake = FakeBackend::default();
+        let now = 1000;
+        fake.now.set(now);
+        let settings = Settings { language: "en".into(), nightly_enabled: true, ..Default::default() };
+        let mut ui = LauncherUi::new(&egui::Context::default(), Box::new(FakeBackend::default()), settings.clone());
+        ui.nightly = NightlyState::new(Some(Box::new(fake.clone())), None);
+        let check_error = || Event::NightlyScheduling { app: "photocraft".into(), result: Err("controlled scheduling write refusal".into()) };
+        let recovered = || Event::NightlyScheduling { app: "photocraft".into(), result: Ok(()) };
+        let room = "Developer builds need attention.";
+        fake.events.borrow_mut().push(check_error());
+        ui.nightly.logic(&settings);
+        assert_eq!(ui.nightly_check_status(now).as_deref(), Some(room));
+
+        // The Native replay contract: explicit no-build, non-installable, and a fresh timestamp.
+        for entry in &ui.nightly.entries {
+            fake.events.borrow_mut().extend([
+                Event::Installable { app: entry.app.id.into(), installable: false },
+                Event::Latest { app: entry.app.id.into(), latest: LatestRelease::None, from: Origin::GitHub },
+                Event::NightlyStatus {
+                    app: entry.app.id.into(),
+                    status: NightlyStatus { attempted_at: Some(now), verified_at: Some(now), ..Default::default() },
+                },
+            ]);
+        }
+        fake.events.borrow_mut().push(finished(now));
+        ui.nightly.logic(&settings);
+        assert_eq!(ui.nightly_check_status(now).as_deref(), Some(room), "latest status and CheckFinished do not prove local recovery");
+        fake.events.borrow_mut().push(recovered());
+        ui.nightly.logic(&settings);
+        assert_eq!(ui.nightly_check_status(now).as_deref(), Some("No developer builds available · checked just now"));
+        assert!(ui.nightly.entries.iter().all(|entry| entry.installable == Some(false)));
+        assert!(ui.nightly_check_status(now + NightlyStatus::FRESH_FOR).is_none(), "old absences are not current even without another event");
+
+        let storage = "The profile folder contains an alias.";
+        fake.events.borrow_mut().extend([
+            check_error(),
+            Event::Notice { app: "photocraft".into(), result: Err(storage.into()) },
+            recovered(),
+            finished(now),
+        ]);
+        ui.nightly.logic(&settings);
+        assert!(ui.nightly.scheduling_error.is_none());
+        assert_eq!(ui.nightly_check_status(now).as_deref(), Some(room));
+        assert!(ui.nightly.storage_notices.iter().any(|(_, error)| error == storage));
+    }
+
+    #[test]
     fn unusable_storage_errors_never_open_the_destination_without_consent() {
         let fake = FakeBackend::default();
         let mut state = NightlyState::new(Some(Box::new(fake.clone())), None);
@@ -1606,6 +1682,34 @@ mod status_tests {
         assert!(!state.destination_visible(false), "an error is not consent");
         assert!(state.destination_visible(true));
         assert!(state.storage_notices.iter().any(|(_, notice)| notice == refusal), "after consent the page can show the scoped refusal");
+    }
+
+    #[test]
+    fn failed_open_and_refused_request_do_not_clear_same_app_uninstall_progress() {
+        let fake = FakeBackend::default();
+        let mut state = NightlyState::new(Some(Box::new(fake.clone())), None);
+        fake.events.borrow_mut().extend([
+            Event::NightlyJobFinished { app: "photocraft".into(), operation: NightlyOperation::Open, result: Err("controlled spawn failure".into()) },
+            Event::Progress { app: "photocraft".into(), phase: JobPhase::Removing },
+            Event::NightlyJobRefused { app: "photocraft".into(), operation: NightlyOperation::Install, error: "controlled admission refusal".into() },
+        ]);
+        let toasts = state.logic(&Settings::default());
+        assert_eq!(
+            toasts,
+            [
+                "Couldn’t open the PhotoCraft developer build: controlled spawn failure",
+                "Couldn’t finish installing the PhotoCraft developer build: controlled admission refusal",
+            ]
+        );
+        assert_eq!(state.entries.iter().find(|entry| entry.app.id == "photocraft").unwrap().job, Some(JobPhase::Removing));
+        assert!(state.busy());
+        fake.events.borrow_mut().push(Event::NightlyJobFinished {
+            app: "photocraft".into(),
+            operation: NightlyOperation::Uninstall,
+            result: Ok("removed".into()),
+        });
+        assert!(state.logic(&Settings::default()).is_empty());
+        assert!(!state.busy());
     }
 
     #[test]
@@ -1656,7 +1760,7 @@ mod status_tests {
         harness.get_by_label("Removing…");
         fake.events.borrow_mut().extend([
             Event::NightlyRevealFailed { app: "photocraft".into(), error: "The folder could not be opened.".into() },
-            Event::JobFinished { app: "gridcraft".into(), result: Ok("Fixture success.".into()) },
+            Event::NightlyJobFinished { app: "gridcraft".into(), operation: NightlyOperation::Open, result: Ok("Fixture success.".into()) },
             status(1000, 1000, true, None),
         ]);
         harness.run_steps(5);
@@ -1671,7 +1775,11 @@ mod status_tests {
 
         fake.events.borrow_mut().extend([
             Event::Detected { app: "photocraft".into(), installed: None },
-            Event::JobFinished { app: "photocraft".into(), result: Err("Could not save the removal record.".into()) },
+            Event::NightlyJobFinished {
+                app: "photocraft".into(),
+                operation: NightlyOperation::Uninstall,
+                result: Err("Could not save the removal record.".into()),
+            },
         ]);
         harness.run_steps(6);
         assert!(harness.query_by_label("Developer Builds").is_none(), "off with no copies leaves the destination");

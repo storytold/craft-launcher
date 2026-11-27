@@ -777,7 +777,12 @@ impl LauncherUi {
                 self.on_notice(result);
                 true
             }
-            Event::NightlyStatus { .. } | Event::NightlyRevealFailed { .. } => false, // Nightly never changes Stable scheduling or presentation.
+            // Nightly never changes Stable scheduling or presentation.
+            Event::NightlyStatus { .. }
+            | Event::NightlyRevealFailed { .. }
+            | Event::NightlyJobFinished { .. }
+            | Event::NightlyJobRefused { .. }
+            | Event::NightlyScheduling { .. } => false,
             Event::LauncherUpdate(r) => self.on_launcher_update(r),
             Event::CheckStarted => {
                 self.checking = true;

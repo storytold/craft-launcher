@@ -407,6 +407,221 @@ fn unavailable_https_keeps_unstarted_apps_due() {
     );
 }
 
+fn replay_fixture(paths: &Paths, shared: Arc<Shared>, platform: Platform, now: i64) -> NativeBackend {
+    let backend = NativeBackend {
+        shared,
+        paths: paths.clone(),
+        http: None,
+        source: None,
+        platform: Some(platform),
+        pins: None,
+        spawn: Arc::new(|_| {}), // Never make a live lookup; the replay and scheduling events are observable before any worker.
+    };
+    let keys = backend.nightly_apps().iter().map(|app| nightly_lookup::key(app, platform)).collect::<Vec<_>>();
+    let mut state = nightly_lookup::State::default();
+    state.begin(&keys, &Default::default(), now, true, true);
+    for key in keys {
+        state.outcome(&key, now, &Outcome::NoCompatibleBuild);
+    }
+    state.finish();
+    state.save(paths).unwrap();
+    *backend.shared.nightly_state.lock().unwrap() = nightly_lookup::State::load(paths);
+    backend
+}
+
+#[test]
+fn persisted_absence_replays_the_live_ui_contract_only_while_fresh_and_consented() {
+    let (_temp, shared, paths, platform) = fixture();
+    let now = crate::now();
+    let key = nightly_lookup::key(app(), platform);
+    *shared.options.lock().unwrap() = BackendOptions::default();
+    let mut backend = replay_fixture(&paths, shared.clone(), platform, now);
+    let for_photo = |events: Vec<Event>| {
+        events
+            .into_iter()
+            .filter(|event| match event {
+                Event::NightlyStatus { app, .. } | Event::Latest { app, .. } | Event::Installable { app, .. } => app == "photocraft",
+                _ => false,
+            })
+            .collect::<Vec<_>>()
+    };
+    backend.replay_nightly_status(now);
+    assert!(matches!(for_photo(backend.poll()).as_slice(), [Event::NightlyStatus { status, .. }] if status.stale));
+
+    backend.send(Command::Configure(BackendOptions { nightly_enabled: true, ..Default::default() }));
+    let events = for_photo(backend.poll());
+    assert!(events.iter().any(|event| matches!(event, Event::NightlyStatus { status, .. } if status.stale)));
+    assert!(!events.iter().any(|event| matches!(event, Event::Latest { .. })), "first opt-in must not promote saved answers");
+
+    let generation = shared.nightly_state.lock().unwrap().generation;
+    finish_nightly_result(app(), platform, generation, Outcome::NoCompatibleBuild, Origin::GitHub, &shared, &paths);
+    let live = for_photo(backend.poll());
+    let Some(expected) = live.windows(3).find(|events| {
+        matches!(events, [
+        Event::Installable { installable: false, .. },
+        Event::Latest { latest: LatestRelease::None, from: Origin::GitHub, .. },
+        Event::NightlyStatus { status, .. },
+    ] if !status.stale)
+    }) else {
+        panic!("missing live NoCompatibleBuild batch: {live:?}");
+    };
+    let verified_at = nightly_lookup::State::load(&paths).record(&key).verified_at.unwrap();
+    backend.check_nightly_at(false, verified_at); // Coalesced: replay the completed result through the normal entry point.
+    let replayed = for_photo(backend.poll());
+    assert!(replayed.windows(3).any(|events| events == expected), "live={expected:?}, replayed={replayed:?}");
+    assert!(selected_nightly(app(), &shared, platform).is_err());
+    assert!(shared.nightly_verified.lock().unwrap().is_empty());
+    assert!(shared.latest.lock().unwrap().is_empty());
+
+    let assert_stale = |backend: &mut NativeBackend, at| {
+        backend.poll();
+        backend.replay_nightly_status(at);
+        let events = for_photo(backend.poll());
+        assert!(events.iter().any(|event| matches!(event, Event::NightlyStatus { status, .. } if status.stale)));
+        assert!(!events.iter().any(|event| matches!(event, Event::Latest { .. } | Event::Installable { installable: true, .. })), "{events:?}");
+    };
+    assert_stale(&mut backend, verified_at + nightly_lookup::EVERY);
+    assert_stale(&mut backend, verified_at - 1);
+    {
+        let mut state = shared.nightly_state.lock().unwrap();
+        state.outcome(
+            &key,
+            now,
+            &Outcome::Indeterminate(crate::http::NightlyHttpError { over_budget: false, why: "controlled offline check".into(), retry_at: None }),
+        );
+    }
+    assert_stale(&mut backend, now);
+    {
+        let mut state = shared.nightly_state.lock().unwrap();
+        state.outcome(&key, now, &Outcome::Verified(Box::new(nightly_lookup::tests::verified(20))));
+        state.save(&paths).unwrap();
+        *state = nightly_lookup::State::load(&paths);
+    }
+    assert_stale(&mut backend, now);
+    assert!(selected_nightly(app(), &shared, platform).is_err());
+
+    // Reconstruct the persisted absence, then actually turn the setting off and back on.
+    shared.nightly_state.lock().unwrap().outcome(&key, now, &Outcome::NoCompatibleBuild);
+    backend.send(Command::Configure(BackendOptions::default()));
+    backend.send(Command::Configure(BackendOptions { nightly_enabled: true, ..Default::default() }));
+    assert_stale(&mut backend, now);
+}
+
+#[test]
+fn scheduling_write_failure_clears_only_after_a_confirmed_write() {
+    let (_temp, shared, paths, platform) = fixture();
+    let now = crate::now();
+    let mut backend = replay_fixture(&paths, shared, platform, now - 120);
+    let checks = paths.nightly_checks();
+    std::fs::remove_file(&checks).unwrap();
+    std::fs::create_dir(&checks).unwrap();
+    backend.check_nightly_at(true, now); // A real filesystem refusal, before lookup.
+    assert!(backend.poll().iter().any(|event| matches!(event, Event::NightlyScheduling { result: Err(_), .. })));
+    backend.replay_nightly_status(now);
+    assert!(!backend.poll().iter().any(|event| matches!(event, Event::NightlyScheduling { result: Ok(()), .. })));
+    backend.check_nightly_at(false, now); // Coalesced checks must retry the failing write too.
+    let events = backend.poll();
+    assert!(events.iter().any(|event| matches!(event, Event::NightlyScheduling { result: Err(_), .. })));
+    assert!(!events.iter().any(|event| matches!(event, Event::NightlyScheduling { result: Ok(()), .. })));
+    std::fs::remove_dir(&checks).unwrap();
+    backend.check_nightly_at(false, now);
+    let events = backend.poll();
+    assert!(checks.is_file());
+    assert!(events.iter().any(|event| matches!(event, Event::NightlyScheduling { result: Ok(()), .. })), "{events:?}");
+    assert!(events.iter().any(|event| matches!(event, Event::NightlyStatus { status, .. } if !status.stale)));
+}
+
+#[test]
+fn scheduling_load_failure_is_not_cleared_by_an_absent_file() {
+    let (_temp, shared, paths, platform) = fixture();
+    let now = crate::now();
+    *shared.options.lock().unwrap() = BackendOptions::default();
+    let mut backend = replay_fixture(&paths, shared.clone(), platform, now);
+    let checks = paths.nightly_checks();
+    let good = std::fs::read(&checks).unwrap();
+    std::fs::write(&checks, b"unreadable scheduling record").unwrap();
+    *shared.nightly_state.lock().unwrap() = nightly_lookup::State::load(&paths);
+    backend.send(Command::Configure(BackendOptions { nightly_enabled: true, ..Default::default() }));
+    assert!(backend.poll().iter().any(|event| matches!(event, Event::NightlyScheduling { result: Err(_), .. })));
+    std::fs::remove_file(&checks).unwrap();
+    backend.check_nightly_at(false, now);
+    let events = backend.poll();
+    assert!(events.iter().any(|event| matches!(event, Event::NightlyScheduling { result: Err(_), .. })));
+    assert!(!events.iter().any(|event| matches!(event, Event::NightlyScheduling { result: Ok(()), .. })));
+    std::fs::write(&checks, good).unwrap();
+    backend.check_nightly_at(false, now);
+    let events = backend.poll();
+    assert!(events.iter().any(|event| matches!(event, Event::NightlyScheduling { result: Ok(()), .. })), "{events:?}");
+    assert!(events.iter().any(|event| matches!(event, Event::NightlyStatus { status, .. } if status.stale)));
+    assert!(!events.iter().any(|event| matches!(event, Event::Latest { .. })), "repair must not revive a pre-consent result");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn failed_open_completion_is_queued_before_same_app_uninstall_can_start() {
+    use std::sync::mpsc;
+    let (_temp, mut shared, paths, platform) = fixture();
+    // An empty owned manifest admits both commands but makes both fail before any app runs.
+    Manifest::default().save(&paths.manifest()).unwrap();
+    let (at_last_report, last_report) = mpsc::channel();
+    let (resume, after_pause) = mpsc::channel();
+    let after_pause = Mutex::new(after_pause);
+    // Install the observer before sharing the worker state.
+    let observer = Arc::new(OnceLock::<std::sync::Weak<Shared>>::new());
+    let events = observer.clone();
+    let paused = AtomicBool::new(false);
+    Arc::get_mut(&mut shared).unwrap().waker = Arc::new(move || {
+        let Some(shared) = events.get().and_then(std::sync::Weak::upgrade) else { return };
+        let final_report = matches!(shared.events.lock().unwrap().last(), Some(Event::ReadyToInstall { app, .. }) if app == "photocraft");
+        if final_report && !paused.swap(true, Ordering::SeqCst) {
+            at_last_report.send(()).unwrap();
+            after_pause.lock().unwrap().recv_timeout(Duration::from_secs(5)).unwrap();
+        }
+    });
+    assert!(observer.set(Arc::downgrade(&shared)).is_ok());
+    let mut backend = NativeBackend {
+        shared: shared.clone(),
+        paths,
+        http: None,
+        source: None,
+        platform: Some(platform),
+        pins: None,
+        spawn: Arc::new(|work| work()),
+    };
+    let open = backend.prepare_job("photocraft", Work::Launch(Vec::new())).unwrap();
+    let open = std::thread::spawn(open);
+    last_report.recv_timeout(Duration::from_secs(5)).unwrap();
+    let releasing = shared.reporting.lock().unwrap();
+    resume.send(()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let queued_while_busy = loop {
+        if shared
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|event| matches!(event, Event::NightlyJobFinished { operation: NightlyOperation::Open, result: Err(_), .. }))
+        {
+            break backend.has_active_jobs();
+        }
+        if Instant::now() >= deadline {
+            break false;
+        }
+        std::thread::yield_now();
+    };
+    drop(releasing);
+    open.join().unwrap();
+    assert!(queued_while_busy, "Open must queue its failure before dropping the app reservation");
+    assert!(!backend.has_active_jobs());
+    backend.send(Command::Uninstall { app: "photocraft".into() });
+    let events = backend.poll();
+    let completed_open =
+        events.iter().position(|event| matches!(event, Event::NightlyJobFinished { operation: NightlyOperation::Open, .. })).unwrap();
+    let next_progress = events.iter().position(|event| matches!(event, Event::Progress { phase: JobPhase::Removing, .. })).unwrap();
+    assert!(completed_open < next_progress, "the next same-app progress must not overtake Open: {events:?}");
+    assert!(!backend.has_active_jobs());
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[test]
 fn nightly_install_plan_and_planned_download_honor_settings_and_flatpak_first_default() {
