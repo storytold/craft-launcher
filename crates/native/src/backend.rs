@@ -3056,7 +3056,7 @@ impl Backend for NativeBackend {
                             crate::nightly::reveal(definition, &record, &paths, platform)
                         });
                         if let Err(error) = result {
-                            shared.emit(Event::Notice { app, result: Err(error) });
+                            shared.emit(Event::NightlyRevealFailed { app, error });
                         }
                     }));
                     return;
