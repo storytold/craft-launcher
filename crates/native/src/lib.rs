@@ -14,6 +14,7 @@ pub mod ai_connections;
 pub mod ai_models;
 pub mod backend;
 pub mod cache_gate;
+pub mod checkout;
 #[cfg(any(windows, test))]
 mod claude_desktop;
 pub mod desktop_entry;

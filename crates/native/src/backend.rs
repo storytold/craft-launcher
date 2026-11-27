@@ -220,7 +220,7 @@ struct Shared {
     counting: AtomicBool,
     /// A detection pass is running; another request waits for the next one.
     detecting: AtomicBool,
-    /// A Nightly detection request arrived while a pass was already running.
+    /// A detection was asked for while a pass ran: it runs again when done, with the settings of then.
     detect_pending: AtomicBool,
     last_check: Mutex<Option<i64>>,
     /// When a forced check last asked GitHub (Unix seconds), for [`FORCED_REUSE`].
@@ -1008,51 +1008,67 @@ impl NativeBackend {
             self.detect_nightly_records();
             return;
         }
+        // New settings (a checkouts folder) can arrive while a scan runs: it then runs again.
+        self.shared.detect_pending.store(true, Ordering::SeqCst);
         if self.shared.detecting.swap(true, Ordering::SeqCst) {
             return;
         }
         let shared = self.shared.clone();
-        let busy = BusyGuard::new(shared.clone(), BusyFlag::Detecting);
+        let mut busy = BusyGuard::new(shared.clone(), BusyFlag::Detecting);
         let paths = self.paths.clone();
         let platform = self.platform;
         std::thread::spawn(move || {
-            let busy = busy;
-            // Leftovers from interrupted installs or older versions of the launcher. A paused
-            // download stays a month; a finished one kept after a failed install, a week.
-            // Not while the folder is being moved or cleared: a file removed here could be one
-            // the move is copying. It runs again at the next detection.
-            if let Ok(_cache) = crate::cache_gate::enter(&paths) {
-                http::clean_downloads(&paths.downloads(), Duration::from_secs(30 * 86_400), Duration::from_secs(7 * 86_400));
+            loop {
+                shared.detect_pending.store(false, Ordering::SeqCst);
+                // Leftovers from interrupted installs or older versions of the launcher. A paused
+                // download stays a month; a finished one kept after a failed install, a week.
+                // Not while the folder is being moved or cleared: a file removed here could be one
+                // the move is copying. It runs again at the next detection.
+                if let Ok(_cache) = crate::cache_gate::enter(&paths) {
+                    http::clean_downloads(&paths.downloads(), Duration::from_secs(30 * 86_400), Duration::from_secs(7 * 86_400));
+                }
+                shared.mcp_refreshed.store(false, Ordering::SeqCst);
+                // Each app's revision is read before anything else is: the snapshot and the records
+                // are then no older than it, so a job that changes an app after this is always seen.
+                let apps: Vec<_> = artcraft_launcher_core::hosted_catalog::apps()
+                    .iter()
+                    .filter(|a| platform.is_none_or(|p| a.runs_on(p.os)))
+                    .map(|app| (app, shared.job_revision(app.id)))
+                    .collect();
+                let snapshot = shared.host.snapshot();
+                let manifest = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                let checkouts = local_checkouts(&shared);
+                let mut detected = HashMap::with_capacity(apps.len());
+                for (app, revision) in apps {
+                    // A developer's own build goes before any installed copy: they chose the folder.
+                    let local = checkouts.as_deref().and_then(|root| crate::checkout::detect(app, root));
+                    let found = local.or_else(|| shared.host.detect(app, &manifest, &snapshot));
+                    // Asked while the report is held, so no job's report can come between the
+                    // question and this answer: one that ends later reports after it.
+                    publish_unless(app, found.clone(), &shared, platform, || overtaken(&shared, app.id, revision, manifest.apps.get(app.id)));
+                    detected.insert(app.id, (revision, found));
+                }
+                // Downloads paused (or cut off by quitting) in an earlier run.
+                let mut system = None;
+                for app in artcraft_launcher_core::hosted_catalog::apps().iter().filter(|a| platform.is_none_or(|p| a.runs_on(p.os))) {
+                    report_partial_with(app, &shared, &paths, platform, &mut system);
+                }
+                // Local MCP state: which installed apps can be exposed + the unified bridge.
+                {
+                    let _mcp = MCP_WORK.lock().unwrap_or_else(PoisonError::into_inner);
+                    shared.emit(mcp_state_for(&mcp_apps_after_scan(&shared, &manifest, &snapshot, &detected)));
+                }
+                // Asked for again while this ran: run again, unless another scan has started since.
+                if shared.detect_pending.load(Ordering::SeqCst) {
+                    continue;
+                }
+                shared.detecting.store(false, Ordering::SeqCst);
+                if shared.detect_pending.load(Ordering::SeqCst) && !shared.detecting.swap(true, Ordering::SeqCst) {
+                    continue;
+                }
+                busy.disarm();
+                break;
             }
-            shared.mcp_refreshed.store(false, Ordering::SeqCst);
-            // Each app's revision is read before anything else is: the snapshot and the records
-            // are then no older than it, so a job that changes an app after this is always seen.
-            let apps: Vec<_> = artcraft_launcher_core::hosted_catalog::apps()
-                .iter()
-                .filter(|a| platform.is_none_or(|p| a.runs_on(p.os)))
-                .map(|app| (app, shared.job_revision(app.id)))
-                .collect();
-            let snapshot = shared.host.snapshot();
-            let manifest = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).clone();
-            let mut detected = HashMap::with_capacity(apps.len());
-            for (app, revision) in apps {
-                let found = shared.host.detect(app, &manifest, &snapshot);
-                // Asked while the report is held, so no job's report can come between the
-                // question and this answer: one that ends later reports after it.
-                publish_unless(app, found.clone(), &shared, platform, || overtaken(&shared, app.id, revision, manifest.apps.get(app.id)));
-                detected.insert(app.id, (revision, found));
-            }
-            // Downloads paused (or cut off by quitting) in an earlier run.
-            let mut system = None;
-            for app in artcraft_launcher_core::hosted_catalog::apps().iter().filter(|a| platform.is_none_or(|p| a.runs_on(p.os))) {
-                report_partial_with(app, &shared, &paths, platform, &mut system);
-            }
-            // Local MCP state: which installed apps can be exposed + the unified bridge.
-            {
-                let _mcp = MCP_WORK.lock().unwrap_or_else(PoisonError::into_inner);
-                shared.emit(mcp_state_for(&mcp_apps_after_scan(&shared, &manifest, &snapshot, &detected)));
-            }
-            drop(busy);
         });
     }
 
@@ -4266,6 +4282,17 @@ fn feed_url_override_allowed(url: &str, local_mirror: bool) -> bool {
 
 use crate::http::is_loopback;
 
+/// The folder of the developer's own checkouts whose builds open instead of installed copies
+/// ([`crate::checkout`]): only in builds with the `local-checkouts` feature and the stable
+/// channel, so neither a release build nor the nightly context runs an unverified program.
+fn local_checkouts(shared: &Shared) -> Option<std::path::PathBuf> {
+    if !crate::checkout::ENABLED || shared.channel != artcraft_launcher_core::nightly::InstallChannel::Stable {
+        return None;
+    }
+    let options = shared.options.lock().unwrap_or_else(PoisonError::into_inner);
+    options.checkouts.as_deref().filter(|folder| !folder.trim().is_empty()).map(std::path::PathBuf::from)
+}
+
 /// `ARTCRAFT_LAUNCHER_DOWNLOAD_BASE`: a mirror on this machine (`cargo xtask local serve`) that
 /// serves `release_info.json` and the builds it lists. While it's set, releases come only from
 /// there (never GitHub or ArtCraft's API), and its download links are trusted. Loopback only, so
@@ -4799,7 +4826,9 @@ impl Backend for NativeBackend {
                         .map(|a| (a.id.into(), VersionTrack::Nightly))
                         .collect();
                     options.install_locations = Default::default(); // No stable/custom destination may leak into this context.
+                    options.checkouts = None;
                 }
+                let changed_checkouts = self.options().checkouts != options.checkouts;
                 let changed_pre = {
                     let mut o = self.shared.options.lock().unwrap_or_else(PoisonError::into_inner);
                     let changed = o.prereleases != options.prereleases
@@ -4833,6 +4862,9 @@ impl Backend for NativeBackend {
                 self.replan();
                 if changed_pre {
                     self.check(self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable);
+                }
+                if changed_checkouts && crate::checkout::ENABLED {
+                    self.detect_all();
                 }
             }
             cmd @ (Command::McpState

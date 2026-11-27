@@ -300,6 +300,7 @@ impl LauncherUi {
                 }
             }
         });
+        self.local_builds(ui, host);
         // How new apps are packaged, as before: only where this system offers a choice.
         match self.platform.map(|p| p.os) {
             Some(artcraft_launcher_core::Os::Windows) => self.windows_kinds(ui),
@@ -317,6 +318,33 @@ impl LauncherUi {
         if let Some(message) = failure {
             self.toast_from_ui(message, true);
         }
+    }
+
+    /// The folder of the developer's own checkouts, in builds that open them.
+    fn local_builds(&mut self, ui: &mut Ui, host: &mut dyn Host) {
+        if !host.local_checkouts() {
+            return;
+        }
+        section_heading(ui, tl!("Local builds"), "");
+        rows_card(ui, |ui| {
+            let folder = self.settings.local_checkouts.clone();
+            location_row(ui, tl!("Checkouts folder"), folder.as_deref().unwrap_or(tl!("Off")), "", |ui| {
+                if widgets::button(ui, tl!("Change"), Kind::Secondary, 96.0).clicked()
+                    && let Some(picked) = host.pick_folder(folder.as_deref())
+                {
+                    self.settings.local_checkouts = Some(picked);
+                }
+                if folder.is_some() && widgets::button(ui, tl!("Turn off"), Kind::Secondary, 96.0).clicked() {
+                    self.settings.local_checkouts = None;
+                }
+            });
+        });
+        note(
+            ui,
+            tl!(
+                "An app with a checkout here (a folder named like the app) opens its own build from target/release instead of the installed copy. Local builds aren't verified, and the launcher never updates or removes them."
+            ),
+        );
     }
 
     /// "Space used by apps": the total, then each measured app, largest first. A copy the
