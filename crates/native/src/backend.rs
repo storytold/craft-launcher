@@ -226,14 +226,13 @@ impl Drop for NightlyCheckLease {
 struct JobGuard {
     shared: Arc<Shared>,
     app_id: String,
+    completion: Option<Event>,
 }
 
 impl JobGuard {
-    fn finish_nightly(self, operation: NightlyOperation, result: Result<String, String>) {
+    fn finish_nightly(mut self, operation: NightlyOperation, result: Result<String, String>) {
         let shared = self.shared.clone();
-        // Queue before releasing the per-app job, but don't hold the queue lock while releasing
-        // it (the release takes reporting and lifecycle locks). Wake only after busy is updated.
-        shared.events.lock().unwrap_or_else(PoisonError::into_inner).push(Event::NightlyJobFinished { app: self.app_id.clone(), operation, result });
+        self.completion = Some(Event::NightlyJobFinished { app: self.app_id.clone(), operation, result });
         drop(self);
         (shared.waker)();
     }
@@ -243,8 +242,21 @@ impl Drop for JobGuard {
     fn drop(&mut self) {
         let _reporting = self.shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
         let mut process = self.shared.lifecycle.jobs.lock().unwrap_or_else(PoisonError::into_inner);
-        self.shared.jobs.lock().unwrap_or_else(PoisonError::into_inner).remove(&self.app_id);
+        let mut jobs = self.shared.jobs.lock().unwrap_or_else(PoisonError::into_inner);
+        // Polling and admission must both see either the active job or its completion.
+        // Keep admission excluded until completion precedes any next job's progress.
+        let mut events = self.shared.events.lock().unwrap_or_else(PoisonError::into_inner);
+        jobs.remove(&self.app_id);
         process.remove(&self.shared.job_key(&self.app_id));
+        if let Some(completion) = self.completion.take() {
+            events.push(completion);
+            #[cfg(test)]
+            REVIEW_AFTER_JOB_COMPLETION.with(|hook| {
+                if let Some(hook) = hook.borrow_mut().take() {
+                    hook();
+                }
+            });
+        }
     }
 }
 
@@ -593,7 +605,7 @@ impl NativeBackend {
         let backend = Self { shared, paths, http, source, platform: native_platform(), pins, spawn };
         backend.replay_cache();
         if channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
-            backend.replay_nightly_status(crate::now());
+            backend.replay_nightly_status(crate::now);
         }
         backend.detect_all();
         backend
@@ -784,11 +796,14 @@ impl NativeBackend {
             .collect()
     }
 
-    fn replay_nightly_status(&self, now: i64) {
+    fn replay_nightly_status(&self, clock: impl FnOnce() -> i64) {
         let Some(platform) = self.platform else { return };
         let apps = self.nightly_apps();
         let options = self.shared.options.lock().unwrap_or_else(PoisonError::into_inner);
         let state = self.shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner);
+        // A coalesced worker may have published since scheduling sampled its clock.
+        // Sample only after observing its state; genuine clock rollback stays stale.
+        let now = clock();
         let tokens = self.shared.nightly_verified.lock().unwrap_or_else(PoisonError::into_inner);
         self.shared.emit_all(apps.into_iter().flat_map(|app| {
             let key = crate::nightly_lookup::key(&app, platform);
@@ -841,7 +856,7 @@ impl NativeBackend {
                 Err(error) => {
                     drop(state);
                     drop(options);
-                    self.replay_nightly_status(now);
+                    self.replay_nightly_status(crate::now);
                     for app in &apps {
                         report_installable(app, &self.shared, self.platform);
                     }
@@ -856,7 +871,7 @@ impl NativeBackend {
             if chosen.is_empty() {
                 drop(state);
                 drop(options);
-                self.replay_nightly_status(now);
+                self.replay_nightly_status(crate::now);
                 return;
             }
             if let Err(error) = state.save_schedule(&self.paths) {
@@ -868,7 +883,7 @@ impl NativeBackend {
                 state.finish();
                 drop(state);
                 drop(options);
-                self.replay_nightly_status(now);
+                self.replay_nightly_status(crate::now);
                 for app in &apps {
                     report_installable(app, &self.shared, self.platform);
                 }
@@ -881,7 +896,7 @@ impl NativeBackend {
             (chosen, state.generation)
         };
         self.shared.checking.store(true, Ordering::SeqCst);
-        self.replay_nightly_status(now);
+        self.replay_nightly_status(crate::now);
         let shared = self.shared.clone();
         let paths = self.paths.clone();
         let http = self.http.clone();
@@ -1012,12 +1027,18 @@ impl NativeBackend {
                         Ok(()) => {
                             // Queueing temporarily marked these rows incomplete. Restore their
                             // presentation too when an allowance/backoff left them unattempted.
-                            let verified = shared.nightly_verified.lock().unwrap_or_else(PoisonError::into_inner);
+                            let system = shared.last_system_kinds();
                             for key in deferred {
                                 if let Some(app) = by_key.get(&key) {
                                     let record = state.record(&key);
-                                    let fresh = state.fresh(&key, crate::now()) && (record.tag.is_none() || verified.contains_key(app.id));
-                                    shared.emit(Event::NightlyStatus { app: app.id.into(), status: record.status(fresh) });
+                                    let has_token = shared.nightly_verified.lock().unwrap_or_else(PoisonError::into_inner).contains_key(app.id);
+                                    let fresh = state.fresh(&key, crate::now()) && (record.tag.is_none() || has_token);
+                                    let installable =
+                                        nightly_installable(app, &shared, Some(platform), &options, &system, fresh && record.tag.is_some());
+                                    shared.emit_all([
+                                        Event::Installable { app: app.id.into(), installable },
+                                        Event::NightlyStatus { app: app.id.into(), status: record.status(fresh) },
+                                    ]);
                                 }
                             }
                         }
@@ -1235,7 +1256,7 @@ impl NativeBackend {
             Admission::Reserved => {}
         }
         let shared = self.shared.clone();
-        let job = JobGuard { shared: shared.clone(), app_id: app.id.to_string() };
+        let job = JobGuard { shared: shared.clone(), app_id: app.id.to_string(), completion: None };
         let paths = self.paths.clone();
         let http = self.http.clone();
         let platform = self.platform;
@@ -1427,7 +1448,7 @@ impl NativeBackend {
         if self.shared.reserve_job(&id, stop.clone()) != Admission::Reserved {
             return;
         }
-        let job = JobGuard { shared: self.shared.clone(), app_id: id.clone() };
+        let job = JobGuard { shared: self.shared.clone(), app_id: id.clone(), completion: None };
         let (shared, paths, http) = (self.shared.clone(), self.paths.clone(), self.http.clone());
         std::thread::spawn(move || {
             let job = job;
@@ -5455,7 +5476,7 @@ prerelease = true
         assert!(shared.report_download(APP, revision, None, Some(target.clone()), None, true));
         let generation = shared.job_revision(APP);
         assert!(shared.reserve_job(APP, Arc::new(Stop::default())) == Admission::Reserved);
-        let guard = JobGuard { shared: shared.clone(), app_id: APP.to_string() };
+        let guard = JobGuard { shared: shared.clone(), app_id: APP.to_string(), completion: None };
         std::fs::write(&target.0, b"new").unwrap();
         assert!(shared.report_download(APP, revision, None, Some(target.clone()), None, true));
         drop(guard);
@@ -5922,6 +5943,7 @@ type ReviewDetectionHook = Box<dyn FnOnce(bool) + Send>;
 type ReviewManifestReplaceHook = Box<dyn FnOnce() -> Result<(), String>>;
 #[cfg(test)]
 thread_local! {
+    static REVIEW_AFTER_JOB_COMPLETION: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = std::cell::RefCell::new(None);
     static REVIEW_AFTER_MANIFEST_REPLACE: std::cell::RefCell<Option<ReviewManifestReplaceHook>> = std::cell::RefCell::new(None);
     static REVIEW_BEFORE_NIGHTLY_PUBLISH: std::cell::RefCell<Option<ReviewManifestReplaceHook>> = std::cell::RefCell::new(None);
     static REVIEW_AFTER_MANIFEST_SCRATCH_CREATED: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = std::cell::RefCell::new(None);
