@@ -241,13 +241,13 @@ pub fn installed_apps(detect: impl Fn(&CraftApp) -> Option<artcraft_launcher_cor
                     crate::process::run_command(info, "flatpak", std::time::Duration::from_secs(3))
                 });
             }
-            native_entry(app, &installed.location)
+            native_entry(app, &installed)
         })
         .collect()
 }
 
-fn native_entry(app: &CraftApp, location: &str) -> Option<AppEntry> {
-    let command = cli_path_for(location, app).filter(|path| path.is_absolute())?;
+fn native_entry(app: &CraftApp, installed: &artcraft_launcher_core::Installed) -> Option<AppEntry> {
+    let command = cli_path_for(installed, app).filter(|path| path.is_absolute())?;
     Some(AppEntry { id: app.id.into(), name: app.name.into(), command, args: vec!["mcp".into()] })
 }
 
@@ -349,10 +349,16 @@ fn flatpak_consent_args(config: &Path, dir: &Path, inherited_flags: Option<&str>
     Some(vec![format!("--filesystem={path}:ro"), format!("--env={DIR_ENV}={path}"), format!("--env={}={flags}", craft_flags::ENV)])
 }
 
-/// The `-cli` binary beside a detected main executable, under any name the app has shipped as
-/// (current first), with or without `.exe`.
-fn cli_path_for(location: &str, app: &CraftApp) -> Option<PathBuf> {
-    let dir = Path::new(location).parent()?;
+/// The `-cli` binary of a detected copy, under any name the app has shipped as (current first),
+/// with or without `.exe`. A macOS app bundle's CLI is inside it, in `Contents/MacOS`; any other
+/// copy's is beside its main executable.
+fn cli_path_for(installed: &artcraft_launcher_core::Installed, app: &CraftApp) -> Option<PathBuf> {
+    let location = Path::new(&installed.location);
+    let dir = if installed.source == artcraft_launcher_core::InstallSource::MacApp {
+        location.join("Contents").join("MacOS")
+    } else {
+        location.parent()?.to_path_buf()
+    };
     for stem in app.stems() {
         for ext in ["", ".exe"] {
             let candidate = dir.join(format!("{stem}-cli{ext}"));

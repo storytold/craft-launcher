@@ -1,5 +1,7 @@
 use serde_json::{Value, json};
 
+use artcraft_launcher_core::InstallSource;
+
 use super::*;
 
 fn app(id: &str) -> &'static CraftApp {
@@ -10,14 +12,28 @@ fn read(p: &Path) -> Value {
     serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap()
 }
 
+fn detected_copy(location: &Path, source: InstallSource) -> artcraft_launcher_core::Installed {
+    artcraft_launcher_core::Installed {
+        version: None,
+        source,
+        location: location.to_str().unwrap().into(),
+        package: None,
+        externally_managed: false,
+        origin: None,
+        installation: None,
+    }
+}
+
 #[test]
 fn the_app_list_has_every_app_with_a_cli_started_as_plain_mcp() {
     let dir = tempfile::tempdir().unwrap();
     let cli = |name: &str| dir.path().join(name);
     std::fs::write(cli("photocraft-cli.exe"), []).unwrap();
     std::fs::write(cli("vectorcraft-cli.exe"), []).unwrap();
-    let apps: Vec<_> =
-        ["photocraft", "vectorcraft", "wordcraft"].into_iter().filter_map(|id| native_entry(app(id), cli(id).to_str().unwrap())).collect();
+    let apps: Vec<_> = ["photocraft", "vectorcraft", "wordcraft"]
+        .into_iter()
+        .filter_map(|id| native_entry(app(id), &detected_copy(&cli(id), InstallSource::Msi)))
+        .collect();
     assert_eq!(apps.len(), 2, "apps without a CLI are left out");
     assert_eq!((apps[0].id.as_str(), apps[0].name.as_str()), ("photocraft", "PhotoCraft"));
     assert_eq!(apps[0].command, cli("photocraft-cli.exe"));
@@ -41,7 +57,8 @@ fn an_app_left_out_of_the_list_is_still_remembered_as_found() {
     let cli = |name: &str| dir.path().join(name);
     std::fs::write(cli("photocraft-cli.exe"), []).unwrap();
     std::fs::write(cli("vectorcraft-cli.exe"), []).unwrap();
-    let services: Vec<_> = ["photocraft", "vectorcraft"].into_iter().filter_map(|id| native_entry(app(id), cli(id).to_str().unwrap())).collect();
+    let services: Vec<_> =
+        ["photocraft", "vectorcraft"].into_iter().filter_map(|id| native_entry(app(id), &detected_copy(&cli(id), InstallSource::Msi))).collect();
     let list = dir.path().join("list");
     let only_vectorcraft = crate::agents_access::Access::new(false, vec!["vectorcraft".into()]);
     write_allowed(&list, &only_vectorcraft, &services).unwrap();
@@ -448,4 +465,42 @@ fn ai_agents_are_on_by_default_and_respect_explicit_opt_out() {
 
     let env_re_enables = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = false\n"), Some("AI-MCP"));
     assert!(flag_on_in(&env_re_enables), "CRAFT_FLAGS=AI-MCP overrides file opt-out");
+}
+
+#[test]
+fn a_macos_bundle_contributes_its_bundled_cli_to_the_app_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let bundle = dir.path().join("PhotoCraft.app");
+    let bin = bundle.join("Contents").join("MacOS");
+    std::fs::create_dir_all(&bin).unwrap();
+    let cli = bin.join("photocraft-cli");
+    std::fs::write(&cli, []).unwrap();
+
+    let entries = installed_apps(|app| (app.id == "photocraft").then(|| detected_copy(&bundle, InstallSource::MacApp)));
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].command, cli);
+}
+
+#[test]
+fn a_cli_beside_a_macos_bundle_is_not_its_cli() {
+    let dir = tempfile::tempdir().unwrap();
+    let bundle = dir.path().join("PhotoCraft.app");
+    std::fs::create_dir_all(bundle.join("Contents").join("MacOS")).unwrap();
+    std::fs::write(dir.path().join("photocraft-cli"), []).unwrap();
+
+    let entries = installed_apps(|app| (app.id == "photocraft").then(|| detected_copy(&bundle, InstallSource::MacApp)));
+    assert!(entries.is_empty(), "the CLI must belong to the detected app bundle: {entries:?}");
+}
+
+#[test]
+fn a_non_bundle_install_still_uses_its_sibling_cli() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("photocraft.exe");
+    let cli = dir.path().join("photocraft-cli.exe");
+    std::fs::write(&exe, []).unwrap();
+    std::fs::write(&cli, []).unwrap();
+
+    let entries = installed_apps(|app| (app.id == "photocraft").then(|| detected_copy(&exe, InstallSource::Msi)));
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].command, cli);
 }
