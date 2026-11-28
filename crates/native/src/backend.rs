@@ -3103,12 +3103,8 @@ impl Backend for NativeBackend {
                     // A paused download, or one kept after a failed install: throw the file away.
                     None if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly => {
                         let shared = self.shared.clone();
-                        let target = shared
-                            .download_sizes
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .get(&app)
-                            .and_then(|cached| cached.target.clone());
+                        let target =
+                            shared.download_sizes.lock().unwrap_or_else(PoisonError::into_inner).get(&app).and_then(|cached| cached.target.clone());
                         if let Some(target) = target {
                             (self.spawn)(Box::new(move || shared.cancel_reported_download(&app, target)));
                         }
