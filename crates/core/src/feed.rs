@@ -38,6 +38,9 @@ pub struct Feed {
     pub apps: BTreeMap<String, FeedApp>,
     /// Catalog TOML explicitly describes release channels; legacy JSON only describes stable.
     pub channel_aware: bool,
+    /// Explicitly omitted Nightly channels in a catalog publication, keyed by app ID to repository.
+    /// Kept separate so empty release rows retain Stable’s existing fallback behavior.
+    pub nightly_absences: BTreeMap<String, String>,
     /// When the least recently fetched app was fetched (Unix seconds).
     pub last_fetched: Option<i64>,
     pub app_renames: Vec<AppRename>,
@@ -123,6 +126,7 @@ impl Feed {
         let doc: CatalogDocument = toml::from_str(toml_text).map_err(|e| format!("invalid catalog TOML: {e}"))?;
         let generated_at = doc.generated_at.as_deref().and_then(parse_rfc3339);
         let mut apps = BTreeMap::new();
+        let mut nightly_absences = BTreeMap::new();
         if let Some(launcher) = doc.launcher {
             let id = launcher.id.unwrap_or_else(|| "artcraft-launcher".into()).to_lowercase();
             if let Some(entry) = launcher.releases.and_then(|r| r.into_feed_app(launcher.repo, generated_at)) {
@@ -131,11 +135,25 @@ impl Feed {
         }
         for app in doc.apps {
             let Some(id) = app.id.filter(|s| !s.is_empty()) else { continue };
+            nightly_absences.remove(&id.to_lowercase());
+            if app.releases.as_ref().is_some_and(|channels| channels.nightly.is_none())
+                && let Some(repo) = &app.repo
+            {
+                nightly_absences.insert(id.to_lowercase(), repo.clone());
+            }
             if let Some(entry) = app.releases.and_then(|r| r.into_feed_app(app.repo, generated_at)) {
                 apps.insert(id.to_lowercase(), entry);
             }
         }
-        Ok(Self { apps, channel_aware: true, last_fetched: generated_at, app_renames: Vec::new(), repo_renames: Vec::new(), mirror: None })
+        Ok(Self {
+            apps,
+            channel_aware: true,
+            nightly_absences,
+            last_fetched: generated_at,
+            app_renames: Vec::new(),
+            repo_renames: Vec::new(),
+            mirror: None,
+        })
     }
 
     /// Reads the legacy/local-mirror JSON feed. `None` only when the answer isn't JSON (or isn't an object) at all.
@@ -144,6 +162,7 @@ impl Feed {
         let feed = Feed {
             apps: raw.release_info.apps.into_iter().map(|(k, v)| (k.to_lowercase(), v.into_app())).collect(),
             channel_aware: false,
+            nightly_absences: BTreeMap::new(),
             last_fetched: raw.release_info.last_fetched.as_deref().and_then(parse_rfc3339),
             app_renames: raw.app_renames.into_iter().filter_map(RawAppRename::into_rename).collect(),
             repo_renames: raw.repo_renames.into_iter().filter_map(RawRepoRename::into_rename).collect(),
@@ -579,6 +598,37 @@ mod tests {
 
     const NOW: i64 = 1_791_500_000; // 2026-10-09T…
     const HASH: &str = "8a5edab282632443219e051e4ade2d1d5bbc671c781051bf1437897cbdfea0f1";
+
+    #[test]
+    fn omitted_catalog_channel_is_distinct_from_a_malformed_or_legacy_channel() {
+        let base = r#"generated_at = "2026-11-20T00:00:00Z"
+[[apps]]
+id = "photocraft"
+repo = "storytold/photocraft"
+[apps.releases.stable]
+tag = "v1.0.0"
+"#;
+        let omitted = Feed::parse_catalog_toml(base).unwrap();
+        assert!(omitted.nightly_absences.contains_key("photocraft"));
+        let malformed = Feed::parse_catalog_toml(&format!("{base}\n[apps.releases.nightly]\nname = \"no valid tag\"\n")).unwrap();
+        assert!(!malformed.nightly_absences.contains_key("photocraft"));
+        assert!(malformed.apps["photocraft"].nightly.is_none());
+        let legacy = Feed::parse(&sample()).unwrap();
+        assert!(legacy.nightly_absences.is_empty());
+        let empty = Feed::parse_catalog_toml(
+            r#"generated_at = "2026-11-20T00:00:00Z"
+[[apps]]
+id = "photocraft"
+repo = "storytold/photocraft"
+[apps.releases]
+"#,
+        )
+        .unwrap();
+        assert!(empty.apps.is_empty());
+        assert!(empty.nightly_absences.contains_key("photocraft"));
+        let now = empty.last_fetched.unwrap();
+        assert_eq!(empty.answer(CraftApp::by_id("photocraft").unwrap(), now), FeedAnswer::AskGitHub);
+    }
 
     /// What storyteller-web serves (its `GetCraftAppsReleaseInfoResponse`), abridged.
     fn sample() -> String {

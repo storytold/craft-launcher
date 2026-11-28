@@ -1,0 +1,351 @@
+//! Transport spies never contact GitHub or install/execute a synthetic program.
+use super::*;
+use crate::nightly_lookup::{self, Outcome};
+use artcraft_launcher_core::hosted_catalog::{BUILD_CATALOG_SIG, BUILD_CATALOG_TOML, CATALOG_URL, SIGNATURE_URL};
+use std::sync::atomic::AtomicUsize;
+
+type Requests = Arc<Mutex<Vec<String>>>;
+fn app() -> &'static CraftApp {
+    CraftApp::by_id("photocraft").unwrap()
+}
+fn setup() -> (tempfile::TempDir, NativeBackend, Requests) {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = Paths::under(&temp.path().canonicalize().unwrap()).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+    let mut shared = tests::shared();
+    shared.channel = artcraft_launcher_core::nightly::InstallChannel::Nightly;
+    shared.options.lock().unwrap().nightly_enabled = true;
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let backend = NativeBackend {
+        shared: Arc::new(shared),
+        paths,
+        http: None,
+        source: None,
+        platform: Some(Platform { os: Os::Linux, arch: artcraft_launcher_core::Arch::X64 }),
+        pins: None,
+        spawn: Arc::new(|task| task()),
+    };
+    (temp, backend, requests)
+}
+fn assert_catalog_only(requests: &Requests, label: &str) {
+    let requests = requests.lock().unwrap();
+    assert!(!requests.is_empty(), "{label} should ask ArtCraft");
+    assert!(requests.iter().all(|url| matches!(url.as_str(), CATALOG_URL | SIGNATURE_URL)), "{label}: {requests:?}");
+    println!("{label}: getartcraft.com={}, api.github.com=0, github.com=0, payloads=0", requests.len());
+}
+#[test]
+fn cold_warm_manual_scheduled_and_failed_catalog_refresh_never_contact_github() {
+    let (_temp, mut backend, requests) = setup();
+    let mode = Arc::new(AtomicUsize::new(0));
+    let reply_mode = mode.clone();
+    backend.http = Some(Http::new().unwrap().without_token().with_test_transport(requests.clone(), move |url, _| {
+        if reply_mode.load(Ordering::SeqCst) == 1 {
+            return Err(FeedError::failed("offline"));
+        }
+        match url {
+            CATALOG_URL => Ok(Some(BUILD_CATALOG_TOML.to_vec())),
+            SIGNATURE_URL if reply_mode.load(Ordering::SeqCst) == 2 => Ok(Some(b"bad signature".to_vec())),
+            SIGNATURE_URL => Ok(Some(BUILD_CATALOG_SIG.to_vec())),
+            _ => panic!("background transport asked GitHub: {url}"),
+        }
+    }));
+    backend.check(false);
+    assert_catalog_only(&requests, "cold startup");
+    assert_eq!(requests.lock().unwrap().len(), 2);
+    assert!(backend.paths.feed_cache().is_file());
+    assert!(backend.shared.nightly_verified.lock().unwrap().is_empty(), "listing cannot mint an install token");
+    requests.lock().unwrap().clear();
+    backend.shared.events.lock().unwrap().clear();
+    backend.replay_cache();
+    assert!(requests.lock().unwrap().is_empty(), "warm cache is rendered before any network work");
+    assert!(
+        backend
+            .shared
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|event| matches!(event, Event::Latest { latest: LatestRelease::Found(_), from: Origin::ArtCraftApi, .. }))
+    );
+    *backend.shared.nightly_state.lock().unwrap() = nightly_lookup::State::load(&backend.paths);
+    *backend.shared.feed_throttle.lock().unwrap() = FeedThrottle::new();
+    backend.check(false);
+    assert_catalog_only(&requests, "warm startup refresh");
+    for (manual, fail, label) in [
+        (true, 0, "manual refresh"),
+        (false, 0, "scheduled check"),
+        (true, 1, "offline refresh using signed cache"),
+        (true, 2, "bad signature using signed cache"),
+    ] {
+        requests.lock().unwrap().clear();
+        *backend.shared.nightly_state.lock().unwrap() = nightly_lookup::State::default();
+        *backend.shared.feed_throttle.lock().unwrap() = FeedThrottle::new();
+        mode.store(fail, Ordering::SeqCst);
+        backend.check(manual);
+        assert_catalog_only(&requests, label);
+        assert_eq!(requests.lock().unwrap().len(), if fail == 1 { 1 } else { 2 });
+        assert!(backend.shared.nightly_verified.lock().unwrap().is_empty());
+    }
+    // No cache, failed source: no release API, release pages, descriptors or fallback.
+    requests.lock().unwrap().clear();
+    std::fs::remove_file(backend.paths.feed_cache()).unwrap();
+    *backend.shared.nightly_state.lock().unwrap() = nightly_lookup::State::default();
+    *backend.shared.feed_throttle.lock().unwrap() = FeedThrottle::new();
+    mode.store(1, Ordering::SeqCst);
+    backend.check(true);
+    assert_catalog_only(&requests, "missing catalog and offline source");
+    backend.shared.options.lock().unwrap().nightly_enabled = false;
+    requests.lock().unwrap().clear();
+    backend.check(true);
+    assert!(requests.lock().unwrap().is_empty());
+}
+
+fn selection(backend: &NativeBackend, run: u64) -> (String, Vec<u8>, Release) {
+    let now = crate::now();
+    let (mut feed, descriptor_url, body) = nightly_lookup::tests::catalog_fixture(&format!("v1.0.0-nightly.20261120.{run}.1.gabcdefabcdef"), true);
+    feed.last_fetched = Some(now);
+    let entry = feed.apps.get_mut(app().id).unwrap();
+    entry.fetched_at = Some(now);
+    entry.nightly.as_mut().unwrap().reconciled_at = Some(now);
+    let listing = nightly_lookup::catalog_listing(&feed, app(), None).unwrap();
+    let release = listing.release.clone();
+    let generation = backend.shared.nightly_state.lock().unwrap().generation;
+    finish_nightly_result(
+        app(),
+        backend.platform.unwrap(),
+        generation,
+        Outcome::Listed(Box::new(listing)),
+        Origin::ArtCraftApi,
+        &backend.shared,
+        &backend.paths,
+    );
+    (descriptor_url, body, release)
+}
+#[test]
+fn install_verifies_only_the_exact_selected_build_before_requesting_its_payload() {
+    let (_temp, mut backend, requests) = setup();
+    let (descriptor_url, body, release) = selection(&backend, 20);
+    let payload = listed_nightly_asset(app(), &release, backend.platform.unwrap()).unwrap().url.clone();
+    let expected = descriptor_url.clone();
+    backend.http = Some(Http::new().unwrap().with_test_transport(requests.clone(), move |url, _| {
+        assert_eq!(url, expected, "only the selected exact descriptor may be verified");
+        Ok(Some(body.clone()))
+    }));
+    assert!(backend.shared.nightly_verified.lock().unwrap().is_empty());
+    assert_eq!(
+        installable_event(app(), &backend.shared, backend.platform, None),
+        Some(Event::Installable { app: app().id.into(), installable: true })
+    );
+    assert!(backend.start_job(app().id, Work::Install(None)));
+    assert_eq!(*requests.lock().unwrap(), [descriptor_url, payload]);
+    assert!(!backend.paths.manifest().exists());
+    assert!(
+        backend
+            .shared
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|event| matches!(event, Event::JobFinished { result: Err(why), .. } if why.contains("intercepted")))
+    );
+    println!("selected install: getartcraft.com=0, api.github.com=0, github.com=2 (selected descriptor + selected payload), other apps=0");
+}
+#[test]
+fn missing_changed_or_invalid_descriptor_never_requests_payload_or_installs() {
+    for reply in [None, Some(b"changed descriptor".to_vec()), Some(b"{}".to_vec())] {
+        let (_temp, mut backend, requests) = setup();
+        let (descriptor_url, _, _) = selection(&backend, 20);
+        backend.http = Some(Http::new().unwrap().with_test_transport(requests.clone(), move |_, _| Ok(reply.clone())));
+        assert!(backend.start_job(app().id, Work::Install(None)));
+        assert_eq!(*requests.lock().unwrap(), [descriptor_url]);
+        assert!(!backend.paths.manifest().exists());
+        assert!(!backend.paths.apps().join(app().id).exists());
+        assert!(backend.shared.nightly_verified.lock().unwrap().is_empty());
+        println!("failed selected verification: github.com=1 (descriptor), api.github.com=0, payloads=0, installs=0");
+    }
+}
+#[test]
+fn changed_selection_queued_install_and_off_then_on_never_substitute_a_build() {
+    for revoke_consent in [false, true] {
+        let (_temp, mut backend, requests) = setup();
+        selection(&backend, 20);
+        backend.http = Some(Http::new().unwrap().with_test_transport(requests.clone(), |_, _| panic!("obsolete install must not fetch")));
+        let queued = Arc::new(Mutex::new(Vec::<Box<dyn FnOnce() + Send>>::new()));
+        let target = queued.clone();
+        backend.spawn = Arc::new(move |task| target.lock().unwrap().push(task));
+        assert!(backend.start_job(app().id, Work::Install(None)));
+        if revoke_consent {
+            backend.shared.options.lock().unwrap().nightly_enabled = false;
+            backend.shared.nightly_state.lock().unwrap().invalidate();
+            backend.shared.options.lock().unwrap().nightly_enabled = true;
+        }
+        selection(&backend, 30);
+        queued.lock().unwrap().remove(0)();
+        assert!(requests.lock().unwrap().is_empty());
+        assert!(!backend.paths.manifest().exists());
+        assert!(
+            backend
+                .shared
+                .events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|event| matches!(event, Event::JobFinished { result: Err(why), .. } if why.contains("changed")))
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn update_verifies_only_the_selected_build_and_failed_verification_keeps_the_owned_copy() {
+    for invalid in [false, true] {
+        let (_temp, mut backend, requests) = setup();
+        let file = backend.paths.cache.join("synthetic.tar.gz");
+        std::fs::create_dir_all(&backend.paths.cache).unwrap();
+        crate::nightly_unix::tests::archive(&file, &[("photocraft", &crate::nightly_unix::tests::program(), 0o755)]);
+        let mut package = crate::nightly_unix::tests::package(&file, &backend.paths, None);
+        package.version = "1.0.0-nightly.20261120.10.1.gabcdefabcdef";
+        let record = crate::nightly_unix::install(package, &mut |record| {
+            let mut manifest = Manifest::default();
+            manifest.apps.insert(app().id.into(), record.clone());
+            manifest.save(&backend.paths.manifest())
+        })
+        .unwrap();
+        store_nightly_manifest(&backend.shared, Manifest::load(&backend.paths.manifest()));
+        let before = std::fs::read(&record.path).unwrap();
+        let installed = crate::nightly::owned_installation(app(), &record, &backend.paths, backend.platform.unwrap()).unwrap();
+        publish_detected(app(), Some(installed), &backend.shared, backend.platform);
+        let (descriptor_url, body, release) = selection(&backend, 20);
+        let payload = listed_nightly_asset(app(), &release, backend.platform.unwrap()).unwrap().url.clone();
+        backend.http = Some(
+            Http::new()
+                .unwrap()
+                .with_test_transport(requests.clone(), move |_, _| Ok(Some(if invalid { b"changed".to_vec() } else { body.clone() }))),
+        );
+        backend.send(Command::Install { app: app().id.into() });
+        let expected = if invalid { vec![descriptor_url] } else { vec![descriptor_url, payload] };
+        assert_eq!(*requests.lock().unwrap(), expected);
+        assert_eq!(Manifest::load(&backend.paths.manifest()).apps.get(app().id), Some(&record));
+        assert_eq!(std::fs::read(&record.path).unwrap(), before);
+        // Losing network/catalog availability or opting out does not remove Open eligibility.
+        backend.shared.options.lock().unwrap().nightly_enabled = false;
+        assert!(!backend.refuse_unavailable_nightly_job(app().id, &Work::Launch(Vec::new())));
+        assert!(crate::nightly::owned_installation(app(), &record, &backend.paths, backend.platform.unwrap()).is_ok());
+        println!(
+            "selected update (invalid={invalid}): github.com={}, api.github.com=0, other apps=0, commits=0, owned copy retained",
+            expected.len()
+        );
+    }
+}
+
+#[test]
+fn stale_listing_is_displayable_but_cannot_start_an_install() {
+    let (_temp, mut backend, requests) = setup();
+    selection(&backend, 20);
+    backend.shared.nightly_listings.lock().unwrap().get_mut(app().id).unwrap().reconciled_at = crate::now() - 3 * 3600;
+    backend.http = Some(Http::new().unwrap().with_test_transport(requests.clone(), |_, _| panic!("stale listing must not fetch")));
+    assert!(backend.shared.latest.lock().unwrap().contains_key(app().id));
+    assert_eq!(
+        installable_event(app(), &backend.shared, backend.platform, None),
+        Some(Event::Installable { app: app().id.into(), installable: false })
+    );
+    assert!(!backend.start_job(app().id, Work::Install(None)));
+    assert!(requests.lock().unwrap().is_empty());
+    assert!(
+        backend
+            .shared
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|event| matches!(event, Event::JobFinished { result: Err(why), .. } if why.contains("Refresh")))
+    );
+}
+
+#[test]
+fn descriptor_response_observes_opt_out_and_server_retry_before_any_payload() {
+    for withdraw in [true, false] {
+        let (_temp, mut backend, requests) = setup();
+        let (url, body, _) = selection(&backend, 20);
+        let shared = backend.shared.clone();
+        backend.http = Some(Http::new().unwrap().with_test_transport(requests.clone(), move |_, _| {
+            if withdraw {
+                shared.options.lock().unwrap().nightly_enabled = false;
+                shared.nightly_state.lock().unwrap().invalidate();
+                Ok(Some(body.clone()))
+            } else {
+                Err(FeedError { why: "server asked us to wait".into(), throttled: true, retry_after: Some(3600) })
+            }
+        }));
+        assert!(backend.start_job(app().id, Work::Install(None)));
+        assert_eq!(*requests.lock().unwrap(), [url]);
+        assert!(!backend.paths.manifest().exists());
+        if !withdraw {
+            let state = nightly_lookup::State::load(&backend.paths);
+            assert!(state.backoff(crate::now()).is_some());
+            assert!(!backend.start_job(app().id, Work::Install(None)), "retry cannot bypass the recorded refusal");
+            assert_eq!(requests.lock().unwrap().len(), 1);
+        }
+    }
+}
+
+#[test]
+fn explicit_fresh_catalog_absence_removes_an_offer_but_unknown_and_stale_do_not_claim_absence() {
+    let (_temp, backend, _) = setup();
+    selection(&backend, 20);
+    let now = crate::now();
+    let mut feed = Feed::parse_catalog_toml(
+        r#"generated_at = "2026-11-20T00:00:00Z"
+[[apps]]
+id = "photocraft"
+repo = "storytold/photocraft"
+[apps.releases]
+"#,
+    )
+    .unwrap();
+    feed.last_fetched = Some(now);
+    assert!(nightly_lookup::catalog_not_listed(&feed, app(), now));
+    *backend.shared.nightly_catalog_fixture.lock().unwrap() = Some(feed.clone());
+    let mut backend = backend;
+    backend.http = Some(Http::new().unwrap());
+    backend.check(true);
+    assert!(!backend.shared.latest.lock().unwrap().contains_key(app().id));
+    assert!(!backend.shared.nightly_listings.lock().unwrap().contains_key(app().id));
+    backend.replay_nightly_status();
+    assert!(
+        backend
+            .shared
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                Event::NightlyStatus { app: id, status } if id == app().id => Some(!status.stale && status.message.is_none()),
+                _ => None,
+            })
+            .unwrap()
+    );
+    assert!(
+        backend
+            .shared
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|event| matches!(event, Event::Latest { app: id, latest: LatestRelease::None, .. } if id == app().id))
+    );
+    assert!(
+        !backend
+            .shared
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|event| matches!(event, Event::Latest { app: id, latest: LatestRelease::Failed(_), .. } if id == app().id))
+    );
+    feed.last_fetched = Some(now - 3 * 3600);
+    assert!(!nightly_lookup::catalog_not_listed(&feed, app(), now));
+    feed.nightly_absences.clear();
+    feed.last_fetched = Some(now);
+    assert!(!nightly_lookup::catalog_not_listed(&feed, app(), now), "missing/invalid is not explicit absence");
+}

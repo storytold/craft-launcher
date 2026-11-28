@@ -336,7 +336,7 @@ fn nightly_catalog_fetch_stops_before_signature_if_consent_is_withdrawn() {
 }
 
 #[test]
-fn real_sweep_keeps_installed_priority_and_uses_catalog_after_github_budget_refusal() {
+fn real_sweep_lists_catalog_even_when_the_github_budget_is_spent() {
     let (_temp, shared, paths, platform) = fixture();
     let now = crate::now();
     let (mut feed, _, body) = nightly_lookup::tests::catalog_fixture("v1.0.0-nightly.20261120.20.1.gabcdefabcdef", true);
@@ -374,7 +374,8 @@ fn real_sweep_keeps_installed_priority_and_uses_catalog_after_github_budget_refu
     };
     backend.check(false);
     let state = shared.nightly_state.lock().unwrap();
-    assert_eq!(state.record(&nightly_lookup::key(cad, platform)).attempted_at, None, "installed fallback refused before a request stays due");
+    assert!(state.record(&nightly_lookup::key(cad, platform)).attempted_at.is_some(), "missing catalog entries are reported without GitHub fallback");
+    assert!(!state.record(&nightly_lookup::key(cad, platform)).complete);
     assert!(state.record(&nightly_lookup::key(app(), platform)).complete, "cached verified candidate still completes after quota refusal");
     assert!(state.record(&nightly_lookup::key(app(), platform)).attempted_at.is_some());
     let events = shared.events.lock().unwrap();

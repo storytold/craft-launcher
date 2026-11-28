@@ -78,3 +78,20 @@ all accepted entries, activation and icon hashes. Normal CI stays offline.
 
 Announcements and alerts use the same key and checks from their own signed file: see
 [announcements.md](announcements.md).
+
+## Developer Builds
+
+Developer Builds list the signed ArtCraft catalog, including a reverified disk snapshot before
+network refresh. Opening the page, scheduled checks and Refresh never ask GitHub for releases,
+release pages or isolation descriptors. Missing, stale, invalid or offline catalog answers do not
+fall back to GitHub. Stale cached listings remain visible but cannot start an install.
+
+A listing is not an installation token. Install and Update capture the selected exact catalog
+release and consent generation before reserving their job. Only that release's `NIGHTLY.json`
+is fetched on demand and verified against the signed catalog hash, the descriptor's exact
+release identity and the source-owned platform/profile/package row. No other apps or releases
+are enumerated. Missing or changed evidence fails without requesting a payload. The existing
+payload checksum, platform signature, private destination and transaction checks still run before
+installation; opting out continues to leave owned copies and their data available.
+
+Stable release checks retain their existing fallback policy.

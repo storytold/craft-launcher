@@ -45,8 +45,19 @@ pub struct Http {
     direct_download: ureq::Agent,
     token: Option<String>,
     nightly_mirror: Option<NightlyMirror>,
+    #[cfg(test)]
+    test_transport: Option<TestTransport>,
     /// Shared by every clone, so every GitHub API request counts against the one budget.
     budget: std::sync::Arc<crate::github_budget::GitHubBudget>,
+}
+
+#[cfg(test)]
+type TestGet = dyn Fn(&str, usize) -> Result<Option<Vec<u8>>, FeedError> + Send + Sync;
+#[cfg(test)]
+#[derive(Clone)]
+struct TestTransport {
+    get: std::sync::Arc<TestGet>,
+    requests: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
 }
 
 /// An indeterminate Nightly lookup; a server-supplied backoff applies to every resource kind.
@@ -207,7 +218,19 @@ impl Http {
         // to api.github.com.
         let token = std::env::var("ARTCRAFT_LAUNCHER_GITHUB_TOKEN").ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
         let budget = std::sync::Arc::new(crate::github_budget::GitHubBudget::in_memory(crate::github_budget::STABLE));
-        Ok(Self { small, feed, no_redirect, download, direct, direct_download, token, nightly_mirror: None, budget })
+        Ok(Self {
+            small,
+            feed,
+            no_redirect,
+            download,
+            direct,
+            direct_download,
+            token,
+            nightly_mirror: None,
+            #[cfg(test)]
+            test_transport: None,
+            budget,
+        })
     }
 
     /// Counts GitHub API requests against `budget` instead of a fresh one.
@@ -227,7 +250,27 @@ impl Http {
         Ok(self)
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_test_transport(
+        mut self,
+        requests: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+        get: impl Fn(&str, usize) -> Result<Option<Vec<u8>>, FeedError> + Send + Sync + 'static,
+    ) -> Self {
+        self.test_transport = Some(TestTransport { get: std::sync::Arc::new(get), requests });
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_test_transport(&self) -> bool {
+        self.test_transport.is_some()
+    }
+
     fn request<'a>(&'a self, logical: &'a str, default: &'a ureq::Agent) -> Result<(std::borrow::Cow<'a, str>, &'a ureq::Agent), String> {
+        #[cfg(test)]
+        if let Some(transport) = &self.test_transport {
+            transport.requests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(logical.into());
+            return Err("Test transport intercepted the payload; no synthetic program is installed or executed.".into());
+        }
         match &self.nightly_mirror {
             Some(mirror) => Ok((std::borrow::Cow::Owned(mirror.request_url(logical)?), &mirror.agent)),
             None => Ok((std::borrow::Cow::Borrowed(logical), default)),
@@ -345,12 +388,6 @@ impl Http {
         self.nightly_get_as(url, max, timeout, lookup_now, artcraft_launcher_core::release::Priority::Discovery)
     }
 
-    /// When the launcher's own GitHub budget would let a Nightly request of `priority` go again,
-    /// if it cannot go now. Not a server backoff: nothing persists it.
-    pub(crate) fn nightly_budget_retry_at(&self, priority: artcraft_launcher_core::release::Priority, now: i64) -> Option<i64> {
-        self.budget.next_free(priority, now)
-    }
-
     /// [`nightly_get`](Self::nightly_get), with an API request counted against the GitHub budget
     /// for `priority`.
     pub(crate) fn nightly_get_as(
@@ -381,6 +418,15 @@ impl Http {
         timeout: Duration,
         receipt_now: impl Fn() -> i64,
     ) -> Result<Option<Vec<u8>>, NightlyHttpError> {
+        #[cfg(test)]
+        if let Some(transport) = &self.test_transport {
+            transport.requests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(url.into());
+            return (transport.get)(url, max).map_err(|error| NightlyHttpError {
+                why: error.why,
+                retry_at: error.retry_after.map(|wait| receipt_now().saturating_add(wait)),
+                over_budget: false,
+            });
+        }
         let started = std::time::Instant::now();
         let failed = |why: String| NightlyHttpError { over_budget: false, why, retry_at: None };
         let api = url.starts_with("https://api.github.com/");
@@ -459,6 +505,11 @@ impl Http {
     }
 
     pub(crate) fn get_catalog_feed_bytes(&self, url: &str, max: usize) -> Result<Option<Vec<u8>>, FeedError> {
+        #[cfg(test)]
+        if let Some(transport) = &self.test_transport {
+            transport.requests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(url.into());
+            return (transport.get)(url, max);
+        }
         if !url.starts_with("https://getartcraft.com/") {
             return Err(FeedError::failed("catalog resources must use the pinned HTTPS website"));
         }
