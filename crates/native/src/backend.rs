@@ -58,6 +58,7 @@ type Waker = Arc<dyn Fn() + Send + Sync>;
 struct DownloadSize {
     revision: u64,
     plan: Option<(PackageKind, u64)>,
+    // Last reported target, independent of the cached plan revision.
     target: Option<(std::path::PathBuf, u64)>,
 }
 
@@ -65,7 +66,6 @@ impl DownloadSize {
     fn invalidate(&mut self) {
         self.revision = self.revision.wrapping_add(1);
         self.plan = None;
-        self.target = None;
     }
 }
 
@@ -314,6 +314,28 @@ impl Shared {
         }
         (self.waker)();
         true
+    }
+
+    fn cancel_reported_download(&self, app: &str, target: (std::path::PathBuf, u64)) {
+        // Serialize with report_partial so it cannot inspect a file before deletion and
+        // publish that stale result afterward. Never delete a newly reserved job's file.
+        let _planning = self.planning.lock().unwrap_or_else(PoisonError::into_inner);
+        let jobs = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
+        if jobs.contains_key(app) {
+            return;
+        }
+        http::discard(&target.0, target.1);
+        {
+            let mut sizes = self.download_sizes.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(cached) = sizes.get_mut(app).filter(|cached| cached.target.as_ref() == Some(&target)) else {
+                return;
+            };
+            cached.target = None;
+            let mut events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
+            events.push(Event::Paused { app: app.to_string(), download: None });
+            events.push(Event::ReadyToInstall { app: app.to_string(), ready: false });
+        }
+        (self.waker)();
     }
 
     /// What this system can install, asked again at most once a [`SYSTEM_KINDS_FOR`]: inside the
@@ -3086,23 +3108,10 @@ impl Backend for NativeBackend {
                             .lock()
                             .unwrap_or_else(PoisonError::into_inner)
                             .get(&app)
-                            .and_then(|cached| cached.target.clone().map(|target| (cached.revision, target)));
-                        (self.spawn)(Box::new(move || {
-                            // The cache identifies the exact download the UI showed. Do not
-                            // replan after a refresh or delete a newly reserved active download.
-                            let jobs = shared.jobs.lock().unwrap_or_else(PoisonError::into_inner);
-                            if jobs.contains_key(&app) {
-                                return;
-                            }
-                            if let Some((revision, (dest, size))) = target {
-                                http::discard(&dest, size);
-                                // A newer selection owns its own UI state.
-                                if shared.download_revision(&app) != revision {
-                                    return;
-                                }
-                            }
-                            shared.emit_all([Event::Paused { app: app.clone(), download: None }, Event::ReadyToInstall { app, ready: false }]);
-                        }));
+                            .and_then(|cached| cached.target.clone());
+                        if let Some(target) = target {
+                            (self.spawn)(Box::new(move || shared.cancel_reported_download(&app, target)));
+                        }
                     }
                     None => {
                         if let Some(def) = CraftApp::by_id(&app)
@@ -5327,6 +5336,43 @@ prerelease = true
         backend.send(Command::Cancel { app: APP.to_string() });
         assert!(!dest.exists());
         assert_eq!(last_ready(backend.poll()), Some(false));
+    }
+
+    #[test]
+    fn nightly_cancel_preserves_reported_target_across_invalidation() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = shared();
+        let target = (dir.path().join("kept"), 3);
+        std::fs::write(&target.0, b"old").unwrap();
+        let revision = shared.download_revision(APP);
+        assert!(shared.report_download(APP, revision, None, Some(target.clone()), None, true));
+        shared.invalidate_download_size(APP);
+        assert_eq!(shared.download_sizes.lock().unwrap()[APP].target.as_ref(), Some(&target));
+        shared.events.lock().unwrap().clear();
+        shared.cancel_reported_download(APP, target.clone());
+        assert!(!target.0.exists());
+        assert_eq!(last_ready(std::mem::take(&mut *shared.events.lock().unwrap())), Some(false));
+    }
+
+    #[test]
+    fn nightly_cancel_does_not_clear_a_new_reported_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = shared();
+        let old = (dir.path().join("old"), 3);
+        let new = (dir.path().join("new"), 3);
+        std::fs::write(&old.0, b"old").unwrap();
+        std::fs::write(&new.0, b"new").unwrap();
+        let revision = shared.download_revision(APP);
+        assert!(shared.report_download(APP, revision, None, Some(old.clone()), None, true));
+        shared.invalidate_download_size(APP);
+        let revision = shared.download_revision(APP);
+        assert!(shared.report_download(APP, revision, None, Some(new.clone()), None, true));
+        shared.events.lock().unwrap().clear();
+        shared.cancel_reported_download(APP, old.clone());
+        assert!(!old.0.exists());
+        assert!(new.0.exists());
+        assert!(shared.events.lock().unwrap().is_empty());
+        assert_eq!(shared.download_sizes.lock().unwrap()[APP].target.as_ref(), Some(&new));
     }
 
     #[test]
