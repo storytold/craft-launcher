@@ -58,10 +58,13 @@ impl VerifiedRelease {
                     _ => None,
                 })
             })?;
+            if installed_kind == PackageKind::ArchPkg && !system.can_pacman {
+                return None;
+            }
             return self.artifacts.iter().find(|artifact| artifact.kind == installed_kind);
         }
         let can_use = |kind: PackageKind| -> bool {
-            kind == PackageKind::TarGz || system.available.contains(&kind) || (kind == PackageKind::ArchPkg && system.can_pacman)
+            if kind == PackageKind::ArchPkg { system.can_pacman } else { kind == PackageKind::TarGz || system.available.contains(&kind) }
         };
         if !preferred.is_empty()
             && let Some(found) =
@@ -199,23 +202,6 @@ pub(crate) fn clear_pending_package_op(paths: &Paths, adapter: Adapter) {
 }
 
 #[cfg(target_os = "linux")]
-fn classify_flatpak_info(success: bool, stderr: &str) -> HostPackagePresence {
-    if success {
-        return HostPackagePresence::Present;
-    }
-    if stderr.to_ascii_lowercase().contains("not installed") {
-        HostPackagePresence::Absent
-    } else {
-        let trimmed = stderr.trim();
-        HostPackagePresence::ProbeFailed(if trimmed.is_empty() {
-            "Could not verify whether the nightly Flatpak is installed.".into()
-        } else {
-            format!("Could not verify whether the nightly Flatpak is installed: {trimmed}")
-        })
-    }
-}
-
-#[cfg(target_os = "linux")]
 fn package_version_matches(kind: PackageKind, installed: &str, expected: &str) -> bool {
     use artcraft_launcher_core::version;
     let Some(expected) = version::parse(expected) else { return false };
@@ -240,29 +226,55 @@ fn classify_package_version(kind: PackageKind, installed: &str, expected: &str) 
 }
 
 #[cfg(target_os = "linux")]
+fn classify_flatpak_inventory(list: &str, id: &str, record: &Record) -> HostPackagePresence {
+    for line in list.lines() {
+        let mut columns = line.split_whitespace();
+        if columns.next() == Some(id) {
+            return columns.next().map_or_else(
+                || HostPackagePresence::ProbeFailed("The installed Nightly Flatpak has no reported version.".into()),
+                |version| classify_package_version(record.kind, version, &record.version),
+            );
+        }
+    }
+    HostPackagePresence::Absent
+}
+
+#[cfg(target_os = "linux")]
+fn classify_dpkg_inventory(list: &str, id: &str, record: &Record) -> HostPackagePresence {
+    for line in list.lines() {
+        let mut fields = line.split('|');
+        let name = fields.next().unwrap_or_default().split(':').next().unwrap_or_default();
+        if name != id {
+            continue;
+        }
+        return match (fields.next(), fields.next()) {
+            (Some("installed"), Some(version)) => classify_package_version(record.kind, version, &record.version),
+            (Some("not-installed" | "config-files"), _) => HostPackagePresence::Absent,
+            (status, _) => HostPackagePresence::ProbeFailed(format!("The Nightly Debian package is in an incomplete state: {status:?}.")),
+        };
+    }
+    HostPackagePresence::Absent
+}
+
+#[cfg(target_os = "linux")]
 pub(crate) fn probe_host_package(adapter: Adapter, record: &Record) -> HostPackagePresence {
     use std::time::Duration;
     let timeout = Duration::from_secs(10);
     if record.kind == PackageKind::Flatpak {
-        // A successful info probe proves presence, not that an interrupted update
-        // actually replaced the old deployment. Require the published version too.
-        return match crate::process::flatpak_command().args(["info", "--user", adapter.package_id()]).output() {
-            Ok(output) if output.status.success() => {
-                let info = String::from_utf8_lossy(&output.stdout);
-                match crate::packages::parse_flatpak_info(&info) {
-                    Some(version) => classify_package_version(record.kind, &version, &record.version),
-                    None => HostPackagePresence::ProbeFailed("The installed Nightly Flatpak has no reported version.".into()),
-                }
-            }
-            Ok(output) => classify_flatpak_info(false, &String::from_utf8_lossy(&output.stderr)),
-            Err(error) => HostPackagePresence::ProbeFailed(format!("couldn't start Flatpak ({error})")),
+        return match crate::process::capture_flatpak(&["list", "--user", "--app", "--arch=x86_64", "--columns=application,version"], timeout) {
+            Some(list) => classify_flatpak_inventory(&list, adapter.package_id(), record),
+            None => HostPackagePresence::ProbeFailed("Could not read the user-scope Flatpak inventory.".into()),
+        };
+    }
+    if record.kind == PackageKind::Deb {
+        return match crate::process::run("dpkg-query", &["-W", "-f", "${Package}|${db:Status-Status}|${Version}\n"], timeout) {
+            Ok(list) => classify_dpkg_inventory(&list, &adapter.linux_system_package(record.kind), record),
+            Err(error) => HostPackagePresence::ProbeFailed(error),
         };
     }
     // Ask package inventories, not the existence of a wrapper under /usr/bin.
     // Only a successful inventory can establish absence; a failed probe is indeterminate.
     let packages = match record.kind {
-        PackageKind::Deb => crate::process::run("dpkg-query", &["-W", "-f", "${Package}|${db:Status-Status}|${Version}\n"], timeout)
-            .map(|list| crate::packages::parse_dpkg(&list)),
         PackageKind::Rpm => {
             crate::process::run("rpm", &["-qa", "--qf", "%{NAME}|%{VERSION}\n"], timeout).map(|list| crate::packages::parse_rpm(&list))
         }
@@ -380,15 +392,16 @@ fn parse_flatpak_location(output: &str) -> Option<std::path::PathBuf> {
 /// For user-scope Flatpak installations, resolves the deployment directory via
 /// `flatpak info --user --show-location` instead of passing a bare app ID to `reveal`.
 pub(crate) fn reveal(app: &CraftApp, record: &Record, paths: &Paths, platform: Platform) -> Result<(), String> {
-    owned_installation(app, record, paths, platform)?;
     #[cfg(target_os = "linux")]
     if platform.os == Os::Linux && record.kind == PackageKind::Flatpak {
         let adapter = nightly_profile::for_app(app, platform)?;
+        adapter.validate_record(paths, record)?;
         let output = crate::process::capture_flatpak(&["info", "--user", "--show-location", adapter.package_id()], std::time::Duration::from_secs(5))
             .ok_or("Could not determine the nightly Flatpak deployment folder.")?;
         let location = parse_flatpak_location(&output).ok_or("The nightly Flatpak deployment folder is unavailable.")?;
         return crate::process::open(location.as_os_str());
     }
+    owned_installation(app, record, paths, platform)?;
     crate::process::reveal(&record.path)
 }
 
@@ -720,6 +733,8 @@ mod tests {
             adapter,
             artifacts: vec![make(PackageKind::ArchPkg, "photocraft.pkg.tar.zst"), make(PackageKind::TarGz, "photocraft.tar.gz")],
         };
+        let arch_record = Record { kind: PackageKind::ArchPkg, ..deb_record.clone() };
+        assert!(arch_verified.select(&[], None, Some(&arch_record), &empty_system).is_none());
         let pacman_system = SystemKinds { available: vec![], can_pacman: true };
         assert_eq!(arch_verified.select(&[], None, None, &pacman_system).map(|a| a.kind), Some(PackageKind::ArchPkg));
         // Non-Linux adapters return their single verified artifact directly.
@@ -890,14 +905,23 @@ mod tests {
             needs_root: false,
         };
 
-        // Classify flatpak info stderr accurately.
-        assert_eq!(classify_flatpak_info(true, ""), HostPackagePresence::Present);
+        assert_eq!(classify_flatpak_inventory("", adapter.package_id(), &fp_rec), HostPackagePresence::Absent);
         assert_eq!(
-            classify_flatpak_info(false, "error: ai.storyteller.photocraft.nightly/*unspecified*/*unspecified* not installed\n"),
-            HostPackagePresence::Absent
+            classify_flatpak_inventory(&format!("{}\t{version}", adapter.package_id()), adapter.package_id(), &fp_rec),
+            HostPackagePresence::Present
         );
-        assert!(matches!(classify_flatpak_info(false, "flatpak-spawn: connection refused"), HostPackagePresence::ProbeFailed(_)));
-        assert!(matches!(classify_flatpak_info(false, ""), HostPackagePresence::ProbeFailed(_)));
+        assert!(matches!(classify_flatpak_inventory(adapter.package_id(), adapter.package_id(), &fp_rec), HostPackagePresence::ProbeFailed(_)));
+        let deb_rec = Record { kind: PackageKind::Deb, ..fp_rec.clone() };
+        assert_eq!(classify_dpkg_inventory("", "photocraft-nightly", &deb_rec), HostPackagePresence::Absent);
+        assert_eq!(classify_dpkg_inventory("photocraft-nightly|config-files|1.0.0", "photocraft-nightly", &deb_rec), HostPackagePresence::Absent);
+        assert!(matches!(
+            classify_dpkg_inventory("photocraft-nightly|half-configured|1.0.0", "photocraft-nightly", &deb_rec),
+            HostPackagePresence::ProbeFailed(_)
+        ));
+        assert_eq!(
+            classify_dpkg_inventory(&format!("photocraft-nightly:amd64|installed|{version}"), "photocraft-nightly", &deb_rec),
+            HostPackagePresence::Present
+        );
 
         // Parse flatpak --show-location output.
         assert_eq!(

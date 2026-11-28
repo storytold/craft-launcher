@@ -58,12 +58,14 @@ type Waker = Arc<dyn Fn() + Send + Sync>;
 struct DownloadSize {
     revision: u64,
     plan: Option<(PackageKind, u64)>,
+    target: Option<(std::path::PathBuf, u64)>,
 }
 
 impl DownloadSize {
     fn invalidate(&mut self) {
         self.revision = self.revision.wrapping_add(1);
         self.plan = None;
+        self.target = None;
     }
 }
 
@@ -290,13 +292,22 @@ impl Shared {
         self.download_sizes.lock().unwrap_or_else(PoisonError::into_inner).entry(app.to_string()).or_default().revision
     }
 
-    fn report_download(&self, app: &str, revision: u64, plan: Option<(PackageKind, u64)>, download: Option<PausedDownload>, ready: bool) -> bool {
+    fn report_download(
+        &self,
+        app: &str,
+        revision: u64,
+        plan: Option<(PackageKind, u64)>,
+        target: Option<(std::path::PathBuf, u64)>,
+        download: Option<PausedDownload>,
+        ready: bool,
+    ) -> bool {
         {
             let mut sizes = self.download_sizes.lock().unwrap_or_else(PoisonError::into_inner);
             let Some(cached) = sizes.get_mut(app).filter(|cached| cached.revision == revision) else {
                 return false;
             };
             cached.plan = plan;
+            cached.target = target;
             let mut events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
             events.push(Event::Paused { app: app.to_string(), download });
             events.push(Event::ReadyToInstall { app: app.to_string(), ready });
@@ -2255,7 +2266,14 @@ fn report_partial(app: &CraftApp, shared: &Shared, paths: &Paths, platform: Opti
         let planned = planned_download(app, shared, paths, platform, &options);
         let download = planned.as_ref().and_then(|(dest, _, size)| Some(PausedDownload { done: http::partial_bytes(dest, *size)?, total: *size }));
         let ready = planned.as_ref().is_some_and(|(dest, _, size)| http::finished(dest, *size));
-        if shared.report_download(app.id, revision, planned.as_ref().map(|(_, kind, size)| (*kind, *size)), download, ready) {
+        if shared.report_download(
+            app.id,
+            revision,
+            planned.as_ref().map(|(_, kind, size)| (*kind, *size)),
+            planned.as_ref().map(|(path, _, size)| (path.clone(), *size)),
+            download,
+            ready,
+        ) {
             return;
         }
     }
@@ -2999,22 +3017,21 @@ impl Backend for NativeBackend {
                     return;
                 }
                 Command::Reveal { app } => {
-                    let result = CraftApp::by_id(app).ok_or_else(|| "Unknown nightly app.".to_owned()).and_then(|definition| {
-                        let record = self
-                            .shared
-                            .manifest
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .apps
-                            .get(app)
-                            .cloned()
-                            .ok_or("No owned nightly copy is recorded.")?;
-                        let platform = self.platform.ok_or("This nightly platform is not supported.")?;
-                        crate::nightly::reveal(definition, &record, &self.paths, platform)
-                    });
-                    if let Err(error) = result {
-                        self.shared.emit(Event::Notice { app: app.clone(), result: Err(error) });
-                    }
+                    let shared = self.shared.clone();
+                    let paths = self.paths.clone();
+                    let platform = self.platform;
+                    let app = app.clone();
+                    let record = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).apps.get(&app).cloned();
+                    (self.spawn)(Box::new(move || {
+                        let result = CraftApp::by_id(&app).ok_or_else(|| "Unknown nightly app.".to_owned()).and_then(|definition| {
+                            let record = record.ok_or("No owned nightly copy is recorded.")?;
+                            let platform = platform.ok_or("This nightly platform is not supported.")?;
+                            crate::nightly::reveal(definition, &record, &paths, platform)
+                        });
+                        if let Err(error) = result {
+                            shared.emit(Event::Notice { app, result: Err(error) });
+                        }
+                    }));
                     return;
                 }
                 _ => {}
@@ -3064,17 +3081,27 @@ impl Backend for NativeBackend {
                     // A paused download, or one kept after a failed install: throw the file away.
                     None if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly => {
                         let shared = self.shared.clone();
-                        let paths = self.paths.clone();
-                        let platform = self.platform;
-                        let options = self.options();
+                        let target = shared
+                            .download_sizes
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .get(&app)
+                            .and_then(|cached| cached.target.clone().map(|target| (cached.revision, target)));
                         (self.spawn)(Box::new(move || {
-                            if let Some(def) = CraftApp::by_id(&app)
-                                && let Some((dest, _, size)) = planned_download(def, &shared, &paths, platform, &options)
-                            {
-                                http::discard(&dest, size);
+                            // The cache identifies the exact download the UI showed. Do not
+                            // replan after a refresh or delete a newly reserved active download.
+                            let jobs = shared.jobs.lock().unwrap_or_else(PoisonError::into_inner);
+                            if jobs.contains_key(&app) {
+                                return;
                             }
-                            shared.emit(Event::Paused { app: app.clone(), download: None });
-                            shared.emit(Event::ReadyToInstall { app, ready: false });
+                            if let Some((revision, (dest, size))) = target {
+                                http::discard(&dest, size);
+                                // A newer selection owns its own UI state.
+                                if shared.download_revision(&app) != revision {
+                                    return;
+                                }
+                            }
+                            shared.emit_all([Event::Paused { app: app.clone(), download: None }, Event::ReadyToInstall { app, ready: false }]);
                         }));
                     }
                     None => {
@@ -5204,7 +5231,7 @@ prerelease = true
         // Configuration now replans off the UI thread; observe the new answer before testing stale reports.
         wait_until(|| backend.download_size(APP) == Some((PackageKind::PortableZip, 200)));
         backend.poll();
-        assert!(!backend.shared.report_download(APP, old_revision, Some((PackageKind::Msi, 100)), None, false));
+        assert!(!backend.shared.report_download(APP, old_revision, Some((PackageKind::Msi, 100)), None, None, false));
         assert!(!backend.poll().iter().any(|event| matches!(event, Event::Paused { app, .. } | Event::ReadyToInstall { app, .. } if app == APP)));
         assert_eq!(backend.download_size(APP), Some((PackageKind::PortableZip, 200)));
         backend.shared.installed.lock().unwrap().insert(
@@ -5281,7 +5308,7 @@ prerelease = true
         let fresh = backend.download_size(APP).unwrap();
         assert_eq!(fresh.1, 300);
         backend.poll();
-        assert!(!backend.shared.report_download(APP, old_revision, old_plan, None, false));
+        assert!(!backend.shared.report_download(APP, old_revision, old_plan, None, None, false));
         assert!(backend.poll().is_empty());
         assert_eq!(backend.download_size(APP), Some(fresh));
     }
@@ -5398,15 +5425,15 @@ prerelease = true
 
         publish_detected(CraftApp::by_id(APP).unwrap(), Some(copy("0.4.0")), &backend.shared, Some(platform));
         assert_eq!(backend.download_size(APP), None);
-        assert!(!backend.shared.report_download(APP, revision, plan, None, false));
+        assert!(!backend.shared.report_download(APP, revision, plan, None, None, false));
         let revision = backend.shared.download_revision(APP);
-        assert!(backend.shared.report_download(APP, revision, plan, None, false));
+        assert!(backend.shared.report_download(APP, revision, plan, None, None, false));
         publish_detected(CraftApp::by_id(APP).unwrap(), Some(copy("0.4.0")), &backend.shared, Some(platform));
         assert_eq!(backend.download_size(APP), plan);
 
         publish_detected(CraftApp::by_id(APP).unwrap(), Some(copy("0.5.0")), &backend.shared, Some(platform));
         assert_eq!(backend.download_size(APP), None);
-        assert!(!backend.shared.report_download(APP, revision, plan, None, false));
+        assert!(!backend.shared.report_download(APP, revision, plan, None, None, false));
     }
 
     #[test]

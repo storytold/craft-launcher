@@ -335,6 +335,9 @@ fn install_at_with_profile(
             match kind {
                 #[cfg(target_os = "linux")]
                 PackageKind::Flatpak | PackageKind::Deb | PackageKind::Rpm | PackageKind::ArchPkg => {
+                    if kind == PackageKind::ArchPkg && !can_pacman() {
+                        return Err("The current host package policy does not permit this Nightly Arch update.".into());
+                    }
                     let installation = (kind == PackageKind::Flatpak).then_some("user");
                     install_linux_nightly_package_with(
                         profile,
@@ -839,38 +842,32 @@ pub(crate) fn choose_kinds_with(
     kinds
 }
 
-/// Whether `pacman.conf` explicitly requires a pacman-keyring signature for local `pacman -U`
-/// files (`LocalFileSigLevel = Required` / `PackageRequired` in `[options]`).
-///
-/// Arch Linux's default `LocalFileSigLevel` is `Optional`, which installs local packages without a
-/// pacman-keyring `.sig` after the launcher has already verified the download against its pinned
-/// release key.
+/// The resolved local signature policy must be understood before offering a Nightly
+/// Arch package. Unknown or signature-required hosts retain their existing installation.
 #[cfg(target_os = "linux")]
-fn pacman_conf_requires_local_sig(conf: &str) -> bool {
-    let mut in_options = false;
-    for raw in conf.lines() {
-        let line = raw.split('#').next().unwrap_or("").trim();
-        if line.is_empty() {
-            continue;
-        }
-        if line.starts_with('[') && line.ends_with(']') {
-            in_options = line.eq_ignore_ascii_case("[options]");
-            continue;
-        }
-        if !in_options {
-            continue;
-        }
-        let Some((key, value)) = line.split_once('=') else { continue };
-        if key.trim().eq_ignore_ascii_case("LocalFileSigLevel") {
-            return value.split_whitespace().any(|tok| tok.eq_ignore_ascii_case("Required") || tok.eq_ignore_ascii_case("PackageRequired"));
+fn pacman_policy_requires_local_sig(policy: &str) -> bool {
+    let mut recognized = false;
+    let mut required = true;
+    for token in policy.split_whitespace() {
+        match token {
+            "Required" | "PackageRequired" => {
+                recognized = true;
+                required = true;
+            }
+            "Optional" | "PackageOptional" | "Never" | "PackageNever" => {
+                recognized = true;
+                required = false;
+            }
+            _ => {}
         }
     }
-    false
+    !recognized || required
 }
 
 #[cfg(target_os = "linux")]
 fn pacman_requires_local_sig() -> bool {
-    std::fs::read_to_string("/etc/pacman.conf").is_ok_and(|conf| pacman_conf_requires_local_sig(&conf))
+    crate::process::run("pacman-conf", &["LocalFileSigLevel"], std::time::Duration::from_secs(5))
+        .map_or(true, |policy| pacman_policy_requires_local_sig(&policy))
 }
 
 /// Whether this system has a working pacman installation, pacman database, polkit (`pkexec`), and
@@ -2782,6 +2779,14 @@ fn install_linux_nightly_package_with(
     probe: &mut dyn FnMut(&Record) -> crate::nightly::HostPackagePresence,
 ) -> Result<Record, String> {
     let record = nightly_package_record(profile, kind, version).ok_or("The nightly package format is unsupported.")?;
+    match (previous, probe(previous.unwrap_or(&record))) {
+        (None, crate::nightly::HostPackagePresence::Absent) | (Some(_), crate::nightly::HostPackagePresence::Present) => {}
+        (None, crate::nightly::HostPackagePresence::Present) => {
+            return Err("A Nightly package already exists without a launcher record; it was left unchanged.".into());
+        }
+        (Some(_), crate::nightly::HostPackagePresence::Absent) => return Err("The recorded Nightly package is no longer installed.".into()),
+        (_, crate::nightly::HostPackagePresence::ProbeFailed(error)) => return Err(error),
+    }
     crate::nightly::save_pending_package_op(
         paths,
         profile,
@@ -4640,14 +4645,13 @@ mod shared_selection_cleanup_tests {
     }
 
     #[test]
-    fn pacman_conf_local_sig_level_parser_distinguishes_default_optional_from_required() {
-        assert!(!pacman_conf_requires_local_sig("[options]\n#LocalFileSigLevel = Optional\nSigLevel = Required DatabaseOptional\n"));
-        assert!(!pacman_conf_requires_local_sig("[options]\nLocalFileSigLevel = Optional\n"));
-        assert!(!pacman_conf_requires_local_sig("[options]\nLocalFileSigLevel = Never\n"));
-        assert!(pacman_conf_requires_local_sig("[options]\nLocalFileSigLevel = Required TrustedOnly\n"));
-        assert!(pacman_conf_requires_local_sig("[options]\nLocalFileSigLevel = PackageRequired\n"));
-        // Settings outside [options] do not affect LocalFileSigLevel.
-        assert!(!pacman_conf_requires_local_sig("[core]\nLocalFileSigLevel = Required\n"));
+    fn pacman_effective_policy_is_fail_closed() {
+        assert!(pacman_policy_requires_local_sig(""));
+        assert!(pacman_policy_requires_local_sig("Required DatabaseOptional"));
+        assert!(pacman_policy_requires_local_sig("PackageRequired"));
+        assert!(!pacman_policy_requires_local_sig("Optional"));
+        assert!(!pacman_policy_requires_local_sig("Required PackageOptional"));
+        assert!(pacman_policy_requires_local_sig("unknown"));
     }
 
     #[test]
@@ -4656,6 +4660,20 @@ mod shared_selection_cleanup_tests {
         let paths = Paths::under(&temp.path().canonicalize().unwrap()).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
         let adapter = crate::nightly_profile::Adapter::PhotoCraftLinuxV1;
         let version = "1.0.0-nightly.20261120.1.1.gabcdefabcdef";
+
+        let err = install_linux_nightly_package_with(
+            adapter,
+            PackageKind::Flatpak,
+            version,
+            None,
+            &paths,
+            &mut || panic!("unowned package must not be replaced"),
+            &mut |_| Ok(()),
+            &mut |_| crate::nightly::HostPackagePresence::Present,
+        )
+        .unwrap_err();
+        assert!(err.contains("without a launcher record"));
+        assert!(crate::nightly::load_pending_package_op(&paths, adapter).unwrap().is_none());
 
         // Failed fresh install with confirmed Absent clears the pending op.
         let err = install_linux_nightly_package_with(
@@ -4681,7 +4699,7 @@ mod shared_selection_cleanup_tests {
             &paths,
             &mut || Ok(()),
             &mut |_| Err("consent turned off".into()),
-            &mut |_| crate::nightly::HostPackagePresence::Present,
+            &mut |_| crate::nightly::HostPackagePresence::Absent,
         )
         .unwrap_err();
         assert_eq!(err, "consent turned off");
@@ -4693,7 +4711,7 @@ mod shared_selection_cleanup_tests {
         // Successful install + commit clears the pending op.
         let rec =
             install_linux_nightly_package_with(adapter, PackageKind::Flatpak, version, None, &paths, &mut || Ok(()), &mut |_| Ok(()), &mut |_| {
-                crate::nightly::HostPackagePresence::Present
+                crate::nightly::HostPackagePresence::Absent
             })
             .unwrap();
         assert_eq!(rec.kind, PackageKind::Flatpak);

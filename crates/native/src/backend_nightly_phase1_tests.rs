@@ -513,12 +513,21 @@ fn nightly_cancel_without_active_job_discards_off_ui_thread_while_active_job_can
         pins: None,
         spawn: Arc::new(move |task| target.lock().unwrap().push(task)),
     };
+    // Publish the exact download shown by the UI before Cancel.
+    report_partial(app(), &shared, &paths, Some(platform));
     // No active job: Cancel queues the discard on the worker rather than probing on the UI thread.
     backend.send(Command::Cancel { app: "photocraft".into() });
     assert_eq!(queued.lock().unwrap().len(), 1, "discard work must run off the UI thread");
     assert!(dest.exists(), "file is discarded by the worker, not synchronously on the UI thread");
+    // A new selection arrives before the discard runs. Its download is not the cancelled file.
+    let newer = dest.with_file_name("newer-nightly.bin");
+    std::fs::write(&newer, b"new").unwrap();
+    shared.invalidate_download_size(app().id);
+    let revision = shared.download_revision(app().id);
+    assert!(shared.report_download(app().id, revision, Some((PackageKind::TarGz, 3)), Some((newer.clone(), 3)), None, true));
     queued.lock().unwrap().remove(0)();
     assert!(!dest.exists());
+    assert_eq!(std::fs::read(&newer).unwrap(), b"new");
 
     // Active job: Cancel signals Stop immediately without spawning a discard worker.
     let stop = Arc::new(Stop::default());
