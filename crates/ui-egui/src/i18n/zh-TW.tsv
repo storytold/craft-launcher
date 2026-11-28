@@ -490,6 +490,8 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Could not check for developer builds.	Could not check for developer builds.
 	No developer builds are available yet.	No developer builds are available yet.
 	The developer channel is updated automatically every night with the latest code. It may have bugs, performance and stability issues, and unfinished work. Please use the stable channel for important work.	預先發佈管道每晚會以最新程式碼自動更新，可能存在錯誤、效能與穩定性問題，以及尚未完成的功能。重要工作請使用穩定版管道。
+	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.
+	It may have bugs, performance and stability issues, and unfinished work.	It may have bugs, performance and stability issues, and unfinished work.
 
 # Approved consent Copy A: translated paragraphs. The translations predate the rename to Developer Builds
 # and are kept unchanged until storytold/craft-i18n updates their wording.

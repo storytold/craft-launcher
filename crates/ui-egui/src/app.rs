@@ -1062,8 +1062,9 @@ impl LauncherUi {
             .exact_size(crate::views::HEADER_H)
             .resizable(false)
             .show(ui, |ui| self.header(ui, host.title_bar()));
-        egui::Panel::bottom("footer")
-            .frame(egui::Frame::new().fill(tokens.bg).inner_margin(egui::Margin::symmetric(20, 0)))
+        let footer_padding = if self.nightly.active && ui.available_width() < 360.0 { 8 } else { 20 };
+        let footer = egui::Panel::bottom("footer")
+            .frame(egui::Frame::new().fill(tokens.bg).inner_margin(egui::Margin::symmetric(footer_padding, 0)))
             .exact_size(crate::views::FOOTER_H)
             .resizable(false)
             .show(ui, |ui| self.footer(ui));
@@ -1092,6 +1093,8 @@ impl LauncherUi {
             ui.add_space(18.0);
             egui::Frame::new().inner_margin(egui::Margin::symmetric(20, 0)).show(ui, |ui| self.apps_page(ui));
         });
+        // Draw the popup over the page but let any modal that opened this frame take precedence.
+        self.nightly_check_details_popup(&ctx, footer.inner);
         self.details_drawer(&ctx);
         self.dialogs(&ctx, host);
         self.nightly_consent_modal(&ctx);
