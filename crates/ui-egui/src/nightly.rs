@@ -214,6 +214,7 @@ impl NightlyState {
 
     pub fn configure(&mut self, settings: &Settings) {
         let options = BackendOptions {
+            kinds: settings.nightly_preferred_kinds(),
             nightly_enabled: self.discovering(settings.nightly_enabled),
             simultaneous_downloads: settings.simultaneous_downloads,
             ..Default::default()
@@ -708,6 +709,7 @@ impl LauncherUi {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use artcraft_launcher_core::PackageKind;
     use artcraft_launcher_core::protocol::Capabilities;
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -729,6 +731,23 @@ mod tests {
         fn now(&self) -> i64 {
             1000
         }
+    }
+
+    #[test]
+    fn appimage_host_automatic_settings_leave_nightly_preference_to_planner() {
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let mut state = NightlyState::new(Some(Box::new(Recorder(sent.clone()))), None);
+        let mut settings = Settings {
+            nightly_enabled: true,
+            preferred_kinds: vec![PackageKind::AppImage],
+            preferred_kinds_explicit: Some(false),
+            ..Default::default()
+        };
+        state.configure(&settings);
+        assert!(matches!(sent.borrow().last(), Some(Command::Configure(options)) if options.kinds.is_empty()));
+        settings.preferred_kinds_explicit = Some(true);
+        state.configure(&settings);
+        assert!(matches!(sent.borrow().last(), Some(Command::Configure(options)) if options.kinds == [PackageKind::AppImage]));
     }
 
     #[test]

@@ -349,3 +349,73 @@ repo = "storytold/photocraft"
     feed.last_fetched = Some(now);
     assert!(!nightly_lookup::catalog_not_listed(&feed, app(), now), "missing/invalid is not explicit absence");
 }
+
+#[cfg(target_os = "linux")]
+fn multi_format_selection(backend: &NativeBackend) -> (String, Vec<u8>) {
+    use sha2::{Digest, Sha256};
+    let (url, body, mut release) = selection(backend, 20);
+    let mut descriptor: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let tar = descriptor["artifacts"].as_array().unwrap().iter().find(|artifact| artifact["target"]["os"] == "linux").unwrap().clone();
+    for (format, suffix) in [("flatpak", "linux-x86_64.flatpak"), ("appimage", "linux-x86_64.AppImage")] {
+        let mut artifact = tar.clone();
+        artifact["target"]["format"] = format.into();
+        for member in ["asset", "signature"] {
+            for field in ["name", "url"] {
+                let value = artifact[member][field].as_str().unwrap().replace("linux-x86_64-nightly.tar.gz", suffix);
+                artifact[member][field] = value.into();
+            }
+            release.assets.push(Asset {
+                name: artifact[member]["name"].as_str().unwrap().into(),
+                url: artifact[member]["url"].as_str().unwrap().into(),
+                size: artifact[member]["size"].as_u64().unwrap(),
+                sha256: Some(artifact[member]["sha256"].as_str().unwrap().into()),
+            });
+        }
+        descriptor["artifacts"].as_array_mut().unwrap().push(artifact);
+    }
+    let body = serde_json::to_vec(&descriptor).unwrap();
+    let metadata = release.assets.iter_mut().find(|asset| asset.name == "NIGHTLY.json").unwrap();
+    metadata.size = body.len() as u64;
+    metadata.sha256 = Some(format!("{:x}", Sha256::digest(&body)));
+    *backend.shared.system.lock().unwrap() =
+        Some((Instant::now(), install::SystemKinds { available: vec![PackageKind::Flatpak, PackageKind::AppImage], can_pacman: false }));
+    finish_nightly_result(
+        app(),
+        backend.platform.unwrap(),
+        0,
+        Outcome::Listed(Box::new(nightly_lookup::Listing { release, reconciled_at: crate::now() })),
+        Origin::ArtCraftApi,
+        &backend.shared,
+        &backend.paths,
+    );
+    (url, body)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn catalog_selection_keeps_flatpak_first_settings_and_exact_queued_package_identity() {
+    for change_settings in [false, true] {
+        let (_temp, mut backend, requests) = setup();
+        let (descriptor_url, body) = multi_format_selection(&backend);
+        assert_eq!(selected_nightly(app(), &backend.shared, backend.platform.unwrap()).unwrap().kind, PackageKind::Flatpak);
+        backend.shared.options.lock().unwrap().kinds = vec![PackageKind::AppImage];
+        let selected = selected_nightly(app(), &backend.shared, backend.platform.unwrap()).unwrap();
+        assert_eq!(selected.kind, PackageKind::AppImage);
+        backend.http = Some(Http::new().unwrap().with_test_transport(requests.clone(), move |_, _| Ok(Some(body.clone()))));
+        let queued = Arc::new(Mutex::new(Vec::<Box<dyn FnOnce() + Send>>::new()));
+        let target = queued.clone();
+        backend.spawn = Arc::new(move |task| target.lock().unwrap().push(task));
+        assert!(backend.start_job(app().id, Work::Install(None)));
+        if change_settings {
+            backend.shared.options.lock().unwrap().kinds = vec![PackageKind::TarGz];
+        }
+        queued.lock().unwrap().remove(0)();
+        if change_settings {
+            assert!(requests.lock().unwrap().is_empty(), "a queued app must not substitute a changed package choice");
+        } else {
+            assert_eq!(*requests.lock().unwrap(), [descriptor_url, selected.asset.url]);
+            println!("selected AppImage: github.com=2 (selected descriptor + selected package), api.github.com=0, other formats=0");
+        }
+        assert!(!backend.paths.manifest().exists());
+    }
+}

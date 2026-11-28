@@ -58,6 +58,8 @@ type Waker = Arc<dyn Fn() + Send + Sync>;
 struct DownloadSize {
     revision: u64,
     plan: Option<(PackageKind, u64)>,
+    // Last reported target, independent of the cached plan revision.
+    target: Option<(std::path::PathBuf, u64)>,
 }
 
 impl DownloadSize {
@@ -291,19 +293,55 @@ impl Shared {
         self.download_sizes.lock().unwrap_or_else(PoisonError::into_inner).entry(app.to_string()).or_default().revision
     }
 
-    fn report_download(&self, app: &str, revision: u64, plan: Option<(PackageKind, u64)>, download: Option<PausedDownload>, ready: bool) -> bool {
+    fn report_download(
+        &self,
+        app: &str,
+        revision: u64,
+        plan: Option<(PackageKind, u64)>,
+        target: Option<(std::path::PathBuf, u64)>,
+        download: Option<PausedDownload>,
+        ready: bool,
+    ) -> bool {
         {
             let mut sizes = self.download_sizes.lock().unwrap_or_else(PoisonError::into_inner);
             let Some(cached) = sizes.get_mut(app).filter(|cached| cached.revision == revision) else {
                 return false;
             };
             cached.plan = plan;
+            cached.target = target;
             let mut events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
             events.push(Event::Paused { app: app.to_string(), download });
             events.push(Event::ReadyToInstall { app: app.to_string(), ready });
         }
         (self.waker)();
         true
+    }
+
+    fn job_revision(&self, app: &str) -> u64 {
+        self.lifecycle.revisions.lock().unwrap_or_else(PoisonError::into_inner).get(&self.job_key(app)).copied().unwrap_or_default()
+    }
+
+    fn cancel_reported_download(&self, app: &str, target: (std::path::PathBuf, u64), generation: u64) {
+        // Serialize with report_partial so it cannot inspect a file before deletion and
+        // publish that stale result afterward. Never delete a newly reserved job's file.
+        let _planning = self.planning.lock().unwrap_or_else(PoisonError::into_inner);
+        let process = self.lifecycle.jobs.lock().unwrap_or_else(PoisonError::into_inner);
+        let jobs = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
+        if jobs.contains_key(app) || process.contains_key(&self.job_key(app)) || self.job_revision(app) != generation {
+            return;
+        }
+        http::discard(&target.0, target.1);
+        {
+            let mut sizes = self.download_sizes.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(cached) = sizes.get_mut(app).filter(|cached| cached.target.as_ref() == Some(&target)) else {
+                return;
+            };
+            cached.target = None;
+            let mut events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
+            events.push(Event::Paused { app: app.to_string(), download: None });
+            events.push(Event::ReadyToInstall { app: app.to_string(), ready: false });
+        }
+        (self.waker)();
     }
 
     /// What this system can install, asked again at most once a [`SYSTEM_KINDS_FOR`]: inside the
@@ -585,7 +623,19 @@ impl NativeBackend {
                 let mut failed = false;
                 for adapter in adapters {
                     match crate::nightly_transaction::refresh(&paths, adapter) {
-                        Ok(manifest) => refreshed = Some(manifest),
+                        Ok(manifest) => {
+                            #[cfg(target_os = "linux")]
+                            let manifest = match crate::nightly::reconcile_pending_package_op(&paths, adapter) {
+                                Ok(Some(updated)) => updated,
+                                Ok(None) => manifest,
+                                Err(error) => {
+                                    failed = true;
+                                    shared.emit(Event::Notice { app: adapter.app().into(), result: Err(error) });
+                                    manifest
+                                }
+                            };
+                            refreshed = Some(manifest);
+                        }
                         Err(error) => {
                             failed = true;
                             shared.emit(Event::Notice { app: adapter.app().into(), result: Err(error) });
@@ -1467,6 +1517,7 @@ fn finish_nightly_result(
     paths: &Paths,
 ) {
     use crate::nightly_lookup::Outcome;
+    let system = shared.system_kinds();
     let _reporting = shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
     let options = shared.options.lock().unwrap_or_else(PoisonError::into_inner);
     let mut state = shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1536,7 +1587,7 @@ fn finish_nightly_result(
             LatestRelease::Failed(error.why)
         }
     };
-    let installable = nightly_installable(app, shared, Some(platform), record.complete && state.fresh(&key, now));
+    let installable = nightly_installable(app, shared, Some(platform), &options, &system, record.complete && state.fresh(&key, now));
     shared.emit_all([
         Event::Installable { app: app.id.into(), installable },
         Event::Latest { app: app.id.into(), latest, from: origin },
@@ -1548,13 +1599,15 @@ fn finish_nightly_result(
 /// This reads only the Nightly namespace: it never asks a stable package manager or adoption probe.
 struct NightlyInstallPlan {
     verified: crate::nightly::VerifiedRelease,
+    artifact: crate::nightly::VerifiedArtifact,
     existing: Option<Installed>,
     previous: Option<crate::manifest::Record>,
 }
 
 #[cfg(test)]
 fn nightly_install_plan(app: &CraftApp, shared: &Shared, paths: &Paths, platform: Option<Platform>) -> Result<NightlyInstallPlan, String> {
-    if !shared.options.lock().unwrap_or_else(PoisonError::into_inner).nightly_enabled {
+    let options = shared.options.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    if !options.nightly_enabled {
         return Err("Developer build installs and updates are off. Retained copies and data are kept.".into());
     }
     let platform = platform.ok_or("This nightly target is not supported on this system.")?;
@@ -1576,20 +1629,29 @@ fn nightly_verified_install_plan(
     platform: Platform,
     verified: crate::nightly::VerifiedRelease,
 ) -> Result<NightlyInstallPlan, String> {
+    let options = shared.options.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    if !options.nightly_enabled {
+        return Err("Developer build installs and updates are off.".into());
+    }
     let adapter = crate::nightly_profile::for_app(app, platform)?;
     adapter.validate_profile(paths)?;
     if verified.adapter() != adapter {
         return Err("The verified nightly belongs to a different profile adapter.".into());
     }
-    crate::nightly_profile::validate_download(paths, verified.asset())?;
     let target = verified.release().version.as_ref().ok_or("The verified nightly has no exact version.")?;
     let record = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).apps.get(app.id).cloned();
     let existing = record.as_ref().map(|record| crate::nightly::owned_installation(app, record, paths, platform)).transpose()?;
+    let system = shared.system_kinds();
+    let artifact = verified
+        .select(&options.kinds, existing.as_ref(), record.as_ref(), &system)
+        .ok_or("No compatible nightly package format is available for this system.")?
+        .clone();
+    crate::nightly_profile::validate_download(paths, &artifact.asset)?;
     if let Some(installed) = existing.as_ref() {
         if installed.version.as_ref().is_none_or(|current| !version::is_update(target, current)) {
             return Err("The retained nightly is already at this version or newer; manual downgrades are not available.".into());
         }
-    } else {
+    } else if matches!(artifact.kind, PackageKind::TarGz | PackageKind::AppImage | PackageKind::PortableZip) {
         let program = paths.apps().join(app.id);
         match std::fs::symlink_metadata(&program) {
             Ok(_) => return Err("The private program folder already exists without an owned nightly record; it was left unchanged.".into()),
@@ -1597,7 +1659,7 @@ fn nightly_verified_install_plan(
             Err(error) => return Err(error.to_string()),
         }
     }
-    Ok(NightlyInstallPlan { verified, existing, previous: record })
+    Ok(NightlyInstallPlan { verified, artifact, existing, previous: record })
 }
 
 /// Runs only the verified private portable transaction; its commit can never update Stable's
@@ -1612,6 +1674,8 @@ fn run_nightly_install(
     let paths = job.paths;
     let adapter = crate::nightly_profile::for_app(app, platform.ok_or("This nightly platform is not supported.")?)?;
     let lease = crate::nightly_transaction::Lease::acquire(paths, adapter)?;
+    #[cfg(target_os = "linux")]
+    let _ = crate::nightly::reconcile_pending_package_op_with_lease(paths, adapter, &lease)?;
     store_nightly_manifest(shared, lease.manifest()?);
     let platform = platform.ok_or("This nightly platform is not supported.")?;
     let enabled = || job.stop.check().is_ok() && selected_nightly(app, shared, platform).is_ok_and(|current| current == candidate);
@@ -1619,8 +1683,7 @@ fn run_nightly_install(
         return Err("The selected Developer Build changed or is no longer current. Refresh before installing.".into());
     }
     adapter.validate_profile(paths)?;
-    let asset = listed_nightly_asset(app, &candidate.release, platform)?;
-    crate::nightly_profile::validate_download(paths, asset)?;
+    crate::nightly_profile::validate_download(paths, &candidate.asset)?;
     let started = Instant::now();
     let result = crate::nightly_lookup::verify_selected(
         app,
@@ -1667,7 +1730,10 @@ fn run_nightly_install(
     if !enabled() {
         return Err("The selected Developer Build changed during verification; nothing was downloaded.".into());
     }
-    let NightlyInstallPlan { verified, existing, previous } = nightly_verified_install_plan(app, shared, paths, platform, verified)?;
+    let NightlyInstallPlan { verified, artifact, existing, previous } = nightly_verified_install_plan(app, shared, paths, platform, verified)?;
+    if artifact.asset != candidate.asset || artifact.kind != candidate.kind {
+        return Err("The verified package differs from the selected catalog package. Refresh before installing.".into());
+    }
     let mut committed = false;
     let mut commit_record = |record: &crate::manifest::Record| {
         crate::nightly::owned_installation(app, record, paths, platform)?;
@@ -1681,7 +1747,7 @@ fn run_nightly_install(
         store_nightly_manifest(shared, updated);
         Ok(())
     };
-    let result = install::install_nightly_at(&verified, existing.as_ref(), previous.as_ref(), job, Some(&mut commit_record), &lease);
+    let result = install::install_nightly_at(&verified, &artifact, existing.as_ref(), previous.as_ref(), job, Some(&mut commit_record), &lease);
     // Even an error can follow a real atomic manifest replacement. Never report the old
     // in-memory record as authoritative after the transaction has classified that boundary.
     store_nightly_manifest(shared, lease.manifest()?);
@@ -2181,7 +2247,7 @@ fn planned_asset_on(
 /// [`install_plan`] an install makes, for the copy that is installed. Nothing is said until its
 /// release is known, or while nothing is installed (the UI only uses it for an installed copy).
 fn report_installable(app: &CraftApp, shared: &Shared, platform: Option<Platform>) {
-    let system = (shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable && shared.has_copy(app)).then(|| shared.system_kinds());
+    let system = (shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly || shared.has_copy(app)).then(|| shared.system_kinds());
     let _reporting = shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
     shared.emit_all(installable_event(app, shared, platform, system));
 }
@@ -2194,11 +2260,12 @@ fn installable_event(app: &CraftApp, shared: &Shared, platform: Option<Platform>
     if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
         // UI eligibility uses signed catalog listings and the owned-detection cache. Admission and
         // workers validate the filesystem separately, before any reservation or mutation.
-        let enabled = shared.options.lock().unwrap_or_else(PoisonError::into_inner).nightly_enabled;
+        let options = shared.options.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let fresh = platform.is_some_and(|platform| {
             shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner).fresh(&crate::nightly_lookup::key(app, platform), crate::now())
         });
-        let installable = nightly_installable(app, shared, platform, enabled && fresh);
+        let system = system.unwrap_or_else(|| shared.last_system_kinds());
+        let installable = nightly_installable(app, shared, platform, &options, &system, options.nightly_enabled && fresh);
         return Some(Event::Installable { app: app.id.into(), installable });
     }
     let existing = shared.installed.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned()?;
@@ -2217,26 +2284,72 @@ fn installable_event(app: &CraftApp, shared: &Shared, platform: Option<Platform>
     Some(Event::Installable { app: app.id.to_string(), installable })
 }
 
+#[cfg(test)]
 fn listed_nightly_asset<'a>(app: &CraftApp, release: &'a Release, platform: Platform) -> Result<&'a Asset, String> {
     let adapter = crate::nightly_profile::admit_new(app, platform)?;
     release
         .assets
         .iter()
-        .find(|asset| asset.size > 0 && asset.sha256.is_some() && adapter.bind_release(release, asset).is_ok())
+        .find(|asset| asset.size > 0 && asset.sha256.is_some() && adapter.bind_release_for_kind(adapter.kind(), release, asset).is_ok())
         .ok_or_else(|| "The catalog has no matching separate-profile package for this platform. Refresh before installing.".into())
 }
 
-fn nightly_installable(app: &CraftApp, shared: &Shared, platform: Option<Platform>, enabled: bool) -> bool {
+fn listed_nightly_package<'a>(
+    app: &CraftApp,
+    release: &'a Release,
+    platform: Platform,
+    options: &BackendOptions,
+    existing: Option<&Installed>,
+    record: Option<&crate::manifest::Record>,
+    system: &install::SystemKinds,
+) -> Result<(&'a Asset, PackageKind), String> {
+    let adapter = crate::nightly_profile::admit_new(app, platform)?;
+    let kinds = [
+        PackageKind::Flatpak,
+        PackageKind::Deb,
+        PackageKind::Rpm,
+        PackageKind::ArchPkg,
+        PackageKind::AppImage,
+        PackageKind::TarGz,
+        PackageKind::PortableZip,
+    ];
+    let available: Vec<_> = kinds
+        .into_iter()
+        .filter(|kind| {
+            release
+                .assets
+                .iter()
+                .any(|asset| asset.size > 0 && asset.sha256.is_some() && adapter.bind_release_for_kind(*kind, release, asset).is_ok())
+        })
+        .collect();
+    let selected = crate::nightly::select_kind(&available, platform.os, &options.kinds, existing, record, system)
+        .ok_or("The catalog has no compatible separate-profile package for this system. Refresh before installing.")?;
+    let asset = release
+        .assets
+        .iter()
+        .find(|asset| asset.size > 0 && asset.sha256.is_some() && adapter.bind_release_for_kind(selected, release, asset).is_ok())
+        .ok_or("The selected catalog package is unavailable. Refresh before installing.")?;
+    Ok((asset, selected))
+}
+
+fn nightly_installable(
+    app: &CraftApp,
+    shared: &Shared,
+    platform: Option<Platform>,
+    options: &BackendOptions,
+    system: &install::SystemKinds,
+    enabled: bool,
+) -> bool {
     let Some(platform) = platform else { return false };
     let listing = shared.nightly_listings.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
-    let previous = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).apps.contains_key(app.id);
+    let record = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).apps.get(app.id).cloned();
     let existing = shared.installed.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
     enabled
         && listing.as_ref().is_some_and(|listing| {
             listing.fresh(crate::now())
-                && listed_nightly_asset(app, &listing.release, platform).is_ok()
+                && listed_nightly_package(app, &listing.release, platform, options, existing.as_ref(), record.as_ref(), system).is_ok()
                 && listing.release.version.as_ref().is_some_and(|target| {
-                    !previous
+                    record.is_none()
                         || existing
                             .as_ref()
                             .and_then(|installed| installed.version.as_ref())
@@ -2285,7 +2398,14 @@ fn report_partial(app: &CraftApp, shared: &Shared, paths: &Paths, platform: Opti
         let planned = planned_download(app, shared, paths, platform, &options);
         let download = planned.as_ref().and_then(|(dest, _, size)| Some(PausedDownload { done: http::partial_bytes(dest, *size)?, total: *size }));
         let ready = planned.as_ref().is_some_and(|(dest, _, size)| http::finished(dest, *size));
-        if shared.report_download(app.id, revision, planned.as_ref().map(|(_, kind, size)| (*kind, *size)), download, ready) {
+        if shared.report_download(
+            app.id,
+            revision,
+            planned.as_ref().map(|(_, kind, size)| (*kind, *size)),
+            planned.as_ref().map(|(path, _, size)| (path.clone(), *size)),
+            download,
+            ready,
+        ) {
             return;
         }
     }
@@ -2302,9 +2422,8 @@ fn planned_download(
     if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
         let platform = platform?;
         let selected = selected_nightly(app, shared, platform).ok()?;
-        let asset = listed_nightly_asset(app, &selected.release, platform).ok()?;
-        crate::nightly_profile::validate_download(paths, asset).ok()?;
-        return Some((install::download_path(paths, asset), crate::nightly_profile::for_app(app, platform).ok()?.kind(), asset.size));
+        crate::nightly_profile::validate_download(paths, &selected.asset).ok()?;
+        return Some((install::download_path(paths, &selected.asset), selected.kind, selected.asset.size));
     }
     let release = shared.latest.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned()?;
     let existing = shared.installed.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
@@ -3032,27 +3151,21 @@ impl Backend for NativeBackend {
                     return;
                 }
                 Command::Reveal { app } => {
-                    let result = CraftApp::by_id(app).ok_or_else(|| "Unknown nightly app.".to_owned()).and_then(|definition| {
-                        let record = self
-                            .shared
-                            .manifest
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .apps
-                            .get(app)
-                            .cloned()
-                            .ok_or("No owned nightly copy is recorded.")?;
-                        crate::nightly::owned_installation(
-                            definition,
-                            &record,
-                            &self.paths,
-                            self.platform.ok_or("This nightly platform is not supported.")?,
-                        )?;
-                        crate::process::reveal(&record.path)
-                    });
-                    if let Err(error) = result {
-                        self.shared.emit(Event::Notice { app: app.clone(), result: Err(error) });
-                    }
+                    let shared = self.shared.clone();
+                    let paths = self.paths.clone();
+                    let platform = self.platform;
+                    let app = app.clone();
+                    let record = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).apps.get(&app).cloned();
+                    (self.spawn)(Box::new(move || {
+                        let result = CraftApp::by_id(&app).ok_or_else(|| "Unknown nightly app.".to_owned()).and_then(|definition| {
+                            let record = record.ok_or("No owned nightly copy is recorded.")?;
+                            let platform = platform.ok_or("This nightly platform is not supported.")?;
+                            crate::nightly::reveal(definition, &record, &paths, platform)
+                        });
+                        if let Err(error) = result {
+                            shared.emit(Event::Notice { app, result: Err(error) });
+                        }
+                    }));
                     return;
                 }
                 _ => {}
@@ -3096,10 +3209,23 @@ impl Backend for NativeBackend {
                 }
             }
             Command::Cancel { app } => {
-                let running = self.shared.jobs.lock().unwrap_or_else(PoisonError::into_inner).get(&app).cloned();
+                // Capture admission and the revision together, before a later job can retire.
+                let (running, generation) = {
+                    let process = self.shared.lifecycle.jobs.lock().unwrap_or_else(PoisonError::into_inner);
+                    let jobs = self.shared.jobs.lock().unwrap_or_else(PoisonError::into_inner);
+                    (jobs.get(&app).or_else(|| process.get(&self.shared.job_key(&app))).cloned(), self.shared.job_revision(&app))
+                };
                 match running {
                     Some(stop) => stop.cancel(),
                     // A paused download, or one kept after a failed install: throw the file away.
+                    None if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly => {
+                        let shared = self.shared.clone();
+                        let target =
+                            shared.download_sizes.lock().unwrap_or_else(PoisonError::into_inner).get(&app).and_then(|cached| cached.target.clone());
+                        if let Some(target) = target {
+                            (self.spawn)(Box::new(move || shared.cancel_reported_download(&app, target, generation)));
+                        }
+                    }
                     None => {
                         if let Some(def) = CraftApp::by_id(&app)
                             && let Some((dest, _, size)) = planned_download(def, &self.shared, &self.paths, self.platform, &self.options())
@@ -5230,7 +5356,7 @@ prerelease = true
         // Configuration now replans off the UI thread; observe the new answer before testing stale reports.
         wait_until(|| backend.download_size(APP) == Some((PackageKind::PortableZip, 200)));
         backend.poll();
-        assert!(!backend.shared.report_download(APP, old_revision, Some((PackageKind::Msi, 100)), None, false));
+        assert!(!backend.shared.report_download(APP, old_revision, Some((PackageKind::Msi, 100)), None, None, false));
         assert!(!backend.poll().iter().any(|event| matches!(event, Event::Paused { app, .. } | Event::ReadyToInstall { app, .. } if app == APP)));
         assert_eq!(backend.download_size(APP), Some((PackageKind::PortableZip, 200)));
         backend.shared.installed.lock().unwrap().insert(
@@ -5307,7 +5433,7 @@ prerelease = true
         let fresh = backend.download_size(APP).unwrap();
         assert_eq!(fresh.1, 300);
         backend.poll();
-        assert!(!backend.shared.report_download(APP, old_revision, old_plan, None, false));
+        assert!(!backend.shared.report_download(APP, old_revision, old_plan, None, None, false));
         assert!(backend.poll().is_empty());
         assert_eq!(backend.download_size(APP), Some(fresh));
     }
@@ -5326,6 +5452,65 @@ prerelease = true
         backend.send(Command::Cancel { app: APP.to_string() });
         assert!(!dest.exists());
         assert_eq!(last_ready(backend.poll()), Some(false));
+    }
+
+    #[test]
+    fn nightly_cancel_preserves_reported_target_across_invalidation() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = shared();
+        let target = (dir.path().join("kept"), 3);
+        std::fs::write(&target.0, b"old").unwrap();
+        let revision = shared.download_revision(APP);
+        assert!(shared.report_download(APP, revision, None, Some(target.clone()), None, true));
+        shared.invalidate_download_size(APP);
+        assert_eq!(shared.download_sizes.lock().unwrap()[APP].target.as_ref(), Some(&target));
+        shared.events.lock().unwrap().clear();
+        shared.cancel_reported_download(APP, target.clone(), 0);
+        assert!(!target.0.exists());
+        assert_eq!(last_ready(std::mem::take(&mut *shared.events.lock().unwrap())), Some(false));
+    }
+
+    #[test]
+    fn nightly_cancel_does_not_clear_a_new_reported_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = shared();
+        let old = (dir.path().join("old"), 3);
+        let new = (dir.path().join("new"), 3);
+        std::fs::write(&old.0, b"old").unwrap();
+        std::fs::write(&new.0, b"new").unwrap();
+        let revision = shared.download_revision(APP);
+        assert!(shared.report_download(APP, revision, None, Some(old.clone()), None, true));
+        shared.invalidate_download_size(APP);
+        let revision = shared.download_revision(APP);
+        assert!(shared.report_download(APP, revision, None, Some(new.clone()), None, true));
+        shared.events.lock().unwrap().clear();
+        shared.cancel_reported_download(APP, old.clone(), 0);
+        assert!(!old.0.exists());
+        assert!(new.0.exists());
+        assert!(shared.events.lock().unwrap().is_empty());
+        assert_eq!(shared.download_sizes.lock().unwrap()[APP].target.as_ref(), Some(&new));
+    }
+
+    #[test]
+    fn nightly_cancel_does_not_delete_a_later_jobs_kept_download() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = shared();
+        state.channel = artcraft_launcher_core::nightly::InstallChannel::Nightly;
+        let shared = Arc::new(state);
+        let target = (dir.path().join("kept"), 3);
+        std::fs::write(&target.0, b"old").unwrap();
+        let revision = shared.download_revision(APP);
+        assert!(shared.report_download(APP, revision, None, Some(target.clone()), None, true));
+        let generation = shared.job_revision(APP);
+        assert!(shared.reserve_job(APP, Arc::new(Stop::default())) == Admission::Reserved);
+        let guard = JobGuard { shared: shared.clone(), app_id: APP.to_string() };
+        std::fs::write(&target.0, b"new").unwrap();
+        assert!(shared.report_download(APP, revision, None, Some(target.clone()), None, true));
+        drop(guard);
+        shared.events.lock().unwrap().clear();
+        shared.cancel_reported_download(APP, target.clone(), generation);
+        assert_eq!(std::fs::read(&target.0).unwrap(), b"new");
+        assert!(shared.events.lock().unwrap().is_empty());
     }
 
     #[test]
@@ -5424,15 +5609,15 @@ prerelease = true
 
         publish_detected(CraftApp::by_id(APP).unwrap(), Some(copy("0.4.0")), &backend.shared, Some(platform));
         assert_eq!(backend.download_size(APP), None);
-        assert!(!backend.shared.report_download(APP, revision, plan, None, false));
+        assert!(!backend.shared.report_download(APP, revision, plan, None, None, false));
         let revision = backend.shared.download_revision(APP);
-        assert!(backend.shared.report_download(APP, revision, plan, None, false));
+        assert!(backend.shared.report_download(APP, revision, plan, None, None, false));
         publish_detected(CraftApp::by_id(APP).unwrap(), Some(copy("0.4.0")), &backend.shared, Some(platform));
         assert_eq!(backend.download_size(APP), plan);
 
         publish_detected(CraftApp::by_id(APP).unwrap(), Some(copy("0.5.0")), &backend.shared, Some(platform));
         assert_eq!(backend.download_size(APP), None);
-        assert!(!backend.shared.report_download(APP, revision, plan, None, false));
+        assert!(!backend.shared.report_download(APP, revision, plan, None, None, false));
     }
 
     #[test]
@@ -5695,11 +5880,14 @@ fn store_nightly_manifest(shared: &Shared, manifest: Manifest) {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct NightlySelection {
     release: Release,
+    asset: Asset,
+    kind: PackageKind,
     generation: u64,
 }
 
 fn selected_nightly(app: &CraftApp, shared: &Shared, platform: Platform) -> Result<NightlySelection, String> {
-    if !shared.options.lock().unwrap_or_else(PoisonError::into_inner).nightly_enabled {
+    let options = shared.options.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    if !options.nightly_enabled {
         return Err("Developer build installs and updates are off. Retained copies and data are kept.".into());
     }
     let state = shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -5717,8 +5905,11 @@ fn selected_nightly(app: &CraftApp, shared: &Shared, platform: Platform) -> Resu
     if state.record(&crate::nightly_lookup::key(app, platform)).tag.as_deref() != Some(listing.release.tag.as_str()) {
         return Err("The cached Developer Build does not match the last catalog check. Refresh before installing.".into());
     }
-    listed_nightly_asset(app, &listing.release, platform)?;
-    Ok(NightlySelection { release: listing.release, generation: state.generation })
+    let existing = shared.installed.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
+    let record = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).apps.get(app.id).cloned();
+    let (asset, kind) =
+        listed_nightly_package(app, &listing.release, platform, &options, existing.as_ref(), record.as_ref(), &shared.last_system_kinds())?;
+    Ok(NightlySelection { asset: asset.clone(), kind, release: listing.release, generation: state.generation })
 }
 
 struct NightlyDetectionSnapshot {

@@ -407,3 +407,147 @@ fn unavailable_https_keeps_unstarted_apps_due() {
             .any(|event| matches!(event,Event::Notice {result:Err(why),..} if why.contains("Secure Nightly connections")))
     );
 }
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[test]
+fn nightly_install_plan_and_planned_download_honor_settings_and_flatpak_first_default() {
+    use serde_json::json;
+    use sha2::{Digest, Sha256};
+
+    let (_temp, shared, paths, platform) = fixture();
+    let tag = "v1.0.0-nightly.20261120.42.1.gabcdefabcdef";
+    let ver = artcraft_launcher_core::version::parse(tag).unwrap();
+    let prefix = format!("https://github.com/{}/releases/download/{tag}/", app().repo);
+    let sha_a = "a".repeat(64);
+    let sha_b = "b".repeat(64);
+    let mut artifacts_json = Vec::new();
+    let mut assets = Vec::new();
+    for (format, suffix, size) in [
+        ("flatpak", "linux-x86_64.flatpak", 500_u64),
+        ("deb", "linux-x86_64.deb", 400_u64),
+        ("appimage", "linux-x86_64.AppImage", 350_u64),
+        ("tar_gz", "linux-x86_64-nightly.tar.gz", 300_u64),
+    ] {
+        let name = format!("photocraft-{ver}-{suffix}");
+        let sig_name = format!("{name}.asc");
+        let url = format!("{prefix}{name}");
+        let sig_url = format!("{prefix}{sig_name}");
+        artifacts_json.push(json!({
+            "target": {"os": "linux", "arch": "x86_64", "format": format},
+            "asset": {"name": name, "url": url, "size": size, "sha256": sha_a},
+            "signature": {"name": sig_name, "url": sig_url, "size": 64, "sha256": sha_b},
+            "isolation": {"package_identity": "ai.storyteller.photocraft.nightly", "profile_contract": "nightly", "profile_version": 1, "associations": "none"}
+        }));
+        assets.push(Asset { name, url, size, sha256: Some(sha_a.clone()) });
+        assets.push(Asset { name: sig_name, url: sig_url, size: 64, sha256: Some(sha_b.clone()) });
+    }
+    let body = serde_json::to_vec(&json!({
+        "schema": "craft-nightly/v2",
+        "channel": "nightly",
+        "app": "photocraft",
+        "repository": app().repo,
+        "tag": tag,
+        "source_commit": "abcdefabcdefabcdefabcdefabcdefabcdefabcd",
+        "published_at": 1795190400_i64,
+        "artifacts": artifacts_json,
+    }))
+    .unwrap();
+    assets.push(Asset {
+        name: "NIGHTLY.json".into(),
+        url: format!("{prefix}NIGHTLY.json"),
+        size: body.len() as u64,
+        sha256: Some(format!("{:x}", Sha256::digest(&body))),
+    });
+    let release = Release { tag: tag.into(), version: Some(ver), prerelease: true, published_at: Some(1795190400), assets, ..Default::default() };
+    let verified = crate::nightly::verified_descriptor(app(), release, &body, platform).unwrap().unwrap();
+    let key = nightly_lookup::key(app(), platform);
+    let now = crate::now();
+    {
+        let mut state = shared.nightly_state.lock().unwrap();
+        state.begin(std::slice::from_ref(&key), &Default::default(), now, true, true);
+        state.attempt(&key, now);
+    }
+    *shared.system.lock().unwrap() = Some((
+        Instant::now(),
+        install::SystemKinds { available: vec![PackageKind::Deb, PackageKind::Flatpak, PackageKind::AppImage], can_pacman: false },
+    ));
+    finish_nightly_result(app(), platform, 0, Outcome::Verified(Box::new(verified)), Origin::GitHub, &shared, &paths);
+    shared.nightly_state.lock().unwrap().finish();
+
+    // Default (empty Settings kinds) picks Flatpak first.
+    let plan = nightly_install_plan(app(), &shared, &paths, Some(platform)).unwrap();
+    assert_eq!(plan.artifact.kind, PackageKind::Flatpak);
+    let options = shared.options.lock().unwrap().clone();
+    let (_, kind, size) = planned_download(app(), &shared, &paths, Some(platform), &options).unwrap();
+    assert_eq!((kind, size), (PackageKind::Flatpak, 500));
+
+    // The AppImage-host UI forwards an empty preference when automatic, but an explicit
+    // AppImage choice overrides Flatpak and uses its own download size.
+    shared.options.lock().unwrap().kinds = vec![PackageKind::AppImage];
+    let plan = nightly_install_plan(app(), &shared, &paths, Some(platform)).unwrap();
+    assert_eq!(plan.artifact.kind, PackageKind::AppImage);
+    let options = shared.options.lock().unwrap().clone();
+    let (_, kind, size) = planned_download(app(), &shared, &paths, Some(platform), &options).unwrap();
+    assert_eq!((kind, size), (PackageKind::AppImage, 350));
+
+    // Settings override picks Deb.
+    shared.options.lock().unwrap().kinds = vec![PackageKind::Deb];
+    let plan = nightly_install_plan(app(), &shared, &paths, Some(platform)).unwrap();
+    assert_eq!(plan.artifact.kind, PackageKind::Deb);
+    let options = shared.options.lock().unwrap().clone();
+    let (_, kind, size) = planned_download(app(), &shared, &paths, Some(platform), &options).unwrap();
+    assert_eq!((kind, size), (PackageKind::Deb, 400));
+
+    // Unowned program folder blocks TarGz (private folder) but does not block Flatpak.
+    std::fs::create_dir_all(paths.apps().join("photocraft")).unwrap();
+    shared.options.lock().unwrap().kinds = vec![PackageKind::TarGz];
+    assert!(nightly_install_plan(app(), &shared, &paths, Some(platform)).is_err());
+    shared.options.lock().unwrap().kinds = vec![PackageKind::Flatpak];
+    assert_eq!(nightly_install_plan(app(), &shared, &paths, Some(platform)).unwrap().artifact.kind, PackageKind::Flatpak);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[test]
+fn nightly_cancel_without_active_job_discards_off_ui_thread_while_active_job_cancels_immediately() {
+    let (_temp, shared, paths, platform) = fixture();
+    complete(&shared, &paths, platform, 20);
+    let plan = nightly_install_plan(app(), &shared, &paths, Some(platform)).unwrap();
+    let dest = install::download_path(&paths, &plan.artifact.asset);
+    std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+    std::fs::write(&dest, vec![0u8; plan.artifact.asset.size as usize]).unwrap();
+
+    type Task = Box<dyn FnOnce() + Send>;
+    let queued: Arc<Mutex<Vec<Task>>> = Arc::new(Mutex::new(Vec::new()));
+    let target = queued.clone();
+    let mut backend = NativeBackend {
+        shared: shared.clone(),
+        paths: paths.clone(),
+        http: None,
+        source: None,
+        platform: Some(platform),
+        pins: None,
+        spawn: Arc::new(move |task| target.lock().unwrap().push(task)),
+    };
+    // Publish the exact download shown by the UI before Cancel.
+    report_partial(app(), &shared, &paths, Some(platform));
+    // No active job: Cancel queues the discard on the worker rather than probing on the UI thread.
+    backend.send(Command::Cancel { app: "photocraft".into() });
+    assert_eq!(queued.lock().unwrap().len(), 1, "discard work must run off the UI thread");
+    assert!(dest.exists(), "file is discarded by the worker, not synchronously on the UI thread");
+    // A new selection arrives before the discard runs. Its download is not the cancelled file.
+    let newer = dest.with_file_name("newer-nightly.bin");
+    std::fs::write(&newer, b"new").unwrap();
+    shared.invalidate_download_size(app().id);
+    let revision = shared.download_revision(app().id);
+    assert!(shared.report_download(app().id, revision, Some((PackageKind::TarGz, 3)), Some((newer.clone(), 3)), None, true));
+    queued.lock().unwrap().remove(0)();
+    assert!(!dest.exists());
+    assert_eq!(std::fs::read(&newer).unwrap(), b"new");
+
+    // Active job: Cancel signals Stop immediately without spawning a discard worker.
+    let stop = Arc::new(Stop::default());
+    shared.jobs.lock().unwrap().insert("photocraft".into(), stop.clone());
+    backend.send(Command::Cancel { app: "photocraft".into() });
+    assert!(stop.check().is_err(), "active job must be cancelled immediately");
+    assert!(queued.lock().unwrap().is_empty());
+}
