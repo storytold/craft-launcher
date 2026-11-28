@@ -419,3 +419,94 @@ fn catalog_selection_keeps_flatpak_first_settings_and_exact_queued_package_ident
         assert!(!backend.paths.manifest().exists());
     }
 }
+
+#[test]
+fn review_inflight_delayed_descriptor_for_a_cannot_invalidate_newly_published_b_or_attach_its_backoff() {
+    for server_error in [false, true] {
+        let (_temp, mut backend, requests) = setup();
+        let (url, body, _) = selection(&backend, 20);
+        let publisher = NativeBackend {
+            shared: backend.shared.clone(),
+            paths: backend.paths.clone(),
+            http: None,
+            source: None,
+            platform: backend.platform,
+            pins: None,
+            spawn: Arc::new(|_| panic!("publication fixture does not spawn")),
+        };
+        backend.http = Some(Http::new().unwrap().with_test_transport(requests.clone(), move |_, _| {
+            // A's request has started; publish B before allowing A's response to arrive.
+            selection(&publisher, 30);
+            if server_error {
+                Err(FeedError { why: "A is rate limited".into(), throttled: true, retry_after: Some(3600) })
+            } else {
+                Ok(Some(body.clone()))
+            }
+        }));
+        assert!(backend.start_job(app().id, Work::Install(None)));
+        assert_eq!(*requests.lock().unwrap(), [url]);
+        let selected = selected_nightly(app(), &backend.shared, backend.platform.unwrap()).unwrap();
+        assert!(selected.release.tag.contains(".30.1."));
+        let record = backend.shared.nightly_state.lock().unwrap().record(&nightly_lookup::key(app(), backend.platform.unwrap()));
+        assert!(record.complete);
+        assert!(record.message.is_none());
+        assert!(record.retry_at.is_none(), "A cannot attach a retry deadline to B");
+        assert_eq!(
+            installable_event(app(), &backend.shared, backend.platform, None),
+            Some(Event::Installable { app: app().id.into(), installable: true })
+        );
+        assert!(!backend.paths.manifest().exists());
+    }
+}
+
+#[test]
+fn review_inflight_cancel_during_descriptor_response_is_job_local_and_keeps_the_catalog_offer_eligible() {
+    for server_error in [false, true] {
+        let (_temp, mut backend, requests) = setup();
+        let (url, body, _) = selection(&backend, 20);
+        let before = selected_nightly(app(), &backend.shared, backend.platform.unwrap()).unwrap();
+        let shared = backend.shared.clone();
+        backend.http = Some(Http::new().unwrap().with_test_transport(requests.clone(), move |_, _| {
+            shared.jobs.lock().unwrap().get(app().id).unwrap().cancel();
+            if server_error {
+                Err(FeedError { why: "cancelled request returned a limit".into(), throttled: true, retry_after: Some(3600) })
+            } else {
+                Ok(Some(body.clone()))
+            }
+        }));
+        assert!(backend.start_job(app().id, Work::Install(None)));
+        assert_eq!(*requests.lock().unwrap(), [url]);
+        assert_eq!(selected_nightly(app(), &backend.shared, backend.platform.unwrap()).unwrap(), before);
+        let record = backend.shared.nightly_state.lock().unwrap().record(&nightly_lookup::key(app(), backend.platform.unwrap()));
+        assert!(record.complete && record.message.is_none() && record.retry_at.is_none());
+        assert!(
+            backend
+                .shared
+                .events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|event| matches!(event, Event::JobFinished { result: Err(why), .. } if why == artcraft_launcher_core::protocol::CANCELLED))
+        );
+        assert!(!backend.paths.manifest().exists());
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn review_inflight_format_change_during_descriptor_response_cannot_invalidate_the_current_format_offer() {
+    let (_temp, mut backend, requests) = setup();
+    let (url, _) = multi_format_selection(&backend);
+    backend.shared.options.lock().unwrap().kinds = vec![PackageKind::AppImage];
+    let shared = backend.shared.clone();
+    backend.http = Some(Http::new().unwrap().with_test_transport(requests.clone(), move |_, _| {
+        shared.options.lock().unwrap().kinds = vec![PackageKind::TarGz];
+        Err(FeedError { why: "old format request was limited".into(), throttled: true, retry_after: Some(3600) })
+    }));
+    assert!(backend.start_job(app().id, Work::Install(None)));
+    assert_eq!(*requests.lock().unwrap(), [url]);
+    assert_eq!(selected_nightly(app(), &backend.shared, backend.platform.unwrap()).unwrap().kind, PackageKind::TarGz);
+    let record = backend.shared.nightly_state.lock().unwrap().record(&nightly_lookup::key(app(), backend.platform.unwrap()));
+    assert!(record.complete && record.retry_at.is_none() && record.message.is_none());
+    assert!(!backend.paths.manifest().exists());
+}
