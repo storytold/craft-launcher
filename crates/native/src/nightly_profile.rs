@@ -213,24 +213,74 @@ impl Adapter {
     pub(crate) const PhotoCraftMacV1: Self = Self(&CAPABILITIES[2]);
 }
 
+/// Map a Linux nightly descriptor format string to its [`PackageKind`].
+pub(crate) fn linux_format_kind(format: &str) -> Option<PackageKind> {
+    match format {
+        "flatpak" => Some(PackageKind::Flatpak),
+        "deb" => Some(PackageKind::Deb),
+        "rpm" => Some(PackageKind::Rpm),
+        "appimage" => Some(PackageKind::AppImage),
+        "arch_pkg" => Some(PackageKind::ArchPkg),
+        "tar_gz" => Some(PackageKind::TarGz),
+        _ => None,
+    }
+}
+
+/// Source-owned Linux x86_64 nightly asset filename suffix for `kind`.
+pub(crate) fn linux_format_suffix(kind: PackageKind) -> Option<&'static str> {
+    match kind {
+        PackageKind::Flatpak => Some("linux-x86_64-nightly.flatpak"),
+        PackageKind::Deb => Some("linux-x86_64-nightly.deb"),
+        PackageKind::Rpm => Some("linux-x86_64-nightly.rpm"),
+        PackageKind::AppImage => Some("linux-x86_64-nightly.AppImage"),
+        PackageKind::ArchPkg => Some("linux-x86_64-nightly.pkg.tar.zst"),
+        PackageKind::TarGz => Some("linux-x86_64-nightly.tar.gz"),
+        _ => None,
+    }
+}
+
 /// A known row is not a substitute for the caller's verified descriptor or archive checks.
-pub(crate) fn adapter(app: &CraftApp, release: &Release, artifact: &Artifact, platform: Platform) -> Result<Adapter, String> {
+pub(crate) fn adapter_for_artifact(
+    app: &CraftApp,
+    release: &Release,
+    artifact: &Artifact,
+    platform: Platform,
+) -> Result<(Adapter, PackageKind), String> {
     let version = release.version.as_ref().ok_or("The nightly has no parsed build version.")?;
-    let row = CAPABILITIES.iter().find(|row| {
-        app.kind == artcraft_launcher_core::catalog::AppKind::Official
-            && app.id == row.app
-            && app.repo == row.repository
-            && platform == row.platform
-            && artifact.target.os == row.os
-            && artifact.target.arch == row.arch
-            && artifact.target.format == row.format
-            && artifact.isolation.package_identity == row.package
-            && artifact.isolation.profile_contract == row.profile
-            && artifact.isolation.profile_version == row.profile_version
-            && artifact.isolation.associations == "none"
-            && artifact.asset.name == format!("{}-{version}-{}", row.app, row.suffix)
+    let found = CAPABILITIES.iter().find_map(|row| {
+        if app.kind != artcraft_launcher_core::catalog::AppKind::Official
+            || app.id != row.app
+            || app.repo != row.repository
+            || platform != row.platform
+            || artifact.target.os != row.os
+            || artifact.target.arch != row.arch
+            || artifact.isolation.package_identity != row.package
+            || artifact.isolation.profile_contract != row.profile
+            || artifact.isolation.profile_version != row.profile_version
+            || artifact.isolation.associations != "none"
+        {
+            return None;
+        }
+        let (kind, suffix) = if row.platform.os == Os::Linux {
+            let kind = linux_format_kind(&artifact.target.format)?;
+            let suffix = linux_format_suffix(kind)?;
+            (kind, suffix)
+        } else {
+            if artifact.target.format != row.format {
+                return None;
+            }
+            (Adapter(row).kind(), row.suffix)
+        };
+        (artifact.asset.name == format!("{}-{version}-{suffix}", row.app)).then_some((Adapter(row), kind))
     });
-    row.map(Adapter).ok_or_else(|| "This app, target or profile has no separate nightly adapter.".into()).and_then(configured_for_new_install)
+    let (adapter, kind) = found.ok_or_else(|| "This app, target or profile has no separate nightly adapter.".to_string())?;
+    Ok((configured_for_new_install(adapter)?, kind))
+}
+
+/// A known row is not a substitute for the caller's verified descriptor or archive checks.
+#[cfg(test)]
+pub(crate) fn adapter(app: &CraftApp, release: &Release, artifact: &Artifact, platform: Platform) -> Result<Adapter, String> {
+    adapter_for_artifact(app, release, artifact, platform).map(|(adapter, _)| adapter)
 }
 
 /// Admission for new discovery/install, separate from retained-copy management.
@@ -454,19 +504,73 @@ impl Adapter {
         self.0.display
     }
 
+    /// The Nightly reverse-DNS package identifier (`ai.storyteller.<app>.nightly`).
+    #[cfg(any(target_os = "linux", test))]
+    pub(crate) fn package_id(self) -> &'static str {
+        self.0.package
+    }
+
+    /// The Linux distro package name (`<app>-nightly`) for `.deb`, `.rpm`, and `.pkg.tar.zst`.
+    #[cfg(any(target_os = "linux", test))]
+    pub(crate) fn linux_system_package(self) -> String {
+        format!("{}-nightly", self.0.app)
+    }
+
+    /// The system binary path (`/usr/bin/<app>-nightly`) for Linux distro nightly packages.
+    #[cfg(any(target_os = "linux", test))]
+    pub(crate) fn linux_system_binary(self) -> PathBuf {
+        PathBuf::from("/usr/bin").join(self.linux_system_package())
+    }
+
+    /// The filename of the private AppImage stored under `paths.apps().join(app.id)`.
+    pub(crate) fn appimage_name(self) -> String {
+        format!("{}-nightly.AppImage", self.0.app)
+    }
+
+    /// The relative executable path inside `paths.apps().join(app.id)` for a private program-folder install.
+    pub(crate) fn record_executable(self, kind: PackageKind) -> PathBuf {
+        if self.0.platform.os == Os::Linux && kind == PackageKind::AppImage {
+            PathBuf::from(self.appimage_name())
+        } else {
+            self.executable().to_path_buf()
+        }
+    }
+
+    /// Source-owned asset suffix for `kind` on this adapter's platform.
+    pub(crate) fn expected_suffix(self, kind: PackageKind) -> Option<&'static str> {
+        if self.0.platform.os == Os::Linux {
+            linux_format_suffix(kind)
+        } else if kind == self.kind() {
+            Some(self.0.suffix)
+        } else {
+            None
+        }
+    }
+
+    /// Whether this adapter admits `kind` on its platform.
+    pub(crate) fn supports_kind(self, kind: PackageKind) -> bool {
+        self.expected_suffix(kind).is_some()
+    }
+
     /// The row already owns the filename, but bind it again at the install boundary. The
     /// stable asset parser intentionally does not recognize these dedicated nightly flavors.
-    pub(crate) fn bind_release(self, release: &Release, asset: &artcraft_launcher_core::Asset) -> Result<(), String> {
+    pub(crate) fn bind_release_for_kind(self, kind: PackageKind, release: &Release, asset: &artcraft_launcher_core::Asset) -> Result<(), String> {
         let row = self.0;
         let version = release.version.as_ref().ok_or("The nightly has no exact version.")?;
+        let suffix = self.expected_suffix(kind).ok_or("The nightly package format is unsupported on this platform.")?;
         if version.pre.as_str().split('.').next() != Some("nightly")
-            || asset.name != format!("{}-{version}-{}", row.app, row.suffix)
+            || asset.name != format!("{}-{version}-{suffix}", row.app)
             || artcraft_launcher_core::version::parse(&release.tag).as_ref() != Some(version)
             || asset.url != format!("https://github.com/{}/releases/download/{}/{}", row.repository, release.tag, asset.name)
         {
             return Err("The nightly payload does not match its source-owned target and exact release.".into());
         }
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bind_release(self, release: &Release, asset: &artcraft_launcher_core::Asset) -> Result<(), String> {
+        self.bind_release_for_kind(self.kind(), release, asset)
     }
 
     pub(crate) fn app(self) -> &'static str {
@@ -493,11 +597,40 @@ impl Adapter {
 
     pub(crate) fn validate_record(self, paths: &Paths, record: &crate::manifest::Record) -> Result<(), String> {
         validate_paths(paths)?;
-        if record.kind != self.kind()
-            || record.needs_root
+        if !self.supports_kind(record.kind)
             || !artcraft_launcher_core::version::parse(&record.version)
                 .is_some_and(|version| version.pre.as_str().split('.').next() == Some("nightly"))
         {
+            return Err("The saved copy is not a valid nightly installation.".into());
+        }
+        #[cfg(target_os = "linux")]
+        if self.os() == Os::Linux {
+            match record.kind {
+                PackageKind::Flatpak => {
+                    if record.needs_root || record.path != Path::new(self.package_id()) || !record.files.is_empty() {
+                        return Err("The saved copy is not a valid user-scope nightly Flatpak installation.".into());
+                    }
+                    return crate::nightly_unix::validate_namespaces(self, paths);
+                }
+                PackageKind::Deb | PackageKind::Rpm | PackageKind::ArchPkg => {
+                    if !record.needs_root || record.path != self.linux_system_binary() || !record.files.is_empty() {
+                        return Err("The saved copy is not a valid nightly system package installation.".into());
+                    }
+                    return crate::nightly_unix::validate_namespaces(self, paths);
+                }
+                PackageKind::AppImage => {
+                    if record.needs_root {
+                        return Err("The saved copy is not a private nightly AppImage installation.".into());
+                    }
+                    let program = paths.apps().join(self.app());
+                    validate_tree(&paths.data, &program)?;
+                    return crate::nightly_unix::validate_record(self, paths, record);
+                }
+                PackageKind::TarGz => {}
+                _ => return Err("The saved copy is not a valid Linux nightly installation.".into()),
+            }
+        }
+        if record.kind != self.kind() || record.needs_root {
             return Err("The saved copy is not a private nightly portable installation.".into());
         }
         let program = paths.apps().join(self.app());
@@ -1045,5 +1178,38 @@ mod tests {
             assert_eq!(&args[3], paths.data.join("profiles").join(row.app).to_str().unwrap(), "{}", row.app);
         }
         assert!(!root.path().join("data").exists(), "building an argv performs no filesystem access");
+    }
+
+    #[test]
+    fn linux_formats_map_to_expected_kinds_suffixes_and_package_identities() {
+        let (app, release, mut artifact, platform) = cadcraft_fixture();
+        let version = release.version.as_ref().unwrap();
+        let row = for_app(app, platform).unwrap();
+        assert_eq!(row.package_id(), "ai.storyteller.cadcraft.nightly");
+        assert_eq!(row.linux_system_package(), "cadcraft-nightly");
+        assert_eq!(row.linux_system_binary(), PathBuf::from("/usr/bin/cadcraft-nightly"));
+        for (format, expected_kind, suffix) in [
+            ("flatpak", PackageKind::Flatpak, "linux-x86_64-nightly.flatpak"),
+            ("deb", PackageKind::Deb, "linux-x86_64-nightly.deb"),
+            ("rpm", PackageKind::Rpm, "linux-x86_64-nightly.rpm"),
+            ("appimage", PackageKind::AppImage, "linux-x86_64-nightly.AppImage"),
+            ("arch_pkg", PackageKind::ArchPkg, "linux-x86_64-nightly.pkg.tar.zst"),
+            ("tar_gz", PackageKind::TarGz, "linux-x86_64-nightly.tar.gz"),
+        ] {
+            assert_eq!(linux_format_kind(format), Some(expected_kind));
+            assert_eq!(linux_format_suffix(expected_kind), Some(suffix));
+            artifact.target.format = format.into();
+            artifact.asset.name = format!("cadcraft-{version}-{suffix}");
+            assert_eq!(adapter_for_artifact(app, &release, &artifact, platform), Ok((row, expected_kind)));
+            let asset = artcraft_launcher_core::Asset {
+                name: artifact.asset.name.clone(),
+                url: format!("https://github.com/{}/releases/download/{}/{}", app.repo, release.tag, artifact.asset.name),
+                ..Default::default()
+            };
+            assert!(row.bind_release_for_kind(expected_kind, &release, &asset).is_ok());
+            // Mismatched format/suffix is refused.
+            artifact.asset.name = format!("cadcraft-{version}-linux-x86_64-nightly.zip");
+            assert!(adapter_for_artifact(app, &release, &artifact, platform).is_err());
+        }
     }
 }

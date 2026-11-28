@@ -214,6 +214,7 @@ impl NightlyState {
 
     pub fn configure(&mut self, settings: &Settings) {
         let options = BackendOptions {
+            kinds: settings.preferred_kinds.clone(),
             nightly_enabled: self.discovering(settings.nightly_enabled),
             simultaneous_downloads: settings.simultaneous_downloads,
             ..Default::default()

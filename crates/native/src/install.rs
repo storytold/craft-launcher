@@ -173,6 +173,7 @@ pub fn install_at(
 
 pub(crate) fn install_nightly_at(
     verified: &crate::nightly::VerifiedRelease,
+    artifact: &crate::nightly::VerifiedArtifact,
     existing: Option<&Installed>,
     previous: Option<&Record>,
     job: &mut Job<'_>,
@@ -184,11 +185,11 @@ pub(crate) fn install_nightly_at(
     let request = InstallRequest {
         app,
         release: verified.release(),
-        asset: verified.asset(),
-        kind: profile.kind(),
+        asset: &artifact.asset,
+        kind: artifact.kind,
         existing,
         previous,
-        signature: verified.signature(),
+        signature: artifact.signature.as_ref(),
     };
     install_at_with_profile(request, job, commit, Some(profile), Some(lease))
 }
@@ -215,12 +216,13 @@ fn install_at_with_profile(
         // A typed caller cannot accidentally inherit stable destinations, package batches or
         // unrecorded-file replacement permission. Refuse before download or filesystem writes.
         if profile.app() != app.id
-            || kind != profile.kind()
+            || !profile.supports_kind(kind)
             || job.replace
             || job.downgrade.is_some()
             || job.batch.is_some()
             || job.install_locations.folder(app.id).is_some()
-            || existing.is_some_and(|installed| installed.source != InstallSource::Launcher || previous.is_none())
+            || existing.is_some_and(|installed| installed.externally_managed || previous.is_none())
+            || previous.is_some_and(|record| record.kind != kind)
         {
             return Err("The nightly install has no private portable context. No installed copy or data was changed.".into());
         }
@@ -252,7 +254,7 @@ fn install_at_with_profile(
     }
     match profile {
         Some(profile) => {
-            profile.admit_new()?.bind_release(release, asset)?;
+            profile.admit_new()?.bind_release_for_kind(kind, release, asset)?;
         }
         None => bind_artifact_version(app, release, asset)?,
     }
@@ -328,23 +330,75 @@ fn install_at_with_profile(
     let version = release.version_label();
     #[cfg(unix)]
     if let Some(profile) = profile {
-        return complete_nightly_install(&file, authenticated_file, |file| {
-            crate::nightly_unix::install(
-                crate::nightly_unix::Package {
-                    adapter: profile,
-                    file,
-                    version: &version,
-                    previous,
-                    paths: job.paths,
-                    archive_sha256: sha256.clone(),
-                    lease,
-                },
-                &mut |record| match commit.as_deref_mut() {
-                    Some(commit) => commit(record),
-                    None => Ok(()),
-                },
-            )
-        });
+        return complete_nightly_install(&file, authenticated_file, |verified_file| {
+            #[cfg_attr(not(target_os = "linux"), allow(clippy::match_single_binding))]
+            match kind {
+                #[cfg(target_os = "linux")]
+                PackageKind::Flatpak => {
+                    linux::install_package(PackageKind::Flatpak, verified_file, Some("user"), None, job.stop, &mut *job.phase)?;
+                    let record = Record {
+                        version: version.clone(),
+                        kind: PackageKind::Flatpak,
+                        path: PathBuf::from(profile.package_id()),
+                        installed_at: crate::now(),
+                        files: Vec::new(),
+                        needs_root: false,
+                    };
+                    if let Some(commit) = commit.as_deref_mut() {
+                        commit(&record)?;
+                    }
+                    Ok(record)
+                }
+                #[cfg(target_os = "linux")]
+                PackageKind::Deb | PackageKind::Rpm | PackageKind::ArchPkg => {
+                    linux::install_package(kind, verified_file, None, None, job.stop, &mut *job.phase)?;
+                    let record = Record {
+                        version: version.clone(),
+                        kind,
+                        path: profile.linux_system_binary(),
+                        installed_at: crate::now(),
+                        files: Vec::new(),
+                        needs_root: true,
+                    };
+                    if let Some(commit) = commit.as_deref_mut() {
+                        commit(&record)?;
+                    }
+                    Ok(record)
+                }
+                #[cfg(target_os = "linux")]
+                PackageKind::AppImage => crate::nightly_unix::install_appimage(
+                    crate::nightly_unix::Package {
+                        adapter: profile,
+                        file: verified_file,
+                        version: &version,
+                        previous,
+                        paths: job.paths,
+                        archive_sha256: sha256.clone(),
+                        lease,
+                    },
+                    &mut |record| match commit.as_deref_mut() {
+                        Some(commit) => commit(record),
+                        None => Ok(()),
+                    },
+                ),
+                _ => crate::nightly_unix::install(
+                    crate::nightly_unix::Package {
+                        adapter: profile,
+                        file: verified_file,
+                        version: &version,
+                        previous,
+                        paths: job.paths,
+                        archive_sha256: sha256.clone(),
+                        lease,
+                    },
+                    &mut |record| match commit.as_deref_mut() {
+                        Some(commit) => commit(record),
+                        None => Ok(()),
+                    },
+                ),
+            }
+        })
+        .map_err(|e| if e == CANCELLED { INSTALL_CANCELLED.to_string() } else { e });
     }
     let result = match kind {
         // No team to check the signature against: refuse rather than install it unchecked.

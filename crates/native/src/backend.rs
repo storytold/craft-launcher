@@ -1517,6 +1517,7 @@ fn finish_nightly_result(
     paths: &Paths,
 ) {
     use crate::nightly_lookup::Outcome;
+    let system = shared.system_kinds();
     let _reporting = shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
     let options = shared.options.lock().unwrap_or_else(PoisonError::into_inner);
     let mut state = shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1564,7 +1565,7 @@ fn finish_nightly_result(
             LatestRelease::Failed(error.why)
         }
     };
-    let installable = nightly_installable(app, shared, Some(platform), record.complete && state.fresh(&key, now));
+    let installable = nightly_installable(app, shared, Some(platform), &options, &system, record.complete && state.fresh(&key, now));
     shared.emit_all([
         Event::Installable { app: app.id.into(), installable },
         Event::Latest { app: app.id.into(), latest, from: origin },
@@ -1576,12 +1577,14 @@ fn finish_nightly_result(
 /// This reads only the Nightly namespace: it never asks a stable package manager or adoption probe.
 struct NightlyInstallPlan {
     verified: crate::nightly::VerifiedRelease,
+    artifact: crate::nightly::VerifiedArtifact,
     existing: Option<Installed>,
     previous: Option<crate::manifest::Record>,
 }
 
 fn nightly_install_plan(app: &CraftApp, shared: &Shared, paths: &Paths, platform: Option<Platform>) -> Result<NightlyInstallPlan, String> {
-    if !shared.options.lock().unwrap_or_else(PoisonError::into_inner).nightly_enabled {
+    let options = shared.options.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    if !options.nightly_enabled {
         return Err("Developer build installs and updates are off. Retained copies and data are kept.".into());
     }
     let platform = platform.ok_or("This nightly target is not supported on this system.")?;
@@ -1591,15 +1594,20 @@ fn nightly_install_plan(app: &CraftApp, shared: &Shared, paths: &Paths, platform
     if verified.adapter() != adapter {
         return Err("The verified nightly belongs to a different profile adapter.".into());
     }
-    crate::nightly_profile::validate_download(paths, verified.asset())?;
     let target = verified.release().version.as_ref().ok_or("The verified nightly has no exact version.")?;
     let record = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).apps.get(app.id).cloned();
     let existing = record.as_ref().map(|record| crate::nightly::owned_installation(app, record, paths, platform)).transpose()?;
+    let system = shared.system_kinds();
+    let artifact = verified
+        .select(&options.kinds, existing.as_ref(), record.as_ref(), &system)
+        .ok_or("No compatible nightly package format is available for this system.")?
+        .clone();
+    crate::nightly_profile::validate_download(paths, &artifact.asset)?;
     if let Some(installed) = existing.as_ref() {
         if installed.version.as_ref().is_none_or(|current| !version::is_update(target, current)) {
             return Err("The retained nightly is already at this version or newer; manual downgrades are not available.".into());
         }
-    } else {
+    } else if matches!(artifact.kind, PackageKind::TarGz | PackageKind::AppImage | PackageKind::PortableZip) {
         let program = paths.apps().join(app.id);
         match std::fs::symlink_metadata(&program) {
             Ok(_) => return Err("The private program folder already exists without an owned nightly record; it was left unchanged.".into()),
@@ -1607,7 +1615,7 @@ fn nightly_install_plan(app: &CraftApp, shared: &Shared, paths: &Paths, platform
             Err(error) => return Err(error.to_string()),
         }
     }
-    Ok(NightlyInstallPlan { verified, existing, previous: record })
+    Ok(NightlyInstallPlan { verified, artifact, existing, previous: record })
 }
 
 /// Runs only the verified private portable transaction; its commit can never update Stable's
@@ -1617,7 +1625,7 @@ fn run_nightly_install(app: &CraftApp, shared: &Shared, platform: Option<Platfor
     let adapter = crate::nightly_profile::for_app(app, platform.ok_or("This nightly platform is not supported.")?)?;
     let lease = crate::nightly_transaction::Lease::acquire(paths, adapter)?;
     store_nightly_manifest(shared, lease.manifest()?);
-    let NightlyInstallPlan { verified, existing, previous } = nightly_install_plan(app, shared, paths, platform)?;
+    let NightlyInstallPlan { verified, artifact, existing, previous } = nightly_install_plan(app, shared, paths, platform)?;
     let platform = platform.ok_or("This nightly platform is not supported.")?;
     let mut committed = false;
     let mut commit_record = |record: &crate::manifest::Record| {
@@ -1632,7 +1640,7 @@ fn run_nightly_install(app: &CraftApp, shared: &Shared, platform: Option<Platfor
         store_nightly_manifest(shared, updated);
         Ok(())
     };
-    let result = install::install_nightly_at(&verified, existing.as_ref(), previous.as_ref(), job, Some(&mut commit_record), &lease);
+    let result = install::install_nightly_at(&verified, &artifact, existing.as_ref(), previous.as_ref(), job, Some(&mut commit_record), &lease);
     // Even an error can follow a real atomic manifest replacement. Never report the old
     // in-memory record as authoritative after the transaction has classified that boundary.
     store_nightly_manifest(shared, lease.manifest()?);
@@ -2130,7 +2138,7 @@ fn planned_asset_on(
 /// [`install_plan`] an install makes, for the copy that is installed. Nothing is said until its
 /// release is known, or while nothing is installed (the UI only uses it for an installed copy).
 fn report_installable(app: &CraftApp, shared: &Shared, platform: Option<Platform>) {
-    let system = (shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable && shared.has_copy(app)).then(|| shared.system_kinds());
+    let system = (shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly || shared.has_copy(app)).then(|| shared.system_kinds());
     let _reporting = shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
     shared.emit_all(installable_event(app, shared, platform, system));
 }
@@ -2143,11 +2151,12 @@ fn installable_event(app: &CraftApp, shared: &Shared, platform: Option<Platform>
     if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
         // UI eligibility uses only typed tokens and the owned-detection cache. Admission and
         // workers validate the filesystem separately, before any reservation or mutation.
-        let enabled = shared.options.lock().unwrap_or_else(PoisonError::into_inner).nightly_enabled;
+        let options = shared.options.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let fresh = platform.is_some_and(|platform| {
             shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner).fresh(&crate::nightly_lookup::key(app, platform), crate::now())
         });
-        let installable = nightly_installable(app, shared, platform, enabled && fresh);
+        let system = system.unwrap_or_else(|| shared.last_system_kinds());
+        let installable = nightly_installable(app, shared, platform, &options, &system, options.nightly_enabled && fresh);
         return Some(Event::Installable { app: app.id.into(), installable });
     }
     let existing = shared.installed.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned()?;
@@ -2166,16 +2175,24 @@ fn installable_event(app: &CraftApp, shared: &Shared, platform: Option<Platform>
     Some(Event::Installable { app: app.id.to_string(), installable })
 }
 
-fn nightly_installable(app: &CraftApp, shared: &Shared, platform: Option<Platform>, enabled: bool) -> bool {
+fn nightly_installable(
+    app: &CraftApp,
+    shared: &Shared,
+    platform: Option<Platform>,
+    options: &BackendOptions,
+    system: &install::SystemKinds,
+    enabled: bool,
+) -> bool {
     let adapter = platform.and_then(|platform| crate::nightly_profile::for_app(app, platform).ok());
     let verified = shared.nightly_verified.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
-    let previous = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).apps.contains_key(app.id);
+    let record = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).apps.get(app.id).cloned();
     let existing = shared.installed.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
     enabled
         && adapter.zip(verified.as_ref()).is_some_and(|(adapter, verified)| {
             adapter == verified.adapter()
+                && verified.select(&options.kinds, existing.as_ref(), record.as_ref(), system).is_some()
                 && verified.release().version.as_ref().is_some_and(|target| {
-                    !previous
+                    record.is_none()
                         || existing
                             .as_ref()
                             .and_then(|installed| installed.version.as_ref())
@@ -2240,8 +2257,8 @@ fn planned_download(
 ) -> Option<(std::path::PathBuf, PackageKind, u64)> {
     if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
         let plan = nightly_install_plan(app, shared, paths, platform).ok()?;
-        let asset = plan.verified.asset();
-        return Some((install::download_path(paths, asset), plan.verified.adapter().kind(), asset.size));
+        let asset = &plan.artifact.asset;
+        return Some((install::download_path(paths, asset), plan.artifact.kind, asset.size));
     }
     let release = shared.latest.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned()?;
     let existing = shared.installed.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
