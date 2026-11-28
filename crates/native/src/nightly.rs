@@ -871,7 +871,7 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn linux_pending_package_op_reconciles_interrupted_installs_and_retries_removals() {
+    fn linux_pending_package_op_reconciles_interrupted_installs_and_upgrades() {
         use super::*;
         use artcraft_launcher_core::Arch;
         let app = CraftApp::by_id("photocraft").unwrap();
@@ -889,10 +889,6 @@ mod tests {
             files: Vec::new(),
             needs_root: false,
         };
-        let profile = adapter.profile_root(&paths).unwrap();
-        std::fs::create_dir_all(&profile).unwrap();
-        let sentinel = profile.join("prefs.json");
-        std::fs::write(&sentinel, b"keep nightly profile").unwrap();
 
         // Classify flatpak info stderr accurately.
         assert_eq!(classify_flatpak_info(true, ""), HostPackagePresence::Present);
@@ -944,6 +940,33 @@ mod tests {
             assert!(!package_version_matches(kind, &installed, &next.version), "{kind:?}");
             assert!(!package_version_matches(kind, "1.0.0", version), "{kind:?}");
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_pending_package_op_retries_removals_and_preserves_profile() {
+        use super::*;
+        use artcraft_launcher_core::Arch;
+        let app = CraftApp::by_id("photocraft").unwrap();
+        let platform = Platform { os: Os::Linux, arch: Arch::X64 };
+        let adapter = nightly_profile::for_app(app, platform).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let paths = Paths::under(&root).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+        let fp_rec = Record {
+            version: "1.0.0-nightly.20261120.10.1.gabcdefabcdef".into(),
+            kind: PackageKind::Flatpak,
+            path: std::path::PathBuf::from("ai.storyteller.photocraft.nightly"),
+            installed_at: 1,
+            files: Vec::new(),
+            needs_root: false,
+        };
+        let profile = adapter.profile_root(&paths).unwrap();
+        std::fs::create_dir_all(&profile).unwrap();
+        let sentinel = profile.join("prefs.json");
+        std::fs::write(&sentinel, b"keep nightly profile").unwrap();
+        let lease = crate::nightly_transaction::Lease::acquire(&paths, adapter).unwrap();
+        lease.publish(None, Some(&fp_rec)).unwrap();
 
         // Interrupted Remove: uninstall succeeds, commit fails -> pending op stays.
         let mut uninstall_calls = 0;
@@ -1001,14 +1024,14 @@ mod tests {
         assert!(committed);
         assert_eq!(uninstall_calls, 1, "must not re-run uninstall when absence is confirmed");
         assert!(load_pending_package_op(&paths, adapter).unwrap().is_none());
-        assert!(lease.manifest().unwrap().apps.get("photocraft").is_none());
+        assert!(!lease.manifest().unwrap().apps.contains_key("photocraft"));
         assert_eq!(std::fs::read(&sentinel).unwrap(), b"keep nightly profile");
 
         // Startup reconciliation of PendingPackageOp::Remove with confirmed Absent clears manifest too.
         lease.publish(None, Some(&fp_rec)).unwrap();
         save_pending_package_op(&paths, adapter, &PendingPackageOp::Remove { record: fp_rec.clone() }).unwrap();
         let cleaned = reconcile_pending_op_with(&paths, adapter, &lease, &mut |_| HostPackagePresence::Absent).unwrap().unwrap();
-        assert!(cleaned.apps.get("photocraft").is_none());
+        assert!(!cleaned.apps.contains_key("photocraft"));
         assert!(load_pending_package_op(&paths, adapter).unwrap().is_none());
     }
 }
