@@ -334,20 +334,18 @@ impl LauncherUi {
             } else {
                 None
             };
-            let mut choice = self.settings.preferred_kinds.first().copied().or(default_kind);
+            let inferred: Vec<_> = default_kind.into_iter().collect();
+            let explicit = self.settings.preferred_kinds_is_explicit(&inferred);
+            let original = if explicit { self.settings.preferred_kinds.first().copied() } else { None };
+            let mut choice = original;
             row(ui, tl!("Install new apps as"), 210.0, &mut |ui, label| {
-                let default_label = match default_kind {
-                    Some(k) => crate::i18n::t(k.label()),
-                    None => tl!("System package (recommended)"),
-                };
+                let default_label = tl!("Auto");
                 let shown = choice.map_or(default_label, |k| crate::i18n::t(k.label()));
                 egui::ComboBox::from_id_salt("kind")
                     .selected_text(shown)
                     .width(210.0)
                     .show_ui(ui, |ui| {
-                        if !is_flatpak && !is_appimage {
-                            ui.selectable_value(&mut choice, None, tl!("System package (recommended)"));
-                        }
+                        ui.selectable_value(&mut choice, None, default_label);
                         for k in [PackageKind::Deb, PackageKind::Rpm, PackageKind::ArchPkg, PackageKind::Flatpak, PackageKind::AppImage] {
                             ui.selectable_value(&mut choice, Some(k), crate::i18n::t(k.label()));
                         }
@@ -360,7 +358,10 @@ impl LauncherUi {
                     .response
                     .labelled_by(label);
             });
-            self.settings.preferred_kinds = choice.into_iter().collect();
+            if choice != original {
+                self.settings.preferred_kinds_explicit = Some(choice.is_some());
+                self.settings.preferred_kinds = choice.or(default_kind).into_iter().collect();
+            }
             note(ui, tl!("Updates always use the format an app was installed with."));
         });
     }
