@@ -187,6 +187,30 @@ mod linux {
         prepare_with(file, asset, signature, &bytes, paths, signer, GPG)
     }
 
+    /// Preserve the asset's real extension on the verified snapshot so system package installers
+    /// (`flatpak`, `apt-get`, `dnf`/`rpm`, `pacman`) recognize the format, and allow binary
+    /// OpenPGP `.sig` signatures for Arch packages (`.pkg.tar.zst`).
+    ///
+    /// The detached signature is written to a non-adjacent filename (`detached.sig` / `detached.asc`)
+    /// and deleted after `gpg --verify` succeeds so `pacman -U` does not attempt to verify an
+    /// adjacent `package.pkg.tar.zst.sig` against the host's pacman keyring after the launcher has
+    /// already cryptographically authenticated it against the pinned release key.
+    fn snapshot_names(asset_name: &str, signature_name: &str) -> (&'static str, &'static str, bool) {
+        if asset_name.ends_with(".flatpak") {
+            ("package.flatpak", "detached.asc", false)
+        } else if asset_name.ends_with(".deb") {
+            ("package.deb", "detached.asc", false)
+        } else if asset_name.ends_with(".rpm") {
+            ("package.rpm", "detached.asc", false)
+        } else if asset_name.ends_with(".AppImage") {
+            ("package.AppImage", "detached.asc", false)
+        } else if asset_name.ends_with(".pkg.tar.zst") {
+            ("package.pkg.tar.zst", "detached.sig", signature_name.ends_with(".sig"))
+        } else {
+            ("archive.tar.gz", "detached.asc", false)
+        }
+    }
+
     fn prepare_with(
         file: &Path,
         asset: &Asset,
@@ -201,15 +225,24 @@ mod linux {
             return Err(unavailable("The pinned Linux Nightly primary fingerprint is unavailable or malformed."));
         }
         armor(signer.public_key.as_bytes(), "PUBLIC KEY BLOCK", MAX_PUBLIC_KEY).map_err(unavailable)?;
+        let (snapshot_name, detached_name, binary_sig) = snapshot_names(&asset.name, &signature.name);
         // A signature that didn't arrive intact says nothing about the archive.
-        armor(bytes, "SIGNATURE", MAX_SIGNATURE_BYTES).map_err(unavailable)?;
+        if binary_sig {
+            if bytes.is_empty() || bytes.len() > MAX_SIGNATURE_BYTES {
+                return Err(unavailable("The Nightly binary detached signature is empty or oversized."));
+            }
+        } else {
+            armor(bytes, "SIGNATURE", MAX_SIGNATURE_BYTES).map_err(unavailable)?;
+        }
         if bytes.len() as u64 != signature.size || !format!("{:x}", Sha256::digest(bytes)).eq_ignore_ascii_case(&signature.sha256) {
             return Err(unavailable("The Nightly detached signature does not match its published size and checksum."));
         }
         crate::nightly_profile::validate_paths(paths).map_err(unavailable)?;
+        // Kept under `paths.cache` (never `/tmp`, which is sandbox-private in Flatpak) so
+        // `flatpak-spawn --host flatpak install --user ...` can read the authenticated file.
         std::fs::create_dir_all(&paths.cache).map_err(unavailable)?;
         let home = tempfile::Builder::new().prefix("nightly-auth-").tempdir_in(&paths.cache).map_err(unavailable)?;
-        let snapshot = home.path().join("archive.tar.gz");
+        let snapshot = home.path().join(snapshot_name);
         let mut input = std::fs::File::open(file).map_err(unavailable)?.take(asset.size.saturating_add(1));
         if asset.size == 0 || asset.size > MAX_ARCHIVE {
             return Err(refused("The Nightly archive exceeds its authentication limit."));
@@ -219,7 +252,7 @@ mod linux {
         drop(out);
         archive_matches(&snapshot, asset, copied, crate::http::sha256_file)?;
         let public_key = home.path().join("pinned-public.asc");
-        let detached = home.path().join("archive.tar.gz.asc");
+        let detached = home.path().join(detached_name);
         std::fs::write(&public_key, signer.public_key).map_err(unavailable)?;
         std::fs::write(&detached, bytes).map_err(unavailable)?;
         let imported = gpg(home.path(), &["--import".as_ref(), public_key.as_os_str()], program).map_err(unavailable)?;
@@ -228,6 +261,7 @@ mod linux {
         }
         let verified = gpg(home.path(), &["--verify".as_ref(), detached.as_os_str(), snapshot.as_os_str()], program).map_err(unavailable)?;
         status(&verified, signer.primary_fingerprint, crate::now())?;
+        let _ = std::fs::remove_file(&detached);
         Ok(VerifiedArchive { _home: home, file: snapshot })
     }
 

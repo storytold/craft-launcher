@@ -505,6 +505,19 @@ pub(crate) fn validate_record(adapter: Adapter, paths: &Paths, record: &Record) 
     validate_namespaces(adapter, paths)?;
     let root = paths.apps().join(adapter.app());
     directory(&root)?;
+    if adapter.os() == Os::Linux && record.kind == artcraft_launcher_core::PackageKind::AppImage {
+        let expected = root.join(adapter.appimage_name());
+        if record.path != expected || record.files != [expected] {
+            return Err("The nightly AppImage record does not own this program location.".into());
+        }
+        let meta = regular(&record.path)?;
+        if meta.permissions().mode() & 0o111 == 0 {
+            return Err("The nightly AppImage is not executable.".into());
+        }
+        #[cfg(target_os = "linux")]
+        elf_x86_64(&record.path)?;
+        return Ok(());
+    }
     if record.path != root.join(adapter.executable()) || record.files.len() > MAX_FILES || !record.files.contains(&record.path) {
         return Err("The nightly record does not own this program location.".into());
     }
@@ -538,9 +551,30 @@ fn verify_program(adapter: Adapter, root: &Path, version: &str) -> Result<(), St
 }
 
 pub(crate) fn approve(adapter: Adapter, paths: &Paths, record: &Record) -> Result<(), String> {
+    if adapter.os() == Os::Linux && record.kind == artcraft_launcher_core::PackageKind::AppImage {
+        let meta = regular(&record.path)?;
+        if meta.permissions().mode() & 0o111 == 0 {
+            return Err("The nightly AppImage is not executable.".into());
+        }
+        #[cfg(target_os = "linux")]
+        elf_x86_64(&record.path)?;
+        return Ok(());
+    }
     verify_program(adapter, &paths.apps().join(adapter.app()), &record.version)
 }
 
+pub(crate) fn validate_layout_for_kind(adapter: Adapter, kind: artcraft_launcher_core::PackageKind, files: &[PathBuf]) -> Result<(), String> {
+    if adapter.os() == Os::Linux && kind == artcraft_launcher_core::PackageKind::AppImage {
+        let expected = PathBuf::from(adapter.appimage_name());
+        if files != [expected] {
+            return Err("The nightly AppImage layout must contain only its single private executable.".into());
+        }
+        return Ok(());
+    }
+    layout(adapter, files, files)
+}
+
+#[cfg(test)]
 pub(crate) fn validate_layout(adapter: Adapter, files: &[PathBuf]) -> Result<(), String> {
     layout(adapter, files, files)
 }
@@ -633,6 +667,73 @@ pub(crate) fn install_with_checkpoints(
         commit(&record)?;
         committed = true;
         checkpoint(Checkpoint::AfterCommit)
+    })();
+    preparation.finish(transaction, held, committed)?;
+    Ok(record)
+}
+
+/// Transactional install of a verified Linux Nightly AppImage into the private program folder
+/// (`<data>/apps/<app>/<app>-nightly.AppImage`), using the same journaled preparation, rollback
+/// and ownership checks as [`install`].
+#[cfg(target_os = "linux")]
+pub(crate) fn install_appimage(package: Package<'_>, commit: &mut dyn FnMut(&Record) -> Result<(), String>) -> Result<Record, String> {
+    let Package { adapter, file, version, previous, paths, archive_sha256, lease } = package;
+    if adapter.os() != Os::Linux {
+        return Err("Nightly AppImage installation is only supported on Linux.".into());
+    }
+    verify_archive_digest(file, &archive_sha256)?;
+    adapter.validate_profile(paths)?;
+    if let Some(previous) = previous {
+        adapter.validate_record(paths, previous)?;
+    }
+    let own_lease;
+    let lease = match lease {
+        Some(lease) => lease,
+        None => {
+            own_lease = crate::nightly_transaction::Lease::acquire(paths, adapter)?;
+            &own_lease
+        }
+    };
+    let mut preparation = lease.prepare()?;
+    let root = paths.apps().join(adapter.app());
+    let appimage_name = adapter.appimage_name();
+    let prepared = (|| {
+        preparation.directories(Path::new("unpacked"))?;
+        let mut input = std::fs::File::open(file).map_err(|e| e.to_string())?;
+        let size = input.metadata().map_err(|e| e.to_string())?.len();
+        if size == 0 || size > MAX_BYTES {
+            return Err("The nightly AppImage is empty or exceeds its size limit.".into());
+        }
+        write_entry(&mut input, size, Path::new(&appimage_name), &mut preparation, 0o755)?;
+        let staged = preparation.path().join("unpacked").join(&appimage_name);
+        elf_x86_64(&staged)?;
+        verify_archive_digest(file, &archive_sha256)?;
+        let installed_path = root.join(&appimage_name);
+        let record = Record {
+            version: version.into(),
+            kind: artcraft_launcher_core::PackageKind::AppImage,
+            path: installed_path.clone(),
+            installed_at: crate::now(),
+            files: vec![installed_path],
+            needs_root: false,
+        };
+        preparation.seal(previous, Some(&record))?;
+        Ok(record)
+    })();
+    let record = match prepared {
+        Ok(record) => record,
+        Err(error) => return Err(preparation.abort(error)),
+    };
+    let mut held = None;
+    let mut committed = false;
+    let transaction = (|| {
+        preparation.apply(&mut held, &mut |_| Ok(()))?;
+        adapter.validate_record(paths, &record)?;
+        approve(adapter, paths, &record)?;
+        preparation.verify_installed()?;
+        commit(&record)?;
+        committed = true;
+        Ok(())
     })();
     preparation.finish(transaction, held, committed)?;
     Ok(record)
