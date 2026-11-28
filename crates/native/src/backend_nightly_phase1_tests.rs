@@ -492,3 +492,40 @@ fn nightly_install_plan_and_planned_download_honor_settings_and_flatpak_first_de
     shared.options.lock().unwrap().kinds = vec![PackageKind::Flatpak];
     assert_eq!(nightly_install_plan(app(), &shared, &paths, Some(platform)).unwrap().artifact.kind, PackageKind::Flatpak);
 }
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[test]
+fn nightly_cancel_without_active_job_discards_off_ui_thread_while_active_job_cancels_immediately() {
+    let (_temp, shared, paths, platform) = fixture();
+    complete(&shared, &paths, platform, 20);
+    let plan = nightly_install_plan(app(), &shared, &paths, Some(platform)).unwrap();
+    let dest = install::download_path(&paths, &plan.artifact.asset);
+    std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+    std::fs::write(&dest, vec![0u8; plan.artifact.asset.size as usize]).unwrap();
+
+    type Task = Box<dyn FnOnce() + Send>;
+    let queued: Arc<Mutex<Vec<Task>>> = Arc::new(Mutex::new(Vec::new()));
+    let target = queued.clone();
+    let mut backend = NativeBackend {
+        shared: shared.clone(),
+        paths: paths.clone(),
+        http: None,
+        source: None,
+        platform: Some(platform),
+        pins: None,
+        spawn: Arc::new(move |task| target.lock().unwrap().push(task)),
+    };
+    // No active job: Cancel queues the discard on the worker rather than probing on the UI thread.
+    backend.send(Command::Cancel { app: "photocraft".into() });
+    assert_eq!(queued.lock().unwrap().len(), 1, "discard work must run off the UI thread");
+    assert!(dest.exists(), "file is discarded by the worker, not synchronously on the UI thread");
+    queued.lock().unwrap().remove(0)();
+    assert!(!dest.exists());
+
+    // Active job: Cancel signals Stop immediately without spawning a discard worker.
+    let stop = Arc::new(Stop::default());
+    shared.jobs.lock().unwrap().insert("photocraft".into(), stop.clone());
+    backend.send(Command::Cancel { app: "photocraft".into() });
+    assert!(stop.check().is_err(), "active job must be cancelled immediately");
+    assert!(queued.lock().unwrap().is_empty());
+}

@@ -356,15 +356,12 @@ fn an_archive_that_cannot_be_hashed_is_kept_and_only_a_different_one_is_refused(
 
 #[test]
 fn snapshot_names_preserve_real_linux_package_extensions_and_binary_arch_sig_verifies() {
-    assert_eq!(snapshot_names("app-1.0-linux-x86_64-nightly.flatpak", "app.flatpak.asc"), ("package.flatpak", "package.flatpak.asc", false));
-    assert_eq!(snapshot_names("app-1.0-linux-x86_64-nightly.deb", "app.deb.asc"), ("package.deb", "package.deb.asc", false));
-    assert_eq!(snapshot_names("app-1.0-linux-x86_64-nightly.rpm", "app.rpm.asc"), ("package.rpm", "package.rpm.asc", false));
-    assert_eq!(snapshot_names("app-1.0-linux-x86_64-nightly.AppImage", "app.AppImage.asc"), ("package.AppImage", "package.AppImage.asc", false));
-    assert_eq!(
-        snapshot_names("app-1.0-linux-x86_64-nightly.pkg.tar.zst", "app.pkg.tar.zst.sig"),
-        ("package.pkg.tar.zst", "package.pkg.tar.zst.sig", true)
-    );
-    assert_eq!(snapshot_names("app-1.0-linux-x86_64-nightly.tar.gz", "app.tar.gz.asc"), ("archive.tar.gz", "archive.tar.gz.asc", false));
+    assert_eq!(snapshot_names("app-1.0-linux-x86_64-nightly.flatpak", "app.flatpak.asc"), ("package.flatpak", "detached.asc", false));
+    assert_eq!(snapshot_names("app-1.0-linux-x86_64-nightly.deb", "app.deb.asc"), ("package.deb", "detached.asc", false));
+    assert_eq!(snapshot_names("app-1.0-linux-x86_64-nightly.rpm", "app.rpm.asc"), ("package.rpm", "detached.asc", false));
+    assert_eq!(snapshot_names("app-1.0-linux-x86_64-nightly.AppImage", "app.AppImage.asc"), ("package.AppImage", "detached.asc", false));
+    assert_eq!(snapshot_names("app-1.0-linux-x86_64-nightly.pkg.tar.zst", "app.pkg.tar.zst.sig"), ("package.pkg.tar.zst", "detached.sig", true));
+    assert_eq!(snapshot_names("app-1.0-linux-x86_64-nightly.tar.gz", "app.tar.gz.asc"), ("archive.tar.gz", "detached.asc", false));
 
     let root = tempfile::tempdir().unwrap();
     let paths = Paths::under(root.path()).for_channel(InstallChannel::Nightly);
@@ -391,6 +388,8 @@ fn snapshot_names_preserve_real_linux_package_extensions_and_binary_arch_sig_ver
     let verified = prepare_with(&pkg_file, &asset, &signature, &sig_bytes, &paths, &trusted, GPG).unwrap();
     assert_eq!(verified.file.file_name().and_then(|n| n.to_str()), Some("package.pkg.tar.zst"));
     assert!(verified.file.starts_with(&paths.cache));
+    assert!(!verified.file.with_extension("zst.sig").exists(), "no adjacent .sig beside package.pkg.tar.zst for pacman -U");
+    assert!(!verified.file.parent().unwrap().join("detached.sig").exists(), "detached signature is removed after verification");
     let other = key(root.path(), false);
     let other_public = export(&other);
     let wrong_trust = LinuxSigner { public_key: &other_public, primary_fingerprint: &other.fingerprint };

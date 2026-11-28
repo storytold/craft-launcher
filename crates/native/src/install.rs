@@ -334,23 +334,21 @@ fn install_at_with_profile(
             #[cfg_attr(not(target_os = "linux"), allow(clippy::match_single_binding))]
             match kind {
                 #[cfg(target_os = "linux")]
-                PackageKind::Flatpak => {
-                    linux::install_package(PackageKind::Flatpak, verified_file, Some("user"), None, job.stop, &mut *job.phase)?;
-                    let record =
-                        nightly_package_record(profile, PackageKind::Flatpak, &version).ok_or("The nightly package format is unsupported.")?;
-                    if let Some(commit) = commit.as_deref_mut() {
-                        commit(&record)?;
-                    }
-                    Ok(record)
-                }
-                #[cfg(target_os = "linux")]
-                PackageKind::Deb | PackageKind::Rpm | PackageKind::ArchPkg => {
-                    linux::install_package(kind, verified_file, None, None, job.stop, &mut *job.phase)?;
-                    let record = nightly_package_record(profile, kind, &version).ok_or("The nightly package format is unsupported.")?;
-                    if let Some(commit) = commit.as_deref_mut() {
-                        commit(&record)?;
-                    }
-                    Ok(record)
+                PackageKind::Flatpak | PackageKind::Deb | PackageKind::Rpm | PackageKind::ArchPkg => {
+                    let installation = (kind == PackageKind::Flatpak).then_some("user");
+                    install_linux_nightly_package_with(
+                        profile,
+                        kind,
+                        &version,
+                        previous,
+                        job.paths,
+                        &mut || linux::install_package(kind, verified_file, installation, None, job.stop, &mut *job.phase),
+                        &mut |record| match commit.as_deref_mut() {
+                            Some(commit) => commit(record),
+                            None => Ok(()),
+                        },
+                        &mut |record| crate::nightly::probe_host_package(profile, record),
+                    )
                 }
                 #[cfg(target_os = "linux")]
                 PackageKind::AppImage => crate::nightly_unix::install_appimage(
@@ -841,10 +839,48 @@ pub(crate) fn choose_kinds_with(
     kinds
 }
 
-/// Whether this system has a working pacman installation and pacman database.
+/// Whether `pacman.conf` explicitly requires a pacman-keyring signature for local `pacman -U`
+/// files (`LocalFileSigLevel = Required` / `PackageRequired` in `[options]`).
+///
+/// Arch Linux's default `LocalFileSigLevel` is `Optional`, which installs local packages without a
+/// pacman-keyring `.sig` after the launcher has already verified the download against its pinned
+/// release key.
+#[cfg(target_os = "linux")]
+fn pacman_conf_requires_local_sig(conf: &str) -> bool {
+    let mut in_options = false;
+    for raw in conf.lines() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            in_options = line.eq_ignore_ascii_case("[options]");
+            continue;
+        }
+        if !in_options {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else { continue };
+        if key.trim().eq_ignore_ascii_case("LocalFileSigLevel") {
+            return value.split_whitespace().any(|tok| tok.eq_ignore_ascii_case("Required") || tok.eq_ignore_ascii_case("PackageRequired"));
+        }
+    }
+    false
+}
+
+#[cfg(target_os = "linux")]
+fn pacman_requires_local_sig() -> bool {
+    std::fs::read_to_string("/etc/pacman.conf").is_ok_and(|conf| pacman_conf_requires_local_sig(&conf))
+}
+
+/// Whether this system has a working pacman installation, pacman database, polkit (`pkexec`), and
+/// local-package signature policy compatible with launcher-verified local packages.
 fn can_pacman() -> bool {
     #[cfg(target_os = "linux")]
-    return find_in(&SYSTEM_BIN_DIRS, std::ffi::OsStr::new("pacman")).is_some() && crate::detect::linux::has_pacman_db();
+    return find_in(&SYSTEM_BIN_DIRS, std::ffi::OsStr::new("pacman")).is_some()
+        && crate::detect::linux::has_pacman_db()
+        && pkexec().is_some()
+        && !pacman_requires_local_sig();
     #[cfg(not(target_os = "linux"))]
     return false;
 }
@@ -1451,7 +1487,11 @@ pub(crate) mod linux {
         let root = root && !immutable_ostree();
         let can_deb = root && native == Some(PackageKind::Deb) && system_tool("apt-get").is_some() && system_tool("dpkg").is_some();
         let can_rpm = root && native == Some(PackageKind::Rpm) && system_tool("rpm").is_some();
-        let can_arch = root && native == Some(PackageKind::ArchPkg) && system_tool("pacman").is_some() && crate::detect::linux::has_pacman_db();
+        let can_arch = root
+            && native == Some(PackageKind::ArchPkg)
+            && system_tool("pacman").is_some()
+            && crate::detect::linux::has_pacman_db()
+            && !super::pacman_requires_local_sig();
         order_available_kinds(is_flatpak, is_appimage, flatpak, can_deb, can_rpm, can_arch)
     }
 
@@ -2727,6 +2767,35 @@ pub mod windows {
         }
         Ok(())
     }
+}
+
+#[cfg(target_os = "linux")]
+#[allow(clippy::too_many_arguments)]
+fn install_linux_nightly_package_with(
+    profile: crate::nightly_profile::Adapter,
+    kind: PackageKind,
+    version: &str,
+    previous: Option<&Record>,
+    paths: &Paths,
+    install: &mut dyn FnMut() -> Result<(), String>,
+    commit: &mut dyn FnMut(&Record) -> Result<(), String>,
+    probe: &mut dyn FnMut(&Record) -> crate::nightly::HostPackagePresence,
+) -> Result<Record, String> {
+    let record = nightly_package_record(profile, kind, version).ok_or("The nightly package format is unsupported.")?;
+    crate::nightly::save_pending_package_op(
+        paths,
+        profile,
+        &crate::nightly::PendingPackageOp::Install { previous: previous.cloned(), next: record.clone() },
+    )?;
+    if let Err(error) = install() {
+        if previous.is_none() && probe(&record) == crate::nightly::HostPackagePresence::Absent {
+            crate::nightly::clear_pending_package_op(paths, profile);
+        }
+        return Err(error);
+    }
+    commit(&record)?;
+    crate::nightly::clear_pending_package_op(paths, profile);
+    Ok(record)
 }
 
 #[cfg(target_os = "linux")]
@@ -4568,5 +4637,66 @@ mod shared_selection_cleanup_tests {
         }
         assert!(nightly_package_record(adapter, PackageKind::TarGz, version).is_none());
         assert!(nightly_package_record(adapter, PackageKind::AppImage, version).is_none());
+    }
+
+    #[test]
+    fn pacman_conf_local_sig_level_parser_distinguishes_default_optional_from_required() {
+        assert!(!pacman_conf_requires_local_sig("[options]\n#LocalFileSigLevel = Optional\nSigLevel = Required DatabaseOptional\n"));
+        assert!(!pacman_conf_requires_local_sig("[options]\nLocalFileSigLevel = Optional\n"));
+        assert!(!pacman_conf_requires_local_sig("[options]\nLocalFileSigLevel = Never\n"));
+        assert!(pacman_conf_requires_local_sig("[options]\nLocalFileSigLevel = Required TrustedOnly\n"));
+        assert!(pacman_conf_requires_local_sig("[options]\nLocalFileSigLevel = PackageRequired\n"));
+        // Settings outside [options] do not affect LocalFileSigLevel.
+        assert!(!pacman_conf_requires_local_sig("[core]\nLocalFileSigLevel = Required\n"));
+    }
+
+    #[test]
+    fn install_linux_nightly_package_persists_pending_op_on_commit_failure_and_clears_on_success() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = Paths::under(&temp.path().canonicalize().unwrap()).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+        let adapter = crate::nightly_profile::Adapter::PhotoCraftLinuxV1;
+        let version = "1.0.0-nightly.20261120.1.1.gabcdefabcdef";
+
+        // Failed fresh install with confirmed Absent clears the pending op.
+        let err = install_linux_nightly_package_with(
+            adapter,
+            PackageKind::Flatpak,
+            version,
+            None,
+            &paths,
+            &mut || Err("cancelled".into()),
+            &mut |_| Ok(()),
+            &mut |_| crate::nightly::HostPackagePresence::Absent,
+        )
+        .unwrap_err();
+        assert_eq!(err, "cancelled");
+        assert!(crate::nightly::load_pending_package_op(&paths, adapter).unwrap().is_none());
+
+        // Succeeded host install followed by failed commit retains the pending op for reconciliation.
+        let err = install_linux_nightly_package_with(
+            adapter,
+            PackageKind::Flatpak,
+            version,
+            None,
+            &paths,
+            &mut || Ok(()),
+            &mut |_| Err("consent turned off".into()),
+            &mut |_| crate::nightly::HostPackagePresence::Present,
+        )
+        .unwrap_err();
+        assert_eq!(err, "consent turned off");
+        assert!(matches!(
+            crate::nightly::load_pending_package_op(&paths, adapter).unwrap(),
+            Some(crate::nightly::PendingPackageOp::Install { previous: None, .. })
+        ));
+
+        // Successful install + commit clears the pending op.
+        let rec =
+            install_linux_nightly_package_with(adapter, PackageKind::Flatpak, version, None, &paths, &mut || Ok(()), &mut |_| Ok(()), &mut |_| {
+                crate::nightly::HostPackagePresence::Present
+            })
+            .unwrap();
+        assert_eq!(rec.kind, PackageKind::Flatpak);
+        assert!(crate::nightly::load_pending_package_op(&paths, adapter).unwrap().is_none());
     }
 }

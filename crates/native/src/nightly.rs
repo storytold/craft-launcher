@@ -149,6 +149,187 @@ pub(crate) fn verified_descriptor(app: &CraftApp, release: Release, body: &[u8],
 }
 
 #[cfg(target_os = "linux")]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "op", deny_unknown_fields)]
+pub(crate) enum PendingPackageOp {
+    Install { previous: Option<Record>, next: Record },
+    Remove { record: Record },
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum HostPackagePresence {
+    Present,
+    Absent,
+    ProbeFailed(String),
+}
+
+#[cfg(target_os = "linux")]
+fn pending_package_op_path(paths: &Paths, adapter: Adapter) -> std::path::PathBuf {
+    paths.data.join(format!(".nightly-{}-pkg-op-v1.json", adapter.app()))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn save_pending_package_op(paths: &Paths, adapter: Adapter, op: &PendingPackageOp) -> Result<(), String> {
+    nightly_profile::validate_paths(paths)?;
+    let path = pending_package_op_path(paths, adapter);
+    nightly_profile::validate_file(&path)?;
+    let bytes = serde_json::to_vec(op).map_err(|e| e.to_string())?;
+    crate::paths::write_atomic(&path, &bytes)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn load_pending_package_op(paths: &Paths, adapter: Adapter) -> Result<Option<PendingPackageOp>, String> {
+    nightly_profile::validate_paths(paths)?;
+    let path = pending_package_op_path(paths, adapter);
+    match std::fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+        Ok(_) => {}
+    }
+    nightly_profile::validate_file(&path)?;
+    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+    serde_json::from_slice(&bytes).map(Some).map_err(|e| format!("Unreadable pending nightly package operation: {e}"))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn clear_pending_package_op(paths: &Paths, adapter: Adapter) {
+    let path = pending_package_op_path(paths, adapter);
+    let _ = std::fs::remove_file(path);
+}
+
+#[cfg(target_os = "linux")]
+fn classify_flatpak_info(success: bool, stderr: &str) -> HostPackagePresence {
+    if success {
+        return HostPackagePresence::Present;
+    }
+    if stderr.to_ascii_lowercase().contains("not installed") {
+        HostPackagePresence::Absent
+    } else {
+        let trimmed = stderr.trim();
+        HostPackagePresence::ProbeFailed(if trimmed.is_empty() {
+            "Could not verify whether the nightly Flatpak is installed.".into()
+        } else {
+            format!("Could not verify whether the nightly Flatpak is installed: {trimmed}")
+        })
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn probe_host_package(adapter: Adapter, record: &Record) -> HostPackagePresence {
+    match record.kind {
+        PackageKind::Flatpak => match crate::process::flatpak_command().args(["info", "--user", adapter.package_id()]).output() {
+            Ok(output) => classify_flatpak_info(output.status.success(), &String::from_utf8_lossy(&output.stderr)),
+            Err(error) => HostPackagePresence::ProbeFailed(format!("couldn't start Flatpak ({error})")),
+        },
+        PackageKind::Deb | PackageKind::Rpm | PackageKind::ArchPkg => match std::fs::symlink_metadata(&record.path) {
+            Ok(meta) if meta.is_file() => HostPackagePresence::Present,
+            Ok(_) => HostPackagePresence::ProbeFailed("The nightly system binary path is not a regular file.".into()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => HostPackagePresence::Absent,
+            Err(error) => HostPackagePresence::ProbeFailed(error.to_string()),
+        },
+        _ => HostPackagePresence::ProbeFailed("Not a host package nightly installation.".into()),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn reconcile_pending_op_with(
+    paths: &Paths,
+    adapter: Adapter,
+    lease: &crate::nightly_transaction::Lease,
+    probe: &mut dyn FnMut(&Record) -> HostPackagePresence,
+) -> Result<Option<crate::manifest::Manifest>, String> {
+    let Some(pending) = load_pending_package_op(paths, adapter)? else {
+        return Ok(None);
+    };
+    let current_manifest = lease.manifest()?;
+    let current = current_manifest.apps.get(adapter.app()).cloned();
+    match pending {
+        PendingPackageOp::Install { previous, next } => match probe(&next) {
+            HostPackagePresence::Present => {
+                adapter.validate_record(paths, &next)?;
+                let updated = if current.as_ref() == Some(&next) {
+                    current_manifest
+                } else {
+                    lease.publish(current.as_ref().or(previous.as_ref()), Some(&next))?
+                };
+                clear_pending_package_op(paths, adapter);
+                Ok(Some(updated))
+            }
+            HostPackagePresence::Absent => {
+                clear_pending_package_op(paths, adapter);
+                Ok(None)
+            }
+            HostPackagePresence::ProbeFailed(error) => Err(error),
+        },
+        PendingPackageOp::Remove { record } => match probe(&record) {
+            HostPackagePresence::Absent => {
+                let updated = if current.as_ref() == Some(&record) { lease.publish(Some(&record), None)? } else { current_manifest };
+                clear_pending_package_op(paths, adapter);
+                Ok(Some(updated))
+            }
+            HostPackagePresence::Present => {
+                clear_pending_package_op(paths, adapter);
+                Ok(None)
+            }
+            HostPackagePresence::ProbeFailed(error) => Err(error),
+        },
+    }
+}
+
+/// Reconcile any interrupted Linux host-package install or removal for `adapter` using an
+/// already-held lease.
+#[cfg(target_os = "linux")]
+pub(crate) fn reconcile_pending_package_op_with_lease(
+    paths: &Paths,
+    adapter: Adapter,
+    lease: &crate::nightly_transaction::Lease,
+) -> Result<Option<crate::manifest::Manifest>, String> {
+    if !pending_package_op_path(paths, adapter).exists() {
+        return Ok(None);
+    }
+    reconcile_pending_op_with(paths, adapter, lease, &mut |record| probe_host_package(adapter, record))
+}
+
+/// Reconcile any interrupted Linux host-package install or removal for `adapter` during startup
+/// or detection. Fast-paths without acquiring a lease when no pending op file exists.
+#[cfg(target_os = "linux")]
+pub(crate) fn reconcile_pending_package_op(paths: &Paths, adapter: Adapter) -> Result<Option<crate::manifest::Manifest>, String> {
+    if !pending_package_op_path(paths, adapter).exists() {
+        return Ok(None);
+    }
+    let lease = crate::nightly_transaction::Lease::acquire(paths, adapter)?;
+    reconcile_pending_op_with(paths, adapter, &lease, &mut |record| probe_host_package(adapter, record))
+}
+
+#[cfg(target_os = "linux")]
+fn parse_flatpak_location(output: &str) -> Option<std::path::PathBuf> {
+    let trimmed = output.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let path = std::path::PathBuf::from(trimmed);
+    path.is_absolute().then_some(path)
+}
+
+/// Reveal an owned Nightly installation in the system file manager.
+///
+/// For user-scope Flatpak installations, resolves the deployment directory via
+/// `flatpak info --user --show-location` instead of passing a bare app ID to `reveal`.
+pub(crate) fn reveal(app: &CraftApp, record: &Record, paths: &Paths, platform: Platform) -> Result<(), String> {
+    owned_installation(app, record, paths, platform)?;
+    #[cfg(target_os = "linux")]
+    if platform.os == Os::Linux && record.kind == PackageKind::Flatpak {
+        let adapter = nightly_profile::for_app(app, platform)?;
+        let output = crate::process::capture_flatpak(&["info", "--user", "--show-location", adapter.package_id()], std::time::Duration::from_secs(5))
+            .ok_or("Could not determine the nightly Flatpak deployment folder.")?;
+        let location = parse_flatpak_location(&output).ok_or("The nightly Flatpak deployment folder is unavailable.")?;
+        return crate::process::open(location.as_os_str());
+    }
+    crate::process::reveal(&record.path)
+}
+
+#[cfg(target_os = "linux")]
 fn installed_from_flatpak(adapter: Adapter, record: &Record) -> Installed {
     let id = adapter.package_id();
     Installed {
@@ -308,6 +489,36 @@ pub(crate) fn launch(
     crate::process::launch_binary(&record.path, &adapter.launch_arguments(paths, files)?)
 }
 
+#[cfg(target_os = "linux")]
+fn remove_linux_package_with(
+    paths: &Paths,
+    adapter: Adapter,
+    record: &Record,
+    probe: &mut dyn FnMut(&Record) -> HostPackagePresence,
+    uninstall: &mut dyn FnMut() -> Result<(), String>,
+    commit: &mut dyn FnMut() -> Result<(), String>,
+) -> Result<(), String> {
+    adapter.validate_record(paths, record)?;
+    let pending_remove = matches!(load_pending_package_op(paths, adapter)?, Some(PendingPackageOp::Remove { record: pending }) if pending == *record);
+    match probe(record) {
+        HostPackagePresence::ProbeFailed(error) => return Err(error),
+        HostPackagePresence::Absent => {
+            if !pending_remove {
+                return Err("The recorded nightly package is no longer installed.".into());
+            }
+            commit()?;
+            clear_pending_package_op(paths, adapter);
+            return Ok(());
+        }
+        HostPackagePresence::Present => {}
+    }
+    save_pending_package_op(paths, adapter, &PendingPackageOp::Remove { record: record.clone() })?;
+    uninstall()?;
+    commit()?;
+    clear_pending_package_op(paths, adapter);
+    Ok(())
+}
+
 /// Removal is program-only. Persistent profiles live outside this directory and are never
 /// included in the recorded portable files; there is no stable/OS uninstall fallback.
 pub(crate) fn remove(
@@ -319,37 +530,42 @@ pub(crate) fn remove(
     lease: &crate::nightly_transaction::Lease,
     commit: &mut dyn FnMut() -> Result<(), String>,
 ) -> Result<(), String> {
-    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
-    let installed = owned_installation(app, record, paths, platform)?;
-    stop.check()?;
     #[cfg(target_os = "linux")]
-    if platform.os == Os::Linux {
-        match record.kind {
-            PackageKind::Flatpak => {
-                let adapter = nightly_profile::for_app(app, platform)?;
-                let id = adapter.package_id();
-                let output = crate::process::flatpak_command()
-                    .args(["uninstall", "--user", "-y", "--noninteractive", id])
-                    .output()
-                    .map_err(|e| format!("couldn't start Flatpak ({e})"))?;
-                if !output.status.success() {
-                    let stderr = String::from_utf8_lossy(&output.stderr);
-                    let err = stderr.trim();
-                    return Err(if err.is_empty() { format!("couldn't uninstall {id}") } else { format!("couldn't uninstall {id}: {err}") });
+    if platform.os == Os::Linux && matches!(record.kind, PackageKind::Flatpak | PackageKind::Deb | PackageKind::Rpm | PackageKind::ArchPkg) {
+        let adapter = nightly_profile::for_app(app, platform)?;
+        stop.check()?;
+        return remove_linux_package_with(
+            paths,
+            adapter,
+            record,
+            &mut |rec| probe_host_package(adapter, rec),
+            &mut || match record.kind {
+                PackageKind::Flatpak => {
+                    let id = adapter.package_id();
+                    let output = crate::process::flatpak_command()
+                        .args(["uninstall", "--user", "-y", "--noninteractive", id])
+                        .output()
+                        .map_err(|e| format!("couldn't start Flatpak ({e})"))?;
+                    if !output.status.success() {
+                        let stderr = String::from_utf8_lossy(&output.stderr);
+                        let err = stderr.trim();
+                        return Err(if err.is_empty() { format!("couldn't uninstall {id}") } else { format!("couldn't uninstall {id}: {err}") });
+                    }
+                    Ok(())
                 }
-                return commit();
-            }
-            PackageKind::Deb | PackageKind::Rpm | PackageKind::ArchPkg => {
-                if crate::process::is_running(&record.path) {
-                    return Err(format!("{} is running. Quit it, then try again.", app.name));
+                _ => {
+                    if crate::process::is_running(&record.path) {
+                        return Err(format!("{} is running. Quit it, then try again.", app.name));
+                    }
+                    let installed = installed_from_linux_system(adapter, record)?;
+                    crate::install::linux::remove_package(app, &installed, stop, &mut |_| {})
                 }
-                crate::install::linux::remove_package(app, &installed, stop, &mut |_| {})?;
-                return commit();
-            }
-            PackageKind::AppImage | PackageKind::TarGz => {}
-            _ => return Err("This nightly package format is unsupported on Linux.".into()),
-        }
+            },
+            commit,
+        );
     }
+    owned_installation(app, record, paths, platform)?;
+    stop.check()?;
     if crate::process::is_running(&record.path) {
         return Err(format!("{} is running. Quit it, then try again.", app.name));
     }
@@ -588,5 +804,125 @@ mod tests {
         .unwrap();
         assert!(committed);
         assert!(!rec.path.exists());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_pending_package_op_reconciles_interrupted_installs_and_retries_removals() {
+        use super::*;
+        use artcraft_launcher_core::Arch;
+        let app = CraftApp::by_id("photocraft").unwrap();
+        let platform = Platform { os: Os::Linux, arch: Arch::X64 };
+        let adapter = nightly_profile::for_app(app, platform).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let paths = Paths::under(&root).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+        let version = "1.0.0-nightly.20261120.10.1.gabcdefabcdef";
+        let fp_rec = Record {
+            version: version.into(),
+            kind: PackageKind::Flatpak,
+            path: std::path::PathBuf::from("ai.storyteller.photocraft.nightly"),
+            installed_at: 1,
+            files: Vec::new(),
+            needs_root: false,
+        };
+        let profile = adapter.profile_root(&paths).unwrap();
+        std::fs::create_dir_all(&profile).unwrap();
+        let sentinel = profile.join("prefs.json");
+        std::fs::write(&sentinel, b"keep nightly profile").unwrap();
+
+        // Classify flatpak info stderr accurately.
+        assert_eq!(classify_flatpak_info(true, ""), HostPackagePresence::Present);
+        assert_eq!(
+            classify_flatpak_info(false, "error: ai.storyteller.photocraft.nightly/*unspecified*/*unspecified* not installed\n"),
+            HostPackagePresence::Absent
+        );
+        assert!(matches!(classify_flatpak_info(false, "flatpak-spawn: connection refused"), HostPackagePresence::ProbeFailed(_)));
+        assert!(matches!(classify_flatpak_info(false, ""), HostPackagePresence::ProbeFailed(_)));
+
+        // Parse flatpak --show-location output.
+        assert_eq!(
+            parse_flatpak_location("/home/u/.local/share/flatpak/app/ai.storyteller.photocraft.nightly/x86_64/master/abc\n"),
+            Some(std::path::PathBuf::from("/home/u/.local/share/flatpak/app/ai.storyteller.photocraft.nightly/x86_64/master/abc"))
+        );
+        assert_eq!(parse_flatpak_location("relative/path"), None);
+        assert_eq!(parse_flatpak_location("   "), None);
+
+        // Interrupted Install: host is Present -> reconciliation publishes record & clears pending op.
+        let lease = crate::nightly_transaction::Lease::acquire(&paths, adapter).unwrap();
+        save_pending_package_op(&paths, adapter, &PendingPackageOp::Install { previous: None, next: fp_rec.clone() }).unwrap();
+        // ProbeFailed preserves pending op without touching manifest.
+        assert!(reconcile_pending_op_with(&paths, adapter, &lease, &mut |_| HostPackagePresence::ProbeFailed("bus down".into())).is_err());
+        assert!(load_pending_package_op(&paths, adapter).unwrap().is_some());
+        // Present publishes record to manifest.
+        let updated = reconcile_pending_op_with(&paths, adapter, &lease, &mut |_| HostPackagePresence::Present).unwrap().unwrap();
+        assert_eq!(updated.apps.get("photocraft"), Some(&fp_rec));
+        assert!(load_pending_package_op(&paths, adapter).unwrap().is_none());
+
+        // Interrupted Remove: uninstall succeeds, commit fails -> pending op stays.
+        let mut uninstall_calls = 0;
+        let err = remove_linux_package_with(
+            &paths,
+            adapter,
+            &fp_rec,
+            &mut |_| HostPackagePresence::Present,
+            &mut || {
+                uninstall_calls += 1;
+                Ok(())
+            },
+            &mut || Err("manifest write failed".into()),
+        )
+        .unwrap_err();
+        assert_eq!(err, "manifest write failed");
+        assert_eq!(uninstall_calls, 1);
+        assert!(matches!(load_pending_package_op(&paths, adapter).unwrap(), Some(PendingPackageOp::Remove { .. })));
+
+        // Retry with ProbeFailed must NOT clear the record.
+        assert!(
+            remove_linux_package_with(
+                &paths,
+                adapter,
+                &fp_rec,
+                &mut |_| HostPackagePresence::ProbeFailed("flatpak unavailable".into()),
+                &mut || {
+                    uninstall_calls += 1;
+                    Ok(())
+                },
+                &mut || Ok(()),
+            )
+            .is_err()
+        );
+        assert_eq!(uninstall_calls, 1);
+
+        // Retry with confirmed Absent clears the record via commit() WITHOUT repeating uninstall!
+        let mut committed = false;
+        remove_linux_package_with(
+            &paths,
+            adapter,
+            &fp_rec,
+            &mut |_| HostPackagePresence::Absent,
+            &mut || {
+                uninstall_calls += 1;
+                Ok(())
+            },
+            &mut || {
+                lease.publish(Some(&fp_rec), None)?;
+                committed = true;
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(committed);
+        assert_eq!(uninstall_calls, 1, "must not re-run uninstall when absence is confirmed");
+        assert!(load_pending_package_op(&paths, adapter).unwrap().is_none());
+        assert!(lease.manifest().unwrap().apps.get("photocraft").is_none());
+        assert_eq!(std::fs::read(&sentinel).unwrap(), b"keep nightly profile");
+
+        // Startup reconciliation of PendingPackageOp::Remove with confirmed Absent clears manifest too.
+        lease.publish(None, Some(&fp_rec)).unwrap();
+        save_pending_package_op(&paths, adapter, &PendingPackageOp::Remove { record: fp_rec.clone() }).unwrap();
+        let cleaned = reconcile_pending_op_with(&paths, adapter, &lease, &mut |_| HostPackagePresence::Absent).unwrap().unwrap();
+        assert!(cleaned.apps.get("photocraft").is_none());
+        assert!(load_pending_package_op(&paths, adapter).unwrap().is_none());
     }
 }

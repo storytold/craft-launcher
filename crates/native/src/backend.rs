@@ -583,7 +583,19 @@ impl NativeBackend {
                 let mut failed = false;
                 for adapter in adapters {
                     match crate::nightly_transaction::refresh(&paths, adapter) {
-                        Ok(manifest) => refreshed = Some(manifest),
+                        Ok(manifest) => {
+                            #[cfg(target_os = "linux")]
+                            let manifest = match crate::nightly::reconcile_pending_package_op(&paths, adapter) {
+                                Ok(Some(updated)) => updated,
+                                Ok(None) => manifest,
+                                Err(error) => {
+                                    failed = true;
+                                    shared.emit(Event::Notice { app: adapter.app().into(), result: Err(error) });
+                                    manifest
+                                }
+                            };
+                            refreshed = Some(manifest);
+                        }
                         Err(error) => {
                             failed = true;
                             shared.emit(Event::Notice { app: adapter.app().into(), result: Err(error) });
@@ -1624,6 +1636,8 @@ fn run_nightly_install(app: &CraftApp, shared: &Shared, platform: Option<Platfor
     let paths = job.paths;
     let adapter = crate::nightly_profile::for_app(app, platform.ok_or("This nightly platform is not supported.")?)?;
     let lease = crate::nightly_transaction::Lease::acquire(paths, adapter)?;
+    #[cfg(target_os = "linux")]
+    let _ = crate::nightly::reconcile_pending_package_op_with_lease(paths, adapter, &lease)?;
     store_nightly_manifest(shared, lease.manifest()?);
     let NightlyInstallPlan { verified, artifact, existing, previous } = nightly_install_plan(app, shared, paths, platform)?;
     let platform = platform.ok_or("This nightly platform is not supported.")?;
@@ -2995,13 +3009,8 @@ impl Backend for NativeBackend {
                             .get(app)
                             .cloned()
                             .ok_or("No owned nightly copy is recorded.")?;
-                        crate::nightly::owned_installation(
-                            definition,
-                            &record,
-                            &self.paths,
-                            self.platform.ok_or("This nightly platform is not supported.")?,
-                        )?;
-                        crate::process::reveal(&record.path)
+                        let platform = self.platform.ok_or("This nightly platform is not supported.")?;
+                        crate::nightly::reveal(definition, &record, &self.paths, platform)
                     });
                     if let Err(error) = result {
                         self.shared.emit(Event::Notice { app: app.clone(), result: Err(error) });
@@ -3053,6 +3062,21 @@ impl Backend for NativeBackend {
                 match running {
                     Some(stop) => stop.cancel(),
                     // A paused download, or one kept after a failed install: throw the file away.
+                    None if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly => {
+                        let shared = self.shared.clone();
+                        let paths = self.paths.clone();
+                        let platform = self.platform;
+                        let options = self.options();
+                        (self.spawn)(Box::new(move || {
+                            if let Some(def) = CraftApp::by_id(&app)
+                                && let Some((dest, _, size)) = planned_download(def, &shared, &paths, platform, &options)
+                            {
+                                http::discard(&dest, size);
+                            }
+                            shared.emit(Event::Paused { app: app.clone(), download: None });
+                            shared.emit(Event::ReadyToInstall { app, ready: false });
+                        }));
+                    }
                     None => {
                         if let Some(def) = CraftApp::by_id(&app)
                             && let Some((dest, _, size)) = planned_download(def, &self.shared, &self.paths, self.platform, &self.options())

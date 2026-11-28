@@ -190,19 +190,24 @@ mod linux {
     /// Preserve the asset's real extension on the verified snapshot so system package installers
     /// (`flatpak`, `apt-get`, `dnf`/`rpm`, `pacman`) recognize the format, and allow binary
     /// OpenPGP `.sig` signatures for Arch packages (`.pkg.tar.zst`).
+    ///
+    /// The detached signature is written to a non-adjacent filename (`detached.sig` / `detached.asc`)
+    /// and deleted after `gpg --verify` succeeds so `pacman -U` does not attempt to verify an
+    /// adjacent `package.pkg.tar.zst.sig` against the host's pacman keyring after the launcher has
+    /// already cryptographically authenticated it against the pinned release key.
     fn snapshot_names(asset_name: &str, signature_name: &str) -> (&'static str, &'static str, bool) {
         if asset_name.ends_with(".flatpak") {
-            ("package.flatpak", "package.flatpak.asc", false)
+            ("package.flatpak", "detached.asc", false)
         } else if asset_name.ends_with(".deb") {
-            ("package.deb", "package.deb.asc", false)
+            ("package.deb", "detached.asc", false)
         } else if asset_name.ends_with(".rpm") {
-            ("package.rpm", "package.rpm.asc", false)
+            ("package.rpm", "detached.asc", false)
         } else if asset_name.ends_with(".AppImage") {
-            ("package.AppImage", "package.AppImage.asc", false)
+            ("package.AppImage", "detached.asc", false)
         } else if asset_name.ends_with(".pkg.tar.zst") {
-            ("package.pkg.tar.zst", "package.pkg.tar.zst.sig", signature_name.ends_with(".sig"))
+            ("package.pkg.tar.zst", "detached.sig", signature_name.ends_with(".sig"))
         } else {
-            ("archive.tar.gz", "archive.tar.gz.asc", false)
+            ("archive.tar.gz", "detached.asc", false)
         }
     }
 
@@ -256,6 +261,7 @@ mod linux {
         }
         let verified = gpg(home.path(), &["--verify".as_ref(), detached.as_os_str(), snapshot.as_os_str()], program).map_err(unavailable)?;
         status(&verified, signer.primary_fingerprint, crate::now())?;
+        let _ = std::fs::remove_file(&detached);
         Ok(VerifiedArchive { _home: home, file: snapshot })
     }
 
