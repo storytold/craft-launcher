@@ -355,7 +355,7 @@ fn installed_from_linux_system(adapter: Adapter, record: &Record) -> Result<Inst
         version: artcraft_launcher_core::version::parse(&record.version),
         source,
         location,
-        package: Some(adapter.linux_system_package()),
+        package: Some(adapter.linux_system_package(record.kind)),
         externally_managed: false,
         origin: None,
         installation: None,
@@ -683,11 +683,11 @@ mod tests {
         let mut artifacts_json = Vec::new();
         let mut assets = Vec::new();
         for (format, suffix, sig_ext) in [
-            ("flatpak", "linux-x86_64-nightly.flatpak", "asc"),
-            ("deb", "linux-x86_64-nightly.deb", "asc"),
-            ("rpm", "linux-x86_64-nightly.rpm", "asc"),
-            ("arch_pkg", "linux-x86_64-nightly.pkg.tar.zst", "sig"),
-            ("appimage", "linux-x86_64-nightly.AppImage", "asc"),
+            ("flatpak", "linux-x86_64.flatpak", "asc"),
+            ("deb", "linux-x86_64.deb", "asc"),
+            ("rpm", "linux-x86_64.rpm", "asc"),
+            ("arch_pkg", "linux-x86_64.pkg.tar.zst", "sig"),
+            ("appimage", "linux-x86_64.AppImage", "asc"),
             ("tar_gz", "linux-x86_64-nightly.tar.gz", "asc"),
         ] {
             let name = format!("photocraft-{ver}-{suffix}");
@@ -774,7 +774,10 @@ mod tests {
             };
             let inst = installed_from_linux_system(adapter, &sys_rec).unwrap();
             assert_eq!(inst.source, expected_source);
-            assert_eq!(inst.package.as_deref(), Some("photocraft-nightly"));
+            assert_eq!(
+                inst.package.as_deref(),
+                Some(if kind == PackageKind::ArchPkg { "ai.storyteller.photocraft.nightly" } else { "photocraft-nightly" })
+            );
             assert_eq!(inst.location, "/usr/bin/photocraft-nightly");
             assert!(owned_installation(app, &sys_rec, &paths, platform).is_err());
         }

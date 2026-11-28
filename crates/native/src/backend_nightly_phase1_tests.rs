@@ -421,11 +421,9 @@ fn nightly_install_plan_and_planned_download_honor_settings_and_flatpak_first_de
     let sha_b = "b".repeat(64);
     let mut artifacts_json = Vec::new();
     let mut assets = Vec::new();
-    for (format, suffix, size) in [
-        ("flatpak", "linux-x86_64-nightly.flatpak", 500_u64),
-        ("deb", "linux-x86_64-nightly.deb", 400_u64),
-        ("tar_gz", "linux-x86_64-nightly.tar.gz", 300_u64),
-    ] {
+    for (format, suffix, size) in
+        [("flatpak", "linux-x86_64.flatpak", 500_u64), ("deb", "linux-x86_64.deb", 400_u64), ("tar_gz", "linux-x86_64-nightly.tar.gz", 300_u64)]
+    {
         let name = format!("photocraft-{ver}-{suffix}");
         let sig_name = format!("{name}.asc");
         let url = format!("{prefix}{name}");

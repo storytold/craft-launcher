@@ -226,14 +226,15 @@ pub(crate) fn linux_format_kind(format: &str) -> Option<PackageKind> {
     }
 }
 
-/// Source-owned Linux x86_64 nightly asset filename suffix for `kind`.
+/// Match craft-common-actions/scripts/nightly_feed.py: the version already contains
+/// the nightly label for extra Linux packages; only the original tarball has -nightly.
 pub(crate) fn linux_format_suffix(kind: PackageKind) -> Option<&'static str> {
     match kind {
-        PackageKind::Flatpak => Some("linux-x86_64-nightly.flatpak"),
-        PackageKind::Deb => Some("linux-x86_64-nightly.deb"),
-        PackageKind::Rpm => Some("linux-x86_64-nightly.rpm"),
-        PackageKind::AppImage => Some("linux-x86_64-nightly.AppImage"),
-        PackageKind::ArchPkg => Some("linux-x86_64-nightly.pkg.tar.zst"),
+        PackageKind::Flatpak => Some("linux-x86_64.flatpak"),
+        PackageKind::Deb => Some("linux-x86_64.deb"),
+        PackageKind::Rpm => Some("linux-x86_64.rpm"),
+        PackageKind::AppImage => Some("linux-x86_64.AppImage"),
+        PackageKind::ArchPkg => Some("linux-x86_64.pkg.tar.zst"),
         PackageKind::TarGz => Some("linux-x86_64-nightly.tar.gz"),
         _ => None,
     }
@@ -510,16 +511,16 @@ impl Adapter {
         self.0.package
     }
 
-    /// The Linux distro package name (`<app>-nightly`) for `.deb`, `.rpm`, and `.pkg.tar.zst`.
+    /// The producer uses the reverse-DNS nightly identity for Arch, and the short name for DEB/RPM.
     #[cfg(any(target_os = "linux", test))]
-    pub(crate) fn linux_system_package(self) -> String {
-        format!("{}-nightly", self.0.app)
+    pub(crate) fn linux_system_package(self, kind: PackageKind) -> String {
+        if kind == PackageKind::ArchPkg { self.package_id().into() } else { format!("{}-nightly", self.0.app) }
     }
 
     /// The system binary path (`/usr/bin/<app>-nightly`) for Linux distro nightly packages.
     #[cfg(any(target_os = "linux", test))]
     pub(crate) fn linux_system_binary(self) -> PathBuf {
-        PathBuf::from("/usr/bin").join(self.linux_system_package())
+        PathBuf::from("/usr/bin").join(format!("{}-nightly", self.0.app))
     }
 
     /// The filename of the private AppImage stored under `paths.apps().join(app.id)`.
@@ -1186,14 +1187,16 @@ mod tests {
         let version = release.version.as_ref().unwrap();
         let row = for_app(app, platform).unwrap();
         assert_eq!(row.package_id(), "ai.storyteller.cadcraft.nightly");
-        assert_eq!(row.linux_system_package(), "cadcraft-nightly");
+        assert_eq!(row.linux_system_package(PackageKind::Deb), "cadcraft-nightly");
+        assert_eq!(row.linux_system_package(PackageKind::Rpm), "cadcraft-nightly");
+        assert_eq!(row.linux_system_package(PackageKind::ArchPkg), "ai.storyteller.cadcraft.nightly");
         assert_eq!(row.linux_system_binary(), PathBuf::from("/usr/bin/cadcraft-nightly"));
         for (format, expected_kind, suffix) in [
-            ("flatpak", PackageKind::Flatpak, "linux-x86_64-nightly.flatpak"),
-            ("deb", PackageKind::Deb, "linux-x86_64-nightly.deb"),
-            ("rpm", PackageKind::Rpm, "linux-x86_64-nightly.rpm"),
-            ("appimage", PackageKind::AppImage, "linux-x86_64-nightly.AppImage"),
-            ("arch_pkg", PackageKind::ArchPkg, "linux-x86_64-nightly.pkg.tar.zst"),
+            ("flatpak", PackageKind::Flatpak, "linux-x86_64.flatpak"),
+            ("deb", PackageKind::Deb, "linux-x86_64.deb"),
+            ("rpm", PackageKind::Rpm, "linux-x86_64.rpm"),
+            ("appimage", PackageKind::AppImage, "linux-x86_64.AppImage"),
+            ("arch_pkg", PackageKind::ArchPkg, "linux-x86_64.pkg.tar.zst"),
             ("tar_gz", PackageKind::TarGz, "linux-x86_64-nightly.tar.gz"),
         ] {
             assert_eq!(linux_format_kind(format), Some(expected_kind));
