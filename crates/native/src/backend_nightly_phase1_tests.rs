@@ -127,6 +127,14 @@ fn failed_attempt_metadata_write_refreshes_stale_ui_state_without_spawning_or_ch
     let (temp, shared, paths, platform) = fixture();
     complete(&shared, &paths, platform, 20);
     let key = nightly_lookup::key(app(), platform);
+    // Age the verified record itself: replay now samples its own clock, not the
+    // scheduling request's synthetic future time. A storage refusal must keep this
+    // genuinely expired offer visibly stale without changing the stable sentinel.
+    {
+        let mut state = shared.nightly_state.lock().unwrap();
+        state.outcome(&key, crate::now() - nightly_lookup::EVERY, &Outcome::Verified(Box::new(nightly_lookup::tests::verified(20))));
+        state.save(&paths).unwrap();
+    }
     let before = shared.nightly_state.lock().unwrap().record(&key);
     let sentinel = temp.path().join("stable-sentinel");
     std::fs::write(&sentinel, b"stable data").unwrap();
