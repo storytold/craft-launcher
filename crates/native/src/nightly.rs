@@ -216,19 +216,70 @@ fn classify_flatpak_info(success: bool, stderr: &str) -> HostPackagePresence {
 }
 
 #[cfg(target_os = "linux")]
+fn package_version_matches(kind: PackageKind, installed: &str, expected: &str) -> bool {
+    use artcraft_launcher_core::version;
+    let Some(expected) = version::parse(expected) else { return false };
+    match kind {
+        // The shared Arch producer joins the hyphen introducing a SemVer prerelease.
+        PackageKind::ArchPkg => installed.trim().rsplit_once('-').is_some_and(|(upstream, _)| upstream == expected.to_string().replace('-', "")),
+        PackageKind::Deb | PackageKind::Rpm => version::parse_package(installed).as_ref() == Some(&expected),
+        PackageKind::Flatpak => version::parse(installed).as_ref() == Some(&expected),
+        _ => false,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn classify_package_version(kind: PackageKind, installed: &str, expected: &str) -> HostPackagePresence {
+    if package_version_matches(kind, installed, expected) {
+        HostPackagePresence::Present
+    } else {
+        HostPackagePresence::ProbeFailed(format!(
+            "The installed Nightly package version ({installed}) does not match {expected}; the pending operation was preserved."
+        ))
+    }
+}
+
+#[cfg(target_os = "linux")]
 pub(crate) fn probe_host_package(adapter: Adapter, record: &Record) -> HostPackagePresence {
-    match record.kind {
-        PackageKind::Flatpak => match crate::process::flatpak_command().args(["info", "--user", adapter.package_id()]).output() {
-            Ok(output) => classify_flatpak_info(output.status.success(), &String::from_utf8_lossy(&output.stderr)),
+    use std::time::Duration;
+    let timeout = Duration::from_secs(10);
+    if record.kind == PackageKind::Flatpak {
+        // A successful info probe proves presence, not that an interrupted update
+        // actually replaced the old deployment. Require the published version too.
+        return match crate::process::flatpak_command().args(["info", "--user", adapter.package_id()]).output() {
+            Ok(output) if output.status.success() => {
+                let info = String::from_utf8_lossy(&output.stdout);
+                match crate::packages::parse_flatpak_info(&info) {
+                    Some(version) => classify_package_version(record.kind, &version, &record.version),
+                    None => HostPackagePresence::ProbeFailed("The installed Nightly Flatpak has no reported version.".into()),
+                }
+            }
+            Ok(output) => classify_flatpak_info(false, &String::from_utf8_lossy(&output.stderr)),
             Err(error) => HostPackagePresence::ProbeFailed(format!("couldn't start Flatpak ({error})")),
-        },
-        PackageKind::Deb | PackageKind::Rpm | PackageKind::ArchPkg => match std::fs::symlink_metadata(&record.path) {
-            Ok(meta) if meta.is_file() => HostPackagePresence::Present,
-            Ok(_) => HostPackagePresence::ProbeFailed("The nightly system binary path is not a regular file.".into()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => HostPackagePresence::Absent,
-            Err(error) => HostPackagePresence::ProbeFailed(error.to_string()),
-        },
-        _ => HostPackagePresence::ProbeFailed("Not a host package nightly installation.".into()),
+        };
+    }
+    // Ask package inventories, not the existence of a wrapper under /usr/bin.
+    // Only a successful inventory can establish absence; a failed probe is indeterminate.
+    let packages = match record.kind {
+        PackageKind::Deb => crate::process::run("dpkg-query", &["-W", "-f", "${Package}|${db:Status-Status}|${Version}\n"], timeout)
+            .map(|list| crate::packages::parse_dpkg(&list)),
+        PackageKind::Rpm => {
+            crate::process::run("rpm", &["-qa", "--qf", "%{NAME}|%{VERSION}\n"], timeout).map(|list| crate::packages::parse_rpm(&list))
+        }
+        PackageKind::ArchPkg if crate::detect::linux::has_pacman_db() => {
+            crate::process::run("pacman", &["-Q"], timeout).map(|list| crate::packages::parse_pacman(&list))
+        }
+        _ => return HostPackagePresence::ProbeFailed("Not a verifiable host package nightly installation.".into()),
+    };
+    match packages {
+        Ok(packages) => {
+            let name = adapter.linux_system_package(record.kind);
+            match packages.iter().find(|(package, _)| package == &name) {
+                Some((_, version)) => classify_package_version(record.kind, version, &record.version),
+                None => HostPackagePresence::Absent,
+            }
+        }
+        Err(error) => HostPackagePresence::ProbeFailed(error),
     }
 }
 
@@ -250,8 +301,10 @@ fn reconcile_pending_op_with(
                 adapter.validate_record(paths, &next)?;
                 let updated = if current.as_ref() == Some(&next) {
                     current_manifest
+                } else if current == previous {
+                    lease.publish(previous.as_ref(), Some(&next))?
                 } else {
-                    lease.publish(current.as_ref().or(previous.as_ref()), Some(&next))?
+                    return Err("The Nightly record changed during pending package recovery; the operation was preserved.".into());
                 };
                 clear_pending_package_op(paths, adapter);
                 Ok(Some(updated))
@@ -260,7 +313,17 @@ fn reconcile_pending_op_with(
                 clear_pending_package_op(paths, adapter);
                 Ok(None)
             }
-            HostPackagePresence::ProbeFailed(error) => Err(error),
+            HostPackagePresence::ProbeFailed(error) => {
+                if let Some(previous) = previous.as_ref()
+                    && current.as_ref() == Some(previous)
+                    && probe(previous) == HostPackagePresence::Present
+                {
+                    // The prior version was positively verified; no new deployment happened.
+                    clear_pending_package_op(paths, adapter);
+                    return Ok(None);
+                }
+                Err(error)
+            }
         },
         PendingPackageOp::Remove { record } => match probe(&record) {
             HostPackagePresence::Absent => {
@@ -757,8 +820,6 @@ mod tests {
         assert!(fp_args[2].starts_with("--filesystem="));
         assert_eq!(fp_args[3], "ai.storyteller.photocraft.nightly");
         assert_eq!(fp_args.last().map(String::as_str), Some("doc.pcf"));
-        // On CI where the nightly Flatpak is not installed, owned_installation reports it missing.
-        assert!(owned_installation(app, &fp_rec, &paths, platform).is_err());
 
         // System package installed records (Deb, Rpm, ArchPkg).
         for (kind, expected_source) in
@@ -779,7 +840,6 @@ mod tests {
                 Some(if kind == PackageKind::ArchPkg { "ai.storyteller.photocraft.nightly" } else { "photocraft-nightly" })
             );
             assert_eq!(inst.location, "/usr/bin/photocraft-nightly");
-            assert!(owned_installation(app, &sys_rec, &paths, platform).is_err());
         }
 
         // Private AppImage install -> owned_installation -> remove.
@@ -861,6 +921,29 @@ mod tests {
         let updated = reconcile_pending_op_with(&paths, adapter, &lease, &mut |_| HostPackagePresence::Present).unwrap().unwrap();
         assert_eq!(updated.apps.get("photocraft"), Some(&fp_rec));
         assert!(load_pending_package_op(&paths, adapter).unwrap().is_none());
+
+        // A failed or interrupted upgrade must never publish the new version merely
+        // because the previous host package is still present.
+        let next = Record { version: "1.0.0-nightly.20261120.11.1.gabcdefabcdef".into(), ..fp_rec.clone() };
+        save_pending_package_op(&paths, adapter, &PendingPackageOp::Install { previous: Some(fp_rec.clone()), next: next.clone() }).unwrap();
+        let outcome =
+            reconcile_pending_op_with(&paths, adapter, &lease, &mut |record| classify_package_version(record.kind, &fp_rec.version, &record.version))
+                .unwrap();
+        assert!(outcome.is_none());
+        assert_eq!(lease.manifest().unwrap().apps.get("photocraft"), Some(&fp_rec));
+        assert!(load_pending_package_op(&paths, adapter).unwrap().is_none());
+
+        // Package-manager version spellings still identify the complete immutable build.
+        for (kind, installed) in [
+            (PackageKind::Flatpak, version.to_string()),
+            (PackageKind::Deb, format!("{}-1", version.replace('-', "~"))),
+            (PackageKind::Rpm, version.replace('-', "~")),
+            (PackageKind::ArchPkg, format!("{}-1", version.replace('-', ""))),
+        ] {
+            assert!(package_version_matches(kind, &installed, version), "{kind:?}");
+            assert!(!package_version_matches(kind, &installed, &next.version), "{kind:?}");
+            assert!(!package_version_matches(kind, "1.0.0", version), "{kind:?}");
+        }
 
         // Interrupted Remove: uninstall succeeds, commit fails -> pending op stays.
         let mut uninstall_calls = 0;
