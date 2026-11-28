@@ -1211,5 +1211,73 @@ mod tests {
             artifact.asset.name = format!("cadcraft-{version}-linux-x86_64-nightly.zip");
             assert!(adapter_for_artifact(app, &release, &artifact, platform).is_err());
         }
+        assert_eq!(linux_format_kind("msi"), None);
+        assert_eq!(linux_format_suffix(PackageKind::Msi), None);
+        assert_eq!(row.appimage_name(), "cadcraft-nightly.AppImage");
+        assert_eq!(row.record_executable(PackageKind::AppImage), PathBuf::from("cadcraft-nightly.AppImage"));
+        assert_eq!(row.record_executable(PackageKind::TarGz), PathBuf::from("cadcraft"));
+        assert!(Adapter::PhotoCraftWindowsV1.supports_kind(PackageKind::PortableZip));
+        assert!(!Adapter::PhotoCraftWindowsV1.supports_kind(PackageKind::Flatpak));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_validate_record_handles_flatpak_system_packages_and_rejects_mismatches() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = Paths::under(&temp.path().canonicalize().unwrap()).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+        let row = Adapter::PhotoCraftLinuxV1;
+        let version = "1.0.0-nightly.20261120.10.1.gabcdefabcdef";
+
+        // Valid user-scope Flatpak record.
+        let flatpak = crate::manifest::Record {
+            version: version.into(),
+            kind: PackageKind::Flatpak,
+            path: PathBuf::from("ai.storyteller.photocraft.nightly"),
+            installed_at: 1,
+            files: Vec::new(),
+            needs_root: false,
+        };
+        assert!(row.validate_record(&paths, &flatpak).is_ok());
+        assert!(row.validate_record(&paths, &crate::manifest::Record { needs_root: true, ..flatpak.clone() }).is_err());
+        assert!(
+            row.validate_record(&paths, &crate::manifest::Record { path: PathBuf::from("ai.storyteller.photocraft"), ..flatpak.clone() }).is_err()
+        );
+        assert!(row.validate_record(&paths, &crate::manifest::Record { files: vec![PathBuf::from("/tmp/x")], ..flatpak }).is_err());
+
+        // Valid system package records (Deb, Rpm, ArchPkg).
+        for kind in [PackageKind::Deb, PackageKind::Rpm, PackageKind::ArchPkg] {
+            let sys = crate::manifest::Record {
+                version: version.into(),
+                kind,
+                path: PathBuf::from("/usr/bin/photocraft-nightly"),
+                installed_at: 1,
+                files: Vec::new(),
+                needs_root: true,
+            };
+            assert!(row.validate_record(&paths, &sys).is_ok(), "{kind:?}");
+            assert!(row.validate_record(&paths, &crate::manifest::Record { needs_root: false, ..sys.clone() }).is_err(), "{kind:?}");
+            assert!(
+                row.validate_record(&paths, &crate::manifest::Record { path: PathBuf::from("/usr/bin/photocraft"), ..sys.clone() }).is_err(),
+                "{kind:?}"
+            );
+            assert!(
+                row.validate_record(&paths, &crate::manifest::Record { files: vec![PathBuf::from("/usr/bin/photocraft-nightly")], ..sys }).is_err()
+            );
+        }
+
+        // AppImage with needs_root: true, unsupported kind, or non-nightly version are refused.
+        let bad_appimage = crate::manifest::Record {
+            version: version.into(),
+            kind: PackageKind::AppImage,
+            path: paths.apps().join("photocraft/photocraft-nightly.AppImage"),
+            installed_at: 1,
+            files: Vec::new(),
+            needs_root: true,
+        };
+        assert!(row.validate_record(&paths, &bad_appimage).is_err());
+        let bad_kind = crate::manifest::Record { kind: PackageKind::Msi, ..bad_appimage.clone() };
+        assert!(row.validate_record(&paths, &bad_kind).is_err());
+        let bad_version = crate::manifest::Record { version: "1.0.0".into(), kind: PackageKind::Flatpak, needs_root: false, ..bad_appimage };
+        assert!(row.validate_record(&paths, &bad_version).is_err());
     }
 }

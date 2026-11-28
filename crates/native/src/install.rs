@@ -336,14 +336,8 @@ fn install_at_with_profile(
                 #[cfg(target_os = "linux")]
                 PackageKind::Flatpak => {
                     linux::install_package(PackageKind::Flatpak, verified_file, Some("user"), None, job.stop, &mut *job.phase)?;
-                    let record = Record {
-                        version: version.clone(),
-                        kind: PackageKind::Flatpak,
-                        path: PathBuf::from(profile.package_id()),
-                        installed_at: crate::now(),
-                        files: Vec::new(),
-                        needs_root: false,
-                    };
+                    let record =
+                        nightly_package_record(profile, PackageKind::Flatpak, &version).ok_or("The nightly package format is unsupported.")?;
                     if let Some(commit) = commit.as_deref_mut() {
                         commit(&record)?;
                     }
@@ -352,14 +346,7 @@ fn install_at_with_profile(
                 #[cfg(target_os = "linux")]
                 PackageKind::Deb | PackageKind::Rpm | PackageKind::ArchPkg => {
                     linux::install_package(kind, verified_file, None, None, job.stop, &mut *job.phase)?;
-                    let record = Record {
-                        version: version.clone(),
-                        kind,
-                        path: profile.linux_system_binary(),
-                        installed_at: crate::now(),
-                        files: Vec::new(),
-                        needs_root: true,
-                    };
+                    let record = nightly_package_record(profile, kind, &version).ok_or("The nightly package format is unsupported.")?;
                     if let Some(commit) = commit.as_deref_mut() {
                         commit(&record)?;
                     }
@@ -2742,6 +2729,29 @@ pub mod windows {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn nightly_package_record(profile: crate::nightly_profile::Adapter, kind: PackageKind, version: &str) -> Option<Record> {
+    match kind {
+        PackageKind::Flatpak => Some(Record {
+            version: version.to_string(),
+            kind: PackageKind::Flatpak,
+            path: PathBuf::from(profile.package_id()),
+            installed_at: crate::now(),
+            files: Vec::new(),
+            needs_root: false,
+        }),
+        PackageKind::Deb | PackageKind::Rpm | PackageKind::ArchPkg => Some(Record {
+            version: version.to_string(),
+            kind,
+            path: profile.linux_system_binary(),
+            installed_at: crate::now(),
+            files: Vec::new(),
+            needs_root: true,
+        }),
+        _ => None,
+    }
+}
+
 #[cfg(unix)]
 fn complete_nightly_install(
     downloaded: &Path,
@@ -4538,5 +4548,25 @@ mod shared_selection_cleanup_tests {
         std::fs::write(&download, b"keep failed download").unwrap();
         assert!(complete_nightly_install(&download, Some(&snapshot), |_| Err("cancelled or failed".into())).is_err());
         assert_eq!(std::fs::read(&download).unwrap(), b"keep failed download");
+    }
+
+    #[test]
+    fn nightly_package_record_builds_expected_records_for_flatpak_and_system_packages() {
+        let adapter = crate::nightly_profile::Adapter::PhotoCraftLinuxV1;
+        let version = "1.0.0-nightly.20261120.1.1.gabcdefabcdef";
+        let fp = nightly_package_record(adapter, PackageKind::Flatpak, version).unwrap();
+        assert_eq!(fp.kind, PackageKind::Flatpak);
+        assert_eq!(fp.path, PathBuf::from("ai.storyteller.photocraft.nightly"));
+        assert!(!fp.needs_root);
+        assert!(fp.files.is_empty());
+        for kind in [PackageKind::Deb, PackageKind::Rpm, PackageKind::ArchPkg] {
+            let rec = nightly_package_record(adapter, kind, version).unwrap();
+            assert_eq!(rec.kind, kind);
+            assert_eq!(rec.path, PathBuf::from("/usr/bin/photocraft-nightly"));
+            assert!(rec.needs_root);
+            assert!(rec.files.is_empty());
+        }
+        assert!(nightly_package_record(adapter, PackageKind::TarGz, version).is_none());
+        assert!(nightly_package_record(adapter, PackageKind::AppImage, version).is_none());
     }
 }

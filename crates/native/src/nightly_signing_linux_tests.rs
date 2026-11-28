@@ -395,4 +395,7 @@ fn snapshot_names_preserve_real_linux_package_extensions_and_binary_arch_sig_ver
     let other_public = export(&other);
     let wrong_trust = LinuxSigner { public_key: &other_public, primary_fingerprint: &other.fingerprint };
     assert!(matches!(prepare_with(&pkg_file, &asset, &signature, &sig_bytes, &paths, &wrong_trust, GPG), Err(PrepareError::Refused(_))));
+    assert!(matches!(prepare_with(&pkg_file, &asset, &signature, b"", &paths, &trusted, GPG), Err(PrepareError::Unavailable(_))));
+    let oversized = vec![0u8; MAX_SIGNATURE_BYTES + 1];
+    assert!(matches!(prepare_with(&pkg_file, &asset, &signature, &oversized, &paths, &trusted, GPG), Err(PrepareError::Unavailable(_))));
 }

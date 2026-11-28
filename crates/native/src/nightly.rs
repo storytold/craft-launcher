@@ -148,6 +148,52 @@ pub(crate) fn verified_descriptor(app: &CraftApp, release: Release, body: &[u8],
     Ok(Some(VerifiedRelease { release, adapter, artifacts }))
 }
 
+#[cfg(target_os = "linux")]
+fn installed_from_flatpak(adapter: Adapter, record: &Record) -> Installed {
+    let id = adapter.package_id();
+    Installed {
+        version: artcraft_launcher_core::version::parse(&record.version),
+        source: InstallSource::Flatpak,
+        location: id.to_owned(),
+        package: Some(id.to_owned()),
+        externally_managed: false,
+        origin: None,
+        installation: Some("user".into()),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn installed_from_linux_system(adapter: Adapter, record: &Record) -> Result<Installed, String> {
+    let source = match record.kind {
+        PackageKind::Deb => InstallSource::Deb,
+        PackageKind::Rpm => InstallSource::Rpm,
+        _ => InstallSource::Pacman,
+    };
+    let location = record.path.to_str().ok_or("The nightly program path cannot be represented without loss.")?.to_owned();
+    Ok(Installed {
+        version: artcraft_launcher_core::version::parse(&record.version),
+        source,
+        location,
+        package: Some(adapter.linux_system_package()),
+        externally_managed: false,
+        origin: None,
+        installation: None,
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn flatpak_run_args(adapter: Adapter, paths: &Paths, profile: &std::path::Path, files: &[String]) -> Result<Vec<String>, String> {
+    let mut args = vec!["run".into(), "--user".into()];
+    if let Some(profile_str) = profile.to_str()
+        && !profile_str.contains(':')
+    {
+        args.push(format!("--filesystem={profile_str}"));
+    }
+    args.push(adapter.package_id().into());
+    args.extend(adapter.launch_arguments(paths, files)?);
+    Ok(args)
+}
+
 /// Retained copies come only from the private manifest and the known profile row. This never
 /// asks the host package manager, searches PATH or adopts an OS-detected stable installation.
 pub(crate) fn owned_installation(app: &CraftApp, record: &Record, paths: &Paths, platform: Platform) -> Result<Installed, String> {
@@ -167,35 +213,13 @@ pub(crate) fn owned_installation(app: &CraftApp, record: &Record, paths: &Paths,
                 if !ok {
                     return Err("The recorded nightly Flatpak is no longer installed.".into());
                 }
-                return Ok(Installed {
-                    version: artcraft_launcher_core::version::parse(&record.version),
-                    source: InstallSource::Flatpak,
-                    location: id.to_owned(),
-                    package: Some(id.to_owned()),
-                    externally_managed: false,
-                    origin: None,
-                    installation: Some("user".into()),
-                });
+                return Ok(installed_from_flatpak(adapter, record));
             }
             PackageKind::Deb | PackageKind::Rpm | PackageKind::ArchPkg => {
                 if !record.path.is_file() {
                     return Err("The recorded nightly executable is missing.".into());
                 }
-                let source = match record.kind {
-                    PackageKind::Deb => InstallSource::Deb,
-                    PackageKind::Rpm => InstallSource::Rpm,
-                    _ => InstallSource::Pacman,
-                };
-                let location = record.path.to_str().ok_or("The nightly program path cannot be represented without loss.")?.to_owned();
-                return Ok(Installed {
-                    version: artcraft_launcher_core::version::parse(&record.version),
-                    source,
-                    location,
-                    package: Some(adapter.linux_system_package()),
-                    externally_managed: false,
-                    origin: None,
-                    installation: None,
-                });
+                return installed_from_linux_system(adapter, record);
             }
             PackageKind::AppImage | PackageKind::TarGz => {}
             _ => return Err("This nightly package format is unsupported on Linux.".into()),
@@ -242,14 +266,7 @@ pub(crate) fn launch(
                 let _profile = crate::nightly_fs::Dir::ensure(&profile)?;
                 adapter.validate_profile(paths)?;
                 let mut cmd = crate::process::flatpak_command();
-                cmd.args(["run", "--user"]);
-                if let Some(profile_str) = profile.to_str()
-                    && !profile_str.contains(':')
-                {
-                    cmd.arg(format!("--filesystem={profile_str}"));
-                }
-                cmd.arg(adapter.package_id());
-                cmd.args(adapter.launch_arguments(paths, files)?);
+                cmd.args(flatpak_run_args(adapter, paths, &profile, files)?);
                 return crate::process::spawn_detached(cmd);
             }
             PackageKind::Deb | PackageKind::Rpm | PackageKind::ArchPkg => {
@@ -398,5 +415,178 @@ mod tests {
             needs_root: true,
         };
         assert_eq!(verified.select(&[PackageKind::Flatpak], None, Some(&deb_record), &all_system).map(|a| a.kind), Some(PackageKind::Deb));
+        // Existing Installed without a Record falls back to InstallSource mapping.
+        for (source, expected) in [
+            (InstallSource::Flatpak, Some(PackageKind::Flatpak)),
+            (InstallSource::Deb, Some(PackageKind::Deb)),
+            (InstallSource::AppImage, Some(PackageKind::AppImage)),
+            (InstallSource::Rpm, None),
+            (InstallSource::Pacman, None),
+            (InstallSource::Binary, None),
+        ] {
+            let inst = Installed {
+                version: None,
+                source,
+                location: "/tmp/x".into(),
+                package: None,
+                externally_managed: false,
+                origin: None,
+                installation: None,
+            };
+            assert_eq!(verified.select(&[], Some(&inst), None, &all_system).map(|a| a.kind), expected, "{source:?}");
+        }
+        // ArchPkg is usable when can_pacman is true even if available doesn't list it.
+        let arch_verified = VerifiedRelease {
+            release: Release::default(),
+            adapter,
+            artifacts: vec![make(PackageKind::ArchPkg, "photocraft.pkg.tar.zst"), make(PackageKind::TarGz, "photocraft.tar.gz")],
+        };
+        let pacman_system = SystemKinds { available: vec![], can_pacman: true };
+        assert_eq!(arch_verified.select(&[], None, None, &pacman_system).map(|a| a.kind), Some(PackageKind::ArchPkg));
+        // Non-Linux adapters return their single verified artifact directly.
+        let win_adapter = nightly_profile::for_app(app, Platform { os: Os::Windows, arch: Arch::X64 }).unwrap();
+        let win_verified =
+            VerifiedRelease { release: Release::default(), adapter: win_adapter, artifacts: vec![make(PackageKind::PortableZip, "photocraft.zip")] };
+        assert_eq!(win_verified.select(&[], None, None, &empty_system).map(|a| a.kind), Some(PackageKind::PortableZip));
+    }
+
+    #[test]
+    fn verified_descriptor_collects_all_admitted_linux_formats() {
+        use super::*;
+        use artcraft_launcher_core::Arch;
+        use serde_json::json;
+        use sha2::{Digest, Sha256};
+
+        let app = CraftApp::by_id("photocraft").unwrap();
+        let platform = Platform { os: Os::Linux, arch: Arch::X64 };
+        let tag = "v1.0.0-nightly.20261120.123456.1.gabcdefabcdef";
+        let ver = artcraft_launcher_core::version::parse(tag).unwrap();
+        let prefix = format!("https://github.com/{}/releases/download/{tag}/", app.repo);
+        let sha_a = "a".repeat(64);
+        let sha_b = "b".repeat(64);
+        let mut artifacts_json = Vec::new();
+        let mut assets = Vec::new();
+        for (format, suffix, sig_ext) in [
+            ("flatpak", "linux-x86_64-nightly.flatpak", "asc"),
+            ("deb", "linux-x86_64-nightly.deb", "asc"),
+            ("rpm", "linux-x86_64-nightly.rpm", "asc"),
+            ("arch_pkg", "linux-x86_64-nightly.pkg.tar.zst", "sig"),
+            ("appimage", "linux-x86_64-nightly.AppImage", "asc"),
+            ("tar_gz", "linux-x86_64-nightly.tar.gz", "asc"),
+        ] {
+            let name = format!("photocraft-{ver}-{suffix}");
+            let sig_name = format!("{name}.{sig_ext}");
+            let url = format!("{prefix}{name}");
+            let sig_url = format!("{prefix}{sig_name}");
+            artifacts_json.push(json!({
+                "target": {"os": "linux", "arch": "x86_64", "format": format},
+                "asset": {"name": name, "url": url, "size": 128, "sha256": sha_a},
+                "signature": {"name": sig_name, "url": sig_url, "size": 64, "sha256": sha_b},
+                "isolation": {"package_identity": "ai.storyteller.photocraft.nightly", "profile_contract": "nightly", "profile_version": 1, "associations": "none"}
+            }));
+            assets.push(Asset { name, url, size: 128, sha256: Some(sha_a.clone()) });
+            assets.push(Asset { name: sig_name, url: sig_url, size: 64, sha256: Some(sha_b.clone()) });
+        }
+        let body = serde_json::to_vec(&json!({
+            "schema": "craft-nightly/v2",
+            "channel": "nightly",
+            "app": "photocraft",
+            "repository": app.repo,
+            "tag": tag,
+            "source_commit": "abcdefabcdefabcdefabcdefabcdefabcdefabcd",
+            "published_at": 1795190400_i64,
+            "artifacts": artifacts_json,
+        }))
+        .unwrap();
+        assets.push(Asset {
+            name: "NIGHTLY.json".into(),
+            url: format!("{prefix}NIGHTLY.json"),
+            size: body.len() as u64,
+            sha256: Some(format!("{:x}", Sha256::digest(&body))),
+        });
+        let release = Release { tag: tag.into(), version: Some(ver), prerelease: true, published_at: Some(1795190400), assets, ..Default::default() };
+        let verified = verified_descriptor(app, release, &body, platform).unwrap().unwrap();
+        assert_eq!(verified.artifacts.len(), 6);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_nightly_helpers_and_appimage_ownership_and_removal_work() {
+        use super::*;
+        use artcraft_launcher_core::Arch;
+        let app = CraftApp::by_id("photocraft").unwrap();
+        let platform = Platform { os: Os::Linux, arch: Arch::X64 };
+        let adapter = nightly_profile::for_app(app, platform).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let paths = Paths::under(&root).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+        let version = "1.0.0-nightly.20261120.10.1.gabcdefabcdef";
+
+        // Flatpak installed record & launch args.
+        let fp_rec = Record {
+            version: version.into(),
+            kind: PackageKind::Flatpak,
+            path: std::path::PathBuf::from("ai.storyteller.photocraft.nightly"),
+            installed_at: 1,
+            files: Vec::new(),
+            needs_root: false,
+        };
+        let fp_inst = installed_from_flatpak(adapter, &fp_rec);
+        assert_eq!(fp_inst.source, InstallSource::Flatpak);
+        assert_eq!(fp_inst.package.as_deref(), Some("ai.storyteller.photocraft.nightly"));
+        assert_eq!(fp_inst.installation.as_deref(), Some("user"));
+        let profile = adapter.profile_root(&paths).unwrap();
+        let fp_args = flatpak_run_args(adapter, &paths, &profile, &["doc.pcf".into()]).unwrap();
+        assert_eq!(&fp_args[..2], &["run", "--user"]);
+        assert!(fp_args[2].starts_with("--filesystem="));
+        assert_eq!(fp_args[3], "ai.storyteller.photocraft.nightly");
+        assert_eq!(fp_args.last().map(String::as_str), Some("doc.pcf"));
+        // On CI where the nightly Flatpak is not installed, owned_installation reports it missing.
+        assert!(owned_installation(app, &fp_rec, &paths, platform).is_err());
+
+        // System package installed records (Deb, Rpm, ArchPkg).
+        for (kind, expected_source) in
+            [(PackageKind::Deb, InstallSource::Deb), (PackageKind::Rpm, InstallSource::Rpm), (PackageKind::ArchPkg, InstallSource::Pacman)]
+        {
+            let sys_rec = Record {
+                version: version.into(),
+                kind,
+                path: std::path::PathBuf::from("/usr/bin/photocraft-nightly"),
+                installed_at: 1,
+                files: Vec::new(),
+                needs_root: true,
+            };
+            let inst = installed_from_linux_system(adapter, &sys_rec).unwrap();
+            assert_eq!(inst.source, expected_source);
+            assert_eq!(inst.package.as_deref(), Some("photocraft-nightly"));
+            assert_eq!(inst.location, "/usr/bin/photocraft-nightly");
+            assert!(owned_installation(app, &sys_rec, &paths, platform).is_err());
+        }
+
+        // Private AppImage install -> owned_installation -> remove.
+        let mut elf = vec![0u8; 64];
+        elf[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+        elf[16..20].copy_from_slice(&[2, 0, 62, 0]);
+        let src = root.join("photocraft.AppImage");
+        std::fs::write(&src, &elf).unwrap();
+        let sha = crate::http::sha256_file(&src).unwrap();
+        let lease = crate::nightly_transaction::Lease::acquire(&paths, adapter).unwrap();
+        let rec = crate::nightly_unix::install_appimage(
+            crate::nightly_unix::Package { adapter, file: &src, version, previous: None, paths: &paths, archive_sha256: sha, lease: Some(&lease) },
+            &mut |r| lease.publish(None, Some(r)).map(|_| ()),
+        )
+        .unwrap();
+        let owned = owned_installation(app, &rec, &paths, platform).unwrap();
+        assert_eq!(owned.source, InstallSource::Launcher);
+        assert_eq!(owned.location, rec.path.to_str().unwrap());
+        let mut committed = false;
+        remove(app, &rec, &paths, platform, &crate::http::Stop::default(), &lease, &mut || {
+            lease.publish(Some(&rec), None)?;
+            committed = true;
+            Ok(())
+        })
+        .unwrap();
+        assert!(committed);
+        assert!(!rec.path.exists());
     }
 }
