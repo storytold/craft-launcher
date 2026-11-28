@@ -316,12 +316,17 @@ impl Shared {
         true
     }
 
-    fn cancel_reported_download(&self, app: &str, target: (std::path::PathBuf, u64)) {
+    fn job_revision(&self, app: &str) -> u64 {
+        self.lifecycle.revisions.lock().unwrap_or_else(PoisonError::into_inner).get(&self.job_key(app)).copied().unwrap_or_default()
+    }
+
+    fn cancel_reported_download(&self, app: &str, target: (std::path::PathBuf, u64), generation: u64) {
         // Serialize with report_partial so it cannot inspect a file before deletion and
         // publish that stale result afterward. Never delete a newly reserved job's file.
         let _planning = self.planning.lock().unwrap_or_else(PoisonError::into_inner);
+        let process = self.lifecycle.jobs.lock().unwrap_or_else(PoisonError::into_inner);
         let jobs = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
-        if jobs.contains_key(app) {
+        if jobs.contains_key(app) || process.contains_key(&self.job_key(app)) || self.job_revision(app) != generation {
             return;
         }
         http::discard(&target.0, target.1);
@@ -3097,7 +3102,12 @@ impl Backend for NativeBackend {
                 }
             }
             Command::Cancel { app } => {
-                let running = self.shared.jobs.lock().unwrap_or_else(PoisonError::into_inner).get(&app).cloned();
+                // Capture admission and the revision together, before a later job can retire.
+                let (running, generation) = {
+                    let process = self.shared.lifecycle.jobs.lock().unwrap_or_else(PoisonError::into_inner);
+                    let jobs = self.shared.jobs.lock().unwrap_or_else(PoisonError::into_inner);
+                    (jobs.get(&app).or_else(|| process.get(&self.shared.job_key(&app))).cloned(), self.shared.job_revision(&app))
+                };
                 match running {
                     Some(stop) => stop.cancel(),
                     // A paused download, or one kept after a failed install: throw the file away.
@@ -3106,7 +3116,7 @@ impl Backend for NativeBackend {
                         let target =
                             shared.download_sizes.lock().unwrap_or_else(PoisonError::into_inner).get(&app).and_then(|cached| cached.target.clone());
                         if let Some(target) = target {
-                            (self.spawn)(Box::new(move || shared.cancel_reported_download(&app, target)));
+                            (self.spawn)(Box::new(move || shared.cancel_reported_download(&app, target, generation)));
                         }
                     }
                     None => {
@@ -5345,7 +5355,7 @@ prerelease = true
         shared.invalidate_download_size(APP);
         assert_eq!(shared.download_sizes.lock().unwrap()[APP].target.as_ref(), Some(&target));
         shared.events.lock().unwrap().clear();
-        shared.cancel_reported_download(APP, target.clone());
+        shared.cancel_reported_download(APP, target.clone(), 0);
         assert!(!target.0.exists());
         assert_eq!(last_ready(std::mem::take(&mut *shared.events.lock().unwrap())), Some(false));
     }
@@ -5364,11 +5374,33 @@ prerelease = true
         let revision = shared.download_revision(APP);
         assert!(shared.report_download(APP, revision, None, Some(new.clone()), None, true));
         shared.events.lock().unwrap().clear();
-        shared.cancel_reported_download(APP, old.clone());
+        shared.cancel_reported_download(APP, old.clone(), 0);
         assert!(!old.0.exists());
         assert!(new.0.exists());
         assert!(shared.events.lock().unwrap().is_empty());
         assert_eq!(shared.download_sizes.lock().unwrap()[APP].target.as_ref(), Some(&new));
+    }
+
+    #[test]
+    fn nightly_cancel_does_not_delete_a_later_jobs_kept_download() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = shared();
+        state.channel = artcraft_launcher_core::nightly::InstallChannel::Nightly;
+        let shared = Arc::new(state);
+        let target = (dir.path().join("kept"), 3);
+        std::fs::write(&target.0, b"old").unwrap();
+        let revision = shared.download_revision(APP);
+        assert!(shared.report_download(APP, revision, None, Some(target.clone()), None, true));
+        let generation = shared.job_revision(APP);
+        assert!(shared.reserve_job(APP, Arc::new(Stop::default())) == Admission::Reserved);
+        let guard = JobGuard { shared: shared.clone(), app_id: APP.to_string() };
+        std::fs::write(&target.0, b"new").unwrap();
+        assert!(shared.report_download(APP, revision, None, Some(target.clone()), None, true));
+        drop(guard);
+        shared.events.lock().unwrap().clear();
+        shared.cancel_reported_download(APP, target.clone(), generation);
+        assert_eq!(std::fs::read(&target.0).unwrap(), b"new");
+        assert!(shared.events.lock().unwrap().is_empty());
     }
 
     #[test]
