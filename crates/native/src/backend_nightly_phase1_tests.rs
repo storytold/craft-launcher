@@ -421,6 +421,7 @@ fn replay_fixture(paths: &Paths, shared: Arc<Shared>, platform: Platform, now: i
     let mut state = nightly_lookup::State::default();
     state.begin(&keys, &Default::default(), now, true, true);
     for key in keys {
+        state.attempt(&key, now);
         state.outcome(&key, now, &Outcome::NoCompatibleBuild);
     }
     state.finish();
