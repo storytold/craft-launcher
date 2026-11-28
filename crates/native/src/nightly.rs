@@ -396,6 +396,7 @@ pub(crate) fn reveal(app: &CraftApp, record: &Record, paths: &Paths, platform: P
     if platform.os == Os::Linux && record.kind == PackageKind::Flatpak {
         let adapter = nightly_profile::for_app(app, platform)?;
         adapter.validate_record(paths, record)?;
+        require_owned_host_package(probe_host_package(adapter, record))?;
         let output = crate::process::capture_flatpak(&["info", "--user", "--show-location", adapter.package_id()], std::time::Duration::from_secs(5))
             .ok_or("Could not determine the nightly Flatpak deployment folder.")?;
         let location = parse_flatpak_location(&output).ok_or("The nightly Flatpak deployment folder is unavailable.")?;
@@ -451,28 +452,28 @@ fn flatpak_run_args(adapter: Adapter, paths: &Paths, profile: &std::path::Path, 
     Ok(args)
 }
 
-/// Retained copies come only from the private manifest and the known profile row. This never
-/// asks the host package manager, searches PATH or adopts an OS-detected stable installation.
+#[cfg(target_os = "linux")]
+fn require_owned_host_package(presence: HostPackagePresence) -> Result<(), String> {
+    match presence {
+        HostPackagePresence::Present => Ok(()),
+        HostPackagePresence::Absent => Err("The recorded Nightly package is no longer installed.".into()),
+        HostPackagePresence::ProbeFailed(error) => Err(error),
+    }
+}
+
+/// Retained copies come only from the private manifest and known profile row. Host packages
+/// must also match the exact recorded package identity and immutable version.
 pub(crate) fn owned_installation(app: &CraftApp, record: &Record, paths: &Paths, platform: Platform) -> Result<Installed, String> {
     let adapter = nightly_profile::for_app(app, platform)?;
     adapter.validate_record(paths, record)?;
     #[cfg(target_os = "linux")]
     if adapter.os() == Os::Linux {
         match record.kind {
-            PackageKind::Flatpak => {
-                let id = adapter.package_id();
-                let ok = crate::process::flatpak_command()
-                    .args(["info", "--user", id])
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .status()
-                    .is_ok_and(|s| s.success());
-                if !ok {
-                    return Err("The recorded nightly Flatpak is no longer installed.".into());
+            PackageKind::Flatpak | PackageKind::Deb | PackageKind::Rpm | PackageKind::ArchPkg => {
+                require_owned_host_package(probe_host_package(adapter, record))?;
+                if record.kind == PackageKind::Flatpak {
+                    return Ok(installed_from_flatpak(adapter, record));
                 }
-                return Ok(installed_from_flatpak(adapter, record));
-            }
-            PackageKind::Deb | PackageKind::Rpm | PackageKind::ArchPkg => {
                 if !record.path.is_file() {
                     return Err("The recorded nightly executable is missing.".into());
                 }
@@ -952,6 +953,10 @@ mod tests {
         assert!(outcome.is_none());
         assert_eq!(lease.manifest().unwrap().apps.get("photocraft"), Some(&fp_rec));
         assert!(load_pending_package_op(&paths, adapter).unwrap().is_none());
+
+        assert!(require_owned_host_package(HostPackagePresence::Present).is_ok());
+        assert!(require_owned_host_package(HostPackagePresence::Absent).is_err());
+        assert!(require_owned_host_package(classify_package_version(PackageKind::Flatpak, &fp_rec.version, &next.version)).is_err());
 
         // Package-manager version spellings still identify the complete immutable build.
         for (kind, installed) in [
