@@ -421,9 +421,12 @@ fn nightly_install_plan_and_planned_download_honor_settings_and_flatpak_first_de
     let sha_b = "b".repeat(64);
     let mut artifacts_json = Vec::new();
     let mut assets = Vec::new();
-    for (format, suffix, size) in
-        [("flatpak", "linux-x86_64.flatpak", 500_u64), ("deb", "linux-x86_64.deb", 400_u64), ("tar_gz", "linux-x86_64-nightly.tar.gz", 300_u64)]
-    {
+    for (format, suffix, size) in [
+        ("flatpak", "linux-x86_64.flatpak", 500_u64),
+        ("deb", "linux-x86_64.deb", 400_u64),
+        ("appimage", "linux-x86_64.AppImage", 350_u64),
+        ("tar_gz", "linux-x86_64-nightly.tar.gz", 300_u64),
+    ] {
         let name = format!("photocraft-{ver}-{suffix}");
         let sig_name = format!("{name}.asc");
         let url = format!("{prefix}{name}");
@@ -463,8 +466,10 @@ fn nightly_install_plan_and_planned_download_honor_settings_and_flatpak_first_de
         state.begin(std::slice::from_ref(&key), &Default::default(), now, true, true);
         state.attempt(&key, now);
     }
-    *shared.system.lock().unwrap() =
-        Some((Instant::now(), install::SystemKinds { available: vec![PackageKind::Deb, PackageKind::Flatpak], can_pacman: false }));
+    *shared.system.lock().unwrap() = Some((
+        Instant::now(),
+        install::SystemKinds { available: vec![PackageKind::Deb, PackageKind::Flatpak, PackageKind::AppImage], can_pacman: false },
+    ));
     finish_nightly_result(app(), platform, 0, Outcome::Verified(Box::new(verified)), Origin::GitHub, &shared, &paths);
     shared.nightly_state.lock().unwrap().finish();
 
@@ -474,6 +479,15 @@ fn nightly_install_plan_and_planned_download_honor_settings_and_flatpak_first_de
     let options = shared.options.lock().unwrap().clone();
     let (_, kind, size) = planned_download(app(), &shared, &paths, Some(platform), &options).unwrap();
     assert_eq!((kind, size), (PackageKind::Flatpak, 500));
+
+    // The AppImage-host UI forwards an empty preference when automatic, but an explicit
+    // AppImage choice overrides Flatpak and uses its own download size.
+    shared.options.lock().unwrap().kinds = vec![PackageKind::AppImage];
+    let plan = nightly_install_plan(app(), &shared, &paths, Some(platform)).unwrap();
+    assert_eq!(plan.artifact.kind, PackageKind::AppImage);
+    let options = shared.options.lock().unwrap().clone();
+    let (_, kind, size) = planned_download(app(), &shared, &paths, Some(platform), &options).unwrap();
+    assert_eq!((kind, size), (PackageKind::AppImage, 350));
 
     // Settings override picks Deb.
     shared.options.lock().unwrap().kinds = vec![PackageKind::Deb];
