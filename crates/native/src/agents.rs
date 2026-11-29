@@ -329,13 +329,18 @@ fn lock() -> MutexGuard<'static, ()> {
 
 /// What Settings shows. While agents are on, the app list and the gateway copy are refreshed
 /// first, so an app installed (or a gateway updated) since then is used too; a failed refresh
-/// keeps the previous ones.
-pub fn state(services: &[InstalledApp]) -> McpAgents {
+/// keeps the previous ones. `services` runs only while the `AI-MCP` flag is on.
+pub fn state(services: impl FnOnce() -> Vec<InstalledApp>) -> McpAgents {
     let flag_on = flag_on();
 
     // With the flag off Settings shows nothing about agents, so no client configuration, app
-    // list or gateway copy is read.
+    // list or gateway copy is read, and no app is detected.
     if !flag_on {
+        return McpAgents::default();
+    }
+    let services = &services();
+    // The flag can be turned off while the apps are detected.
+    if !self::flag_on() {
         return McpAgents::default();
     }
     let dir = mcp_dir();
@@ -374,10 +379,16 @@ pub fn state(services: &[InstalledApp]) -> McpAgents {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Stands in for the `AI-MCP` flag in [`flag_on`] on the setting test's thread.
+    pub(crate) static TEST_FLAG: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
 /// Whether the `AI-MCP` feature flag is on (`ArtCraft/flags.toml`, `CRAFT_FLAGS`).
 pub fn flag_on() -> bool {
     #[cfg(test)]
-    if let Some(on) = tests::FLAG.get() {
+    if let Some(on) = TEST_FLAG.get() {
         return on;
     }
     craft_flags::load().enabled(&craft_flags::AI_MCP)
@@ -389,17 +400,24 @@ const NO_GATEWAY: &str = "the Craft gateway (craft-ai-mcp) is not installed besi
 
 /// Turn agents on (copy the gateway, write the app list) or off (remove the list, every client
 /// entry this module added, and the copy). All clients are tried; the first error is returned.
-pub fn set_enabled(on: bool, services: &[InstalledApp]) -> Result<(), String> {
+/// `services` runs only when agents are turned on with the `AI-MCP` flag on.
+pub fn set_enabled(on: bool, services: impl FnOnce() -> Vec<InstalledApp>) -> Result<(), String> {
     let dir = mcp_dir().ok_or("couldn't find the per-user configuration folder")?;
-    let _guard = lock();
     if on {
+        if !flag_on() {
+            return Err(NO_FLAG.into());
+        }
+        let services = services();
+        let _guard = lock();
+        // The flag can be turned off while the apps are detected.
         if !flag_on() {
             return Err(NO_FLAG.into());
         }
         let src = locate_gateway().ok_or(NO_GATEWAY)?;
         install_gateway(&src, &dir)?;
-        return write_apps(&dir, services);
+        return write_apps(&dir, &services);
     }
+    let _guard = lock();
     let mut first_error = remove_apps(&dir).err();
     for c in CLIENTS {
         if let Some((config, _)) = client_paths(c)
