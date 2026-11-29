@@ -75,3 +75,31 @@ cargo test -p artcraft-launcher-native live_catalog_is_verified_cached_and_activ
 
 This opt-in network test uses temporary storage and checks the pinned signature,
 all accepted entries, activation and icon hashes. Normal CI stays offline.
+
+Announcements and alerts use the same key and checks from their own signed file: see
+[announcements.md](announcements.md).
+
+## Developer Builds
+
+Developer Builds list the signed ArtCraft catalog, including a reverified disk snapshot before
+network refresh. Opening the page, scheduled checks and Refresh never ask GitHub for releases,
+release pages or isolation descriptors. Missing, stale, invalid or offline catalog answers do not
+fall back to GitHub. Stale cached listings remain visible but cannot start an install. When a
+listing's signed freshness ends, the next scheduled check revalidates it rather than waiting for
+the app's usual cadence (never sooner than a minute after the last check); a catalog request the
+ArtCraft throttle holds back costs no app its turn, and the page asks again when the hold ends.
+
+A listing is not an installation token. A card's Install and Update name the exact release it
+shows (`Command::InstallOffer`); if the current offer differs in any way, the click is refused
+visibly before anything is reserved or fetched. Install and Update capture the selected exact
+catalog release and consent generation before reserving their job. Only that release's `NIGHTLY.json`
+is fetched on demand and verified against the signed catalog hash, the descriptor's exact
+release identity and the source-owned platform/profile/package row. No other apps or releases
+are enumerated. Missing or changed evidence fails without requesting a payload, and a job that
+waited for its download turn compares the selected build and package again first. A server's
+Retry-After on the descriptor holds only that build's Install, by its deadline: the listing stays
+current, and the next click after the deadline verifies the descriptor again. The existing
+payload checksum, platform signature, private destination and transaction checks still run before
+installation; opting out continues to leave owned copies and their data available.
+
+Stable release checks retain their existing fallback policy.
