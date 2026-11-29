@@ -94,16 +94,6 @@ impl GitHubBudget {
         Some(own_free.max(network_free))
     }
 
-    /// When `priority` could have a request again if it cannot have one now: the same instant
-    /// [`take`](Self::take) would refuse with. It answers `None` when a request would go ahead.
-    /// The UI needs this to say when the launcher will ask GitHub again, without saving a wait as
-    /// if a server had asked for one.
-    pub(crate) fn next_free(&self, priority: Priority, now: i64) -> Option<i64> {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        state.asked.retain(|at| *at > now - HOUR && *at <= now);
-        self.wait(&state, priority, now)
-    }
-
     /// Notes GitHub's own count from an answer's `X-RateLimit-Remaining` and `X-RateLimit-Reset`
     /// at `now`. Answers can arrive out of order: within one window the lowest count stands, an
     /// answer from an earlier window is ignored, and a later window replaces the count.

@@ -344,7 +344,7 @@ fn nightly_catalog_fetch_stops_before_signature_if_consent_is_withdrawn() {
 }
 
 #[test]
-fn real_sweep_keeps_installed_priority_and_uses_catalog_after_github_budget_refusal() {
+fn real_sweep_lists_catalog_even_when_the_github_budget_is_spent() {
     let (_temp, shared, paths, platform) = fixture();
     let now = crate::now();
     let (mut feed, _, body) = nightly_lookup::tests::catalog_fixture("v1.0.0-nightly.20261120.20.1.gabcdefabcdef", true);
@@ -382,7 +382,8 @@ fn real_sweep_keeps_installed_priority_and_uses_catalog_after_github_budget_refu
     };
     backend.check(false);
     let state = shared.nightly_state.lock().unwrap();
-    assert_eq!(state.record(&nightly_lookup::key(cad, platform)).attempted_at, None, "installed fallback refused before a request stays due");
+    assert!(state.record(&nightly_lookup::key(cad, platform)).attempted_at.is_some(), "missing catalog entries are reported without GitHub fallback");
+    assert!(!state.record(&nightly_lookup::key(cad, platform)).complete);
     assert!(state.record(&nightly_lookup::key(app(), platform)).complete, "cached verified candidate still completes after quota refusal");
     assert!(state.record(&nightly_lookup::key(app(), platform)).attempted_at.is_some());
     let events = shared.events.lock().unwrap();
@@ -463,12 +464,12 @@ fn persisted_absence_replays_the_live_ui_contract_only_while_fresh_and_consented
     assert!(!events.iter().any(|event| matches!(event, Event::Latest { .. })), "first opt-in must not promote saved answers");
 
     let generation = shared.nightly_state.lock().unwrap().generation;
-    finish_nightly_result(app(), platform, generation, Outcome::NoCompatibleBuild, Origin::GitHub, &shared, &paths);
+    finish_nightly_result(app(), platform, generation, Outcome::NotListed { published_at: now }, Origin::ArtCraftApi, &shared, &paths);
     let live = for_photo(backend.poll());
     let Some(expected) = live.windows(3).find(|events| {
         matches!(events, [
         Event::Installable { installable: false, .. },
-        Event::Latest { latest: LatestRelease::None, from: Origin::GitHub, .. },
+        Event::Latest { latest: LatestRelease::None, from: Origin::ArtCraftApi, .. },
         Event::NightlyStatus { status, .. },
     ] if !status.stale)
     }) else {
@@ -516,11 +517,26 @@ fn persisted_absence_replays_the_live_ui_contract_only_while_fresh_and_consented
     assert_stale(&mut backend, now);
 }
 
+// These recovery tests begin after a real catalog activation, not at startup. A later
+// no-HTTP deferral must not itself consume the activation refresh obligation.
+fn completed_catalog_activation(backend: &NativeBackend, now: i64) {
+    let platform = backend.platform.unwrap();
+    let keys = backend.nightly_apps().iter().map(|app| nightly_lookup::key(app, platform)).collect::<Vec<_>>();
+    let mut state = backend.shared.nightly_state.lock().unwrap();
+    assert!(!state.begin(&keys, &Default::default(), now, true, true).is_empty());
+    state.catalog_started();
+    for key in keys {
+        state.defer(&key);
+    }
+    state.finish();
+}
+
 #[test]
 fn scheduling_write_failure_clears_only_after_a_confirmed_write() {
     let (_temp, shared, paths, platform) = fixture();
     let now = crate::now();
     let mut backend = replay_fixture(&paths, shared, platform, now - 120);
+    completed_catalog_activation(&backend, now - 120);
     let checks = paths.nightly_checks();
     std::fs::remove_file(&checks).unwrap();
     std::fs::create_dir(&checks).unwrap();
@@ -634,8 +650,8 @@ fn replay_samples_after_the_state_lock_and_rejects_real_clock_rollback() {
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[test]
-fn deferred_sweep_restores_installability_without_bypassing_token_or_format_eligibility() {
-    for case in ["uninstalled", "older copy", "same copy", "missing token", "unsupported format", "no build"] {
+fn deferred_sweep_restores_installability_without_bypassing_signed_source_or_format_eligibility() {
+    for case in ["uninstalled", "older copy", "same copy", "no eager token", "missing listing", "unsupported format", "no build"] {
         let (_temp, shared, paths, platform) = fixture();
         complete(&shared, &paths, platform, 20);
         let key = nightly_lookup::key(app(), platform);
@@ -667,12 +683,14 @@ fn deferred_sweep_restores_installability_without_bypassing_token_or_format_elig
             None
         };
         match case {
-            "missing token" => {
+            "no eager token" => {
                 shared.nightly_verified.lock().unwrap().clear();
             }
+            "missing listing" => {
+                shared.nightly_listings.lock().unwrap().clear();
+            }
             "no build" => {
-                shared.nightly_state.lock().unwrap().outcome(&key, crate::now(), &Outcome::NoCompatibleBuild);
-                shared.nightly_verified.lock().unwrap().clear();
+                finish_nightly_result(app(), platform, 0, Outcome::NotListed { published_at: crate::now() }, Origin::ArtCraftApi, &shared, &paths);
             }
             _ => {}
         }
@@ -699,7 +717,7 @@ fn deferred_sweep_restores_installability_without_bypassing_token_or_format_elig
         assert!(
             events.windows(2).any(|pair| matches!(pair,
                 [Event::Installable { app, installable }, Event::NightlyStatus { status, .. }]
-                if app == "photocraft" && *installable == matches!(case, "uninstalled" | "older copy") && status.stale == (case == "missing token")
+                if app == "photocraft" && *installable == matches!(case, "uninstalled" | "older copy" | "no eager token") && status.stale == (case == "missing listing")
             )),
             "case={case}, events={events:?}"
         );
@@ -852,13 +870,14 @@ fn nightly_cancel_without_active_job_discards_off_ui_thread_while_active_job_can
 
 #[test]
 fn deferred_save_recovery_republishes_eligibility_even_when_the_next_check_is_coalesced() {
-    for keep_token in [true, false] {
+    for keep_listing in [true, false] {
         let (_temp, shared, paths, platform) = fixture();
         let now = crate::now();
         type Task = Box<dyn FnOnce() + Send>;
         let queued: Arc<Mutex<Vec<Task>>> = Arc::new(Mutex::new(Vec::new()));
         let target = queued.clone();
         let mut backend = replay_fixture(&paths, shared.clone(), platform, now);
+        completed_catalog_activation(&backend, now);
         backend.spawn = Arc::new(move |task| target.lock().unwrap().push(task));
         finish_nightly_result(app(), platform, 0, Outcome::Verified(Box::new(nightly_lookup::tests::verified(20))), Origin::GitHub, &shared, &paths);
         backend.check_nightly_at(true, now + 61);
@@ -870,8 +889,9 @@ fn deferred_save_recovery_republishes_eligibility_even_when_the_next_check_is_co
         queued.lock().unwrap().remove(0)(); // Real deferral, but saving the restored rows fails.
         assert!(backend.poll().iter().any(|event| matches!(event, Event::NightlyScheduling { result: Err(_), .. })));
         assert!(shared.nightly_state.lock().unwrap().record(&nightly_lookup::key(app(), platform)).complete);
-        if !keep_token {
-            shared.nightly_verified.lock().unwrap().remove(app().id);
+        shared.nightly_verified.lock().unwrap().clear(); // Display/recovery never needs an eager GitHub token.
+        if !keep_listing {
+            shared.nightly_listings.lock().unwrap().remove(app().id);
         }
         std::fs::remove_dir(&checks).unwrap();
         backend.check_nightly_at(false, now); // Every previous attempt is recent; no new sweep.
@@ -879,11 +899,13 @@ fn deferred_save_recovery_republishes_eligibility_even_when_the_next_check_is_co
         let events = backend.poll();
         assert!(events.iter().any(|event| matches!(event, Event::NightlyScheduling { result: Ok(()), .. })));
         assert!(
-            events.iter().any(|event| matches!(event, Event::Installable { app, installable } if app == "photocraft" && *installable == keep_token)),
+            events
+                .iter()
+                .any(|event| matches!(event, Event::Installable { app, installable } if app == "photocraft" && *installable == keep_listing)),
             "{events:?}"
         );
         assert!(
-            events.iter().any(|event| matches!(event, Event::NightlyStatus { app, status } if app == "photocraft" && status.stale != keep_token))
+            events.iter().any(|event| matches!(event, Event::NightlyStatus { app, status } if app == "photocraft" && status.stale != keep_listing))
         );
         let saved = nightly_lookup::State::load(&paths);
         let key = nightly_lookup::key(app(), platform);
