@@ -1,7 +1,9 @@
 //! The one source-owned nightly profile contract. Descriptor declarations are data, not argv.
 //!
-//! Callers must first verify the descriptor against its exact published release. This table
-//! does not replace archive/flavor validation or platform qualification.
+//! Callers must first verify the descriptor against its exact published release. Nightly
+//! adapters are derived dynamically from the Ed25519-signed catalog ([`CraftApp`]) for official
+//! apps on supported Nightly platforms; this does not replace archive/flavor validation or
+//! platform qualification.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -10,44 +12,23 @@ use artcraft_launcher_core::{Arch, CraftApp, Os, PackageKind, Platform, Release}
 
 use crate::paths::Paths;
 
-/// One source-owned Nightly row: an app on one platform. A row names its payload exactly; it
-/// is not a claim of package or runtime qualification.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Capability {
-    platform: Platform,
-    os: &'static str,
-    arch: &'static str,
-    format: &'static str,
-    suffix: &'static str,
-    app: &'static str,
-    /// The display name its stable copy and data use (`CADCraft`).
-    display: &'static str,
-    repository: &'static str,
-    package: &'static str,
-    profile: &'static str,
-    profile_version: u32,
-    /// What the Launcher opens, relative to the program folder.
-    entrypoint: &'static str,
-    /// The program a Linux launcher script starts, beside it (`<app>-bin`), when there is one.
-    binary: Option<&'static str>,
-    /// The Nightly badge the payload must carry, when the row declares one.
-    badge: Option<&'static str>,
-    /// macOS: the `.app` folder at the payload's root and its Nightly bundle identifier.
-    bundle: Option<(&'static str, &'static str)>,
-}
-
-/// An app's Nightly on one platform: a reference to its source-owned row.
+/// An app's Nightly on one platform, derived from the signed catalog's [`CraftApp`].
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Adapter(&'static Capability);
+pub(crate) struct Adapter {
+    app: &'static str,
+    name: &'static str,
+    repository: &'static str,
+    platform: Platform,
+}
 
 /// `<Display><Os>V1`: the adapter's whole persisted identity. `nightly_lookup::key` puts this into
 /// the Nightly scheduling key it saves on disk, and PhotoCraft's keys have read `PhotoCraftWindowsV1`,
-/// `PhotoCraftLinuxV1` and `PhotoCraftMacV1` since before this table existed. Written by hand, not
-/// derived: a derived Debug would print the row's fields instead, so every existing user's saved
+/// `PhotoCraftLinuxV1` and `PhotoCraftMacV1` since before this module existed. Written by hand, not
+/// derived: a derived Debug would print the struct's fields instead, so every existing user's saved
 /// Nightly scheduling state would be silently dropped by an upgrade.
 impl std::fmt::Debug for Adapter {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let os = match self.0.platform.os {
+        let os = match self.platform.os {
             Os::Windows => "Windows",
             Os::Linux => "Linux",
             Os::MacOs => "Mac",
@@ -57,180 +38,86 @@ impl std::fmt::Debug for Adapter {
     }
 }
 
-// These are staged source adapters, not claims of package/runtime qualification. The rows are
-// copied by hand from storytold/craft-common-actions `nightly-apps.json` (craft-nightly-registry/v1)
-// at commit 2b4eb3d9 (registry-targets, reviewed by launcher-nightly-platforms), checked in
-// unchanged as `crates/native/tests/fixtures/nightly-apps.json`, so review reads the exact table
-// that was copied. Nightly admission inputs are source-owned and reviewed (see `nightly_trust.rs`
-// and docs/nightly-signing.md), never fetched or generated at build time: a registry change alone
-// never admits anything, and it shows up here as a failing fixture test, not as a silent download.
-//
-// One row per app and platform. What a row carries beyond the registry is the platform's convention,
-// not per-app data, so `row!` builds it from the app id and display name with `concat!` (still
-// compile-time constants, still visible in this file): the asset suffix, the Nightly package
-// identity, the entry point, the extra `<app>-bin` program a Linux launcher script starts, and the
-// badge and `.app` bundle a macOS payload must carry. PhotoCraft starts its Linux GUI directly, so
-// its Linux row is `linux-direct`. No Windows or macOS row exists for an app the registry does not
-// name on that platform.
-macro_rules! row {
-    // A Linux Nightly: the `<app>` launcher script with `<app>-bin` beside it.
-    (linux $app:literal, $display:literal, $repository:literal) => {
-        Capability {
-            platform: Platform { os: Os::Linux, arch: Arch::X64 },
-            os: "linux",
-            arch: "x86_64",
-            format: "tar_gz",
-            suffix: "linux-x86_64-nightly.tar.gz",
-            app: $app,
-            display: $display,
-            repository: $repository,
-            package: concat!("ai.storyteller.", $app, ".nightly"),
-            profile: "nightly",
-            profile_version: 1,
-            entrypoint: $app,
-            binary: Some(concat!($app, "-bin")),
-            badge: Some(concat!($app, "-nightly.png")),
-            bundle: None,
-        }
-    };
-    // A Linux Nightly whose entry point is the GUI program itself, with no launcher script.
-    (linux $app:literal, $display:literal, $repository:literal, none) => {
-        Capability {
-            platform: Platform { os: Os::Linux, arch: Arch::X64 },
-            os: "linux",
-            arch: "x86_64",
-            format: "tar_gz",
-            suffix: "linux-x86_64-nightly.tar.gz",
-            app: $app,
-            display: $display,
-            repository: $repository,
-            package: concat!("ai.storyteller.", $app, ".nightly"),
-            profile: "nightly",
-            profile_version: 1,
-            entrypoint: $app,
-            binary: None,
-            badge: Some(concat!($app, "-nightly.png")),
-            bundle: None,
-        }
-    };
-    // A Windows Nightly: the flat portable ZIP with `<app>.exe` at its root.
-    (windows $app:literal, $display:literal, $repository:literal) => {
-        Capability {
-            platform: Platform { os: Os::Windows, arch: Arch::X64 },
-            os: "windows",
-            arch: "x86_64",
-            format: "portable_zip",
-            suffix: "windows-x86_64-nightly.zip",
-            app: $app,
-            display: $display,
-            repository: $repository,
-            package: concat!("ai.storyteller.", $app, ".nightly"),
-            profile: "nightly",
-            profile_version: 1,
-            entrypoint: concat!($app, ".exe"),
-            binary: None,
-            badge: None,
-            bundle: None,
-        }
-    };
-    // A macOS Nightly: `<Display> Nightly.app` with its own Nightly identifier and badge.
-    (mac $app:literal, $display:literal, $repository:literal) => {
-        Capability {
-            platform: Platform { os: Os::MacOs, arch: Arch::Arm64 },
-            os: "macos",
-            arch: "aarch64",
-            format: "portable_zip",
-            suffix: "macos-aarch64-nightly.zip",
-            app: $app,
-            display: $display,
-            repository: $repository,
-            package: concat!("ai.storyteller.", $app, ".nightly"),
-            profile: "nightly",
-            profile_version: 1,
-            entrypoint: concat!($display, " Nightly.app/Contents/MacOS/", $display),
-            binary: None,
-            badge: Some(concat!($display, " Nightly.app/Contents/Resources/", $app, "-nightly.icns")),
-            bundle: Some((concat!($display, " Nightly.app"), concat!("ai.storyteller.", $app, ".nightly"))),
-        }
-    };
-}
-
-const CAPABILITIES: &[Capability] = &[
-    row!(windows "photocraft", "PhotoCraft", "storytold/photocraft"),
-    row!(linux "photocraft", "PhotoCraft", "storytold/photocraft", none),
-    row!(mac "photocraft", "PhotoCraft", "storytold/photocraft"),
-    row!(windows "anicraft", "AniCraft", "storytold/anicraft"),
-    row!(linux "anicraft", "AniCraft", "storytold/anicraft"),
-    row!(mac "anicraft", "AniCraft", "storytold/anicraft"),
-    row!(windows "cadcraft", "CADCraft", "storytold/cadcraft"),
-    row!(linux "cadcraft", "CADCraft", "storytold/cadcraft"),
-    row!(mac "cadcraft", "CADCraft", "storytold/cadcraft"),
-    row!(windows "deckcraft", "DeckCraft", "storytold/deckcraft"),
-    row!(linux "deckcraft", "DeckCraft", "storytold/deckcraft"),
-    row!(mac "deckcraft", "DeckCraft", "storytold/deckcraft"),
-    row!(windows "designcraft", "DesignCraft", "storytold/designcraft"),
-    row!(linux "designcraft", "DesignCraft", "storytold/designcraft"),
-    row!(mac "designcraft", "DesignCraft", "storytold/designcraft"),
-    row!(windows "effectcraft", "EffectCraft", "storytold/effectcraft"),
-    row!(linux "effectcraft", "EffectCraft", "storytold/effectcraft"),
-    row!(mac "effectcraft", "EffectCraft", "storytold/effectcraft"),
-    row!(windows "figcraft", "FigCraft", "storytold/figcraft"),
-    row!(linux "figcraft", "FigCraft", "storytold/figcraft"),
-    row!(mac "figcraft", "FigCraft", "storytold/figcraft"),
-    row!(windows "filmcraft", "FilmCraft", "storytold/filmcraft"),
-    row!(linux "filmcraft", "FilmCraft", "storytold/filmcraft"),
-    row!(mac "filmcraft", "FilmCraft", "storytold/filmcraft"),
-    row!(windows "gridcraft", "GridCraft", "storytold/gridcraft"),
-    row!(linux "gridcraft", "GridCraft", "storytold/gridcraft"),
-    row!(mac "gridcraft", "GridCraft", "storytold/gridcraft"),
-    row!(windows "lightcraft", "LightCraft", "storytold/lightcraft"),
-    row!(linux "lightcraft", "LightCraft", "storytold/lightcraft"),
-    row!(mac "lightcraft", "LightCraft", "storytold/lightcraft"),
-    row!(windows "materialcraft", "MaterialCraft", "storytold/materialcraft"),
-    row!(linux "materialcraft", "MaterialCraft", "storytold/materialcraft"),
-    row!(mac "materialcraft", "MaterialCraft", "storytold/materialcraft"),
-    row!(windows "soundcraft", "SoundCraft", "storytold/soundcraft"),
-    row!(linux "soundcraft", "SoundCraft", "storytold/soundcraft"),
-    row!(mac "soundcraft", "SoundCraft", "storytold/soundcraft"),
-    row!(windows "texturecraft", "TextureCraft", "storytold/texturecraft"),
-    row!(linux "texturecraft", "TextureCraft", "storytold/texturecraft"),
-    row!(mac "texturecraft", "TextureCraft", "storytold/texturecraft"),
-    row!(windows "vectorcraft", "VectorCraft", "storytold/vectorcraft"),
-    row!(linux "vectorcraft", "VectorCraft", "storytold/vectorcraft"),
-    row!(mac "vectorcraft", "VectorCraft", "storytold/vectorcraft"),
-    row!(windows "wordcraft", "WordCraft", "storytold/wordcraft"),
-    row!(linux "wordcraft", "WordCraft", "storytold/wordcraft"),
-    row!(mac "wordcraft", "WordCraft", "storytold/wordcraft"),
-];
-
-/// PhotoCraft's three rows by name, for the tests that pin the identities the Launcher persisted
-/// before this table existed. Test-only: production code reaches every row through `for_app`.
+/// PhotoCraft's three adapters by name, for the tests that pin the identities the Launcher
+/// persisted before dynamic catalog derivation existed. Test-only: production code reaches every
+/// adapter through `for_app`.
 #[cfg(test)]
 #[allow(non_upper_case_globals)]
 impl Adapter {
-    pub(crate) const PhotoCraftWindowsV1: Self = Self(&CAPABILITIES[0]);
-    pub(crate) const PhotoCraftLinuxV1: Self = Self(&CAPABILITIES[1]);
-    pub(crate) const PhotoCraftMacV1: Self = Self(&CAPABILITIES[2]);
+    pub(crate) const PhotoCraftWindowsV1: Self =
+        Self { app: "photocraft", name: "PhotoCraft", repository: "storytold/photocraft", platform: Platform { os: Os::Windows, arch: Arch::X64 } };
+    pub(crate) const PhotoCraftLinuxV1: Self =
+        Self { app: "photocraft", name: "PhotoCraft", repository: "storytold/photocraft", platform: Platform { os: Os::Linux, arch: Arch::X64 } };
+    pub(crate) const PhotoCraftMacV1: Self =
+        Self { app: "photocraft", name: "PhotoCraft", repository: "storytold/photocraft", platform: Platform { os: Os::MacOs, arch: Arch::Arm64 } };
+}
+
+/// Map a Linux nightly descriptor format string to its [`PackageKind`].
+pub(crate) fn linux_format_kind(format: &str) -> Option<PackageKind> {
+    match format {
+        "flatpak" => Some(PackageKind::Flatpak),
+        "deb" => Some(PackageKind::Deb),
+        "rpm" => Some(PackageKind::Rpm),
+        "appimage" => Some(PackageKind::AppImage),
+        "arch_pkg" => Some(PackageKind::ArchPkg),
+        "tar_gz" => Some(PackageKind::TarGz),
+        _ => None,
+    }
+}
+
+/// Match craft-common-actions/scripts/nightly_feed.py: the version already contains
+/// the nightly label for extra Linux packages; only the original tarball has -nightly.
+pub(crate) fn linux_format_suffix(kind: PackageKind) -> Option<&'static str> {
+    match kind {
+        PackageKind::Flatpak => Some("linux-x86_64.flatpak"),
+        PackageKind::Deb => Some("linux-x86_64.deb"),
+        PackageKind::Rpm => Some("linux-x86_64.rpm"),
+        PackageKind::AppImage => Some("linux-x86_64.AppImage"),
+        PackageKind::ArchPkg => Some("linux-x86_64.pkg.tar.zst"),
+        PackageKind::TarGz => Some("linux-x86_64-nightly.tar.gz"),
+        _ => None,
+    }
+}
+
+/// A known adapter is not a substitute for the caller's verified descriptor or archive checks.
+pub(crate) fn adapter_for_artifact(
+    app: &CraftApp,
+    release: &Release,
+    artifact: &Artifact,
+    platform: Platform,
+) -> Result<(Adapter, PackageKind), String> {
+    let version = release.version.as_ref().ok_or("The nightly has no parsed build version.")?;
+    let mismatch = || "This app, target or profile has no separate nightly adapter.".to_string();
+    let adapter = for_app(app, platform).map_err(|_| mismatch())?;
+    if artifact.target.os != adapter.os_str()
+        || artifact.target.arch != adapter.arch_str()
+        || artifact.isolation.package_identity != adapter.package_id()
+        || artifact.isolation.profile_contract != "nightly"
+        || artifact.isolation.profile_version != 1
+        || artifact.isolation.associations != "none"
+    {
+        return Err(mismatch());
+    }
+    let (kind, suffix) = if adapter.platform.os == Os::Linux {
+        let kind = linux_format_kind(&artifact.target.format).ok_or_else(mismatch)?;
+        let suffix = linux_format_suffix(kind).ok_or_else(mismatch)?;
+        (kind, suffix)
+    } else {
+        if artifact.target.format != adapter.format_str() {
+            return Err(mismatch());
+        }
+        (adapter.kind(), adapter.suffix())
+    };
+    if artifact.asset.name != format!("{}-{version}-{suffix}", adapter.app) {
+        return Err(mismatch());
+    }
+    Ok((configured_for_new_install(adapter)?, kind))
 }
 
 /// A known row is not a substitute for the caller's verified descriptor or archive checks.
+#[cfg(test)]
 pub(crate) fn adapter(app: &CraftApp, release: &Release, artifact: &Artifact, platform: Platform) -> Result<Adapter, String> {
-    let version = release.version.as_ref().ok_or("The nightly has no parsed build version.")?;
-    let row = CAPABILITIES.iter().find(|row| {
-        app.kind == artcraft_launcher_core::catalog::AppKind::Official
-            && app.id == row.app
-            && app.repo == row.repository
-            && platform == row.platform
-            && artifact.target.os == row.os
-            && artifact.target.arch == row.arch
-            && artifact.target.format == row.format
-            && artifact.isolation.package_identity == row.package
-            && artifact.isolation.profile_contract == row.profile
-            && artifact.isolation.profile_version == row.profile_version
-            && artifact.isolation.associations == "none"
-            && artifact.asset.name == format!("{}-{version}-{}", row.app, row.suffix)
-    });
-    row.map(Adapter).ok_or_else(|| "This app, target or profile has no separate nightly adapter.".into()).and_then(configured_for_new_install)
+    adapter_for_artifact(app, release, artifact, platform).map(|(adapter, _)| adapter)
 }
 
 /// Admission for new discovery/install, separate from retained-copy management.
@@ -271,18 +158,23 @@ fn pinned_mac_team(pinned: Option<&'static str>, stable: Option<&str>) -> Result
     Ok(team)
 }
 
-/// Retained management is tied to the same source-owned row, not a descriptor supplied command.
+/// Retained management is tied to the signed catalog's official app entry, not a
+/// descriptor-supplied command.
 pub(crate) fn for_app(app: &CraftApp, platform: Platform) -> Result<Adapter, String> {
-    CAPABILITIES
-        .iter()
-        .find(|row| {
+    let catalog = CraftApp::by_id(app.id)
+        .filter(|entry| {
             app.kind == artcraft_launcher_core::catalog::AppKind::Official
-                && app.id == row.app
-                && app.repo == row.repository
-                && platform == row.platform
+                && entry.kind == artcraft_launcher_core::catalog::AppKind::Official
+                && app.repo == entry.repo
         })
-        .map(Adapter)
-        .ok_or_else(|| "No separate nightly profile is known for this app and platform.".into())
+        .ok_or_else(|| "No separate nightly profile is known for this app and platform.".to_string())?;
+    if !matches!(
+        platform,
+        Platform { os: Os::Windows, arch: Arch::X64 } | Platform { os: Os::Linux, arch: Arch::X64 } | Platform { os: Os::MacOs, arch: Arch::Arm64 }
+    ) {
+        return Err("No separate nightly profile is known for this app and platform.".into());
+    }
+    Ok(Adapter { app: catalog.id, name: catalog.name, repository: catalog.repo, platform })
 }
 
 /// Check only metadata under the launcher's ownership boundary, without making folders.
@@ -416,61 +308,169 @@ impl Adapter {
     }
 
     pub(crate) fn os(self) -> Os {
-        self.0.platform.os
+        self.platform.os
+    }
+
+    fn os_str(self) -> &'static str {
+        match self.platform.os {
+            Os::Windows => "windows",
+            Os::Linux => "linux",
+            Os::MacOs => "macos",
+            Os::FreeBsd => "freebsd",
+        }
+    }
+
+    fn arch_str(self) -> &'static str {
+        match self.platform.arch {
+            Arch::X64 => "x86_64",
+            Arch::Arm64 => "aarch64",
+            Arch::X86 => "x86",
+            Arch::Riscv64 => "riscv64",
+        }
+    }
+
+    fn format_str(self) -> &'static str {
+        match self.platform.os {
+            Os::Linux => "tar_gz",
+            _ => "portable_zip",
+        }
+    }
+
+    fn suffix(self) -> &'static str {
+        match self.platform.os {
+            Os::Windows => "windows-x86_64-nightly.zip",
+            Os::Linux => "linux-x86_64-nightly.tar.gz",
+            _ => "macos-aarch64-nightly.zip",
+        }
     }
 
     pub(crate) fn kind(self) -> PackageKind {
-        match self.0.format {
-            "tar_gz" => PackageKind::TarGz,
+        match self.platform.os {
+            Os::Linux => PackageKind::TarGz,
             _ => PackageKind::PortableZip,
         }
     }
 
     /// What the Launcher opens, relative to the program folder.
-    pub(crate) fn executable(self) -> &'static Path {
-        Path::new(self.0.entrypoint)
+    pub(crate) fn executable(self) -> PathBuf {
+        match self.platform.os {
+            Os::Windows => PathBuf::from(format!("{}.exe", self.app)),
+            Os::MacOs => {
+                let display = self.display();
+                PathBuf::from(format!("{display} Nightly.app/Contents/MacOS/{display}"))
+            }
+            _ => PathBuf::from(self.app),
+        }
     }
 
     /// The program a Linux launcher script starts, beside it.
+    /// PhotoCraft starts its Linux GUI directly, with no launcher script.
     #[cfg(any(unix, test))]
-    pub(crate) fn binary(self) -> Option<&'static Path> {
-        self.0.binary.map(Path::new)
+    pub(crate) fn binary(self) -> Option<PathBuf> {
+        (self.platform.os == Os::Linux && self.app != "photocraft").then(|| PathBuf::from(format!("{}-bin", self.app)))
     }
 
-    /// The Nightly badge the payload must carry, when the row declares one.
+    /// The Nightly badge the payload must carry, when the platform declares one.
     #[cfg(any(unix, test))]
-    pub(crate) fn badge(self) -> Option<&'static Path> {
-        self.0.badge.map(Path::new)
+    pub(crate) fn badge(self) -> Option<PathBuf> {
+        match self.platform.os {
+            Os::Linux => Some(PathBuf::from(format!("{}-nightly.png", self.app))),
+            Os::MacOs => Some(PathBuf::from(format!("{} Nightly.app/Contents/Resources/{}-nightly.icns", self.display(), self.app))),
+            _ => None,
+        }
     }
 
     /// macOS: the `.app` folder at the payload's root and its Nightly bundle identifier.
     #[cfg(any(unix, test))]
-    pub(crate) fn bundle(self) -> Option<(&'static str, &'static str)> {
-        self.0.bundle
+    pub(crate) fn bundle(self) -> Option<(String, String)> {
+        (self.platform.os == Os::MacOs).then(|| (format!("{} Nightly.app", self.display()), self.package_id()))
     }
 
-    /// The display name the stable app's copy and data use.
-    pub(crate) fn display(self) -> &'static str {
-        self.0.display
+    /// The Nightly display name (`PhotoCraft`, `CraftAnything`, `PdfCraft`), derived from the
+    /// signed catalog's `name` without spaces so bundle names, plist keys and scheduling keys
+    /// match `craft-common-actions`.
+    pub(crate) fn display(self) -> String {
+        self.name.replace(' ', "")
     }
 
-    /// The row already owns the filename, but bind it again at the install boundary. The
+    /// The Nightly reverse-DNS package identifier (`ai.storyteller.<app>.nightly`).
+    pub(crate) fn package_id(self) -> String {
+        format!("ai.storyteller.{}.nightly", self.app)
+    }
+
+    /// The Nightly Flatpak application ID. D-Bus / Flatpak forbids hyphens in non-final
+    /// segments (so `ai.storyteller.craft-anything.nightly` becomes
+    /// `ai.storyteller.craft_anything.nightly`), matching
+    /// `craft-common-actions/scripts/nightly_app.py::flatpak_id`.
+    #[cfg(any(target_os = "linux", test))]
+    pub(crate) fn flatpak_id(self) -> String {
+        let package = self.package_id();
+        match package.rsplit_once('.') {
+            Some((prefix, last)) => format!("{}.{last}", prefix.replace('-', "_")),
+            None => package,
+        }
+    }
+
+    /// The producer uses the reverse-DNS nightly identity for Arch, and the short name for DEB/RPM.
+    #[cfg(any(target_os = "linux", test))]
+    pub(crate) fn linux_system_package(self, kind: PackageKind) -> String {
+        if kind == PackageKind::ArchPkg { self.package_id() } else { format!("{}-nightly", self.app) }
+    }
+
+    /// The system binary path (`/usr/bin/<app>-nightly`) for Linux distro nightly packages.
+    #[cfg(any(target_os = "linux", test))]
+    pub(crate) fn linux_system_binary(self) -> PathBuf {
+        PathBuf::from("/usr/bin").join(format!("{}-nightly", self.app))
+    }
+
+    /// The filename of the private AppImage stored under `paths.apps().join(app.id)`.
+    pub(crate) fn appimage_name(self) -> String {
+        format!("{}-nightly.AppImage", self.app)
+    }
+
+    /// The relative executable path inside `paths.apps().join(app.id)` for a private program-folder install.
+    pub(crate) fn record_executable(self, kind: PackageKind) -> PathBuf {
+        if self.platform.os == Os::Linux && kind == PackageKind::AppImage { PathBuf::from(self.appimage_name()) } else { self.executable() }
+    }
+
+    /// Source-owned asset suffix for `kind` on this adapter's platform.
+    pub(crate) fn expected_suffix(self, kind: PackageKind) -> Option<&'static str> {
+        if self.platform.os == Os::Linux {
+            linux_format_suffix(kind)
+        } else if kind == self.kind() {
+            Some(self.suffix())
+        } else {
+            None
+        }
+    }
+
+    /// Whether this adapter admits `kind` on its platform.
+    pub(crate) fn supports_kind(self, kind: PackageKind) -> bool {
+        self.expected_suffix(kind).is_some()
+    }
+
+    /// The adapter already owns the filename, but bind it again at the install boundary. The
     /// stable asset parser intentionally does not recognize these dedicated nightly flavors.
-    pub(crate) fn bind_release(self, release: &Release, asset: &artcraft_launcher_core::Asset) -> Result<(), String> {
-        let row = self.0;
+    pub(crate) fn bind_release_for_kind(self, kind: PackageKind, release: &Release, asset: &artcraft_launcher_core::Asset) -> Result<(), String> {
         let version = release.version.as_ref().ok_or("The nightly has no exact version.")?;
+        let suffix = self.expected_suffix(kind).ok_or("The nightly package format is unsupported on this platform.")?;
         if version.pre.as_str().split('.').next() != Some("nightly")
-            || asset.name != format!("{}-{version}-{}", row.app, row.suffix)
+            || asset.name != format!("{}-{version}-{suffix}", self.app)
             || artcraft_launcher_core::version::parse(&release.tag).as_ref() != Some(version)
-            || asset.url != format!("https://github.com/{}/releases/download/{}/{}", row.repository, release.tag, asset.name)
+            || asset.url != format!("https://github.com/{}/releases/download/{}/{}", self.repository, release.tag, asset.name)
         {
             return Err("The nightly payload does not match its source-owned target and exact release.".into());
         }
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(crate) fn bind_release(self, release: &Release, asset: &artcraft_launcher_core::Asset) -> Result<(), String> {
+        self.bind_release_for_kind(self.kind(), release, asset)
+    }
+
     pub(crate) fn app(self) -> &'static str {
-        self.0.app
+        self.app
     }
 
     /// A persistent per-app root, never inside the replaceable program/rollback directory.
@@ -493,11 +493,40 @@ impl Adapter {
 
     pub(crate) fn validate_record(self, paths: &Paths, record: &crate::manifest::Record) -> Result<(), String> {
         validate_paths(paths)?;
-        if record.kind != self.kind()
-            || record.needs_root
+        if !self.supports_kind(record.kind)
             || !artcraft_launcher_core::version::parse(&record.version)
                 .is_some_and(|version| version.pre.as_str().split('.').next() == Some("nightly"))
         {
+            return Err("The saved copy is not a valid nightly installation.".into());
+        }
+        #[cfg(target_os = "linux")]
+        if self.os() == Os::Linux {
+            match record.kind {
+                PackageKind::Flatpak => {
+                    if record.needs_root || record.path != Path::new(&self.flatpak_id()) || !record.files.is_empty() {
+                        return Err("The saved copy is not a valid user-scope nightly Flatpak installation.".into());
+                    }
+                    return crate::nightly_unix::validate_namespaces(self, paths);
+                }
+                PackageKind::Deb | PackageKind::Rpm | PackageKind::ArchPkg => {
+                    if !record.needs_root || record.path != self.linux_system_binary() || !record.files.is_empty() {
+                        return Err("The saved copy is not a valid nightly system package installation.".into());
+                    }
+                    return crate::nightly_unix::validate_namespaces(self, paths);
+                }
+                PackageKind::AppImage => {
+                    if record.needs_root {
+                        return Err("The saved copy is not a private nightly AppImage installation.".into());
+                    }
+                    let program = paths.apps().join(self.app());
+                    validate_tree(&paths.data, &program)?;
+                    return crate::nightly_unix::validate_record(self, paths, record);
+                }
+                PackageKind::TarGz => {}
+                _ => return Err("The saved copy is not a valid Linux nightly installation.".into()),
+            }
+        }
+        if record.kind != self.kind() || record.needs_root {
             return Err("The saved copy is not a private nightly portable installation.".into());
         }
         let program = paths.apps().join(self.app());
@@ -534,14 +563,14 @@ impl Adapter {
     #[cfg(any(windows, test))]
     pub(crate) fn validate_layout(self, files: &[PathBuf], entries: &[PathBuf]) -> Result<(), String> {
         let executable = self.executable();
-        if !files.iter().any(|file| file == executable) {
+        if !files.iter().any(|file| file == &executable) {
             return Err("The nightly ZIP needs its GUI executable at the archive root.".into());
         }
         for entry in entries {
             let text = entry.to_str().ok_or("The nightly ZIP has a non-textual filename.")?;
             let notice = ["README.md", "LICENSE", "LICENSE-MIT", "LICENSE-APACHE", "NOTICE", "ATTRIBUTION.md"].contains(&text)
                 || (text.starts_with("OFL-") && text.ends_with(".txt") && text.len() > "OFL-.txt".len());
-            if entry.components().count() != 1 || (entry != executable && !notice) {
+            if entry.components().count() != 1 || (entry != &executable && !notice) {
                 return Err("The nightly ZIP may contain only its root GUI and declared notice files, never portable.txt or another program.".into());
             }
         }
@@ -803,13 +832,12 @@ mod tests {
         assert!(adapter.validate_layout(&[], &good).is_err());
     }
 
-    /// The exact table `CAPABILITIES` was copied from: `storytold/craft-common-actions`
-    /// `nightly-apps.json` at commit `2b4eb3d9`, byte for byte. A fixture
-    /// for review, not a build input: nothing at runtime reads it, so a registry change fails this
-    /// test instead of admitting anything by itself.
+    /// Snapshot of `storytold/craft-common-actions` `nightly-apps.json` at commit `af8cf5a`, byte
+    /// for byte. Used only to cross-check dynamic catalog derivation in tests; nothing at runtime
+    /// reads it.
     const REGISTRY: &str = include_str!("../tests/fixtures/nightly-apps.json");
 
-    /// One registry target, flattened to the values a `Capability` row copies.
+    /// One registry target, flattened to the values a derived `Adapter` checks.
     #[derive(Debug)]
     struct RegistryTarget {
         app: String,
@@ -838,9 +866,6 @@ mod tests {
                 let pattern = target["asset_pattern"].as_str().unwrap();
                 let prefix = format!("{id}-{{version}}-");
                 let suffix = pattern.strip_prefix(prefix.as_str()).expect("an asset pattern names its app and version").to_string();
-                // The row's extra program is the registry's `binary` only where it isn't the
-                // entrypoint: PhotoCraft's rows name its one GUI program in both fields. A missing
-                // or non-string `binary` is a malformed registry row, not the same as "no program".
                 let listed = &app["entrypoints"][format!("{os}-{arch}")];
                 let entrypoint = listed["entrypoint"].as_str().expect("a registry entrypoint names its entrypoint").to_string();
                 let binary = listed["binary"].as_str().expect("a registry entrypoint names its binary");
@@ -866,84 +891,137 @@ mod tests {
         targets
     }
 
-    /// Every registry target has exactly one row with equal values, and no row lacks a target: a
-    /// reviewed registry change and a reviewed table change have to land together, and neither alone
-    /// can widen what the Launcher will install.
+    /// Every supported Nightly target in the checked-in registry matches the adapter derived
+    /// dynamically from the signed catalog, and community/unknown apps are refused.
     #[test]
-    fn capability_table_is_exactly_the_checked_in_registry() {
+    fn derived_adapters_match_the_checked_in_registry() {
         let targets = registry_targets();
-        assert_eq!(targets.len(), CAPABILITIES.len(), "one row per registry target, no row without one");
+        let platforms = [
+            Platform { os: Os::Windows, arch: Arch::X64 },
+            Platform { os: Os::Linux, arch: Arch::X64 },
+            Platform { os: Os::MacOs, arch: Arch::Arm64 },
+        ];
+        let mut derived = Vec::new();
+        for app in artcraft_launcher_core::hosted_catalog::apps() {
+            for platform in platforms {
+                if app.kind == artcraft_launcher_core::catalog::AppKind::Official {
+                    derived.push(for_app(app, platform).unwrap_or_else(|e| panic!("{} {platform:?}: {e}", app.id)));
+                } else {
+                    assert!(for_app(app, platform).is_err(), "community app {} must not get a nightly adapter", app.id);
+                }
+            }
+        }
+        assert_eq!(targets.len(), derived.len(), "one derived adapter per registry target");
         let mut matched = vec![false; targets.len()];
-        for row in CAPABILITIES {
-            let platform_os = match row.platform.os {
-                Os::Windows => "windows",
-                Os::FreeBsd => "freebsd",
-                Os::Linux => "linux",
-                Os::MacOs => "macos",
-            };
-            let platform_arch = match row.platform.arch {
-                Arch::X64 => "x86_64",
-                Arch::Arm64 => "aarch64",
-                Arch::X86 => "x86",
-                Arch::Riscv64 => "riscv64",
-            };
-            assert_eq!((row.os, row.arch), (platform_os, platform_arch), "{} declares its own target", row.app);
-            assert_eq!((row.profile, row.profile_version), ("nightly", 1), "{} uses the version-1 Nightly profile contract", row.app);
-            let expected_badge: Option<String> = match row.os {
+        for adapter in derived {
+            let expected_badge: Option<PathBuf> = match adapter.os_str() {
                 "windows" => None,
-                "linux" => Some(format!("{}-nightly.png", row.app)),
-                _ => Some(format!("{} Nightly.app/Contents/Resources/{}-nightly.icns", row.display, row.app)),
+                "linux" => Some(PathBuf::from(format!("{}-nightly.png", adapter.app))),
+                _ => Some(PathBuf::from(format!("{} Nightly.app/Contents/Resources/{}-nightly.icns", adapter.display(), adapter.app))),
             };
-            assert_eq!(row.badge.map(str::to_string), expected_badge, "{} on {} carries its reviewed badge", row.app, row.os);
-            let expected_bundle =
-                (row.os == "macos").then(|| (format!("{} Nightly.app", row.display), format!("ai.storyteller.{}.nightly", row.app)));
-            assert_eq!(
-                row.bundle.map(|(folder, id)| (folder.to_string(), id.to_string())),
-                expected_bundle,
-                "{} on {} keeps to its own macOS bundle",
-                row.app,
-                row.os
-            );
+            assert_eq!(adapter.badge(), expected_badge, "{} on {} carries its reviewed badge", adapter.app, adapter.os_str());
+            let expected_bundle = (adapter.os_str() == "macos").then(|| (format!("{} Nightly.app", adapter.display()), adapter.package_id()));
+            assert_eq!(adapter.bundle(), expected_bundle, "{} on {} keeps to its own macOS bundle", adapter.app, adapter.os_str());
             let found = targets
                 .iter()
                 .enumerate()
                 .filter(|(_, target)| {
-                    target.app == row.app
-                        && target.display == row.display
-                        && target.repository == row.repository
-                        && target.os == row.os
-                        && target.arch == row.arch
-                        && target.format == row.format
-                        && target.suffix == row.suffix
-                        && target.package == row.package
-                        && target.profile == row.profile
-                        && target.profile_version == u64::from(row.profile_version)
-                        // The table holds no other association policy, and admission requires "none".
+                    target.app == adapter.app
+                        && target.display == adapter.display()
+                        && target.repository == adapter.repository
+                        && target.os == adapter.os_str()
+                        && target.arch == adapter.arch_str()
+                        && target.format == adapter.format_str()
+                        && target.suffix == adapter.suffix()
+                        && target.package == adapter.package_id()
+                        && target.profile == "nightly"
+                        && target.profile_version == 1
                         && target.associations == "none"
-                        && target.entrypoint == row.entrypoint
-                        && target.binary.as_deref() == row.binary
+                        && Path::new(&target.entrypoint) == adapter.executable()
+                        && target.binary.as_deref().map(Path::new) == adapter.binary().as_deref()
                 })
                 .collect::<Vec<_>>();
-            assert_eq!(found.len(), 1, "{} on {} {} has exactly one reviewed row", row.app, row.os, row.arch);
+            assert_eq!(found.len(), 1, "{} on {} {} has exactly one derived adapter", adapter.app, adapter.os_str(), adapter.arch_str());
             matched[found[0].0] = true;
         }
-        assert!(matched.iter().all(|matched| *matched), "every registry target is in the table");
+        assert!(matched.iter().all(|matched| *matched), "every registry target is matched by a derived adapter");
     }
 
     /// The persisted Nightly scheduling key contains `{adapter:?}`: PhotoCraft's three names may
-    /// never change, and no two rows may share one.
+    /// never change, and no two adapters may share one.
     #[test]
     fn adapter_debug_names_stay_the_persisted_lookup_identities() {
         assert_eq!(format!("{:?}", Adapter::PhotoCraftWindowsV1), "PhotoCraftWindowsV1");
         assert_eq!(format!("{:?}", Adapter::PhotoCraftLinuxV1), "PhotoCraftLinuxV1");
         assert_eq!(format!("{:?}", Adapter::PhotoCraftMacV1), "PhotoCraftMacV1");
-        let names = CAPABILITIES.iter().map(|row| format!("{:?}", Adapter(row))).collect::<std::collections::BTreeSet<_>>();
-        assert_eq!(names.len(), CAPABILITIES.len(), "every row has its own lookup identity");
-        for row in CAPABILITIES {
-            let name = format!("{:?}", Adapter(row));
-            assert!(name.starts_with(row.display) && name.ends_with("V1"), "{name}");
-            assert!(!name.contains(['{', ':', ' ', ',']), "a derived Debug would print the row's fields: {name}");
+        let platforms = [
+            Platform { os: Os::Windows, arch: Arch::X64 },
+            Platform { os: Os::Linux, arch: Arch::X64 },
+            Platform { os: Os::MacOs, arch: Arch::Arm64 },
+        ];
+        let mut names = std::collections::BTreeSet::new();
+        let mut total = 0;
+        for app in artcraft_launcher_core::hosted_catalog::apps().iter().filter(|a| a.has_separate_nightly_channel()) {
+            for platform in platforms {
+                let adapter = for_app(app, platform).unwrap();
+                let name = format!("{adapter:?}");
+                assert!(name.starts_with(&adapter.display()) && name.ends_with("V1"), "{name}");
+                assert!(!name.contains(['{', ':', ' ', ',']), "a derived Debug would print the struct's fields: {name}");
+                names.insert(name);
+                total += 1;
+            }
         }
+        assert_eq!(names.len(), total, "every official app and platform has its own lookup identity");
+    }
+
+    #[test]
+    fn craft_anything_and_pdfcraft_derive_expected_identities_and_flatpak_id() {
+        let linux = Platform { os: Os::Linux, arch: Arch::X64 };
+        let windows = Platform { os: Os::Windows, arch: Arch::X64 };
+        let mac = Platform { os: Os::MacOs, arch: Arch::Arm64 };
+
+        let ca = CraftApp::by_id("craft-anything").unwrap();
+        let ca_linux = for_app(ca, linux).unwrap();
+        assert_eq!(ca_linux.display(), "CraftAnything");
+        assert_eq!(ca_linux.package_id(), "ai.storyteller.craft-anything.nightly");
+        assert_eq!(ca_linux.flatpak_id(), "ai.storyteller.craft_anything.nightly");
+        assert_eq!(ca_linux.linux_system_package(PackageKind::ArchPkg), "ai.storyteller.craft-anything.nightly");
+        assert_eq!(ca_linux.linux_system_package(PackageKind::Deb), "craft-anything-nightly");
+        assert_eq!(ca_linux.linux_system_package(PackageKind::Rpm), "craft-anything-nightly");
+        assert_eq!(ca_linux.linux_system_binary(), PathBuf::from("/usr/bin/craft-anything-nightly"));
+        assert_eq!(ca_linux.executable(), Path::new("craft-anything"));
+        assert_eq!(ca_linux.binary(), Some(PathBuf::from("craft-anything-bin")));
+        assert_eq!(format!("{ca_linux:?}"), "CraftAnythingLinuxV1");
+
+        let ca_win = for_app(ca, windows).unwrap();
+        assert_eq!(ca_win.executable(), Path::new("craft-anything.exe"));
+        assert_eq!(format!("{ca_win:?}"), "CraftAnythingWindowsV1");
+
+        let ca_mac = for_app(ca, mac).unwrap();
+        assert_eq!(ca_mac.executable(), Path::new("CraftAnything Nightly.app/Contents/MacOS/CraftAnything"));
+        assert_eq!(ca_mac.bundle(), Some(("CraftAnything Nightly.app".into(), "ai.storyteller.craft-anything.nightly".into())));
+        assert_eq!(format!("{ca_mac:?}"), "CraftAnythingMacV1");
+
+        let pdf = CraftApp::by_id("pdfcraft").unwrap();
+        let pdf_linux = for_app(pdf, linux).unwrap();
+        assert_eq!(pdf_linux.display(), "PdfCraft");
+        assert_eq!(pdf_linux.package_id(), "ai.storyteller.pdfcraft.nightly");
+        assert_eq!(pdf_linux.flatpak_id(), "ai.storyteller.pdfcraft.nightly");
+        assert_eq!(pdf_linux.executable(), Path::new("pdfcraft"));
+        assert_eq!(pdf_linux.binary(), Some(PathBuf::from("pdfcraft-bin")));
+        assert_eq!(format!("{pdf_linux:?}"), "PdfCraftLinuxV1");
+
+        let pdf_mac = for_app(pdf, mac).unwrap();
+        assert_eq!(pdf_mac.bundle(), Some(("PdfCraft Nightly.app".into(), "ai.storyteller.pdfcraft.nightly".into())));
+        assert_eq!(format!("{pdf_mac:?}"), "PdfCraftMacV1");
+
+        // Community apps and unknown IDs are refused.
+        assert!(for_app(CraftApp::by_id("solidcraft").unwrap(), linux).is_err());
+        assert!(for_app(CraftApp::by_id("mailcraft").unwrap(), linux).is_err());
+        let unknown = CraftApp { id: "unknown-app", repo: "storytold/unknown-app", ..*ca };
+        assert!(for_app(&unknown, linux).is_err());
+        let community = CraftApp { kind: artcraft_launcher_core::catalog::AppKind::Community, ..*ca };
+        assert!(for_app(&community, linux).is_err());
     }
 
     fn cadcraft_fixture() -> (&'static CraftApp, Release, Artifact, Platform) {
@@ -985,8 +1063,8 @@ mod tests {
         assert_eq!(row.os(), Os::Linux);
         assert_eq!(row.kind(), PackageKind::TarGz);
         assert_eq!(row.executable(), Path::new("cadcraft"));
-        assert_eq!(row.binary(), Some(Path::new("cadcraft-bin")));
-        assert_eq!(row.badge(), Some(Path::new("cadcraft-nightly.png")));
+        assert_eq!(row.binary(), Some(PathBuf::from("cadcraft-bin")));
+        assert_eq!(row.badge(), Some(PathBuf::from("cadcraft-nightly.png")));
         assert_eq!(row.bundle(), None);
         let version = release.version.as_ref().unwrap();
         let mut changes = Vec::new();
@@ -1039,11 +1117,137 @@ mod tests {
             &["--launch-profile", "nightly-v1", "--profile-root", paths.data.join("profiles").join("cadcraft").to_str().unwrap(), "--"]
         );
         assert_eq!(&args[5..], files.as_slice());
-        for row in CAPABILITIES {
-            let args = Adapter(row).launch_arguments(&paths, &[]).unwrap();
-            assert_eq!(&args[1], "nightly-v1", "{}", row.app);
-            assert_eq!(&args[3], paths.data.join("profiles").join(row.app).to_str().unwrap(), "{}", row.app);
+        for app in artcraft_launcher_core::hosted_catalog::apps().iter().filter(|a| a.has_separate_nightly_channel()) {
+            for platform in [
+                Platform { os: Os::Windows, arch: Arch::X64 },
+                Platform { os: Os::Linux, arch: Arch::X64 },
+                Platform { os: Os::MacOs, arch: Arch::Arm64 },
+            ] {
+                let adapter = for_app(app, platform).unwrap();
+                let args = adapter.launch_arguments(&paths, &[]).unwrap();
+                assert_eq!(&args[1], "nightly-v1", "{}", app.id);
+                assert_eq!(&args[3], paths.data.join("profiles").join(app.id).to_str().unwrap(), "{}", app.id);
+            }
         }
         assert!(!root.path().join("data").exists(), "building an argv performs no filesystem access");
+    }
+
+    #[test]
+    fn linux_formats_map_to_expected_kinds_suffixes_and_package_identities() {
+        let (app, release, mut artifact, platform) = cadcraft_fixture();
+        let version = release.version.as_ref().unwrap();
+        let row = for_app(app, platform).unwrap();
+        assert_eq!(row.package_id(), "ai.storyteller.cadcraft.nightly");
+        assert_eq!(row.linux_system_package(PackageKind::Deb), "cadcraft-nightly");
+        assert_eq!(row.linux_system_package(PackageKind::Rpm), "cadcraft-nightly");
+        assert_eq!(row.linux_system_package(PackageKind::ArchPkg), "ai.storyteller.cadcraft.nightly");
+        assert_eq!(row.linux_system_binary(), PathBuf::from("/usr/bin/cadcraft-nightly"));
+        for (format, expected_kind, suffix) in [
+            ("flatpak", PackageKind::Flatpak, "linux-x86_64.flatpak"),
+            ("deb", PackageKind::Deb, "linux-x86_64.deb"),
+            ("rpm", PackageKind::Rpm, "linux-x86_64.rpm"),
+            ("appimage", PackageKind::AppImage, "linux-x86_64.AppImage"),
+            ("arch_pkg", PackageKind::ArchPkg, "linux-x86_64.pkg.tar.zst"),
+            ("tar_gz", PackageKind::TarGz, "linux-x86_64-nightly.tar.gz"),
+        ] {
+            assert_eq!(linux_format_kind(format), Some(expected_kind));
+            assert_eq!(linux_format_suffix(expected_kind), Some(suffix));
+            artifact.target.format = format.into();
+            artifact.asset.name = format!("cadcraft-{version}-{suffix}");
+            assert_eq!(adapter_for_artifact(app, &release, &artifact, platform), Ok((row, expected_kind)));
+            let asset = artcraft_launcher_core::Asset {
+                name: artifact.asset.name.clone(),
+                url: format!("https://github.com/{}/releases/download/{}/{}", app.repo, release.tag, artifact.asset.name),
+                ..Default::default()
+            };
+            assert!(row.bind_release_for_kind(expected_kind, &release, &asset).is_ok());
+            // Mismatched format/suffix is refused.
+            artifact.asset.name = format!("cadcraft-{version}-linux-x86_64-nightly.zip");
+            assert!(adapter_for_artifact(app, &release, &artifact, platform).is_err());
+        }
+        assert_eq!(linux_format_kind("msi"), None);
+        assert_eq!(linux_format_suffix(PackageKind::Msi), None);
+        assert_eq!(row.appimage_name(), "cadcraft-nightly.AppImage");
+        assert_eq!(row.record_executable(PackageKind::AppImage), PathBuf::from("cadcraft-nightly.AppImage"));
+        assert_eq!(row.record_executable(PackageKind::TarGz), PathBuf::from("cadcraft"));
+        assert!(Adapter::PhotoCraftWindowsV1.supports_kind(PackageKind::PortableZip));
+        assert!(!Adapter::PhotoCraftWindowsV1.supports_kind(PackageKind::Flatpak));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_validate_record_handles_flatpak_system_packages_and_rejects_mismatches() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = Paths::under(&temp.path().canonicalize().unwrap()).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+        let row = Adapter::PhotoCraftLinuxV1;
+        let version = "1.0.0-nightly.20261120.10.1.gabcdefabcdef";
+
+        // Valid user-scope Flatpak record.
+        let flatpak = crate::manifest::Record {
+            version: version.into(),
+            kind: PackageKind::Flatpak,
+            path: PathBuf::from("ai.storyteller.photocraft.nightly"),
+            installed_at: 1,
+            files: Vec::new(),
+            needs_root: false,
+        };
+        assert!(row.validate_record(&paths, &flatpak).is_ok());
+        assert!(row.validate_record(&paths, &crate::manifest::Record { needs_root: true, ..flatpak.clone() }).is_err());
+        assert!(
+            row.validate_record(&paths, &crate::manifest::Record { path: PathBuf::from("ai.storyteller.photocraft"), ..flatpak.clone() }).is_err()
+        );
+        assert!(row.validate_record(&paths, &crate::manifest::Record { files: vec![PathBuf::from("/tmp/x")], ..flatpak }).is_err());
+
+        // Hyphenated app IDs use the underscore-sanitized Flatpak application ID.
+        let ca = for_app(CraftApp::by_id("craft-anything").unwrap(), Platform { os: Os::Linux, arch: Arch::X64 }).unwrap();
+        let ca_flatpak = crate::manifest::Record {
+            version: version.into(),
+            kind: PackageKind::Flatpak,
+            path: PathBuf::from("ai.storyteller.craft_anything.nightly"),
+            installed_at: 1,
+            files: Vec::new(),
+            needs_root: false,
+        };
+        assert!(ca.validate_record(&paths, &ca_flatpak).is_ok());
+        assert!(
+            ca.validate_record(&paths, &crate::manifest::Record { path: PathBuf::from("ai.storyteller.craft-anything.nightly"), ..ca_flatpak })
+                .is_err()
+        );
+
+        // Valid system package records (Deb, Rpm, ArchPkg).
+        for kind in [PackageKind::Deb, PackageKind::Rpm, PackageKind::ArchPkg] {
+            let sys = crate::manifest::Record {
+                version: version.into(),
+                kind,
+                path: PathBuf::from("/usr/bin/photocraft-nightly"),
+                installed_at: 1,
+                files: Vec::new(),
+                needs_root: true,
+            };
+            assert!(row.validate_record(&paths, &sys).is_ok(), "{kind:?}");
+            assert!(row.validate_record(&paths, &crate::manifest::Record { needs_root: false, ..sys.clone() }).is_err(), "{kind:?}");
+            assert!(
+                row.validate_record(&paths, &crate::manifest::Record { path: PathBuf::from("/usr/bin/photocraft"), ..sys.clone() }).is_err(),
+                "{kind:?}"
+            );
+            assert!(
+                row.validate_record(&paths, &crate::manifest::Record { files: vec![PathBuf::from("/usr/bin/photocraft-nightly")], ..sys }).is_err()
+            );
+        }
+
+        // AppImage with needs_root: true, unsupported kind, or non-nightly version are refused.
+        let bad_appimage = crate::manifest::Record {
+            version: version.into(),
+            kind: PackageKind::AppImage,
+            path: paths.apps().join("photocraft/photocraft-nightly.AppImage"),
+            installed_at: 1,
+            files: Vec::new(),
+            needs_root: true,
+        };
+        assert!(row.validate_record(&paths, &bad_appimage).is_err());
+        let bad_kind = crate::manifest::Record { kind: PackageKind::Msi, ..bad_appimage.clone() };
+        assert!(row.validate_record(&paths, &bad_kind).is_err());
+        let bad_version = crate::manifest::Record { version: "1.0.0".into(), kind: PackageKind::Flatpak, needs_root: false, ..bad_appimage };
+        assert!(row.validate_record(&paths, &bad_version).is_err());
     }
 }

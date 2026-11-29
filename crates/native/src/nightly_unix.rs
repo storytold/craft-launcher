@@ -121,7 +121,7 @@ fn mac_stable_paths_for(app: &str, display: &str, stable: &str, home: &Path) -> 
 fn mac_stable_paths(adapter: Adapter, home: &Path) -> Vec<PathBuf> {
     let stable =
         artcraft_launcher_core::CraftApp::by_id(adapter.app()).map_or_else(|| format!("ai.storyteller.{}", adapter.app()), |app| app.bundle_id());
-    mac_stable_paths_for(adapter.app(), adapter.display(), &stable, home)
+    mac_stable_paths_for(adapter.app(), &adapter.display(), &stable, home)
 }
 
 /// The Linux equivalents: the XDG roots for this row's app and its usual system install paths.
@@ -205,9 +205,11 @@ fn mac_entry(adapter: Adapter, path: &Path) -> bool {
         return true;
     }
     let Some(relative) = text.strip_prefix(contents.as_str()).and_then(|rest| rest.strip_prefix('/')) else { return false };
-    let executable = adapter.executable().file_name().and_then(|name| name.to_str()).unwrap_or("");
+    let executable_path = adapter.executable();
+    let executable = executable_path.file_name().and_then(|name| name.to_str()).unwrap_or("");
     let badge_prefix = format!("{contents}/");
-    let badge = adapter.badge().and_then(|badge| badge.to_str()).and_then(|badge| badge.strip_prefix(badge_prefix.as_str()));
+    let badge_path = adapter.badge();
+    let badge = badge_path.as_deref().and_then(|badge| badge.to_str()).and_then(|badge| badge.strip_prefix(badge_prefix.as_str()));
     [
         "Info.plist",
         "PkgInfo",
@@ -230,16 +232,16 @@ fn layout(adapter: Adapter, files: &[PathBuf], entries: &[PathBuf]) -> Result<()
         return Err("This is not a Unix nightly flavor.".into());
     }
     let executable = adapter.executable();
-    if !files.iter().any(|file| file == executable) {
+    if !files.iter().any(|file| file == &executable) {
         return Err("The nightly archive is missing its source-owned GUI executable.".into());
     }
     if let Some(binary) = adapter.binary()
-        && !files.iter().any(|file| file == binary)
+        && !files.iter().any(|file| file == &binary)
     {
         return Err("The nightly archive is missing the program its launcher script starts.".into());
     }
     if let Some(badge) = adapter.badge()
-        && !files.iter().any(|file| file == badge)
+        && !files.iter().any(|file| file == &badge)
     {
         return Err("The nightly archive is missing its declared badge resource.".into());
     }
@@ -249,9 +251,9 @@ fn layout(adapter: Adapter, files: &[PathBuf], entries: &[PathBuf]) -> Result<()
         let allowed = match adapter.os() {
             Os::Linux => {
                 entry.components().count() == 1
-                    && (entry == executable
-                        || adapter.binary().is_some_and(|binary| entry == binary)
-                        || adapter.badge().is_some_and(|badge| entry == badge)
+                    && (entry == &executable
+                        || adapter.binary().is_some_and(|binary| entry == &binary)
+                        || adapter.badge().is_some_and(|badge| entry == &badge)
                         || notice(text))
             }
             _ => mac_entry(adapter, entry),
@@ -261,8 +263,8 @@ fn layout(adapter: Adapter, files: &[PathBuf], entries: &[PathBuf]) -> Result<()
         }
     }
     if let Some((folder, _)) = adapter.bundle() {
-        let macos = Path::new(folder).join("Contents/MacOS");
-        if files.iter().any(|file| file.starts_with(&macos) && file != executable) {
+        let macos = Path::new(&folder).join("Contents/MacOS");
+        if files.iter().any(|file| file.starts_with(&macos) && file != &executable) {
             return Err("The nightly bundle contains an unexpected command-line executable.".into());
         }
     }
@@ -380,8 +382,9 @@ fn mac_version_key(display: &str) -> String {
 #[cfg(target_os = "macos")]
 fn verify_mac_metadata(adapter: Adapter, root: &Path, version: &str) -> Result<(), String> {
     let (folder, bundle_id) = adapter.bundle().ok_or("This nightly flavor declares no macOS bundle.")?;
-    let version_key = mac_version_key(adapter.display());
-    let executable = adapter.executable().file_name().and_then(|name| name.to_str());
+    let version_key = mac_version_key(&adapter.display());
+    let executable_path = adapter.executable();
+    let executable = executable_path.file_name().and_then(|name| name.to_str());
     let bundle = root.join(folder);
     let plist_path = bundle.join("Contents/Info.plist");
     if regular(&plist_path)?.len() > 1024 * 1024 {
@@ -394,7 +397,7 @@ fn verify_mac_metadata(adapter: Adapter, root: &Path, version: &str) -> Result<(
     }
     let value = plist::Value::from_reader(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
     let dict = value.as_dictionary().ok_or("The nightly bundle has no plist dictionary.")?;
-    if dict.get("CFBundleIdentifier").and_then(plist::Value::as_string) != Some(bundle_id)
+    if dict.get("CFBundleIdentifier").and_then(plist::Value::as_string) != Some(bundle_id.as_str())
         || dict.get("CFBundleExecutable").and_then(plist::Value::as_string) != executable
         || !exact_full_version(dict.get(&version_key).and_then(plist::Value::as_string), version)
         || dict.contains_key("CFBundleDocumentTypes")
@@ -427,12 +430,11 @@ fn verify_mac_signature(
     bundle: &Path,
     run: impl FnMut(&str, &[&str], std::time::Duration) -> Result<crate::process::RunOutput, String>,
 ) -> Result<(), String> {
-    let app = artcraft_launcher_core::CraftApp::by_id(adapter.app()).ok_or("Unknown nightly app.")?;
+    let _app = artcraft_launcher_core::CraftApp::by_id(adapter.app()).ok_or("Unknown nightly app.")?;
     let team = crate::nightly_profile::mac_team(adapter.app())?;
     let (_, bundle_id) = adapter.bundle().ok_or("This nightly flavor declares no macOS bundle.")?;
     // Pin only the Nightly identifier. Never accept the stable/former identifiers here.
-    let identity = artcraft_launcher_core::CraftApp { bundle: Some(bundle_id), former_bundles: &[], ..*app };
-    crate::install::macos_verify::verify_with(&identity, bundle, team, run)
+    crate::install::macos_verify::verify_bundle_id_with(&bundle_id, bundle, team, run)
 }
 
 /// Only the entrypoint and, when the row has one, the program its launcher script starts may be
@@ -440,8 +442,8 @@ fn verify_mac_signature(
 fn verify_content(adapter: Adapter, root: &Path, files: &[PathBuf]) -> Result<(), String> {
     let executable = adapter.executable();
     for file in files {
-        if file != executable
-            && !adapter.binary().is_some_and(|binary| file == binary)
+        if file != &executable
+            && !adapter.binary().is_some_and(|binary| file == &binary)
             && regular(&root.join(file))?.permissions().mode() & 0o111 != 0
         {
             return Err("The nightly archive contains an unexpected executable notice or resource.".into());
@@ -505,6 +507,19 @@ pub(crate) fn validate_record(adapter: Adapter, paths: &Paths, record: &Record) 
     validate_namespaces(adapter, paths)?;
     let root = paths.apps().join(adapter.app());
     directory(&root)?;
+    if adapter.os() == Os::Linux && record.kind == artcraft_launcher_core::PackageKind::AppImage {
+        let expected = root.join(adapter.appimage_name());
+        if record.path != expected || record.files != [expected] {
+            return Err("The nightly AppImage record does not own this program location.".into());
+        }
+        let meta = regular(&record.path)?;
+        if meta.permissions().mode() & 0o111 == 0 {
+            return Err("The nightly AppImage is not executable.".into());
+        }
+        #[cfg(target_os = "linux")]
+        elf_x86_64(&record.path)?;
+        return Ok(());
+    }
     if record.path != root.join(adapter.executable()) || record.files.len() > MAX_FILES || !record.files.contains(&record.path) {
         return Err("The nightly record does not own this program location.".into());
     }
@@ -538,9 +553,30 @@ fn verify_program(adapter: Adapter, root: &Path, version: &str) -> Result<(), St
 }
 
 pub(crate) fn approve(adapter: Adapter, paths: &Paths, record: &Record) -> Result<(), String> {
+    if adapter.os() == Os::Linux && record.kind == artcraft_launcher_core::PackageKind::AppImage {
+        let meta = regular(&record.path)?;
+        if meta.permissions().mode() & 0o111 == 0 {
+            return Err("The nightly AppImage is not executable.".into());
+        }
+        #[cfg(target_os = "linux")]
+        elf_x86_64(&record.path)?;
+        return Ok(());
+    }
     verify_program(adapter, &paths.apps().join(adapter.app()), &record.version)
 }
 
+pub(crate) fn validate_layout_for_kind(adapter: Adapter, kind: artcraft_launcher_core::PackageKind, files: &[PathBuf]) -> Result<(), String> {
+    if adapter.os() == Os::Linux && kind == artcraft_launcher_core::PackageKind::AppImage {
+        let expected = PathBuf::from(adapter.appimage_name());
+        if files != [expected] {
+            return Err("The nightly AppImage layout must contain only its single private executable.".into());
+        }
+        return Ok(());
+    }
+    layout(adapter, files, files)
+}
+
+#[cfg(test)]
 pub(crate) fn validate_layout(adapter: Adapter, files: &[PathBuf]) -> Result<(), String> {
     layout(adapter, files, files)
 }
@@ -633,6 +669,73 @@ pub(crate) fn install_with_checkpoints(
         commit(&record)?;
         committed = true;
         checkpoint(Checkpoint::AfterCommit)
+    })();
+    preparation.finish(transaction, held, committed)?;
+    Ok(record)
+}
+
+/// Transactional install of a verified Linux Nightly AppImage into the private program folder
+/// (`<data>/apps/<app>/<app>-nightly.AppImage`), using the same journaled preparation, rollback
+/// and ownership checks as [`install`].
+#[cfg(target_os = "linux")]
+pub(crate) fn install_appimage(package: Package<'_>, commit: &mut dyn FnMut(&Record) -> Result<(), String>) -> Result<Record, String> {
+    let Package { adapter, file, version, previous, paths, archive_sha256, lease } = package;
+    if adapter.os() != Os::Linux {
+        return Err("Nightly AppImage installation is only supported on Linux.".into());
+    }
+    verify_archive_digest(file, &archive_sha256)?;
+    adapter.validate_profile(paths)?;
+    if let Some(previous) = previous {
+        adapter.validate_record(paths, previous)?;
+    }
+    let own_lease;
+    let lease = match lease {
+        Some(lease) => lease,
+        None => {
+            own_lease = crate::nightly_transaction::Lease::acquire(paths, adapter)?;
+            &own_lease
+        }
+    };
+    let mut preparation = lease.prepare()?;
+    let root = paths.apps().join(adapter.app());
+    let appimage_name = adapter.appimage_name();
+    let prepared = (|| {
+        preparation.directories(Path::new("unpacked"))?;
+        let mut input = std::fs::File::open(file).map_err(|e| e.to_string())?;
+        let size = input.metadata().map_err(|e| e.to_string())?.len();
+        if size == 0 || size > MAX_BYTES {
+            return Err("The nightly AppImage is empty or exceeds its size limit.".into());
+        }
+        write_entry(&mut input, size, Path::new(&appimage_name), &mut preparation, 0o755)?;
+        let staged = preparation.path().join("unpacked").join(&appimage_name);
+        elf_x86_64(&staged)?;
+        verify_archive_digest(file, &archive_sha256)?;
+        let installed_path = root.join(&appimage_name);
+        let record = Record {
+            version: version.into(),
+            kind: artcraft_launcher_core::PackageKind::AppImage,
+            path: installed_path.clone(),
+            installed_at: crate::now(),
+            files: vec![installed_path],
+            needs_root: false,
+        };
+        preparation.seal(previous, Some(&record))?;
+        Ok(record)
+    })();
+    let record = match prepared {
+        Ok(record) => record,
+        Err(error) => return Err(preparation.abort(error)),
+    };
+    let mut held = None;
+    let mut committed = false;
+    let transaction = (|| {
+        preparation.apply(&mut held, &mut |_| Ok(()))?;
+        adapter.validate_record(paths, &record)?;
+        approve(adapter, paths, &record)?;
+        preparation.verify_installed()?;
+        commit(&record)?;
+        committed = true;
+        Ok(())
     })();
     preparation.finish(transaction, held, committed)?;
     Ok(record)
