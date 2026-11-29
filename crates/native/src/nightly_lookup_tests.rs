@@ -456,7 +456,7 @@ fn metadata_keeps_attempt_and_verified_success_distinct_without_body_or_token_ca
     assert!(!state.begin(std::slice::from_ref(&key), &Default::default(), later, false, true).is_empty());
     state.attempt(&key, later);
     let error = Outcome::Indeterminate(NightlyHttpError { over_budget: false, why: "offline".into(), retry_at: Some(later + 120) });
-    let record = state.persist_outcome(&paths, &key, later, &error).unwrap();
+    let (record, _) = state.persist_outcome(&paths, &key, later, &error).unwrap();
     state.finish();
     assert_eq!(record.attempted_at, Some(later));
     assert_eq!(record.verified_at, Some(NOW));
