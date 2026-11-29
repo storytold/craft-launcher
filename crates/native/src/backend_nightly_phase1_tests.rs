@@ -885,7 +885,11 @@ fn deferred_save_recovery_republishes_eligibility_even_when_the_next_check_is_co
         assert!(
             events.iter().any(|event| matches!(event, Event::NightlyStatus { app, status } if app == "photocraft" && status.stale != keep_token))
         );
-        assert!(nightly_lookup::State::load(&paths).fresh_build(&nightly_lookup::key(app(), platform), now));
+        let saved = nightly_lookup::State::load(&paths);
+        let key = nightly_lookup::key(app(), platform);
+        let verified_at = saved.record(&key).verified_at.unwrap();
+        assert!(saved.fresh_build(&key, verified_at));
+        assert!(!saved.fresh_build(&key, verified_at - 1), "a real clock rollback still rejects the build");
     }
 }
 
