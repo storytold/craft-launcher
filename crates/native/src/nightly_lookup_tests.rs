@@ -456,7 +456,7 @@ fn metadata_keeps_attempt_and_verified_success_distinct_without_body_or_token_ca
     assert!(!state.begin(std::slice::from_ref(&key), &Default::default(), later, false, true).is_empty());
     state.attempt(&key, later);
     let error = Outcome::Indeterminate(NightlyHttpError { over_budget: false, why: "offline".into(), retry_at: Some(later + 120) });
-    let record = state.persist_outcome(&paths, &key, later, &error).unwrap();
+    let (record, _) = state.persist_outcome(&paths, &key, later, &error).unwrap();
     state.finish();
     assert_eq!(record.attempted_at, Some(later));
     assert_eq!(record.verified_at, Some(NOW));
@@ -1417,5 +1417,26 @@ fn review_current_catalog_and_exact_build_holds_survive_load_and_repaired_reread
         assert_eq!(serde_json::to_value(Metadata { records: restored.records.clone() }).unwrap(), serialized);
         assert_eq!(restored.backoff(NOW), original.backoff(NOW));
         assert_eq!(restored.record("build").verification_retry(&tag(20), NOW), original.record("build").verification_retry(&tag(20), NOW));
+    }
+}
+
+#[test]
+fn review_record_status_bounds_match_build_and_absence_freshness_without_promoting_rollback_or_stale_records() {
+    for verified_at in [1_000_000, i64::MAX - 1] {
+        for tag in [None, Some("v1.0.0-nightly.20261120.20.1.gabcdefabcdef".to_owned())] {
+            let mut state = State::default();
+            state.records.insert("app/platform".into(), Record { verified_at: Some(verified_at), complete: true, tag, ..Default::default() });
+            let status = state.record("app/platform").status(state.fresh("app/platform", verified_at));
+            let until = status.valid_until.unwrap();
+            assert!(state.fresh("app/platform", until));
+            assert!(status.current_verified_at(until).is_some());
+            if let Some(next) = until.checked_add(1) {
+                assert!(!state.fresh("app/platform", next));
+                assert!(status.current_verified_at(next).is_none());
+            }
+            assert!(status.current_verified_at(verified_at - 1).is_none());
+            let stale = NightlyStatus { stale: true, ..status };
+            assert!(stale.current_verified_at(verified_at).is_none());
+        }
     }
 }

@@ -150,7 +150,7 @@ fn install_verifies_only_the_exact_selected_build_before_requesting_its_payload(
             .lock()
             .unwrap()
             .iter()
-            .any(|event| matches!(event, Event::JobFinished { result: Err(why), .. } if why.contains("intercepted")))
+            .any(|event| matches!(event, Event::NightlyJobFinished { operation: NightlyOperation::Install, result: Err(why), .. } if why.contains("intercepted")))
     );
     println!("selected install: getartcraft.com=0, api.github.com=0, github.com=2 (selected descriptor + selected payload), other apps=0");
 }
@@ -194,7 +194,7 @@ fn changed_selection_queued_install_and_off_then_on_never_substitute_a_build() {
                 .lock()
                 .unwrap()
                 .iter()
-                .any(|event| matches!(event, Event::JobFinished { result: Err(why), .. } if why.contains("changed")))
+                .any(|event| matches!(event, Event::NightlyJobFinished { operation: NightlyOperation::Install, result: Err(why), .. } if why.contains("changed")))
         );
     }
 }
@@ -262,7 +262,7 @@ fn stale_listing_is_displayable_but_cannot_start_an_install() {
             .lock()
             .unwrap()
             .iter()
-            .any(|event| matches!(event, Event::JobFinished { result: Err(why), .. } if why.contains("Refresh")))
+            .any(|event| matches!(event, Event::NightlyJobRefused { operation: NightlyOperation::Install, error, .. } if error.contains("Refresh")))
     );
 }
 
@@ -318,7 +318,7 @@ repo = "storytold/photocraft"
     backend.check(true);
     assert!(!backend.shared.latest.lock().unwrap().contains_key(app().id));
     assert!(!backend.shared.nightly_listings.lock().unwrap().contains_key(app().id));
-    backend.replay_nightly_status();
+    backend.replay_nightly_status(crate::now);
     assert!(
         backend
             .shared
@@ -504,7 +504,7 @@ fn review_inflight_cancel_during_descriptor_response_is_job_local_and_keeps_the_
                 .lock()
                 .unwrap()
                 .iter()
-                .any(|event| matches!(event, Event::JobFinished { result: Err(why), .. } if why == artcraft_launcher_core::protocol::CANCELLED))
+                .any(|event| matches!(event, Event::NightlyJobFinished { operation: NightlyOperation::Install, result: Err(why), .. } if why == artcraft_launcher_core::protocol::CANCELLED))
         );
         assert!(!backend.paths.manifest().exists());
     }
@@ -735,4 +735,42 @@ fn review_legacy_migration_preserves_the_independent_persisted_artcraft_throttle
     assert!(requests.lock().unwrap().is_empty(), "a real persisted ArtCraft throttle still prevents transport");
     assert!(backend.shared.feed_throttle.lock().unwrap().wait(crate::now()) > 0);
     assert_eq!(std::fs::read(backend.paths.feed_throttle()).unwrap(), throttle_bytes);
+}
+
+#[test]
+fn review_cached_catalog_status_and_admission_share_the_source_expiry_without_an_eager_token() {
+    let (_temp, backend, requests) = setup();
+    selection(&backend, 20);
+    let now = crate::now();
+    let mut catalog = test_catalog(20).0;
+    let reconciled = now - 2 * 60 * 60 + 10 * 60;
+    let row = catalog.apps.get_mut(app().id).unwrap().nightly.as_mut().unwrap();
+    row.reconciled_at = Some(reconciled);
+    row.published_at = Some(reconciled - 1);
+    backend.shared.events.lock().unwrap().clear();
+    backend.replay_nightly_feed(&catalog);
+    let events = backend.shared.events.lock().unwrap();
+    assert!(events.iter().any(|event| matches!(event, Event::Installable { app: id, installable: true } if id == app().id)));
+    let status = events
+        .iter()
+        .find_map(|event| match event {
+            Event::NightlyStatus { app: id, status } if id == app().id => Some(status.clone()),
+            _ => None,
+        })
+        .unwrap();
+    drop(events);
+    let until = status.valid_until.unwrap();
+    assert!(status.current_verified_at(until).is_some(), "the last source-valid second remains eligible");
+    assert!(status.current_verified_at(until + 1).is_none(), "the UI expires without waiting for another event");
+    assert!(status.current_verified_at(status.verified_at.unwrap() - 1).is_none(), "rollback cannot promote future metadata");
+    let platform = backend.platform.unwrap();
+    let state = backend.shared.nightly_state.lock().unwrap();
+    let key = nightly_lookup::key(app(), platform);
+    assert_eq!(status.verified_at, state.record(&key).verified_at, "source expiry must not rewrite the last completed lookup time");
+    assert!(status.verified_at.is_some_and(|at| at > reconciled));
+    assert!(state.fresh_build(&key, until + 1), "recent lookup completion alone would still look current");
+    assert!(nightly_offer_ready(app(), &backend.shared, platform, &state, until));
+    assert!(!nightly_offer_ready(app(), &backend.shared, platform, &state, until + 1));
+    assert!(backend.shared.nightly_verified.lock().unwrap().is_empty(), "a cached listing is not an eager GitHub install token");
+    assert!(requests.lock().unwrap().is_empty());
 }

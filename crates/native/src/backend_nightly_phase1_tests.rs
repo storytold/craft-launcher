@@ -127,6 +127,14 @@ fn failed_attempt_metadata_write_refreshes_stale_ui_state_without_spawning_or_ch
     let (temp, shared, paths, platform) = fixture();
     complete(&shared, &paths, platform, 20);
     let key = nightly_lookup::key(app(), platform);
+    // Age the verified record itself: replay now samples its own clock, not the
+    // scheduling request's synthetic future time. A storage refusal must keep this
+    // genuinely expired offer visibly stale without changing the stable sentinel.
+    {
+        let mut state = shared.nightly_state.lock().unwrap();
+        state.outcome(&key, crate::now() - nightly_lookup::EVERY, &Outcome::Verified(Box::new(nightly_lookup::tests::verified(20))));
+        state.save(&paths).unwrap();
+    }
     let before = shared.nightly_state.lock().unwrap().record(&key);
     let sentinel = temp.path().join("stable-sentinel");
     std::fs::write(&sentinel, b"stable data").unwrap();
@@ -408,6 +416,315 @@ fn unavailable_https_keeps_unstarted_apps_due() {
     );
 }
 
+fn replay_fixture(paths: &Paths, shared: Arc<Shared>, platform: Platform, now: i64) -> NativeBackend {
+    let backend = NativeBackend {
+        shared,
+        paths: paths.clone(),
+        http: None,
+        source: None,
+        platform: Some(platform),
+        pins: None,
+        spawn: Arc::new(|_| {}), // Never make a live lookup; the replay and scheduling events are observable before any worker.
+    };
+    let keys = backend.nightly_apps().iter().map(|app| nightly_lookup::key(app, platform)).collect::<Vec<_>>();
+    let mut state = nightly_lookup::State::default();
+    state.begin(&keys, &Default::default(), now, true, true);
+    for key in keys {
+        state.attempt(&key, now);
+        state.outcome(&key, now, &Outcome::NoCompatibleBuild);
+    }
+    state.finish();
+    state.save(paths).unwrap();
+    *backend.shared.nightly_state.lock().unwrap() = nightly_lookup::State::load(paths);
+    backend
+}
+
+#[test]
+fn persisted_absence_replays_the_live_ui_contract_only_while_fresh_and_consented() {
+    let (_temp, shared, paths, platform) = fixture();
+    let now = crate::now();
+    let key = nightly_lookup::key(app(), platform);
+    *shared.options.lock().unwrap() = BackendOptions::default();
+    let mut backend = replay_fixture(&paths, shared.clone(), platform, now);
+    let for_photo = |events: Vec<Event>| {
+        events
+            .into_iter()
+            .filter(|event| match event {
+                Event::NightlyStatus { app, .. } | Event::Latest { app, .. } | Event::Installable { app, .. } => app == "photocraft",
+                _ => false,
+            })
+            .collect::<Vec<_>>()
+    };
+    backend.replay_nightly_status(|| now);
+    assert!(matches!(for_photo(backend.poll()).as_slice(), [Event::NightlyStatus { status, .. }] if status.stale));
+
+    backend.send(Command::Configure(BackendOptions { nightly_enabled: true, ..Default::default() }));
+    let events = for_photo(backend.poll());
+    assert!(events.iter().any(|event| matches!(event, Event::NightlyStatus { status, .. } if status.stale)));
+    assert!(!events.iter().any(|event| matches!(event, Event::Latest { .. })), "first opt-in must not promote saved answers");
+
+    let generation = shared.nightly_state.lock().unwrap().generation;
+    finish_nightly_result(app(), platform, generation, Outcome::NotListed { published_at: now }, Origin::ArtCraftApi, &shared, &paths);
+    let live = for_photo(backend.poll());
+    let Some(expected) = live.windows(3).find(|events| {
+        matches!(events, [
+        Event::Installable { installable: false, .. },
+        Event::Latest { latest: LatestRelease::None, from: Origin::ArtCraftApi, .. },
+        Event::NightlyStatus { status, .. },
+    ] if !status.stale)
+    }) else {
+        panic!("missing live NoCompatibleBuild batch: {live:?}");
+    };
+    let verified_at = nightly_lookup::State::load(&paths).record(&key).verified_at.unwrap();
+    backend.check_nightly_at(false, verified_at); // Coalesced: replay the completed result through the normal entry point.
+    let replayed = for_photo(backend.poll());
+    assert!(replayed.windows(3).any(|events| events == expected), "live={expected:?}, replayed={replayed:?}");
+    assert!(selected_nightly(app(), &shared, platform).is_err());
+    assert!(shared.nightly_verified.lock().unwrap().is_empty());
+    assert!(shared.latest.lock().unwrap().is_empty());
+
+    let assert_stale = |backend: &mut NativeBackend, at| {
+        backend.poll();
+        backend.replay_nightly_status(|| at);
+        let events = for_photo(backend.poll());
+        assert!(events.iter().any(|event| matches!(event, Event::NightlyStatus { status, .. } if status.stale)));
+        assert!(!events.iter().any(|event| matches!(event, Event::Latest { .. } | Event::Installable { installable: true, .. })), "{events:?}");
+    };
+    assert_stale(&mut backend, verified_at + nightly_lookup::EVERY);
+    assert_stale(&mut backend, verified_at - 1);
+    {
+        let mut state = shared.nightly_state.lock().unwrap();
+        state.outcome(
+            &key,
+            now,
+            &Outcome::Indeterminate(crate::http::NightlyHttpError { over_budget: false, why: "controlled offline check".into(), retry_at: None }),
+        );
+    }
+    assert_stale(&mut backend, now);
+    {
+        let mut state = shared.nightly_state.lock().unwrap();
+        state.outcome(&key, now, &Outcome::Verified(Box::new(nightly_lookup::tests::verified(20))));
+        state.save(&paths).unwrap();
+        *state = nightly_lookup::State::load(&paths);
+    }
+    assert_stale(&mut backend, now);
+    assert!(selected_nightly(app(), &shared, platform).is_err());
+
+    // Reconstruct the persisted absence, then actually turn the setting off and back on.
+    shared.nightly_state.lock().unwrap().outcome(&key, now, &Outcome::NoCompatibleBuild);
+    backend.send(Command::Configure(BackendOptions::default()));
+    backend.send(Command::Configure(BackendOptions { nightly_enabled: true, ..Default::default() }));
+    assert_stale(&mut backend, now);
+}
+
+// These recovery tests begin after a real catalog activation, not at startup. A later
+// no-HTTP deferral must not itself consume the activation refresh obligation.
+fn completed_catalog_activation(backend: &NativeBackend, now: i64) {
+    let platform = backend.platform.unwrap();
+    let keys = backend.nightly_apps().iter().map(|app| nightly_lookup::key(app, platform)).collect::<Vec<_>>();
+    let mut state = backend.shared.nightly_state.lock().unwrap();
+    assert!(!state.begin(&keys, &Default::default(), now, true, true).is_empty());
+    state.catalog_started();
+    for key in keys {
+        state.defer(&key);
+    }
+    state.finish();
+}
+
+#[test]
+fn scheduling_write_failure_clears_only_after_a_confirmed_write() {
+    let (_temp, shared, paths, platform) = fixture();
+    let now = crate::now();
+    let mut backend = replay_fixture(&paths, shared, platform, now - 120);
+    completed_catalog_activation(&backend, now - 120);
+    let checks = paths.nightly_checks();
+    std::fs::remove_file(&checks).unwrap();
+    std::fs::create_dir(&checks).unwrap();
+    backend.check_nightly_at(true, now); // A real filesystem refusal, before lookup.
+    assert!(backend.poll().iter().any(|event| matches!(event, Event::NightlyScheduling { result: Err(_), .. })));
+    backend.replay_nightly_status(|| now);
+    assert!(!backend.poll().iter().any(|event| matches!(event, Event::NightlyScheduling { result: Ok(()), .. })));
+    backend.check_nightly_at(false, now); // Coalesced checks must retry the failing write too.
+    let events = backend.poll();
+    assert!(events.iter().any(|event| matches!(event, Event::NightlyScheduling { result: Err(_), .. })));
+    assert!(!events.iter().any(|event| matches!(event, Event::NightlyScheduling { result: Ok(()), .. })));
+    std::fs::remove_dir(&checks).unwrap();
+    backend.check_nightly_at(false, now);
+    let events = backend.poll();
+    assert!(checks.is_file());
+    assert!(events.iter().any(|event| matches!(event, Event::NightlyScheduling { result: Ok(()), .. })), "{events:?}");
+    assert!(events.iter().any(|event| matches!(event, Event::NightlyStatus { status, .. } if !status.stale)));
+}
+
+#[test]
+fn scheduling_load_failure_is_not_cleared_by_an_absent_file() {
+    let (_temp, shared, paths, platform) = fixture();
+    let now = crate::now();
+    *shared.options.lock().unwrap() = BackendOptions::default();
+    let mut backend = replay_fixture(&paths, shared.clone(), platform, now);
+    let checks = paths.nightly_checks();
+    let good = std::fs::read(&checks).unwrap();
+    std::fs::write(&checks, b"unreadable scheduling record").unwrap();
+    *shared.nightly_state.lock().unwrap() = nightly_lookup::State::load(&paths);
+    backend.send(Command::Configure(BackendOptions { nightly_enabled: true, ..Default::default() }));
+    assert!(backend.poll().iter().any(|event| matches!(event, Event::NightlyScheduling { result: Err(_), .. })));
+    std::fs::remove_file(&checks).unwrap();
+    backend.check_nightly_at(false, now);
+    let events = backend.poll();
+    assert!(events.iter().any(|event| matches!(event, Event::NightlyScheduling { result: Err(_), .. })));
+    assert!(!events.iter().any(|event| matches!(event, Event::NightlyScheduling { result: Ok(()), .. })));
+    std::fs::write(&checks, good).unwrap();
+    backend.check_nightly_at(false, now);
+    let events = backend.poll();
+    assert!(events.iter().any(|event| matches!(event, Event::NightlyScheduling { result: Ok(()), .. })), "{events:?}");
+    assert!(events.iter().any(|event| matches!(event, Event::NightlyStatus { status, .. } if status.stale)));
+    assert!(!events.iter().any(|event| matches!(event, Event::Latest { .. })), "repair must not revive a pre-consent result");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn failed_open_completion_is_queued_before_same_app_uninstall_can_start() {
+    use std::sync::mpsc;
+    let (_temp, shared, paths, platform) = fixture();
+    Manifest::default().save(&paths.manifest()).unwrap();
+    let mut backend = NativeBackend {
+        shared: shared.clone(),
+        paths,
+        http: None,
+        source: None,
+        platform: Some(platform),
+        pins: None,
+        spawn: Arc::new(|work| work()),
+    };
+    let open = backend.prepare_job("photocraft", Work::Launch(Vec::new())).unwrap();
+    let (at_completion, completion) = mpsc::channel();
+    let (resume, resumed) = mpsc::channel();
+    let open = std::thread::spawn(move || {
+        REVIEW_AFTER_JOB_COMPLETION.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move || {
+                at_completion.send(()).unwrap();
+                resumed.recv_timeout(Duration::from_secs(5)).unwrap();
+            }));
+        });
+        open();
+    });
+    completion.recv_timeout(Duration::from_secs(5)).unwrap();
+    // Completion is enqueued, but neither poll's queue nor admission's locks may be
+    // observed until retirement is complete. This seam needs no scheduling sleeps.
+    let poll_excluded = shared.events.try_lock().is_err();
+    let admission_excluded = shared.reporting.try_lock().is_err();
+    let app_excluded = shared.jobs.try_lock().is_err();
+    let process_excluded = shared.lifecycle.jobs.try_lock().is_err();
+    resume.send(()).unwrap();
+    open.join().unwrap();
+    assert!(poll_excluded && admission_excluded && app_excluded && process_excluded);
+    assert!(!backend.has_active_jobs());
+    backend.send(Command::Uninstall { app: "photocraft".into() });
+    let events = backend.poll();
+    let completed_open =
+        events.iter().position(|event| matches!(event, Event::NightlyJobFinished { operation: NightlyOperation::Open, .. })).unwrap();
+    let next_progress = events.iter().position(|event| matches!(event, Event::Progress { phase: JobPhase::Removing, .. })).unwrap();
+    assert!(completed_open < next_progress, "the next same-app progress must not overtake Open: {events:?}");
+    assert!(!backend.has_active_jobs());
+}
+
+#[test]
+fn replay_samples_after_the_state_lock_and_rejects_real_clock_rollback() {
+    let (_temp, shared, paths, platform) = fixture();
+    let request_at = 1000;
+    let verified_at = request_at + 1;
+    let mut backend = replay_fixture(&paths, shared.clone(), platform, verified_at);
+    let key = nightly_lookup::key(app(), platform);
+    // The caller sampled request_at before a concurrent worker completed. The replay
+    // clock observes that worker only after its state is acquired, not at request time.
+    backend.replay_nightly_status(|| {
+        assert!(shared.nightly_state.try_lock().is_err(), "sample after locking state");
+        assert_eq!(shared.nightly_verified.try_lock().unwrap().len(), 0);
+        verified_at
+    });
+    assert!(backend.poll().iter().any(|event| matches!(event, Event::NightlyStatus { app, status } if app == "photocraft" && !status.stale)));
+    backend.replay_nightly_status(|| request_at);
+    assert!(backend.poll().iter().any(|event| matches!(event, Event::NightlyStatus { app, status } if app == "photocraft" && status.stale)));
+    assert!(!shared.nightly_state.lock().unwrap().fresh(&key, request_at));
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[test]
+fn deferred_sweep_restores_installability_without_bypassing_signed_source_or_format_eligibility() {
+    for case in ["uninstalled", "older copy", "same copy", "no eager token", "missing listing", "unsupported format", "no build"] {
+        let (_temp, shared, paths, platform) = fixture();
+        complete(&shared, &paths, platform, 20);
+        let key = nightly_lookup::key(app(), platform);
+        let detected = if matches!(case, "older copy" | "same copy" | "unsupported format") {
+            let run = if case == "same copy" { 20 } else { 10 };
+            let version = nightly_lookup::tests::verified(run).release().version.clone().unwrap();
+            let path = paths.apps().join(app().id);
+            shared.manifest.lock().unwrap().apps.insert(
+                app().id.into(),
+                crate::manifest::Record {
+                    version: version.to_string(),
+                    kind: if case == "unsupported format" { PackageKind::Flatpak } else { PackageKind::TarGz },
+                    path: path.clone(),
+                    installed_at: 1,
+                    files: Vec::new(),
+                    needs_root: false,
+                },
+            );
+            Some(Installed {
+                version: Some(version),
+                source: artcraft_launcher_core::InstallSource::Launcher,
+                location: path.display().to_string(),
+                package: None,
+                externally_managed: false,
+                origin: None,
+                installation: None,
+            })
+        } else {
+            None
+        };
+        match case {
+            "no eager token" => {
+                shared.nightly_verified.lock().unwrap().clear();
+            }
+            "missing listing" => {
+                shared.nightly_listings.lock().unwrap().clear();
+            }
+            "no build" => {
+                shared.nightly_state.lock().unwrap().outcome(&key, crate::now(), &Outcome::NoCompatibleBuild);
+                shared.nightly_verified.lock().unwrap().clear();
+            }
+            _ => {}
+        }
+        type Task = Box<dyn FnOnce() + Send>;
+        let queued: Arc<Mutex<Vec<Task>>> = Arc::new(Mutex::new(Vec::new()));
+        let target = queued.clone();
+        let mut backend = NativeBackend {
+            shared: shared.clone(),
+            paths,
+            http: None,
+            source: None,
+            platform: Some(platform),
+            pins: None,
+            spawn: Arc::new(move |task| target.lock().unwrap().push(task)),
+        };
+        let attempted_at = shared.nightly_state.lock().unwrap().record(&key).attempted_at.unwrap();
+        backend.check_nightly_at(true, attempted_at + 61);
+        assert_eq!(queued.lock().unwrap().len(), 1);
+        assert!(!shared.nightly_state.lock().unwrap().record(&key).complete);
+        publish_detected(app(), detected, &shared, Some(platform));
+        assert!(backend.poll().iter().any(|event| matches!(event, Event::Installable { app, installable: false } if app == "photocraft")));
+        queued.lock().unwrap().remove(0)(); // No HTTP: the actual sweep defers every app.
+        let events = backend.poll();
+        assert!(
+            events.windows(2).any(|pair| matches!(pair,
+                [Event::Installable { app, installable }, Event::NightlyStatus { status, .. }]
+                if app == "photocraft" && *installable == matches!(case, "uninstalled" | "older copy" | "no eager token") && status.stale == (case == "missing listing")
+            )),
+            "case={case}, events={events:?}"
+        );
+    }
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[test]
 fn nightly_install_plan_and_planned_download_honor_settings_and_flatpak_first_default() {
@@ -550,4 +867,127 @@ fn nightly_cancel_without_active_job_discards_off_ui_thread_while_active_job_can
     backend.send(Command::Cancel { app: "photocraft".into() });
     assert!(stop.check().is_err(), "active job must be cancelled immediately");
     assert!(queued.lock().unwrap().is_empty());
+}
+
+#[test]
+fn deferred_save_recovery_republishes_eligibility_even_when_the_next_check_is_coalesced() {
+    for keep_listing in [true, false] {
+        let (_temp, shared, paths, platform) = fixture();
+        let now = crate::now();
+        type Task = Box<dyn FnOnce() + Send>;
+        let queued: Arc<Mutex<Vec<Task>>> = Arc::new(Mutex::new(Vec::new()));
+        let target = queued.clone();
+        let mut backend = replay_fixture(&paths, shared.clone(), platform, now);
+        completed_catalog_activation(&backend, now);
+        backend.spawn = Arc::new(move |task| target.lock().unwrap().push(task));
+        finish_nightly_result(app(), platform, 0, Outcome::Verified(Box::new(nightly_lookup::tests::verified(20))), Origin::GitHub, &shared, &paths);
+        backend.check_nightly_at(true, now + 61);
+        publish_detected(app(), None, &shared, Some(platform));
+        assert!(backend.poll().iter().any(|event| matches!(event, Event::Installable { app, installable: false } if app == "photocraft")));
+        let checks = paths.nightly_checks();
+        std::fs::remove_file(&checks).unwrap();
+        std::fs::create_dir(&checks).unwrap();
+        queued.lock().unwrap().remove(0)(); // Real deferral, but saving the restored rows fails.
+        assert!(backend.poll().iter().any(|event| matches!(event, Event::NightlyScheduling { result: Err(_), .. })));
+        assert!(shared.nightly_state.lock().unwrap().record(&nightly_lookup::key(app(), platform)).complete);
+        shared.nightly_verified.lock().unwrap().clear(); // Display/recovery never needs an eager GitHub token.
+        if !keep_listing {
+            shared.nightly_listings.lock().unwrap().remove(app().id);
+        }
+        std::fs::remove_dir(&checks).unwrap();
+        backend.check_nightly_at(false, now); // Every previous attempt is recent; no new sweep.
+        assert!(queued.lock().unwrap().is_empty());
+        let events = backend.poll();
+        assert!(events.iter().any(|event| matches!(event, Event::NightlyScheduling { result: Ok(()), .. })));
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, Event::Installable { app, installable } if app == "photocraft" && *installable == keep_listing)),
+            "{events:?}"
+        );
+        assert!(
+            events.iter().any(|event| matches!(event, Event::NightlyStatus { app, status } if app == "photocraft" && status.stale != keep_listing))
+        );
+        let saved = nightly_lookup::State::load(&paths);
+        let key = nightly_lookup::key(app(), platform);
+        let verified_at = saved.record(&key).verified_at.unwrap();
+        assert!(saved.fresh_build(&key, verified_at));
+        assert!(!saved.fresh_build(&key, verified_at - 1), "a real clock rollback still rejects the build");
+    }
+}
+
+#[test]
+fn later_result_save_clears_the_diagnostic_from_a_coalesced_failed_save() {
+    let (_temp, shared, paths, platform) = fixture();
+    let now = crate::now();
+    let mut backend = replay_fixture(&paths, shared.clone(), platform, now);
+    let apps = backend.nightly_apps();
+    let keys = apps.iter().map(|app| nightly_lookup::key(app, platform)).collect::<Vec<_>>();
+    assert!(!shared.nightly_state.lock().unwrap().begin(&keys, &Default::default(), now + 61, true, true).is_empty());
+    let checks = paths.nightly_checks();
+    std::fs::remove_file(&checks).unwrap();
+    std::fs::create_dir(&checks).unwrap();
+    finish_nightly_result(app(), platform, 0, Outcome::NoCompatibleBuild, Origin::GitHub, &shared, &paths);
+    backend.check_nightly_at(false, now + 61); // Concurrent request reports the pending write refusal.
+    let failed = backend.poll();
+    assert!(failed.iter().any(|event| matches!(event, Event::NightlyScheduling { result: Err(_), .. })));
+    assert!(!failed.iter().any(|event| matches!(event, Event::NightlyScheduling { result: Ok(()), .. })));
+    std::fs::remove_dir(&checks).unwrap();
+    let later = apps.iter().find(|other| other.id != app().id).unwrap();
+    finish_nightly_result(later, platform, 0, Outcome::NoCompatibleBuild, Origin::GitHub, &shared, &paths);
+    let events = backend.poll();
+    assert!(events.iter().any(|event| matches!(event, Event::NightlyScheduling { result: Ok(()), .. })), "{events:?}");
+    assert!(nightly_lookup::State::load(&paths).fresh(&nightly_lookup::key(later, platform), crate::now()), "success must follow a confirmed write");
+    backend.check_nightly_at(false, now + 61); // State no longer has a pending save for prepare to recover.
+    assert!(!backend.poll().iter().any(|event| matches!(event, Event::NightlyScheduling { result: Err(_), .. })));
+}
+
+#[test]
+fn an_older_scheduling_failure_cannot_overwrite_a_later_confirmed_save() {
+    for failed_prepare in [true, false] {
+        let (_temp, shared, paths, platform) = fixture();
+        let now = crate::now();
+        let mut backend = replay_fixture(&paths, shared.clone(), platform, now);
+        let later = backend.nightly_apps().into_iter().find(|other| other.id != app().id).unwrap();
+        let checks = paths.nightly_checks();
+        std::fs::remove_file(&checks).unwrap();
+        std::fs::create_dir(&checks).unwrap();
+        if failed_prepare {
+            // A failed result makes the next request enter prepare's pending-save path.
+            finish_nightly_result(app(), platform, 0, Outcome::NoCompatibleBuild, Origin::GitHub, &shared, &paths);
+        }
+        backend.poll();
+        let (at_gap, gap) = std::sync::mpsc::channel();
+        let (resume, resumed) = std::sync::mpsc::channel();
+        let check = std::thread::spawn(move || {
+            REVIEW_AFTER_SCHEDULING_FAILURE.with(|hook| {
+                *hook.borrow_mut() = Some(Box::new(move || {
+                    at_gap.send(()).unwrap();
+                    resumed.recv_timeout(Duration::from_secs(5)).unwrap();
+                }));
+            });
+            backend.check_nightly_at(true, now + 61);
+        });
+        gap.recv_timeout(Duration::from_secs(5)).unwrap();
+        // The failing check has released its locks but has not replayed/reported yet.
+        // Persist a repaired result in exactly the gap where the older error used to land late.
+        std::fs::remove_dir(&checks).unwrap();
+        finish_nightly_result(&later, platform, 0, Outcome::NoCompatibleBuild, Origin::GitHub, &shared, &paths);
+        resume.send(()).unwrap();
+        check.join().unwrap();
+        let events = std::mem::take(&mut *shared.events.lock().unwrap());
+        let failure = events.iter().position(|event| matches!(event, Event::NightlyScheduling { result: Err(_), .. })).unwrap();
+        let recovery = events.iter().position(|event| matches!(event, Event::NightlyScheduling { result: Ok(()), .. })).unwrap();
+        assert!(failure < recovery, "failed_prepare={failed_prepare}: {events:?}");
+        let diagnostic = events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                Event::NightlyScheduling { result, .. } => Some(result),
+                _ => None,
+            })
+            .unwrap();
+        assert!(diagnostic.is_ok(), "the UI must retain the newer persisted recovery");
+        assert!(nightly_lookup::State::load(&paths).fresh(&nightly_lookup::key(&later, platform), crate::now()));
+    }
 }
