@@ -167,7 +167,10 @@ pub enum LatestRelease {
 pub struct NightlyStatus {
     pub attempted_at: Option<i64>,
     pub verified_at: Option<i64>,
+    /// Catalog/discovery retry deadline; may gate the page-wide refresh controls.
     pub retry_at: Option<i64>,
+    /// This build’s verification wait, never a gate on catalog refresh or other apps.
+    pub verification_retry_at: Option<i64>,
     pub stale: bool,
     pub message: Option<String>,
 }

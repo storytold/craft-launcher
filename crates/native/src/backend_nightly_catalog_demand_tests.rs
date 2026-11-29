@@ -595,12 +595,28 @@ fn review_descriptor_deadline_does_not_block_artcraft_refresh_or_get_cleared_by_
     let key = nightly_lookup::key(app(), backend.platform.unwrap());
     let deadline = backend.shared.nightly_state.lock().unwrap().record(&key).verification_retry(&release.tag, crate::now()).unwrap();
     assert!(backend.shared.nightly_state.lock().unwrap().backoff(crate::now()).is_none());
+    assert!(backend.shared.events.lock().unwrap().iter().any(|event| matches!(event,
+        Event::NightlyStatus { app: id, status } if id == app().id && status.retry_at.is_none() && status.verification_retry_at == Some(deadline))));
     // The catalog refresh can still run and successfully re-list this exact candidate.
-    *backend.shared.nightly_catalog_fixture.lock().unwrap() = Some(test_catalog(20).0);
+    let other = CraftApp::by_id("filmcraft").unwrap();
+    let mut catalog = test_catalog(20).0;
+    let mut other_entry = catalog.apps[app().id].clone();
+    other_entry.repo = Some(other.repo.into());
+    // Synthetic signed-listing metadata is not an install token; FilmCraft would still need
+    // its own descriptor verification before any payload request.
+    for asset in &mut other_entry.nightly.as_mut().unwrap().assets {
+        asset.0 = asset.0.replace(app().name, other.name).replace(app().id, other.id);
+        asset.2 = asset.2.replace(app().repo, other.repo).replace(app().name, other.name).replace(app().id, other.id);
+    }
+    catalog.apps.insert(other.id.into(), other_entry);
+    *backend.shared.nightly_catalog_fixture.lock().unwrap() = Some(catalog);
     backend.http = Some(Http::new().unwrap());
     backend.check(true);
     let record = backend.shared.nightly_state.lock().unwrap().record(&key);
     assert!(record.complete);
+    assert!(selected_nightly(other, &backend.shared, backend.platform.unwrap()).is_ok(), "another app remains eligible during the descriptor hold");
+    assert!(record.status(true).retry_at.is_none());
+    assert_eq!(record.status(true).verification_retry_at, Some(deadline));
     assert_eq!(record.verification_retry(&release.tag, crate::now()), Some(deadline));
     assert!(backend.nightly_apps().iter().any(|other| other.id != app().id
         && backend.shared.nightly_state.lock().unwrap().record(&nightly_lookup::key(other, backend.platform.unwrap())).attempted_at.is_some()));

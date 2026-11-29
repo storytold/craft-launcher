@@ -114,7 +114,7 @@ fn nightly_status_labels(ui: &mut Ui, status: &NightlyStatus, now: i64) {
     if let Some(message) = &status.message {
         ui.add(egui::Label::new(crate::i18n::message(crate::i18n::current(), message)).wrap());
     }
-    if let Some(at) = status.retry_at.filter(|at| *at > now) {
+    if let Some(at) = status.retry_at.into_iter().chain(status.verification_retry_at).filter(|at| *at > now).max() {
         let minutes = at.saturating_sub(now).saturating_add(59) / 60;
         ui.add(egui::Label::new(fmt(tl!("Retry available in {minutes} min"), &[("minutes", &minutes.to_string())])).wrap());
     }
@@ -1270,6 +1270,7 @@ mod status_tests {
                 verified_at: Some(verified_at),
                 stale,
                 retry_at,
+                verification_retry_at: None,
                 message: stale.then(|| "offline".into()),
             },
         }
@@ -1289,6 +1290,37 @@ mod status_tests {
     }
     fn checks(fake: &FakeBackend) -> usize {
         fake.sent.borrow().iter().filter(|command| matches!(command, Command::CheckForUpdates { .. })).count()
+    }
+
+    #[test]
+    fn review_build_verification_wait_does_not_pause_scheduled_catalog_or_other_apps() {
+        let fake = FakeBackend::default();
+        fake.now.set(5000);
+        let mut state = NightlyState::new(Some(Box::new(fake.clone())), None);
+        let settings = Settings { nightly_enabled: true, ..Default::default() };
+        fake.events.borrow_mut().extend([
+            Event::NightlyStatus {
+                app: "photocraft".into(),
+                status: NightlyStatus {
+                    attempted_at: Some(100),
+                    verified_at: Some(100),
+                    verification_retry_at: Some(9000),
+                    stale: true,
+                    message: Some("descriptor server limited".into()),
+                    ..Default::default()
+                },
+            },
+            Event::Installable { app: "photocraft".into(), installable: false },
+            Event::NightlyStatus { app: "filmcraft".into(), status: NightlyStatus { verified_at: Some(5000), ..Default::default() } },
+            Event::Installable { app: "filmcraft".into(), installable: true },
+            finished(100),
+        ]);
+        state.logic(&settings);
+        assert_eq!(checks(&fake), 1, "one build’s descriptor deadline is not a catalog hold");
+        assert!(fake.sent.borrow().iter().any(|command| matches!(command, Command::CheckForUpdates { force: false })));
+        assert_eq!(state.entries.iter().find(|entry| entry.app.id == "photocraft").unwrap().installable, Some(false));
+        assert_eq!(state.entries.iter().find(|entry| entry.app.id == "filmcraft").unwrap().installable, Some(true));
+        assert!(state.statuses["photocraft"].verification_retry_at.is_some_and(|until| until > fake.now.get()));
     }
 
     #[test]
@@ -1370,7 +1402,7 @@ mod status_tests {
         fake.now.set(1000);
         let deferred = Event::NightlyStatus {
             app: "filmcraft".into(),
-            status: NightlyStatus { attempted_at: None, verified_at: None, retry_at: None, stale: false, message: None },
+            status: NightlyStatus { attempted_at: None, verified_at: None, retry_at: None, verification_retry_at: None, stale: false, message: None },
         };
         fake.events.borrow_mut().extend([
             Event::CheckStarted,
@@ -1582,8 +1614,14 @@ mod status_tests {
         use egui_kittest::kittest::Queryable;
         let fake = FakeBackend::default();
         fake.now.set(500);
-        let mut value =
-            NightlyStatus { attempted_at: Some(440), verified_at: Some(100), retry_at: Some(800), stale: true, message: Some("x".repeat(2000)) };
+        let mut value = NightlyStatus {
+            attempted_at: Some(440),
+            verified_at: Some(100),
+            retry_at: Some(800),
+            verification_retry_at: None,
+            stale: true,
+            message: Some("x".repeat(2000)),
+        };
         fake.events.borrow_mut().push(Event::NightlyStatus { app: "photocraft".into(), status: value.clone() });
         let mut state = NightlyState::new(Some(Box::new(fake)), None);
         state.logic(&Settings::default());
@@ -1683,6 +1721,27 @@ mod polish_tests {
             );
         harness.run_steps(5);
         harness
+    }
+
+    #[test]
+    fn review_verification_wait_keeps_manual_catalog_check_enabled_and_install_blocked() {
+        let sent: Commands = Rc::default();
+        let card = Card {
+            installed: None,
+            installable: Some(false),
+            status: Some(NightlyStatus { verified_at: Some(1000), verification_retry_at: Some(4600), ..Default::default() }),
+            ..current()
+        };
+        let mut harness = page(1180.0, ThemeChoice::Light, card, sent.clone());
+        assert!(harness.get_by_label("Install developer build").accesskit_node().is_disabled());
+        assert!(harness.query_by_label("Retry available in 60 min").is_some(), "the build wait remains visible on its tile");
+        let check = harness.get_by_label("Check for updates");
+        assert!(!check.accesskit_node().is_disabled());
+        check.focus();
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(3);
+        assert!(sent.borrow().iter().any(|command| matches!(command, Command::CheckForUpdates { force: true })));
+        assert!(!sent.borrow().iter().any(|command| matches!(command, Command::Install { .. })));
     }
 
     #[test]

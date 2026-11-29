@@ -327,11 +327,8 @@ impl Record {
         NightlyStatus {
             attempted_at: self.attempted_at,
             verified_at: self.verified_at,
-            retry_at: self
-                .retry_at
-                .into_iter()
-                .chain(self.verification.as_ref().filter(|retry| self.tag.as_ref() == Some(&retry.tag)).map(|retry| retry.until))
-                .max(),
+            retry_at: self.retry_at,
+            verification_retry_at: self.verification.as_ref().filter(|retry| self.tag.as_ref() == Some(&retry.tag)).map(|retry| retry.until),
             stale: !fresh,
             message: self.message.clone(),
         }
