@@ -289,6 +289,8 @@ fn install_at_with_profile(
     #[cfg_attr(not(windows), allow(unused_variables))]
     let (rollback, file, sha256) = {
         let _turn = download_turn(app, asset, job)?;
+        #[cfg(test)]
+        review_after_download_turn();
         // The package to put back comes first: without it, nothing is removed.
         let rollback = match job.downgrade {
             Some(Downgrade::Reinstall { previous, asset }) => {
@@ -1365,6 +1367,20 @@ pub fn failed_in_shared_call(error: &str) -> bool {
 
 /// Apps download one at a time, in the order they are on screen; the others wait their turn here.
 pub static DOWNLOADS: crate::downloads::Downloads = crate::downloads::Downloads::new();
+
+#[cfg(test)]
+thread_local! {
+    /// Runs once on the job's thread after it gets its download turn, before any package request.
+    pub(crate) static REVIEW_AFTER_DOWNLOAD_TURN: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = std::cell::RefCell::new(None);
+}
+#[cfg(test)]
+fn review_after_download_turn() {
+    REVIEW_AFTER_DOWNLOAD_TURN.with(|hook| {
+        if let Some(hook) = hook.borrow_mut().take() {
+            hook();
+        }
+    });
+}
 
 /// The system's installer runs one job at a time; the others wait their turn here. The backend
 /// starts each batch of installs (an "update all") with [`Queue::gather`] on it.

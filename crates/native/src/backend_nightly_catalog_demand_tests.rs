@@ -881,3 +881,198 @@ fn review_integration_refused_install_click_is_typed_and_starts_no_download() {
     assert!(!backend.has_active_jobs());
     assert!(requests.lock().unwrap().is_empty());
 }
+
+fn app_events<'a>(events: &'a [Event]) -> impl DoubleEndedIterator<Item = &'a Event> + 'a {
+    events.iter().filter(|event| match event {
+        Event::Installable { app: id, .. } | Event::Latest { app: id, .. } | Event::NightlyStatus { app: id, .. } => id == app().id,
+        Event::NightlyJobFinished { app: id, .. } | Event::NightlyJobRefused { app: id, .. } => id == app().id,
+        _ => false,
+    })
+}
+
+#[test]
+fn review_followup_install_rechecks_the_selection_after_its_download_turn() {
+    let (_temp, mut backend, requests) = setup();
+    let (descriptor_url, body, _) = selection(&backend, 20);
+    let expected = descriptor_url.clone();
+    backend.http = Some(Http::new().unwrap().with_test_transport(requests.clone(), move |url, _| {
+        if url == expected { Ok(Some(body.clone())) } else { Err(FeedError::failed("payload intercepted")) }
+    }));
+    let shared = backend.shared.clone();
+    let paths = backend.paths.clone();
+    let platform = backend.platform.unwrap();
+    // The catalog publishes another build while this job waits in the download line.
+    crate::install::REVIEW_AFTER_DOWNLOAD_TURN.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(move || {
+            let listing = nightly_lookup::catalog_listing(&test_catalog(30).0, app(), None).unwrap();
+            let generation = shared.nightly_state.lock().unwrap().generation;
+            finish_nightly_result(app(), platform, generation, Outcome::Listed(Box::new(listing)), Origin::ArtCraftApi, &shared, &paths);
+        }));
+    });
+    assert!(backend.start_job(app().id, Work::Install(None)));
+    assert!(crate::install::REVIEW_AFTER_DOWNLOAD_TURN.with(|hook| hook.borrow().is_none()), "the job reached its download turn");
+    assert_eq!(*requests.lock().unwrap(), [descriptor_url], "a superseded package must not be requested after the turn");
+    assert!(!backend.paths.manifest().exists());
+    assert!(backend.shared.events.lock().unwrap().iter().any(|event| matches!(event,
+        Event::NightlyJobFinished { operation: NightlyOperation::Install, result: Err(why), .. } if why.contains("changed"))));
+}
+
+#[test]
+fn review_followup_descriptor_failure_updates_the_build_status_without_a_catalog_failure() {
+    let (_temp, mut backend, requests) = setup();
+    selection(&backend, 20);
+    backend.poll();
+    backend.http =
+        Some(Http::new().unwrap().with_test_transport(requests.clone(), |_, _| {
+            Err(FeedError { why: "descriptor limited".into(), throttled: true, retry_after: Some(3600) })
+        }));
+    assert!(backend.start_job(app().id, Work::Install(None)));
+    assert_eq!(requests.lock().unwrap().len(), 1);
+    let events = backend.poll();
+    let now = crate::now();
+    assert!(app_events(&events).any(|event| matches!(event, Event::NightlyJobFinished { operation: NightlyOperation::Install, result: Err(_), .. })));
+    assert!(app_events(&events).any(|event| matches!(event,
+        Event::NightlyStatus { status, .. } if status.message.is_some() && status.verification_retry_at.is_some_and(|until| until > now))));
+    assert!(
+        !app_events(&events).any(|event| matches!(event, Event::Latest { latest: LatestRelease::Failed(_), .. })),
+        "an install's descriptor verification is not a catalog check failure: {events:?}"
+    );
+}
+
+#[test]
+fn review_followup_verification_wait_is_a_time_hold_not_package_ineligibility() {
+    let (_temp, mut backend, requests) = setup();
+    let (_, _, release) = selection(&backend, 20);
+    backend.http =
+        Some(Http::new().unwrap().with_test_transport(requests.clone(), |_, _| {
+            Err(FeedError { why: "descriptor limited".into(), throttled: true, retry_after: Some(3600) })
+        }));
+    assert!(backend.start_job(app().id, Work::Install(None)));
+    let key = nightly_lookup::key(app(), backend.platform.unwrap());
+    let deadline = backend.shared.nightly_state.lock().unwrap().record(&key).verification_retry(&release.tag, crate::now()).unwrap();
+    backend.poll();
+    // Refresh re-lists the same exact build while its descriptor wait is still active.
+    selection(&backend, 20);
+    let events = backend.poll();
+    let installable = app_events(&events).rev().find_map(|event| match event {
+        Event::Installable { installable, .. } => Some(*installable),
+        _ => None,
+    });
+    let status = app_events(&events)
+        .rev()
+        .find_map(|event| match event {
+            Event::NightlyStatus { status, .. } => Some(status.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        installable,
+        Some(true),
+        "package eligibility must survive the wait, so the UI can offer Install when it ends without another event: {events:?}"
+    );
+    assert_eq!(status.verification_retry_at, Some(deadline), "the time-based hold is published separately");
+    assert!(status.current_verified_at(crate::now()).is_some());
+    assert!(!backend.start_job(app().id, Work::Install(None)), "Native admission still applies the wait");
+    assert_eq!(requests.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn review_followup_status_carries_the_listing_reconciliation_as_its_lower_bound() {
+    let (_temp, backend, _) = setup();
+    selection(&backend, 20);
+    let now = crate::now();
+    // A later signed cache reconciled this same build after the last completed check.
+    backend.shared.nightly_listings.lock().unwrap().get_mut(app().id).unwrap().reconciled_at = now + 300;
+    let platform = backend.platform.unwrap();
+    let state = backend.shared.nightly_state.lock().unwrap();
+    let status = nightly_status_with_state(app(), &backend.shared, platform, &state, true, now + 400);
+    assert!(status.current_verified_at(now + 400).is_some());
+    assert!(!nightly_offer_ready(app(), &backend.shared, platform, &state, now + 100), "Native refuses before the reconciliation");
+    assert!(status.current_verified_at(now + 100).is_none(), "after clock rollback the UI must agree with Native admission");
+}
+
+#[test]
+fn review_followup_held_catalog_request_spends_no_turn_or_activation_revalidation() {
+    for cached in [false, true] {
+        let (_temp, mut backend, requests) = setup();
+        backend.http = Some(Http::new().unwrap().without_token().with_test_transport(requests.clone(), |url, _| match url {
+            CATALOG_URL => Ok(Some(BUILD_CATALOG_TOML.to_vec())),
+            SIGNATURE_URL => Ok(Some(BUILD_CATALOG_SIG.to_vec())),
+            _ => panic!("catalog check contacted GitHub: {url}"),
+        }));
+        let now = crate::now();
+        let platform = backend.platform.unwrap();
+        let keys: Vec<_> = backend.nightly_apps().iter().map(|app| nightly_lookup::key(app, platform)).collect();
+        if cached {
+            backend.check(false);
+            assert_eq!(requests.lock().unwrap().len(), 2);
+            requests.lock().unwrap().clear();
+            // A new process: activation revalidation is pending again.
+            *backend.shared.nightly_state.lock().unwrap() = nightly_lookup::State::load(&backend.paths);
+        }
+        let attempts = |backend: &NativeBackend| -> Vec<_> {
+            let state = backend.shared.nightly_state.lock().unwrap();
+            keys.iter().map(|key| state.record(key).attempted_at).collect()
+        };
+        let before = attempts(&backend);
+        std::fs::create_dir_all(backend.paths.feed_throttle().parent().unwrap()).unwrap();
+        std::fs::write(backend.paths.feed_throttle(), serde_json::json!({ "not_before": now + 3600, "failures": 1, "throttles": 0 }).to_string())
+            .unwrap();
+        *backend.shared.feed_throttle.lock().unwrap() = FeedThrottle::load(&backend.paths.feed_throttle(), now);
+        backend.poll();
+        backend.check_nightly_at(false, now + 10);
+        assert!(requests.lock().unwrap().is_empty(), "the ArtCraft throttle holds the request");
+        assert_eq!(attempts(&backend), before, "cached={cached}: a request that was never sent costs no app its turn");
+        let events = backend.poll();
+        assert!(
+            !events.iter().any(|event| matches!(event, Event::Latest { latest: LatestRelease::Failed(_), .. })),
+            "cached={cached}: a held request is not a failed request: {events:?}"
+        );
+        // Once the hold ends, the next scheduled check asks ArtCraft.
+        *backend.shared.feed_throttle.lock().unwrap() = FeedThrottle::new();
+        backend.check_nightly_at(false, now + 3700);
+        assert_catalog_only(&requests, &format!("first scheduled check after a hold (cached={cached})"));
+    }
+}
+
+#[test]
+fn review_followup_expired_uninstalled_offer_is_revalidated_before_its_cadence() {
+    let (_temp, mut backend, requests) = setup();
+    let platform = backend.platform.unwrap();
+    let now = crate::now();
+    let reconciled = now - 2 * 60 * 60 - 120;
+    let checked = reconciled + 60;
+    let mut feed = test_catalog(20).0;
+    let row = feed.apps.get_mut(app().id).unwrap().nightly.as_mut().unwrap();
+    row.reconciled_at = Some(reconciled);
+    row.published_at = Some(reconciled - 1);
+    let listing = nightly_lookup::catalog_listing(&feed, app(), None).unwrap();
+    let keys: Vec<_> = backend.nightly_apps().iter().map(|app| nightly_lookup::key(app, platform)).collect();
+    let key = nightly_lookup::key(app(), platform);
+    {
+        let mut state = backend.shared.nightly_state.lock().unwrap();
+        let mut chosen = state.begin(&keys, &Default::default(), checked, false, true);
+        chosen.sort();
+        let mut expected = keys.clone();
+        expected.sort();
+        assert_eq!(chosen, expected);
+        // A completed prior catalog sweep: activation revalidation is already spent.
+        state.catalog_started();
+        for key in &keys {
+            state.attempt(key, checked);
+        }
+        state.outcome(&key, checked, &Outcome::Listed(Box::new(listing.clone())));
+        state.finish();
+    }
+    backend.shared.nightly_listings.lock().unwrap().insert(app().id.into(), listing);
+    backend.http = Some(Http::new().unwrap().without_token().with_test_transport(requests.clone(), |url, _| match url {
+        CATALOG_URL => Ok(Some(BUILD_CATALOG_TOML.to_vec())),
+        SIGNATURE_URL => Ok(Some(BUILD_CATALOG_SIG.to_vec())),
+        _ => panic!("catalog check contacted GitHub: {url}"),
+    }));
+    *backend.shared.feed_throttle.lock().unwrap() = FeedThrottle::new();
+    // Well inside the six-hour uninstalled cadence, but after the signed offer expired.
+    backend.check(false);
+    assert_catalog_only(&requests, "scheduled revalidation of an expired uninstalled offer");
+    assert!(backend.shared.nightly_state.lock().unwrap().record(&key).attempted_at.is_some_and(|at| at > checked));
+}

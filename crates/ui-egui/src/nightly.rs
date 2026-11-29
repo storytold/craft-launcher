@@ -1556,6 +1556,79 @@ mod status_tests {
         assert_eq!(installs(), before, "the expired action cannot be invoked by keyboard");
     }
 
+    #[test]
+    fn review_followup_build_wait_restores_install_at_its_deadline_without_another_event() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        struct Host;
+        impl crate::Host for Host {}
+        for listing_expires_first in [false, true] {
+            let fake = FakeBackend::default();
+            let now = 1_000_000;
+            let wait_until = now + 60;
+            let valid_until = if listing_expires_first { wait_until - 1 } else { now + 3600 };
+            fake.now.set(now);
+            let version = "0.23.1-nightly.20261121.20261121033640.1.gf0e5170d529c";
+            fake.events.borrow_mut().extend([
+                Event::Detected { app: "photocraft".into(), installed: None },
+                Event::Installable { app: "photocraft".into(), installable: true },
+                Event::Latest {
+                    app: "photocraft".into(),
+                    latest: LatestRelease::Found(artcraft_launcher_core::Release {
+                        tag: format!("v{version}"),
+                        version: artcraft_launcher_core::version::parse(version),
+                        prerelease: true,
+                        ..Default::default()
+                    }),
+                    from: Origin::ArtCraftApi,
+                },
+                Event::NightlyStatus {
+                    app: "photocraft".into(),
+                    status: NightlyStatus {
+                        attempted_at: Some(now),
+                        verified_at: Some(now),
+                        verification_retry_at: Some(wait_until),
+                        valid_until: Some(valid_until),
+                        ..Default::default()
+                    },
+                },
+            ]);
+            let bridge = fake.clone();
+            let mut harness =
+                Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(1180.0, 900.0)).build_ui_state(
+                    move |ui, state: &mut Option<LauncherUi>| {
+                        let launcher = state.get_or_insert_with(|| {
+                            let mut launcher = LauncherUi::new(
+                                ui.ctx(),
+                                Box::new(FakeBackend::default()),
+                                Settings { language: "en".into(), nightly_enabled: true, notify: false, ..Default::default() },
+                            );
+                            launcher.nightly = NightlyState::new(Some(Box::new(bridge.clone())), None);
+                            launcher.nightly.active = true;
+                            launcher
+                        });
+                        launcher.logic(&ui.ctx().clone(), &mut Host);
+                        launcher.ui(ui, &mut Host);
+                    },
+                    None,
+                );
+            harness.run_steps(5);
+            assert!(harness.query_by_label("Install").is_none(), "the descriptor wait holds Install (expires first: {listing_expires_first})");
+            assert!(fake.events.borrow().is_empty());
+            fake.now.set(wait_until);
+            harness.run_steps(3);
+            let install = harness.query_by_label("Install");
+            if listing_expires_first {
+                assert!(install.is_none(), "a listing that expired during the wait stays ineligible");
+            } else {
+                install.expect("the wait ending restores Install without another backend event").focus();
+                harness.key_press(egui::Key::Enter);
+                harness.run_steps(3);
+                assert!(fake.sent.borrow().iter().any(|command| matches!(command, Command::Install { .. })));
+            }
+        }
+    }
+
     use artcraft_launcher_core::protocol::{Capabilities, Origin, Source};
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
@@ -1688,6 +1761,28 @@ mod status_tests {
         assert_eq!(state.entries.iter().find(|entry| entry.app.id == "photocraft").unwrap().installable, Some(false));
         assert_eq!(state.entries.iter().find(|entry| entry.app.id == "filmcraft").unwrap().installable, Some(true));
         assert!(state.statuses["photocraft"].verification_retry_at.is_some_and(|until| until > fake.now.get()));
+    }
+
+    #[test]
+    fn review_followup_expired_offer_asks_for_one_revalidation_before_the_hourly_gate() {
+        let fake = FakeBackend::default();
+        fake.now.set(5000);
+        let mut state = NightlyState::new(Some(Box::new(fake.clone())), None);
+        let settings = Settings { nightly_enabled: true, ..Default::default() };
+        let status = |attempted: i64| Event::NightlyStatus {
+            app: "photocraft".into(),
+            status: NightlyStatus { attempted_at: Some(attempted), verified_at: Some(4000), valid_until: Some(4900), ..Default::default() },
+        };
+        fake.events.borrow_mut().extend([status(4000), finished(4000)]);
+        state.logic(&settings);
+        assert_eq!(checks(&fake), 1, "an offer that expired after its last check is revalidated before the hourly gate");
+        // The revalidation ran, but the signed source is still past its bound: wait for the hourly gate.
+        fake.events.borrow_mut().extend([Event::CheckStarted, status(5050), finished(5050)]);
+        fake.now.set(5100);
+        state.logic(&settings);
+        fake.now.set(5200);
+        state.logic(&settings);
+        assert_eq!(checks(&fake), 1, "a source that stays stale is not polled again before the hourly gate");
     }
 
     #[test]
@@ -2278,12 +2373,14 @@ mod polish_tests {
         let sent: Commands = Rc::default();
         let card = Card {
             installed: None,
-            installable: Some(false),
+            // Native keeps a current, compatible listing eligible; the wait is a separate time hold.
+            installable: Some(true),
             status: Some(NightlyStatus { verified_at: Some(1000), verification_retry_at: Some(4600), ..Default::default() }),
             ..current()
         };
         let mut harness = page(1180.0, ThemeChoice::Light, card, sent.clone());
-        assert!(harness.query_by_label("Install developer build").is_none(), "a held build has no actionable Install control");
+        assert!(harness.query_by_label("Install").is_none(), "a held build has no actionable Install control");
+        assert!(harness.query_by_label("This build can’t be installed.").is_none(), "a timed wait is not a package incompatibility");
         harness.get_by_role_and_label(egui::accesskit::Role::DisclosureTriangle, "Check details").focus();
         harness.key_press(egui::Key::Enter);
         harness.run_steps(3);

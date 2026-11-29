@@ -1276,6 +1276,25 @@ fn review_omission_matches_repository_identity_and_expires_from_publication() {
 }
 
 #[test]
+fn review_followup_live_and_replayed_omissions_share_one_expiry_boundary() {
+    let feed = artcraft_launcher_core::feed::Feed {
+        channel_aware: true,
+        last_fetched: Some(NOW),
+        nightly_absences: [(app().id.into(), app().repo.into())].into(),
+        ..Default::default()
+    };
+    for age in [0, 2 * 3600 - 1, 2 * 3600, 2 * 3600 + 1] {
+        let now = NOW + age;
+        let accepted = catalog_omission_time(&feed, app(), now).is_some();
+        let mut state = State::default();
+        let record = state.outcome("app", now, &Outcome::NotListed { published_at: NOW });
+        assert_eq!(accepted, record.complete, "age {age}: an omission the sweep accepts must also be a complete result");
+        assert_eq!(accepted, state.fresh("app", now), "age {age}");
+        assert_eq!(accepted, record.status(true).valid_until.is_some_and(|until| now <= until), "age {age}");
+    }
+}
+
+#[test]
 fn review_startup_survives_failed_scheduling_save_and_retries_transient_failures() {
     let temp = tempfile::tempdir().unwrap();
     let paths = Paths::under(&temp.path().canonicalize().unwrap()).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
