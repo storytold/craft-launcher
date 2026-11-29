@@ -92,6 +92,12 @@ fn main() -> ExitCode {
     artcraft_launcher_native::process::ensure_discord_detection_started();
 
     let wake: Wake = Arc::new(OnceLock::new());
+    // A relaunched Wayland retry waits before claiming the instance port: the process that
+    // relaunched it is still exiting, and its claim is what frees the port (#1705). A normal
+    // start carries no budget in the environment, so it never waits here.
+    if std::env::var_os(WAYLAND_RETRIES_LEFT_ENV).is_some() {
+        std::thread::sleep(WAYLAND_CONNECT_RETRY_DELAY);
+    }
     let starts = match single_instance::claim(wake.clone()) {
         Instance::Secondary => {
             // No log file yet (a second start must not rotate the running one's), so say it on stderr.
@@ -187,16 +193,15 @@ fn main() -> ExitCode {
                 // create one event loop only (`EventLoopBuilder::build` sets a flag that
                 // is never cleared on native platforms), so the next attempt fails at once
                 // with "EventLoop can't be recreated". The retry is therefore a fresh
-                // process, with the budget left carried in the environment.
+                // process, with the budget left carried in the environment. This process
+                // exits once the new one is started: the new process can only claim the
+                // instance port once this one has freed it, so waiting for it here would
+                // make the new process exit as a second instance instead.
                 if matches!(e, eframe::Error::Winit(_) | eframe::Error::WinitEventLoop(_)) && wayland_retries.take(&e.to_string()) {
                     let attempt = WAYLAND_CONNECT_RETRIES - wayland_retries.remaining();
-                    log::warn!(
-                        "the Wayland connection wasn't ready yet ({e}); relaunching in {}s (attempt {attempt} of {WAYLAND_CONNECT_RETRIES})",
-                        WAYLAND_CONNECT_RETRY_DELAY.as_secs()
-                    );
-                    std::thread::sleep(WAYLAND_CONNECT_RETRY_DELAY);
-                    if let Some(code) = relaunch_with_wayland_retries_left(wayland_retries.remaining()) {
-                        return code;
+                    log::warn!("the Wayland connection wasn't ready yet ({e}); relaunching (attempt {attempt} of {WAYLAND_CONNECT_RETRIES})",);
+                    if relaunch_with_wayland_retries_left(wayland_retries.remaining()) {
+                        return ExitCode::SUCCESS;
                     }
                     // Relaunching failed: fall through and report the original failure.
                 }
@@ -337,24 +342,23 @@ impl StartupBackends {
 /// yet is retried, by relaunching the launcher.
 const WAYLAND_CONNECT_RETRIES: u8 = 3;
 
-/// How long to wait before relaunching after a window start that failed because the
-/// Wayland connection was not ready yet.
+/// How long a relaunched Wayland retry waits before claiming the instance port, so the
+/// process that relaunched it has exited and freed the port.
 const WAYLAND_CONNECT_RETRY_DELAY: Duration = Duration::from_secs(1);
 
 /// The environment a relaunched process carries its Wayland retry budget left in, so the
 /// next process knows how many attempts remain. It is the launcher's own bookkeeping, not
-/// a setting: nothing else reads it.
+/// a setting: nothing else reads it. Its presence is also how a process knows it is a
+/// retry, and so waits before claiming the instance port.
 const WAYLAND_RETRIES_LEFT_ENV: &str = "ARTCRAFT_LAUNCHER_WAYLAND_RETRIES_LEFT";
 
-/// Relaunches this executable with the Wayland retry budget left, waits for it, and returns
-/// its exit code. `None` when the executable cannot be relaunched at all, so the caller
-/// reports the original failure instead.
-fn relaunch_with_wayland_retries_left(retries_left: u8) -> Option<ExitCode> {
-    let exe = std::env::current_exe().ok()?;
-    let status =
-        std::process::Command::new(exe).args(std::env::args_os().skip(1)).env(WAYLAND_RETRIES_LEFT_ENV, retries_left.to_string()).status().ok()?;
-    let code = status.code().and_then(|code| u8::try_from(code).ok()).unwrap_or(1);
-    Some(ExitCode::from(code))
+/// Relaunches this executable with the Wayland retry budget left. `true` when the new
+/// process was started, so the caller exits and frees the instance port for it; `false`
+/// when the executable cannot be relaunched at all, so the caller reports the original
+/// failure instead.
+fn relaunch_with_wayland_retries_left(retries_left: u8) -> bool {
+    let Ok(exe) = std::env::current_exe() else { return false };
+    std::process::Command::new(exe).args(std::env::args_os().skip(1)).env(WAYLAND_RETRIES_LEFT_ENV, retries_left.to_string()).spawn().is_ok()
 }
 
 /// Retries a window start that failed because the Wayland connection was not ready yet.
@@ -370,7 +374,10 @@ fn relaunch_with_wayland_retries_left(retries_left: u8) -> Option<ExitCode> {
 /// The retry is a fresh process, not another `run_native` in this one: winit lets a process
 /// create one event loop only, so a second start in the same process fails at once with
 /// "EventLoop can't be recreated" instead of connecting again. The budget left travels in
-/// the environment, so a relaunched process knows how many attempts remain.
+/// the environment, so a relaunched process knows how many attempts remain. The process
+/// that relaunches exits once the new one is started, so the new process can claim the
+/// instance port; the new process waits a moment before claiming it, so the old one has
+/// exited and freed the port by then.
 struct WaylandConnectRetries {
     /// Attempts left, not counting the attempt that just failed.
     remaining: u8,
