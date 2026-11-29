@@ -197,6 +197,12 @@ pub struct LauncherUi {
     /// The `InstallChosen` last sent for an app, while its job runs, pauses, or waits for retry, so
     /// Resume asks for the same release by name again rather than the track's.
     pub(crate) chosen_installs: std::collections::HashMap<String, Command>,
+    /// Apps whose paused download by name was replaced by an ordinary one: an [`Event::Paused`]
+    /// without a tag followed one with a tag. Resume installs these instead of repeating their
+    /// `chosen_installs` request.
+    named_pause_replaced: std::collections::HashSet<String>,
+    /// Apps whose last [`Event::Paused`] showed a download by name.
+    paused_named: std::collections::HashSet<String>,
     pub(crate) chosen_retry_allowed: std::collections::HashMap<String, Option<bool>>,
     install_results: std::collections::HashSet<String>,
     /// The launcher's own update, while it downloads and installs.
@@ -339,6 +345,8 @@ impl LauncherUi {
             version_requests: std::collections::HashSet::new(),
             version_before: None,
             chosen_installs: std::collections::HashMap::new(),
+            named_pause_replaced: std::collections::HashSet::new(),
+            paused_named: std::collections::HashSet::new(),
             chosen_retry_allowed: std::collections::HashMap::new(),
             install_results: std::collections::HashSet::new(),
             launcher_job: None,
@@ -638,7 +646,7 @@ impl LauncherUi {
 
     /// Resumes `id`'s paused download: as the request by name that started it, else as an install.
     pub(crate) fn resume_app(&mut self, id: &str) {
-        match self.chosen_installs.get(id).cloned() {
+        match self.chosen_installs.get(id).filter(|_| !self.named_pause_replaced.contains(id)).cloned() {
             Some(command) => {
                 self.chosen_retry_allowed.remove(id);
                 self.act_command(command);
@@ -773,6 +781,18 @@ impl LauncherUi {
                 false
             }
             Event::Paused { app, download, chosen } => {
+                // A repeated untagged report keeps the replacement.
+                let was_named = self.paused_named.contains(&app) || self.named_pause_replaced.contains(&app);
+                if download.is_some() && chosen.is_none() && was_named {
+                    self.named_pause_replaced.insert(app.clone());
+                } else {
+                    self.named_pause_replaced.remove(&app);
+                }
+                if download.is_some() && chosen.is_some() {
+                    self.paused_named.insert(app.clone());
+                } else {
+                    self.paused_named.remove(&app);
+                }
                 if download.is_some()
                     && let Some(tag) = chosen
                     && !matches!(self.chosen_installs.get(&app), Some(Command::InstallChosen { tag: held, .. }) if *held == tag)
@@ -1536,6 +1556,24 @@ mod tests {
         ui.resume_app(app);
         ui.flush_actions();
         assert_eq!(sent.borrow().as_slice(), &[agreed]);
+    }
+
+    #[test]
+    fn resume_installs_the_shown_download_when_it_is_no_longer_the_named_one() {
+        use artcraft_launcher_core::protocol::PausedDownload;
+
+        let (mut ui, sent, _) = launcher();
+        let app = "photocraft";
+        let paused = Some(PausedDownload { done: 7, total: 64 });
+        ui.handle(Event::Paused { app: app.into(), download: paused, chosen: Some("v0.4.0".into()) });
+        ui.chosen_retry_allowed.insert(app.into(), Some(true));
+        // A track change hides the named partial; the backend now shows an ordinary one.
+        ui.handle(Event::Paused { app: app.into(), download: paused, chosen: None });
+        // A refresh repeats the report.
+        ui.handle(Event::Paused { app: app.into(), download: paused, chosen: None });
+        ui.resume_app(app);
+        ui.flush_actions();
+        assert!(!sent.borrow().iter().any(|command| matches!(command, Command::InstallChosen { .. })), "{:?}", sent.borrow());
     }
 
     #[test]

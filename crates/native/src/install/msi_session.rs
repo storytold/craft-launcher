@@ -195,6 +195,7 @@ pub(super) fn call(_command: &[OsString], targets: &[OsString]) -> Vec<Result<()
         }
     };
     let (results, pid_file) = (sibling(&manifest, "results"), sibling(&manifest, "pid"));
+    let logs = member_logs(&joined);
     match ask_once(dir, &manifest, joined.len()) {
         Prompt::Declined => {
             log::info!("the shared permission prompt was declined");
@@ -208,9 +209,9 @@ pub(super) fn call(_command: &[OsString], targets: &[OsString]) -> Vec<Result<()
         }
         Prompt::Given => match wait_until_done(&pid_file, &results, &token) {
             SessionEnd::Done(codes) => {
-                for (at, entry) in &joined {
+                for ((at, entry), log) in joined.iter().zip(&logs) {
                     outcomes[*at] = match codes.iter().find(|(app, _)| app == &entry.app) {
-                        Some((_, code)) => reported(&entry.msi, *code),
+                        Some((_, code)) => reported(log, *code),
                         None => Err(format!("the shared install session never reported {}'s result", entry.app)),
                     };
                 }
@@ -240,12 +241,20 @@ pub(super) fn call(_command: &[OsString], targets: &[OsString]) -> Vec<Result<()
     outcomes
 }
 
-pub(super) fn reported(msi: &Path, code: i32) -> Result<(), String> {
+/// Each member's installer log, resolved once while its package is held, before the session
+/// runs: the same path the elevated side passes to `msiexec`.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn member_logs(joined: &[(usize, Entry)]) -> Vec<PathBuf> {
+    joined.iter().map(|(_, entry)| super::msi_log(&entry.msi)).collect()
+}
+
+/// The outcome of a member whose installer exited with `code`, naming `log`, its installer log
+/// as [`member_logs`] resolved it.
+pub(super) fn reported(log: &Path, code: i32) -> Result<(), String> {
     super::explain(Some(code)).map_err(|e| {
         if code < 0 {
             return e;
         }
-        let log = super::msi_log(msi);
         let message = if code == 1602 { e } else { format!("{e}. Its log is at {}", log.display()) };
         format!("{message}{EXIT_CODE}{code}{EXIT_CODE}{}", log.display())
     })
@@ -820,10 +829,10 @@ mod tests {
     fn each_member_hears_its_own_exit_code_and_log() {
         let (photocraft, lightcraft) = (Path::new(r"C:\Downloads\photocraft.msi"), Path::new(r"C:\Downloads\lightcraft.msi"));
         let log = |msi: &Path| super::super::msi_log(msi);
-        let (message, exit) = heard(reported(photocraft, 1603));
+        let (message, exit) = heard(reported(&log(photocraft), 1603));
         assert_eq!(message, Err(format!("the Windows Installer stopped with error 1603. Its log is at {}", log(photocraft).display())));
         assert_eq!(exit, Some((1603, Some(log(photocraft)))));
-        let (message, exit) = heard(reported(lightcraft, 1618));
+        let (message, exit) = heard(reported(&log(lightcraft), 1618));
         assert!(message.is_err_and(|e| e.starts_with("another installation is in progress") && e.ends_with(&log(lightcraft).display().to_string())));
         assert_eq!(exit, Some((1618, Some(log(lightcraft)))));
     }
@@ -845,18 +854,40 @@ mod tests {
         // A package that can't be resolved any more still names the log it was reported with.
         let dir = tempfile::tempdir().unwrap();
         let gone = dir.path().join("photocraft.msi");
-        let (message, exit) = heard(reported(&gone, 1603));
+        let (message, exit) = heard(reported(&super::super::msi_log(&gone), 1603));
         let log = gone.with_extension("log");
         assert!(message.is_err_and(|e| e.ends_with(&log.display().to_string())));
         assert_eq!(exit, Some((1603, Some(log))));
     }
 
+    /// The log a member hears is the one resolved before the session ran, even when the link
+    /// its package was reached through points somewhere else by the time the session reports.
+    #[cfg(unix)]
+    #[test]
+    fn a_member_hears_the_log_resolved_before_its_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let (first, second, link) = (dir.path().join("first"), dir.path().join("second"), dir.path().join("downloads"));
+        for folder in [&first, &second] {
+            std::fs::create_dir(folder).unwrap();
+            std::fs::write(folder.join("photocraft.msi"), b"msi").unwrap();
+            std::fs::write(folder.join("photocraft.log"), b"log").unwrap();
+        }
+        std::os::unix::fs::symlink(&first, &link).unwrap();
+        let logs = member_logs(&[(0, entry("photocraft", &link.join("photocraft.msi")))]);
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(&second, &link).unwrap();
+
+        let (_, exit) = heard(reported(&logs[0], 1603));
+        let expected = std::fs::canonicalize(first.join("photocraft.log")).unwrap();
+        assert_eq!(exit, Some((1603, Some(expected))));
+    }
+
     #[test]
     fn a_dismissed_prompt_keeps_its_code_and_the_cancelled_message() {
-        let msi = Path::new(r"C:\Downloads\photocraft.msi");
+        let msi = &super::super::msi_log(Path::new(r"C:\Downloads\photocraft.msi"));
         let (message, exit) = heard(reported(msi, 1602));
         assert_eq!(message, Err(artcraft_launcher_core::protocol::CANCELLED.to_string()));
-        assert_eq!(exit, Some((1602, Some(super::super::msi_log(msi)))));
+        assert_eq!(exit, Some((1602, Some(msi.to_path_buf()))));
     }
 
     #[test]

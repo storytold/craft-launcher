@@ -454,9 +454,14 @@ pub fn hud_link(ui: &mut Ui, text: &str, url: &str) -> Response {
 
 /// A small square status badge: 10 px mono on the sunken surface, in `color`.
 pub fn badge(ui: &mut Ui, text: &str, color: Color32) -> Response {
+    badge_sensing(ui, text, color, Sense::hover())
+}
+
+/// A [`badge`] that senses `sense`, for example [`Sense::FOCUSABLE`] to make it a Tab stop.
+pub fn badge_sensing(ui: &mut Ui, text: &str, color: Color32, sense: Sense) -> Response {
     let t = Tokens::get(ui.ctx());
     let galley = caps(ui, text, 10.0, theme::mono(), 1.0, color);
-    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 12.0, 20.0), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 12.0, 20.0), sense);
     ui.painter().rect(rect, CornerRadius::ZERO, t.sunken, t.hairline(), egui::StrokeKind::Inside);
     paint_centred(ui, rect, galley, color);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));

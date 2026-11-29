@@ -3295,7 +3295,7 @@ mod tests {
         };
         let mut exit = None;
         let outcome = windows::run_batched(job, INSTALLER.gather(1), &Stop::default(), &mut |_| {}, &mut || Ok(()), &mut exit, &|_, targets| {
-            vec![msi_session::reported(&msi, 1603); targets.len()]
+            vec![msi_session::reported(&log, 1603); targets.len()]
         });
         assert_eq!(outcome, Err(format!("the Windows Installer stopped with error 1603. Its log is at {}", log.display())));
         assert_eq!(exit, Some((1603, Some(log.clone()))));

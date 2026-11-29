@@ -973,14 +973,16 @@ impl LauncherUi {
         } else {
             model::entry_status_text(entry, status, blocked.is_some(), self.caps.manage_apps)
         };
-        let r = widgets::badge(ui, &text, widgets::tone_color(t, tone));
+        // A badge with blocker details is a Tab stop, so the keyboard reaches its tooltip.
+        let sense = if blocked.is_some() { egui::Sense::hover() | egui::Sense::FOCUSABLE } else { egui::Sense::hover() };
+        let r = widgets::badge_sensing(ui, &text, widgets::tone_color(t, tone), sense);
         if let Some((failure, again)) = blocked {
             let cause = model::blocker_text(failure.blocker, entry.app.name, again);
             let details = model::blocker_details(failure);
             // Screen readers get the cause and details without hovering.
             let description = format!("{cause} {details}");
             ui.ctx().accesskit_node_builder(r.id, |node| node.set_description(description));
-            r.on_hover_text(format!("{cause}\n{details}"));
+            details_tooltip(r, format!("{cause}\n{details}"));
         } else if let Some(f) = entry.failure() {
             r.on_hover_text(fmt(tl!("Couldn't check for updates: {f}"), &[("f", f)]));
         }
@@ -1100,7 +1102,11 @@ impl LauncherUi {
             && entry.job.is_none()
             && self.chosen_retry_allowed.contains_key(entry.app.id)
         {
-            return Primary::SelectedVersion { tag: tag.clone(), checked: self.retry_version_installs(entry, tag), retry: true };
+            let checked = self.retry_version_installs(entry, tag);
+            // A named retry the backend can't run gives way to an update that can.
+            if checked || *status != AppStatus::UpdateAvailable {
+                return Primary::SelectedVersion { tag: tag.clone(), checked, retry: true };
+            }
         }
         // Once the pinned version is the installed one, the normal statuses (Open) take over again.
         if let Some(artcraft_launcher_core::protocol::VersionTrack::Pinned(tag)) = self.settings.versions.get(entry.app.id)
@@ -1755,6 +1761,18 @@ fn lines_height(ui: &Ui, fonts: &[&FontId], gap: f32) -> f32 {
     (fonts.iter().map(|font| line(font) + gap).sum::<f32>() - gap).max(0.0)
 }
 
+/// Shows `text` under `response` on hover, and makes it a Tab stop that shows the same text while
+/// it has the keyboard focus. `response` must sense [`egui::Sense::FOCUSABLE`] from its first
+/// registration: egui drops the focus of an id also registered without it.
+fn details_tooltip(response: egui::Response, text: String) -> egui::Response {
+    if response.has_focus() {
+        response.show_tooltip_text(text);
+        response
+    } else {
+        response.on_hover_text(text)
+    }
+}
+
 /// The one-line details of what stopped an update. The line is cut to the card's width, so the
 /// full text is in the tooltip.
 fn blocker_details_label(ui: &mut egui::Ui, details: String, color: egui::Color32) -> egui::Response {
@@ -1789,6 +1807,55 @@ mod tests {
         Platform { os: artcraft_launcher_core::Os::Linux, arch: Arch::X64 }
     }
 
+    /// A backend that manages apps and ignores every command.
+    struct Managing;
+    impl artcraft_launcher_core::protocol::Backend for Managing {
+        fn send(&mut self, _: Command) {}
+        fn poll(&mut self) -> Vec<artcraft_launcher_core::protocol::Event> {
+            Vec::new()
+        }
+        fn capabilities(&self) -> artcraft_launcher_core::protocol::Capabilities {
+            artcraft_launcher_core::protocol::Capabilities { manage_apps: true, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+        }
+        fn platform(&self) -> Option<Platform> {
+            Some(platform())
+        }
+        fn now(&self) -> i64 {
+            0
+        }
+    }
+
+    #[test]
+    fn a_named_retry_that_cannot_run_leaves_the_update_on_the_button() {
+        use artcraft_launcher_core::protocol::LatestRelease;
+        let settings = crate::settings::Settings { language: "en".into(), notify: false, ..Default::default() };
+        let mut ui = LauncherUi::new(&egui::Context::default(), Box::new(Managing), settings);
+        let id = "photocraft";
+        let entry = ui.entries.iter_mut().find(|e| e.app.id == id).unwrap();
+        entry.detected = true;
+        entry.installable = Some(true);
+        entry.installed = Some(artcraft_launcher_core::Installed {
+            version: artcraft_launcher_core::version::parse("0.5.0"),
+            source: artcraft_launcher_core::InstallSource::Msi,
+            location: String::new(),
+            package: None,
+            externally_managed: false,
+            origin: None,
+            installation: None,
+        });
+        entry.latest = Some(LatestRelease::Found(Release {
+            tag: "v0.6.0".into(),
+            version: artcraft_launcher_core::version::parse("0.6.0"),
+            ..Default::default()
+        }));
+        ui.chosen_installs.insert(id.into(), Command::InstallChosen { app: id.into(), tag: "v0.4.0".into(), fallback: None });
+        ui.chosen_retry_allowed.insert(id.into(), Some(false));
+        let entry = ui.entries.iter().find(|e| e.app.id == id).unwrap().clone();
+        let status = entry.status(Some(platform()), true);
+        assert_eq!(status, AppStatus::UpdateAvailable);
+        assert!(matches!(ui.primary_action(&entry, &status), Primary::Update(_)), "a disabled named retry hides the update");
+    }
+
     #[test]
     fn the_blocker_details_line_shows_its_full_text_on_hover() {
         let ctx = egui::Context::default();
@@ -1807,6 +1874,28 @@ mod tests {
             .drop_without_applying_deltas();
         }
         assert!(open, "hovering the details line must open a tooltip");
+    }
+
+    #[test]
+    fn the_table_blocker_badge_takes_the_keyboard_focus() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let setup = |ctx: &egui::Context| crate::theme::install_fonts(ctx, None);
+        let mut harness = egui_kittest::Harness::builder().with_context_setup(setup).build_ui_state(
+            |ui, focused: &mut bool| {
+                let _ = ui.button("Before");
+                let sense = egui::Sense::hover() | egui::Sense::FOCUSABLE;
+                let badge = widgets::badge_sensing(ui, "Couldn't install", egui::Color32::GRAY, sense);
+                *focused = details_tooltip(badge, "1603 \u{b7} C:\\Temp\\installer.log".into()).has_focus();
+            },
+            false,
+        );
+        harness.run_steps(2);
+        harness.get_by_label("Before").focus();
+        harness.run_steps(2);
+        assert!(harness.get_by_label("Before").accesskit_node().is_focused());
+        harness.key_press(egui::Key::Tab);
+        harness.run_steps(2);
+        assert!(*harness.state(), "Tab must reach the badge that holds the blocker details");
     }
 
     #[test]

@@ -344,9 +344,11 @@ impl Shared {
         }
     }
 
-    fn discard_canceled_named_download(&self, app: &str, planned: &std::path::Path, transfer: Option<&(std::path::PathBuf, u64)>) {
+    /// `planned` lists every file the canceled job could have resumed: its package and, for a
+    /// downgrade, the package it would put back.
+    fn discard_canceled_named_download(&self, app: &str, planned: &[&std::path::Path], transfer: Option<&(std::path::PathBuf, u64)>) {
         let mut paused = self.paused_named.lock().unwrap_or_else(PoisonError::into_inner);
-        if paused.get(app).is_some_and(|record| record.file == planned || transfer.is_some_and(|(file, _)| *file == record.file))
+        if paused.get(app).is_some_and(|record| planned.contains(&record.file.as_path()) || transfer.is_some_and(|(file, _)| *file == record.file))
             && let Some(record) = paused.remove(app)
         {
             http::discard(&record.file, record.size);
@@ -2214,6 +2216,12 @@ fn install_plan(
     Ok(InstallPlan { release, platform, asset, kind })
 }
 
+/// The downloads an install job may resume: its package and, for a downgrade, the package it
+/// puts back if the downgrade fails.
+fn planned_job_downloads(paths: &Paths, asset: &Asset, rollback: Option<&Asset>) -> Vec<std::path::PathBuf> {
+    std::iter::once(asset).chain(rollback).map(|asset| install::download_path(paths, asset)).collect()
+}
+
 /// Plans and runs an install or update of `app` from its latest known release, and returns the
 /// message to show. `place` is the job's spot in the download line, used when the download starts.
 #[allow(clippy::too_many_arguments)]
@@ -2440,7 +2448,9 @@ fn run_install(
             PausedNamed { release: release.clone(), track: options.versions.get(app.id).cloned(), file: file.clone(), kind, size: *size },
         );
     } else if installed.as_ref().is_err_and(|error| error == CANCELLED) {
-        shared.discard_canceled_named_download(app.id, &install::download_path(paths, &asset), job.paused.as_ref());
+        let planned = planned_job_downloads(paths, &asset, previous_asset.as_ref());
+        let planned: Vec<&std::path::Path> = planned.iter().map(std::path::PathBuf::as_path).collect();
+        shared.discard_canceled_named_download(app.id, &planned, job.paused.as_ref());
     } else {
         shared.forget_finished_named_download(app.id, installed.is_ok());
     }
@@ -6006,7 +6016,12 @@ prerelease = true
             None,
             None,
             None,
-            None,
+            Some(NightlySelection {
+                release: Release::default(),
+                asset: Asset { name: "photocraft-nightly.msi".into(), size: 3, url: "https://example.invalid/n".into(), sha256: None },
+                kind: PackageKind::Msi,
+                generation: 0,
+            }),
         );
         assert_eq!(result, Err("PhotoCraft is open.".into()));
         assert_eq!(failure, Some(open));
@@ -6319,7 +6334,7 @@ prerelease = true
                 let planned = if planned_match { &named } else { &other };
                 let transfer = recorded_transfer.then(|| (if transfer_match { named.clone() } else { other.clone() }, 64));
 
-                backend.shared.discard_canceled_named_download(APP, planned, transfer.as_ref());
+                backend.shared.discard_canceled_named_download(APP, &[planned.as_path()], transfer.as_ref());
 
                 let discarded = planned_match || (recorded_transfer && transfer_match);
                 assert_eq!(backend.shared.paused_named.lock().unwrap().contains_key(APP), !discarded);
@@ -6327,6 +6342,27 @@ prerelease = true
                 assert!(http::part_path(&other, 64).exists());
             }
         }
+    }
+
+    #[test]
+    fn canceling_a_queued_downgrade_discards_its_paused_rollback_download() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let backend = backend(dir.path(), platform, None);
+        let named = pause_named(&backend);
+        let file_name = named.file_name().unwrap().to_string_lossy().into_owned();
+        let asset = |name: &str| Asset { name: name.into(), size: 3, url: format!("https://example.invalid/{name}"), sha256: None };
+        let package = asset("photocraft-target.msi");
+        let rollback = asset(&file_name);
+
+        let planned = planned_job_downloads(&backend.paths, &package, Some(&rollback));
+        let planned: Vec<&std::path::Path> = planned.iter().map(std::path::PathBuf::as_path).collect();
+        backend.shared.discard_canceled_named_download(APP, &planned, None);
+
+        assert!(!backend.shared.paused_named.lock().unwrap().contains_key(APP), "the rollback partial stays paused");
+        assert!(!http::part_path(&named, 64).exists());
     }
 
     #[test]
