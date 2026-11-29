@@ -160,6 +160,7 @@ fn main() -> ExitCode {
     // (`StartupBackends`), so a graphics driver that fails the UI pipeline doesn't end the
     // launcher before its window appears.
     let mut backends = StartupBackends::new(eframe::wgpu::Backends::from_env().is_some());
+    let mut wayland_retries = WaylandConnectRetries::new();
     // One pass per window: where a window can't hide, closing to the tray ends its pass and the
     // launcher carries on without one until the window is asked for again.
     loop {
@@ -178,6 +179,14 @@ fn main() -> ExitCode {
             };
             waker.set_window(None);
             if let Err(e) = result {
+                // The compositor may not be ready yet when a session restore starts the
+                // launcher: retry the same backend a few times before falling back to the
+                // next one or reporting the failure (#1705).
+                if matches!(e, eframe::Error::Winit(_)) && wayland_retries.take(&e.to_string()) {
+                    log::warn!("the Wayland connection wasn't ready yet ({e}); trying again in {}s", WAYLAND_CONNECT_RETRY_DELAY.as_secs());
+                    std::thread::sleep(WAYLAND_CONNECT_RETRY_DELAY);
+                    continue;
+                }
                 if let Some(next) = backends.after_failure(&e) {
                     log::warn!("the window didn't start: {e}; trying {next:?} instead");
                     continue;
@@ -185,6 +194,8 @@ fn main() -> ExitCode {
                 report_startup_failure(attempt, &e, startup_language(saved_settings(settings_path.as_deref())));
                 return ExitCode::FAILURE;
             }
+            // A window opened: a later start gets its own retry budget.
+            wayland_retries = WaylandConnectRetries::new();
             if !std::mem::take(&mut launcher.closed_to_tray) {
                 return ExitCode::SUCCESS;
             }
@@ -307,6 +318,52 @@ impl StartupBackends {
         }
         self.current()
     }
+}
+
+/// How many times a window start that failed because the Wayland connection was not ready
+/// yet is retried.
+const WAYLAND_CONNECT_RETRIES: u8 = 3;
+
+/// How long to wait before retrying a window start that failed because the Wayland
+/// connection was not ready yet.
+const WAYLAND_CONNECT_RETRY_DELAY: Duration = Duration::from_secs(1);
+
+/// Retries a window start that failed because the Wayland connection was not ready yet.
+///
+/// When KDE restores a session it can start the launcher before the compositor is ready, and
+/// the first window start then fails with a Wayland "Broken pipe" (os error 32) before any
+/// window exists (#1705). A few tries over a few seconds cover a session restore; anything
+/// else fails the same way on every backend, so only this failure earns another attempt, and
+/// the budget is bounded so a start that can never succeed still ends.
+struct WaylandConnectRetries {
+    /// Attempts left, not counting the attempt that just failed.
+    remaining: u8,
+}
+
+impl WaylandConnectRetries {
+    fn new() -> Self {
+        Self { remaining: WAYLAND_CONNECT_RETRIES }
+    }
+
+    /// Whether the failed start earns another attempt: its message is the early Wayland
+    /// connection failure and the budget is not spent. A granted attempt uses one up. The
+    /// caller only passes a winit error's message here; the variant is checked at the call
+    /// site, where the error itself is in hand.
+    fn take(&mut self, message: &str) -> bool {
+        if self.remaining == 0 || !wayland_connection_failed_early(message) {
+            return false;
+        }
+        self.remaining -= 1;
+        true
+    }
+}
+
+/// Whether a failed window start's message is the Wayland connection failing before the
+/// first window exists: the compositor is not ready yet and the socket breaks
+/// ("Broken pipe", os error 32). winit's `OsError` keeps its cause private, so the message
+/// is the only thing to match on.
+fn wayland_connection_failed_early(message: &str) -> bool {
+    message.contains("Broken pipe")
 }
 
 /// The settings the launcher saved, for the places that need them without a window having loaded
