@@ -1594,6 +1594,37 @@ mod tests {
         assert_eq!(backends.after_failure(&error), None);
     }
 
+    /// A window start that fails because the Wayland connection was not ready yet is
+    /// retried, and the retries are bounded so a start that can never succeed still ends (#1705).
+    #[test]
+    fn a_wayland_connection_that_was_not_ready_yet_is_retried() {
+        // The exact error a session restore reports: KDE starts the launcher before the
+        // compositor is ready, so the Wayland socket breaks before the first window exists.
+        let broken_pipe = "winit error: os error at /home/runner/.cargo/git/checkouts/winit-0b02aa607dc0343f/a517b38/src/platform_impl/linux/wayland/window/mod.rs:206: Backend error: Io error: Broken pipe (os error 32)";
+        let mut retries = WaylandConnectRetries::new();
+        assert!(retries.take(broken_pipe));
+        // The budget is bounded: once it is spent, the same failure earns nothing more.
+        while retries.take(broken_pipe) {}
+        assert!(!retries.take(broken_pipe));
+    }
+
+    /// Other window failures are not retried as a Wayland reconnect, and a failure that
+    /// earns nothing does not spend the budget.
+    #[test]
+    fn other_window_failures_are_not_retried_as_a_wayland_reconnect() {
+        let mut retries = WaylandConnectRetries::new();
+        for message in [
+            "winit error: os error at /home/runner/.cargo/git/checkouts/winit-0b02aa607dc0343f/a517b38/src/platform_impl/linux/wayland/window/mod.rs:206: Backend error: Io error: Connection refused (os error 111)",
+            "wgpu error: no surface formats available",
+            "no window",
+            "",
+        ] {
+            assert!(!retries.take(message), "{message}");
+        }
+        // Nothing above spent the budget: the real failure still earns its retries.
+        assert!(retries.take("Backend error: Io error: Broken pipe (os error 32)"));
+    }
+
     /// The fallback is OpenGL wherever it exists, never Vulkan (`wgpu_options` says why).
     #[cfg(not(target_os = "macos"))]
     #[test]
