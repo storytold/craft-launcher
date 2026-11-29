@@ -2838,7 +2838,7 @@ fn nightly_package_record(profile: crate::nightly_profile::Adapter, kind: Packag
         PackageKind::Flatpak => Some(Record {
             version: version.to_string(),
             kind: PackageKind::Flatpak,
-            path: PathBuf::from(profile.package_id()),
+            path: PathBuf::from(profile.flatpak_id()),
             installed_at: crate::now(),
             files: Vec::new(),
             needs_root: false,
