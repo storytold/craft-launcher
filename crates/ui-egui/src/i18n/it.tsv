@@ -1,0 +1,554 @@
+# Italian (it) catalog for ArtCraft Launcher.
+# Format: context<TAB>source<TAB>translation
+# Empty context = plain UI string (tl!, t).
+# @id = command-id keyed (tr_id).
+# @plural = plural forms: one|other (Italian, as English).
+# @msg = status/error message template (message, msg).
+# Other context = disambiguation for tr_ctx.
+#
+# Clean-room: written from the meaning of ArtCraft Launcher's English labels in neutral Italian,
+# addressing the user informally ("tu"), consistent with locales/it in storytold/craft-i18n.
+#
+# Coverage: the whole interface: every menu string and tl! literal (complete_menus = true).
+# Left in English on purpose: product name "ArtCraft Launcher" (and its "Launcher" tag), suite
+# name "Craft App Suite", app names, "GitHub", "Discord".
+# Trailing "…" (U+2026) must be preserved. Placeholders {name}, {n}, {version}, {count}, {v},
+# {what}, {unit}, {real}, {e} must appear in translation.
+
+	Launcher	Launcher
+	Craft App Suite	Craft App Suite
+	by {name}	di {name}
+	Open Source Tools for Creatives, Makers, and Builders	Strumenti open source per creativi, maker e costruttori
+	Settings	Impostazioni
+	Check for updates	Controlla aggiornamenti
+	Grid	Griglia
+	Table	Tabella
+	Show apps as cards	Mostra le app come schede
+	Show apps as a table	Mostra le app in tabella
+	All	Tutte
+	Updates	Aggiornamenti
+	Not installed	Non installate
+	Search apps	Cerca app
+	Sort	Ordina
+	Suite order	Ordine della suite
+	Name	Nome
+	Inspired by	Ispirata a
+	Status	Stato
+	Installed version	Versione installata
+	Latest version	Ultima versione
+	Newest release	Rilascio più recente
+	Discord	Discord
+	GitHub	GitHub
+	Website	Sito web
+	Classic apps	App classiche
+	New apps	Nuove app
+	NEW	NUOVA
+	Install	Installa
+	Update to {v}	Aggiorna a {v}
+	Open	Apri
+	Open {version}	Apri {version}
+	Open {installed} without updating. {latest} stays available.	Apri {installed} senza aggiornare. {latest} resta disponibile.
+	{latest} is out, but ArtCraft Launcher can't install it over this copy.	{latest} è uscita, ma ArtCraft Launcher non può installarla sopra questa copia.
+	ArtCraft Launcher can't install version {version} over this copy.	ArtCraft Launcher non può installare la versione {version} sopra questa copia.
+	Download for {os}	Scarica per {os}
+	Download	Scarica
+	Coming soon	In arrivo
+	Checking…	Controllo in corso…
+	Not available	Non disponibile
+	Offline	Offline
+	Downloading {done} of {total}	Download: {done} di {total}
+	Downloading…	Download in corso…
+	Reconnecting…	Riconnessione…
+	Verifying…	Verifica…
+	Installing, then restarting…	Installazione e riavvio…
+	Installing…	Installazione…
+	Removing…	Rimozione…
+	Pause download	Metti in pausa il download
+	Cancel download	Annulla il download
+	Resume download	Riprendi il download
+	Discard download	Elimina il download
+	Release notes	Note di rilascio
+	Show in Finder	Mostra nel Finder
+	Show in Explorer	Mostra in Esplora file
+	Show in Files	Mostra in File
+	Reinstall	Reinstalla
+	Add desktop shortcut	Aggiungi collegamento sulla scrivania
+	Uninstall…	Disinstalla…
+	Launch options…	Opzioni di avvio…
+	{name} launch options	Opzioni di avvio di {name}
+	Flags added each time the app is opened	Opzioni aggiunte ogni volta che l'app viene aperta
+	Separate flags with spaces. Quote a value that has spaces in it.	Separa le opzioni con spazi. Metti tra virgolette un valore che contiene spazi.
+	A quote isn't closed.	Una virgoletta non è chiusa.
+	{name} wasn't opened: a quote in its launch options isn't closed.	{name} non è stata aperta: una virgoletta nelle opzioni di avvio non è chiusa.
+	Save	Salva
+	All releases	Tutti i rilasci
+	ArtCraft Launcher {version} is available.	È disponibile ArtCraft Launcher {version}.
+	Dismiss	Chiudi
+	Update and restart	Aggiorna e riavvia
+	A new version is available. Would you like to relaunch with the updated version?	È disponibile una nuova versione. Vuoi riavviare con la versione aggiornata?
+	A new version is available. Download it to replace this version?	È disponibile una nuova versione. Vuoi scaricarla per sostituire questa?
+	Later	Più tardi
+	What's new	Novità
+	No notes were published with this release.	Con questo rilascio non sono state pubblicate note.
+	Released {date}	Rilasciata il {date}
+	Open on GitHub	Apri su GitHub
+	Close	Chiudi
+	ArtCraft Launcher {version}	ArtCraft Launcher {version}
+	Only when I ask	Solo quando lo chiedo
+	Automatically download and install updates	Scarica e installa automaticamente gli aggiornamenti
+	Ask for permission once when updating all apps	Chiedi il permesso una sola volta quando aggiorni tutte le app
+	Notify me when an installed app has an update	Avvisami quando un'app installata ha un aggiornamento
+	Include pre-releases (betas and release candidates)	Includi le versioni preliminari (beta e release candidate)
+	Installing on Linux	Installazione su Linux
+	Installing on Windows	Installazione su Windows
+	Install new apps as	Installa le nuove app come
+	System package (recommended)	Pacchetto di sistema (consigliato)
+	Updates always use the format an app was installed with.	Gli aggiornamenti usano sempre il formato con cui l'app è stata installata.
+	Running in the background	Esecuzione in background
+	Keep running in the tray when the window is closed	Resta attivo nell'area di notifica quando la finestra è chiusa
+	Hide ArtCraft Launcher from the Dock while in the background	Nascondi ArtCraft Launcher dal Dock quando è in background
+	ArtCraft Launcher is still running	ArtCraft Launcher è ancora in esecuzione
+	It's in the tray: open it or quit it from the tray icon, or turn this off in the settings.	È nell'area di notifica: aprilo o chiudilo dalla sua icona, oppure disattiva questa opzione nelle impostazioni.
+	Show the window on the current desktop	Mostra la finestra sulla scrivania attuale
+	Start ArtCraft Launcher when I log in	Avvia ArtCraft Launcher all'accesso
+	Community	Community
+	Questions, ideas and news from the ArtCraft team	Domande, idee e novità dal team di ArtCraft
+	Appearance	Aspetto
+	Quit ArtCraft Launcher	Esci da ArtCraft Launcher
+	Done	Fine
+	Uninstall {name}?	Disinstallare {name}?
+	The app will be moved to the Trash. Your documents and settings stay.	L'app verrà spostata nel Cestino. I tuoi documenti e le impostazioni restano.
+	Windows will remove it like any installed program. Your documents and settings stay.	Windows la rimuoverà come qualsiasi programma installato. I tuoi documenti e le impostazioni restano.
+	Your system's package manager will remove it, and may ask for your password. Your documents and settings stay.	Il gestore di pacchetti del sistema la rimuoverà e potrebbe chiederti la password. I tuoi documenti e le impostazioni restano.
+	The app will be removed. Your documents and settings stay.	L'app verrà rimossa. I tuoi documenti e le impostazioni restano.
+	Uninstall	Disinstalla
+	Cancel	Annulla
+	Checked {ago}	Controllato {ago}
+	just now	proprio ora
+	yesterday	ieri
+	{month} {day}, {year}	{day} {month} {year}
+	Automatically	Automaticamente
+	Every Craft app	Tutte le app Craft
+	Apps on this computer	App su questo computer
+	Installed apps with a newer version	App installate con una versione più recente
+	Apps you can install	App che puoi installare
+	Pin to top	Fissa in alto
+	Unpin	Rimuovi dall'alto
+	Pinned	Fissate
+	Pin {name} to top	Fissa {name} in alto
+	Unpin {name}	Non fissare più {name}
+	Reorder {name}	Riordina {name}
+	Move up	Sposta su
+	Move down	Sposta giù
+	Hide App	Nascondi app
+	Unhide App	Mostra app
+	Hidden Apps	App nascoste
+	Apps you hid	App che hai nascosto
+	Checked {ago} · using {sources}	Controllato {ago} · tramite {sources}
+	{a} and {b}	{a} e {b}
+	Join the Discord	Unisciti al Discord
+	Learn more	Scopri di più
+	Minimize	Riduci a icona
+	Maximize	Ingrandisci
+	Restore	Ripristina
+	New	Nuova
+	OK	OK
+	Open link	Apri link
+	Update	Aggiorna
+	{name} icon	Icona di {name}
+	Loading ArtCraft Launcher…	Caricamento di ArtCraft Launcher…
+	Cancel update	Annulla aggiornamento
+	Stop waiting; the update can be started again later	Smetti di attendere; l'aggiornamento si può riavviare più tardi
+	Download again	Scarica di nuovo
+	Install cancelled	Installazione annullata
+	Install cancelled. The download is kept for the next try.	Installazione annullata. Il download viene conservato per il prossimo tentativo.
+	Update cancelled	Aggiornamento annullato
+	Uninstall cancelled	Disinstallazione annullata
+	Retry install	Riprova l'installazione
+	Retry update	Riprova l'aggiornamento
+	Retry update to {version}	Riprova l'aggiornamento a {version}
+	The download is still here. It's checked again, then installed.	Il download è ancora qui. Viene ricontrollato, poi installato.
+	Waiting for another app…	In attesa di un'altra app…
+	Waiting for another download…	In attesa di un altro download…
+	Simultaneous downloads	Download simultanei
+	No limit	Nessun limite
+	Downloads running together share your connection, so each one is slower.	I download contemporanei condividono la connessione, quindi ognuno è più lento.
+	Waiting for other installs…	In attesa di altre installazioni…
+	Installer (.msi)	Programma di installazione (.msi)
+	Portable (.zip)	Versione portatile (.zip)
+	Disk image (.dmg)	Immagine disco (.dmg)
+	Debian package (.deb)	Pacchetto Debian (.deb)
+	RPM package (.rpm)	Pacchetto RPM (.rpm)
+	Arch package (.pkg.tar.zst)	Pacchetto Arch (.pkg.tar.zst)
+	Flatpak bundle	Bundle Flatpak
+	Tarball (.tar.gz)	Archivio tar (.tar.gz)
+artcraft	AI image and video creation	Creazione di immagini e video con l'IA
+photocraft	Image editing	Fotoritocco
+vectorcraft	Vector illustration	Illustrazione vettoriale
+filmcraft	Video editing, color and sound	Montaggio video, colore e audio
+lightcraft	Photo library and raw development	Libreria fotografica e sviluppo raw
+pdfcraft	Reading, organizing and protecting PDFs	Lettura, organizzazione e protezione dei PDF
+effectcraft	Motion graphics and visual effects	Grafica animata ed effetti visivi
+designcraft	Page layout and publishing	Impaginazione ed editoria
+wordcraft	Writing and document design	Scrittura e impaginazione di documenti
+deckcraft	Presentations and slide shows	Presentazioni e diapositive
+gridcraft	Spreadsheets and data	Fogli di calcolo e dati
+craft-anything	Find out how any software works, then craft your own	Scopri come funziona qualsiasi software, poi crea il tuo
+solidcraft	Parametric 3D CAD	CAD 3D parametrico
+mailcraft	Mail, calendar and contacts	Posta, calendario e contatti
+cadcraft	Computer-aided design and drafting	Progettazione e disegno tecnico assistiti dal computer
+soundcraft	Recording, editing and mixing audio	Registrazione, editing e mixaggio audio
+figcraft	Interface design and prototyping	Design di interfacce e prototipazione
+month	Jan	gen
+month	Feb	feb
+month	Mar	mar
+month	Apr	apr
+month	May	mag
+month	Jun	giu
+month	Jul	lug
+month	Aug	ago
+month	Sep	set
+month	Oct	ott
+month	Nov	nov
+month	Dec	dic
+	Not checked yet	Non ancora controllato
+	Next GitHub check at {time}	Prossimo controllo su GitHub alle {time}
+	Next check at {time}	Prossimo controllo alle {time}
+	Installing for {platform}	Installazione per {platform}
+	Downloads for {platform}	Download per {platform}
+	No downloads for this system	Nessun download per questo sistema
+	Join the ArtCraft community on Discord	Unisciti alla community di ArtCraft su Discord
+	ArtCraft on {name}	ArtCraft su {name}
+	Couldn't open {name}: {e}	Impossibile aprire {name}: {e}
+	Download cancelled	Download annullato
+	Available to install	Disponibile per l'installazione
+	Available	Disponibile
+	Installed · up to date	Installata · aggiornata
+	Update available	Aggiornamento disponibile
+	Installed	Installata
+	installed	installata
+	Not available here	Non disponibile qui
+	Updating…	Aggiornamento…
+	Update paused	Aggiornamento in pausa
+	Download paused	Download in pausa
+	{version} installed → {latest} released	{version} installata → {latest} rilasciata
+	Version {version}	Versione {version}
+	{installed} installed · latest {latest}	{installed} installata · ultima {latest}
+	Installed · latest {latest}	Installata · ultima {latest}
+	Version {version} installed	Versione {version} installata
+	Version {latest}	Versione {latest}
+	No release published yet	Nessun rilascio ancora pubblicato
+	ArtCraft Launcher	ArtCraft Launcher
+	App	App
+	Latest	Ultima
+	Released	Rilasciata
+	Auto	Automatica
+	Language	Lingua
+	Ascending	Crescente
+	Descending	Decrescente
+	Click to reverse the order	Fai clic per invertire l'ordine
+	Click to sort by this column	Fai clic per ordinare in base a questa colonna
+	Like {name}	Simile a {name}
+	{done} of {total}	{done} di {total}
+	Downloading	Download in corso
+	Verifying checksum…	Verifica del checksum…
+	Resume	Riprendi
+	{done} of {total} downloaded	{done} di {total} scaricati
+	{done} downloaded	{done} scaricati
+	Checking for updates…	Controllo aggiornamenti…
+	Downloads the new version, replaces this one and opens it again	Scarica la nuova versione, sostituisce questa e la riapre
+	Couldn't check for updates: {f}	Impossibile controllare gli aggiornamenti: {f}
+	Website (coming soon)	Sito web (in arrivo)
+	GitHub repository	Repository GitHub
+	ArtCraft	ArtCraft
+	Update 1 app	Aggiorna 1 app
+	Update all ({count})	Aggiorna tutte ({count})
+	⊞  Grid	⊞  Griglia
+	☰  Table	☰  Tabella
+	🔍  Search apps	🔍  Cerca app
+	{name} {version}	{name} {version}
+	Match system	Come il sistema
+	Dark	Scuro
+	Light	Chiaro
+	Full changelog	Registro completo delle modifiche
+	link	link
+	No apps match	Nessuna app corrisponde
+	Open ArtCraft Launcher to update.	Apri ArtCraft Launcher per aggiornare.
+	{name} {v} is available	È disponibile {name} {v}
+	{count} updates are available	Sono disponibili {count} aggiornamenti
+	These notes weren't fetched (GitHub's request limit was reached). They're on the release page.	Queste note non sono state scaricate (è stato raggiunto il limite di richieste di GitHub). Le trovi nella pagina del rilascio.
+	When on, opening the launcher from the menu bar brings its window to the desktop you're on. When off, macOS switches you to the desktop the window was on.	Se attiva, aprendo il launcher dalla barra dei menu la finestra viene portata sulla scrivania in cui ti trovi. Se disattiva, macOS ti sposta sulla scrivania in cui si trovava la finestra.
+	Couldn't change the login item: {e}	Impossibile modificare l'elemento di accesso: {e}
+column	App	App
+column	Installed	Installata
+column	Latest	Ultima
+column	Released	Rilasciata
+filter	Installed	Installate
+	App details	Dettagli dell'app
+	More actions for {name}	Altre azioni per {name}
+	Close (Esc)	Chiudi (Esc)
+	Features	Funzionalità
+	Latest release	Ultimo rilascio
+	Version	Versione
+	Platforms	Piattaforme
+	Releases	Rilasci
+	Enlarge picture	Ingrandisci immagine
+	Click to enlarge	Fai clic per ingrandire
+	Previous picture (←)	Immagine precedente (←)
+	Next picture (→)	Immagine successiva (→)
+	Loading pictures…	Caricamento immagini…
+	Pictures couldn't be loaded. Reopen this page to try again.	Impossibile caricare le immagini. Riapri questa pagina per riprovare.
+	{name} details	Dettagli di {name}
+@plural	{n} app|{n} apps	{n} app|{n} app
+@plural	{n} min ago|{n} min ago	{n} min fa|{n} min fa
+@plural	{n} h ago|{n} h ago	{n} h fa|{n} h fa
+@plural	{n} day ago|{n} days ago	{n} giorno fa|{n} giorni fa
+@msg	Couldn't open {name}: {e}	Impossibile aprire {name}: {e}
+@msg	ArtCraft Launcher couldn't start its window on {backend}: {e}	ArtCraft Launcher non è riuscito ad aprire la finestra su {backend}: {e}
+@msg	Download cancelled	Download annullato
+@msg	{name} updated to {version}	{name} aggiornata a {version}
+@msg	{name} installed: {version}	{name} installata: {version}
+@msg	{name} updated to {version} (this release publishes no checksum, so only its size was checked)	{name} aggiornata a {version} (questo rilascio non pubblica un checksum, quindi è stata controllata solo la dimensione)
+@msg	{name} installed: {version} (this release publishes no checksum, so only its size was checked)	{name} installata: {version} (questo rilascio non pubblica un checksum, quindi è stata controllata solo la dimensione)
+@msg	{name} was removed	{name} è stata rimossa
+@msg	{name} is running. Quit it, then try again.	{name} è in esecuzione. Chiudila e riprova.
+@msg	{name} was installed from the {repo} repository or the AUR ({pkg}). Update it with {cmd} or sudo pacman -Syu	{name} è stata installata dal repository {repo} o da AUR ({pkg}). Aggiornala con {cmd} o sudo pacman -Syu
+@msg	{name} was installed from the {repo} repository or the AUR ({pkg}). Update it with your AUR helper (for example: yay -S {pkg}) or sudo pacman -Syu	{name} è stata installata dal repository {repo} o da AUR ({pkg}). Aggiornala con il tuo helper AUR (ad esempio: yay -S {pkg}) o sudo pacman -Syu
+@msg	{name} was installed from the AUR ({pkg}). Update it with {cmd}	{name} è stata installata da AUR ({pkg}). Aggiornala con {cmd}
+@msg	{name} was installed from the AUR ({pkg}). Update it with your AUR helper (for example: yay -S {pkg})	{name} è stata installata da AUR ({pkg}). Aggiornala con il tuo helper AUR (ad esempio: yay -S {pkg})
+@id	app.install	Installa
+@id	app.update	Aggiorna a {v}
+@id	app.open	Apri
+@id	app.download	Scarica per {os}
+@id	app.reveal	Mostra nel Finder
+@id	app.reinstall	Reinstalla
+@id	app.uninstall	Disinstalla…
+@id	app.notes	Note di rilascio
+@id	app.website	Sito web
+@id	app.github	Repository GitHub
+@id	app.releases	Tutti i rilasci
+@id	launcher.update	Aggiorna e riavvia
+@id	launcher.download	Scarica
+@id	launcher.notes	Novità
+@id	launcher.dismiss	Chiudi
+@id	settings.open	Impostazioni
+@id	settings.quit	Esci da ArtCraft Launcher
+@id	view.grid	Griglia
+@id	view.table	Tabella
+@id	filter.all	Tutte
+@id	filter.installed	Installate
+@id	filter.updates	Aggiornamenti
+@id	filter.notinstalled	Non installate
+@id	sort.suite	Ordine della suite
+@id	sort.name	Nome
+@id	sort.inspired	Ispirata a
+@id	sort.status	Stato
+@id	sort.installed	Versione installata
+@id	sort.latest	Ultima versione
+@id	sort.released	Rilascio più recente
+@id	help.discord	Discord
+@id	help.github	GitHub
+@id	help.website	Sito web
+@id	update.check	Controlla aggiornamenti
+@id	update.check_auto	Controlla automaticamente gli aggiornamenti
+@id	update.notify	Avvisami quando un'app installata ha un aggiornamento
+@id	update.prereleases	Includi le versioni preliminari (beta e release candidate)
+@id	linux.preferred_kind	Installa le nuove app come
+@id	tray.close_to_tray	Resta attivo nell'area di notifica quando la finestra è chiusa
+@id	tray.show_on_current_desktop	Mostra la finestra sulla scrivania attuale
+@id	tray.login_item	Avvia ArtCraft Launcher all'accesso
+@id	appearance.theme	Aspetto
+	Show ArtCraft Launcher	Mostra ArtCraft Launcher
+	Check for Updates	Controlla aggiornamenti
+	Visit getartcraft.com	Visita getartcraft.com
+	ArtCraft on GitHub	ArtCraft su GitHub
+	Join the ArtCraft Discord	Unisciti al Discord di ArtCraft
+@plural	ArtCraft Launcher · {n} update available|ArtCraft Launcher · {n} updates available	ArtCraft Launcher · {n} aggiornamento disponibile|ArtCraft Launcher · {n} aggiornamenti disponibili
+	Download size: {size}	Dimensione del download: {size}
+	Install folder	Cartella di installazione
+	Default install folder	Cartella di installazione predefinita
+	System default	Predefinita di sistema
+	Browse…	Sfoglia…
+	Use default	Usa predefinita
+	New installs use this folder. Updates stay in their current location.	Le nuove installazioni usano questa cartella. Gli aggiornamenti restano dove sono.
+	Custom folders use AppImage on Linux.	Su Linux le cartelle personalizzate usano AppImage.
+	On Linux, custom folders use AppImage format.	Su Linux le cartelle personalizzate usano il formato AppImage.
+	The system manages install locations here.	Qui le posizioni di installazione sono gestite dal sistema.
+@msg	couldn't use install folder {path}: {reason}	impossibile usare la cartella di installazione {path}: {reason}
+@msg	this release has no AppImage for a custom install folder	questo rilascio non ha un AppImage per una cartella di installazione personalizzata
+@msg	custom install folders aren't supported on this system	le cartelle di installazione personalizzate non sono supportate su questo sistema
+@msg	{path} already exists and wasn't installed by ArtCraft Launcher	{path} esiste già e non è stato installato da ArtCraft Launcher
+@msg	couldn't move {path} to Trash ({reason}). Remove it in Finder instead.	impossibile spostare {path} nel Cestino ({reason}). Rimuovilo dal Finder.
+@msg	Desktop shortcut created for {name}	Collegamento sulla scrivania creato per {name}
+@msg	Couldn't create the desktop shortcut: {e}	Impossibile creare il collegamento sulla scrivania: {e}
+@msg	A desktop shortcut named {name} already exists	Esiste già un collegamento sulla scrivania chiamato {name}
+	Apps are placed inside this folder.	Le app vengono messe in questa cartella.
+	Replace what's there?	Sostituire il contenuto esistente?
+	{path} already exists. Installing {name} will overwrite it.	{path} esiste già. Installando {name} verrà sovrascritto.
+	Replace	Sostituisci
+	Recently updated	Aggiornate di recente
+	Name (A–Z)	Nome (A–Z)
+	Name (Z–A)	Nome (Z–A)
+	Frequently used	Usate spesso
+	Next app	App successiva
+	Previous app	App precedente
+	Show {n} more changes	Mostra altre {n} modifiche
+	Last updated: {date}	Ultimo aggiornamento: {date}
+column	Version	Versione
+column	Author	Autore
+	Choose version	Scegli versione
+	latest {version}	ultima {version}
+	{version} (latest release)	{version} (ultimo rilascio)
+	Launcher version	Versione del launcher
+	Nightly	Nightly
+	Nightly (none published yet)	Nightly (nessuna ancora pubblicata)
+	Install version {version}	Installa la versione {version}
+	Download selected version	Scarica la versione selezionata
+	Older launcher versions require a manual reinstall.	Le versioni precedenti del launcher richiedono una reinstallazione manuale.
+	Your files may not open in older versions.	I tuoi file potrebbero non aprirsi nelle versioni precedenti.
+	Enable automatic installs in Settings to follow new nightly builds.	Attiva le installazioni automatiche nelle Impostazioni per seguire le nuove build nightly.
+texturecraft	3D texture painting	Pittura di texture 3D
+texturecraft	Paint materials on 3D models and export textures.	Dipingi materiali su modelli 3D ed esporta le texture.
+texturecraft	Materials	Materiali
+texturecraft	Mesh maps	Mappe della mesh
+texturecraft	Bake mesh maps and use smart materials.	Genera le mappe della mesh e usa i materiali intelligenti.
+texturecraft	Paint textures on 3D models.	Dipingi texture su modelli 3D.
+	Hide community apps	Nascondi le app della community
+materialcraft	Procedural material design	Progettazione di materiali procedurali
+materialcraft	Build materials with node graphs.	Crea materiali con grafi di nodi.
+materialcraft	Create tileable PBR materials and export texture maps.	Crea materiali PBR ripetibili ed esporta mappe di texture.
+materialcraft	Node graphs	Grafi di nodi
+materialcraft	Combine noises, patterns and filters.	Combina rumori, motivi e filtri.
+materialcraft	Live previews	Anteprime dal vivo
+materialcraft	Preview materials in 2D and on 3D models.	Visualizza in anteprima i materiali in 2D e su modelli 3D.
+	Advanced	Avanzate
+	Migrate Flatpak bundles to ArtCraft OCI (experimental)	Migra i bundle Flatpak ad ArtCraft OCI (sperimentale)
+	On update, switch first party apps when the matching package is available. Otherwise, keep using bundles.	Durante l'aggiornamento, passa alle app ufficiali quando è disponibile il pacchetto corrispondente. Altrimenti continua a usare i bundle.
+	The OCI repository is a preview with GPG verification disabled.	Il repository OCI è un'anteprima con la verifica GPG disattivata.
+anicraft	2D vector animation	Animazione vettoriale 2D
+anicraft	Vector animation on a timeline you know.	Animazione vettoriale su una timeline che conosci.
+anicraft	Open-source 2D vector animation, built in pure Rust.	Animazione vettoriale 2D open source, scritta in puro Rust.
+anicraft	Familiar by design	Familiare per scelta
+anicraft	Stage, tools, timeline, layers, keyframes, Properties and Library sit where animators expect them, with onion skinning for in-betweening.	Stage, strumenti, timeline, livelli, fotogrammi chiave, Proprietà e Libreria sono dove gli animatori se li aspettano, con l'onion skinning per gli intercalari.
+anicraft	Tweens that ease	Interpolazioni morbide
+anicraft	Classic tweens with eight easing presets and custom ease curves, plus shape tweens that morph one vector contour into another.	Interpolazioni classiche con otto preset di andamento e curve personalizzate, più interpolazioni di forma che trasformano un contorno vettoriale in un altro.
+	Version pinned to {version}. Click to unlock.	Versione bloccata su {version}. Fai clic per sbloccare.
+	Unlock version?	Sbloccare la versione?
+	{app} is pinned to {version}. Follow the latest release instead?	{app} è bloccata su {version}. Vuoi seguire invece l'ultimo rilascio?
+	Unlock	Sblocca
+	AI agents	Agenti IA
+	While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no agent can reach them, and the entries added here are removed.	Quando è attiva, le app di IA che usano MCP, come Claude, Cursor o LM Studio, possono lavorare con tutte le app Craft installate tramite un'unica voce. Quando è disattiva, nessun agente può raggiungerle e le voci aggiunte qui vengono rimosse.
+	Quick install	Installazione rapida
+	Adds the Craft apps to that client. Restart the client afterwards.	Aggiunge le app Craft a quel client. Poi riavvia il client.
+	Other clients	Altri client
+	Copy the configuration and paste it into the client's MCP settings.	Copia la configurazione e incollala nelle impostazioni MCP del client.
+	Copy JSON	Copia JSON
+	Copy for VS Code	Copia per VS Code
+	Copy for Codex (TOML)	Copia per Codex (TOML)
+	Configuration copied.	Configurazione copiata.
+	{client} loads its MCP servers only when it starts, so the Craft apps appear after a restart. Restarting closes {client}, including a reply it is still writing.	{client} carica i suoi server MCP solo all'avvio, quindi le app Craft compaiono dopo un riavvio. Il riavvio chiude {client}, compresa una risposta che sta ancora scrivendo.
+	Restart {client}	Riavvia {client}
+	Restarting {client}…	Riavvio di {client}…
+	The Craft gateway (craft-ai-mcp) is not installed beside the launcher.	Il gateway Craft (craft-ai-mcp) non è installato accanto al launcher.
+	Let AI agents use Craft apps	Consenti agli agenti IA di usare le app Craft
+	Apps agents can reach: {count}	App raggiungibili dagli agenti: {count}
+	Added	Aggiunto
+	Remove	Rimuovi
+	Add	Aggiungi
+	Fonts	Caratteri
+	Allow font downloads	Consenti il download dei caratteri
+	Couldn't change the font download setting: {e}	Impossibile modificare l'impostazione di download dei caratteri: {e}
+	Fonts download from their sources only when you install one. Font previews have their own setting below. Every Craft app shares this setting.	I caratteri vengono scaricati dalle loro fonti solo quando ne installi uno. Le anteprime dei caratteri hanno un'impostazione propria qui sotto. Tutte le app Craft condividono questa impostazione.
+	Sources	Fonti
+	Apps	App
+	Fonts for every Craft app	Caratteri per tutte le app Craft
+	Show font previews	Mostra le anteprime dei caratteri
+	Font preview server	Server delle anteprime dei caratteri
+	Couldn't use this server: {e}	Impossibile usare questo server: {e}
+	Couldn't change the font previews setting: {e}	Impossibile modificare l'impostazione delle anteprime dei caratteri: {e}
+	Set by {name} in the environment.	Impostato da {name} nell'ambiente.
+	Fonts you haven't installed show their previews from this server, and installs try it first. Empty uses the default server.	I caratteri non installati mostrano l'anteprima da questo server, e le installazioni lo provano per primo. Se vuoto, si usa il server predefinito.
+	Enable developer builds	Attiva le build per sviluppatori
+	Enable developer builds?	Attivare le build per sviluppatori?
+	Install developer build	Installa la build per sviluppatori
+	New builds as the apps evolve. Stable copies stay separate.	Nuove build man mano che le app si evolvono. Le copie stabili restano separate.
+	No developer build is available yet.	Non è ancora disponibile alcuna build per sviluppatori.
+	Only this developer build will be removed. Stable copies and user data are kept.	Verrà rimossa solo questa build per sviluppatori. Le copie stabili e i dati utente vengono conservati.
+	Only verified, isolated builds are installable. Turning this off never deletes installed copies or their data.	Si possono installare solo build verificate e isolate. Disattivare questa opzione non elimina mai le copie installate né i loro dati.
+	Open stable	Apri la stabile
+	Developer Builds	Build per sviluppatori
+	Developer Build	Build per sviluppatori
+	Developer builds are off. Installed copies and their data are kept.	Le build per sviluppatori sono disattivate. Le copie installate e i loro dati vengono conservati.
+	Developer build installation is unavailable on this platform.	L'installazione delle build per sviluppatori non è disponibile su questa piattaforma.
+	Show installed copy	Mostra la copia installata
+	Stable	Stabile
+	These are developer builds. They will have issues and may lose work.	Queste sono build per sviluppatori. Avranno problemi e potrebbero far perdere il lavoro.
+	They install separately with separate settings. Keep backups: files saved by a newer build may not open in stable versions.	Si installano a parte, con impostazioni separate. Tieni dei backup: i file salvati da una build più recente potrebbero non aprirsi nelle versioni stabili.
+	Try nightly builds	Prova le build nightly
+	Turn off developer builds	Disattiva le build per sviluppatori
+	Uninstall developer build	Disinstalla la build per sviluppatori
+	Uninstall developer build?	Disinstallare la build per sviluppatori?
+	Uninstall developer build…	Disinstalla la build per sviluppatori…
+	Developer builds are off.	Le build per sviluppatori sono disattivate.
+	Installed copies and their data are kept. To discover new builds, enable developer builds in Settings.	Le copie installate e i loro dati vengono conservati. Per scoprire nuove build, attiva le build per sviluppatori nelle Impostazioni.
+	Installed developer build	Build per sviluppatori installata
+	Nightly builds use a separate install and settings. Stable updates stay unchanged.	Le build nightly usano un'installazione e impostazioni separate. Gli aggiornamenti stabili restano invariati.
+	Could not check for developer builds.	Impossibile controllare le build per sviluppatori.
+	No developer builds are available yet.	Non sono ancora disponibili build per sviluppatori.
+	The developer channel is updated automatically every night with the latest code. It may have bugs, performance and stability issues, and unfinished work. Please use the stable channel for important work.	Il canale per sviluppatori viene aggiornato automaticamente ogni notte con il codice più recente. Può avere bug, problemi di prestazioni e stabilità e parti incomplete. Per il lavoro importante usa il canale stabile.
+	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.	Il canale per sviluppatori viene aggiornato automaticamente ogni notte con il codice più recente. {warning} Per il lavoro importante usa il canale stabile.
+	It may have bugs, performance and stability issues, and unfinished work.	Può avere bug, problemi di prestazioni e stabilità e parti incomplete.
+	Developer builds let you try new work early, but they will have bugs and may lose unsaved work.	Le build per sviluppatori ti permettono di provare in anticipo le novità, ma avranno bug e potrebbero far perdere il lavoro non salvato.
+	They install alongside your stable apps with their own settings and data, leaving your stable setup untouched. Always back up important files before opening them in a developer build, as newer saves may not open in stable versions.	Si installano accanto alle app stabili con impostazioni e dati propri, lasciando intatta la configurazione stabile. Fai sempre un backup dei file importanti prima di aprirli in una build per sviluppatori: i salvataggi più recenti potrebbero non aprirsi nelle versioni stabili.
+	You can turn this off at any time without deleting your installed developer builds or their data.	Puoi disattivarlo in qualsiasi momento senza eliminare le build per sviluppatori installate né i loro dati.
+	{month}/{day}/{year}	{day}/{month}/{year}
+	Nightly builds	Build nightly
+	Discover nightly builds (Developer Builds page)	Scopri le build nightly (pagina Build per sviluppatori)
+	Separate installs, settings and data. Turning this off keeps installed copies and their data.	Installazioni, impostazioni e dati separati. Disattivandolo, le copie installate e i loro dati vengono conservati.
+	Developer builds aren't available on this platform yet.	Le build per sviluppatori non sono ancora disponibili su questa piattaforma.
+	Betas and release candidates can replace your stable installation.	Le beta e le release candidate possono sostituire l'installazione stabile.
+	Previous verified result is stale. Check again before installing.	Il risultato verificato in precedenza non è più valido. Ricontrolla prima di installare.
+	Last verified: {ago}	Ultima verifica: {ago}
+	Last attempt: {ago}	Ultimo tentativo: {ago}
+	Retry available in {minutes} min	Nuovo tentativo disponibile tra {minutes} min
+	Announcements	Annunci
+	No announcements	Nessun annuncio
+@plural	Announcements, {n} unread|Announcements, {n} unread	Annunci, {n} non letto|Annunci, {n} non letti
+	Go back to {version}?	Tornare a {version}?
+	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.	{app} {installed} non è pubblicata, quindi se il ritorno a {chosen} non riesce, il launcher reinstalla {fallback}. Molto probabilmente è la versione che hai.
+	Go back	Torna indietro
+	{app} {version} isn't published any more, so it couldn't be put back if going back fails.	{app} {version} non è più pubblicata, quindi non si potrebbe ripristinare se il ritorno non riuscisse.
+	Going back to an older version of {app} isn't available for this kind of install yet.	Il ritorno a una versione precedente di {app} non è ancora disponibile per questo tipo di installazione.
+@msg	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.	La verifica di questa build per sviluppatori attende il termine di riprova del server. Aggiornare il catalogo non salta l'attesa.
+	Available · {date}	Disponibile · {date}
+	Available: {version}	Disponibile: {version}
+	Build details	Dettagli della build
+	Build info is outdated.	Le informazioni sulla build non sono aggiornate.
+	Check for updates.	Controlla gli aggiornamenti.
+	Couldn’t check {app} for updates: {reason}	Impossibile controllare gli aggiornamenti di {app}: {reason}
+	Couldn’t finish installing the {app} developer build: {reason}	Impossibile completare l'installazione della build per sviluppatori di {app}: {reason}
+	Couldn’t finish uninstalling the {app} developer build: {reason}	Impossibile completare la disinstallazione della build per sviluppatori di {app}: {reason}
+	Couldn’t open the {app} developer build: {reason}	Impossibile aprire la build per sviluppatori di {app}: {reason}
+	Couldn’t show the {app} developer build: {reason}	Impossibile mostrare la build per sviluppatori di {app}: {reason}
+	Couldn’t verify the latest build.	Impossibile verificare l'ultima build.
+	Installed · {date}	Installata · {date}
+	Installed: {version}	Installata: {version}
+	Last seen	Vista l'ultima volta
+	Last seen · {date}	Vista l'ultima volta · {date}
+	Last seen: {version}	Vista l'ultima volta: {version}
+	No verified build information.	Nessuna informazione verificata sulla build.
+	Not checked yet.	Non ancora controllata.
+	This build can’t be installed.	Questa build non può essere installata.
+	Update available · {date}	Aggiornamento disponibile · {date}
+	Wait for the next check.	Attendi il prossimo controllo.
+	{app} developer build: {reason}	Build per sviluppatori di {app}: {reason}
+	Check for updates to install.	Controlla gli aggiornamenti per installare.
+	Show in folder	Mostra nella cartella
+	Check details	Dettagli del controllo
+	Couldn’t check for developer builds.	Impossibile controllare le build per sviluppatori.
+	Developer builds need attention.	Le build per sviluppatori richiedono attenzione.
+	No developer builds available · checked {ago}	Nessuna build per sviluppatori disponibile · controllato {ago}
+	Some apps couldn’t be checked.	Alcune app non sono state controllate.
+	Some apps still need to be checked.	Alcune app devono ancora essere controllate.
+	Try checking again.	Prova a controllare di nuovo.
+	Classic	Classica
