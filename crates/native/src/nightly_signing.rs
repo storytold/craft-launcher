@@ -430,11 +430,13 @@ fn textual_notice(bytes: &[u8]) -> bool {
 /// and everything else, which must be textual notices. Another app's or the stable program is a
 /// notice here, and is refused as a binary.
 #[cfg(any(windows, test))]
-fn windows_payload(
+fn windows_payload<'a>(
     adapter: crate::nightly_profile::Adapter,
-    files: &[std::path::PathBuf],
-) -> (&'static std::path::Path, impl Iterator<Item = &std::path::PathBuf>) {
-    (adapter.executable(), files.iter().filter(move |relative| relative.as_path() != adapter.executable()))
+    files: &'a [std::path::PathBuf],
+) -> (std::path::PathBuf, impl Iterator<Item = &'a std::path::PathBuf>) {
+    let executable = adapter.executable();
+    let other = executable.clone();
+    (executable, files.iter().filter(move |relative| relative.as_path() != other.as_path()))
 }
 
 #[cfg(windows)]
@@ -651,7 +653,7 @@ mod tests {
             let Ok(adapter) = crate::nightly_profile::for_app(app, platform) else { continue };
             rows += 1;
             assert_eq!(adapter.executable(), std::path::Path::new(&format!("{}.exe", app.id)), "the Windows row names the app's own exe");
-            let signed = std::path::PathBuf::from(adapter.executable());
+            let signed = adapter.executable();
             let other_program = std::path::PathBuf::from(if adapter.app() == "photocraft" { "cadcraft.exe" } else { "photocraft.exe" });
             let files = vec![signed.clone(), std::path::PathBuf::from("LICENSE-MIT"), other_program.clone()];
             let (executable, notices) = windows_payload(adapter, &files);
@@ -773,7 +775,7 @@ mod tests {
         let check = |supplied: std::ffi::OsString| {
             let directory = tempfile::tempdir().unwrap();
             std::fs::copy(supplied, directory.path().join(adapter.executable())).expect("supplied executable must be readable");
-            authenticate_windows(adapter, directory.path(), &[adapter.executable().to_path_buf()]).map(drop)
+            authenticate_windows(adapter, directory.path(), &[adapter.executable()]).map(drop)
         };
         let production = std::env::var_os("CRAFT_NIGHTLY_PRODUCTION_EXE");
         let foreign = std::env::var_os("CRAFT_NIGHTLY_FOREIGN_EXE");
@@ -790,7 +792,7 @@ mod tests {
             // authenticate_windows, so a failure here would refuse every Nightly launch on Windows.
             let before = crate::detect::windows::executable_version(&staged);
             assert!(before.is_some(), "the released PhotoCraft executable carries a ProductVersion");
-            let held = authenticate_windows(adapter, directory.path(), &[adapter.executable().to_path_buf()])
+            let held = authenticate_windows(adapter, directory.path(), &[adapter.executable()])
                 .expect("the released PhotoCraft executable must pass the production publisher check");
             let under_hold = crate::detect::windows::executable_version(&staged);
             assert_eq!(under_hold, before, "ProductVersion must read the same through the FILE_SHARE_READ hold");
@@ -860,7 +862,7 @@ mod tests {
         std::fs::copy(&reference, &executable).unwrap();
         std::fs::OpenOptions::new().write(true).open(&executable).expect("fixture must be writable before authentication");
         let before = crate::http::sha256_file(&executable).unwrap();
-        let held = authenticate_windows_as(adapter, directory.path(), &[adapter.executable().to_path_buf()], &publisher)
+        let held = authenticate_windows_as(adapter, directory.path(), &[adapter.executable()], &publisher)
             .expect("real native trust, fixed full-subject/timestamp query and same-leaf binding");
         let renamed = directory.path().join("renamed.exe");
         assert!(std::fs::OpenOptions::new().write(true).open(&executable).is_err(), "held executable admitted a writer");
