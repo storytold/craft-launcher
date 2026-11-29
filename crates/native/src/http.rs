@@ -266,15 +266,21 @@ impl Http {
     }
 
     fn request<'a>(&'a self, logical: &'a str, default: &'a ureq::Agent) -> Result<(std::borrow::Cow<'a, str>, &'a ureq::Agent), String> {
+        self.intercept_test_request(logical)?;
+        match &self.nightly_mirror {
+            Some(mirror) => Ok((std::borrow::Cow::Owned(mirror.request_url(logical)?), &mirror.agent)),
+            None => Ok((std::borrow::Cow::Borrowed(logical), default)),
+        }
+    }
+
+    fn intercept_test_request(&self, logical: &str) -> Result<(), String> {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(transport) = &self.test_transport {
             transport.requests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(logical.into());
             return Err("Test transport intercepted the payload; no synthetic program is installed or executed.".into());
         }
-        match &self.nightly_mirror {
-            Some(mirror) => Ok((std::borrow::Cow::Owned(mirror.request_url(logical)?), &mirror.agent)),
-            None => Ok((std::borrow::Cow::Borrowed(logical), default)),
-        }
+        let _ = logical;
+        Ok(())
     }
 
     /// This client without the user's GitHub token, for tests that must not depend on the
@@ -347,6 +353,7 @@ impl Http {
     /// ArtCraft's release feed, or why it couldn't be read. Never takes more than ~10 seconds.
     pub fn get_feed(&self, url: &str) -> Result<String, FeedError> {
         let failed = |why: String| FeedError { why, throttled: false, retry_after: None };
+        self.intercept_test_request(url).map_err(failed)?;
         let agent = if is_loopback(url) { &self.direct } else { &self.feed };
         let mut resp =
             agent.get(url).header("Accept", "application/json").call().map_err(|e| failed(format!("{UNREACHABLE} {} ({e})", host(url))))?;
@@ -540,6 +547,7 @@ impl Http {
 
     /// Where `url` redirects to, without following it.
     pub fn redirect_target(&self, url: &str) -> Result<Option<String>, String> {
+        self.intercept_test_request(url)?;
         let resp = self.no_redirect.head(url).call().map_err(|e| format!("{UNREACHABLE} {} ({e})", host(url)))?;
         match resp.status().as_u16() {
             300..=399 => Ok(resp.headers().get("location").and_then(|v| v.to_str().ok()).map(str::to_string)),
@@ -1054,6 +1062,16 @@ pub(crate) mod tests {
         for base in ["http://127.0.0.1:1/a/../", "http://127.0.0.1:1/a/./", "http://127.0.0.1:1/%2e%2e/", "http://127.0.0.1:1/a%2fb/"] {
             assert!(NightlyMirror::new(base).is_err(), "{base}");
         }
+    }
+
+    #[test]
+    fn test_transport_intercepts_direct_feed_and_redirect_requests() {
+        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let http = Http::new().unwrap().with_test_transport(requests.clone(), |_, _| unreachable!());
+        let url = "https://example.invalid/feed";
+        assert!(http.get_feed(url).is_err());
+        assert!(http.redirect_target(url).is_err());
+        assert_eq!(*requests.lock().unwrap(), vec![url.to_owned(), url.to_owned()]);
     }
 
     #[test]

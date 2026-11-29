@@ -984,18 +984,19 @@ impl NativeBackend {
                     && shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner).generation == generation
             };
             // One signed catalog fetch (document + detached signature) for the entire roster.
-            let (catalog, held) = match http.as_ref() {
+            let (catalog, held, retry) = match http.as_ref() {
                 Some(http) if enabled() => nightly_catalog(http, &paths, &shared, &enabled),
-                _ => (None, None),
+                _ => (None, false, None),
             };
             {
                 let mut state = shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner);
                 // A request the ArtCraft throttle held was never sent: its cached answer is shown,
                 // but it is not this process's catalog revalidation.
-                match held {
-                    Some(until) => state.hold_catalog(until),
-                    None if catalog.is_some() => state.catalog_started(),
-                    None => {}
+                if let Some(until) = retry {
+                    state.hold_catalog(until);
+                }
+                if !held && catalog.is_some() {
+                    state.catalog_started();
                 }
             }
             let mut used_catalog = false;
@@ -1029,7 +1030,7 @@ impl NativeBackend {
                         retry_at: None,
                     })
                 };
-                match start_nightly_lookup(&shared, &key, generation, now, held.is_some(), &outcome) {
+                match start_nightly_lookup(&shared, &key, generation, now, held, &outcome) {
                     None => break,
                     Some(false) => deferred = true,
                     Some(true) => finish_nightly_result(app, platform, generation, outcome, Origin::ArtCraftApi, &shared, &paths),
@@ -1751,6 +1752,15 @@ fn publish_nightly_result(
     }
     let key = crate::nightly_lookup::key(app, platform);
     let now = crate::now();
+    if let Outcome::NotListed { published_at } = &outcome
+        && !(0..2 * 60 * 60).contains(&now.saturating_sub(*published_at))
+    {
+        outcome = Outcome::Indeterminate(crate::http::NightlyHttpError {
+            over_budget: false,
+            why: "The signed catalog omission expired before publication.".into(),
+            retry_at: None,
+        });
+    }
     #[cfg(test)]
     if let Outcome::Verified(next) = &outcome {
         let previous = state.record(&key).tag.and_then(|tag| version::parse(&tag));
@@ -2725,7 +2735,9 @@ fn planned_download(
 ) -> Option<(std::path::PathBuf, PackageKind, u64)> {
     if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
         let platform = platform?;
-        let selected = selected_nightly(app, shared, platform).ok()?;
+        let options = shared.options.lock().unwrap_or_else(PoisonError::into_inner);
+        let state = shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner);
+        let selected = nightly_selection_impl(app, shared, platform, &options, &state, false).ok()?;
         crate::nightly_profile::validate_download(paths, &selected.asset).ok()?;
         return Some((install::download_path(paths, &selected.asset), selected.kind, selected.asset.size));
     }
@@ -3234,15 +3246,15 @@ fn fetch_feed_with_catalog(
 
 /// Nightly uses the pinned signed endpoint only. A failed/bad/stale catalog never proves absence.
 /// Cached bytes are reverified; legacy JSON is not a Nightly source. The second value is set when
-/// the ArtCraft throttle held the request: nothing was asked, until then.
-fn nightly_catalog(http: &Http, paths: &Paths, shared: &Shared, enabled: &impl Fn() -> bool) -> (Option<Feed>, Option<i64>) {
+/// the ArtCraft throttle held the request: nothing was asked; the third is its retry deadline.
+fn nightly_catalog(http: &Http, paths: &Paths, shared: &Shared, enabled: &impl Fn() -> bool) -> (Option<Feed>, bool, Option<i64>) {
     // Existing backend fixtures and the opt-in local mirror must stay deterministic.
     if !enabled() || local_mirror().is_some() {
-        return (None, None);
+        return (None, false, None);
     }
     #[cfg(test)]
     if !http.has_test_transport() {
-        return (shared.nightly_catalog_fixture.lock().unwrap_or_else(PoisonError::into_inner).clone(), None);
+        return (shared.nightly_catalog_fixture.lock().unwrap_or_else(PoisonError::into_inner).clone(), false, None);
     }
     nightly_catalog_fetch(http, paths, &shared.feed_throttle, enabled, |url, max| {
         shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner).catalog_started();
@@ -3267,9 +3279,9 @@ fn nightly_catalog_fetch(
     throttle: &Mutex<FeedThrottle>,
     enabled: &impl Fn() -> bool,
     get: impl Fn(&str, usize) -> Result<Option<Vec<u8>>, FeedError>,
-) -> (Option<Feed>, Option<i64>) {
+) -> (Option<Feed>, bool, Option<i64>) {
     if !enabled() || crate::nightly_profile::validate_paths(paths).is_err() || crate::nightly_profile::validate_file(&paths.feed_cache()).is_err() {
-        return (None, None);
+        return (None, false, None);
     }
     match fetch_feed_with_catalog(http, paths, artcraft_launcher_core::feed::FEED_URL, throttle, 1, |url, max| {
         if !enabled() {
@@ -3277,12 +3289,11 @@ fn nightly_catalog_fetch(
         }
         get(url, max)
     }) {
-        FeedFetch::Answered(feed) => (Some(feed), None),
-        FeedFetch::Failed => (load_signed_nightly_feed(paths), None),
-        FeedFetch::Held => {
+        FeedFetch::Answered(feed) => (Some(feed), false, None),
+        result @ (FeedFetch::Failed | FeedFetch::Held) => {
             let now = crate::now();
             let until = now.saturating_add(throttle.lock().unwrap_or_else(PoisonError::into_inner).wait(now));
-            (load_signed_nightly_feed(paths), Some(until))
+            (load_signed_nightly_feed(paths), matches!(result, FeedFetch::Held), (until > now).then_some(until))
         }
     }
 }
@@ -6237,6 +6248,17 @@ fn nightly_selection_with_state(
     options: &BackendOptions,
     state: &crate::nightly_lookup::State,
 ) -> Result<NightlySelection, String> {
+    nightly_selection_impl(app, shared, platform, options, state, true)
+}
+
+fn nightly_selection_impl(
+    app: &CraftApp,
+    shared: &Shared,
+    platform: Platform,
+    options: &BackendOptions,
+    state: &crate::nightly_lookup::State,
+    enforce_retry: bool,
+) -> Result<NightlySelection, String> {
     if !options.nightly_enabled {
         return Err("Developer build installs and updates are off. Retained copies and data are kept.".into());
     }
@@ -6254,7 +6276,7 @@ fn nightly_selection_with_state(
     if state.record(&crate::nightly_lookup::key(app, platform)).tag.as_deref() != Some(listing.release.tag.as_str()) {
         return Err("The cached Developer Build does not match the last catalog check. Refresh before installing.".into());
     }
-    if state.record(&crate::nightly_lookup::key(app, platform)).verification_retry(&listing.release.tag, crate::now()).is_some() {
+    if enforce_retry && state.record(&crate::nightly_lookup::key(app, platform)).verification_retry(&listing.release.tag, crate::now()).is_some() {
         return Err(
             "Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait."
                 .into(),

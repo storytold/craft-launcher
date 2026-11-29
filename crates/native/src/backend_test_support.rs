@@ -94,7 +94,9 @@ pub fn developer_builds_backend(
         let mut state = backend.shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner);
         let keys = std::slice::from_ref(&key);
         let none = std::collections::BTreeMap::new();
-        state.begin_at(keys, &std::collections::BTreeSet::new(), &none, scenario.checked_at, true, true);
+        if !state.begin_at(keys, &std::collections::BTreeSet::new(), &none, scenario.checked_at, true, true).contains(&key) {
+            return Err("Fixture could not begin catalog check.".into());
+        }
         state.catalog_started();
         state.attempt(&key, scenario.checked_at);
         state.generation
@@ -103,5 +105,8 @@ pub fn developer_builds_backend(
     let outcome = crate::nightly_lookup::Outcome::Listed(Box::new(listing));
     finish_nightly_result(app, platform, generation, outcome, Origin::ArtCraftApi, &backend.shared, &backend.paths);
     backend.shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner).finish();
+    if !backend.shared.nightly_listings.lock().unwrap_or_else(PoisonError::into_inner).contains_key(app.id) {
+        return Err("Fixture could not publish catalog offer.".into());
+    }
     Ok((backend, release))
 }

@@ -448,6 +448,10 @@ impl State {
         for (key, record) in &mut data.records {
             if records.get(key).is_none_or(|wire| wire.get("verification").is_none()) {
                 record.retry_at = None;
+                if record.no_compatible_build() {
+                    record.complete = false;
+                    record.verified_at = None;
+                }
             }
         }
         Ok(Some(data))

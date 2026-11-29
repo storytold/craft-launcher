@@ -1409,6 +1409,19 @@ fn review_legacy_generic_hold_is_removed_on_load_and_repaired_reread_without_res
 }
 
 #[test]
+fn legacy_no_build_is_not_a_signed_catalog_omission() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = Paths::under(&temp.path().canonicalize().unwrap()).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+    std::fs::create_dir_all(&paths.data).unwrap();
+    let mut fixture: Value = serde_json::from_str(&legacy_scheduling_fixture(NOW)).unwrap();
+    fixture["records"]["unrelated"]["message"] = Value::Null;
+    std::fs::write(paths.nightly_checks(), serde_json::to_vec(&fixture).unwrap()).unwrap();
+    let state = State::load(&paths);
+    assert!(!state.record("unrelated").no_compatible_build());
+    assert!(!state.fresh("unrelated", NOW));
+}
+
+#[test]
 fn review_current_catalog_and_exact_build_holds_survive_load_and_repaired_reread() {
     for repair in [false, true] {
         let temp = tempfile::tempdir().unwrap();
