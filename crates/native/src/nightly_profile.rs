@@ -5,6 +5,7 @@
 //! apps on supported Nightly platforms; this does not replace archive/flavor validation or
 //! platform qualification.
 
+use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
 use artcraft_launcher_core::nightly::Artifact;
@@ -395,7 +396,7 @@ impl Adapter {
 
     /// The Nightly reverse-DNS package identifier (`ai.storyteller.<app>.nightly`).
     pub(crate) fn package_id(self) -> String {
-        format!("ai.storyteller.{}.nightly", self.app)
+        craft_nightly::nightly_package_id(self.app)
     }
 
     /// The Nightly Flatpak application ID. D-Bus / Flatpak forbids hyphens in non-final
@@ -404,11 +405,7 @@ impl Adapter {
     /// `craft-common-actions/scripts/nightly_app.py::flatpak_id`.
     #[cfg(any(target_os = "linux", test))]
     pub(crate) fn flatpak_id(self) -> String {
-        let package = self.package_id();
-        match package.rsplit_once('.') {
-            Some((prefix, last)) => format!("{}.{last}", prefix.replace('-', "_")),
-            None => package,
-        }
+        craft_nightly::nightly_flatpak_id(self.app)
     }
 
     /// The producer uses the reverse-DNS nightly identity for Arch, and the short name for DEB/RPM.
@@ -580,12 +577,11 @@ impl Adapter {
     /// Literal options are source-owned. Even option-looking filenames follow the delimiter.
     pub(crate) fn launch_arguments(self, paths: &Paths, files: &[String]) -> Result<Vec<String>, String> {
         let root = self.profile_root(paths)?;
-        let root = root.to_str().ok_or("The nightly profile path cannot be passed losslessly to the app.")?;
-        // Every row is the version-1 Nightly profile contract (`nightly`, 1).
-        let selector = "nightly-v1";
-        let mut args = vec!["--launch-profile".into(), selector.into(), "--profile-root".into(), root.into(), "--".into()];
-        args.extend_from_slice(files);
-        Ok(args)
+        let user_args: Vec<OsString> = files.iter().map(OsString::from).collect();
+        craft_nightly::launch_arguments(&root, &user_args)
+            .into_iter()
+            .map(|arg| arg.into_string().map_err(|_| "The nightly profile path cannot be passed losslessly to the app.".to_string()))
+            .collect()
     }
 }
 
@@ -593,6 +589,7 @@ impl Adapter {
 mod tests {
     use super::*;
     use artcraft_launcher_core::nightly::{Download, Isolation, Target};
+    use craft_nightly::{LAUNCH_PROFILE_FLAG, NIGHTLY_V1_CONTRACT, PROFILE_ROOT_FLAG};
 
     /// New Nightly installs are offered where the platform's signing trust is configured and an app
     /// has an admitted adapter: today Windows, Linux and macOS each on its own OS, since each trust
@@ -725,11 +722,14 @@ mod tests {
     fn nightly_launch_options_are_typed_and_file_options_cannot_change_the_profile() {
         let root = tempfile::tempdir().unwrap();
         let paths = Paths::under(root.path()).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
-        let files = vec!["a file.pcf".into(), "--profile-root".into(), "--launch-profile".into(), "--".into(), "色.pcf".into()];
+        let files = vec!["a file.pcf".into(), PROFILE_ROOT_FLAG.into(), LAUNCH_PROFILE_FLAG.into(), "--".into(), "色.pcf".into()];
         let args = Adapter::PhotoCraftWindowsV1.launch_arguments(&paths, &files).unwrap();
+        assert_eq!(LAUNCH_PROFILE_FLAG, "--launch-profile");
+        assert_eq!(PROFILE_ROOT_FLAG, "--profile-root");
+        assert_eq!(NIGHTLY_V1_CONTRACT, "nightly-v1");
         assert_eq!(
             &args[..5],
-            &["--launch-profile", "nightly-v1", "--profile-root", paths.data.join("profiles").join("photocraft").to_str().unwrap(), "--"]
+            &[LAUNCH_PROFILE_FLAG, NIGHTLY_V1_CONTRACT, PROFILE_ROOT_FLAG, paths.data.join("profiles").join("photocraft").to_str().unwrap(), "--"]
         );
         assert_eq!(&args[5..], files);
         assert!(!root.path().join("data").exists(), "building an argv performs no filesystem access");
@@ -1110,11 +1110,11 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let paths = Paths::under(root.path()).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
         let adapter = for_app(CraftApp::by_id("cadcraft").unwrap(), Platform { os: Os::Linux, arch: Arch::X64 }).unwrap();
-        let files = vec!["drawing.dxf".into(), "--profile-root".into(), "--".into()];
+        let files = vec!["drawing.dxf".into(), PROFILE_ROOT_FLAG.into(), "--".into()];
         let args = adapter.launch_arguments(&paths, &files).unwrap();
         assert_eq!(
             &args[..5],
-            &["--launch-profile", "nightly-v1", "--profile-root", paths.data.join("profiles").join("cadcraft").to_str().unwrap(), "--"]
+            &[LAUNCH_PROFILE_FLAG, NIGHTLY_V1_CONTRACT, PROFILE_ROOT_FLAG, paths.data.join("profiles").join("cadcraft").to_str().unwrap(), "--"]
         );
         assert_eq!(&args[5..], files.as_slice());
         for app in artcraft_launcher_core::hosted_catalog::apps().iter().filter(|a| a.has_separate_nightly_channel()) {
@@ -1125,7 +1125,7 @@ mod tests {
             ] {
                 let adapter = for_app(app, platform).unwrap();
                 let args = adapter.launch_arguments(&paths, &[]).unwrap();
-                assert_eq!(&args[1], "nightly-v1", "{}", app.id);
+                assert_eq!(&args[1], NIGHTLY_V1_CONTRACT, "{}", app.id);
                 assert_eq!(&args[3], paths.data.join("profiles").join(app.id).to_str().unwrap(), "{}", app.id);
             }
         }
