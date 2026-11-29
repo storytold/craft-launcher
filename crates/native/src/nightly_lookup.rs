@@ -201,11 +201,13 @@ pub(crate) fn catalog_not_listed(feed: &artcraft_launcher_core::feed::Feed, app:
     catalog_omission_time(feed, app, now).is_some()
 }
 
+/// The omission's window is the no-build record's: the sweep, cache replay, the recorded result
+/// and its status all stop accepting it at the same second.
 pub(crate) fn catalog_omission_time(feed: &artcraft_launcher_core::feed::Feed, app: &CraftApp, now: i64) -> Option<i64> {
     let published_at = feed.last_fetched?;
     (feed.channel_aware
         && feed.nightly_absences.get(app.id).is_some_and(|repo| repo.eq_ignore_ascii_case(app.repo))
-        && (0..=2 * 60 * 60).contains(&now.saturating_sub(published_at)))
+        && (0..2 * 60 * 60).contains(&now.saturating_sub(published_at)))
     .then_some(published_at)
 }
 
@@ -338,15 +340,22 @@ impl Record {
             verified_at: self.verified_at,
             retry_at: self.retry_at,
             verification_retry_at: self.verification.as_ref().filter(|retry| self.tag.as_ref() == Some(&retry.tag)).map(|retry| retry.until),
+            valid_from: None,
             valid_until: self.verified_at.map(|at| at.saturating_add(lifetime - 1)),
             stale: !fresh,
             message: self.message.clone(),
         }
     }
 
-    fn due(&self, now: i64, manual: bool, installed: bool) -> bool {
+    /// `expires` is the last second the signed source behind this record is current (its
+    /// status's `valid_until`). An offer or omission that expired after the last attempt is
+    /// revalidated at once rather than after the cadence; one attempt after expiry ends that.
+    fn due(&self, now: i64, manual: bool, installed: bool, expires: Option<i64>) -> bool {
         if self.retry_at.is_some_and(|at| now < at) {
             return false;
+        }
+        if expires.is_some_and(|until| now > until && self.attempted_at.is_none_or(|at| at <= until)) {
+            return true;
         }
         let wait = if manual {
             MANUAL_COALESCE
@@ -375,6 +384,9 @@ pub(crate) struct State {
     startup: bool,
     load_error: Option<String>,
     pending_save: bool,
+    /// Until when the ArtCraft throttle holds catalog requests, as the last held sweep saw it.
+    /// Automatic sweeps wait for it instead of re-queueing apps that cannot be asked yet.
+    held_until: Option<i64>,
     /// For each key this sweep chose, its `(attempted_at, complete)` before `begin` stamped it. A
     /// key the GitHub budget refused goes back to those values, so it keeps its place in the queue
     /// instead of waiting out a full cadence for a request that was never made.
@@ -505,13 +517,27 @@ impl State {
         record
     }
 
+    #[cfg(test)]
     pub(crate) fn begin(&mut self, keys: &[String], installed: &BTreeSet<String>, now: i64, manual: bool, enabled: bool) -> Vec<String> {
+        self.begin_at(keys, installed, &BTreeMap::new(), now, manual, enabled)
+    }
+
+    /// `expiries` maps a key to the last second its signed source is current ([`Record::due`]).
+    pub(crate) fn begin_at(
+        &mut self,
+        keys: &[String],
+        installed: &BTreeSet<String>,
+        expiries: &BTreeMap<String, i64>,
+        now: i64,
+        manual: bool,
+        enabled: bool,
+    ) -> Vec<String> {
         if !enabled || self.in_flight || self.load_error.is_some() || self.pending_save {
             return Vec::new();
         }
         // Retain only current source-owned row identities, not an unbounded history.
         self.records.retain(|key, _| keys.contains(key));
-        if self.backoff(now).is_some() {
+        if self.backoff(now).is_some() || (!manual && self.held_until.is_some_and(|until| now < until)) {
             return Vec::new();
         }
         // Installed copies first (their user is running the Nightly and expects it hourly), then apps
@@ -520,7 +546,7 @@ impl State {
             .iter()
             .filter(|key| {
                 let record = self.record(key);
-                (self.startup && record.retry_at.is_none()) || record.due(now, manual, installed.contains(*key))
+                (self.startup && record.retry_at.is_none()) || record.due(now, manual, installed.contains(*key), expiries.get(*key).copied())
             })
             .collect();
         due.sort_by_key(|key| {
@@ -542,6 +568,12 @@ impl State {
         }
         self.in_flight = true;
         chosen
+    }
+
+    /// The ArtCraft throttle held this sweep's catalog request until `until`. Nothing was asked,
+    /// so no app is charged a turn and activation revalidation stays pending.
+    pub(crate) fn hold_catalog(&mut self, until: i64) {
+        self.held_until = Some(until);
     }
 
     pub(crate) fn catalog_started(&mut self) {

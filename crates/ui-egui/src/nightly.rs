@@ -101,7 +101,11 @@ fn retry_line(retry_at: Option<i64>, now: i64) -> Option<String> {
 }
 
 fn check_problem(entry: &AppEntry, status: &NightlyStatus, now: i64, tokens: &Tokens) -> Option<(&'static str, egui::Color32)> {
-    if status.message.is_some() || matches!(entry.latest, Some(LatestRelease::Failed(_))) {
+    // A build's descriptor wait is why its Install is held; Check details shows until when.
+    if status.message.is_some()
+        || matches!(entry.latest, Some(LatestRelease::Failed(_)))
+        || status.verification_retry_at.is_some_and(|until| now < until)
+    {
         return Some((tl!("Couldn’t verify the latest build."), tokens.bad));
     }
     if status.current_verified_at(now).is_none() {
@@ -235,6 +239,9 @@ pub(crate) struct NightlyState {
     attempted_at: Option<i64>,
     // Request throttling is not evidence that Native actually attempted a lookup.
     requested_at: Option<i64>,
+    /// The latest signed-source expiry already answered with a revalidation request, so one that
+    /// Native could not act on is not asked about again before the hourly gate.
+    revalidated_for: Option<i64>,
     statuses: BTreeMap<String, NightlyStatus>,
     checking: bool,
     // Only live check failures, never replayed statuses, should raise a toast.
@@ -268,6 +275,7 @@ impl NightlyState {
             held_back_until: None,
             attempted_at: None,
             requested_at: None,
+            revalidated_for: None,
             statuses: BTreeMap::new(),
             checking: false,
             check_failure: None,
@@ -446,9 +454,17 @@ impl NightlyState {
         // nothing is asked even if the hourly gate would say yes; once it passes, ask at once rather
         // than wait out the hour of a sweep that never ran. Consent, coalescing and server backoff
         // still guard the request. A sweep that completed without a hold keeps the hourly gate.
+        // A signed offer or omission that expired after its last check is revalidated at once, as
+        // Native schedules it, rather than waiting out the hour; each expiry is asked about once.
+        let expired = self
+            .statuses
+            .values()
+            .filter_map(|status| status.valid_until.filter(|&until| now > until && status.attempted_at.is_none_or(|at| at <= until)))
+            .max();
+        let expiry_due = expired.is_some_and(|until| self.revalidated_for.is_none_or(|asked| asked < until));
         let due = match self.held_back_until {
             Some(until) => now >= until,
-            None => hourly_due,
+            None => hourly_due || expiry_due,
         };
         // Unacknowledged requests are coalesced briefly, not treated as actual attempts.
         // A future request permits one replacement, which resets this baseline to now.
@@ -457,6 +473,7 @@ impl NightlyState {
         if self.available && settings.nightly_enabled && !self.checking && due && request_allowed && retry_allowed {
             // A request is not a successful verification, including when Native coalesces it.
             self.requested_at = Some(now);
+            self.revalidated_for = self.revalidated_for.max(expired);
             // The hold has been answered: a fresh hold, if any, arrives with the next CheckFinished.
             self.held_back_until = None;
             backend.send(Command::CheckForUpdates { force: false });
@@ -846,11 +863,15 @@ impl LauncherUi {
         // A date, cached result or retained copy is not an installation capability.
         // The existing UI offer gate is unchanged and Native still revalidates.
         let needs_verification = status.and_then(|status| status.current_verified_at(now)).is_none();
+        // A descriptor wait holds Install by this clock until it ends; Native's eligibility stays the
+        // package answer, so Install returns at the deadline without another event.
+        let verification_held = status.and_then(|status| status.verification_retry_at).is_some_and(|until| now < until);
         let can_install = enabled
             && !nightly_install_is_redundant(entry)
             && matches!(entry.latest, Some(LatestRelease::Found(_)))
             && entry.installable == Some(true)
-            && !needs_verification;
+            && !needs_verification
+            && !verification_held;
         let installed = entry.installed.is_some();
         let installed_version = entry.installed.as_ref().and_then(|copy| copy.version.as_ref()).map(ToString::to_string);
         let candidate = (enabled && (!installed || can_install)).then(|| nightly_release_version(entry)).flatten();
@@ -874,7 +895,7 @@ impl LauncherUi {
                 build_identity(ui, Some(candidate), tl!("Last seen · {date}"), tl!("Last seen"), tokens);
             }
         }
-        if !installed && !can_install && !needs_verification && candidate.is_some() {
+        if !installed && !can_install && !needs_verification && !verification_held && candidate.is_some() {
             ui.add(egui::Label::new(tl!("This build can’t be installed.")).wrap());
         }
         let stable_installed = self.is_installed(entry.app.id);
@@ -1559,7 +1580,7 @@ mod status_tests {
     #[test]
     fn review_followup_build_wait_restores_install_at_its_deadline_without_another_event() {
         use egui_kittest::Harness;
-        use egui_kittest::kittest::{NodeT, Queryable};
+        use egui_kittest::kittest::Queryable;
         struct Host;
         impl crate::Host for Host {}
         for listing_expires_first in [false, true] {
@@ -1710,6 +1731,7 @@ mod status_tests {
                 stale,
                 retry_at,
                 verification_retry_at: None,
+                valid_from: None,
                 valid_until: None,
                 message: stale.then(|| "offline".into()),
             },
@@ -1873,6 +1895,7 @@ mod status_tests {
                 verified_at: None,
                 retry_at: None,
                 verification_retry_at: None,
+                valid_from: None,
                 valid_until: None,
                 stale: false,
                 message: None,
@@ -2262,6 +2285,7 @@ mod status_tests {
             verified_at: Some(100),
             retry_at: Some(800),
             verification_retry_at: None,
+            valid_from: None,
             valid_until: None,
             stale: true,
             message: Some("x".repeat(2000)),

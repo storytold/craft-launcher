@@ -171,6 +171,9 @@ pub struct NightlyStatus {
     pub retry_at: Option<i64>,
     /// This build’s verification wait, never a gate on catalog refresh or other apps.
     pub verification_retry_at: Option<i64>,
+    /// Inclusive lower eligibility bound from the signed catalog's reconciliation, independent of
+    /// lookup time: a clock before it (after rollback) is not current.
+    pub valid_from: Option<i64>,
     /// Inclusive eligibility bound from the record and signed catalog, independent of lookup time.
     pub valid_until: Option<i64>,
     pub stale: bool,
@@ -182,8 +185,13 @@ impl NightlyStatus {
     pub const FRESH_FOR: i64 = 6 * 60 * 60;
 
     pub fn current_verified_at(&self, now: i64) -> Option<i64> {
-        self.verified_at
-            .filter(|&at| !self.stale && now >= at && now.saturating_sub(at) < Self::FRESH_FOR && self.valid_until.is_none_or(|until| now <= until))
+        self.verified_at.filter(|&at| {
+            !self.stale
+                && now >= at
+                && now.saturating_sub(at) < Self::FRESH_FOR
+                && self.valid_from.is_none_or(|from| now >= from)
+                && self.valid_until.is_none_or(|until| now <= until)
+        })
     }
 }
 
