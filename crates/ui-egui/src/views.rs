@@ -157,6 +157,12 @@ pub(crate) const HEADER_H: f32 = 48.0;
 pub(crate) const FOOTER_H: f32 = 34.0;
 
 pub(crate) const CARD_MIN_W: f32 = 320.0;
+/// Column count and width for the app grids. Adjacent cards share a one-point border.
+pub(crate) fn app_grid_columns(width: f32) -> (usize, f32) {
+    let columns = ((width / CARD_MIN_W).floor() as usize).max(1);
+    (columns, (width + columns as f32 - 1.0) / columns as f32)
+}
+
 const CARD_H: f32 = 314.0;
 /// The app column's name and tagline sizes, to centre them on the icon.
 const TITLE_SIZE: f32 = 16.0;
@@ -407,7 +413,7 @@ impl LauncherUi {
     /// The grid's sort combo box. It writes the chosen key and direction directly (not through the
     /// action queue) and carries an accessible "Sort" name.
     fn sort_picker(&mut self, ui: &mut Ui) {
-        craft_ui::ComboBox::from_id_salt("sort")
+        egui::ComboBox::from_id_salt("sort")
             .selected_text(RichText::new(grid_sort_label(grid_sort_now(&self.settings))).size(13.0))
             .width(190.0)
             .show_ui(ui, |ui| {
@@ -441,7 +447,47 @@ impl LauncherUi {
         }
     }
 
-    pub(crate) fn footer(&mut self, ui: &mut Ui) {
+    pub(crate) fn footer(&mut self, ui: &mut Ui) -> Option<egui::Response> {
+        use artcraft_launcher_core::catalog::{GITHUB_URL, SOCIAL, WEBSITE_URL};
+        // Every link is an icon, reading Website, GitHub, Discord, then the social accounts.
+        let named =
+            |name: &'static str, label: &str, url: &'static str| widgets::IconLink { name, label: label.to_string(), tip: label.to_string(), url };
+        let mut links = vec![
+            named("Website", tl!("Website"), WEBSITE_URL),
+            named("GitHub", tl!("GitHub"), GITHUB_URL),
+            widgets::IconLink {
+                name: "Discord",
+                label: tl!("Discord").to_string(),
+                tip: tl!("Join the ArtCraft community on Discord").to_string(),
+                url: self.discord_url,
+            },
+        ];
+        links.extend(SOCIAL.iter().map(|(name, url)| widgets::IconLink {
+            name,
+            label: (*name).to_string(),
+            tip: fmt(tl!("ArtCraft on {name}"), &[("name", name)]),
+            url,
+        }));
+        let icon = 13.0;
+        let spacing = ui.spacing().item_spacing.x;
+        if self.nightly.active {
+            return ui
+                .horizontal(|ui| {
+                    // Reserve the icons' full target widths, but give the left control first focus order.
+                    let details_w = (ui.available_width() - widgets::icon_links_width(links.len(), icon) - spacing).max(0.0);
+                    let trigger = ui
+                        .allocate_ui_with_layout(vec2(details_w, ui.available_height()), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.set_min_width(details_w);
+                            let trigger = self.nightly_check_details_trigger(ui);
+                            self.nightly_check_summary(ui);
+                            trigger
+                        })
+                        .inner;
+                    widgets::icon_links(ui, icon, &links);
+                    trigger
+                })
+                .inner;
+        }
         let t = Tokens::get(ui.ctx());
         let now = self.backend.now();
         let status = if self.checking {
@@ -465,28 +511,6 @@ impl LauncherUi {
             let short = fmt(tl!("Next check at {time}"), &[("time", &time)]);
             (format!("· {full}"), format!("· {short}"))
         });
-        use artcraft_launcher_core::catalog::{GITHUB_URL, SOCIAL, WEBSITE_URL};
-        // Every link is an icon, reading Website, GitHub, Discord, then the social accounts.
-        let named =
-            |name: &'static str, label: &str, url: &'static str| widgets::IconLink { name, label: label.to_string(), tip: label.to_string(), url };
-        let mut links = vec![
-            named("Website", tl!("Website"), WEBSITE_URL),
-            named("GitHub", tl!("GitHub"), GITHUB_URL),
-            widgets::IconLink {
-                name: "Discord",
-                label: tl!("Discord").to_string(),
-                tip: tl!("Join the ArtCraft community on Discord").to_string(),
-                url: self.discord_url,
-            },
-        ];
-        links.extend(SOCIAL.iter().map(|(name, url)| widgets::IconLink {
-            name,
-            label: (*name).to_string(),
-            tip: fmt(tl!("ArtCraft on {name}"), &[("name", name)]),
-            url,
-        }));
-        let icon = 13.0;
-        let spacing = ui.spacing().item_spacing.x;
         // The icons on the right keep their size; the status on the left gets what is left and
         // is cut short with "…", never drawn under them.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -515,6 +539,7 @@ impl LauncherUi {
                 }
             });
         });
+        None
     }
 
     // ---- grid ----------------------------------------------------------------------------
@@ -551,8 +576,7 @@ impl LauncherUi {
         }
         let width = ui.available_width();
         // Neighbouring cards share their 1 px hairline, like the site's `gap-px` grid.
-        let cols = ((width / CARD_MIN_W).floor() as usize).max(1);
-        let card_w = (width + (cols as f32 - 1.0)) / cols as f32;
+        let (cols, card_w) = app_grid_columns(width);
         let rows = ids.len().div_ceil(cols);
         let height = rows as f32 * (CARD_H - 1.0) + 1.0;
         let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
@@ -1032,6 +1056,7 @@ impl LauncherUi {
         {
             // Checked by the backend, and an install of it would go ahead here.
             let checked = self.version_installs(entry, tag) == Some(true)
+                && self.version_refusal(entry, tag).is_none()
                 && !matches!(status, AppStatus::Checking | AppStatus::NoRelease | AppStatus::Unavailable);
             return Primary::SelectedVersion { tag: tag.clone(), checked };
         }
@@ -1267,9 +1292,10 @@ impl LauncherUi {
             fmt(tl!("{done} downloaded"), &[("done", &widgets::human_bytes(p.done))])
         };
         if resp.on_hover_text(tip).clicked() {
-            self.install_app(id);
+            self.resume_app(id);
         }
         if widgets::glyph_button(ui, widgets::Glyph::Close, tl!("Discard download")).clicked() {
+            self.chosen_installs.remove(id);
             self.act_command(Command::Cancel { app: id.to_string() });
         }
         if show_pin {
@@ -1292,6 +1318,7 @@ impl LauncherUi {
                     self.update_button(ui, entry, status, &labels, main_w, place);
                 }
             }
+            Primary::SelectedVersion { tag, checked } if entry.installed.is_some() => self.chosen_beside_open(ui, entry, &tag, checked, main_w),
             Primary::SelectedVersion { tag, checked } => {
                 let label = fmt(tl!("Install version {version}"), &[("version", &tag)]);
                 let resp = ui.add_enabled_ui(checked, |ui| widgets::button(ui, &label, Kind::Primary, main_w)).inner;
@@ -1324,6 +1351,44 @@ impl LauncherUi {
         }
     }
 
+    /// A chosen version that isn't the installed copy: Open stays the main action, with "Install
+    /// version X" beside it, as for an update, disabled with the reason on hover while it can't go
+    /// ahead (#1616). Where the two don't fit side by side, an install that would go ahead shows
+    /// alone, as an update does, and one that wouldn't leaves Open alone: a refused install never
+    /// takes the place of Open. Open is in the `⋯` menu either way.
+    fn chosen_beside_open(&mut self, ui: &mut Ui, entry: &AppEntry, tag: &str, checked: bool, main_w: f32) {
+        let id = entry.app.id;
+        let install = fmt(tl!("Install version {version}"), &[("version", tag)]);
+        let open = entry.installed_label().map_or_else(|| tl!("Open").to_string(), |v| fmt(tl!("Open {version}"), &[("version", &v)]));
+        let why = self.version_refusal(entry, tag);
+        let explain = |resp: egui::Response| match &why {
+            Some(why) => resp.on_disabled_hover_text(why),
+            None => resp,
+        };
+        if let Some(split) = widgets::split_layout(ui, main_w, &[&open, tl!("Open")], &[&install, tl!("Install")], false) {
+            let (opened, installed) = widgets::split_button(
+                ui,
+                widgets::Half { label: &open, kind: Kind::Secondary, enabled: true },
+                widgets::Half { label: &install, kind: Kind::Primary, enabled: checked },
+                split,
+            );
+            if opened.clicked() {
+                self.launch_app(id);
+            }
+            let installed = explain(installed);
+            if checked && self.size_hint(installed, entry).clicked() {
+                self.install_app(id);
+            }
+        } else if checked {
+            let resp = widgets::labelled_button(ui, fitted(ui, &install, &[tl!("Install")], main_w), &install, Kind::Primary, main_w);
+            if self.size_hint(resp, entry).clicked() {
+                self.install_app(id);
+            }
+        } else if widgets::labelled_button(ui, fitted(ui, &open, &[tl!("Open")], main_w), &open, Kind::Secondary, main_w).clicked() {
+            self.launch_app(id);
+        }
+    }
+
     /// The button that installs an update (`update`). While the update waits, an installed copy
     /// can still be opened as it is: an Open half, naming its version where there's room, sits
     /// before the update half, or above it in a table row too narrow for both side by side. Where
@@ -1335,8 +1400,8 @@ impl LauncherUi {
         {
             let (open, install) = widgets::split_button(
                 ui,
-                widgets::Half { label: &about, kind: Kind::Secondary },
-                widgets::Half { label: &update.label, kind: Kind::Primary },
+                widgets::Half { label: &about, kind: Kind::Secondary, enabled: true },
+                widgets::Half { label: &update.label, kind: Kind::Primary, enabled: true },
                 split,
             );
             if open.on_hover_text(&about).clicked() {
