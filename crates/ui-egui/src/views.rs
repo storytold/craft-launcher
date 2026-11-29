@@ -975,7 +975,12 @@ impl LauncherUi {
         };
         let r = widgets::badge(ui, &text, widgets::tone_color(t, tone));
         if let Some((failure, again)) = blocked {
-            r.on_hover_text(format!("{}\n{}", model::blocker_text(failure.blocker, entry.app.name, again), model::blocker_details(failure)));
+            let cause = model::blocker_text(failure.blocker, entry.app.name, again);
+            let details = model::blocker_details(failure);
+            // Screen readers get the cause and details without hovering.
+            let description = format!("{cause} {details}");
+            ui.ctx().accesskit_node_builder(r.id, |node| node.set_description(description));
+            r.on_hover_text(format!("{cause}\n{details}"));
         } else if let Some(f) = entry.failure() {
             r.on_hover_text(fmt(tl!("Couldn't check for updates: {f}"), &[("f", f)]));
         }

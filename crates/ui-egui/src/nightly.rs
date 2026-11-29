@@ -401,7 +401,7 @@ impl NightlyState {
                         entry.job = Some(phase);
                     }
                 }
-                Event::NightlyJobFinished { app, operation, result } => {
+                Event::NightlyJobFinished { app, operation, result, failure } => {
                     // Reserved completions are queued before the next job can report progress.
                     // Open never reports a phase of its own.
                     if operation != NightlyOperation::Open
@@ -410,7 +410,12 @@ impl NightlyState {
                         entry.job = None;
                     }
                     if let Err(why) = result {
-                        failure_toasts.push(nightly_job_failure(&app, operation, &why));
+                        let mut message = nightly_job_failure(&app, operation, &why);
+                        if let Some(failure) = failure {
+                            message.push('\n');
+                            message.push_str(&crate::model::blocker_details(&failure));
+                        }
+                        failure_toasts.push(message);
                     }
                 }
                 Event::NightlyJobRefused { app, operation, error } => {
@@ -1539,6 +1544,7 @@ mod status_tests {
             app: "photocraft".into(),
             operation: NightlyOperation::Uninstall,
             result: Ok("finished".into()),
+            failure: None,
         });
         ui.nightly.logic(&settings);
         assert!(!ui.busy());
@@ -1553,6 +1559,7 @@ mod status_tests {
             app: "photocraft".into(),
             operation: NightlyOperation::Install,
             result: Err("cancelled".into()),
+            failure: None,
         });
         ui.nightly.logic(&settings);
         assert!(!ui.busy());
@@ -1916,11 +1923,44 @@ mod status_tests {
     }
 
     #[test]
+    fn a_nightly_file_in_use_failure_translates_its_reason_before_details() {
+        use crate::i18n::{Lang, current, set_current};
+        use artcraft_launcher_core::protocol::{Blocker, InstallFailure};
+
+        let path = r"C:\Apps\PhotoCraft\photocraft.exe";
+        for (lang, reason) in [
+            (Lang::EN, format!("Another program is using {path}. Close it, then try again.")),
+            (Lang::DE, format!("Ein anderes Programm verwendet {path}. Schließe es und versuche es erneut.")),
+        ] {
+            let fake = FakeBackend::default();
+            let mut state = NightlyState::new(Some(Box::new(fake.clone())), None);
+            fake.events.borrow_mut().push(Event::NightlyJobFinished {
+                app: "photocraft".into(),
+                operation: NightlyOperation::Install,
+                result: Err(format!("Another program is using {path}. Close it, then try again.")),
+                failure: Some(InstallFailure { blocker: Blocker::FileInUse, details: format!("Windows error 32 · {path}") }),
+            });
+            let previous = current();
+            set_current(lang);
+            let toasts = state.logic(&Settings::default());
+            set_current(previous);
+            assert_eq!(toasts.len(), 1);
+            assert!(toasts[0].contains(&reason), "{}", toasts[0]);
+            assert!(toasts[0].contains(&format!("Details: Windows error 32 · {path}")), "{}", toasts[0]);
+        }
+    }
+
+    #[test]
     fn failed_open_and_refused_request_do_not_clear_same_app_uninstall_progress() {
         let fake = FakeBackend::default();
         let mut state = NightlyState::new(Some(Box::new(fake.clone())), None);
         fake.events.borrow_mut().extend([
-            Event::NightlyJobFinished { app: "photocraft".into(), operation: NightlyOperation::Open, result: Err("controlled spawn failure".into()) },
+            Event::NightlyJobFinished {
+                app: "photocraft".into(),
+                operation: NightlyOperation::Open,
+                result: Err("controlled spawn failure".into()),
+                failure: None,
+            },
             Event::Progress { app: "photocraft".into(), phase: JobPhase::Removing },
             Event::NightlyJobRefused { app: "photocraft".into(), operation: NightlyOperation::Install, error: "controlled admission refusal".into() },
         ]);
@@ -1938,6 +1978,7 @@ mod status_tests {
             app: "photocraft".into(),
             operation: NightlyOperation::Uninstall,
             result: Ok("removed".into()),
+            failure: None,
         });
         assert!(state.logic(&Settings::default()).is_empty());
         assert!(!state.busy());
@@ -1991,7 +2032,12 @@ mod status_tests {
         harness.get_by_label("Removing…");
         fake.events.borrow_mut().extend([
             Event::NightlyRevealFailed { app: "photocraft".into(), error: "The folder could not be opened.".into() },
-            Event::NightlyJobFinished { app: "gridcraft".into(), operation: NightlyOperation::Open, result: Ok("Fixture success.".into()) },
+            Event::NightlyJobFinished {
+                app: "gridcraft".into(),
+                operation: NightlyOperation::Open,
+                result: Ok("Fixture success.".into()),
+                failure: None,
+            },
             status(1000, 1000, true, None),
         ]);
         harness.run_steps(5);
@@ -2010,6 +2056,7 @@ mod status_tests {
                 app: "photocraft".into(),
                 operation: NightlyOperation::Uninstall,
                 result: Err("Could not save the removal record.".into()),
+                failure: None,
             },
         ]);
         harness.run_steps(6);

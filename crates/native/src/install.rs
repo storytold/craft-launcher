@@ -60,6 +60,9 @@ pub struct Job<'a> {
     /// put the previous package back: the product code of the registration that package is in now
     /// ([`PutBack`]). The backend records the release for exactly that registration.
     pub put_back: Option<PutBack>,
+    /// Set by [`download`] when its transfer paused or was canceled: the file it was downloading
+    /// and that file's published size.
+    pub paused: Option<(PathBuf, u64)>,
 }
 
 /// A job's place in its batch (see [`Job::batch`]): the installer queue takes it where the batch
@@ -468,17 +471,23 @@ fn install_at_with_profile(
                     &mut |locations| closed_before_removals(app, locations, find_running, &mut blocked),
                     &mut msi_exit,
                 ),
-                None => windows::run_msi(
-                    app,
-                    windows::Package { file: &file, sha256: &sha256, version: &version },
-                    destination.as_deref(),
-                    msi_scope,
-                    batch.take(),
-                    job.stop,
-                    &mut *job.phase,
-                    &mut msi_exit,
-                )
-                .map_err(|error| Failure { error, put_back: None }),
+                None => {
+                    let blocked = std::cell::RefCell::new(&mut blocked);
+                    windows::run_msi(
+                        app,
+                        windows::Package { file: &file, sha256: &sha256, version: &version },
+                        destination.as_deref(),
+                        msi_scope,
+                        batch.take(),
+                        job.stop,
+                        &mut *job.phase,
+                        &running_copy.map(|location| running_targets(app, location)).unwrap_or_default(),
+                        &mut || closed_before_removal(app, running_copy, find_running, &mut blocked.borrow_mut()),
+                        &mut |running| blocked_by_running(app, running_copy, running, &mut blocked.borrow_mut()),
+                        &mut msi_exit,
+                    )
+                    .map_err(|error| Failure { error, put_back: None })
+                }
             };
             // A failed downgrade that put the previous package back says which registration that
             // install made; nothing else may record it (see `Job::put_back`).
@@ -660,6 +669,25 @@ fn closed_before_removal(
 ) -> Result<(), String> {
     let Some(location) = location else { return Ok(()) };
     match open_failure(app, location, &find_running(&running_targets(app, location)), None) {
+        Some((error, failure)) => {
+            *blocked = Some(failure);
+            Err(error)
+        }
+        None => Ok(()),
+    }
+}
+
+#[cfg(any(windows, test))]
+fn blocked_by_running(
+    app: &CraftApp,
+    location: Option<&Path>,
+    running: Option<&process::Running>,
+    blocked: &mut Option<InstallFailure>,
+) -> Result<(), String> {
+    let location = location.unwrap_or_else(|| Path::new(app.name));
+    let name = location.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| app.name.to_string());
+    let fallback = process::Running::Possible(name);
+    match open_failure(app, location, running.unwrap_or(&fallback), None) {
         Some((error, failure)) => {
             *blocked = Some(failure);
             Err(error)
@@ -1207,10 +1235,14 @@ pub(crate) fn download(release: &Release, asset: &Asset, job: &mut Job<'_>) -> R
     };
     let dest = download_path(job.paths, asset);
     let phase = &mut *job.phase;
-    job.http.download(&asset.url, &dest, asset.size, &sha, job.stop, &mut |t| match t {
+    let fetched = job.http.download(&asset.url, &dest, asset.size, &sha, job.stop, &mut |t| match t {
         Transfer::Bytes { done, total } => phase(JobPhase::Downloading { done, total }),
         Transfer::Reconnecting { done, total } => phase(JobPhase::Reconnecting { done, total }),
-    })?;
+    });
+    if fetched.as_ref().is_err_and(|e| artcraft_launcher_core::protocol::is_paused(e) || e == CANCELLED) {
+        job.paused = Some((dest.clone(), asset.size));
+    }
+    fetched?;
     (job.phase)(JobPhase::Verifying);
     Ok((dest, sha))
 }
@@ -1648,6 +1680,24 @@ fn turn<'a>(phase: &'a mut dyn FnMut(JobPhase), working: JobPhase) -> impl FnMut
 #[cfg(any(target_os = "linux", windows))]
 fn cancelled(stop: &Stop) -> impl Fn() -> bool + '_ {
     || stop.check().is_err_and(|e| e == artcraft_launcher_core::protocol::CANCELLED)
+}
+
+/// Runs `work` in its turn of `queue`, after `ready` looked again whether the app or its
+/// command-line tool started while the job waited; `ready`'s error stops it before `work` runs.
+#[cfg(any(windows, all(test, target_os = "linux")))]
+fn checked_turn(
+    queue: &crate::queue::Queue,
+    stop: &Stop,
+    phase: &mut dyn FnMut(JobPhase),
+    ready: &mut dyn FnMut() -> Result<(), String>,
+    work: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    queue
+        .alone(&cancelled(stop), &mut turn(phase, JobPhase::Installing), || {
+            ready()?;
+            work()
+        })
+        .unwrap_or_else(|| Err(CANCELLED.into()))
 }
 
 #[cfg(target_os = "linux")]
@@ -2777,8 +2827,8 @@ pub mod windows {
     use artcraft_launcher_core::protocol::CANCELLED;
 
     use super::{
-        CraftApp, INSTALLER, JobPhase, MsiScope, Path, PathBuf, Stop, cancelled, explain, msi_batch, msi_command, msi_downgrade, msi_folder_argument,
-        msi_log, msi_path, msi_scope_arguments, msi_session, process, turn,
+        CraftApp, INSTALLER, JobPhase, MsiScope, Path, PathBuf, Stop, cancelled, checked_turn, explain, msi_batch, msi_command, msi_downgrade,
+        msi_folder_argument, msi_log, msi_path, msi_scope_arguments, msi_session, process, turn,
     };
 
     pub(super) fn msiexec() -> PathBuf {
@@ -2789,8 +2839,12 @@ pub mod windows {
     /// `scope`, from the copy being replaced's registration, keeps the update in the same
     /// Windows Installer context (see [`MsiScope`]). A per-machine package with a `batch` joins
     /// it instead: the whole batch shares one permission prompt ([`run_batched`]). `exit` gets
-    /// the installer's exit code and the path of its log once it has run. Only
-    /// [`install_at`](super::install_at) calls it, so it stays as private as its [`Package`].
+    /// the installer's exit code and the path of its log once it has run. `ready` runs once the
+    /// job's turn of the installer queue starts, or just before it joins a batch: its error (the
+    /// app was started while the job waited) stops the update with nothing run. A batch member
+    /// whose `running` copy or command-line tool runs as the batch's call starts reports its
+    /// blocker and requires another try. Only [`install_at`](super::install_at) calls it, so it
+    /// stays as private as its [`Package`].
     #[allow(clippy::too_many_arguments)]
     pub(super) fn run_msi(
         app: &CraftApp,
@@ -2800,17 +2854,21 @@ pub mod windows {
         batch: Option<crate::queue::Gather>,
         stop: &Stop,
         phase: &mut dyn FnMut(JobPhase),
+        running: &[PathBuf],
+        ready: &mut dyn FnMut() -> Result<(), String>,
+        blocked_by: &mut dyn FnMut(Option<&process::Running>) -> Result<(), String>,
         exit: &mut msi_downgrade::Exit,
     ) -> Result<(), String> {
         if let Some(gather) = batch {
             if scope == Some(MsiScope::PerMachine) {
-                return run_batched(Batched { app, package, destination, scope }, gather, stop, phase, exit, &msi_session::call);
+                let job = Batched { app, package, destination, scope, running, blocked_by };
+                return run_batched(job, gather, stop, phase, ready, exit, &msi_session::call);
             }
             // A per-user install asks Windows for nothing: its place in the batch goes back at
             // once, so the per-machine members don't wait for it.
             gather.leave();
         }
-        in_turn(stop, phase, JobPhase::Installing, || run_direct(package.file, destination, scope, exit))
+        checked_turn(&INSTALLER, stop, phase, ready, || run_direct(package.file, destination, scope, exit))
     }
 
     /// One app's install, as the batch session runs it.
@@ -2819,6 +2877,9 @@ pub mod windows {
         pub package: Package<'a>,
         pub destination: Option<&'a Path>,
         pub scope: Option<MsiScope>,
+        /// The copy being replaced and its command-line tool, looked for as the batch's call starts.
+        pub running: &'a [PathBuf],
+        pub blocked_by: &'a mut dyn FnMut(Option<&process::Running>) -> Result<(), String>,
     }
 
     /// One permission prompt for a batch of per-machine packages: the members meet in one call
@@ -2826,29 +2887,36 @@ pub mod windows {
     /// ([`msi_session`] through `exec`), and every member hears its own installer's exit code,
     /// which `exit` gets with the path of that member's log. A declined prompt cancels the whole
     /// batch; a session that cannot start sends the members back to installing one by one, the
-    /// way a single app always installs.
+    /// way a single app always installs. `ready` runs just before the member joins the batch, and
+    /// again in its own turn when it installs by itself.
     pub(super) fn run_batched(
         job: Batched<'_>,
         gather: crate::queue::Gather,
         stop: &Stop,
         phase: &mut dyn FnMut(JobPhase),
+        ready: &mut dyn FnMut() -> Result<(), String>,
         exit: &mut msi_downgrade::Exit,
         exec: &crate::queue::Exec<'_>,
     ) -> Result<(), String> {
-        let Batched { app, package, destination, scope } = job;
-        let target = match msi_session::entry(app, &package, destination, scope) {
+        let Batched { app, package, destination, scope, running, blocked_by } = job;
+        let target = match msi_session::entry(app, &package, destination, scope, running) {
             Ok(target) => target,
             Err(e) => {
                 log::warn!("{}: {e}; installing it by itself", app.name);
                 gather.leave();
-                return in_turn(stop, phase, JobPhase::Installing, || run_direct(package.file, destination, scope, exit));
+                return checked_turn(&INSTALLER, stop, phase, ready, || run_direct(package.file, destination, scope, exit));
             }
         };
+        if let Err(error) = ready() {
+            gather.leave();
+            return Err(error);
+        }
         let outcome =
             INSTALLER.batched_when(Some(gather), msi_session::command(), target, &cancelled(stop), &mut turn(phase, JobPhase::Installing), exec);
+        let outcome = msi_session::checked_outcome(outcome, ready, blocked_by);
         if outcome.as_ref().err().is_some_and(|e| e == msi_session::NO_SESSION) {
             log::warn!("{}: the batch session could not start; installing it by itself", app.name);
-            return in_turn(stop, phase, JobPhase::Installing, || run_direct(package.file, destination, scope, exit));
+            return checked_turn(&INSTALLER, stop, phase, ready, || run_direct(package.file, destination, scope, exit));
         }
         let (outcome, reported) = msi_session::heard(outcome);
         *exit = reported;
@@ -3148,6 +3216,9 @@ fn complete_nightly_install(
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    static SHARED_SESSION_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     fn photocraft_copy() -> (PathBuf, PathBuf) {
         (PathBuf::from(r"C:\Apps\PhotoCraft\photocraft.exe"), PathBuf::from(r"C:\Apps\PhotoCraft\photocraft-cli.exe"))
     }
@@ -3178,6 +3249,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_shared_session_member_keeps_its_own_exit_code_and_log() {
+        let _guard = SHARED_SESSION_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let app = CraftApp::by_id("photocraft").unwrap();
         let dir = tempfile::tempdir().unwrap();
         let msi = dir.path().join("photocraft-0.6.0-windows-x64.msi");
@@ -3188,9 +3260,11 @@ mod tests {
             package: windows::Package { file: &msi, sha256: "abc123", version: "0.6.0" },
             destination: None,
             scope: Some(MsiScope::PerMachine),
+            running: &[],
+            blocked_by: &mut |_| panic!("the member was not skipped"),
         };
         let mut exit = None;
-        let outcome = windows::run_batched(job, INSTALLER.gather(1), &Stop::default(), &mut |_| {}, &mut exit, &|_, targets| {
+        let outcome = windows::run_batched(job, INSTALLER.gather(1), &Stop::default(), &mut |_| {}, &mut || Ok(()), &mut exit, &|_, targets| {
             vec![msi_session::reported(&msi, 1603); targets.len()]
         });
         assert_eq!(outcome, Err(format!("the Windows Installer stopped with error 1603. Its log is at {}", log.display())));
@@ -3198,6 +3272,124 @@ mod tests {
         let (message, failure) = msi_failure(app, None, 1603, Some(&log), None, || panic!("no installed copy to look for")).unwrap();
         assert_eq!(message, None);
         assert_eq!(failure, InstallFailure { blocker: Blocker::InstallerFailed, details: format!("MSI 1603 · {}", log.display()) });
+    }
+
+    /// A member skipped for a running copy reports its blocker or asks for another try.
+    #[cfg(windows)]
+    #[test]
+    fn a_skipped_shared_session_member_requires_another_try() {
+        let _guard = SHARED_SESSION_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let app = CraftApp::by_id("photocraft").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let msi = dir.path().join("photocraft-0.6.0-windows-x64.msi");
+        // The package must resolve, or the member installs by itself before the batch is asked.
+        std::fs::write(&msi, b"package").unwrap();
+        let (exe, _) = photocraft_copy();
+        for (running, expected) in [
+            (process::Running::Confirmed(exe.clone()), "PhotoCraft is running. Quit it, then try again."),
+            (
+                process::Running::Confirmed(exe.with_file_name("photocraft-cli.exe")),
+                "PhotoCraft's command-line tool is running. Quit it, then try again.",
+            ),
+            (
+                process::Running::Possible("photocraft-cli.exe".into()),
+                "A program named photocraft-cli.exe is running. If it is PhotoCraft, quit it, then try again.",
+            ),
+        ] {
+            for still_running in [false, true] {
+                let mut blocked = None;
+                let blocked_cell = std::cell::RefCell::new(&mut blocked);
+                let job = windows::Batched {
+                    app,
+                    package: windows::Package { file: &msi, sha256: "abc123", version: "0.6.0" },
+                    destination: None,
+                    scope: Some(MsiScope::PerMachine),
+                    running: &[],
+                    blocked_by: &mut |observed| blocked_by_running(app, Some(&exe), observed, &mut blocked_cell.borrow_mut()),
+                };
+                let mut checks = 0;
+                let mut ready = || {
+                    checks += 1;
+                    let current = if checks > 1 && still_running { running.clone() } else { process::Running::No };
+                    closed_before_removal(app, Some(&exe), &|_| current.clone(), &mut blocked_cell.borrow_mut())
+                };
+                let mut exit = None;
+                let outcome = windows::run_batched(job, INSTALLER.gather(1), &Stop::default(), &mut |_| {}, &mut ready, &mut exit, &|_, targets| {
+                    vec![msi_session::running_outcome(&running); targets.len()]
+                });
+                assert_eq!(checks, 2);
+                assert_eq!(outcome, Err(expected.to_string()));
+                let expected_failure = open_failure(app, &exe, &running, None).unwrap().1;
+                assert_eq!(**blocked_cell.borrow(), Some(expected_failure));
+                assert_eq!(exit, None);
+            }
+        }
+    }
+
+    #[test]
+    fn a_skipped_member_without_an_observation_reports_a_possible_match() {
+        let app = CraftApp::by_id("photocraft").unwrap();
+        let exe = Path::new("installed").join("renamed-photocraft.exe");
+        for location in [Some(exe.as_path()), None] {
+            let mut blocked = None;
+            let outcome = msi_session::checked_outcome(Err(msi_session::APP_RUNNING.into()), &mut || Ok(()), &mut |observed| {
+                assert!(observed.is_none());
+                blocked_by_running(app, location, observed, &mut blocked)
+            });
+            let name = if location.is_some() { "renamed-photocraft.exe" } else { app.name };
+            assert_eq!(outcome, Err(format!("A program named {name} is running. If it is PhotoCraft, quit it, then try again.")));
+            assert_eq!(blocked, Some(InstallFailure { blocker: Blocker::MaybeAppOpen, details: name.into() }));
+        }
+    }
+
+    #[test]
+    fn a_skipped_cli_keeps_its_blocker_after_it_exits() {
+        let app = CraftApp::by_id("photocraft").unwrap();
+        let exe = Path::new(r"C:\Apps\PhotoCraft\photocraft.exe");
+        let cli = PathBuf::from(r"C:\Apps\PhotoCraft\photocraft-cli.exe");
+        let mut blocked = None;
+        let outcome =
+            msi_session::checked_outcome(msi_session::running_outcome(&process::Running::Confirmed(cli.clone())), &mut || Ok(()), &mut |observed| {
+                blocked_by_running(app, Some(exe), observed, &mut blocked)
+            });
+        assert_eq!(outcome, Err("PhotoCraft's command-line tool is running. Quit it, then try again.".into()));
+        assert_eq!(blocked, Some(InstallFailure { blocker: Blocker::AppOpen, details: cli.display().to_string() }));
+    }
+
+    /// An update that waited for another installer looks again once its turn starts: a copy or
+    /// command-line tool started while it waited stops it before the installer runs.
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn an_update_looks_for_a_running_copy_again_when_its_turn_starts() {
+        let queue = crate::queue::Queue::new();
+        let started = std::sync::atomic::AtomicBool::new(false);
+        let (busy, is_busy) = std::sync::mpsc::channel();
+        let (free, freed) = std::sync::mpsc::channel::<()>();
+        let ran = std::sync::atomic::AtomicBool::new(false);
+        let result = std::thread::scope(|scope| {
+            let queue = &queue;
+            scope.spawn(move || {
+                queue.alone(&|| false, &mut |_| {}, || {
+                    busy.send(()).unwrap();
+                    freed.recv().unwrap();
+                });
+            });
+            is_busy.recv().unwrap();
+            let mut phase = |phase| {
+                // The app starts while the update waits; then the other installer finishes.
+                if phase == JobPhase::Waiting {
+                    started.store(true, std::sync::atomic::Ordering::SeqCst);
+                    free.send(()).unwrap();
+                }
+            };
+            let mut ready = || if started.load(std::sync::atomic::Ordering::SeqCst) { Err("PhotoCraft is running.".to_string()) } else { Ok(()) };
+            checked_turn(queue, &Stop::default(), &mut phase, &mut ready, || {
+                ran.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            })
+        });
+        assert_eq!(result, Err("PhotoCraft is running.".to_string()));
+        assert!(!ran.load(std::sync::atomic::Ordering::SeqCst), "the installer never ran");
     }
 
     /// A downgrade looks again once its installer turn starts: a copy or command-line tool started
@@ -3455,6 +3647,7 @@ mod tests {
             approved_path: None,
             downgrade: None,
             put_back: None,
+            paused: None,
             failure: None,
             batch: None,
             place: None,
@@ -4017,6 +4210,7 @@ mod tests {
                 batch: None,
                 place: None,
                 put_back: None,
+                paused: None,
             };
             install(app, &older, &older_msi, PackageKind::Msi, Some(&portable), None, &mut job).unwrap_err()
         };
@@ -4143,6 +4337,7 @@ mod tests {
                     batch: None,
                     place: None,
                     put_back: None,
+                    paused: None,
                 };
                 install(app, &release, &asset, kind, Some(&installed), previous, &mut job).unwrap_err()
             };
@@ -4186,6 +4381,7 @@ mod tests {
                 batch: None,
                 place: None,
                 put_back: None,
+                paused: None,
             };
             let err = install(app, &release, &asset, kind, None, None, &mut job).unwrap_err();
             assert!(err.contains("isn't supported"), "{err}");
@@ -4223,6 +4419,7 @@ mod tests {
             batch: None,
             place: None,
             put_back: None,
+            paused: None,
         };
         let error = install(app, &release, &asset, PackageKind::AppImage, None, None, &mut job).unwrap_err();
         assert!(error.contains("folder is unavailable") || (process::in_sandbox() && error.contains("aren't supported")), "{error}");
@@ -4259,6 +4456,7 @@ mod tests {
             batch: None,
             place: None,
             put_back: None,
+            paused: None,
         };
         let err = install(app, &release, &asset, kind, None, None, &mut job).unwrap_err();
         assert!(err.contains("publishes no checksum"), "{err}");
@@ -4938,6 +5136,7 @@ mod tests {
             batch: None,
             place: None,
             put_back: None,
+            paused: None,
         };
         let have = |asset: &Asset| {
             let dest = download_path(&paths, asset);
@@ -4988,6 +5187,7 @@ mod tests {
             batch: None,
             place: None,
             put_back: None,
+            paused: None,
         };
         let result = install_at(app, &release, &asset, PackageKind::AppImage, Some(&installed), None, &mut job, None);
         assert!(result.is_err());
@@ -5024,6 +5224,7 @@ mod tests {
             batch: None,
             place: None,
             put_back: None,
+            paused: None,
         };
         let result = install_at(app, &release, &asset, PackageKind::AppImage, None, None, &mut job, None);
         assert!(result.is_err(), "mismatched artifact version must be rejected");

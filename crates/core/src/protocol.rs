@@ -352,6 +352,8 @@ pub enum Event {
     Paused {
         app: String,
         download: Option<PausedDownload>,
+        /// The release tag of a paused request by name, when the paused download belongs to one.
+        chosen: Option<String>,
     },
     /// Whether a finished download is waiting because its install step failed; `Install` checks
     /// it again and goes straight to installing.
@@ -412,6 +414,8 @@ pub enum Event {
         app: String,
         operation: NightlyOperation,
         result: Result<String, String>,
+        /// What stopped a failed job, for its details.
+        failure: Option<InstallFailure>,
     },
     /// The request never acquired a reservation and does not own progress.
     NightlyJobRefused {

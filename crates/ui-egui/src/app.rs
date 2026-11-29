@@ -772,7 +772,13 @@ impl LauncherUi {
                 self.alerts = alerts;
                 false
             }
-            Event::Paused { app, download } => {
+            Event::Paused { app, download, chosen } => {
+                if download.is_some()
+                    && let Some(tag) = chosen
+                    && !matches!(self.chosen_installs.get(&app), Some(Command::InstallChosen { tag: held, .. }) if *held == tag)
+                {
+                    self.chosen_installs.insert(app.clone(), Command::InstallChosen { app: app.clone(), tag, fallback: None });
+                }
                 if let Some(e) = self.entry_mut(&app) {
                     e.paused = download;
                 }
@@ -872,9 +878,10 @@ impl LauncherUi {
             && !(matches!(latest, LatestRelease::Failed(_)) && matches!(e.latest, Some(LatestRelease::Found(_))))
         {
             // What stopped the last try belongs to the release it tried: a newer one is a new
-            // try, and the same release coming back keeps it.
-            if let (Some(LatestRelease::Found(was)), LatestRelease::Found(now)) = (&e.latest, &latest)
-                && was.tag != now.tag
+            // try, and the same release coming back keeps it. A check that finds no release
+            // forgets it too, so a release found later never shows the old stop.
+            if let Some(LatestRelease::Found(was)) = &e.latest
+                && !matches!(&latest, LatestRelease::Found(now) if now.tag == was.tag)
                 && !named_retry
             {
                 e.blocked = None;
@@ -1492,6 +1499,43 @@ mod tests {
     /// Counts the `Install` commands in `sent`, ignoring every other command.
     fn installs(sent: &RefCell<Vec<Command>>) -> usize {
         sent.borrow().iter().filter(|command| matches!(command, Command::Install { .. })).count()
+    }
+
+    #[test]
+    fn a_paused_download_restores_its_named_request_for_resume() {
+        use artcraft_launcher_core::protocol::{PausedDownload, VersionTrack};
+
+        let (mut ui, sent, _) = launcher();
+        let app = "photocraft";
+        let chosen = Command::InstallChosen { app: app.into(), tag: "v0.4.0".into(), fallback: None };
+        for track in [None, Some(VersionTrack::Stable), Some(VersionTrack::Nightly), Some(VersionTrack::Pinned("v0.3.0".into()))] {
+            ui.chosen_installs.clear();
+            ui.settings.versions.remove(app);
+            if let Some(track) = track {
+                ui.settings.versions.insert(app.into(), track);
+            }
+            ui.handle(Event::Paused { app: app.into(), download: None, chosen: Some("v0.4.0".into()) });
+            assert!(!ui.chosen_installs.contains_key(app));
+            ui.handle(Event::Paused { app: app.into(), download: Some(PausedDownload { done: 7, total: 64 }), chosen: None });
+            assert!(!ui.chosen_installs.contains_key(app));
+            ui.handle(Event::Paused { app: app.into(), download: Some(PausedDownload { done: 7, total: 64 }), chosen: Some("v0.4.0".into()) });
+            assert_eq!(ui.chosen_installs.get(app), Some(&chosen));
+            ui.chosen_installs.insert(app.into(), Command::InstallChosen { app: app.into(), tag: "v0.2.0".into(), fallback: Some("v0.3.0".into()) });
+            ui.handle(Event::Paused { app: app.into(), download: Some(PausedDownload { done: 7, total: 64 }), chosen: Some("v0.4.0".into()) });
+            assert_eq!(ui.chosen_installs.get(app), Some(&chosen));
+            assert!(sent.borrow().is_empty());
+        }
+        ui.resume_app(app);
+        ui.flush_actions();
+        assert_eq!(sent.borrow().as_slice(), &[chosen]);
+
+        let agreed = Command::InstallChosen { app: app.into(), tag: "v0.4.0".into(), fallback: Some("v0.5.0".into()) };
+        ui.chosen_installs.insert(app.into(), agreed.clone());
+        ui.handle(Event::Paused { app: app.into(), download: Some(PausedDownload { done: 7, total: 64 }), chosen: Some("v0.4.0".into()) });
+        sent.borrow_mut().clear();
+        ui.resume_app(app);
+        ui.flush_actions();
+        assert_eq!(sent.borrow().as_slice(), &[agreed]);
     }
 
     #[test]
