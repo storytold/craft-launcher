@@ -616,12 +616,17 @@ impl LauncherUi {
         let mut oldest = None::<i64>;
         let mut has_build = false;
         for entry in &self.nightly.entries {
-            let status = self.nightly.statuses.get(entry.app.id);
-            if let Some(at) = status.and_then(|status| status.current_verified_at(now))
+            if let Some(status) = self.nightly.statuses.get(entry.app.id)
+                && let Some(verified_at) = status.current_verified_at(now)
                 && matches!(entry.latest, Some(LatestRelease::Found(_) | LatestRelease::None))
             {
+                // A fresh NotListed omission anchors `verified_at` to the catalog's publication
+                // time so its expiry tracks the signed snapshot. Show the actual check time when
+                // this current entry was checked more recently, so clicking "Check for updates"
+                // updates "Checked {ago}" instead of staying pinned to the catalog's age.
+                let checked_at = status.attempted_at.filter(|&attempted| attempted >= verified_at && attempted <= now).unwrap_or(verified_at);
                 current += 1;
-                oldest = Some(oldest.map_or(at, |then| then.min(at)));
+                oldest = Some(oldest.map_or(checked_at, |then| then.min(checked_at)));
                 has_build |= matches!(entry.latest, Some(LatestRelease::Found(_)));
             }
         }
@@ -2142,6 +2147,80 @@ mod status_tests {
         assert!(ui.nightly.scheduling_error.is_none());
         assert_eq!(ui.nightly_check_status(now).as_deref(), Some(room));
         assert!(ui.nightly.storage_notices.iter().any(|(_, error)| error == storage));
+    }
+
+    #[test]
+    fn check_status_uses_check_time_when_not_listed_apps_anchor_verified_at_to_catalog_age() {
+        let fake = FakeBackend::default();
+        let published_at = 1_000;
+        let now = published_at + 6 * 60;
+        let omission_valid_until = published_at + 2 * 60 * 60 - 1;
+        fake.now.set(now);
+        let settings = Settings { language: "en".into(), nightly_enabled: true, ..Default::default() };
+        let mut ui = LauncherUi::new(&egui::Context::default(), Box::new(FakeBackend::default()), settings.clone());
+        ui.nightly = NightlyState::new(Some(Box::new(fake.clone())), None);
+        assert!(ui.nightly.entries.len() >= 2);
+
+        for (index, entry) in ui.nightly.entries.iter().enumerate() {
+            let (latest, status) = if index == 0 {
+                (
+                    LatestRelease::Found(artcraft_launcher_core::Release::default()),
+                    NightlyStatus {
+                        attempted_at: Some(now),
+                        verified_at: Some(now),
+                        valid_from: Some(published_at),
+                        valid_until: Some(published_at + 2 * 60 * 60),
+                        ..Default::default()
+                    },
+                )
+            } else {
+                (
+                    LatestRelease::None,
+                    NightlyStatus {
+                        attempted_at: Some(now),
+                        verified_at: Some(published_at),
+                        valid_until: Some(omission_valid_until),
+                        ..Default::default()
+                    },
+                )
+            };
+            fake.events.borrow_mut().extend([
+                Event::Latest { app: entry.app.id.into(), latest, from: Origin::ArtCraftApi },
+                Event::NightlyStatus { app: entry.app.id.into(), status },
+            ]);
+        }
+        fake.events.borrow_mut().push(finished(now));
+        ui.nightly.logic(&settings);
+
+        assert_eq!(
+            ui.nightly_check_status(now).as_deref(),
+            Some("Checked just now"),
+            "fresh NotListed omissions must not pin the summary to an older catalog generation time"
+        );
+        assert_eq!(ui.nightly_check_status(now + 3 * 60).as_deref(), Some("Checked 3 min ago"));
+        assert!(
+            ui.nightly_check_status(omission_valid_until + 1).is_none(),
+            "NotListed expiry must remain anchored to the signed catalog publication time"
+        );
+
+        // If every app is NotListed and the clock rolls back before `attempted_at` (still after
+        // `published_at`), fall back to `verified_at` rather than trusting a future attempt time.
+        let first_id = ui.nightly.entries[0].app.id.to_owned();
+        fake.events.borrow_mut().extend([
+            Event::Latest { app: first_id.clone(), latest: LatestRelease::None, from: Origin::ArtCraftApi },
+            Event::NightlyStatus {
+                app: first_id,
+                status: NightlyStatus {
+                    attempted_at: Some(now),
+                    verified_at: Some(published_at),
+                    valid_until: Some(omission_valid_until),
+                    ..Default::default()
+                },
+            },
+        ]);
+        ui.nightly.logic(&settings);
+        assert_eq!(ui.nightly_check_status(now).as_deref(), Some("No developer builds available · checked just now"));
+        assert_eq!(ui.nightly_check_status(published_at + 2 * 60).as_deref(), Some("No developer builds available · checked 2 min ago"));
     }
 
     #[test]
