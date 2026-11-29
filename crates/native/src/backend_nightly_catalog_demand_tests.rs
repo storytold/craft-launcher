@@ -774,3 +774,110 @@ fn review_cached_catalog_status_and_admission_share_the_source_expiry_without_an
     assert!(backend.shared.nightly_verified.lock().unwrap().is_empty(), "a cached listing is not an eager GitHub install token");
     assert!(requests.lock().unwrap().is_empty());
 }
+
+#[test]
+fn review_integration_activation_replay_keeps_a_conflicting_cached_listing_visible_until_reconciled() {
+    for has_listing in [false, true] {
+        let (_temp, mut backend, requests) = setup();
+        let platform = backend.platform.unwrap();
+        let now = crate::now();
+        let key = nightly_lookup::key(app(), platform);
+        finish_nightly_result(
+            app(),
+            platform,
+            0,
+            Outcome::NotListed { published_at: now - 60 },
+            Origin::ArtCraftApi,
+            &backend.shared,
+            &backend.paths,
+        );
+        *backend.shared.nightly_state.lock().unwrap() = nightly_lookup::State::load(&backend.paths);
+        let mut catalog = test_catalog(20).0;
+        let expected_tag = nightly_lookup::catalog_listing(&catalog, app(), None).unwrap().release.tag;
+        if !has_listing {
+            catalog.apps.get_mut(app().id).unwrap().nightly = None;
+        }
+        backend.poll();
+        // The production activation order: signed cache first, persisted scheduling status next.
+        backend.replay_nightly_feed(&catalog);
+        backend.replay_nightly_status(|| now);
+        let events = backend.poll();
+        let latest = events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                Event::Latest { app: id, latest, .. } if id == app().id => Some(latest),
+                _ => None,
+            })
+            .unwrap();
+        let status = events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                Event::NightlyStatus { app: id, status } if id == app().id => Some(status),
+                _ => None,
+            })
+            .unwrap();
+        if has_listing {
+            assert!(
+                matches!(latest, LatestRelease::Found(release) if release.tag == expected_tag),
+                "status replay must retain the signed cached card as Last seen, not overwrite it with an older absence: {events:?}"
+            );
+            assert!(status.stale && status.current_verified_at(now).is_none());
+            assert!(!events.iter().any(|event| matches!(event, Event::Latest { app: id, latest: LatestRelease::None, .. } if id == app().id)));
+        } else {
+            assert!(matches!(latest, LatestRelease::None), "an authoritative matching absence must still replay");
+            assert!(!status.stale && status.current_verified_at(now).is_some());
+        }
+        assert!(!events.iter().any(|event| matches!(event, Event::Installable { app: id, installable: true } if id == app().id)));
+        assert!(!nightly_offer_ready(app(), &backend.shared, platform, &backend.shared.nightly_state.lock().unwrap(), now));
+        assert_eq!(backend.shared.nightly_state.lock().unwrap().record(&key).verified_at, Some(now - 60));
+        if has_listing {
+            let listing = backend.shared.nightly_listings.lock().unwrap()[app().id].clone();
+            finish_nightly_result(app(), platform, 0, Outcome::Listed(Box::new(listing)), Origin::ArtCraftApi, &backend.shared, &backend.paths);
+            backend.replay_nightly_status(crate::now);
+            let reconciled = backend.poll();
+            assert!(reconciled.iter().any(|event| matches!(event, Event::Installable { app: id, installable: true } if id == app().id)));
+            assert!(
+                reconciled
+                    .iter()
+                    .rev()
+                    .find_map(|event| match event {
+                        Event::NightlyStatus { app: id, status } if id == app().id => Some(!status.stale),
+                        _ => None,
+                    })
+                    .unwrap()
+            );
+            assert!(nightly_offer_ready(app(), &backend.shared, platform, &backend.shared.nightly_state.lock().unwrap(), crate::now()));
+        }
+        assert!(backend.shared.nightly_verified.lock().unwrap().is_empty(), "reconciliation must not mint an eager GitHub token");
+        assert!(requests.lock().unwrap().is_empty(), "activation replay never fetches a descriptor or payload");
+    }
+}
+
+#[test]
+fn review_integration_refused_install_click_is_typed_and_starts_no_download() {
+    let (_temp, mut backend, requests) = setup();
+    selection(&backend, 20);
+    backend.shared.nightly_listings.lock().unwrap().clear();
+    backend.poll();
+    let spawned = Arc::new(AtomicUsize::new(0));
+    let spawned_jobs = spawned.clone();
+    backend.spawn = Arc::new(move |_| {
+        spawned_jobs.fetch_add(1, Ordering::SeqCst);
+    });
+    backend.http = Some(Http::new().unwrap().without_token().with_test_transport(requests.clone(), |url, _| panic!("refused click fetched {url}")));
+    backend.send(Command::Install { app: app().id.into() });
+    let events = backend.poll();
+    assert!(
+        events.iter().any(|event| matches!(event,
+            Event::NightlyJobRefused { app: id, operation: artcraft_launcher_core::protocol::NightlyOperation::Install, error }
+            if id == app().id && error.contains("Refresh")
+        )),
+        "a refused click must reach the Nightly UI's visible feedback path: {events:?}"
+    );
+    assert!(!events.iter().any(|event| matches!(event, Event::JobFinished { .. })), "the Nightly UI ignores generic completion");
+    assert_eq!(spawned.load(Ordering::SeqCst), 0);
+    assert!(!backend.has_active_jobs());
+    assert!(requests.lock().unwrap().is_empty());
+}

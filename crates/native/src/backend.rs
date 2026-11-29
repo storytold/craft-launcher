@@ -1180,7 +1180,7 @@ impl NativeBackend {
                     if !self.options().nightly_enabled {
                         return Err("Developer build installs and updates are off. Retained copies and data are kept.".into());
                     }
-                    selected_nightly(app, &self.shared, platform)?;
+                    // prepare_job captures the exact candidate once, before any reservation.
                     Ok(())
                 }
                 Work::Uninstall | Work::Launch(_) => {
@@ -1229,7 +1229,7 @@ impl NativeBackend {
                 match selected_nightly(CraftApp::by_id(app_id)?, &self.shared, self.platform?) {
                     Ok(selected) => Some(selected),
                     Err(error) => {
-                        self.shared.emit(Event::JobFinished { app: app_id.into(), result: Err(error) });
+                        self.shared.emit(Event::NightlyJobRefused { app: app_id.into(), operation: work.nightly_operation(), error });
                         return None;
                     }
                 }
@@ -2536,9 +2536,10 @@ fn nightly_status_with_state(
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .get(app.id)
-        .filter(|listing| record.tag.as_deref() == Some(listing.release.tag.as_str()))
-        .map(|listing| (listing.fresh(now), listing.valid_until()));
-    let mut status = record.status(enabled && state.fresh(&key, now) && (record.no_compatible_build() || listing.is_some_and(|(fresh, _)| fresh)));
+        .map(|listing| (record.tag.as_deref() == Some(listing.release.tag.as_str()) && listing.fresh(now), listing.valid_until()));
+    // A recovered listing contradicts an older absence until its persisted result is reconciled.
+    let source_fresh = listing.map_or(record.no_compatible_build(), |(fresh, _)| fresh);
+    let mut status = record.status(enabled && state.fresh(&key, now) && source_fresh);
     if let Some((_, until)) = listing {
         status.valid_until = Some(status.valid_until.map_or(until, |record_until| record_until.min(until)));
     }

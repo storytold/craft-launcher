@@ -690,8 +690,7 @@ fn deferred_sweep_restores_installability_without_bypassing_signed_source_or_for
                 shared.nightly_listings.lock().unwrap().clear();
             }
             "no build" => {
-                shared.nightly_state.lock().unwrap().outcome(&key, crate::now(), &Outcome::NoCompatibleBuild);
-                shared.nightly_verified.lock().unwrap().clear();
+                finish_nightly_result(app(), platform, 0, Outcome::NotListed { published_at: crate::now() }, Origin::ArtCraftApi, &shared, &paths);
             }
             _ => {}
         }
