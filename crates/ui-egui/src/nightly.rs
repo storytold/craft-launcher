@@ -201,17 +201,19 @@ fn build_identity(ui: &mut Ui, version: Option<&str>, date_key: &str, plain: &st
     }
 }
 
-// Only a known installed version can make installation redundant. A blocked or
-// failed lookup is not proof that the installed copy is current.
+// Compare the immutable tag, not the cached parsed version. An unknown build is
+// neither a known redundant install nor a proven upgrade.
+fn nightly_update_available(entry: &AppEntry) -> Option<bool> {
+    let installed = entry.installed.as_ref()?.version.as_ref()?;
+    let Some(LatestRelease::Found(release)) = &entry.latest else { return None };
+    let latest = artcraft_launcher_core::version::parse(&release.tag)?;
+    nightly_build_date(&release.tag)?;
+    nightly_build_date(&installed.to_string())?;
+    Some(artcraft_launcher_core::version::is_update(&latest, installed))
+}
+
 fn nightly_install_is_redundant(entry: &AppEntry) -> bool {
-    let Some(installed) = entry.installed.as_ref().and_then(|copy| copy.version.as_ref()) else { return false };
-    let Some(LatestRelease::Found(release)) = &entry.latest else { return false };
-    // As on the card, compare the immutable tag, not a cached parsed version.
-    let Some(latest) = artcraft_launcher_core::version::parse(&release.tag) else { return false };
-    if nightly_build_date(&release.tag).is_none() || nightly_build_date(&installed.to_string()).is_none() {
-        return false;
-    }
-    !artcraft_launcher_core::version::is_update(&latest, installed)
+    nightly_update_available(entry) == Some(false)
 }
 
 fn nightly_failure(app: &str, reason: &str, template: &str) -> String {
@@ -247,7 +249,6 @@ pub(crate) struct NightlyState {
     scheduling_error: Option<(String, String)>,
     uninstall: Option<String>,
     uninstall_focus: bool,
-    state_changed: bool,
 }
 
 impl NightlyState {
@@ -280,7 +281,6 @@ impl NightlyState {
             scheduling_error: None,
             uninstall: None,
             uninstall_focus: false,
-            state_changed: false,
         }
     }
 
@@ -303,10 +303,6 @@ impl NightlyState {
 
     pub fn busy(&self) -> bool {
         self.backend.as_ref().is_some_and(|backend| backend.has_active_jobs()) || self.entries.iter().any(|entry| entry.job.is_some())
-    }
-
-    pub(crate) fn take_state_changed(&mut self) -> bool {
-        std::mem::take(&mut self.state_changed)
     }
 
     pub(crate) fn can_install(&self, entry: &AppEntry, enabled: bool, now: i64) -> bool {
@@ -336,7 +332,7 @@ impl NightlyState {
         self.entries
             .iter()
             .filter(|entry| {
-                entry.installed.is_some()
+                nightly_update_available(entry) == Some(true)
                     && entry.job.is_none()
                     && self.uninstall.as_deref() != Some(entry.app.id)
                     && self.can_install(entry, enabled, now)
@@ -406,7 +402,6 @@ impl NightlyState {
                     // Only a launcher-budget hold is worth saying out loud on this page: a server's
                     // own backoff arrives through each app's status.
                     self.held_back_until = rate_limited_until;
-                    self.state_changed = true;
                 }
                 Event::NightlyStatus { app, mut status } => {
                     if self.entries.iter().any(|entry| entry.app.id == app) {
@@ -414,7 +409,6 @@ impl NightlyState {
                         self.statuses.insert(app, status);
                         self.attempted_at = self.statuses.values().filter_map(|status| status.attempted_at).max();
                         self.checked_at = self.statuses.values().filter_map(|status| status.verified_at).max();
-                        self.state_changed = true;
                     }
                 }
                 Event::Latest { app, mut latest, from } => {
@@ -438,20 +432,17 @@ impl NightlyState {
                             entry.latest = Some(latest);
                             entry.origin = Some(from);
                         }
-                        self.state_changed = true;
                     }
                 }
                 Event::Detected { app, installed } => {
                     if let Some(entry) = self.entries.iter_mut().find(|e| e.app.id == app) {
                         entry.installed = installed;
                         entry.detected = true;
-                        self.state_changed = true;
                     }
                 }
                 Event::Installable { app, installable } => {
                     if let Some(entry) = self.entries.iter_mut().find(|e| e.app.id == app) {
                         entry.installable = Some(self.available && settings.nightly_enabled && installable);
-                        self.state_changed = true;
                     }
                 }
                 Event::Progress { app, phase } => {
@@ -466,7 +457,6 @@ impl NightlyState {
                         && let Some(entry) = self.entries.iter_mut().find(|entry| entry.app.id == app)
                     {
                         entry.job = None;
-                        self.state_changed = true;
                     }
                     if let Err(why) = result {
                         failure_toasts.push(nightly_job_failure(&app, operation, &why));
@@ -3137,7 +3127,7 @@ mod trust_gate_tests {
 mod auto_update_tests {
     use super::*;
     use artcraft_launcher_core::protocol::{Capabilities, Origin, Source};
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
     const NOW: i64 = 5_000;
@@ -3151,6 +3141,7 @@ mod auto_update_tests {
     struct NightlyFake {
         sent: Rc<RefCell<Vec<Command>>>,
         events: Rc<RefCell<Vec<Event>>>,
+        clock: Rc<Cell<i64>>,
     }
     impl Backend for NightlyFake {
         fn send(&mut self, command: Command) {
@@ -3166,7 +3157,7 @@ mod auto_update_tests {
             None
         }
         fn now(&self) -> i64 {
-            NOW
+            self.clock.get()
         }
     }
 
@@ -3174,10 +3165,15 @@ mod auto_update_tests {
         manage_apps: bool,
         nightly_sent: Rc<RefCell<Vec<Command>>>,
         nightly_events: Rc<RefCell<Vec<Event>>>,
+        clock: Rc<Cell<i64>>,
     }
     impl Backend for StableFake {
         fn nightly_context(&self) -> Option<Box<dyn Backend>> {
-            Some(Box::new(NightlyFake { sent: Rc::clone(&self.nightly_sent), events: Rc::clone(&self.nightly_events) }))
+            Some(Box::new(NightlyFake {
+                sent: Rc::clone(&self.nightly_sent),
+                events: Rc::clone(&self.nightly_events),
+                clock: Rc::clone(&self.clock),
+            }))
         }
         fn send(&mut self, _: Command) {}
         fn poll(&mut self) -> Vec<Event> {
@@ -3190,7 +3186,7 @@ mod auto_update_tests {
             None
         }
         fn now(&self) -> i64 {
-            NOW
+            self.clock.get()
         }
     }
 
@@ -3241,16 +3237,18 @@ mod auto_update_tests {
         launcher: LauncherUi,
         sent: Sent,
         events: Pending,
+        clock: Rc<Cell<i64>>,
     }
 
     fn setup(auto_update: bool, manage_apps: bool) -> Fixture {
         let sent = Rc::new(RefCell::new(Vec::new()));
         let events = Rc::new(RefCell::new(Vec::new()));
-        let stable = StableFake { manage_apps, nightly_sent: Rc::clone(&sent), nightly_events: Rc::clone(&events) };
+        let clock = Rc::new(Cell::new(NOW));
+        let stable = StableFake { manage_apps, nightly_sent: Rc::clone(&sent), nightly_events: Rc::clone(&events), clock: Rc::clone(&clock) };
         let ctx = egui::Context::default();
         let settings = Settings { auto_update, nightly_enabled: true, notify: false, ..Default::default() };
         let launcher = LauncherUi::new(&ctx, Box::new(stable), settings);
-        Fixture { ctx, launcher, sent, events }
+        Fixture { ctx, launcher, sent, events, clock }
     }
 
     #[test]
@@ -3295,6 +3293,37 @@ mod auto_update_tests {
         f.launcher.logic(&f.ctx, &mut Host);
         f.launcher.logic(&f.ctx, &mut Host);
         assert!(install_offers(&f.sent).is_empty(), "must never auto-install an uninstalled nightly: {:?}", f.sent.borrow());
+    }
+
+    #[test]
+    fn installed_nightly_waits_until_verification_hold_expires_without_an_event() {
+        let mut f = setup(true, true);
+        f.events.borrow_mut().extend(offer_events(Some(OLD_TAG), NEW_TAG));
+        f.events.borrow_mut().push(Event::NightlyStatus {
+            app: "photocraft".into(),
+            status: NightlyStatus { attempted_at: Some(NOW), verified_at: Some(NOW), verification_retry_at: Some(NOW + 2), ..Default::default() },
+        });
+        f.launcher.logic(&f.ctx, &mut Host);
+        assert!(install_offers(&f.sent).is_empty());
+        f.clock.set(NOW + 1);
+        f.launcher.logic(&f.ctx, &mut Host);
+        assert!(install_offers(&f.sent).is_empty());
+        f.clock.set(NOW + 2);
+        f.launcher.logic(&f.ctx, &mut Host);
+        assert_eq!(install_offers(&f.sent), [("photocraft".to_string(), NEW_TAG.to_string())]);
+        f.launcher.logic(&f.ctx, &mut Host);
+        assert_eq!(install_offers(&f.sent).len(), 1);
+    }
+
+    #[test]
+    fn auto_update_requires_a_known_older_nightly_build() {
+        for (existing, offer) in [("unknown", NEW_TAG), ("0.23.1", NEW_TAG), ("0.23.1-nightly", NEW_TAG), (NEWER_TAG, NEW_TAG), (OLD_TAG, "v0.23.2")]
+        {
+            let mut f = setup(true, true);
+            f.events.borrow_mut().extend(offer_events(Some(existing), offer));
+            f.launcher.logic(&f.ctx, &mut Host);
+            assert!(install_offers(&f.sent).is_empty(), "could not prove upgrade from {existing} to {offer}");
+        }
     }
 
     #[test]

@@ -654,7 +654,6 @@ impl LauncherUi {
         for error in self.nightly.logic(&self.settings) {
             self.toast(error, true);
         }
-        let nightly_changed = self.nightly.take_state_changed();
         // A kept version's card notes a newer release; that needs the app's published list.
         self.request_pinned_lists();
         if !self.started {
@@ -686,8 +685,12 @@ impl LauncherUi {
         if changed {
             self.announce_updates(host);
         }
-        if (changed || nightly_changed) && self.settings.auto_update {
+        if changed && self.settings.auto_update {
             self.trigger_auto_updates();
+        } else {
+            // Nightly eligibility also changes when a verification hold expires,
+            // without any new backend event. Stable updates remain event-driven.
+            self.trigger_nightly_auto_updates();
         }
         if self.restart_requested {
             // The helper is waiting for this process to exit before it starts the new launcher.
