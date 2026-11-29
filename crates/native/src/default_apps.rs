@@ -5,7 +5,10 @@
 //! Installing an app only offers it for those types. The default stays whatever the distribution
 //! or another app chose: Fedora's own `/usr/share/applications/mimeapps.list` sends spreadsheets to
 //! LibreOffice Calc, so a newly installed GridCraft never opens a `.csv` on a double-click until
-//! the user's own list says so. Only the user's list outranks the system's.
+//! the user's own list says so. Only the user's lists outrank the system's.
+//!
+//! The user's `<desktop>-mimeapps.list` (`kde-`, `gnome-`) comes before their `mimeapps.list`.
+//! It isn't edited: a type it still sends to another installed app is reported instead.
 //!
 //! The text is edited by pure functions, tested on every platform; only Linux touches files.
 
@@ -53,19 +56,18 @@ fn is_mime_type(t: &str) -> bool {
 
 /// `list` (a `mimeapps.list`, possibly empty) with `desktop_id` as the default for every type in
 /// `types`, and dropped from those types' `[Removed Associations]`. Every other line is kept as
-/// it was. Types already defaulting to `desktop_id` alone are left untouched.
+/// it was. The apps a type already listed stay after `desktop_id`, in their order, as the
+/// fallbacks the spec uses once it is gone. Types already listing it first are left untouched.
 pub fn set_defaults(list: &str, desktop_id: &str, types: &[String]) -> String {
     let mut lines: Vec<String> = list.lines().map(str::to_string).collect();
-    let wanted = format!("{desktop_id};");
-
     // Removed Associations: take the app out of each type's list; drop a key left empty.
     if let Some((start, end)) = section(&lines, REMOVED) {
         let mut kept = Vec::with_capacity(end - start);
         for line in lines.drain(start..end) {
             match key_value(&line) {
                 Some((key, value)) if types.iter().any(|t| t == key) => {
-                    let rest: Vec<&str> = value.split(';').map(str::trim).filter(|v| !v.is_empty() && *v != desktop_id).collect();
-                    if rest.len() == value.split(';').map(str::trim).filter(|v| !v.is_empty()).count() {
+                    let rest: Vec<&str> = ids(value).filter(|v| *v != desktop_id).collect();
+                    if rest.len() == ids(value).count() {
                         kept.push(line);
                     } else if !rest.is_empty() {
                         kept.push(format!("{key}={};", rest.join(";")));
@@ -97,9 +99,11 @@ pub fn set_defaults(list: &str, desktop_id: &str, types: &[String]) -> String {
     for t in types {
         match (start..end).find(|&i| key_value(&lines[i]).is_some_and(|(k, _)| k == t)) {
             Some(i) => {
-                let same = key_value(&lines[i]).is_some_and(|(_, v)| v.trim().trim_end_matches(';') == desktop_id);
-                if !same {
-                    lines[i] = format!("{t}={wanted}");
+                let old: Vec<&str> = key_value(&lines[i]).map(|(_, v)| ids(v).collect()).unwrap_or_default();
+                if old.first() != Some(&desktop_id) {
+                    let mut new = vec![desktop_id];
+                    new.extend(old.into_iter().filter(|v| *v != desktop_id));
+                    lines[i] = format!("{t}={};", new.join(";"));
                 }
             }
             None => missing.push(t),
@@ -111,12 +115,46 @@ pub fn set_defaults(list: &str, desktop_id: &str, types: &[String]) -> String {
         at -= 1;
     }
     for (i, t) in missing.into_iter().enumerate() {
-        lines.insert(at + i, format!("{t}={wanted}"));
+        lines.insert(at + i, format!("{t}={desktop_id};"));
     }
 
     let mut out = lines.join("\n");
     out.push('\n');
     out
+}
+
+/// The desktop entries a `key=value` line's value lists.
+fn ids(value: &str) -> impl Iterator<Item = &str> {
+    value.split(';').map(str::trim).filter(|v| !v.is_empty())
+}
+
+/// The lists beside `list` that the spec reads before it: one for each name in
+/// `XDG_CURRENT_DESKTOP` (`current`), lowercased, in its order.
+fn desktop_lists(list: &Path, current: &str) -> Vec<PathBuf> {
+    current
+        .split(':')
+        .filter(|d| !d.is_empty() && !d.contains(['/', '\\']))
+        .map(|d| list.with_file_name(format!("{}-mimeapps.list", d.to_ascii_lowercase())))
+        .collect()
+}
+
+/// The `types` that one of the `higher` lists (path and text, highest first) sends to another app
+/// than `desktop_id`, each with that list. As the spec reads them, the first installed app listed
+/// for a type wins, and a list naming none leaves the type to the next one.
+fn overridden<'a>(higher: &'a [(PathBuf, String)], desktop_id: &str, types: &[String], installed: impl Fn(&str) -> bool) -> Vec<(String, &'a Path)> {
+    let parsed: Vec<(&Path, Vec<String>)> = higher.iter().map(|(p, text)| (p.as_path(), text.lines().map(str::to_string).collect())).collect();
+    types
+        .iter()
+        .filter_map(|t| {
+            let (path, winner) = parsed.iter().find_map(|(path, lines)| {
+                let (start, end) = section(lines, DEFAULTS)?;
+                let (_, value) = lines.get(start..end)?.iter().filter_map(|l| key_value(l)).find(|(k, _)| k == t)?;
+                let winner = ids(value).find(|id| *id == desktop_id || installed(id))?;
+                Some((*path, winner))
+            })?;
+            (winner != desktop_id).then(|| (t.clone(), path))
+        })
+        .collect()
 }
 
 /// The body of `header`'s group: the line after the header up to the next group (or the end).
@@ -181,17 +219,39 @@ fn entry_dirs() -> Vec<PathBuf> {
 /// through `flatpak-spawn --host`, which the launcher already uses for `flatpak` itself.
 #[cfg(target_os = "linux")]
 fn host_entry(file: &str) -> Option<(PathBuf, Vec<String>)> {
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Some(home) = dirs::home_dir() {
-        candidates.push(home.join(".local/share/flatpak/exports/share/applications"));
-        candidates.push(home.join(".local/share/applications"));
-    }
-    candidates.extend(["/var/lib/flatpak/exports/share/applications", "/usr/local/share/applications", "/usr/share/applications"].map(PathBuf::from));
-    candidates.into_iter().map(|d| d.join(file)).find_map(|path| {
+    host_entry_dirs().into_iter().map(|d| d.join(file)).find_map(|path| {
         let text = crate::process::capture("flatpak-spawn", &["--host", "cat", "--", path.to_str()?], std::time::Duration::from_secs(5))?;
         let types = mime_types(&text);
         (!types.is_empty()).then_some((path, types))
     })
+}
+
+/// The host's menu entry folders, as paths on the host.
+#[cfg(target_os = "linux")]
+fn host_entry_dirs() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Some(home) = dirs::home_dir() {
+        dirs.push(home.join(".local/share/flatpak/exports/share/applications"));
+        dirs.push(home.join(".local/share/applications"));
+    }
+    dirs.extend(["/var/lib/flatpak/exports/share/applications", "/usr/local/share/applications", "/usr/share/applications"].map(PathBuf::from));
+    dirs
+}
+
+/// Whether the menu entry `file` exists, in `dirs` or, from the sandbox, on the host.
+#[cfg(target_os = "linux")]
+fn entry_installed(dirs: &[PathBuf], sandbox: bool, file: &str) -> bool {
+    if file.contains('/') {
+        return false;
+    }
+    dirs.iter().any(|d| d.join(file).is_file())
+        || (sandbox
+            && host_entry_dirs().into_iter().any(|d| {
+                let path = d.join(file);
+                path.to_str().is_some_and(|p| {
+                    crate::process::capture("flatpak-spawn", &["--host", "test", "-f", p], std::time::Duration::from_secs(5)).is_some()
+                })
+            }))
 }
 
 /// The first `<id>.desktop` among `dirs` that lists file types, with them.
@@ -231,6 +291,24 @@ pub fn set_default(app: &CraftApp) -> Result<String, String> {
     let list = user_list_path().ok_or_else(|| format!("Couldn't set {} as the default: no home folder", app.name))?;
     write_defaults(&list, &desktop_id, &types).map_err(|e| format!("Couldn't set {} as the default: {e}", app.name))?;
     log::info!("{}: default for {} in {} (from {})", app.id, types.join(";"), list.display(), entry.display());
+    let current = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    let higher: Vec<(PathBuf, String)> =
+        desktop_lists(&list, &current).into_iter().filter_map(|p| std::fs::read_to_string(&p).ok().map(|text| (p, text))).collect();
+    let kept = overridden(&higher, &desktop_id, &types, |id| entry_installed(&dirs, sandbox, id));
+    if let Some((_, first)) = kept.first() {
+        for (t, path) in &kept {
+            log::warn!("{}: {} still decides {t}", app.id, path.display());
+        }
+        let which = match types.len() {
+            1 => "its file type".to_string(),
+            n => format!("{} of its {n} file types", kept.len()),
+        };
+        return Err(format!(
+            "{} isn't the default yet: {} comes first and still opens {which} in another app. Change that in your desktop's settings",
+            app.name,
+            first.display()
+        ));
+    }
     Ok(match types.len() {
         1 => format!("{} now opens its file type by default", app.name),
         n => format!("{} now opens its {n} file types by default", app.name),
@@ -302,7 +380,7 @@ mod tests {
             out,
             format!(
                 "# mine\n[Added Associations]\ntext/csv=calc.desktop;\n\n[Default Applications]\n\
-                 x-scheme-handler/https=brave.desktop;\ntext/csv={ID};\ntext/tab-separated-values={ID};\n\n\
+                 x-scheme-handler/https=brave.desktop;\ntext/csv={ID};calc.desktop;\ntext/tab-separated-values={ID};\n\n\
                  [Removed Associations]\nimage/png=gimp.desktop;\n"
             )
         );
@@ -321,6 +399,39 @@ mod tests {
                  [Default Applications]\ntext/csv={ID};\ntext/tab-separated-values={ID};\n"
             )
         );
+    }
+
+    #[test]
+    fn keeps_a_types_other_apps_as_fallbacks() {
+        let list = format!("[Default Applications]\ntext/csv=calc.desktop;{ID};gedit.desktop\n");
+        let out = set_defaults(&list, ID, &types(&["text/csv"]));
+        assert_eq!(out, format!("[Default Applications]\ntext/csv={ID};calc.desktop;gedit.desktop;\n"));
+        assert_eq!(set_defaults(&out, ID, &types(&["text/csv"])), out);
+    }
+
+    #[test]
+    fn names_the_desktop_lists_that_come_first() {
+        let list = Path::new("/c/mimeapps.list");
+        assert_eq!(desktop_lists(list, "ubuntu:GNOME"), [PathBuf::from("/c/ubuntu-mimeapps.list"), PathBuf::from("/c/gnome-mimeapps.list")]);
+        assert!(desktop_lists(list, "").is_empty());
+        assert!(desktop_lists(list, "../x").is_empty());
+    }
+
+    /// Only a list whose winner is another installed app keeps a type from the new default.
+    #[test]
+    fn reports_the_types_a_higher_list_still_decides() {
+        let higher = [
+            (PathBuf::from("a"), "[Default Applications]\ntext/csv=gone.desktop;\nimage/png=gone.desktop;\n".to_string()),
+            (
+                PathBuf::from("b"),
+                format!(
+                    "[Default Applications]\ntext/csv=calc.desktop;\nimage/gif={ID};calc.desktop;\n[Added Associations]\ntext/plain=calc.desktop;\n"
+                ),
+            ),
+        ];
+        let all = types(&["text/csv", "image/png", "image/gif", "text/plain"]);
+        let kept = overridden(&higher, ID, &all, |id| id == "calc.desktop");
+        assert_eq!(kept, [("text/csv".to_string(), Path::new("b"))]);
     }
 
     #[test]
