@@ -272,6 +272,8 @@ enum RendererAttempt {
     OpenGl,
     #[cfg(windows)]
     Software,
+    #[cfg(windows)]
+    SoftwareOpenGl,
 }
 
 impl RendererAttempt {
@@ -282,6 +284,8 @@ impl RendererAttempt {
             Self::OpenGl => Some(eframe::wgpu::Backends::GL),
             #[cfg(windows)]
             Self::Software => Some(eframe::wgpu::Backends::DX12),
+            #[cfg(windows)]
+            Self::SoftwareOpenGl => Some(eframe::wgpu::Backends::GL),
         }
     }
 
@@ -289,7 +293,7 @@ impl RendererAttempt {
     fn accepts(self, device_type: eframe::wgpu::DeviceType) -> bool {
         let software = device_type == eframe::wgpu::DeviceType::Cpu;
         match self {
-            Self::Software => software,
+            Self::Software | Self::SoftwareOpenGl => software,
             Self::Default | Self::OpenGl => !software,
         }
     }
@@ -297,9 +301,9 @@ impl RendererAttempt {
 
 /// The renderer attempts a start tries, in order, before it gives up.
 ///
-/// Windows tries hardware D3D12, hardware GL, then software D3D12. Both renderer creation and
-/// initial surface configuration errors are returned by egui-wgpu, so a broken legacy GL driver
-/// can fall back to WARP without preferring CPU rendering on machines with working hardware GL.
+/// Windows tries hardware D3D12, hardware GL, software D3D12, then software GL. Both renderer
+/// creation and initial surface configuration errors are returned by egui-wgpu, so broken drivers
+/// can fall back to software without preferring CPU rendering on machines with working hardware GL.
 /// Other platforms keep their default backend list and GL fallback (Metal alone on macOS).
 ///
 /// `WGPU_BACKEND` is the user's own choice, so a start that names one tries that alone.
@@ -416,7 +420,7 @@ fn startup_plan(named_by_env: bool) -> Vec<RendererAttempt> {
     }
     #[cfg(windows)]
     {
-        vec![RendererAttempt::Default, RendererAttempt::OpenGl, RendererAttempt::Software]
+        vec![RendererAttempt::Default, RendererAttempt::OpenGl, RendererAttempt::Software, RendererAttempt::SoftwareOpenGl]
     }
     #[cfg(target_os = "macos")]
     {
@@ -428,7 +432,7 @@ fn startup_plan(named_by_env: bool) -> Vec<RendererAttempt> {
     }
 }
 
-/// Windows tries hardware D3D12, then hardware GL, then WARP (`startup_plan`), not Vulkan:
+/// Windows tries hardware D3D12, hardware GL, WARP, then software GL (`startup_plan`), not Vulkan:
 /// Vulkan goes through vendor ICDs and third-party overlay layers, and on hybrid AMD laptops whose
 /// integrated and discrete GPUs run different driver packages (common on OEM machines, where the
 /// Adrenalin installer leaves the integrated GPU on the OEM driver) it crashes inside
@@ -1625,6 +1629,7 @@ mod tests {
         assert_eq!(backends.current(), RendererAttempt::Default);
         assert_eq!(backends.after_failure(&surface_failure()), Some(RendererAttempt::OpenGl));
         assert_eq!(backends.after_failure(&surface_failure()), Some(RendererAttempt::Software));
+        assert_eq!(backends.after_failure(&surface_failure()), Some(RendererAttempt::SoftwareOpenGl));
         assert_eq!(backends.after_failure(&surface_failure()), None);
     }
 
@@ -1659,6 +1664,7 @@ mod tests {
         assert_eq!(backends(RendererAttempt::Default), eframe::wgpu::Backends::DX12);
         assert_eq!(backends(RendererAttempt::OpenGl), eframe::wgpu::Backends::GL);
         assert_eq!(backends(RendererAttempt::Software), eframe::wgpu::Backends::DX12);
+        assert_eq!(backends(RendererAttempt::SoftwareOpenGl), eframe::wgpu::Backends::GL);
     }
 
     #[test]
@@ -1743,15 +1749,25 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn software_adapters_are_only_selected_in_the_last_attempt() {
+    fn software_adapters_are_only_selected_after_hardware_attempts() {
         use eframe::wgpu::DeviceType;
         let attempts = startup_plan(false);
         for attempt in &attempts {
             for device in [DeviceType::IntegratedGpu, DeviceType::DiscreteGpu, DeviceType::Other, DeviceType::VirtualGpu, DeviceType::Cpu] {
-                assert_eq!(attempt.accepts(device), (*attempt == RendererAttempt::Software) == (device == DeviceType::Cpu));
+                let software_attempt = matches!(attempt, RendererAttempt::Software | RendererAttempt::SoftwareOpenGl);
+                assert_eq!(attempt.accepts(device), software_attempt == (device == DeviceType::Cpu));
             }
         }
-        assert_eq!(attempts.last(), Some(&RendererAttempt::Software));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_cpu_gl_adapter_is_available_after_warp_fails() {
+        use eframe::wgpu::{Backends, DeviceType};
+        let selected = startup_plan(false)
+            .into_iter()
+            .find(|attempt| attempt.backends().unwrap_or(Backends::DX12).contains(Backends::GL) && attempt.accepts(DeviceType::Cpu));
+        assert_eq!(selected, Some(RendererAttempt::SoftwareOpenGl));
     }
 
     #[test]
