@@ -933,7 +933,8 @@ mod tests {
         let ca_inst = installed_from_flatpak(ca, &ca_rec);
         assert_eq!(ca_inst.location, "ai.storyteller.craft_anything.nightly");
         assert_eq!(ca_inst.package.as_deref(), Some("ai.storyteller.craft_anything.nightly"));
-        let ca_args = flatpak_run_args(ca, &paths, &profile, &[]).unwrap();
+        let ca_profile = ca.profile_root(&paths).unwrap();
+        let ca_args = flatpak_run_args(ca, &paths, &ca_profile, &[]).unwrap();
         assert!(ca_args.iter().any(|arg| arg == "ai.storyteller.craft_anything.nightly"));
         assert_eq!(
             classify_flatpak_inventory(&format!("ai.storyteller.craft_anything.nightly\t{version}"), &ca.flatpak_id(), &ca_rec),
