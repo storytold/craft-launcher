@@ -160,7 +160,7 @@ fn main() -> ExitCode {
     // (`StartupBackends`), so a graphics driver that fails the UI pipeline doesn't end the
     // launcher before its window appears.
     let mut backends = StartupBackends::new(eframe::wgpu::Backends::from_env().is_some());
-    let mut wayland_retries = WaylandConnectRetries::new();
+    let mut wayland_retries = WaylandConnectRetries::from_env();
     // One pass per window: where a window can't hide, closing to the tray ends its pass and the
     // launcher carries on without one until the window is asked for again.
     loop {
@@ -180,13 +180,25 @@ fn main() -> ExitCode {
             waker.set_window(None);
             if let Err(e) = result {
                 // The compositor may not be ready yet when a session restore starts the
-                // launcher: retry the same backend a few times before falling back to the
-                // next one or reporting the failure (#1705). The failure can surface while
-                // the event loop is created just as well as while the window is created.
+                // launcher: relaunch a few times before falling back to the next backend
+                // or reporting the failure (#1705). The failure can surface while the
+                // event loop is created just as well as while the window is created. A
+                // second `run_native` in this process can never work: winit lets a process
+                // create one event loop only (`EventLoopBuilder::build` sets a flag that
+                // is never cleared on native platforms), so the next attempt fails at once
+                // with "EventLoop can't be recreated". The retry is therefore a fresh
+                // process, with the budget left carried in the environment.
                 if matches!(e, eframe::Error::Winit(_) | eframe::Error::WinitEventLoop(_)) && wayland_retries.take(&e.to_string()) {
-                    log::warn!("the Wayland connection wasn't ready yet ({e}); trying again in {}s", WAYLAND_CONNECT_RETRY_DELAY.as_secs());
+                    let attempt = WAYLAND_CONNECT_RETRIES - wayland_retries.remaining();
+                    log::warn!(
+                        "the Wayland connection wasn't ready yet ({e}); relaunching in {}s (attempt {attempt} of {WAYLAND_CONNECT_RETRIES})",
+                        WAYLAND_CONNECT_RETRY_DELAY.as_secs()
+                    );
                     std::thread::sleep(WAYLAND_CONNECT_RETRY_DELAY);
-                    continue;
+                    if let Some(code) = relaunch_with_wayland_retries_left(wayland_retries.remaining()) {
+                        return code;
+                    }
+                    // Relaunching failed: fall through and report the original failure.
                 }
                 if let Some(next) = backends.after_failure(&e) {
                     log::warn!("the window didn't start: {e}; trying {next:?} instead");
@@ -322,12 +334,28 @@ impl StartupBackends {
 }
 
 /// How many times a window start that failed because the Wayland connection was not ready
-/// yet is retried.
+/// yet is retried, by relaunching the launcher.
 const WAYLAND_CONNECT_RETRIES: u8 = 3;
 
-/// How long to wait before retrying a window start that failed because the Wayland
-/// connection was not ready yet.
+/// How long to wait before relaunching after a window start that failed because the
+/// Wayland connection was not ready yet.
 const WAYLAND_CONNECT_RETRY_DELAY: Duration = Duration::from_secs(1);
+
+/// The environment a relaunched process carries its Wayland retry budget left in, so the
+/// next process knows how many attempts remain. It is the launcher's own bookkeeping, not
+/// a setting: nothing else reads it.
+const WAYLAND_RETRIES_LEFT_ENV: &str = "ARTCRAFT_LAUNCHER_WAYLAND_RETRIES_LEFT";
+
+/// Relaunches this executable with the Wayland retry budget left, waits for it, and returns
+/// its exit code. `None` when the executable cannot be relaunched at all, so the caller
+/// reports the original failure instead.
+fn relaunch_with_wayland_retries_left(retries_left: u8) -> Option<ExitCode> {
+    let exe = std::env::current_exe().ok()?;
+    let status =
+        std::process::Command::new(exe).args(std::env::args_os().skip(1)).env(WAYLAND_RETRIES_LEFT_ENV, retries_left.to_string()).status().ok()?;
+    let code = status.code().and_then(|code| u8::try_from(code).ok()).unwrap_or(1);
+    Some(ExitCode::from(code))
+}
 
 /// Retries a window start that failed because the Wayland connection was not ready yet.
 ///
@@ -338,6 +366,11 @@ const WAYLAND_CONNECT_RETRY_DELAY: Duration = Duration::from_secs(1);
 /// over a few seconds cover a session restore; anything else fails the same way on every
 /// backend, so only this failure earns another attempt, and the budget is bounded so a start
 /// that can never succeed still ends.
+///
+/// The retry is a fresh process, not another `run_native` in this one: winit lets a process
+/// create one event loop only, so a second start in the same process fails at once with
+/// "EventLoop can't be recreated" instead of connecting again. The budget left travels in
+/// the environment, so a relaunched process knows how many attempts remain.
 struct WaylandConnectRetries {
     /// Attempts left, not counting the attempt that just failed.
     remaining: u8,
@@ -346,6 +379,17 @@ struct WaylandConnectRetries {
 impl WaylandConnectRetries {
     fn new() -> Self {
         Self { remaining: WAYLAND_CONNECT_RETRIES }
+    }
+
+    /// The budget a process starts with: the full budget, unless a relaunched process
+    /// carries fewer attempts left in the environment.
+    fn from_env() -> Self {
+        Self { remaining: wayland_retries_left_from_env(std::env::var(WAYLAND_RETRIES_LEFT_ENV).ok().as_deref()) }
+    }
+
+    /// Attempts left, not counting the attempt that just failed.
+    fn remaining(&self) -> u8 {
+        self.remaining
     }
 
     /// Whether the failed start earns another attempt: its message is the early Wayland
@@ -360,6 +404,12 @@ impl WaylandConnectRetries {
         self.remaining -= 1;
         true
     }
+}
+
+/// Retries left from the environment value a relaunched process carries: the number it
+/// names, clamped to the budget, or the full budget when it names nothing usable.
+fn wayland_retries_left_from_env(value: Option<&str>) -> u8 {
+    value.and_then(|value| value.parse::<u8>().ok()).map_or(WAYLAND_CONNECT_RETRIES, |left| left.min(WAYLAND_CONNECT_RETRIES))
 }
 
 /// Whether a failed window start's message is the Wayland connection failing before the
@@ -1696,6 +1746,20 @@ mod tests {
         let broken_pipe = "winit EventLoopError: os error at /home/runner/.cargo/git/checkouts/winit-0b02aa607dc0343f/a517b38/src/platform_impl/linux/wayland/event_loop/mod.rs:93: Backend error: Io error: Broken pipe (os error 32)";
         let mut retries = WaylandConnectRetries::new();
         assert!(retries.take(broken_pipe));
+    }
+
+    /// A relaunched process reads the budget left from the environment: the number it
+    /// names, clamped to the budget, or the full budget when it names nothing usable (#1705).
+    #[test]
+    fn a_relaunched_process_reads_its_wayland_retry_budget_from_the_environment() {
+        assert_eq!(wayland_retries_left_from_env(None), WAYLAND_CONNECT_RETRIES);
+        assert_eq!(wayland_retries_left_from_env(Some("2")), 2);
+        assert_eq!(wayland_retries_left_from_env(Some("0")), 0);
+        // More than the budget is still only the budget, and a value that is not a number
+        // is the full budget rather than a start that never retries.
+        assert_eq!(wayland_retries_left_from_env(Some("99")), WAYLAND_CONNECT_RETRIES);
+        assert_eq!(wayland_retries_left_from_env(Some("abc")), WAYLAND_CONNECT_RETRIES);
+        assert_eq!(wayland_retries_left_from_env(Some("")), WAYLAND_CONNECT_RETRIES);
     }
 
     /// The fallback is OpenGL wherever it exists, never Vulkan (`wgpu_options` says why).
