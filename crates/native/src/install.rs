@@ -168,17 +168,24 @@ pub fn install_at(
     job: &mut Job<'_>,
     commit: RecordCommit<'_>,
 ) -> Result<Option<Record>, String> {
-    install_at_with_profile(InstallRequest { app, release, asset, kind, existing, previous, signature: None }, job, commit, None, None)
+    install_at_with_profile(
+        InstallRequest { app, release, asset, kind, existing, previous, signature: None, still_selected: None },
+        job,
+        commit,
+        None,
+        None,
+    )
 }
 
+/// `still_selected` is asked once the job has its download turn, before any package request: a
+/// selection that changed while the job waited in line is refused, never downloaded.
 pub(crate) fn install_nightly_at(
-    verified: &crate::nightly::VerifiedRelease,
-    artifact: &crate::nightly::VerifiedArtifact,
-    existing: Option<&Installed>,
-    previous: Option<&Record>,
+    (verified, artifact): (&crate::nightly::VerifiedRelease, &crate::nightly::VerifiedArtifact),
+    (existing, previous): (Option<&Installed>, Option<&Record>),
     job: &mut Job<'_>,
     commit: RecordCommit<'_>,
     lease: &crate::nightly_transaction::Lease,
+    still_selected: &dyn Fn() -> Result<(), String>,
 ) -> Result<Option<Record>, String> {
     let profile = verified.adapter();
     let app = CraftApp::by_id(profile.app()).ok_or("The nightly profile has no known app.")?;
@@ -190,6 +197,7 @@ pub(crate) fn install_nightly_at(
         existing,
         previous,
         signature: artifact.signature.as_ref(),
+        still_selected: Some(still_selected),
     };
     install_at_with_profile(request, job, commit, Some(profile), Some(lease))
 }
@@ -202,6 +210,8 @@ struct InstallRequest<'a> {
     existing: Option<&'a Installed>,
     previous: Option<&'a Record>,
     signature: Option<&'a artcraft_launcher_core::nightly::Download>,
+    /// Asked after the download turn, before any package request (Nightly only).
+    still_selected: Option<&'a dyn Fn() -> Result<(), String>>,
 }
 
 fn install_at_with_profile(
@@ -211,7 +221,7 @@ fn install_at_with_profile(
     profile: Option<crate::nightly_profile::Adapter>,
     #[allow(unused_variables)] lease: Option<&crate::nightly_transaction::Lease>,
 ) -> Result<Option<Record>, String> {
-    let InstallRequest { app, release, asset, kind, existing, previous, signature } = request;
+    let InstallRequest { app, release, asset, kind, existing, previous, signature, still_selected } = request;
     if let Some(profile) = profile {
         // A typed caller cannot accidentally inherit stable destinations, package batches or
         // unrecorded-file replacement permission. Refuse before download or filesystem writes.
@@ -289,6 +299,11 @@ fn install_at_with_profile(
     #[cfg_attr(not(windows), allow(unused_variables))]
     let (rollback, file, sha256) = {
         let _turn = download_turn(app, asset, job)?;
+        #[cfg(test)]
+        review_after_download_turn();
+        if let Some(still_selected) = still_selected {
+            still_selected()?;
+        }
         // The package to put back comes first: without it, nothing is removed.
         let rollback = match job.downgrade {
             Some(Downgrade::Reinstall { previous, asset }) => {
@@ -1365,6 +1380,20 @@ pub fn failed_in_shared_call(error: &str) -> bool {
 
 /// Apps download one at a time, in the order they are on screen; the others wait their turn here.
 pub static DOWNLOADS: crate::downloads::Downloads = crate::downloads::Downloads::new();
+
+#[cfg(test)]
+thread_local! {
+    /// Runs once on the job's thread after it gets its download turn, before any package request.
+    pub(crate) static REVIEW_AFTER_DOWNLOAD_TURN: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = std::cell::RefCell::new(None);
+}
+#[cfg(test)]
+fn review_after_download_turn() {
+    REVIEW_AFTER_DOWNLOAD_TURN.with(|hook| {
+        if let Some(hook) = hook.borrow_mut().take() {
+            hook();
+        }
+    });
+}
 
 /// The system's installer runs one job at a time; the others wait their turn here. The backend
 /// starts each batch of installs (an "update all") with [`Queue::gather`] on it.

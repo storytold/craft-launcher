@@ -44,38 +44,53 @@ impl VerifiedRelease {
         record: Option<&Record>,
         system: &crate::install::SystemKinds,
     ) -> Option<&VerifiedArtifact> {
-        if self.adapter.os() != Os::Linux {
-            return self.artifacts.first();
-        }
-        if existing.is_some() || record.is_some() {
-            let installed_kind = record.map(|r| r.kind).or_else(|| {
-                existing.and_then(|e| match e.source {
-                    InstallSource::Flatpak => Some(PackageKind::Flatpak),
-                    InstallSource::Deb => Some(PackageKind::Deb),
-                    InstallSource::Rpm => Some(PackageKind::Rpm),
-                    InstallSource::Pacman => Some(PackageKind::ArchPkg),
-                    InstallSource::AppImage => Some(PackageKind::AppImage),
-                    _ => None,
-                })
-            })?;
-            if installed_kind == PackageKind::ArchPkg && !system.can_pacman {
-                return None;
-            }
-            return self.artifacts.iter().find(|artifact| artifact.kind == installed_kind);
-        }
-        let can_use = |kind: PackageKind| -> bool {
-            if kind == PackageKind::ArchPkg { system.can_pacman } else { kind == PackageKind::TarGz || system.available.contains(&kind) }
-        };
-        if !preferred.is_empty()
-            && let Some(found) =
-                preferred.iter().copied().filter(|kind| can_use(*kind)).find_map(|kind| self.artifacts.iter().find(|artifact| artifact.kind == kind))
-        {
-            return Some(found);
-        }
-        const LINUX_DEFAULT_ORDER: [PackageKind; 6] =
-            [PackageKind::Flatpak, PackageKind::Deb, PackageKind::Rpm, PackageKind::ArchPkg, PackageKind::AppImage, PackageKind::TarGz];
-        LINUX_DEFAULT_ORDER.into_iter().filter(|kind| can_use(*kind)).find_map(|kind| self.artifacts.iter().find(|artifact| artifact.kind == kind))
+        let available: Vec<_> = self.artifacts.iter().map(|artifact| artifact.kind).collect();
+        let kind = select_kind(&available, self.adapter.os(), preferred, existing, record, system)?;
+        self.artifacts.iter().find(|artifact| artifact.kind == kind)
     }
+}
+
+/// One format policy for catalog eligibility and verified installs. This returns a kind only;
+/// it cannot create descriptor, signature or installation authority.
+pub(crate) fn select_kind(
+    available: &[PackageKind],
+    os: Os,
+    preferred: &[PackageKind],
+    existing: Option<&Installed>,
+    record: Option<&Record>,
+    system: &crate::install::SystemKinds,
+) -> Option<PackageKind> {
+    if os != Os::Linux {
+        return available.first().copied();
+    }
+    if existing.is_some() || record.is_some() {
+        let installed_kind = record.map(|r| r.kind).or_else(|| {
+            existing.and_then(|e| match e.source {
+                InstallSource::Flatpak => Some(PackageKind::Flatpak),
+                InstallSource::Deb => Some(PackageKind::Deb),
+                InstallSource::Rpm => Some(PackageKind::Rpm),
+                InstallSource::Pacman => Some(PackageKind::ArchPkg),
+                InstallSource::AppImage => Some(PackageKind::AppImage),
+                _ => None,
+            })
+        })?;
+        if installed_kind == PackageKind::ArchPkg && !system.can_pacman {
+            return None;
+        }
+        return available.contains(&installed_kind).then_some(installed_kind);
+    }
+    let can_use = |kind: PackageKind| -> bool {
+        if kind == PackageKind::ArchPkg { system.can_pacman } else { kind == PackageKind::TarGz || system.available.contains(&kind) }
+    };
+    if !preferred.is_empty()
+        && let Some(found) =
+            preferred.iter().copied().filter(|kind| can_use(*kind)).find_map(|kind| available.iter().copied().find(|available| *available == kind))
+    {
+        return Some(found);
+    }
+    const LINUX_DEFAULT_ORDER: [PackageKind; 6] =
+        [PackageKind::Flatpak, PackageKind::Deb, PackageKind::Rpm, PackageKind::ArchPkg, PackageKind::AppImage, PackageKind::TarGz];
+    LINUX_DEFAULT_ORDER.into_iter().filter(|kind| can_use(*kind)).find_map(|kind| available.iter().copied().find(|available| *available == kind))
 }
 
 fn collect_artifacts(

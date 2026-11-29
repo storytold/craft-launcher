@@ -1255,3 +1255,240 @@ fn changed_descriptor_metadata_on_same_tag_does_not_reuse_old_token() {
     );
     assert_eq!(calls, 1);
 }
+
+#[test]
+fn review_omission_matches_repository_identity_and_expires_from_publication() {
+    let now = NOW + 2 * 3600 - 60;
+    let mut feed = artcraft_launcher_core::feed::Feed {
+        channel_aware: true,
+        last_fetched: Some(NOW),
+        nightly_absences: [(app().id.into(), "Storytold/PhotoCraft".into())].into(),
+        ..Default::default()
+    };
+    assert_eq!(catalog_omission_time(&feed, app(), now), Some(NOW));
+    feed.nightly_absences.insert(app().id.into(), "another/photocraft".into());
+    assert!(!catalog_not_listed(&feed, app(), now));
+    let mut state = State::default();
+    state.outcome("app", now, &Outcome::NotListed { published_at: NOW });
+    assert!(state.fresh("app", now));
+    assert!(!state.fresh("app", now + 61), "replaying an omission does not give it a new lifetime");
+    assert_eq!(state.record("app").verified_at, Some(NOW));
+}
+
+#[test]
+fn review_followup_live_and_replayed_omissions_share_one_expiry_boundary() {
+    let feed = artcraft_launcher_core::feed::Feed {
+        channel_aware: true,
+        last_fetched: Some(NOW),
+        nightly_absences: [(app().id.into(), app().repo.into())].into(),
+        ..Default::default()
+    };
+    for age in [0, 2 * 3600 - 1, 2 * 3600, 2 * 3600 + 1] {
+        let now = NOW + age;
+        let accepted = catalog_omission_time(&feed, app(), now).is_some();
+        let mut state = State::default();
+        let record = state.outcome("app", now, &Outcome::NotListed { published_at: NOW });
+        assert_eq!(accepted, record.complete, "age {age}: an omission the sweep accepts must also be a complete result");
+        assert_eq!(accepted, state.fresh("app", now), "age {age}");
+        assert_eq!(accepted, record.status(true).valid_until.is_some_and(|until| now <= until), "age {age}");
+    }
+}
+
+#[test]
+fn review_followup_expiry_revalidation_keeps_the_coalescing_window() {
+    let keys = vec!["app".to_string()];
+    let expiries: BTreeMap<String, i64> = [("app".to_string(), NOW)].into();
+    let mut state = State::default();
+    assert_eq!(state.begin_at(&keys, &BTreeSet::new(), &expiries, NOW - 1, true, true), keys);
+    state.attempt("app", NOW - 1);
+    state.finish();
+    for manual in [true, false] {
+        assert!(
+            state.begin_at(&keys, &BTreeSet::new(), &expiries, NOW + 1, manual, true).is_empty(),
+            "manual={manual}: an expiry right after a check does not start a second sweep inside the coalescing window"
+        );
+    }
+    assert_eq!(state.begin_at(&keys, &BTreeSet::new(), &expiries, NOW - 1 + 60, false, true), keys, "the automatic expiry wakeup still runs");
+    state.attempt("app", NOW + 59);
+    state.finish();
+    assert!(state.begin_at(&keys, &BTreeSet::new(), &expiries, NOW + 200, false, true).is_empty(), "one revalidation per expiry");
+}
+
+#[test]
+fn review_startup_survives_failed_scheduling_save_and_retries_transient_failures() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = Paths::under(&temp.path().canonicalize().unwrap()).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+    let keys = vec!["app".to_string()];
+    let mut original = State::default();
+    original.begin(&keys, &Default::default(), NOW, false, true);
+    original.attempt("app", NOW);
+    original.persist_outcome(&paths, "app", NOW, &Outcome::Indeterminate(failure("temporarily offline"))).unwrap();
+    let mut restarted = State::load(&paths);
+    assert_eq!(restarted.begin(&keys, &Default::default(), NOW + 1, false, true), keys);
+    // A failed save releases the sweep without ever entering the catalog worker.
+    restarted.finish();
+    assert_eq!(restarted.begin(&keys, &Default::default(), NOW + 2, false, true), keys);
+    restarted.catalog_started();
+    restarted.attempt("app", NOW + 2);
+    restarted.finish();
+    assert!(restarted.begin(&keys, &Default::default(), NOW + 3, false, true).is_empty());
+}
+
+#[test]
+fn review_verification_deadline_is_exact_durable_and_independent_of_catalog_cadence() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = Paths::under(&temp.path().canonicalize().unwrap()).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+    let (feed, _, _) = catalog_fixture(&tag(20), true);
+    let listing = catalog_listing(&feed, app(), None).unwrap();
+    let mut state = State::default();
+    state.persist_outcome(&paths, "app", NOW, &Outcome::Listed(Box::new(listing.clone()))).unwrap();
+    state
+        .persist_outcome(
+            &paths,
+            "app",
+            NOW,
+            &Outcome::VerificationFailed {
+                tag: tag(20),
+                error: NightlyHttpError { why: "limited".into(), retry_at: Some(NOW + 3600), over_budget: false },
+            },
+        )
+        .unwrap();
+    let mut reloaded = State::load(&paths);
+    assert!(reloaded.backoff(NOW + 1).is_none());
+    assert!(reloaded.record("app").verification_retry(&tag(20), NOW + 1).is_some());
+    assert!(reloaded.record("app").verification_retry(&tag(30), NOW + 1).is_none());
+    assert!(reloaded.record("app").verification_retry(&tag(20), NOW + 3601).is_none());
+    reloaded.persist_outcome(&paths, "app", NOW + 1, &Outcome::Listed(Box::new(listing))).unwrap();
+    assert!(reloaded.fresh("app", NOW + 1));
+    assert!(reloaded.record("app").verification_retry(&tag(20), NOW + 1).is_some(), "catalog refresh cannot clear descriptor backoff");
+}
+
+/// Authored old-format fixture: deliberately not serialized from the current `Record`.
+/// The old writer had no `verification` key, including when its value would be null today.
+pub(crate) fn legacy_scheduling_fixture(now: i64) -> String {
+    let until = now + 3600;
+    format!(
+        r#"{{"records":{{
+        "craft-nightly/v1:storytold/photocraft:photocraft:Linux:X64:PhotoCraftLinuxV1":{{
+            "attempted_at":{now},"verified_at":{now},"retry_at":{until},
+            "tag":"v1.0.0-nightly.20261120.20.1.gabcdefabcdef","message":"Old GitHub Retry-After","complete":false
+        }},
+        "unrelated":{{"attempted_at":{now},"verified_at":{now},"retry_at":null,"tag":null,"message":"Retained result","complete":true}}
+    }}}}"#
+    )
+}
+
+#[test]
+fn review_legacy_generic_hold_is_removed_on_load_and_repaired_reread_without_resetting_records() {
+    for repair in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = Paths::under(&temp.path().canonicalize().unwrap()).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+        std::fs::create_dir_all(&paths.data).unwrap();
+        let fixture = legacy_scheduling_fixture(NOW);
+        let mut state = if repair {
+            std::fs::write(paths.nightly_checks(), b"unreadable old metadata").unwrap();
+            State::load(&paths)
+        } else {
+            std::fs::write(paths.nightly_checks(), &fixture).unwrap();
+            State::load(&paths)
+        };
+        std::fs::write(paths.nightly_checks(), &fixture).unwrap();
+        state.prepare(&paths).unwrap();
+        assert!(state.backoff(NOW).is_none(), "an old GitHub hold is not an ArtCraft catalog hold");
+        let mut expected: Value = serde_json::from_str(&fixture).unwrap();
+        for record in expected["records"].as_object_mut().unwrap().values_mut() {
+            record["retry_at"] = Value::Null;
+            record["verification"] = Value::Null;
+        }
+        assert_eq!(
+            serde_json::to_value(Metadata { records: state.records.clone() }).unwrap(),
+            expected,
+            "only the ambiguous legacy hold changes; identities, attempts, messages and unrelated records survive"
+        );
+    }
+}
+
+#[test]
+fn legacy_no_build_is_not_a_signed_catalog_omission() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = Paths::under(&temp.path().canonicalize().unwrap()).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+    std::fs::create_dir_all(&paths.data).unwrap();
+    let mut fixture: Value = serde_json::from_str(&legacy_scheduling_fixture(NOW)).unwrap();
+    fixture["records"]["unrelated"]["message"] = Value::Null;
+    std::fs::write(paths.nightly_checks(), serde_json::to_vec(&fixture).unwrap()).unwrap();
+    let state = State::load(&paths);
+    assert!(!state.record("unrelated").no_compatible_build());
+    assert!(!state.fresh("unrelated", NOW));
+}
+
+#[test]
+fn review_current_catalog_and_exact_build_holds_survive_load_and_repaired_reread() {
+    for repair in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = Paths::under(&temp.path().canonicalize().unwrap()).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+        let mut original = State::default();
+        original
+            .persist_outcome(
+                &paths,
+                "catalog",
+                NOW,
+                &Outcome::Indeterminate(NightlyHttpError {
+                    over_budget: false,
+                    why: "ArtCraft catalog Retry-After".into(),
+                    retry_at: Some(NOW + 120),
+                }),
+            )
+            .unwrap();
+        let (feed, _, _) = catalog_fixture(&tag(20), true);
+        original.persist_outcome(&paths, "build", NOW, &Outcome::Listed(Box::new(catalog_listing(&feed, app(), None).unwrap()))).unwrap();
+        original
+            .persist_outcome(
+                &paths,
+                "build",
+                NOW,
+                &Outcome::VerificationFailed {
+                    tag: tag(20),
+                    error: NightlyHttpError { over_budget: false, why: "descriptor Retry-After".into(), retry_at: Some(NOW + 3600) },
+                },
+            )
+            .unwrap();
+        let bytes = std::fs::read(paths.nightly_checks()).unwrap();
+        let serialized: Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(
+            serialized["records"]["catalog"].get("verification").is_some_and(Value::is_null),
+            "the current writer must distinguish explicit null from a missing legacy field"
+        );
+        let mut restored = if repair {
+            std::fs::write(paths.nightly_checks(), b"unreadable current metadata").unwrap();
+            State::load(&paths)
+        } else {
+            State::load(&paths)
+        };
+        std::fs::write(paths.nightly_checks(), bytes).unwrap();
+        restored.prepare(&paths).unwrap();
+        assert_eq!(serde_json::to_value(Metadata { records: restored.records.clone() }).unwrap(), serialized);
+        assert_eq!(restored.backoff(NOW), original.backoff(NOW));
+        assert_eq!(restored.record("build").verification_retry(&tag(20), NOW), original.record("build").verification_retry(&tag(20), NOW));
+    }
+}
+
+#[test]
+fn review_record_status_bounds_match_build_and_absence_freshness_without_promoting_rollback_or_stale_records() {
+    for verified_at in [1_000_000, i64::MAX - 1] {
+        for tag in [None, Some("v1.0.0-nightly.20261120.20.1.gabcdefabcdef".to_owned())] {
+            let mut state = State::default();
+            state.records.insert("app/platform".into(), Record { verified_at: Some(verified_at), complete: true, tag, ..Default::default() });
+            let status = state.record("app/platform").status(state.fresh("app/platform", verified_at));
+            let until = status.valid_until.unwrap();
+            assert!(state.fresh("app/platform", until));
+            assert!(status.current_verified_at(until).is_some());
+            if let Some(next) = until.checked_add(1) {
+                assert!(!state.fresh("app/platform", next));
+                assert!(status.current_verified_at(next).is_none());
+            }
+            assert!(status.current_verified_at(verified_at - 1).is_none());
+            let stale = NightlyStatus { stale: true, ..status };
+            assert!(stale.current_verified_at(verified_at).is_none());
+        }
+    }
+}

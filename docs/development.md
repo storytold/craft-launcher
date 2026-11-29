@@ -29,6 +29,7 @@ The product name in user-facing text is ArtCraft Launcher, and the suite is the 
 
 - Errors use each crate's error type and `?`. Production crate roots (`lib.rs`, each binary's `main.rs`, `xtask`) carry `#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]`.
 - Release parsing and asset picking in `core` are tested with real GitHub release JSON fixtures, small and committed under `crates/core/tests/fixtures/`.
+- `artcraft-launcher-native`'s `test-support` feature (off by default) exposes `backend::test_support`, a real Developer Builds backend with an in-memory transport, so `ui-egui` tests (its only user, a non-wasm dev-dependency) are driven by events Native produces. Production, desktop and wasm builds never enable it.
 
 ## Look and feel
 

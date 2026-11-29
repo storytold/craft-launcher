@@ -147,6 +147,7 @@ struct Shared {
     waker: Waker,
     latest: Mutex<HashMap<String, Release>>,
     nightly_verified: Mutex<HashMap<String, crate::nightly::VerifiedRelease>>,
+    nightly_listings: Mutex<HashMap<String, crate::nightly_lookup::Listing>>,
     nightly_state: Mutex<crate::nightly_lookup::State>,
     #[cfg(test)]
     nightly_detection_observer: Mutex<Option<ReviewDetectionHook>>,
@@ -564,6 +565,7 @@ impl NativeBackend {
             waker,
             latest: Mutex::new(HashMap::new()),
             nightly_verified: Mutex::new(HashMap::new()),
+            nightly_listings: Mutex::new(HashMap::new()),
             nightly_state: Mutex::new(if channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
                 crate::nightly_lookup::State::load(&paths)
             } else {
@@ -709,7 +711,10 @@ impl NativeBackend {
 
     fn replay_cache(&self) {
         if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
-            return; // A stable feed or cached beta is never a nightly fallback.
+            if let Some(feed) = load_signed_nightly_feed(&self.paths) {
+                self.replay_nightly_feed(&feed);
+            }
+            return; // Never use Stable, beta, release pages or descriptors for background discovery.
         }
         let options = self.options();
         let pre = options.prereleases;
@@ -727,6 +732,48 @@ impl NativeBackend {
         }
         if let Some(n) = crate::notices::load(None, &self.paths, now) {
             self.shared.emit(Event::Notices { announcements: n.announcements, alerts: n.alerts });
+        }
+    }
+
+    fn replay_nightly_feed(&self, feed: &Feed) {
+        for app in self.nightly_apps() {
+            let Some(platform) = self.platform else { continue };
+            let _reporting = self.shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
+            let options = self.shared.options.lock().unwrap_or_else(PoisonError::into_inner);
+            let state = self.shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner);
+            let now = crate::now();
+            let key = crate::nightly_lookup::key(&app, platform);
+            let previous = state.record(&key).tag;
+            let latest = if let Some(listing) = crate::nightly_lookup::catalog_listing(feed, &app, previous.as_deref()) {
+                self.shared.nightly_listings.lock().unwrap_or_else(PoisonError::into_inner).insert(app.id.into(), listing.clone());
+                self.shared.store_latest(app.id, &listing.release);
+                LatestRelease::Found(listing.release)
+            } else if crate::nightly_lookup::catalog_not_listed(feed, &app, now) {
+                self.shared.nightly_listings.lock().unwrap_or_else(PoisonError::into_inner).remove(app.id);
+                self.shared.nightly_verified.lock().unwrap_or_else(PoisonError::into_inner).remove(app.id);
+                if self.shared.latest.lock().unwrap_or_else(PoisonError::into_inner).remove(app.id).is_some() {
+                    self.shared.invalidate_download_size(app.id);
+                }
+                LatestRelease::None
+            } else {
+                continue;
+            };
+            let installable = nightly_installable(
+                &app,
+                &self.shared,
+                Some(platform),
+                &options,
+                &self.shared.last_system_kinds(),
+                options.nightly_enabled && nightly_offer_ready(&app, &self.shared, platform, &state, now),
+            );
+            self.shared.emit_all([
+                Event::Installable { app: app.id.into(), installable },
+                Event::Latest { app: app.id.into(), latest, from: Origin::ArtCraftApi },
+                Event::NightlyStatus {
+                    app: app.id.into(),
+                    status: nightly_status_with_state(&app, &self.shared, platform, &state, options.nightly_enabled, now),
+                },
+            ]);
         }
     }
 
@@ -804,20 +851,16 @@ impl NativeBackend {
         // A coalesced worker may have published since scheduling sampled its clock.
         // Sample only after observing its state; genuine clock rollback stays stale.
         let now = clock();
-        let tokens = self.shared.nightly_verified.lock().unwrap_or_else(PoisonError::into_inner);
         self.shared.emit_all(apps.into_iter().flat_map(|app| {
             let key = crate::nightly_lookup::key(&app, platform);
             let record = state.record(&key);
-            let fresh = options.nightly_enabled && state.fresh(&key, now);
-            let no_build = fresh && record.no_compatible_build();
-            // Only a completed absence can be replayed without a token. Never replay a
-            // cached offer; publish the same explicit negative answer as a live check.
-            let status = record.status(no_build || (fresh && tokens.contains_key(app.id)));
+            let status = nightly_status_with_state(&app, &self.shared, platform, &state, options.nightly_enabled, now);
+            let no_build = !status.stale && record.no_compatible_build();
             no_build
                 .then(|| {
                     [
                         Event::Installable { app: app.id.into(), installable: false },
-                        Event::Latest { app: app.id.into(), latest: LatestRelease::None, from: Origin::GitHub },
+                        Event::Latest { app: app.id.into(), latest: LatestRelease::None, from: Origin::ArtCraftApi },
                     ]
                 })
                 .into_iter()
@@ -830,8 +873,7 @@ impl NativeBackend {
         self.check_nightly_at(manual, crate::now());
     }
 
-    // One signed catalog snapshot supplies all due Nightly candidates; the same descriptor and
-    // platform checks still apply. GitHub enumeration remains the bounded fallback.
+    // Background discovery only lists signed ArtCraft metadata. GitHub is used on install, never as a fallback.
     fn check_nightly_at(&self, manual: bool, now: i64) {
         let Some(platform) = self.platform else { return };
         let apps = self.nightly_apps();
@@ -858,9 +900,14 @@ impl NativeBackend {
                     self.shared.emit_all(
                         apps.iter()
                             .map(|app| {
-                                let key = crate::nightly_lookup::key(app, platform);
-                                let installable =
-                                    nightly_installable(app, &self.shared, Some(platform), &options, &system, state.fresh_build(&key, now));
+                                let installable = nightly_installable(
+                                    app,
+                                    &self.shared,
+                                    Some(platform),
+                                    &options,
+                                    &system,
+                                    nightly_offer_ready(app, &self.shared, platform, &state, now),
+                                );
                                 Event::Installable { app: app.id.into(), installable }
                             })
                             .chain([Event::NightlyScheduling { app: sweep_app.into(), result: Ok(()) }]),
@@ -884,7 +931,15 @@ impl NativeBackend {
                     return;
                 }
             }
-            let chosen = state.begin(&keys, &installed, now, manual, true);
+            // A signed offer or omission that expired since its last check is revalidated before its cadence.
+            let expiries: std::collections::BTreeMap<String, i64> = apps
+                .iter()
+                .filter_map(|app| {
+                    let until = nightly_status_with_state(app, &self.shared, platform, &state, true, now).valid_until?;
+                    Some((crate::nightly_lookup::key(app, platform), until))
+                })
+                .collect();
+            let chosen = state.begin_at(&keys, &installed, &expiries, now, manual, true);
             if chosen.is_empty() {
                 drop(state);
                 drop(options);
@@ -929,117 +984,59 @@ impl NativeBackend {
                     && shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner).generation == generation
             };
             // One signed catalog fetch (document + detached signature) for the entire roster.
-            let catalog = enabled().then(|| http.as_ref().and_then(|http| nightly_catalog(http, &paths, &shared, &enabled))).flatten();
-            // One sweep and one request at a time. All admitted app lookups share this deadline.
-            let started = Instant::now();
-            let mut discovery_fallbacks = 0;
-            let mut deferred = Vec::new();
-            let mut used_github = false;
-            let mut used_catalog = false;
-            let mut github_blocked = false;
-            // `begin` decided the order: installed copies first, then the front of the queue.
-            let by_key: std::collections::BTreeMap<String, CraftApp> =
-                apps.into_iter().map(|app| (crate::nightly_lookup::key(&app, platform), app)).collect();
-            // Preserve installed-first priority, then prefer catalog candidates in each group.
-            let mut chosen = chosen;
-            if let Some(feed) = &catalog {
-                let state = shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner);
-                chosen.sort_by_key(|key| {
-                    (
-                        !installed.contains(key),
-                        by_key
-                            .get(key)
-                            .is_none_or(|app| crate::nightly_lookup::catalog_candidate(feed, app, now, state.record(key).tag.as_deref()).is_none()),
-                    )
-                });
+            let (catalog, held, retry) = match http.as_ref() {
+                Some(http) if enabled() => nightly_catalog(http, &paths, &shared, &enabled),
+                _ => (None, false, None),
+            };
+            {
+                let mut state = shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner);
+                // A request the ArtCraft throttle held was never sent: its cached answer is shown,
+                // but it is not this process's catalog revalidation.
+                if let Some(until) = retry {
+                    state.hold_catalog(until);
+                }
+                if !held && catalog.is_some() {
+                    state.catalog_started();
+                }
             }
-            // When the launcher's own budget held this sweep back, so the page can say it is waiting
-            // for GitHub instead of reporting a finished check that found nothing.
-            let mut held_back_until = None;
+            let mut used_catalog = false;
+            let mut deferred = false;
             if http.is_none() && enabled() {
                 shared.emit(Event::Notice { app: sweep_app.into(), result: Err("Secure Nightly connections are unavailable.".into()) });
-                held_back_until = Some(crate::now().saturating_add(60));
             }
-            for (index, key) in chosen.iter().enumerate() {
-                let Some(app) = by_key.get(key).copied() else { continue };
+            for key in chosen {
+                let Some(app) = apps.iter().find(|app| crate::nightly_lookup::key(app, platform) == key) else { continue };
                 if !enabled() {
                     break;
                 }
-                // The user's own check outranks a background one; an installed copy outranks an app
-                // nobody has installed, which is what keeps discovery inside its budget.
-                let priority = if manual {
-                    Priority::User
-                } else if installed.contains(key) {
-                    Priority::Installed
-                } else {
-                    Priority::Discovery
-                };
-                let backoff = shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner).backoff(crate::now());
-                let previous_tag = shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner).record(key).tag;
-                let candidate =
-                    catalog.as_ref().and_then(|feed| crate::nightly_lookup::catalog_candidate(feed, &app, crate::now(), previous_tag.as_deref()));
-                let previous = shared.nightly_verified.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
-                let Some(http) = &http else {
-                    shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner).defer(key);
-                    deferred.push(key.clone());
-                    continue;
-                };
-                let mut before_lookup = || {
-                    let options = shared.options.lock().unwrap_or_else(PoisonError::into_inner);
-                    let mut state = shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner);
-                    let error = |why: String| crate::http::NightlyHttpError { over_budget: false, why, retry_at: None };
-                    if !options.nightly_enabled || state.generation != generation {
-                        return Err(error("Developer build discovery was turned off.".into()));
-                    }
-                    state.attempt(key, crate::now());
-                    state.save(&paths).map_err(error)
-                };
-                let policy = crate::nightly_lookup::LookupPolicy {
-                    candidate,
-                    previous: previous.as_ref(),
-                    backoff,
-                    github_blocked,
-                    before_lookup: &mut before_lookup,
-                    manual,
-                    installed: installed.contains(key),
-                    fallback_used: &mut discovery_fallbacks,
-                };
-                let Some((outcome, origin)) = crate::nightly_lookup::lookup_prefer_catalog(
-                    &app,
-                    platform,
-                    now,
-                    policy,
-                    &mut |url, max, timeout, now| http.nightly_get_as(url, max, timeout, now, priority),
-                    &|| started.elapsed(),
-                    &enabled,
-                ) else {
-                    shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner).defer(key);
-                    deferred.push(key.clone());
-                    continue;
-                };
-                if let crate::nightly_lookup::Outcome::Indeterminate(error) = &outcome
-                    && error.over_budget
-                {
-                    let mut state = shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner);
-                    state.defer(key);
-                    deferred.push(key.clone());
-                    if started.elapsed() >= crate::nightly_lookup::MAX_TIME {
-                        for later in &chosen[index + 1..] {
-                            state.defer(later);
-                            deferred.push(later.clone());
-                        }
-                        break;
-                    }
-                    // A GitHub-only quota refusal does not consume static catalog results.
-                    github_blocked = true;
-                    held_back_until = http.nightly_budget_retry_at(priority, crate::now());
+                if http.is_none() {
+                    shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner).defer(&key);
                     continue;
                 }
-                used_github |= origin == Origin::GitHub;
-                used_catalog |= origin == Origin::ArtCraftApi;
-                finish_nightly_result(&app, platform, generation, outcome, origin, &shared, &paths);
+                let previous = shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner).record(&key).tag;
+                let listing = catalog.as_ref().and_then(|feed| crate::nightly_lookup::catalog_listing(feed, app, previous.as_deref()));
+                let outcome = if let Some(listing) = listing {
+                    used_catalog = true;
+                    crate::nightly_lookup::Outcome::Listed(Box::new(listing))
+                } else if let Some(published_at) =
+                    catalog.as_ref().and_then(|feed| crate::nightly_lookup::catalog_omission_time(feed, app, crate::now()))
+                {
+                    used_catalog = true;
+                    crate::nightly_lookup::Outcome::NotListed { published_at }
+                } else {
+                    crate::nightly_lookup::Outcome::Indeterminate(crate::http::NightlyHttpError {
+                        over_budget: false,
+                        why: "The signed Developer Builds catalog is unavailable or has no current candidate. Refresh before installing; retained copies can still be opened.".into(),
+                        retry_at: None,
+                    })
+                };
+                match start_nightly_lookup(&shared, &key, generation, now, held, &outcome) {
+                    None => break,
+                    Some(false) => deferred = true,
+                    Some(true) => finish_nightly_result(app, platform, generation, outcome, Origin::ArtCraftApi, &shared, &paths),
+                }
             }
-            if !deferred.is_empty() {
+            if (http.is_none() || deferred) && enabled() {
                 let _reporting = shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
                 let options = shared.options.lock().unwrap_or_else(PoisonError::into_inner);
                 let mut state = shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1049,21 +1046,24 @@ impl NativeBackend {
                             if recovered {
                                 shared.emit(Event::NightlyScheduling { app: sweep_app.into(), result: Ok(()) });
                             }
-                            // Queueing temporarily marked these rows incomplete. Restore their
-                            // presentation too when an allowance/backoff left them unattempted.
                             let system = shared.last_system_kinds();
-                            for key in deferred {
-                                if let Some(app) = by_key.get(&key) {
-                                    let record = state.record(&key);
-                                    let has_token = shared.nightly_verified.lock().unwrap_or_else(PoisonError::into_inner).contains_key(app.id);
-                                    let fresh = state.fresh(&key, crate::now()) && (record.tag.is_none() || has_token);
-                                    let installable =
-                                        nightly_installable(app, &shared, Some(platform), &options, &system, fresh && record.tag.is_some());
-                                    shared.emit_all([
-                                        Event::Installable { app: app.id.into(), installable },
-                                        Event::NightlyStatus { app: app.id.into(), status: record.status(fresh) },
-                                    ]);
-                                }
+                            for app in &apps {
+                                let now = crate::now();
+                                let installable = nightly_installable(
+                                    app,
+                                    &shared,
+                                    Some(platform),
+                                    &options,
+                                    &system,
+                                    nightly_offer_ready(app, &shared, platform, &state, now),
+                                );
+                                shared.emit_all([
+                                    Event::Installable { app: app.id.into(), installable },
+                                    Event::NightlyStatus {
+                                        app: app.id.into(),
+                                        status: nightly_status_with_state(app, &shared, platform, &state, true, now),
+                                    },
+                                ]);
                             }
                         }
                         Err(error) => shared.emit(Event::NightlyScheduling {
@@ -1074,18 +1074,18 @@ impl NativeBackend {
                 }
             }
             drop(lease);
-            let retry = shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner).backoff(crate::now());
+            // A catalog server backoff or the ArtCraft throttle's hold: both mean "ask again at this
+            // time". A build's descriptor wait is not a catalog hold and stays in its status.
+            let retry = {
+                let state = shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner);
+                let now = crate::now();
+                state.backoff(now).into_iter().chain(state.catalog_hold(now)).max()
+            };
             shared.emit(Event::CheckFinished {
                 at: crate::now(),
-                source: if used_github {
-                    Source::GitHubApi
-                } else if used_catalog {
-                    Source::Feed
-                } else {
-                    Source::Cache
-                },
+                source: if used_catalog { Source::Feed } else { Source::Cache },
                 // A server's backoff, or the launcher's own budget: both mean "ask again at this time".
-                rate_limited_until: retry.or(held_back_until),
+                rate_limited_until: retry,
             });
         }));
     }
@@ -1202,7 +1202,7 @@ impl NativeBackend {
                     if !self.options().nightly_enabled {
                         return Err("Developer build installs and updates are off. Retained copies and data are kept.".into());
                     }
-                    selected_nightly(app, &self.shared, platform)?;
+                    // prepare_job captures the exact candidate once, before any reservation.
                     Ok(())
                 }
                 Work::Uninstall | Work::Launch(_) => {
@@ -1242,10 +1242,34 @@ impl NativeBackend {
     /// entry and the place back. A batch prepares every member before starting any, so no worker
     /// can reach a free download slot ahead of a row above it that hasn't taken its place yet.
     fn prepare_job(&self, app_id: &str, work: Work) -> Option<Box<dyn FnOnce() + Send>> {
+        self.prepare_job_expecting(app_id, work, None)
+    }
+
+    /// [`Self::prepare_job`] for a Developer Build install bound to the `offer` its card showed
+    /// ([`Command::InstallOffer`]): the one exact capture must still be that release, or the job
+    /// is refused before any reservation, descriptor or package request.
+    fn prepare_job_expecting(&self, app_id: &str, work: Work, offer: Option<&Release>) -> Option<Box<dyn FnOnce() + Send>> {
         // This is also called by bulk installs: a guard only in start_job is bypassable.
         if self.refuse_unavailable_nightly_job(app_id, &work) {
             return None;
         }
+        let nightly_candidate =
+            if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly && matches!(work, Work::Install(None)) {
+                match selected_nightly(CraftApp::by_id(app_id)?, &self.shared, self.platform?) {
+                    Ok(selected) if offer.is_some_and(|offer| *offer != selected.release) => {
+                        let error = "The Developer Build changed after it was shown. Review the updated build, then install it.".into();
+                        self.shared.emit(Event::NightlyJobRefused { app: app_id.into(), operation: work.nightly_operation(), error });
+                        return None;
+                    }
+                    Ok(selected) => Some(selected),
+                    Err(error) => {
+                        self.shared.emit(Event::NightlyJobRefused { app: app_id.into(), operation: work.nightly_operation(), error });
+                        return None;
+                    }
+                }
+            } else {
+                None
+            };
         let uninstall = matches!(work, Work::Uninstall);
         let launching = matches!(work, Work::Launch(_));
         let app = CraftApp::by_id(app_id)?;
@@ -1343,6 +1367,7 @@ impl NativeBackend {
                         batch,
                         place,
                         by_name,
+                        nightly_candidate,
                     );
                     // Stopped by the connection rather than by the user: say so, and how to go on.
                     // Still a pause (`protocol::is_paused`), so the UI keeps the request by name.
@@ -1660,6 +1685,24 @@ struct InstallPlan {
     kind: PackageKind,
 }
 
+/// Charges `key` this sweep's turn as its lookup starts; `None` stops a sweep whose consent changed.
+/// A held catalog request was never sent, so it charges nothing, and an app its cached signed
+/// catalog says nothing about keeps its previous result (`Some(false)`: nothing to publish).
+fn start_nightly_lookup(shared: &Shared, key: &str, generation: u64, now: i64, held: bool, outcome: &crate::nightly_lookup::Outcome) -> Option<bool> {
+    let options = shared.options.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut state = shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner);
+    if !options.nightly_enabled || state.generation != generation {
+        return None;
+    }
+    if !held {
+        state.attempt(key, now);
+    } else if matches!(outcome, crate::nightly_lookup::Outcome::Indeterminate(_)) {
+        state.defer(key);
+        return Some(false);
+    }
+    Some(true)
+}
+
 /// Publish under the same consent lock Configure uses, so OFF (including OFF then ON)
 /// invalidates old generations before any promotion. Indeterminate keeps the old selection
 /// visibly stale, but cannot refresh its successful timestamp or install capability.
@@ -1667,21 +1710,58 @@ fn finish_nightly_result(
     app: &CraftApp,
     platform: Platform,
     generation: u64,
-    mut outcome: crate::nightly_lookup::Outcome,
+    outcome: crate::nightly_lookup::Outcome,
     origin: Origin,
     shared: &Shared,
     paths: &Paths,
 ) {
+    if publish_nightly_result(app, platform, (generation, outcome, origin), None, shared, paths) {
+        // Reporting may query the filesystem/host. Never do it under publication locks.
+        report_partial(app, shared, paths, Some(platform));
+    }
+}
+
+/// Descriptor failures belong to the exact job selection, not whichever catalog row is current
+/// when the response arrives. Reporting, consent and state locks cover this predicate and write.
+fn publish_nightly_result(
+    app: &CraftApp,
+    platform: Platform,
+    (generation, mut outcome, origin): (u64, crate::nightly_lookup::Outcome, Origin),
+    verification: Option<(&NightlySelection, &Stop)>,
+    shared: &Shared,
+    paths: &Paths,
+) -> bool {
     use crate::nightly_lookup::Outcome;
     let system = shared.system_kinds();
     let _reporting = shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
     let options = shared.options.lock().unwrap_or_else(PoisonError::into_inner);
     let mut state = shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner);
     if !options.nightly_enabled || state.generation != generation {
-        return;
+        return false;
+    }
+    if let Some((expected, stop)) = verification
+        && (stop.check().is_err()
+            || !nightly_selection_with_state(app, shared, platform, &options, &state).is_ok_and(|selected| selected == *expected))
+    {
+        return false;
+    }
+    if let Some((expected, _)) = verification
+        && let crate::nightly_lookup::Outcome::Indeterminate(error) = outcome
+    {
+        outcome = crate::nightly_lookup::Outcome::VerificationFailed { tag: expected.release.tag.clone(), error };
     }
     let key = crate::nightly_lookup::key(app, platform);
     let now = crate::now();
+    if let Outcome::NotListed { published_at } = &outcome
+        && !(0..2 * 60 * 60).contains(&now.saturating_sub(*published_at))
+    {
+        outcome = Outcome::Indeterminate(crate::http::NightlyHttpError {
+            over_budget: false,
+            why: "The signed catalog omission expired before publication.".into(),
+            retry_at: None,
+        });
+    }
+    #[cfg(test)]
     if let Outcome::Verified(next) = &outcome {
         let previous = state.record(&key).tag.and_then(|tag| version::parse(&tag));
         if previous.as_ref().zip(next.release().version.as_ref()).is_some_and(|(old, next)| version::is_newer(old, next)) {
@@ -1709,29 +1789,71 @@ fn finish_nightly_result(
         }
     };
     let latest = match outcome {
+        Outcome::Listed(listing) => {
+            let release = listing.release.clone();
+            shared.nightly_listings.lock().unwrap_or_else(PoisonError::into_inner).insert(app.id.into(), *listing);
+            shared.nightly_verified.lock().unwrap_or_else(PoisonError::into_inner).remove(app.id);
+            shared.store_latest(app.id, &release);
+            Some(LatestRelease::Found(release))
+        }
+        #[cfg(test)]
         Outcome::Verified(verified) => {
             let release = verified.release().clone();
+            shared
+                .nightly_listings
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(app.id.into(), crate::nightly_lookup::Listing { release: release.clone(), reconciled_at: now });
             shared.nightly_verified.lock().unwrap_or_else(PoisonError::into_inner).insert(app.id.into(), *verified);
             shared.store_latest(app.id, &release);
-            LatestRelease::Found(release)
+            Some(LatestRelease::Found(release))
         }
+        Outcome::NotListed { .. } => {
+            shared.nightly_listings.lock().unwrap_or_else(PoisonError::into_inner).remove(app.id);
+            shared.nightly_verified.lock().unwrap_or_else(PoisonError::into_inner).remove(app.id);
+            if shared.latest.lock().unwrap_or_else(PoisonError::into_inner).remove(app.id).is_some() {
+                shared.invalidate_download_size(app.id);
+            }
+            Some(LatestRelease::None)
+        }
+        #[cfg(test)]
         Outcome::NoCompatibleBuild => {
+            shared.nightly_listings.lock().unwrap_or_else(PoisonError::into_inner).remove(app.id);
             shared.nightly_verified.lock().unwrap_or_else(PoisonError::into_inner).remove(app.id);
             shared.latest.lock().unwrap_or_else(PoisonError::into_inner).remove(app.id);
-            LatestRelease::None
+            Some(LatestRelease::None)
         }
+        // An install's descriptor verification is not catalog discovery: the recorded result (a
+        // stale selection, or a time hold the status carries) is published below, and the job
+        // reports its own error.
+        Outcome::VerificationFailed { .. } => None,
         Outcome::Indeterminate(error) => {
             record.complete = false;
             record.message = Some(error.why.clone());
-            LatestRelease::Failed(error.why)
+            verification.is_none().then_some(LatestRelease::Failed(error.why))
         }
     };
-    let installable = nightly_installable(app, shared, Some(platform), &options, &system, record.complete && state.fresh(&key, now));
-    shared.emit_all([
-        Event::Installable { app: app.id.into(), installable },
-        Event::Latest { app: app.id.into(), latest, from: origin },
-        Event::NightlyStatus { app: app.id.into(), status: record.status(record.complete) },
-    ]);
+    let installable = nightly_installable(
+        app,
+        shared,
+        Some(platform),
+        &options,
+        &system,
+        record.complete && nightly_offer_ready(app, shared, platform, &state, now),
+    );
+    let mut status = nightly_status_with_state(app, shared, platform, &state, options.nightly_enabled, now);
+    status.stale |= !record.complete;
+    status.message = record.message;
+    shared.emit_all(
+        [
+            Some(Event::Installable { app: app.id.into(), installable }),
+            latest.map(|latest| Event::Latest { app: app.id.into(), latest, from: origin }),
+            Some(Event::NightlyStatus { app: app.id.into(), status }),
+        ]
+        .into_iter()
+        .flatten(),
+    );
+    true
 }
 
 /// A verified target, current consent and the owned private program must agree before effects.
@@ -1743,13 +1865,35 @@ struct NightlyInstallPlan {
     previous: Option<crate::manifest::Record>,
 }
 
+#[cfg(test)]
 fn nightly_install_plan(app: &CraftApp, shared: &Shared, paths: &Paths, platform: Option<Platform>) -> Result<NightlyInstallPlan, String> {
     let options = shared.options.lock().unwrap_or_else(PoisonError::into_inner).clone();
     if !options.nightly_enabled {
         return Err("Developer build installs and updates are off. Retained copies and data are kept.".into());
     }
     let platform = platform.ok_or("This nightly target is not supported on this system.")?;
-    let verified = selected_nightly(app, shared, platform)?;
+    selected_nightly(app, shared, platform)?;
+    let verified = shared
+        .nightly_verified
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(app.id)
+        .cloned()
+        .ok_or("No verified nightly descriptor is available.")?;
+    nightly_verified_install_plan(app, shared, paths, platform, verified)
+}
+
+fn nightly_verified_install_plan(
+    app: &CraftApp,
+    shared: &Shared,
+    paths: &Paths,
+    platform: Platform,
+    verified: crate::nightly::VerifiedRelease,
+) -> Result<NightlyInstallPlan, String> {
+    let options = shared.options.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    if !options.nightly_enabled {
+        return Err("Developer build installs and updates are off.".into());
+    }
     let adapter = crate::nightly_profile::for_app(app, platform)?;
     adapter.validate_profile(paths)?;
     if verified.adapter() != adapter {
@@ -1781,20 +1925,78 @@ fn nightly_install_plan(app: &CraftApp, shared: &Shared, paths: &Paths, platform
 
 /// Runs only the verified private portable transaction; its commit can never update Stable's
 /// manifest. Consent is checked again at the transactional commit, including after queue waits.
-fn run_nightly_install(app: &CraftApp, shared: &Shared, platform: Option<Platform>, job: &mut install::Job<'_>) -> Result<String, String> {
+fn run_nightly_install(
+    app: &CraftApp,
+    shared: &Shared,
+    platform: Option<Platform>,
+    job: &mut install::Job<'_>,
+    candidate: NightlySelection,
+) -> Result<String, String> {
     let paths = job.paths;
     let adapter = crate::nightly_profile::for_app(app, platform.ok_or("This nightly platform is not supported.")?)?;
     let lease = crate::nightly_transaction::Lease::acquire(paths, adapter)?;
     #[cfg(target_os = "linux")]
     let _ = crate::nightly::reconcile_pending_package_op_with_lease(paths, adapter, &lease)?;
     store_nightly_manifest(shared, lease.manifest()?);
-    let NightlyInstallPlan { verified, artifact, existing, previous } = nightly_install_plan(app, shared, paths, platform)?;
     let platform = platform.ok_or("This nightly platform is not supported.")?;
+    let enabled = || job.stop.check().is_ok() && selected_nightly(app, shared, platform).is_ok_and(|current| current == candidate);
+    if !enabled() {
+        return Err("The selected Developer Build changed or is no longer current. Refresh before installing.".into());
+    }
+    adapter.validate_profile(paths)?;
+    crate::nightly_profile::validate_download(paths, &candidate.asset)?;
+    let started = Instant::now();
+    let result = crate::nightly_lookup::verify_selected(
+        app,
+        platform,
+        crate::now(),
+        candidate.release.clone(),
+        &mut |url, max, timeout, now| job.http.nightly_get_as(url, max, timeout, now, Priority::User),
+        &|| started.elapsed(),
+        &enabled,
+    );
+    let result = result.and_then(|verified| {
+        verified.ok_or_else(|| crate::http::NightlyHttpError {
+            why: "The selected build has no verified separate-profile package for this platform. Refresh before installing.".into(),
+            retry_at: None,
+            over_budget: false,
+        })
+    });
+    let verified = match result {
+        Ok(verified) => verified,
+        Err(error) => {
+            job.stop.check()?;
+            let why = error.why.clone();
+            if !error.over_budget
+                && !publish_nightly_result(
+                    app,
+                    platform,
+                    (candidate.generation, crate::nightly_lookup::Outcome::Indeterminate(error), Origin::ArtCraftApi),
+                    Some((&candidate, job.stop)),
+                    shared,
+                    paths,
+                )
+            {
+                job.stop.check()?;
+                return Err("The selected Developer Build changed during verification; its obsolete response was discarded.".into());
+            }
+            return Err(format!(
+                "Could not verify the selected Developer Build: {why}. Refresh before installing; retained copies were left unchanged."
+            ));
+        }
+    };
+    if !enabled() {
+        return Err("The selected Developer Build changed during verification; nothing was downloaded.".into());
+    }
+    let NightlyInstallPlan { verified, artifact, existing, previous } = nightly_verified_install_plan(app, shared, paths, platform, verified)?;
+    if artifact.asset != candidate.asset || artifact.kind != candidate.kind {
+        return Err("The verified package differs from the selected catalog package. Refresh before installing.".into());
+    }
     let mut committed = false;
     let mut commit_record = |record: &crate::manifest::Record| {
         crate::nightly::owned_installation(app, record, paths, platform)?;
         let consent = shared.options.lock().unwrap_or_else(PoisonError::into_inner);
-        if !consent.nightly_enabled {
+        if !consent.nightly_enabled || shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner).generation != candidate.generation {
             return Err("Developer builds were turned off; the pending install was not committed.".into());
         }
         let updated = lease.publish(previous.as_ref(), Some(record))?;
@@ -1803,7 +2005,23 @@ fn run_nightly_install(app: &CraftApp, shared: &Shared, platform: Option<Platfor
         store_nightly_manifest(shared, updated);
         Ok(())
     };
-    let result = install::install_nightly_at(&verified, &artifact, existing.as_ref(), previous.as_ref(), job, Some(&mut commit_record), &lease);
+    // Waiting for a download turn can outlast the selection verified above: the exact catalog
+    // build, package and Settings format are compared again before any package request.
+    let still_selected = || {
+        if selected_nightly(app, shared, platform).is_ok_and(|current| current == candidate) {
+            Ok(())
+        } else {
+            Err("The selected Developer Build changed or is no longer current. Refresh before installing.".to_owned())
+        }
+    };
+    let result = install::install_nightly_at(
+        (&verified, &artifact),
+        (existing.as_ref(), previous.as_ref()),
+        job,
+        Some(&mut commit_record),
+        &lease,
+        &still_selected,
+    );
     // Even an error can follow a real atomic manifest replacement. Never report the old
     // in-memory record as authoritative after the transaction has classified that boundary.
     store_nightly_manifest(shared, lease.manifest()?);
@@ -1882,6 +2100,7 @@ fn run_install(
     batch: Option<crate::queue::Gather>,
     place: Option<crate::downloads::Place<'static>>,
     by_name: Option<&Chosen>,
+    nightly_candidate: Option<NightlySelection>,
 ) -> Result<String, String> {
     if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
         if approved.is_some() || batch.is_some() || by_name.is_some() {
@@ -1910,7 +2129,8 @@ fn run_install(
             place,
             put_back: None,
         };
-        return run_nightly_install(app, shared, platform, &mut job);
+        let candidate = nightly_candidate.ok_or("No current catalog candidate was selected. Refresh before installing.")?;
+        return run_nightly_install(app, shared, platform, &mut job, candidate);
     }
     // The ways out below that never reach the installer (a missing release, the overwrite
     // question, a paused download) free the rest of the batch at once; from `install_at` on, the
@@ -2312,12 +2532,11 @@ fn report_installable(app: &CraftApp, shared: &Shared, platform: Option<Platform
 /// asked for is used, so nothing is probed here. The caller holds `reporting`.
 fn installable_event(app: &CraftApp, shared: &Shared, platform: Option<Platform>, system: Option<install::SystemKinds>) -> Option<Event> {
     if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
-        // UI eligibility uses only typed tokens and the owned-detection cache. Admission and
+        // UI eligibility uses signed catalog listings and the owned-detection cache. Admission and
         // workers validate the filesystem separately, before any reservation or mutation.
         let options = shared.options.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let fresh = platform.is_some_and(|platform| {
-            let key = crate::nightly_lookup::key(app, platform);
-            shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner).fresh_build(&key, crate::now())
+            nightly_offer_ready(app, shared, platform, &shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner), crate::now())
         });
         let system = system.unwrap_or_else(|| shared.last_system_kinds());
         let installable = nightly_installable(app, shared, platform, &options, &system, options.nightly_enabled && fresh);
@@ -2339,6 +2558,94 @@ fn installable_event(app: &CraftApp, shared: &Shared, platform: Option<Platform>
     Some(Event::Installable { app: app.id.to_string(), installable })
 }
 
+#[cfg(test)]
+fn listed_nightly_asset<'a>(app: &CraftApp, release: &'a Release, platform: Platform) -> Result<&'a Asset, String> {
+    let adapter = crate::nightly_profile::admit_new(app, platform)?;
+    release
+        .assets
+        .iter()
+        .find(|asset| asset.size > 0 && asset.sha256.is_some() && adapter.bind_release_for_kind(adapter.kind(), release, asset).is_ok())
+        .ok_or_else(|| "The catalog has no matching separate-profile package for this platform. Refresh before installing.".into())
+}
+
+fn listed_nightly_package<'a>(
+    app: &CraftApp,
+    release: &'a Release,
+    platform: Platform,
+    options: &BackendOptions,
+    existing: Option<&Installed>,
+    record: Option<&crate::manifest::Record>,
+    system: &install::SystemKinds,
+) -> Result<(&'a Asset, PackageKind), String> {
+    let adapter = crate::nightly_profile::admit_new(app, platform)?;
+    let kinds = [
+        PackageKind::Flatpak,
+        PackageKind::Deb,
+        PackageKind::Rpm,
+        PackageKind::ArchPkg,
+        PackageKind::AppImage,
+        PackageKind::TarGz,
+        PackageKind::PortableZip,
+    ];
+    let available: Vec<_> = kinds
+        .into_iter()
+        .filter(|kind| {
+            release
+                .assets
+                .iter()
+                .any(|asset| asset.size > 0 && asset.sha256.is_some() && adapter.bind_release_for_kind(*kind, release, asset).is_ok())
+        })
+        .collect();
+    let selected = crate::nightly::select_kind(&available, platform.os, &options.kinds, existing, record, system)
+        .ok_or("The catalog has no compatible separate-profile package for this system. Refresh before installing.")?;
+    let asset = release
+        .assets
+        .iter()
+        .find(|asset| asset.size > 0 && asset.sha256.is_some() && adapter.bind_release_for_kind(selected, release, asset).is_ok())
+        .ok_or("The selected catalog package is unavailable. Refresh before installing.")?;
+    Ok((asset, selected))
+}
+
+fn nightly_status_with_state(
+    app: &CraftApp,
+    shared: &Shared,
+    platform: Platform,
+    state: &crate::nightly_lookup::State,
+    enabled: bool,
+    now: i64,
+) -> artcraft_launcher_core::protocol::NightlyStatus {
+    let key = crate::nightly_lookup::key(app, platform);
+    let record = state.record(&key);
+    let listing = shared.nightly_listings.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).map(|listing| {
+        (record.tag.as_deref() == Some(listing.release.tag.as_str()) && listing.fresh(now), listing.reconciled_at, listing.valid_until())
+    });
+    // A recovered listing contradicts an older absence until its persisted result is reconciled.
+    let source_fresh = listing.map_or(record.no_compatible_build(), |(fresh, ..)| fresh);
+    let mut status = record.status(enabled && state.fresh(&key, now) && source_fresh);
+    if let Some((_, from, until)) = listing {
+        // Both signed bounds, apart from the check time: a clock before the reconciliation is
+        // not current either, as Native admission agrees.
+        status.valid_from = Some(from);
+        status.valid_until = Some(status.valid_until.map_or(until, |record_until| record_until.min(until)));
+    }
+    status
+}
+
+fn nightly_offer_ready(app: &CraftApp, shared: &Shared, platform: Platform, state: &crate::nightly_lookup::State, now: i64) -> bool {
+    let key = crate::nightly_lookup::key(app, platform);
+    let record = state.record(&key);
+    // A descriptor wait is a time hold, not ineligibility: it is published as the status's
+    // `verification_retry_at`, which the UI applies by its own clock, and admission still refuses
+    // it. Folding it in here would leave Install hidden after the wait with no event to restore it.
+    state.fresh_build(&key, now)
+        && shared
+            .nightly_listings
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(app.id)
+            .is_some_and(|listing| listing.fresh(now) && record.tag.as_deref() == Some(listing.release.tag.as_str()))
+}
+
 fn nightly_installable(
     app: &CraftApp,
     shared: &Shared,
@@ -2347,15 +2654,15 @@ fn nightly_installable(
     system: &install::SystemKinds,
     enabled: bool,
 ) -> bool {
-    let adapter = platform.and_then(|platform| crate::nightly_profile::for_app(app, platform).ok());
-    let verified = shared.nightly_verified.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
+    let Some(platform) = platform else { return false };
+    let listing = shared.nightly_listings.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
     let record = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).apps.get(app.id).cloned();
     let existing = shared.installed.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
     enabled
-        && adapter.zip(verified.as_ref()).is_some_and(|(adapter, verified)| {
-            adapter == verified.adapter()
-                && verified.select(&options.kinds, existing.as_ref(), record.as_ref(), system).is_some()
-                && verified.release().version.as_ref().is_some_and(|target| {
+        && listing.as_ref().is_some_and(|listing| {
+            listing.fresh(crate::now())
+                && listed_nightly_package(app, &listing.release, platform, options, existing.as_ref(), record.as_ref(), system).is_ok()
+                && listing.release.version.as_ref().is_some_and(|target| {
                     record.is_none()
                         || existing
                             .as_ref()
@@ -2427,9 +2734,12 @@ fn planned_download(
     options: &BackendOptions,
 ) -> Option<(std::path::PathBuf, PackageKind, u64)> {
     if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
-        let plan = nightly_install_plan(app, shared, paths, platform).ok()?;
-        let asset = &plan.artifact.asset;
-        return Some((install::download_path(paths, asset), plan.artifact.kind, asset.size));
+        let platform = platform?;
+        let options = shared.options.lock().unwrap_or_else(PoisonError::into_inner);
+        let state = shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner);
+        let selected = nightly_selection_impl(app, shared, platform, &options, &state, false).ok()?;
+        crate::nightly_profile::validate_download(paths, &selected.asset).ok()?;
+        return Some((install::download_path(paths, &selected.asset), selected.kind, selected.asset.size));
     }
     let release = shared.latest.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned()?;
     let existing = shared.installed.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
@@ -2935,19 +3245,24 @@ fn fetch_feed_with_catalog(
 }
 
 /// Nightly uses the pinned signed endpoint only. A failed/bad/stale catalog never proves absence.
-/// Cached bytes are reverified; legacy JSON is not a Nightly source.
-fn nightly_catalog(http: &Http, paths: &Paths, shared: &Shared, enabled: &impl Fn() -> bool) -> Option<Feed> {
+/// Cached bytes are reverified; legacy JSON is not a Nightly source. The second value is set when
+/// the ArtCraft throttle held the request: nothing was asked; the third is its retry deadline.
+fn nightly_catalog(http: &Http, paths: &Paths, shared: &Shared, enabled: &impl Fn() -> bool) -> (Option<Feed>, bool, Option<i64>) {
     // Existing backend fixtures and the opt-in local mirror must stay deterministic.
     if !enabled() || local_mirror().is_some() {
-        return None;
+        return (None, false, None);
     }
     #[cfg(test)]
-    if cfg!(test) {
-        return shared.nightly_catalog_fixture.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    if !http.has_test_transport() {
+        return (shared.nightly_catalog_fixture.lock().unwrap_or_else(PoisonError::into_inner).clone(), false, None);
     }
-    nightly_catalog_with_fetch(http, paths, &shared.feed_throttle, enabled, |url, max| http.get_catalog_feed_bytes(url, max))
+    nightly_catalog_fetch(http, paths, &shared.feed_throttle, enabled, |url, max| {
+        shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner).catalog_started();
+        http.get_catalog_feed_bytes(url, max)
+    })
 }
 
+#[cfg(test)]
 fn nightly_catalog_with_fetch(
     http: &Http,
     paths: &Paths,
@@ -2955,24 +3270,37 @@ fn nightly_catalog_with_fetch(
     enabled: &impl Fn() -> bool,
     get: impl Fn(&str, usize) -> Result<Option<Vec<u8>>, FeedError>,
 ) -> Option<Feed> {
-    if !enabled() {
-        return None;
+    nightly_catalog_fetch(http, paths, throttle, enabled, get).0
+}
+
+fn nightly_catalog_fetch(
+    http: &Http,
+    paths: &Paths,
+    throttle: &Mutex<FeedThrottle>,
+    enabled: &impl Fn() -> bool,
+    get: impl Fn(&str, usize) -> Result<Option<Vec<u8>>, FeedError>,
+) -> (Option<Feed>, bool, Option<i64>) {
+    if !enabled() || crate::nightly_profile::validate_paths(paths).is_err() || crate::nightly_profile::validate_file(&paths.feed_cache()).is_err() {
+        return (None, false, None);
     }
-    crate::nightly_profile::validate_paths(paths).ok()?;
-    crate::nightly_profile::validate_file(&paths.feed_cache()).ok()?;
     match fetch_feed_with_catalog(http, paths, artcraft_launcher_core::feed::FEED_URL, throttle, 1, |url, max| {
         if !enabled() {
             return Err(FeedError::failed("Developer build discovery was turned off."));
         }
         get(url, max)
     }) {
-        FeedFetch::Answered(feed) => Some(feed),
-        FeedFetch::Held => load_signed_nightly_feed(paths),
-        FeedFetch::Failed => None,
+        FeedFetch::Answered(feed) => (Some(feed), false, None),
+        result @ (FeedFetch::Failed | FeedFetch::Held) => {
+            let now = crate::now();
+            let until = now.saturating_add(throttle.lock().unwrap_or_else(PoisonError::into_inner).wait(now));
+            (load_signed_nightly_feed(paths), matches!(result, FeedFetch::Held), (until > now).then_some(until))
+        }
     }
 }
 
 fn load_signed_nightly_feed(paths: &Paths) -> Option<Feed> {
+    crate::nightly_profile::validate_paths(paths).ok()?;
+    crate::nightly_profile::validate_file(&paths.feed_cache()).ok()?;
     use std::io::Read as _;
     const MAX: usize =
         artcraft_launcher_core::hosted_catalog::MAX_CATALOG_BYTES * 6 + artcraft_launcher_core::hosted_catalog::MAX_SIGNATURE_BYTES + 128;
@@ -3198,6 +3526,18 @@ impl Backend for NativeBackend {
             Command::Install { app } => {
                 self.start_job(&app, Work::Install(None));
             }
+            Command::InstallOffer { app, offer } => {
+                if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
+                    if let Some(spawn) = self.prepare_job_expecting(&app, Work::Install(None), Some(&offer)) {
+                        spawn();
+                    }
+                } else {
+                    self.shared.emit(Event::JobFinished {
+                        app,
+                        result: Err("This install request is only for Developer Builds; nothing was changed.".into()),
+                    });
+                }
+            }
             Command::InstallAll { apps } => self.install_all(&apps),
             Command::Replace { app, path } => {
                 self.start_job(&app, Work::Replace(path));
@@ -3216,12 +3556,17 @@ impl Backend for NativeBackend {
             Command::Cancel { app } => {
                 // Capture admission and the revision together, before a later job can retire.
                 let (running, generation) = {
+                    let _publication = self.shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
                     let process = self.shared.lifecycle.jobs.lock().unwrap_or_else(PoisonError::into_inner);
                     let jobs = self.shared.jobs.lock().unwrap_or_else(PoisonError::into_inner);
-                    (jobs.get(&app).or_else(|| process.get(&self.shared.job_key(&app))).cloned(), self.shared.job_revision(&app))
+                    let running = jobs.get(&app).or_else(|| process.get(&self.shared.job_key(&app))).cloned();
+                    if let Some(stop) = &running {
+                        stop.cancel();
+                    }
+                    (running, self.shared.job_revision(&app))
                 };
                 match running {
-                    Some(stop) => stop.cancel(),
+                    Some(_) => {}
                     // A paused download, or one kept after a failed install: throw the file away.
                     None if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly => {
                         let shared = self.shared.clone();
@@ -3525,6 +3870,7 @@ mod tests {
             Some(gather.clone()),
             None,
             None,
+            None,
         );
         assert_eq!(result, Err(artcraft_launcher_core::protocol::CANCELLED.into()));
         let seen = seen.lock().unwrap();
@@ -3560,7 +3906,8 @@ mod tests {
         let picked = Chosen { tag: "v0.4.0".into(), fallback: None };
         let (options, stop) = (BackendOptions::default(), Stop::default());
         let paths = Paths::under(dir.path());
-        let result = run_install(app, &shared, &paths, None, None, &options, Some(&installed), None, &stop, None, None, None, None, Some(&picked));
+        let result =
+            run_install(app, &shared, &paths, None, None, &options, Some(&installed), None, &stop, None, None, None, None, Some(&picked), None);
         assert!(result.as_ref().is_err_and(|e| e.as_str() != artcraft_launcher_core::protocol::CANCELLED), "{result:?}");
         assert_eq!(*seen.lock().unwrap(), 0, "nothing started: no progress was reported");
     }
@@ -3889,6 +4236,7 @@ mod tests {
             waker: Arc::new(|| {}),
             latest: Mutex::new(HashMap::new()),
             nightly_verified: Mutex::new(HashMap::new()),
+            nightly_listings: Mutex::new(HashMap::new()),
             nightly_state: Mutex::new(crate::nightly_lookup::State::default()),
             download_sizes: Mutex::new(HashMap::new()),
             installed: Mutex::new(HashMap::new()),
@@ -5108,7 +5456,7 @@ prerelease = true
         last_ready(backend.poll())
     }
 
-    fn last_ready(events: Vec<Event>) -> Option<bool> {
+    pub(super) fn last_ready(events: Vec<Event>) -> Option<bool> {
         events.into_iter().rev().find_map(|e| match e {
             Event::ReadyToInstall { app, ready } if app == APP => Some(ready),
             _ => None,
@@ -5879,20 +6227,68 @@ fn store_nightly_manifest(shared: &Shared, manifest: Manifest) {
     let _reporting = shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
     *shared.manifest.lock().unwrap_or_else(PoisonError::into_inner) = manifest;
 }
-fn selected_nightly(app: &CraftApp, shared: &Shared, platform: Platform) -> Result<crate::nightly::VerifiedRelease, String> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct NightlySelection {
+    release: Release,
+    asset: Asset,
+    kind: PackageKind,
+    generation: u64,
+}
+
+fn selected_nightly(app: &CraftApp, shared: &Shared, platform: Platform) -> Result<NightlySelection, String> {
+    let options = shared.options.lock().unwrap_or_else(PoisonError::into_inner);
     let state = shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner);
-    let key = crate::nightly_lookup::key(app, platform);
-    if !state.fresh_build(&key, crate::now()) {
-        return Err("The Nightly selection is stale or indeterminate. Complete a fresh verified check before installing.".into());
+    nightly_selection_with_state(app, shared, platform, &options, &state)
+}
+
+fn nightly_selection_with_state(
+    app: &CraftApp,
+    shared: &Shared,
+    platform: Platform,
+    options: &BackendOptions,
+    state: &crate::nightly_lookup::State,
+) -> Result<NightlySelection, String> {
+    nightly_selection_impl(app, shared, platform, options, state, true)
+}
+
+fn nightly_selection_impl(
+    app: &CraftApp,
+    shared: &Shared,
+    platform: Platform,
+    options: &BackendOptions,
+    state: &crate::nightly_lookup::State,
+    enforce_retry: bool,
+) -> Result<NightlySelection, String> {
+    if !options.nightly_enabled {
+        return Err("Developer build installs and updates are off. Retained copies and data are kept.".into());
     }
-    shared
-        .nightly_verified
+    if !state.fresh_build(&crate::nightly_lookup::key(app, platform), crate::now()) {
+        return Err("The Developer Builds catalog selection is stale or unavailable. Refresh before installing.".into());
+    }
+    let listing = shared
+        .nightly_listings
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .get(app.id)
         .cloned()
-        .ok_or_else(|| "No verified separate-profile nightly is available. Check for updates first.".into())
+        .filter(|listing| listing.fresh(crate::now()))
+        .ok_or("No current signed catalog build is available. Refresh before installing.")?;
+    if state.record(&crate::nightly_lookup::key(app, platform)).tag.as_deref() != Some(listing.release.tag.as_str()) {
+        return Err("The cached Developer Build does not match the last catalog check. Refresh before installing.".into());
+    }
+    if enforce_retry && state.record(&crate::nightly_lookup::key(app, platform)).verification_retry(&listing.release.tag, crate::now()).is_some() {
+        return Err(
+            "Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait."
+                .into(),
+        );
+    }
+    let existing = shared.installed.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
+    let record = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).apps.get(app.id).cloned();
+    let (asset, kind) =
+        listed_nightly_package(app, &listing.release, platform, options, existing.as_ref(), record.as_ref(), &shared.last_system_kinds())?;
+    Ok(NightlySelection { asset: asset.clone(), kind, release: listing.release, generation: state.generation })
 }
+
 struct NightlyDetectionSnapshot {
     record: Option<crate::manifest::Record>,
     revision: u64,
@@ -6004,6 +6400,14 @@ pub(crate) fn review_after_manifest_scratch_created() {
 #[cfg(test)]
 #[path = "backend_shared_selection_tests.rs"]
 mod shared_selection_tests;
+
+#[cfg(test)]
+#[path = "backend_nightly_catalog_demand_tests.rs"]
+mod nightly_catalog_demand_tests;
+
+#[cfg(feature = "test-support")]
+#[path = "backend_test_support.rs"]
+pub mod test_support;
 
 #[cfg(test)]
 fn review_after_scheduling_failure() {

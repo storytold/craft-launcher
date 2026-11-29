@@ -375,6 +375,7 @@ name = "artcraft-launcher-ui-egui"
 version = "0.20.4"
 dependencies = [
  "artcraft-launcher-core",
+ "artcraft-launcher-native",
  "craft-font-manager",
  "craft-font-store",
  "craft-host",
