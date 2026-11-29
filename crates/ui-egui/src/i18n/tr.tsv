@@ -448,3 +448,60 @@ texturecraft	Paint textures on 3D models.	3B modeller üzerine doku boyayın.
 vectorcraft	Vector illustration	Vektör çizim
 wordcraft	Writing and document design	Metin yazımı ve belge tasarımı
 	Craft App Suite	Craft App Suite
+	Allow font downloads	Yazı tipi indirmelerine izin ver
+	Announcements	Duyurular
+	Apps	Uygulamalar
+	Available · {date}	Kullanılabilir · {date}
+	Betas and release candidates can replace your stable installation.	Beta ve sürüm adayları kararlı kurulumunuzun yerini alabilir.
+	Build info is outdated.	Derleme bilgisi güncel değil.
+	Check details	Ayrıntıları denetle
+	Couldn't change the font download setting: {e}	Yazı tipi indirme ayarı değiştirilemedi: {e}
+	Couldn’t check {app} for updates: {reason}	{app} güncellemeleri denetlenemedi: {reason}
+	Couldn’t finish installing the {app} developer build: {reason}	{app} geliştirici derlemesi kurulumu tamamlanamadı: {reason}
+	Couldn’t finish uninstalling the {app} developer build: {reason}	{app} geliştirici derlemesi kaldırılamadı: {reason}
+	Couldn’t open the {app} developer build: {reason}	{app} geliştirici derlemesi açılamadı: {reason}
+	Couldn’t show the {app} developer build: {reason}	{app} geliştirici derlemesi gösterilemedi: {reason}
+	Couldn’t verify the latest build.	Son derleme doğrulanamadı.
+	Developer Builds	Geliştirici Derlemeleri
+	Developer build installation is unavailable on this platform.	Geliştirici derlemesi kurulumu bu platformda kullanılamıyor.
+	Developer builds are off.	Geliştirici derlemeleri kapalı.
+	Developer builds aren't available on this platform yet.	Geliştirici derlemeleri bu platformda henüz kullanılamıyor.
+	Developer builds let you try new work early, but they will have bugs and may lose unsaved work.	Geliştirici derlemeleri yeni özellikleri erken denemenizi sağlar, ancak hatalar içerebilir ve kaydedilmemiş çalışmanızı kaybetmenize yol açabilir.
+	Developer builds need attention.	Geliştirici derlemeleri ilgi gerektiriyor.
+	Discover nightly builds (Developer Builds page)	Gecelik derlemeleri keşfet (Geliştirici Derlemeleri sayfası)
+	Enable developer builds	Geliştirici derlemelerini etkinleştir
+	Enable developer builds?	Geliştirici derlemeleri etkinleştirilsin mi?
+	Fonts	Yazı Tipleri
+	Fonts for every Craft app	Tüm Craft uygulamaları için yazı tipleri
+	Go back	Geri dön
+	Go back to {version}?	{version} sürümüne geri dönülsün mü?
+	Installed copies and their data are kept. To discover new builds, enable developer builds in Settings.	Yüklü kopyalar ve verileri korunur. Yeni derlemeleri keşfetmek için Ayarlar'dan geliştirici derlemelerini etkinleştirin.
+	Installed · {date}	Yüklü · {date}
+	It may have bugs, performance and stability issues, and unfinished work.	Hatalar, performans ve kararlılık sorunları ile tamamlanmamış özellikler içerebilir.
+	Last attempt: {ago}	Son deneme: {ago}
+	Last seen	Son görülme
+	Last seen · {date}	Son görülme · {date}
+	Last verified: {ago}	Son doğrulama: {ago}
+	Next GitHub check at {time}	Sonraki GitHub denetimi: {time}
+	Next check at {time}	Sonraki denetim: {time}
+	Nightly builds	Gecelik derlemeler
+	No announcements	Duyuru yok
+	No developer builds available · checked {ago}	Kullanılabilir geliştirici derlemesi yok · denetlendi: {ago}
+	No verified build information.	Doğrulanmış derleme bilgisi yok.
+	Only this developer build will be removed. Stable copies and user data are kept.	Yalnızca bu geliştirici derlemesi kaldırılacak. Kararlı kopyalar ve kullanıcı verileri korunur.
+	Open stable	Kararlı sürümü aç
+	Retry available in {minutes} min	{minutes} dk sonra yeniden denenebilir
+	Separate installs, settings and data. Turning this off keeps installed copies and their data.	Ayrı kurulumlar, ayarlar ve veriler. Bunu kapatmak yüklü kopyaları ve verilerini korur.
+	Show in folder	Klasörde göster
+	Sources	Kaynaklar
+	Stable	Kararlı
+	The developer channel is updated automatically every night with the latest code. It may have bugs, performance and stability issues, and unfinished work. Please use the stable channel for important work.	Geliştirici kanalı her gece en son kodla otomatik olarak güncellenir. Hatalar, performans ve kararlılık sorunları ile tamamlanmamış özellikler içerebilir. Önemli çalışmalar için lütfen kararlı kanalı kullanın.
+	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.	Geliştirici kanalı her gece en son kodla otomatik olarak güncellenir. {warning} Önemli çalışmalar için lütfen kararlı kanalı kullanın.
+	This build can’t be installed.	Bu derleme yüklenemiyor.
+	Turn off developer builds	Geliştirici derlemelerini kapat
+	Uninstall developer build	Geliştirici derlemesini kaldır
+	Uninstall developer build?	Geliştirici derlemesi kaldırılsın mı?
+	Update available · {date}	Güncelleme var · {date}
+	{app} developer build: {reason}	{app} geliştirici derlemesi: {reason}
+	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.	{app} {installed} yayımlanmadığından {chosen} sürümüne dönüş başarısız olursa başlatıcı bunun yerine {fallback} sürümünü yeniden yükler. Büyük olasılıkla sahip olduğunuz sürüm budur.
+@plural	Announcements, {n} unread|Announcements, {n} unread	Duyurular, {n} okunmamış|Duyurular, {n} okunmamış
