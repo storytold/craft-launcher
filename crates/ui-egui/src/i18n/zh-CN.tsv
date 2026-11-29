@@ -498,6 +498,8 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Could not check for developer builds.	Could not check for developer builds.
 	No developer builds are available yet.	No developer builds are available yet.
 	The developer channel is updated automatically every night with the latest code. It may have bugs, performance and stability issues, and unfinished work. Please use the stable channel for important work.	预发布渠道每晚会使用最新代码自动更新，可能存在错误、性能和稳定性问题，以及尚未完成的功能。重要工作请使用稳定版渠道。
+	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.
+	It may have bugs, performance and stability issues, and unfinished work.	It may have bugs, performance and stability issues, and unfinished work.
 
 # Approved consent Copy A: translated paragraphs. The translations predate the rename to Developer Builds
 # and are kept unchanged until storytold/craft-i18n updates their wording.
@@ -523,3 +525,43 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Announcements	公告
 	No announcements	暂无公告
 @plural	Announcements, {n} unread|Announcements, {n} unread	公告，{n} 条未读
+# Going back from a copy whose version has no release of its own (English fallback; translations are maintained in craft-i18n).
+	Go back to {version}?	Go back to {version}?
+	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.
+	Go back	Go back
+	{app} {version} isn't published any more, so it couldn't be put back if going back fails.	{app} {version} isn't published any more, so it couldn't be put back if going back fails.
+	Going back to an older version of {app} isn't available for this kind of install yet.	Going back to an older version of {app} isn't available for this kind of install yet.
+@msg	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.
+
+# Developer Builds card and operation feedback
+	Available · {date}	Available · {date}
+	Available: {version}	Available: {version}
+	Build details	Build details
+	Build info is outdated.	Build info is outdated.
+	Check for updates.	Check for updates.
+	Couldn’t check {app} for updates: {reason}	Couldn’t check {app} for updates: {reason}
+	Couldn’t finish installing the {app} developer build: {reason}	Couldn’t finish installing the {app} developer build: {reason}
+	Couldn’t finish uninstalling the {app} developer build: {reason}	Couldn’t finish uninstalling the {app} developer build: {reason}
+	Couldn’t open the {app} developer build: {reason}	Couldn’t open the {app} developer build: {reason}
+	Couldn’t show the {app} developer build: {reason}	Couldn’t show the {app} developer build: {reason}
+	Couldn’t verify the latest build.	Couldn’t verify the latest build.
+	Installed · {date}	Installed · {date}
+	Installed: {version}	Installed: {version}
+	Last seen	Last seen
+	Last seen · {date}	Last seen · {date}
+	Last seen: {version}	Last seen: {version}
+	No verified build information.	No verified build information.
+	Not checked yet.	Not checked yet.
+	This build can’t be installed.	This build can’t be installed.
+	Update available · {date}	Update available · {date}
+	Wait for the next check.	Wait for the next check.
+	{app} developer build: {reason}	{app} developer build: {reason}
+	Check for updates to install.	Check for updates to install.
+	Show in folder	Show in folder
+	Check details	Check details
+	Couldn’t check for developer builds.	Couldn’t check for developer builds.
+	Developer builds need attention.	Developer builds need attention.
+	No developer builds available · checked {ago}	No developer builds available · checked {ago}
+	Some apps couldn’t be checked.	Some apps couldn’t be checked.
+	Some apps still need to be checked.	Some apps still need to be checked.
+	Try checking again.	Try checking again.

@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use artcraft_launcher_core::protocol::{
     Backend, BackendOptions, CANCELLED, Capabilities, Command, Event, INSTALL_CANCELLED, JobPhase, LatestRelease, McpAgents, PAUSED, Source,
+    is_paused,
 };
 use artcraft_launcher_core::release::Release;
 use artcraft_launcher_core::status::AppStatus;
@@ -123,13 +124,33 @@ pub(crate) enum UiAction {
 pub(crate) enum Dialog {
     Notes(String),
     ConfirmUninstall(String),
-    UnlockVersion { app: String, tag: String },
-    Install { app: String, folder: String },
-    Replace { app: String, path: String },
+    UnlockVersion {
+        app: String,
+        tag: String,
+    },
+    Install {
+        app: String,
+        folder: String,
+    },
+    Replace {
+        app: String,
+        path: String,
+    },
+    /// Going back to `chosen` can only put `fallback` back if it fails (see
+    /// [`Event::GoBackFallback`](artcraft_launcher_core::protocol::Event::GoBackFallback)).
+    GoBackFallback {
+        app: String,
+        installed: String,
+        chosen: String,
+        fallback: String,
+    },
     Settings,
     LauncherUpdate(artcraft_launcher_core::Release),
     Versions(String),
-    LaunchFlags { app: String, flags: String },
+    LaunchFlags {
+        app: String,
+        flags: String,
+    },
 }
 
 impl Dialog {
@@ -142,6 +163,7 @@ impl Dialog {
             Dialog::UnlockVersion { app, .. } => ("unlock-version", app),
             Dialog::Install { app, .. } => ("install", app),
             Dialog::Replace { app, .. } => ("replace", app),
+            Dialog::GoBackFallback { app, .. } => ("go-back-fallback", app),
             Dialog::Settings => ("settings", ""),
             Dialog::LauncherUpdate(r) => ("launcher-update", &r.tag),
             Dialog::Versions(id) => ("versions", id),
@@ -173,6 +195,9 @@ pub struct LauncherUi {
     /// While the Choose version dialog is open: its app and the choice it had before, put back
     /// unless the dialog's Install keeps the new one.
     pub(crate) version_before: Option<(String, artcraft_launcher_core::protocol::VersionTrack)>,
+    /// The `InstallChosen` last sent for an app, while its job runs or its download is paused, so
+    /// Resume asks for the same release by name again rather than the track's.
+    pub(crate) chosen_installs: std::collections::HashMap<String, Command>,
     /// The launcher's own update, while it downloads and installs.
     pub(crate) launcher_job: Option<artcraft_launcher_core::protocol::JobPhase>,
     /// The new launcher is in place: quit so it can start.
@@ -229,6 +254,8 @@ pub struct LauncherUi {
     pub(crate) page: Page,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fonts: crate::fonts::FontsTab,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) framework: crate::framework::Framework,
     /// UI actions drawn in this pass, not sent yet.
     pending: Vec<UiAction>,
     /// The `egui::Context::cumulative_frame_nr` those actions belong to.
@@ -310,6 +337,7 @@ impl LauncherUi {
             version_lists: std::collections::HashMap::new(),
             version_requests: std::collections::HashSet::new(),
             version_before: None,
+            chosen_installs: std::collections::HashMap::new(),
             launcher_job: None,
             restart_requested: false,
             announcements: Vec::new(),
@@ -341,6 +369,8 @@ impl LauncherUi {
             page: Page::Apps,
             #[cfg(not(target_arch = "wasm32"))]
             fonts: crate::fonts::FontsTab::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            framework: crate::framework::Framework::new(),
             pending: Vec::new(),
             frame: None,
             flushed: Vec::new(),
@@ -359,6 +389,10 @@ impl LauncherUi {
         self.applied_theme = None;
         self.applied_motion = None;
         self.motion_recheck = 0.0;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.framework.zoom = None;
+        }
         self.toasts.clear();
         // Actions belong to the old context's frame; messages waiting to be shown do not.
         self.pending.clear();
@@ -367,11 +401,34 @@ impl LauncherUi {
     }
 
     /// Input on its way to egui (the shell's `raw_input_hook`): with fewer animations asked for,
-    /// a mouse wheel scrolls at once instead of gliding.
-    pub fn raw_input(&self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+    /// a mouse wheel scrolls at once instead of gliding. The desktop's craft-ui runtime also gets the
+    /// coming frame's root values.
+    pub fn raw_input(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         if self.reduce_motion {
             motion::unsmooth_wheel(ctx, raw);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.framework.before_input(ctx, self.reduce_motion, drawable_lang(&self.settings.language, self.cjk_font).code());
+    }
+
+    /// The interface zoom.
+    fn zoom(&self, ctx: &egui::Context) -> f32 {
+        #[cfg(not(target_arch = "wasm32"))]
+        let zoom = self.framework.zoom.unwrap_or_else(|| ctx.zoom_factor());
+        #[cfg(target_arch = "wasm32")]
+        let zoom = ctx.zoom_factor();
+        zoom
+    }
+
+    /// Sets the interface zoom: on the desktop the runtime writes it to the context as the next frame starts.
+    fn set_zoom(&mut self, ctx: &egui::Context, zoom: f32) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.framework.zoom = Some(zoom);
+            ctx.request_repaint();
+        }
+        #[cfg(target_arch = "wasm32")]
+        ctx.set_zoom_factor(zoom);
     }
 
     /// Installed apps with an update waiting (the tray shows the count). Hidden apps are left out,
@@ -567,13 +624,31 @@ impl LauncherUi {
             Some(Dialog::Install { app: id.to_string(), folder: self.settings.install_locations.per_app.get(id).cloned().unwrap_or_default() });
     }
 
+    /// Installs the release `tag` the person picked by name ([`Command::InstallChosen`]), and keeps
+    /// the request so Resume repeats it.
+    pub(crate) fn install_chosen(&mut self, id: &str, tag: String, fallback: Option<String>) {
+        let command = Command::InstallChosen { app: id.to_string(), tag, fallback };
+        self.chosen_installs.insert(id.to_string(), command.clone());
+        self.act_command(command);
+    }
+
+    /// Resumes `id`'s paused download: as the request by name that started it, else as an install.
+    pub(crate) fn resume_app(&mut self, id: &str) {
+        match self.chosen_installs.get(id).cloned() {
+            Some(command) => self.act_command(command),
+            None => self.install_app(id),
+        }
+    }
+
     /// Non-drawing work: runs every frame and also while the window is hidden in the tray.
     pub fn logic(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
         // Messages made here (toasts, alerts) are drawn later, so use the language the UI can
         // actually show: English where the system has no CJK face for the preference.
         set_current(effective_lang(&self.settings.language));
         self.configure();
-        self.nightly.logic(&self.settings);
+        for error in self.nightly.logic(&self.settings) {
+            self.toast(error, true);
+        }
         // A kept version's card notes a newer release; that needs the app's published list.
         self.request_pinned_lists();
         if !self.started {
@@ -690,6 +765,10 @@ impl LauncherUi {
                 self.dialog = Some(Dialog::Replace { app, path });
                 false
             }
+            Event::GoBackFallback { app, installed, chosen, fallback } => {
+                self.dialog = Some(Dialog::GoBackFallback { app, installed, chosen, fallback });
+                false
+            }
             Event::JobFinished { app, result } => {
                 self.on_job_finished(app, result);
                 true
@@ -698,7 +777,12 @@ impl LauncherUi {
                 self.on_notice(result);
                 true
             }
-            Event::NightlyStatus { .. } => false, // Nightly metadata never changes Stable scheduling or presentation.
+            // Nightly never changes Stable scheduling or presentation.
+            Event::NightlyStatus { .. }
+            | Event::NightlyRevealFailed { .. }
+            | Event::NightlyJobFinished { .. }
+            | Event::NightlyJobRefused { .. }
+            | Event::NightlyScheduling { .. } => false,
             Event::LauncherUpdate(r) => self.on_launcher_update(r),
             Event::CheckStarted => {
                 self.checking = true;
@@ -755,6 +839,11 @@ impl LauncherUi {
             e.job = None;
         }
         let kept = self.entry(&app).is_some_and(|e| e.ready);
+        // A paused job is resumed by the same request, so the request is kept: every pause
+        // outcome, the connection-caused one included (is_paused), not just the plain PAUSED.
+        if !matches!(&result, Err(e) if is_paused(e)) {
+            self.chosen_installs.remove(&app);
+        }
         match result {
             Ok(msg) => self.toast(msg, false),
             // The paused card says it all.
@@ -770,8 +859,8 @@ impl LauncherUi {
                 self.toast(tl!("Install cancelled. The download is kept for the next try."), false);
             }
             Err(e) if e == INSTALL_CANCELLED => self.toast(tl!("Install cancelled"), false),
-            // The Replace dialog says it all.
-            Err(_) if matches!(&self.dialog, Some(Dialog::Replace { app: a, .. }) if *a == app) => {}
+            // The Replace dialog, or the question about going back, says it all.
+            Err(_) if matches!(&self.dialog, Some(Dialog::Replace { app: a, .. } | Dialog::GoBackFallback { app: a, .. }) if *a == app) => {}
             Err(e) => self.toast(e, true),
         }
     }
@@ -888,23 +977,31 @@ impl LauncherUi {
     fn zoom_input(&mut self, ctx: &egui::Context) {
         use egui::gui_zoom::kb_shortcuts;
         let notes_open = matches!(self.dialog, Some(Dialog::Notes(_)));
+        // The interface's zoom keys are egui's own in the browser; the desktop's runtime turns those off.
+        let keys = notes_open || cfg!(not(target_arch = "wasm32"));
         let (delta, zoom_in, zoom_out, reset) = ctx.input_mut(|i| {
             let delta = i.zoom_delta();
-            let reset = notes_open && i.consume_shortcut(&kb_shortcuts::ZOOM_RESET);
-            let zoom_in = notes_open && (i.consume_shortcut(&kb_shortcuts::ZOOM_IN) || i.consume_shortcut(&kb_shortcuts::ZOOM_IN_SECONDARY));
-            let zoom_out = notes_open && i.consume_shortcut(&kb_shortcuts::ZOOM_OUT);
+            let reset = keys && i.consume_shortcut(&kb_shortcuts::ZOOM_RESET);
+            let zoom_in = keys && (i.consume_shortcut(&kb_shortcuts::ZOOM_IN) || i.consume_shortcut(&kb_shortcuts::ZOOM_IN_SECONDARY));
+            let zoom_out = keys && i.consume_shortcut(&kb_shortcuts::ZOOM_OUT);
             (delta, zoom_in, zoom_out, reset)
         });
         let delta = if delta.is_finite() && delta > 0.0 { delta } else { 1.0 };
+        let step = match (zoom_in, zoom_out) {
+            (true, false) => 0.1,
+            (false, true) => -0.1,
+            _ => 0.0,
+        };
         if notes_open {
-            let step = match (zoom_in, zoom_out) {
-                (true, false) => 0.1,
-                (false, true) => -0.1,
-                _ => 0.0,
-            };
             self.notes_zoom = if reset { 1.0 } else { ((self.notes_zoom + step) * delta).clamp(0.5, 3.0) };
-        } else if delta != 1.0 {
-            ctx.set_zoom_factor((ctx.zoom_factor() * delta).clamp(0.2, 5.0));
+        } else if reset {
+            self.set_zoom(ctx, 1.0);
+        } else if step != 0.0 || delta != 1.0 {
+            let mut zoom = self.zoom(ctx);
+            if step != 0.0 {
+                zoom = ((zoom + step) * 10.0).round() / 10.0;
+            }
+            self.set_zoom(ctx, (zoom * delta).clamp(0.2, 5.0));
         }
     }
 
@@ -912,6 +1009,11 @@ impl LauncherUi {
     pub fn ui(&mut self, ui: &mut egui::Ui, host: &mut dyn Host) {
         let ctx = ui.ctx().clone();
         self.begin_ui_frame(&ctx);
+        // The Fonts page's own sheet and prompt read their Escape from the runtime.
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.page != Page::Fonts || self.nightly.active || self.dialog.is_some() {
+            crate::framework::return_window_escape(&ctx);
+        }
         if host.title_bar() == TitleBar::MacOs && ctx.input_mut(|i| i.consume_key(egui::Modifiers::MAC_CMD, egui::Key::M)) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
         }
@@ -964,8 +1066,9 @@ impl LauncherUi {
             .exact_size(crate::views::HEADER_H)
             .resizable(false)
             .show(ui, |ui| self.header(ui, host.title_bar()));
-        egui::Panel::bottom("footer")
-            .frame(egui::Frame::new().fill(tokens.bg).inner_margin(egui::Margin::symmetric(20, 0)))
+        let footer_padding = if self.nightly.active && ui.available_width() < 360.0 { 8 } else { 20 };
+        let footer = egui::Panel::bottom("footer")
+            .frame(egui::Frame::new().fill(tokens.bg).inner_margin(egui::Margin::symmetric(footer_padding, 0)))
             .exact_size(crate::views::FOOTER_H)
             .resizable(false)
             .show(ui, |ui| self.footer(ui));
@@ -981,10 +1084,12 @@ impl LauncherUi {
                 return;
             }
             egui::Frame::new().inner_margin(egui::Margin { left: 20, right: 20, top: 18, bottom: 0 }).show(ui, |ui| self.toolbar(ui));
-            // The panel keeps its own margins.
             #[cfg(not(target_arch = "wasm32"))]
             if self.page == Page::Fonts {
-                self.fonts.ui(ui, &mut self.settings.fonts, lang.code());
+                egui::Frame::new().inner_margin(egui::Margin { left: 20, right: 20, top: 18, bottom: 0 }).show(ui, |ui| {
+                    let language = drawable_lang(&self.settings.language, self.cjk_font).code();
+                    self.fonts.ui(ui, &self.framework.host, &mut self.settings.fonts, language);
+                });
                 return;
             }
             #[cfg(not(target_arch = "wasm32"))]
@@ -992,6 +1097,8 @@ impl LauncherUi {
             ui.add_space(18.0);
             egui::Frame::new().inner_margin(egui::Margin::symmetric(20, 0)).show(ui, |ui| self.apps_page(ui));
         });
+        // Draw the popup over the page but let any modal that opened this frame take precedence.
+        self.nightly_check_details_popup(&ctx, footer.inner);
         self.details_drawer(&ctx);
         self.dialogs(&ctx, host);
         self.nightly_consent_modal(&ctx);
@@ -1296,6 +1403,7 @@ mod tests {
         // A fixed language keeps `effective_lang` away from the machine's locale.
         let settings = Settings { language: "en".into(), notify: false, ..Settings::default() };
         let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx);
         (LauncherUi::new(&ctx, Box::new(backend), settings), sent, ctx)
     }
 
@@ -1531,24 +1639,29 @@ mod tests {
         let sent = Rc::new(RefCell::new(Vec::new()));
         let mut backend = Some(Recorder { sent });
         let settings = Settings { language: "en".into(), notify: false, ..Settings::default() };
-        Harness::builder().with_size(egui::vec2(1180.0, 900.0)).with_theme(egui::Theme::Dark).build_ui_state(
-            move |ui, state: &mut Option<LauncherUi>| {
-                if state.is_none()
-                    && let Some(backend) = backend.take()
-                {
-                    *state = Some(LauncherUi::new(ui.ctx(), Box::new(backend), settings.clone()));
-                }
-                if let Some(launcher) = state.as_mut() {
-                    launcher.logic(&ui.ctx().clone(), &mut NoHost);
-                    // The strict policy covers drawing passes only: translation is what asks the
-                    // fonts for glyphs. Logic may set the current language ahead of the gate, but
-                    // it draws nothing.
-                    let _strict = crate::i18n::StrictCjkDrawing::on(launcher.cjk_font);
-                    launcher.ui(ui, &mut NoHost);
-                }
-            },
-            None,
-        )
+        Harness::builder()
+            .with_context_setup(crate::framework::install_headless)
+            .with_size(egui::vec2(1180.0, 900.0))
+            .with_theme(egui::Theme::Dark)
+            .allow_missing_glyphs()
+            .build_ui_state(
+                move |ui, state: &mut Option<LauncherUi>| {
+                    if state.is_none()
+                        && let Some(backend) = backend.take()
+                    {
+                        *state = Some(LauncherUi::new(ui.ctx(), Box::new(backend), settings.clone()));
+                    }
+                    if let Some(launcher) = state.as_mut() {
+                        launcher.logic(&ui.ctx().clone(), &mut NoHost);
+                        // The strict policy covers drawing passes only: translation is what asks the
+                        // fonts for glyphs. Logic may set the current language ahead of the gate, but
+                        // it draws nothing.
+                        let _strict = crate::i18n::StrictCjkDrawing::on(launcher.cjk_font);
+                        launcher.ui(ui, &mut NoHost);
+                    }
+                },
+                None,
+            )
     }
 
     /// Opens Settings and its language combo through visible labels, leaving the picker open for a
@@ -1601,14 +1714,14 @@ mod tests {
             let inter: &[u8] = include_bytes!("../../../assets/fonts/Inter-Variable.ttf");
             assert_eq!(marker.bytes(), inter, "the available marker must be the real Inter face, not a CJK face");
 
-            // Exactly one gate pass: it installs the face and draws nothing. We stop here and do
-            // not run the following pass, which would panic on missing Chinese glyphs in the Inter stand-in.
+            // The gate pass installs the face and draws nothing; the runtime discards it and runs the frame's
+            // second pass with the face in place, so the frame on screen is Chinese.
             h.step();
             {
                 let launcher = h.state().as_ref().expect("harness state");
                 assert_eq!(launcher.cjk_font, Some(Lang::ZH_CN), "the gate must install the face");
             }
-            assert!(!crate::i18n::drew_cjk(), "the gate pass must not draw CJK text");
+            assert_eq!(crate::i18n::current(), Lang::ZH_CN, "the frame that installs the face draws with it");
         }
 
         // Unavailable: no face at all, so every frame stays English and the gate installs nothing.
