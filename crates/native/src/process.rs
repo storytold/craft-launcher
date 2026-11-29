@@ -845,19 +845,27 @@ pub enum Running {
 /// path is one of the targets; one whose path is unknown counts as possible when its file name is
 /// a target's. A confirmed match wins over a possible one.
 pub fn match_running(targets: &[PathBuf], programs: &[RunningProgram]) -> Running {
+    if targets.is_empty() {
+        return Running::No;
+    }
+    // Each file is opened once per check: every target here, every process image below.
+    let identities: Vec<_> = targets.iter().map(|target| file_identity(target)).collect();
     let mut possible = None;
     for program in programs {
         match &program.path {
             Some(path) => {
-                if let Some(target) = targets.iter().find(|target| same_program(target, path)) {
+                let identity = file_identity(path);
+                if let Some(target) = identity
+                    .and_then(|identity| targets.iter().zip(&identities).find(|(_, target)| **target == Some(identity)).map(|(target, _)| target))
+                {
                     return Running::Confirmed(target.clone());
                 }
                 if possible.is_none()
-                    && targets.iter().any(|target| {
+                    && targets.iter().zip(&identities).any(|(target, target_identity)| {
                         let reported = path.to_string_lossy().replace('/', "\\");
                         let expected = target.to_string_lossy().replace('/', "\\");
                         reported.trim_start_matches(r"\\?\").eq_ignore_ascii_case(expected.trim_start_matches(r"\\?\"))
-                            && (file_identity(target).is_none() || file_identity(path).is_none())
+                            && (target_identity.is_none() || identity.is_none())
                     })
                 {
                     possible = Some(program.name.clone());
@@ -881,11 +889,20 @@ fn windows_file_name(path: &Path) -> Option<String> {
 }
 
 /// Whether two executable paths identify the same file, including hardlinks and symbolic links.
+#[cfg(test)]
 fn same_program(left: &Path, right: &Path) -> bool {
     file_identity(left).zip(file_identity(right)).is_some_and(|(left, right)| left == right)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times [`file_identity`] has opened a file on this thread.
+    static IDENTITY_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn file_identity(path: &Path) -> Option<(u64, u64)> {
+    #[cfg(test)]
+    IDENTITY_READS.with(|reads| reads.set(reads.get() + 1));
     #[cfg(windows)]
     {
         use winsafe::{HFILE, co};
@@ -1106,6 +1123,29 @@ mod running_tests {
         std::fs::write(&source, b"program").unwrap();
         std::fs::hard_link(&source, &alias).unwrap();
         assert!(same_program(&source, &alias));
+    }
+
+    #[test]
+    fn matching_opens_each_target_and_each_process_image_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let targets: Vec<_> = ["photocraft.exe", "photocraft-cli.exe", "helper.exe"]
+            .iter()
+            .map(|name| {
+                let path = dir.path().join(name);
+                std::fs::write(&path, name.as_bytes()).unwrap();
+                path
+            })
+            .collect();
+        let programs: Vec<_> = (0..4)
+            .map(|index| {
+                let path = dir.path().join(format!("other-{index}.exe"));
+                std::fs::write(&path, b"other").unwrap();
+                RunningProgram { name: format!("other-{index}.exe"), path: Some(path) }
+            })
+            .collect();
+        IDENTITY_READS.with(|reads| reads.set(0));
+        assert_eq!(match_running(&targets, &programs), Running::No);
+        assert_eq!(IDENTITY_READS.with(std::cell::Cell::get), targets.len() + programs.len());
     }
 
     #[test]
