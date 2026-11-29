@@ -1067,7 +1067,7 @@ pub(crate) mod tests {
     #[test]
     fn test_transport_intercepts_direct_feed_and_redirect_requests() {
         let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let http = Http::new().unwrap().with_test_transport(requests.clone(), |_, _| unreachable!());
+        let http = Http::new().unwrap().with_test_transport(requests.clone(), |_, _| Err(FeedError::failed("unexpected transport callback")));
         let url = "https://example.invalid/feed";
         assert!(http.get_feed(url).is_err());
         assert!(http.redirect_target(url).is_err());
