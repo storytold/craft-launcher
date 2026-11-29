@@ -349,12 +349,13 @@ impl Record {
 
     /// `expires` is the last second the signed source behind this record is current (its
     /// status's `valid_until`). An offer or omission that expired after the last attempt is
-    /// revalidated at once rather than after the cadence; one attempt after expiry ends that.
+    /// revalidated rather than waiting out the cadence; one attempt after expiry ends that. It
+    /// never shortens the manual coalescing window, so two sweeps are never a minute apart.
     fn due(&self, now: i64, manual: bool, installed: bool, expires: Option<i64>) -> bool {
         if self.retry_at.is_some_and(|at| now < at) {
             return false;
         }
-        if expires.is_some_and(|until| now > until && self.attempted_at.is_none_or(|at| at <= until)) {
+        if expires.is_some_and(|until| now > until && self.attempted_at.is_none_or(|at| at <= until && now.saturating_sub(at) >= MANUAL_COALESCE)) {
             return true;
         }
         let wait = if manual {
@@ -576,6 +577,11 @@ impl State {
         self.held_until = Some(until);
     }
 
+    /// The ArtCraft throttle's hold on catalog requests, while it lasts.
+    pub(crate) fn catalog_hold(&self, now: i64) -> Option<i64> {
+        self.held_until.filter(|until| *until > now)
+    }
+
     pub(crate) fn catalog_started(&mut self) {
         if self.in_flight {
             self.startup = false;
@@ -684,12 +690,19 @@ impl State {
                 record.complete = (0..2 * 60 * 60).contains(&now.saturating_sub(*published_at));
             }
             Outcome::VerificationFailed { tag, error } => {
-                let until = record.verification_retry(tag, now).into_iter().chain(error.retry_at).filter(|at| *at > now).max();
+                let server_wait = error.retry_at.filter(|at| *at > now);
+                let until = record.verification_retry(tag, now).into_iter().chain(server_wait).max();
                 if let Some(until) = until {
                     record.verification = Some(VerificationRetry { tag: tag.clone(), until });
                 }
-                record.message = Some(error.why.chars().take(120).collect());
-                record.complete = false;
+                // A server's Retry-After on this exact recorded build is a time hold, not evidence
+                // against its signed listing: the listing stays current and the hold is published
+                // by its deadline; the next admitted click verifies the descriptor again. Any other
+                // verification failure leaves the selection stale until a catalog check.
+                if server_wait.is_none() || record.tag.as_deref() != Some(tag.as_str()) {
+                    record.message = Some(error.why.chars().take(120).collect());
+                    record.complete = false;
+                }
             }
             #[cfg(test)]
             Outcome::NoCompatibleBuild => {

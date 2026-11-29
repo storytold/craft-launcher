@@ -1073,7 +1073,13 @@ impl NativeBackend {
                 }
             }
             drop(lease);
-            let retry = shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner).backoff(crate::now());
+            // A catalog server backoff or the ArtCraft throttle's hold: both mean "ask again at this
+            // time". A build's descriptor wait is not a catalog hold and stays in its status.
+            let retry = {
+                let state = shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner);
+                let now = crate::now();
+                state.backoff(now).into_iter().chain(state.catalog_hold(now)).max()
+            };
             shared.emit(Event::CheckFinished {
                 at: crate::now(),
                 source: if used_catalog { Source::Feed } else { Source::Cache },
@@ -1235,6 +1241,13 @@ impl NativeBackend {
     /// entry and the place back. A batch prepares every member before starting any, so no worker
     /// can reach a free download slot ahead of a row above it that hasn't taken its place yet.
     fn prepare_job(&self, app_id: &str, work: Work) -> Option<Box<dyn FnOnce() + Send>> {
+        self.prepare_job_expecting(app_id, work, None)
+    }
+
+    /// [`Self::prepare_job`] for a Developer Build install bound to the `offer` its card showed
+    /// ([`Command::InstallOffer`]): the one exact capture must still be that release, or the job
+    /// is refused before any reservation, descriptor or package request.
+    fn prepare_job_expecting(&self, app_id: &str, work: Work, offer: Option<&Release>) -> Option<Box<dyn FnOnce() + Send>> {
         // This is also called by bulk installs: a guard only in start_job is bypassable.
         if self.refuse_unavailable_nightly_job(app_id, &work) {
             return None;
@@ -1242,6 +1255,11 @@ impl NativeBackend {
         let nightly_candidate =
             if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly && matches!(work, Work::Install(None)) {
                 match selected_nightly(CraftApp::by_id(app_id)?, &self.shared, self.platform?) {
+                    Ok(selected) if offer.is_some_and(|offer| *offer != selected.release) => {
+                        let error = "The Developer Build changed after it was shown. Review the updated build, then install it.".into();
+                        self.shared.emit(Event::NightlyJobRefused { app: app_id.into(), operation: work.nightly_operation(), error });
+                        return None;
+                    }
                     Ok(selected) => Some(selected),
                     Err(error) => {
                         self.shared.emit(Event::NightlyJobRefused { app: app_id.into(), operation: work.nightly_operation(), error });
@@ -1795,11 +1813,13 @@ fn publish_nightly_result(
             shared.latest.lock().unwrap_or_else(PoisonError::into_inner).remove(app.id);
             Some(LatestRelease::None)
         }
-        Outcome::Indeterminate(error) | Outcome::VerificationFailed { error, .. } => {
+        // An install's descriptor verification is not catalog discovery: the recorded result (a
+        // stale selection, or a time hold the status carries) is published below, and the job
+        // reports its own error.
+        Outcome::VerificationFailed { .. } => None,
+        Outcome::Indeterminate(error) => {
             record.complete = false;
             record.message = Some(error.why.clone());
-            // An install's descriptor verification is not catalog discovery: the build's status
-            // and wait are published below, and the job reports its own error.
             verification.is_none().then_some(LatestRelease::Failed(error.why))
         }
     };
@@ -3494,6 +3514,18 @@ impl Backend for NativeBackend {
             }
             Command::Install { app } => {
                 self.start_job(&app, Work::Install(None));
+            }
+            Command::InstallOffer { app, offer } => {
+                if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
+                    if let Some(spawn) = self.prepare_job_expecting(&app, Work::Install(None), Some(&offer)) {
+                        spawn();
+                    }
+                } else {
+                    self.shared.emit(Event::JobFinished {
+                        app,
+                        result: Err("This install request is only for Developer Builds; nothing was changed.".into()),
+                    });
+                }
             }
             Command::InstallAll { apps } => self.install_all(&apps),
             Command::Replace { app, path } => {
@@ -6350,6 +6382,10 @@ mod shared_selection_tests;
 #[cfg(test)]
 #[path = "backend_nightly_catalog_demand_tests.rs"]
 mod nightly_catalog_demand_tests;
+
+#[cfg(feature = "test-support")]
+#[path = "backend_test_support.rs"]
+pub mod test_support;
 
 #[cfg(test)]
 fn review_after_scheduling_failure() {

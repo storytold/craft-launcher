@@ -931,8 +931,10 @@ fn review_followup_descriptor_failure_updates_the_build_status_without_a_catalog
     let events = backend.poll();
     let now = crate::now();
     assert!(app_events(&events).any(|event| matches!(event, Event::NightlyJobFinished { operation: NightlyOperation::Install, result: Err(_), .. })));
+    // The build's own status carries the server's wait (a genuine Retry-After is a time hold, so no
+    // failure message is recorded against the still-current listing).
     assert!(app_events(&events).any(|event| matches!(event,
-        Event::NightlyStatus { status, .. } if status.message.is_some() && status.verification_retry_at.is_some_and(|until| until > now))));
+        Event::NightlyStatus { status, .. } if status.verification_retry_at.is_some_and(|until| until > now))));
     assert!(
         !app_events(&events).any(|event| matches!(event, Event::Latest { latest: LatestRelease::Failed(_), .. })),
         "an install's descriptor verification is not a catalog check failure: {events:?}"
@@ -1125,6 +1127,62 @@ fn review_followup_held_catalog_deadline_reaches_check_completion_and_gates_auto
 }
 
 #[test]
+fn review_followup_install_offer_must_be_the_build_the_card_showed() {
+    let (_temp, mut backend, requests) = setup();
+    let (_, _, shown) = selection(&backend, 20);
+    // Same tag, one package checksum changed by a later signed publication.
+    let mut same_tag = shown.clone();
+    same_tag.assets[0].sha256 = Some("c".repeat(64));
+    for current in [Some(30), None] {
+        let (_temp, mut backend, requests) = setup();
+        selection(&backend, 20);
+        match current {
+            Some(run) => {
+                selection(&backend, run);
+            }
+            None => {
+                let mut listing = backend.shared.nightly_listings.lock().unwrap()[app().id].clone();
+                listing.release = same_tag.clone();
+                let generation = backend.shared.nightly_state.lock().unwrap().generation;
+                finish_nightly_result(
+                    app(),
+                    backend.platform.unwrap(),
+                    generation,
+                    Outcome::Listed(Box::new(listing)),
+                    Origin::ArtCraftApi,
+                    &backend.shared,
+                    &backend.paths,
+                );
+            }
+        }
+        backend.poll();
+        backend.http = Some(Http::new().unwrap().with_test_transport(requests.clone(), |url, _| panic!("a refused offer fetched {url}")));
+        backend.send(Command::InstallOffer { app: app().id.into(), offer: Box::new(shown.clone()) });
+        let events = backend.poll();
+        assert!(
+            events.iter().any(|event| matches!(event,
+                Event::NightlyJobRefused { app: id, operation: NightlyOperation::Install, error } if id == app().id && error.contains("changed after it was shown"))),
+            "the shown build must be refused visibly once the offer changed: {events:?}"
+        );
+        assert!(!events.iter().any(|event| matches!(event, Event::JobFinished { .. } | Event::NightlyJobFinished { .. } | Event::Progress { .. })));
+        assert!(!backend.has_active_jobs(), "nothing is reserved");
+        assert!(requests.lock().unwrap().is_empty(), "no descriptor or package request");
+    }
+    // The exact current offer proceeds to its own descriptor, then its package.
+    let (descriptor_url, body, current) = selection(&backend, 30);
+    let payload = listed_nightly_asset(app(), &current, backend.platform.unwrap()).unwrap().url.clone();
+    let expected = descriptor_url.clone();
+    backend.http = Some(Http::new().unwrap().with_test_transport(requests.clone(), move |url, _| {
+        assert_eq!(url, expected);
+        Ok(Some(body.clone()))
+    }));
+    backend.send(Command::InstallOffer { app: app().id.into(), offer: Box::new(current) });
+    assert_eq!(*requests.lock().unwrap(), [descriptor_url, payload]);
+    // The app-only command keeps its meaning for headless callers.
+    assert!(backend.shared.events.lock().unwrap().iter().all(|event| !matches!(event, Event::NightlyJobRefused { .. })));
+}
+
+#[test]
 fn review_followup_server_retry_after_keeps_the_current_offer_and_the_next_click_verifies_again() {
     let (_temp, mut backend, requests) = setup();
     let (descriptor_url, _, release) = selection(&backend, 20);
@@ -1144,7 +1202,7 @@ fn review_followup_server_retry_after_keeps_the_current_offer_and_the_next_click
     let deadline = status.verification_retry_at.unwrap();
     assert!(deadline > now);
     assert!(!backend.start_job(app().id, Work::Install(None)), "admission holds the build until its deadline");
-    assert_eq!(*requests.lock().unwrap(), [descriptor_url.clone()]);
+    assert_eq!(requests.lock().unwrap().as_slice(), std::slice::from_ref(&descriptor_url));
     // Native's time passes the deadline (the stored deadline is moved into the past).
     let mut saved: serde_json::Value = serde_json::from_slice(&std::fs::read(backend.paths.nightly_checks()).unwrap()).unwrap();
     let key = nightly_lookup::key(app(), backend.platform.unwrap());

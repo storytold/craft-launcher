@@ -45,15 +45,15 @@ pub struct Http {
     direct_download: ureq::Agent,
     token: Option<String>,
     nightly_mirror: Option<NightlyMirror>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     test_transport: Option<TestTransport>,
     /// Shared by every clone, so every GitHub API request counts against the one budget.
     budget: std::sync::Arc<crate::github_budget::GitHubBudget>,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 type TestGet = dyn Fn(&str, usize) -> Result<Option<Vec<u8>>, FeedError> + Send + Sync;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone)]
 struct TestTransport {
     get: std::sync::Arc<TestGet>,
@@ -227,7 +227,7 @@ impl Http {
             direct_download,
             token,
             nightly_mirror: None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             test_transport: None,
             budget,
         })
@@ -250,7 +250,7 @@ impl Http {
         Ok(self)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn with_test_transport(
         mut self,
         requests: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
@@ -266,7 +266,7 @@ impl Http {
     }
 
     fn request<'a>(&'a self, logical: &'a str, default: &'a ureq::Agent) -> Result<(std::borrow::Cow<'a, str>, &'a ureq::Agent), String> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(transport) = &self.test_transport {
             transport.requests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(logical.into());
             return Err("Test transport intercepted the payload; no synthetic program is installed or executed.".into());
@@ -418,7 +418,7 @@ impl Http {
         timeout: Duration,
         receipt_now: impl Fn() -> i64,
     ) -> Result<Option<Vec<u8>>, NightlyHttpError> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(transport) = &self.test_transport {
             transport.requests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(url.into());
             return (transport.get)(url, max).map_err(|error| NightlyHttpError {
@@ -505,7 +505,7 @@ impl Http {
     }
 
     pub(crate) fn get_catalog_feed_bytes(&self, url: &str, max: usize) -> Result<Option<Vec<u8>>, FeedError> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(transport) = &self.test_transport {
             transport.requests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(url.into());
             return (transport.get)(url, max);

@@ -29,6 +29,14 @@ pub enum Command {
     Install {
         app: String,
     },
+    /// A Developer Build `Install`/`Update` for exactly the build the person was shown (`offer` is
+    /// the `Latest` release on its card). Refused before anything is reserved or fetched when
+    /// the current offer differs in any way (tag, packages, checksums, sizes, addresses). Stable
+    /// backends refuse it; `Install` keeps its app-only meaning for every channel.
+    InstallOffer {
+        app: String,
+        offer: Box<Release>,
+    },
     /// Install or update every app in `apps` together: their downloads run as for [`Command::Install`],
     /// but where the platform needs a permission prompt (polkit on Linux, elevation on Windows)
     /// the batch shares one prompt instead of one per app. Apps already running a job are left out.

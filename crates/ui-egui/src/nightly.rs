@@ -71,14 +71,14 @@ fn nightly_job_progress(phase: JobPhase) -> (Option<f32>, String) {
     }
 }
 
-/// The line the Developer Builds page shows while the launcher's own GitHub budget is holding the
-/// next check back: the same "next check" wording the stable page uses for the same kind of hold.
-/// `None` when there is no hold in the future, so the page says what it knows.
+/// The line the Developer Builds page shows while a catalog hold (a server backoff or the ArtCraft
+/// throttle) is holding the next check back. Developer Builds discovery never asks GitHub, so it
+/// uses the stable page's neutral short wording. `None` when there is no hold in the future.
 fn held_back_line(until: Option<i64>, now: i64) -> Option<String> {
     use crate::i18n::fmt;
     let until = until.filter(|until| *until > now)?;
     let (hour, minute) = crate::local_time::clock(until);
-    Some(fmt(tl!("Next GitHub check at {time}"), &[("time", &format!("{hour:02}:{minute:02}"))]))
+    Some(fmt(tl!("Next check at {time}"), &[("time", &format!("{hour:02}:{minute:02}"))]))
 }
 
 fn nightly_ago(at: i64, now: i64) -> String {
@@ -239,9 +239,6 @@ pub(crate) struct NightlyState {
     attempted_at: Option<i64>,
     // Request throttling is not evidence that Native actually attempted a lookup.
     requested_at: Option<i64>,
-    /// The latest signed-source expiry already answered with a revalidation request, so one that
-    /// Native could not act on is not asked about again before the hourly gate.
-    revalidated_for: Option<i64>,
     statuses: BTreeMap<String, NightlyStatus>,
     checking: bool,
     // Only live check failures, never replayed statuses, should raise a toast.
@@ -275,7 +272,6 @@ impl NightlyState {
             held_back_until: None,
             attempted_at: None,
             requested_at: None,
-            revalidated_for: None,
             statuses: BTreeMap::new(),
             checking: false,
             check_failure: None,
@@ -327,6 +323,7 @@ impl NightlyState {
             && matches!(
                 &command,
                 Command::Install { .. }
+                    | Command::InstallOffer { .. }
                     | Command::InstallChosen { .. }
                     | Command::InstallAll { .. }
                     | Command::Replace { .. }
@@ -454,14 +451,12 @@ impl NightlyState {
         // nothing is asked even if the hourly gate would say yes; once it passes, ask at once rather
         // than wait out the hour of a sweep that never ran. Consent, coalescing and server backoff
         // still guard the request. A sweep that completed without a hold keeps the hourly gate.
-        // A signed offer or omission that expired after its last check is revalidated at once, as
-        // Native schedules it, rather than waiting out the hour; each expiry is asked about once.
-        let expired = self
-            .statuses
-            .values()
-            .filter_map(|status| status.valid_until.filter(|&until| now > until && status.attempted_at.is_none_or(|at| at <= until)))
-            .max();
-        let expiry_due = expired.is_some_and(|until| self.revalidated_for.is_none_or(|asked| asked < until));
+        // A signed offer or omission that expired after its last check is revalidated without
+        // waiting out the hour, by Native's own rule: only once its last attempt is a minute old,
+        // and only until an attempt lands after the expiry. A catalog hold still decides first.
+        let expiry_due = self.statuses.values().any(|status| {
+            status.valid_until.is_some_and(|until| now > until && status.attempted_at.is_none_or(|at| at <= until && now.saturating_sub(at) >= 60))
+        });
         let due = match self.held_back_until {
             Some(until) => now >= until,
             None => hourly_due || expiry_due,
@@ -473,7 +468,6 @@ impl NightlyState {
         if self.available && settings.nightly_enabled && !self.checking && due && request_allowed && retry_allowed {
             // A request is not a successful verification, including when Native coalesces it.
             self.requested_at = Some(now);
-            self.revalidated_for = self.revalidated_for.max(expired);
             // The hold has been answered: a fresh hold, if any, arrives with the next CheckFinished.
             self.held_back_until = None;
             backend.send(Command::CheckForUpdates { force: false });
@@ -913,8 +907,12 @@ impl LauncherUi {
                     } else {
                         egui::Button::new(RichText::new(label).color(tokens.invert_fg)).fill(tokens.invert_bg)
                     };
-                    if ui.add(button).clicked() {
-                        self.act(UiAction::NightlyCommand(Command::Install { app: entry.app.id.into() }));
+                    if ui.add(button).clicked()
+                        && let Some(LatestRelease::Found(offer)) = &entry.latest
+                    {
+                        // Bound to the build this card shows: Native refuses if its offer changed since.
+                        let offer = Box::new(offer.clone());
+                        self.act(UiAction::NightlyCommand(Command::InstallOffer { app: entry.app.id.into(), offer }));
                     }
                 }
                 if installed {
@@ -1566,7 +1564,7 @@ mod status_tests {
         harness.get_by_label("Install").focus();
         harness.key_press(egui::Key::Enter);
         harness.run_steps(3);
-        let installs = || fake.sent.borrow().iter().filter(|command| matches!(command, Command::Install { .. })).count();
+        let installs = || fake.sent.borrow().iter().filter(|command| matches!(command, Command::InstallOffer { .. })).count();
         assert!(installs() > 0, "the last accepted second still offers the exact-build install command");
         let before = installs();
         fake.now.set(until + 1);
@@ -1645,7 +1643,7 @@ mod status_tests {
                 install.expect("the wait ending restores Install without another backend event").focus();
                 harness.key_press(egui::Key::Enter);
                 harness.run_steps(3);
-                assert!(fake.sent.borrow().iter().any(|command| matches!(command, Command::Install { .. })));
+                assert!(fake.sent.borrow().iter().any(|command| matches!(command, Command::InstallOffer { .. })));
             }
         }
     }
@@ -1847,9 +1845,9 @@ mod status_tests {
         fake.events.borrow_mut().extend([Event::CheckStarted, hold]);
         let mut state = NightlyState::new(Some(Box::new(fake.clone())), None);
         state.logic(&Settings::default());
-        assert_eq!(state.held_back_until, Some(1000 + 60 * 60), "a held-back sweep says when GitHub is asked again");
+        assert_eq!(state.held_back_until, Some(1000 + 60 * 60), "a held-back sweep says when the catalog is asked again");
         let (hour, minute) = crate::local_time::clock(1000 + 60 * 60);
-        assert_eq!(held_back_line(state.held_back_until, 1000).as_deref(), Some(format!("Next GitHub check at {hour:02}:{minute:02}").as_str()));
+        assert_eq!(held_back_line(state.held_back_until, 1000).as_deref(), Some(format!("Next check at {hour:02}:{minute:02}").as_str()));
         assert_eq!(held_back_line(state.held_back_until, 1000 + 60 * 60), None, "a hold that has passed says nothing");
         fake.events.borrow_mut().push(Event::CheckStarted);
         state.logic(&Settings::default());
@@ -2435,7 +2433,7 @@ mod polish_tests {
         harness.key_press(egui::Key::Enter);
         harness.run_steps(3);
         assert!(sent.borrow().iter().any(|command| matches!(command, Command::CheckForUpdates { force: true })));
-        assert!(!sent.borrow().iter().any(|command| matches!(command, Command::Install { .. })));
+        assert!(!sent.borrow().iter().any(|command| matches!(command, Command::Install { .. } | Command::InstallOffer { .. })));
     }
 
     #[test]
@@ -2484,7 +2482,7 @@ mod polish_tests {
                         button.focus();
                         harness.key_press(egui::Key::Enter);
                         harness.run_steps(3);
-                        assert!(sent.borrow().iter().any(|cmd| matches!(cmd, Command::Install { app } if app == "photocraft")), "{name}");
+                        assert!(sent.borrow().iter().any(|cmd| matches!(cmd, Command::InstallOffer { app, .. } if app == "photocraft")), "{name}");
                     } else {
                         assert!(button.is_none(), "unavailable or redundant install action: {name}");
                     }
@@ -3090,5 +3088,173 @@ mod trust_gate_tests {
         harness.key_press(egui::Key::Space);
         harness.run_steps(3);
         assert!(!harness.state().as_ref().unwrap().settings.nightly_enabled);
+    }
+}
+
+/// Developer Builds UI driven by a real Native backend's own events (Native's `test-support`
+/// bridge; Linux, where its fixture's signing trust is configured). Only the UI's clock is injected.
+#[cfg(test)]
+#[cfg(target_os = "linux")]
+mod native_bridge_tests {
+    use super::*;
+    use artcraft_launcher_core::protocol::Capabilities;
+    use artcraft_launcher_native::backend::test_support::{Scenario, developer_builds_backend};
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+    use std::sync::{Arc, Mutex};
+
+    struct Host;
+    impl crate::Host for Host {}
+
+    struct Stable;
+    impl Backend for Stable {
+        fn send(&mut self, _: Command) {}
+        fn poll(&mut self) -> Vec<Event> {
+            Vec::new()
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities { manage_apps: true, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+        }
+        fn platform(&self) -> Option<Platform> {
+            None
+        }
+        fn now(&self) -> i64 {
+            0
+        }
+    }
+
+    /// The real Native backend, with every command it is sent recorded and the UI's clock injected.
+    struct Clocked {
+        native: artcraft_launcher_native::NativeBackend,
+        now: Rc<Cell<i64>>,
+        sent: Rc<RefCell<Vec<Command>>>,
+    }
+    impl Backend for Clocked {
+        fn has_active_jobs(&self) -> bool {
+            self.native.has_active_jobs()
+        }
+        fn nightly_available(&self) -> bool {
+            self.native.nightly_available()
+        }
+        fn send(&mut self, command: Command) {
+            self.sent.borrow_mut().push(command.clone());
+            self.native.send(command);
+        }
+        fn poll(&mut self) -> Vec<Event> {
+            self.native.poll()
+        }
+        fn capabilities(&self) -> Capabilities {
+            self.native.capabilities()
+        }
+        fn platform(&self) -> Option<Platform> {
+            self.native.platform()
+        }
+        fn now(&self) -> i64 {
+            self.now.get()
+        }
+    }
+
+    struct Bridge {
+        harness: Harness<'static, Option<LauncherUi>>,
+        clock: Rc<Cell<i64>>,
+        sent: Rc<RefCell<Vec<Command>>>,
+        requests: Arc<Mutex<Vec<String>>>,
+        offer: artcraft_launcher_core::Release,
+        root: std::path::PathBuf,
+    }
+    impl Drop for Bridge {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn bridge(name: &str, scenario: &Scenario) -> Bridge {
+        let root = std::env::temp_dir().join(format!("artcraft-ui-native-bridge-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let (native, offer) = developer_builds_backend(&root, requests.clone(), scenario).unwrap();
+        let clock = Rc::new(Cell::new(artcraft_launcher_native::now()));
+        let sent: Rc<RefCell<Vec<Command>>> = Rc::default();
+        let mut backend = Some(Clocked { native, now: clock.clone(), sent: sent.clone() });
+        let mut harness =
+            Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(1180.0, 900.0)).build_ui_state(
+                move |ui, state: &mut Option<LauncherUi>| {
+                    let launcher = state.get_or_insert_with(|| {
+                        let mut launcher = LauncherUi::new(
+                            ui.ctx(),
+                            Box::new(Stable),
+                            Settings { language: "en".into(), nightly_enabled: true, notify: false, ..Default::default() },
+                        );
+                        let native = backend.take().map(|backend| Box::new(backend) as Box<dyn Backend>);
+                        launcher.nightly = NightlyState::new(native, None);
+                        launcher.nightly.active = true;
+                        launcher
+                    });
+                    launcher.logic(&ui.ctx().clone(), &mut Host);
+                    launcher.ui(ui, &mut Host);
+                },
+                None,
+            );
+        harness.run_steps(5);
+        Bridge { harness, clock, sent, requests, offer, root }
+    }
+
+    fn checks(sent: &RefCell<Vec<Command>>) -> usize {
+        sent.borrow().iter().filter(|command| matches!(command, Command::CheckForUpdates { .. })).count()
+    }
+
+    #[test]
+    fn review_followup_real_native_retry_after_holds_install_until_its_deadline_without_a_refresh() {
+        let mut b = bridge("retry-after", &Scenario { retry_after: 600, ..Default::default() });
+        b.harness.get_by_label("Install").focus();
+        b.harness.key_press(egui::Key::Enter);
+        b.harness.run_steps(5);
+        assert_eq!(b.requests.lock().unwrap().len(), 1, "the click asked only for the selected build's descriptor: {:?} {:?}", b.requests, b.sent);
+        assert!(b.harness.query_by_label("Install").is_none(), "Native's real Retry-After holds Install");
+        let deadline = b.harness.state().as_ref().unwrap().nightly.statuses["photocraft"].verification_retry_at.unwrap();
+        b.clock.set(deadline - 1);
+        b.harness.run_steps(3);
+        assert!(b.harness.query_by_label("Install").is_none());
+        b.clock.set(deadline);
+        b.harness.run_steps(3);
+        b.harness.get_by_label("Install").focus();
+        b.harness.key_press(egui::Key::Enter);
+        b.harness.run_steps(3);
+        let offers: Vec<_> = b
+            .sent
+            .borrow()
+            .iter()
+            .filter_map(|command| match command {
+                Command::InstallOffer { offer, .. } => Some((**offer).clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(offers, [b.offer.clone(), b.offer.clone()], "the same current offer returns at the deadline");
+        assert_eq!(checks(&b.sent), 0, "no catalog refresh restored it");
+    }
+
+    #[test]
+    fn review_followup_real_native_catalog_hold_retries_an_expired_offer_exactly_at_its_deadline() {
+        let now = artcraft_launcher_native::now();
+        let held = now + 900;
+        let scenario =
+            Scenario { reconciled_at: now - 2 * 60 * 60 - 10, checked_at: now - 120, catalog_held_until: Some(held), ..Default::default() };
+        let mut b = bridge("catalog-hold", &scenario);
+        assert_eq!(checks(&b.sent), 1, "the expired offer was revalidated before the hourly gate: {:?}", b.sent);
+        assert!(b.requests.lock().unwrap().is_empty(), "the ArtCraft throttle held that request");
+        assert_eq!(b.harness.state().as_ref().unwrap().nightly.held_back_until, Some(held), "Native reported the hold's deadline");
+        for at in [now + 60, now + 300, held - 1] {
+            b.clock.set(at);
+            b.harness.run_steps(2);
+            assert_eq!(checks(&b.sent), 1, "no request before the hold ends ({at})");
+        }
+        b.clock.set(held);
+        b.harness.run_steps(3);
+        assert_eq!(checks(&b.sent), 2, "exactly one automatic retry at the deadline");
+        assert!(!b.sent.borrow().iter().any(|command| matches!(command, Command::CheckForUpdates { force: true })), "no manual action");
     }
 }
