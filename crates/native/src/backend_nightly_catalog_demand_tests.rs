@@ -681,3 +681,58 @@ fn review_disabled_checks_do_not_replay_or_reverify_the_disk_catalog() {
     backend.check(true);
     assert!(backend.poll().is_empty(), "cache replay happens at activation, not each check dispatch");
 }
+
+#[test]
+fn review_legacy_github_hold_allows_manual_and_scheduled_catalog_after_load_or_repair() {
+    for repair in [false, true] {
+        for manual in [false, true] {
+            let (_temp, mut backend, requests) = setup();
+            let now = crate::now();
+            std::fs::create_dir_all(&backend.paths.data).unwrap();
+            let fixture = nightly_lookup::tests::legacy_scheduling_fixture(now - 1);
+            let state = if repair {
+                std::fs::write(backend.paths.nightly_checks(), b"old metadata needing repair").unwrap();
+                let blocked = nightly_lookup::State::load(&backend.paths);
+                std::fs::write(backend.paths.nightly_checks(), &fixture).unwrap();
+                blocked
+            } else {
+                std::fs::write(backend.paths.nightly_checks(), &fixture).unwrap();
+                nightly_lookup::State::load(&backend.paths)
+            };
+            *backend.shared.nightly_state.lock().unwrap() = state;
+            backend.http = Some(Http::new().unwrap().without_token().with_test_transport(requests.clone(), |url, _| match url {
+                CATALOG_URL => Ok(Some(BUILD_CATALOG_TOML.to_vec())),
+                SIGNATURE_URL => Ok(Some(BUILD_CATALOG_SIG.to_vec())),
+                _ => panic!("legacy upgrade contacted GitHub: {url}"),
+            }));
+            backend.check_nightly_at(manual, now);
+            assert_catalog_only(&requests, &format!("legacy upgrade repair={repair} manual={manual}"));
+            let record = backend.shared.nightly_state.lock().unwrap().record(&nightly_lookup::key(app(), backend.platform.unwrap()));
+            assert_eq!(record.attempted_at, Some(now), "the recent legacy app must join the activation refresh, including after repaired reread");
+            assert!(record.status(false).retry_at.is_none());
+        }
+    }
+}
+
+#[test]
+fn review_legacy_migration_preserves_the_independent_persisted_artcraft_throttle() {
+    let (_temp, mut backend, requests) = setup();
+    *backend.shared.feed_throttle.lock().unwrap() = FeedThrottle::load(&backend.paths.feed_throttle(), crate::now());
+    backend.http = Some(Http::new().unwrap().without_token().with_test_transport(requests.clone(), |url, _| {
+        assert_eq!(url, CATALOG_URL);
+        Err(FeedError { why: "ArtCraft HTTP 429".into(), throttled: true, retry_after: Some(3600) })
+    }));
+    backend.check(true);
+    assert_catalog_only(&requests, "ArtCraft throttle before legacy migration");
+    let throttle_bytes = std::fs::read(backend.paths.feed_throttle()).unwrap();
+    let now = crate::now();
+    std::fs::write(backend.paths.nightly_checks(), nightly_lookup::tests::legacy_scheduling_fixture(now - 1)).unwrap();
+    *backend.shared.nightly_state.lock().unwrap() = nightly_lookup::State::load(&backend.paths);
+    *backend.shared.feed_throttle.lock().unwrap() = FeedThrottle::load(&backend.paths.feed_throttle(), now);
+    assert!(backend.shared.feed_throttle.lock().unwrap().wait(now) > 0);
+    requests.lock().unwrap().clear();
+    backend.check(true);
+    assert!(requests.lock().unwrap().is_empty(), "a real persisted ArtCraft throttle still prevents transport");
+    assert!(backend.shared.feed_throttle.lock().unwrap().wait(crate::now()) > 0);
+    assert_eq!(std::fs::read(backend.paths.feed_throttle()).unwrap(), throttle_bytes);
+}

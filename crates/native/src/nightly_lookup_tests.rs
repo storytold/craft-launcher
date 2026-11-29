@@ -1323,3 +1323,99 @@ fn review_verification_deadline_is_exact_durable_and_independent_of_catalog_cade
     assert!(reloaded.fresh("app", NOW + 1));
     assert!(reloaded.record("app").verification_retry(&tag(20), NOW + 1).is_some(), "catalog refresh cannot clear descriptor backoff");
 }
+
+/// Authored old-format fixture: deliberately not serialized from the current `Record`.
+/// The old writer had no `verification` key, including when its value would be null today.
+pub(crate) fn legacy_scheduling_fixture(now: i64) -> String {
+    let until = now + 3600;
+    format!(
+        r#"{{"records":{{
+        "craft-nightly/v1:storytold/photocraft:photocraft:Linux:X64:PhotoCraftLinuxV1":{{
+            "attempted_at":{now},"verified_at":{now},"retry_at":{until},
+            "tag":"v1.0.0-nightly.20261120.20.1.gabcdefabcdef","message":"Old GitHub Retry-After","complete":false
+        }},
+        "unrelated":{{"attempted_at":{now},"verified_at":{now},"retry_at":null,"tag":null,"message":"Retained result","complete":true}}
+    }}}}"#
+    )
+}
+
+#[test]
+fn review_legacy_generic_hold_is_removed_on_load_and_repaired_reread_without_resetting_records() {
+    for repair in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = Paths::under(&temp.path().canonicalize().unwrap()).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+        std::fs::create_dir_all(&paths.data).unwrap();
+        let fixture = legacy_scheduling_fixture(NOW);
+        let mut state = if repair {
+            std::fs::write(paths.nightly_checks(), b"unreadable old metadata").unwrap();
+            State::load(&paths)
+        } else {
+            std::fs::write(paths.nightly_checks(), &fixture).unwrap();
+            State::load(&paths)
+        };
+        std::fs::write(paths.nightly_checks(), &fixture).unwrap();
+        state.prepare(&paths).unwrap();
+        assert!(state.backoff(NOW).is_none(), "an old GitHub hold is not an ArtCraft catalog hold");
+        let mut expected: Value = serde_json::from_str(&fixture).unwrap();
+        for record in expected["records"].as_object_mut().unwrap().values_mut() {
+            record["retry_at"] = Value::Null;
+            record["verification"] = Value::Null;
+        }
+        assert_eq!(
+            serde_json::to_value(Metadata { records: state.records.clone() }).unwrap(),
+            expected,
+            "only the ambiguous legacy hold changes; identities, attempts, messages and unrelated records survive"
+        );
+    }
+}
+
+#[test]
+fn review_current_catalog_and_exact_build_holds_survive_load_and_repaired_reread() {
+    for repair in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = Paths::under(&temp.path().canonicalize().unwrap()).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+        let mut original = State::default();
+        original
+            .persist_outcome(
+                &paths,
+                "catalog",
+                NOW,
+                &Outcome::Indeterminate(NightlyHttpError {
+                    over_budget: false,
+                    why: "ArtCraft catalog Retry-After".into(),
+                    retry_at: Some(NOW + 120),
+                }),
+            )
+            .unwrap();
+        let (feed, _, _) = catalog_fixture(&tag(20), true);
+        original.persist_outcome(&paths, "build", NOW, &Outcome::Listed(Box::new(catalog_listing(&feed, app(), None).unwrap()))).unwrap();
+        original
+            .persist_outcome(
+                &paths,
+                "build",
+                NOW,
+                &Outcome::VerificationFailed {
+                    tag: tag(20),
+                    error: NightlyHttpError { over_budget: false, why: "descriptor Retry-After".into(), retry_at: Some(NOW + 3600) },
+                },
+            )
+            .unwrap();
+        let bytes = std::fs::read(paths.nightly_checks()).unwrap();
+        let serialized: Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(
+            serialized["records"]["catalog"].get("verification").is_some_and(Value::is_null),
+            "the current writer must distinguish explicit null from a missing legacy field"
+        );
+        let mut restored = if repair {
+            std::fs::write(paths.nightly_checks(), b"unreadable current metadata").unwrap();
+            State::load(&paths)
+        } else {
+            State::load(&paths)
+        };
+        std::fs::write(paths.nightly_checks(), bytes).unwrap();
+        restored.prepare(&paths).unwrap();
+        assert_eq!(serde_json::to_value(Metadata { records: restored.records.clone() }).unwrap(), serialized);
+        assert_eq!(restored.backoff(NOW), original.backoff(NOW));
+        assert_eq!(restored.record("build").verification_retry(&tag(20), NOW), original.record("build").verification_retry(&tag(20), NOW));
+    }
+}

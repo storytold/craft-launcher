@@ -392,7 +392,7 @@ impl State {
         if bytes.len() as u64 > MAX_METADATA {
             return Err("Nightly scheduling metadata exceeds its limit.".into());
         }
-        let data: Metadata = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        let mut data: Metadata = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
         if data.records.len() > MAX_RECORDS
             || data.records.iter().any(|(key, record)| {
                 key.len() > 256
@@ -416,13 +416,24 @@ impl State {
         {
             return Err("Invalid Nightly scheduling metadata.".into());
         }
+        // Current writers emit `verification` even when it is null. Older records lack it,
+        // and their generic Retry-After may belong to GitHub rather than the ArtCraft catalog.
+        // Inspect this existing discriminator only after typed and bounded validation; retain
+        // every other field, current catalog hold and exact-build hold. FeedThrottle is separate.
+        let wire: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        let records = wire.get("records").and_then(serde_json::Value::as_object).ok_or_else(|| "Invalid Nightly scheduling metadata.".to_owned())?;
+        for (key, record) in &mut data.records {
+            if records.get(key).is_none_or(|wire| wire.get("verification").is_none()) {
+                record.retry_at = None;
+            }
+        }
         Ok(Some(data))
     }
 
     pub(crate) fn load(paths: &Paths) -> Self {
         match Self::read_metadata(paths) {
             Ok(data) => Self { records: data.unwrap_or_default().records, startup: true, ..Default::default() },
-            Err(error) => Self { load_error: Some(error.chars().take(120).collect()), ..Default::default() },
+            Err(error) => Self { load_error: Some(error.chars().take(120).collect()), startup: true, ..Default::default() },
         }
     }
 
