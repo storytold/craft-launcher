@@ -914,3 +914,53 @@ fn later_result_save_clears_the_diagnostic_from_a_coalesced_failed_save() {
     backend.check_nightly_at(false, now + 61); // State no longer has a pending save for prepare to recover.
     assert!(!backend.poll().iter().any(|event| matches!(event, Event::NightlyScheduling { result: Err(_), .. })));
 }
+
+#[test]
+fn an_older_scheduling_failure_cannot_overwrite_a_later_confirmed_save() {
+    for failed_prepare in [true, false] {
+        let (_temp, shared, paths, platform) = fixture();
+        let now = crate::now();
+        let mut backend = replay_fixture(&paths, shared.clone(), platform, now);
+        let later = backend.nightly_apps().into_iter().find(|other| other.id != app().id).unwrap();
+        let checks = paths.nightly_checks();
+        std::fs::remove_file(&checks).unwrap();
+        std::fs::create_dir(&checks).unwrap();
+        if failed_prepare {
+            // A failed result makes the next request enter prepare's pending-save path.
+            finish_nightly_result(app(), platform, 0, Outcome::NoCompatibleBuild, Origin::GitHub, &shared, &paths);
+        }
+        backend.poll();
+        let (at_gap, gap) = std::sync::mpsc::channel();
+        let (resume, resumed) = std::sync::mpsc::channel();
+        let check = std::thread::spawn(move || {
+            REVIEW_AFTER_SCHEDULING_FAILURE.with(|hook| {
+                *hook.borrow_mut() = Some(Box::new(move || {
+                    at_gap.send(()).unwrap();
+                    resumed.recv_timeout(Duration::from_secs(5)).unwrap();
+                }));
+            });
+            backend.check_nightly_at(true, now + 61);
+        });
+        gap.recv_timeout(Duration::from_secs(5)).unwrap();
+        // The failing check has released its locks but has not replayed/reported yet.
+        // Persist a repaired result in exactly the gap where the older error used to land late.
+        std::fs::remove_dir(&checks).unwrap();
+        finish_nightly_result(&later, platform, 0, Outcome::NoCompatibleBuild, Origin::GitHub, &shared, &paths);
+        resume.send(()).unwrap();
+        check.join().unwrap();
+        let events = std::mem::take(&mut *shared.events.lock().unwrap());
+        let failure = events.iter().position(|event| matches!(event, Event::NightlyScheduling { result: Err(_), .. })).unwrap();
+        let recovery = events.iter().position(|event| matches!(event, Event::NightlyScheduling { result: Ok(()), .. })).unwrap();
+        assert!(failure < recovery, "failed_prepare={failed_prepare}: {events:?}");
+        let diagnostic = events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                Event::NightlyScheduling { result, .. } => Some(result),
+                _ => None,
+            })
+            .unwrap();
+        assert!(diagnostic.is_ok(), "the UI must retain the newer persisted recovery");
+        assert!(nightly_lookup::State::load(&paths).fresh(&nightly_lookup::key(&later, platform), crate::now()));
+    }
+}

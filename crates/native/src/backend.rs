@@ -868,17 +868,19 @@ impl NativeBackend {
                 }
                 Ok(false) => {}
                 Err(error) => {
-                    drop(state);
-                    drop(options);
-                    drop(reporting);
-                    self.replay_nightly_status(crate::now);
-                    for app in &apps {
-                        report_installable(app, &self.shared, self.platform);
-                    }
                     self.shared.emit(Event::NightlyScheduling {
                         app: sweep_app.into(),
                         result: Err(format!("Nightly scheduling metadata is unavailable: {error}")),
                     });
+                    drop(state);
+                    drop(options);
+                    drop(reporting);
+                    #[cfg(test)]
+                    review_after_scheduling_failure();
+                    self.replay_nightly_status(crate::now);
+                    for app in &apps {
+                        report_installable(app, &self.shared, self.platform);
+                    }
                     return;
                 }
             }
@@ -897,17 +899,19 @@ impl NativeBackend {
                     state.defer(key);
                 }
                 state.finish();
-                drop(state);
-                drop(options);
-                drop(reporting);
-                self.replay_nightly_status(crate::now);
-                for app in &apps {
-                    report_installable(app, &self.shared, self.platform);
-                }
                 self.shared.emit(Event::NightlyScheduling {
                     app: sweep_app.into(),
                     result: Err(format!("Could not persist Nightly scheduling metadata: {error}")),
                 });
+                drop(state);
+                drop(options);
+                drop(reporting);
+                #[cfg(test)]
+                review_after_scheduling_failure();
+                self.replay_nightly_status(crate::now);
+                for app in &apps {
+                    report_installable(app, &self.shared, self.platform);
+                }
                 return;
             }
             (chosen, state.generation)
@@ -5968,6 +5972,7 @@ type ReviewDetectionHook = Box<dyn FnOnce(bool) + Send>;
 type ReviewManifestReplaceHook = Box<dyn FnOnce() -> Result<(), String>>;
 #[cfg(test)]
 thread_local! {
+    static REVIEW_AFTER_SCHEDULING_FAILURE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = std::cell::RefCell::new(None);
     static REVIEW_AFTER_JOB_COMPLETION: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = std::cell::RefCell::new(None);
     static REVIEW_AFTER_MANIFEST_REPLACE: std::cell::RefCell<Option<ReviewManifestReplaceHook>> = std::cell::RefCell::new(None);
     static REVIEW_BEFORE_NIGHTLY_PUBLISH: std::cell::RefCell<Option<ReviewManifestReplaceHook>> = std::cell::RefCell::new(None);
@@ -5999,3 +6004,12 @@ pub(crate) fn review_after_manifest_scratch_created() {
 #[cfg(test)]
 #[path = "backend_shared_selection_tests.rs"]
 mod shared_selection_tests;
+
+#[cfg(test)]
+fn review_after_scheduling_failure() {
+    REVIEW_AFTER_SCHEDULING_FAILURE.with(|hook| {
+        if let Some(hook) = hook.borrow_mut().take() {
+            hook();
+        }
+    });
+}
