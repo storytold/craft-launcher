@@ -60,9 +60,9 @@ pub struct CraftApp {
 impl CraftApp {
     /// This app has a separate Nightly destination on every host, even where installation refuses.
     /// Every official Craft App in the signed catalog uses the separate Nightly channel; community
-    /// apps keep the ordinary version picker.
+    /// apps and the launcher itself keep the ordinary version picker.
     pub fn has_separate_nightly_channel(&self) -> bool {
-        self.kind == AppKind::Official
+        self.kind == AppKind::Official && self.id != LAUNCHER_ID
     }
 
     /// `ai.storyteller.<id>`: macOS bundle id, Flatpak id and Linux desktop-file id.
@@ -256,6 +256,7 @@ mod tests {
         assert!(CraftApp::by_id("pdfcraft").unwrap().has_separate_nightly_channel());
         assert!(!CraftApp::by_id("solidcraft").unwrap().has_separate_nightly_channel());
         assert!(!CraftApp::by_id("mailcraft").unwrap().has_separate_nightly_channel());
+        assert!(!LAUNCHER.has_separate_nightly_channel());
 
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../native/tests/fixtures/nightly-apps.json");
         let registry: serde_json::Value =
