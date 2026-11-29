@@ -1076,3 +1076,114 @@ fn review_followup_expired_uninstalled_offer_is_revalidated_before_its_cadence()
     assert_catalog_only(&requests, "scheduled revalidation of an expired uninstalled offer");
     assert!(backend.shared.nightly_state.lock().unwrap().record(&key).attempted_at.is_some_and(|at| at > checked));
 }
+
+fn last_for_app(events: &[Event]) -> (Option<bool>, Option<artcraft_launcher_core::protocol::NightlyStatus>) {
+    let installable = app_events(events).rev().find_map(|event| match event {
+        Event::Installable { installable, .. } => Some(*installable),
+        _ => None,
+    });
+    let status = app_events(events).rev().find_map(|event| match event {
+        Event::NightlyStatus { status, .. } => Some(status.clone()),
+        _ => None,
+    });
+    (installable, status)
+}
+
+#[test]
+fn review_followup_held_catalog_deadline_reaches_check_completion_and_gates_automatic_sweeps() {
+    let (_temp, mut backend, requests) = setup();
+    backend.http = Some(Http::new().unwrap().without_token().with_test_transport(requests.clone(), |url, _| match url {
+        CATALOG_URL => Ok(Some(BUILD_CATALOG_TOML.to_vec())),
+        SIGNATURE_URL => Ok(Some(BUILD_CATALOG_SIG.to_vec())),
+        _ => panic!("catalog check contacted GitHub: {url}"),
+    }));
+    let now = crate::now();
+    let deadline = now + 3600;
+    std::fs::create_dir_all(backend.paths.feed_throttle().parent().unwrap()).unwrap();
+    std::fs::write(backend.paths.feed_throttle(), serde_json::json!({ "not_before": deadline, "failures": 1, "throttles": 0 }).to_string()).unwrap();
+    *backend.shared.feed_throttle.lock().unwrap() = FeedThrottle::load(&backend.paths.feed_throttle(), now);
+    backend.check_nightly_at(false, now);
+    let events = backend.poll();
+    let finished = events.iter().find_map(|event| match event {
+        Event::CheckFinished { rate_limited_until, .. } => Some(*rate_limited_until),
+        _ => None,
+    });
+    assert_eq!(finished, Some(Some(deadline)), "the held sweep says when the catalog may be asked: {events:?}");
+    let platform = backend.platform.unwrap();
+    for app in backend.nightly_apps() {
+        let status = nightly_status_with_state(&app, &backend.shared, platform, &backend.shared.nightly_state.lock().unwrap(), true, now);
+        assert!(status.retry_at.is_none() && status.verification_retry_at.is_none(), "the hold is a catalog deadline only, not a stored retry");
+    }
+    // Before the deadline an automatic check starts no sweep at all; at it, one sweep asks ArtCraft.
+    *backend.shared.feed_throttle.lock().unwrap() = FeedThrottle::new();
+    backend.check_nightly_at(false, deadline - 1);
+    assert!(requests.lock().unwrap().is_empty());
+    assert!(!backend.poll().iter().any(|event| matches!(event, Event::CheckStarted)), "no early automatic sweep");
+    backend.check_nightly_at(false, deadline);
+    assert_catalog_only(&requests, "the first automatic check at the hold's deadline");
+    assert_eq!(requests.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn review_followup_server_retry_after_keeps_the_current_offer_and_the_next_click_verifies_again() {
+    let (_temp, mut backend, requests) = setup();
+    let (descriptor_url, _, release) = selection(&backend, 20);
+    backend.poll();
+    backend.http =
+        Some(Http::new().unwrap().with_test_transport(requests.clone(), |_, _| {
+            Err(FeedError { why: "descriptor limited".into(), throttled: true, retry_after: Some(600) })
+        }));
+    assert!(backend.start_job(app().id, Work::Install(None)));
+    let events = backend.poll();
+    let now = crate::now();
+    let (installable, status) = last_for_app(&events);
+    let status = status.unwrap();
+    // No catalog refresh in between: the producer itself keeps the offer current and eligible.
+    assert_eq!(installable, Some(true), "a genuine Retry-After is a time hold, not ineligibility: {events:?}");
+    assert!(!status.stale && status.current_verified_at(now).is_some(), "{status:?}");
+    let deadline = status.verification_retry_at.unwrap();
+    assert!(deadline > now);
+    assert!(!backend.start_job(app().id, Work::Install(None)), "admission holds the build until its deadline");
+    assert_eq!(*requests.lock().unwrap(), [descriptor_url.clone()]);
+    // Native's time passes the deadline (the stored deadline is moved into the past).
+    let mut saved: serde_json::Value = serde_json::from_slice(&std::fs::read(backend.paths.nightly_checks()).unwrap()).unwrap();
+    let key = nightly_lookup::key(app(), backend.platform.unwrap());
+    saved["records"][&key]["verification"]["until"] = serde_json::json!(now - 1);
+    std::fs::write(backend.paths.nightly_checks(), serde_json::to_vec(&saved).unwrap()).unwrap();
+    *backend.shared.nightly_state.lock().unwrap() = nightly_lookup::State::load(&backend.paths);
+    assert_eq!(backend.shared.nightly_state.lock().unwrap().record(&key).tag.as_deref(), Some(release.tag.as_str()));
+    assert!(backend.start_job(app().id, Work::Install(None)), "the same offer is admitted once the wait is over");
+    assert_eq!(*requests.lock().unwrap(), [descriptor_url.clone(), descriptor_url], "the next click verifies the descriptor again");
+}
+
+#[test]
+fn review_followup_other_verification_failures_and_storage_failure_stay_blocked() {
+    for case in ["malformed", "storage", "expired"] {
+        let (_temp, mut backend, requests) = setup();
+        selection(&backend, 20);
+        backend.poll();
+        let limited = case != "malformed";
+        backend.http = Some(Http::new().unwrap().with_test_transport(requests.clone(), move |_, _| {
+            if limited {
+                Err(FeedError { why: "descriptor limited".into(), throttled: true, retry_after: Some(600) })
+            } else {
+                Ok(Some(b"{}".to_vec()))
+            }
+        }));
+        if case == "storage" {
+            // A second link makes the scheduling file refuse writes, so the result cannot be persisted.
+            std::fs::hard_link(backend.paths.nightly_checks(), backend.paths.data.join("extra-link")).unwrap();
+        }
+        assert!(backend.start_job(app().id, Work::Install(None)));
+        if case == "expired" {
+            backend.shared.nightly_listings.lock().unwrap().get_mut(app().id).unwrap().reconciled_at = crate::now() - 3 * 3600;
+            report_installable(app(), &backend.shared, backend.platform);
+        }
+        let events = backend.poll();
+        let (installable, status) = last_for_app(&events);
+        assert_eq!(installable, Some(false), "{case}: {events:?}");
+        if case != "expired" {
+            assert!(status.unwrap().stale, "{case}");
+        }
+    }
+}

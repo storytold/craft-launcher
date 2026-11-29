@@ -1295,6 +1295,26 @@ fn review_followup_live_and_replayed_omissions_share_one_expiry_boundary() {
 }
 
 #[test]
+fn review_followup_expiry_revalidation_keeps_the_coalescing_window() {
+    let keys = vec!["app".to_string()];
+    let expiries: BTreeMap<String, i64> = [("app".to_string(), NOW)].into();
+    let mut state = State::default();
+    assert_eq!(state.begin_at(&keys, &BTreeSet::new(), &expiries, NOW - 1, true, true), keys);
+    state.attempt("app", NOW - 1);
+    state.finish();
+    for manual in [true, false] {
+        assert!(
+            state.begin_at(&keys, &BTreeSet::new(), &expiries, NOW + 1, manual, true).is_empty(),
+            "manual={manual}: an expiry right after a check does not start a second sweep inside the coalescing window"
+        );
+    }
+    assert_eq!(state.begin_at(&keys, &BTreeSet::new(), &expiries, NOW - 1 + 60, false, true), keys, "the automatic expiry wakeup still runs");
+    state.attempt("app", NOW + 59);
+    state.finish();
+    assert!(state.begin_at(&keys, &BTreeSet::new(), &expiries, NOW + 200, false, true).is_empty(), "one revalidation per expiry");
+}
+
+#[test]
 fn review_startup_survives_failed_scheduling_save_and_retries_transient_failures() {
     let temp = tempfile::tempdir().unwrap();
     let paths = Paths::under(&temp.path().canonicalize().unwrap()).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);

@@ -2393,6 +2393,24 @@ mod polish_tests {
     }
 
     #[test]
+    fn review_followup_card_install_names_the_build_it_shows() {
+        for (installed, label) in [(None, "Install"), (Some(Some(OLDER)), "Update")] {
+            let sent: Commands = Rc::default();
+            let card = Card { installed, installable: Some(true), ..current() };
+            let mut harness = page(1180.0, ThemeChoice::Light, card, sent.clone());
+            harness.get_by_label(label).focus();
+            harness.key_press(egui::Key::Enter);
+            harness.run_steps(3);
+            let shown = format!("v{CURRENT}");
+            assert!(
+                sent.borrow().iter().any(|command| !matches!(command, Command::Install { .. }) && format!("{command:?}").contains(&shown)),
+                "{label} must carry the exact build the card shows, not just the app: {:?}",
+                sent.borrow()
+            );
+        }
+    }
+
+    #[test]
     fn review_verification_wait_keeps_manual_catalog_check_enabled_and_install_blocked() {
         let sent: Commands = Rc::default();
         let card = Card {
