@@ -79,7 +79,7 @@ fn retry_removal(paths: &Paths) {
     backend.start_job(APP, Work::Uninstall);
     let events = backend.shared.events.lock().unwrap();
     assert!(
-        events.iter().any(|event| matches!(event, Event::JobFinished { app, result: Ok(_) } if app == APP)),
+        events.iter().any(|event| matches!(event, Event::NightlyJobFinished { app, result: Ok(_), .. } if app == APP)),
         "a fresh backend could not retry the interrupted uninstall: {events:?}"
     );
     assert!(!Manifest::load(&paths.manifest()).apps.contains_key(APP));
@@ -205,7 +205,15 @@ fn review_probe_manifest_save_failure_can_retry_from_fresh_backend() {
     worker();
     assert!(exercised.get(), "must reach the actual manifest replacement boundary");
     std::fs::set_permissions(&paths.data, std::fs::Permissions::from_mode(0o700)).unwrap();
-    assert!(backend.shared.events.lock().unwrap().iter().any(|event| matches!(event, Event::JobFinished { app, result: Err(_) } if app == APP)));
+    assert!(
+        backend
+            .shared
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|event| matches!(event, Event::NightlyJobFinished { app, result: Err(_), .. } if app == APP))
+    );
     assert_eq!(Manifest::load(&paths.manifest()).apps.get(APP), Some(&record), "failed actual atomic save must retain its prior record");
     retry_removal(&paths);
 }
@@ -377,7 +385,9 @@ fn review_probe_preexisting_backend_reloads_new_record_and_preserves_other_apps(
     assert_ne!(new, old);
     assert_eq!(second.shared.manifest.lock().unwrap().apps.get(APP), Some(&old), "second backend really predates the commit");
     second.start_job(APP, Work::Uninstall);
-    assert!(second.shared.events.lock().unwrap().iter().any(|event| matches!(event, Event::JobFinished { app, result: Ok(_) } if app == APP)));
+    assert!(
+        second.shared.events.lock().unwrap().iter().any(|event| matches!(event, Event::NightlyJobFinished { app, result: Ok(_), .. } if app == APP))
+    );
     let saved = Manifest::load(&paths.manifest());
     assert!(!saved.apps.contains_key(APP));
     assert_eq!(saved.apps.get("other-app"), Some(&other));
@@ -410,7 +420,7 @@ fn review_probe_error_after_actual_manifest_replace_never_rolls_back_or_reports_
             .lock()
             .unwrap()
             .iter()
-            .any(|event| matches!(event, Event::JobFinished { app, result: Err(error) } if app == APP && error.contains("committed")))
+            .any(|event| matches!(event, Event::NightlyJobFinished { app, result: Err(error), .. } if app == APP && error.contains("committed")))
     );
     let restarted = fresh_backend(&paths);
     assert!(!restarted.shared.manifest.lock().unwrap().apps.contains_key(APP));
@@ -511,7 +521,7 @@ fn review_probe_unregistered_manifest_scratch_exit_is_preserved_and_retry_is_act
     assert!(journal.exists(), "unknown metadata must not silently retire its recovery journal; events: {events:?}");
     assert!(
         events.iter().any(|event| match event {
-            Event::Notice { result: Err(error), .. } | Event::JobFinished { result: Err(error), .. } => {
+            Event::Notice { result: Err(error), .. } | Event::NightlyJobFinished { result: Err(error), .. } => {
                 error.contains("unregistered Nightly metadata") && error.contains(scratch.to_str().unwrap())
             }
             _ => false,
@@ -714,7 +724,7 @@ fn review_probe_unjournaled_metadata_orphan_refuses_before_program_mutation() {
     let backend = fresh_backend(&paths);
     backend.start_job(APP, Work::Uninstall);
     let events = backend.shared.events.lock().unwrap();
-    assert!(events.iter().any(|event| matches!(event, Event::JobFinished { result: Err(error), .. } if error.contains("unregistered Nightly metadata") && error.contains(scratch.to_str().unwrap()))));
+    assert!(events.iter().any(|event| matches!(event, Event::NightlyJobFinished { result: Err(error), .. } if error.contains("unregistered Nightly metadata") && error.contains(scratch.to_str().unwrap()))));
     assert_eq!(std::fs::metadata(&old.path).unwrap().ino(), before);
     assert_eq!(std::fs::read(&scratch).unwrap(), b"unknown preserved metadata");
     assert!(!paths.data.join(".nightly-photocraft-journal-v1.jsonl").exists());
@@ -777,8 +787,40 @@ fn review_lifecycle_real_detector_cannot_hide_same_record_restored_by_failed_rem
         Some(installed),
         "paused staged-away detection hid a real restored installation with an unchanged manifest record"
     );
-    assert!(backend.shared.events.lock().unwrap().iter().any(|event| matches!(event, Event::JobFinished { app, result: Err(error) } if app == APP && error.contains("controlled returned removal publication failure"))));
+    assert!(backend.shared.events.lock().unwrap().iter().any(|event| matches!(event, Event::NightlyJobFinished { app, result: Err(error), .. } if app == APP && error.contains("controlled returned removal publication failure"))));
     assert!(!backend.has_active_jobs());
+}
+
+/// Startup recovery covers every app with its own channel: an unreadable record is reported
+/// once per app, under that app's own name, not as one PhotoCraft notice.
+#[test]
+fn review_startup_refresh_reports_each_apps_own_failure() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = paths(temp.path());
+    std::fs::create_dir_all(paths.manifest().parent().unwrap()).unwrap();
+    std::fs::write(paths.manifest(), b"{ unreadable").unwrap();
+    let backend = fresh_backend(&paths);
+    let platform = backend.platform.unwrap();
+    let expected: Vec<&str> = artcraft_launcher_core::hosted_catalog::apps()
+        .iter()
+        .filter(|app| app.has_separate_nightly_channel() && app.runs_on(platform.os))
+        .filter(|app| crate::nightly_profile::for_app(app, platform).is_ok())
+        .map(|app| app.id)
+        .collect();
+    assert!(expected.len() > 1, "the sweep covers more than PhotoCraft: {expected:?}");
+    let events = backend.shared.events.lock().unwrap();
+    let mut noticed: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Notice { app, result: Err(_) } => Some(app.as_str()),
+            _ => None,
+        })
+        .collect();
+    noticed.sort_unstable();
+    noticed.dedup();
+    let mut expected_sorted = expected;
+    expected_sorted.sort_unstable();
+    assert_eq!(noticed, expected_sorted, "{events:?}");
 }
 
 #[test]
@@ -806,4 +848,14 @@ fn review_unreadable_manifest_keeps_the_last_known_copy_instead_of_publishing_no
     let events = backend.shared.events.lock().unwrap();
     assert!(events.iter().any(|event| matches!(event, Event::Notice { app, result: Err(_) } if app == APP)), "{events:?}");
     assert!(!events.iter().any(|event| matches!(event, Event::Detected { app, installed: None } if app == APP)), "{events:?}");
+}
+
+#[test]
+fn reveal_failure_is_not_a_passive_notice_or_a_terminal_job_event() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut backend = fresh_backend(&paths(temp.path()));
+    backend.poll();
+    // There is no installed copy, so Reveal must report its error without invoking the shell.
+    backend.send(Command::Reveal { app: APP.into() });
+    assert!(matches!(backend.poll().as_slice(), [Event::NightlyRevealFailed { app, error }] if app == APP && !error.is_empty()));
 }

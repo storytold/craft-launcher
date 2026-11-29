@@ -140,11 +140,11 @@
 	Learn more	מידע נוסף
 	Minimize	מזער
 	Maximize	הגדל
-	Restore	שחזר
+	Restore	שחזור
 	New	חדש
 	OK	אישור
 	Open link	פתיחת קישור
-	Update	עדכן
+	Update	עדכון
 	{name} icon	סמל {name}
 	Loading ArtCraft Launcher…	טוען את ArtCraft Launcher…
 	Cancel update	ביטול עדכון
@@ -501,3 +501,42 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Announcements	הודעות
 	No announcements	אין הודעות
 @plural	Announcements, {n} unread|Announcements, {n} unread	הודעות, {n} שלא נקראה|הודעות, {n} שלא נקראו|הודעות, {n} שלא נקראו
+	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.	ערוץ הפיתוח מתעדכן אוטומטית בכל לילה בקוד העדכני ביותר. {warning} לעבודה חשובה מומלץ להשתמש בערוץ היציב.
+	It may have bugs, performance and stability issues, and unfinished work.	הוא עשוי לכלול תקלות, בעיות ביצועים ויציבות ועבודה שטרם הושלמה.
+	Go back to {version}?	לחזור אל {version}?
+	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.	{app} {installed} אינה מפורסמת, ולכן אם החזרה אל {chosen} תיכשל, המשגר יתקין מחדש את {fallback} במקום זאת. זו כנראה הגרסה הקיימת אצלך.
+	Go back	חזרה
+	{app} {version} isn't published any more, so it couldn't be put back if going back fails.	{app} {version} אינה מפורסמת עוד, ולכן לא ניתן יהיה לשחזר אותה אם החזרה תיכשל.
+	Going back to an older version of {app} isn't available for this kind of install yet.	חזרה לגרסה ישנה יותר של {app} עדיין אינה זמינה לסוג התקנה זה.
+@msg	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.	אימות גרסת פיתוח זו ממתין למועד הניסיון החוזר של השרת. רענון הקטלוג אינו עוקף המתנה זו.
+	Available · {date}	זמינה · {date}
+	Available: {version}	זמינה: {version}
+	Build details	פרטי הבנייה
+	Build info is outdated.	פרטי הבנייה אינם עדכניים.
+	Check for updates.	יש לבדוק עדכונים.
+	Couldn’t check {app} for updates: {reason}	לא ניתן היה לבדוק עדכונים עבור {app}: {reason}
+	Couldn’t finish installing the {app} developer build: {reason}	לא ניתן היה להשלים את התקנת גרסת הפיתוח של {app}: {reason}
+	Couldn’t finish uninstalling the {app} developer build: {reason}	לא ניתן היה להשלים את הסרת גרסת הפיתוח של {app}: {reason}
+	Couldn’t open the {app} developer build: {reason}	לא ניתן היה לפתוח את גרסת הפיתוח של {app}: {reason}
+	Couldn’t show the {app} developer build: {reason}	לא ניתן היה להציג את גרסת הפיתוח של {app}: {reason}
+	Couldn’t verify the latest build.	לא ניתן היה לאמת את הבנייה העדכנית ביותר.
+	Installed · {date}	מותקנת · {date}
+	Installed: {version}	מותקנת: {version}
+	Last seen	נראתה לאחרונה
+	Last seen · {date}	נראתה לאחרונה · {date}
+	Last seen: {version}	נראתה לאחרונה: {version}
+	No verified build information.	אין פרטי בנייה מאומתים.
+	Not checked yet.	טרם נבדק.
+	This build can’t be installed.	לא ניתן להתקין בנייה זו.
+	Update available · {date}	עדכון זמין · {date}
+	Wait for the next check.	יש להמתין לבדיקה הבאה.
+	{app} developer build: {reason}	גרסת הפיתוח של {app}: {reason}
+	Check for updates to install.	יש לבדוק עדכונים כדי להתקין.
+	Show in folder	הצגה בתיקייה
+	Check details	פרטי הבדיקה
+	Couldn’t check for developer builds.	לא ניתן היה לבדוק אם יש גרסאות פיתוח.
+	Developer builds need attention.	גרסאות פיתוח דורשות תשומת לב.
+	No developer builds available · checked {ago}	אין גרסאות פיתוח זמינות · נבדק {ago}
+	Some apps couldn’t be checked.	לא ניתן היה לבדוק חלק מהיישומים.
+	Some apps still need to be checked.	חלק מהיישומים עדיין דורשים בדיקה.
+	Try checking again.	ניתן לנסות לבדוק שוב.
