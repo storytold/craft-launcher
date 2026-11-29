@@ -525,7 +525,7 @@ pub(crate) fn launch(
                 adapter.validate_profile(paths)?;
                 let mut cmd = crate::process::flatpak_command();
                 cmd.args(flatpak_run_args(adapter, paths, &profile, files)?);
-                return crate::process::spawn_detached(cmd);
+                return crate::process::spawn_observed(cmd);
             }
             PackageKind::Deb | PackageKind::Rpm | PackageKind::ArchPkg => {
                 stop.check()?;
