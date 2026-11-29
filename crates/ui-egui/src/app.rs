@@ -500,7 +500,12 @@ impl LauncherUi {
             }
             match action {
                 UiAction::Command(command) => self.backend.send(command.clone()),
-                UiAction::NightlyCommand(command) => self.nightly.send(command.clone(), self.settings.nightly_enabled),
+                UiAction::NightlyCommand(command) => {
+                    if matches!(command, Command::CheckForUpdates { force: true }) {
+                        self.auto_update_attempted.retain(|(id, _)| !id.ends_with(":nightly"));
+                    }
+                    self.nightly.send(command.clone(), self.settings.nightly_enabled);
+                }
                 UiAction::NightlyConsent(enabled) => {
                     self.settings.nightly_enabled = *enabled;
                     self.nightly.consent_open = false;
@@ -679,9 +684,13 @@ impl LauncherUi {
         }
         if changed {
             self.announce_updates(host);
-            if self.settings.auto_update {
-                self.trigger_auto_updates();
-            }
+        }
+        if changed && self.settings.auto_update {
+            self.trigger_auto_updates();
+        } else {
+            // Nightly eligibility also changes when a verification hold expires,
+            // without any new backend event. Stable updates remain event-driven.
+            self.trigger_nightly_auto_updates();
         }
         if self.restart_requested {
             // The helper is waiting for this process to exit before it starts the new launcher.
@@ -971,6 +980,24 @@ impl LauncherUi {
                 self.auto_update_attempted.insert((id, v));
                 self.send(Command::UpdateLauncher);
             }
+        }
+        self.trigger_nightly_auto_updates();
+    }
+
+    /// When auto-updates are enabled, automatically downloads and installs pending updates for
+    /// already-installed developer builds.
+    fn trigger_nightly_auto_updates(&mut self) {
+        if !self.caps.manage_apps || !self.settings.auto_update {
+            return;
+        }
+        let candidates = self.nightly.auto_update_candidates(&self.settings);
+        for (id, offer) in candidates {
+            let key = (format!("{id}:nightly"), offer.tag.clone());
+            if !self.auto_update_attempted.insert(key) {
+                continue;
+            }
+            log::info!("auto-update: queuing nightly update for {id} to {}", offer.tag);
+            self.nightly.send(Command::InstallOffer { app: id, offer: Box::new(offer) }, self.settings.nightly_enabled);
         }
     }
 
