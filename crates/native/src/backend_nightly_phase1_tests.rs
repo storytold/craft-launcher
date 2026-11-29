@@ -849,3 +849,68 @@ fn nightly_cancel_without_active_job_discards_off_ui_thread_while_active_job_can
     assert!(stop.check().is_err(), "active job must be cancelled immediately");
     assert!(queued.lock().unwrap().is_empty());
 }
+
+#[test]
+fn deferred_save_recovery_republishes_eligibility_even_when_the_next_check_is_coalesced() {
+    for keep_token in [true, false] {
+        let (_temp, shared, paths, platform) = fixture();
+        let now = crate::now();
+        type Task = Box<dyn FnOnce() + Send>;
+        let queued: Arc<Mutex<Vec<Task>>> = Arc::new(Mutex::new(Vec::new()));
+        let target = queued.clone();
+        let mut backend = replay_fixture(&paths, shared.clone(), platform, now);
+        backend.spawn = Arc::new(move |task| target.lock().unwrap().push(task));
+        finish_nightly_result(app(), platform, 0, Outcome::Verified(Box::new(nightly_lookup::tests::verified(20))), Origin::GitHub, &shared, &paths);
+        backend.check_nightly_at(true, now + 61);
+        publish_detected(app(), None, &shared, Some(platform));
+        assert!(backend.poll().iter().any(|event| matches!(event, Event::Installable { app, installable: false } if app == "photocraft")));
+        let checks = paths.nightly_checks();
+        std::fs::remove_file(&checks).unwrap();
+        std::fs::create_dir(&checks).unwrap();
+        queued.lock().unwrap().remove(0)(); // Real deferral, but saving the restored rows fails.
+        assert!(backend.poll().iter().any(|event| matches!(event, Event::NightlyScheduling { result: Err(_), .. })));
+        assert!(shared.nightly_state.lock().unwrap().record(&nightly_lookup::key(app(), platform)).complete);
+        if !keep_token {
+            shared.nightly_verified.lock().unwrap().remove(app().id);
+        }
+        std::fs::remove_dir(&checks).unwrap();
+        backend.check_nightly_at(false, now); // Every previous attempt is recent; no new sweep.
+        assert!(queued.lock().unwrap().is_empty());
+        let events = backend.poll();
+        assert!(events.iter().any(|event| matches!(event, Event::NightlyScheduling { result: Ok(()), .. })));
+        assert!(
+            events.iter().any(|event| matches!(event, Event::Installable { app, installable } if app == "photocraft" && *installable == keep_token)),
+            "{events:?}"
+        );
+        assert!(
+            events.iter().any(|event| matches!(event, Event::NightlyStatus { app, status } if app == "photocraft" && status.stale != keep_token))
+        );
+        assert!(nightly_lookup::State::load(&paths).fresh_build(&nightly_lookup::key(app(), platform), now));
+    }
+}
+
+#[test]
+fn later_result_save_clears_the_diagnostic_from_a_coalesced_failed_save() {
+    let (_temp, shared, paths, platform) = fixture();
+    let now = crate::now();
+    let mut backend = replay_fixture(&paths, shared.clone(), platform, now);
+    let apps = backend.nightly_apps();
+    let keys = apps.iter().map(|app| nightly_lookup::key(app, platform)).collect::<Vec<_>>();
+    assert!(!shared.nightly_state.lock().unwrap().begin(&keys, &Default::default(), now + 61, true, true).is_empty());
+    let checks = paths.nightly_checks();
+    std::fs::remove_file(&checks).unwrap();
+    std::fs::create_dir(&checks).unwrap();
+    finish_nightly_result(app(), platform, 0, Outcome::NoCompatibleBuild, Origin::GitHub, &shared, &paths);
+    backend.check_nightly_at(false, now + 61); // Concurrent request reports the pending write refusal.
+    let failed = backend.poll();
+    assert!(failed.iter().any(|event| matches!(event, Event::NightlyScheduling { result: Err(_), .. })));
+    assert!(!failed.iter().any(|event| matches!(event, Event::NightlyScheduling { result: Ok(()), .. })));
+    std::fs::remove_dir(&checks).unwrap();
+    let later = apps.iter().find(|other| other.id != app().id).unwrap();
+    finish_nightly_result(later, platform, 0, Outcome::NoCompatibleBuild, Origin::GitHub, &shared, &paths);
+    let events = backend.poll();
+    assert!(events.iter().any(|event| matches!(event, Event::NightlyScheduling { result: Ok(()), .. })), "{events:?}");
+    assert!(nightly_lookup::State::load(&paths).fresh(&nightly_lookup::key(later, platform), crate::now()), "success must follow a confirmed write");
+    backend.check_nightly_at(false, now + 61); // State no longer has a pending save for prepare to recover.
+    assert!(!backend.poll().iter().any(|event| matches!(event, Event::NightlyScheduling { result: Err(_), .. })));
+}

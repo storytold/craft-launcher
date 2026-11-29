@@ -423,7 +423,7 @@ impl NightlyState {
                     self.scheduling_error = result.err().map(|why| (app, why));
                 }
                 // Local storage refusals do not recover just because discovery works again.
-                Event::Notice { app, result: Err(why) } if !self.storage_notices.iter().any(|(_, old)| *old == why) => {
+                Event::Notice { app, result: Err(why) } if !self.storage_notices.iter().any(|(old_app, old)| *old_app == app && *old == why) => {
                     self.storage_notices.push((app, why));
                     if self.storage_notices.len() > 4 {
                         self.storage_notices.remove(0);
@@ -759,7 +759,7 @@ impl LauncherUi {
 
     fn nightly_storage_notices(&self, ui: &mut Ui, in_check_details: bool) {
         for (app, why) in &self.nightly.storage_notices {
-            if in_check_details && self.nightly.statuses.values().any(|status| status.message.as_ref() == Some(why)) {
+            if in_check_details && self.nightly.statuses.get(app).is_some_and(|status| status.message.as_ref() == Some(why)) {
                 continue; // The app's check details already carry this explanation.
             }
             ui.add(egui::Label::new(nightly_failure(app, why, tl!("{app} developer build: {reason}"))).wrap());
@@ -1886,6 +1886,24 @@ mod status_tests {
     }
 
     #[test]
+    fn storage_refusals_deduplicate_only_the_same_app_and_reason() {
+        let fake = FakeBackend::default();
+        let mut state = NightlyState::new(Some(Box::new(fake.clone())), None);
+        let why = "The profile folder contains an alias.";
+        for app in ["photocraft", "photocraft", "gridcraft"] {
+            fake.events.borrow_mut().push(Event::Notice { app: app.into(), result: Err(why.into()) });
+        }
+        state.logic(&Settings::default());
+        for app in ["photocraft", "gridcraft"] {
+            assert_eq!(
+                state.storage_notices.iter().filter(|(id, reason)| id == app && reason == why).count(),
+                1,
+                "each unresolved app keeps its own refusal"
+            );
+        }
+    }
+
+    #[test]
     fn unusable_storage_errors_never_open_the_destination_without_consent() {
         let fake = FakeBackend::default();
         let mut state = NightlyState::new(Some(Box::new(fake.clone())), None);
@@ -2324,6 +2342,25 @@ mod polish_tests {
         harness.key_press(egui::Key::Enter);
         harness.run_steps(10);
         assert!(harness.query_by_label("Offline fixture").is_none());
+        assert!(harness.get_by_role_and_label(egui::accesskit::Role::DisclosureTriangle, "Check details").is_focused());
+    }
+
+    #[test]
+    fn check_details_suppress_a_storage_reason_only_for_its_own_app() {
+        let mut harness = page(1120.0, ThemeChoice::Dark, current(), Rc::default());
+        let why = "The profile folder contains an alias.";
+        let photo_notice = nightly_failure("photocraft", why, tl!("{app} developer build: {reason}"));
+        let grid_notice = nightly_failure("gridcraft", why, tl!("{app} developer build: {reason}"));
+        let state = &mut harness.state_mut().as_mut().unwrap().nightly;
+        state.storage_notices = vec![("photocraft".into(), why.into()), ("gridcraft".into(), why.into())];
+        state.statuses.insert("gridcraft".into(), NightlyStatus { stale: true, message: Some(why.into()), ..Default::default() });
+        harness.run_steps(4);
+        harness.get_by_role_and_label(egui::accesskit::Role::DisclosureTriangle, "Check details").focus();
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(10);
+        harness.get_by_label(&photo_notice); // GridCraft's matching check reason cannot hide PhotoCraft's refusal.
+        assert!(harness.query_by_label(&grid_notice).is_none(), "GridCraft already shows this reason in its own check details");
+        harness.get_by_label(why);
         assert!(harness.get_by_role_and_label(egui::accesskit::Role::DisclosureTriangle, "Check details").is_focused());
     }
 

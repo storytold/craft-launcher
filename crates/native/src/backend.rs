@@ -845,17 +845,32 @@ impl NativeBackend {
             apps.iter().filter(|app| manifest.apps.contains_key(app.id)).map(|app| crate::nightly_lookup::key(app, platform)).collect()
         };
         let (chosen, generation) = {
+            let reporting = self.shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
             let options = self.shared.options.lock().unwrap_or_else(PoisonError::into_inner);
             if !options.nightly_enabled {
                 return;
             }
             let mut state = self.shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner);
             match state.prepare(&self.paths) {
-                Ok(true) => self.shared.emit(Event::NightlyScheduling { app: sweep_app.into(), result: Ok(()) }),
+                Ok(true) => {
+                    let system = self.shared.last_system_kinds();
+                    let now = crate::now();
+                    self.shared.emit_all(
+                        apps.iter()
+                            .map(|app| {
+                                let key = crate::nightly_lookup::key(app, platform);
+                                let installable =
+                                    nightly_installable(app, &self.shared, Some(platform), &options, &system, state.fresh_build(&key, now));
+                                Event::Installable { app: app.id.into(), installable }
+                            })
+                            .chain([Event::NightlyScheduling { app: sweep_app.into(), result: Ok(()) }]),
+                    );
+                }
                 Ok(false) => {}
                 Err(error) => {
                     drop(state);
                     drop(options);
+                    drop(reporting);
                     self.replay_nightly_status(crate::now);
                     for app in &apps {
                         report_installable(app, &self.shared, self.platform);
@@ -871,6 +886,7 @@ impl NativeBackend {
             if chosen.is_empty() {
                 drop(state);
                 drop(options);
+                drop(reporting);
                 self.replay_nightly_status(crate::now);
                 return;
             }
@@ -883,6 +899,7 @@ impl NativeBackend {
                 state.finish();
                 drop(state);
                 drop(options);
+                drop(reporting);
                 self.replay_nightly_status(crate::now);
                 for app in &apps {
                     report_installable(app, &self.shared, self.platform);
@@ -1024,7 +1041,10 @@ impl NativeBackend {
                 let mut state = shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner);
                 if options.nightly_enabled && state.generation == generation {
                     match state.save_schedule(&paths) {
-                        Ok(()) => {
+                        Ok(recovered) => {
+                            if recovered {
+                                shared.emit(Event::NightlyScheduling { app: sweep_app.into(), result: Ok(()) });
+                            }
                             // Queueing temporarily marked these rows incomplete. Restore their
                             // presentation too when an allowance/backoff left them unattempted.
                             let system = shared.last_system_kinds();
@@ -1669,7 +1689,12 @@ fn finish_nightly_result(
         }
     }
     let mut record = match state.persist_outcome(paths, &key, now, &outcome) {
-        Ok(record) => record,
+        Ok((record, recovered)) => {
+            if recovered {
+                shared.emit(Event::NightlyScheduling { app: app.id.into(), result: Ok(()) });
+            }
+            record
+        }
         Err(error) => {
             outcome = Outcome::Indeterminate(crate::http::NightlyHttpError {
                 over_budget: false,

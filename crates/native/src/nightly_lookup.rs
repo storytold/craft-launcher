@@ -495,10 +495,12 @@ impl State {
         Ok(recovering)
     }
 
-    pub(crate) fn save_schedule(&mut self, paths: &Paths) -> Result<(), String> {
+    /// Returns whether this confirmed write recovered a previous save failure.
+    pub(crate) fn save_schedule(&mut self, paths: &Paths) -> Result<bool, String> {
+        let recovering = self.pending_save;
         let result = self.save(paths);
         self.pending_save = result.is_err();
-        result
+        result.map(|()| recovering)
     }
 
     pub(crate) fn save(&self, paths: &Paths) -> Result<(), String> {
@@ -606,25 +608,26 @@ impl State {
         self.fresh(key, now) && self.records.get(key).is_some_and(|record| record.tag.is_some())
     }
 
-    pub(crate) fn persist_outcome(&mut self, paths: &Paths, key: &str, now: i64, outcome: &Outcome) -> Result<Record, String> {
+    pub(crate) fn persist_outcome(&mut self, paths: &Paths, key: &str, now: i64, outcome: &Outcome) -> Result<(Record, bool), String> {
         let previous = self.records.clone();
         let record = self.outcome(key, now, outcome);
-        if let Err(error) = self.save(paths) {
-            self.records = previous;
-            self.outcome(
-                key,
-                now,
-                &Outcome::Indeterminate(NightlyHttpError {
-                    over_budget: false,
-                    why: format!("Could not persist Nightly result metadata: {error}"),
-                    retry_at: record.retry_at,
-                }),
-            );
-            self.pending_save = true;
-            return Err(error);
-        }
-        self.pending_save = false;
-        Ok(record)
+        let recovering = match self.save_schedule(paths) {
+            Ok(recovering) => recovering,
+            Err(error) => {
+                self.records = previous;
+                self.outcome(
+                    key,
+                    now,
+                    &Outcome::Indeterminate(NightlyHttpError {
+                        over_budget: false,
+                        why: format!("Could not persist Nightly result metadata: {error}"),
+                        retry_at: record.retry_at,
+                    }),
+                );
+                return Err(error);
+            }
+        };
+        Ok((record, recovering))
     }
 
     pub(crate) fn outcome(&mut self, key: &str, now: i64, outcome: &Outcome) -> Record {
