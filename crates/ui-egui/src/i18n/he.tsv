@@ -89,8 +89,8 @@
 	Ask for permission once when updating all apps	בקשת אישור פעם אחת בעת עדכון כל היישומים
 	Notify me when an installed app has an update	עדכון אותי כשיש עדכון ליישום מותקן
 	Include pre-releases (betas and release candidates)	הכללת גרסאות קדם-שחרור (בטא ומועמדות לשחרור)
-	Installing on Linux	מתקין בלינוקס
-	Installing on Windows	מתקין ב-Windows
+	Installing on Linux	התקנה בלינוקס
+	Installing on Windows	התקנה ב-Windows
 	Install new apps as	התקנת יישומים חדשים בתור
 	System package (recommended)	חבילת מערכת (מומלץ)
 	Updates always use the format an app was installed with.	עדכונים משתמשים תמיד בתבנית שבה היישום הותקן.
@@ -138,8 +138,8 @@
 	{a} and {b}	{a} ו-{b}
 	Join the Discord	הצטרפו ל-Discord
 	Learn more	מידע נוסף
-	Minimize	מזער
-	Maximize	הגדל
+	Minimize	מזעור
+	Maximize	הגדלה
 	Restore	שחזור
 	New	חדש
 	OK	אישור
@@ -287,10 +287,10 @@ filter	Installed	מותקנים
 @msg	{name} installed: {version} (this release publishes no checksum, so only its size was checked)	{name} הותקן: {version} (גרסה זו אינה מפרסמת סכום ביקורת, לכן רק הגודל שלה נבדק)
 @msg	{name} was removed	{name} הוסר
 @msg	{name} is running. Quit it, then try again.	{name} פועל כעת. יש לצאת ממנו ולנסות שוב.
-@msg	{name} was installed from the {repo} repository or the AUR ({pkg}). Update it with {cmd} or sudo pacman -Syu	{name} הותקן ממאגר {repo} או מ-AUR ({pkg}). עדכן אותו באמצעות {cmd} או sudo pacman -Syu
-@msg	{name} was installed from the {repo} repository or the AUR ({pkg}). Update it with your AUR helper (for example: yay -S {pkg}) or sudo pacman -Syu	{name} הותקן ממאגר {repo} או מ-AUR ({pkg}). עדכן אותו באמצעות כלי העזר של AUR (לדוגמה: yay -S {pkg}) או sudo pacman -Syu
-@msg	{name} was installed from the AUR ({pkg}). Update it with {cmd}	{name} הותקן מ-AUR ({pkg}). עדכן אותו באמצעות {cmd}
-@msg	{name} was installed from the AUR ({pkg}). Update it with your AUR helper (for example: yay -S {pkg})	{name} הותקן מ-AUR ({pkg}). עדכן אותו באמצעות כלי העזר של AUR (לדוגמה: yay -S {pkg})
+@msg	{name} was installed from the {repo} repository or the AUR ({pkg}). Update it with {cmd} or sudo pacman -Syu	{name} הותקן ממאגר {repo} או מ-AUR ({pkg}). יש לעדכן אותו באמצעות {cmd} או sudo pacman -Syu
+@msg	{name} was installed from the {repo} repository or the AUR ({pkg}). Update it with your AUR helper (for example: yay -S {pkg}) or sudo pacman -Syu	{name} הותקן ממאגר {repo} או מ-AUR ({pkg}). יש לעדכן אותו באמצעות כלי העזר של AUR (לדוגמה: yay -S {pkg}) או sudo pacman -Syu
+@msg	{name} was installed from the AUR ({pkg}). Update it with {cmd}	{name} הותקן מ-AUR ({pkg}). יש לעדכן אותו באמצעות {cmd}
+@msg	{name} was installed from the AUR ({pkg}). Update it with your AUR helper (for example: yay -S {pkg})	{name} הותקן מ-AUR ({pkg}). יש לעדכן אותו באמצעות כלי העזר של AUR (לדוגמה: yay -S {pkg})
 @id	app.install	התקנה
 @id	app.update	עדכון לגרסה {v}
 @id	app.open	פתיחה
@@ -511,23 +511,23 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 @msg	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.	אימות גרסת פיתוח זו ממתין למועד הניסיון החוזר של השרת. רענון הקטלוג אינו עוקף המתנה זו.
 	Available · {date}	זמינה · {date}
 	Available: {version}	זמינה: {version}
-	Build details	פרטי הבנייה
-	Build info is outdated.	פרטי הבנייה אינם עדכניים.
+	Build details	פרטי הגרסה
+	Build info is outdated.	פרטי הגרסה אינם עדכניים.
 	Check for updates.	יש לבדוק עדכונים.
 	Couldn’t check {app} for updates: {reason}	לא ניתן היה לבדוק עדכונים עבור {app}: {reason}
 	Couldn’t finish installing the {app} developer build: {reason}	לא ניתן היה להשלים את התקנת גרסת הפיתוח של {app}: {reason}
 	Couldn’t finish uninstalling the {app} developer build: {reason}	לא ניתן היה להשלים את הסרת גרסת הפיתוח של {app}: {reason}
 	Couldn’t open the {app} developer build: {reason}	לא ניתן היה לפתוח את גרסת הפיתוח של {app}: {reason}
 	Couldn’t show the {app} developer build: {reason}	לא ניתן היה להציג את גרסת הפיתוח של {app}: {reason}
-	Couldn’t verify the latest build.	לא ניתן היה לאמת את הבנייה העדכנית ביותר.
+	Couldn’t verify the latest build.	לא ניתן היה לאמת את הגרסה העדכנית ביותר.
 	Installed · {date}	מותקנת · {date}
 	Installed: {version}	מותקנת: {version}
 	Last seen	נראתה לאחרונה
 	Last seen · {date}	נראתה לאחרונה · {date}
 	Last seen: {version}	נראתה לאחרונה: {version}
-	No verified build information.	אין פרטי בנייה מאומתים.
+	No verified build information.	אין פרטי גרסה מאומתים.
 	Not checked yet.	טרם נבדק.
-	This build can’t be installed.	לא ניתן להתקין בנייה זו.
+	This build can’t be installed.	לא ניתן להתקין גרסה זו.
 	Update available · {date}	עדכון זמין · {date}
 	Wait for the next check.	יש להמתין לבדיקה הבאה.
 	{app} developer build: {reason}	גרסת הפיתוח של {app}: {reason}
