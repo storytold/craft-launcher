@@ -994,6 +994,8 @@ impl NativeBackend {
                 // but it is not this process's catalog revalidation.
                 if let Some(until) = retry {
                     state.hold_catalog(until);
+                } else if !held && catalog.is_some() {
+                    state.clear_catalog_hold();
                 }
                 if !held && catalog.is_some() {
                     state.catalog_started();

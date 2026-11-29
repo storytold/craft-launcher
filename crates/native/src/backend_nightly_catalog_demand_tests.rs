@@ -1127,6 +1127,34 @@ fn review_followup_held_catalog_deadline_reaches_check_completion_and_gates_auto
 }
 
 #[test]
+fn manual_check_clears_earlier_catalog_hold_when_fetch_succeeds() {
+    let (_temp, mut backend, requests) = setup();
+    backend.http = Some(Http::new().unwrap().without_token().with_test_transport(requests.clone(), |url, _| match url {
+        CATALOG_URL => Ok(Some(BUILD_CATALOG_TOML.to_vec())),
+        SIGNATURE_URL => Ok(Some(BUILD_CATALOG_SIG.to_vec())),
+        _ => panic!("catalog check contacted GitHub: {url}"),
+    }));
+    let now = crate::now();
+    let deadline = now + 3600;
+    std::fs::create_dir_all(backend.paths.feed_throttle().parent().unwrap()).unwrap();
+    std::fs::write(backend.paths.feed_throttle(), serde_json::json!({ "not_before": deadline, "failures": 1, "throttles": 0 }).to_string()).unwrap();
+    *backend.shared.feed_throttle.lock().unwrap() = FeedThrottle::load(&backend.paths.feed_throttle(), now);
+    backend.check_nightly_at(false, now);
+    let _ = backend.poll();
+
+    // Once the throttle itself allows a fetch again, a manual check before `deadline` succeeds
+    // and clears the stale catalog hold from CheckFinished.
+    *backend.shared.feed_throttle.lock().unwrap() = FeedThrottle::new();
+    backend.check_nightly_at(true, now + 10);
+    let events = backend.poll();
+    let finished = events.iter().find_map(|event| match event {
+        Event::CheckFinished { rate_limited_until, .. } => Some(*rate_limited_until),
+        _ => None,
+    });
+    assert_eq!(finished, Some(None), "a successful manual check must clear an earlier catalog hold: {events:?}");
+}
+
+#[test]
 fn review_followup_install_offer_must_be_the_build_the_card_showed() {
     let (_temp, mut backend, requests) = setup();
     let (_, _, shown) = selection(&backend, 20);
