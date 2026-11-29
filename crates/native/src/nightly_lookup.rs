@@ -55,7 +55,13 @@ type Fetch<'a> = dyn FnMut(&str, usize, Duration, i64) -> Result<Option<Vec<u8>>
 pub(crate) enum Outcome {
     Listed(Box<Listing>),
     /// This fresh signed publication has no Nightly listing, not proof about all GitHub releases.
-    NotListed,
+    NotListed {
+        published_at: i64,
+    },
+    VerificationFailed {
+        tag: String,
+        error: NightlyHttpError,
+    },
     #[cfg(test)]
     Verified(Box<VerifiedRelease>),
     #[cfg(test)]
@@ -188,9 +194,15 @@ pub(crate) fn catalog_listing(feed: &artcraft_launcher_core::feed::Feed, app: &C
 /// Only an explicitly omitted channel in a fresh signed publication removes a catalog offer.
 /// A missing app, malformed channel, old publication or failure is still unknown, never absence.
 pub(crate) fn catalog_not_listed(feed: &artcraft_launcher_core::feed::Feed, app: &CraftApp, now: i64) -> bool {
-    feed.channel_aware
-        && feed.nightly_absences.get(app.id).is_some_and(|repo| repo == app.repo)
-        && feed.last_fetched.is_some_and(|generated| (0..=2 * 60 * 60).contains(&now.saturating_sub(generated)))
+    catalog_omission_time(feed, app, now).is_some()
+}
+
+pub(crate) fn catalog_omission_time(feed: &artcraft_launcher_core::feed::Feed, app: &CraftApp, now: i64) -> Option<i64> {
+    let published_at = feed.last_fetched?;
+    (feed.channel_aware
+        && feed.nightly_absences.get(app.id).is_some_and(|repo| repo.eq_ignore_ascii_case(app.repo))
+        && (0..=2 * 60 * 60).contains(&now.saturating_sub(published_at)))
+    .then_some(published_at)
 }
 
 /// The catalog is one signed publication snapshot, not a proof that every older target is absent.
@@ -291,18 +303,35 @@ pub(crate) struct Record {
     pub attempted_at: Option<i64>,
     pub verified_at: Option<i64>,
     pub retry_at: Option<i64>,
+    /// Descriptor backoff is bound to one exact release, not the ArtCraft catalog scheduler.
+    pub verification: Option<VerificationRetry>,
     /// A bounded display identity only, never an install token or cached release.
     pub tag: Option<String>,
     pub message: Option<String>,
     pub complete: bool,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct VerificationRetry {
+    tag: String,
+    until: i64,
+}
+
 impl Record {
+    pub(crate) fn verification_retry(&self, tag: &str, now: i64) -> Option<i64> {
+        self.verification.as_ref().filter(|retry| retry.tag == tag && retry.until > now).map(|retry| retry.until)
+    }
+
     pub(crate) fn status(&self, fresh: bool) -> NightlyStatus {
         NightlyStatus {
             attempted_at: self.attempted_at,
             verified_at: self.verified_at,
-            retry_at: self.retry_at,
+            retry_at: self
+                .retry_at
+                .into_iter()
+                .chain(self.verification.as_ref().filter(|retry| self.tag.as_ref() == Some(&retry.tag)).map(|retry| retry.until))
+                .max(),
             stale: !fresh,
             message: self.message.clone(),
         }
@@ -381,6 +410,10 @@ impl State {
                             })
                             .is_none()
                     })
+                    || record
+                        .verification
+                        .as_ref()
+                        .is_some_and(|retry| retry.tag.len() > 64 || version::parse(&retry.tag).is_none() || retry.until < 0)
                     || [record.attempted_at, record.verified_at, record.retry_at].into_iter().flatten().any(|at| at < 0)
             })
         {
@@ -457,7 +490,7 @@ impl State {
             .iter()
             .filter(|key| {
                 let record = self.record(key);
-                (self.startup && record.message.is_none()) || record.due(now, manual, installed.contains(*key))
+                (self.startup && record.retry_at.is_none()) || record.due(now, manual, installed.contains(*key))
             })
             .collect();
         due.sort_by_key(|key| {
@@ -478,8 +511,13 @@ impl State {
             record.complete = false;
         }
         self.in_flight = true;
-        self.startup = false;
         chosen
+    }
+
+    pub(crate) fn catalog_started(&mut self) {
+        if self.in_flight {
+            self.startup = false;
+        }
     }
 
     /// Mark a lookup only when it actually starts, never when merely queued.
@@ -521,7 +559,8 @@ impl State {
 
     pub(crate) fn fresh(&self, key: &str, now: i64) -> bool {
         let record = self.record(key);
-        record.complete && record.verified_at.is_some_and(|at| now >= at && now.saturating_sub(at) < EVERY)
+        let lifetime = if record.tag.is_none() { 2 * 60 * 60 } else { EVERY };
+        record.complete && record.verified_at.is_some_and(|at| now >= at && now.saturating_sub(at) < lifetime)
     }
 
     pub(crate) fn persist_outcome(&mut self, paths: &Paths, key: &str, now: i64, outcome: &Outcome) -> Result<Record, String> {
@@ -529,6 +568,9 @@ impl State {
         let record = self.outcome(key, now, outcome);
         if let Err(error) = self.save(paths) {
             self.records = previous;
+            if record.verification.is_some() {
+                self.records.entry(key.into()).or_default().verification = record.verification.clone();
+            }
             self.outcome(
                 key,
                 now,
@@ -563,12 +605,20 @@ impl State {
                 record.message = None;
                 record.complete = true;
             }
-            Outcome::NotListed => {
-                record.verified_at = Some(now);
+            Outcome::NotListed { published_at } => {
+                record.verified_at = Some(*published_at);
                 record.tag = None;
                 record.retry_at = None;
                 record.message = None;
-                record.complete = true;
+                record.complete = (0..2 * 60 * 60).contains(&now.saturating_sub(*published_at));
+            }
+            Outcome::VerificationFailed { tag, error } => {
+                let until = record.verification_retry(tag, now).into_iter().chain(error.retry_at).filter(|at| *at > now).max();
+                if let Some(until) = until {
+                    record.verification = Some(VerificationRetry { tag: tag.clone(), until });
+                }
+                record.message = Some(error.why.chars().take(120).collect());
+                record.complete = false;
             }
             #[cfg(test)]
             Outcome::NoCompatibleBuild => {

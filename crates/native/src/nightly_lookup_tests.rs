@@ -1255,3 +1255,71 @@ fn changed_descriptor_metadata_on_same_tag_does_not_reuse_old_token() {
     );
     assert_eq!(calls, 1);
 }
+
+#[test]
+fn review_omission_matches_repository_identity_and_expires_from_publication() {
+    let now = NOW + 2 * 3600 - 60;
+    let mut feed = artcraft_launcher_core::feed::Feed {
+        channel_aware: true,
+        last_fetched: Some(NOW),
+        nightly_absences: [(app().id.into(), "Storytold/PhotoCraft".into())].into(),
+        ..Default::default()
+    };
+    assert_eq!(catalog_omission_time(&feed, app(), now), Some(NOW));
+    feed.nightly_absences.insert(app().id.into(), "another/photocraft".into());
+    assert!(!catalog_not_listed(&feed, app(), now));
+    let mut state = State::default();
+    state.outcome("app", now, &Outcome::NotListed { published_at: NOW });
+    assert!(state.fresh("app", now));
+    assert!(!state.fresh("app", now + 61), "replaying an omission does not give it a new lifetime");
+    assert_eq!(state.record("app").verified_at, Some(NOW));
+}
+
+#[test]
+fn review_startup_survives_failed_scheduling_save_and_retries_transient_failures() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = Paths::under(&temp.path().canonicalize().unwrap()).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+    let keys = vec!["app".to_string()];
+    let mut original = State::default();
+    original.begin(&keys, &Default::default(), NOW, false, true);
+    original.attempt("app", NOW);
+    original.persist_outcome(&paths, "app", NOW, &Outcome::Indeterminate(failure("temporarily offline"))).unwrap();
+    let mut restarted = State::load(&paths);
+    assert_eq!(restarted.begin(&keys, &Default::default(), NOW + 1, false, true), keys);
+    // A failed save releases the sweep without ever entering the catalog worker.
+    restarted.finish();
+    assert_eq!(restarted.begin(&keys, &Default::default(), NOW + 2, false, true), keys);
+    restarted.catalog_started();
+    restarted.attempt("app", NOW + 2);
+    restarted.finish();
+    assert!(restarted.begin(&keys, &Default::default(), NOW + 3, false, true).is_empty());
+}
+
+#[test]
+fn review_verification_deadline_is_exact_durable_and_independent_of_catalog_cadence() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = Paths::under(&temp.path().canonicalize().unwrap()).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+    let (feed, _, _) = catalog_fixture(&tag(20), true);
+    let listing = catalog_listing(&feed, app(), None).unwrap();
+    let mut state = State::default();
+    state.persist_outcome(&paths, "app", NOW, &Outcome::Listed(Box::new(listing.clone()))).unwrap();
+    state
+        .persist_outcome(
+            &paths,
+            "app",
+            NOW,
+            &Outcome::VerificationFailed {
+                tag: tag(20),
+                error: NightlyHttpError { why: "limited".into(), retry_at: Some(NOW + 3600), over_budget: false },
+            },
+        )
+        .unwrap();
+    let mut reloaded = State::load(&paths);
+    assert!(reloaded.backoff(NOW + 1).is_none());
+    assert!(reloaded.record("app").verification_retry(&tag(20), NOW + 1).is_some());
+    assert!(reloaded.record("app").verification_retry(&tag(30), NOW + 1).is_none());
+    assert!(reloaded.record("app").verification_retry(&tag(20), NOW + 3601).is_none());
+    reloaded.persist_outcome(&paths, "app", NOW + 1, &Outcome::Listed(Box::new(listing))).unwrap();
+    assert!(reloaded.fresh("app", NOW + 1));
+    assert!(reloaded.record("app").verification_retry(&tag(20), NOW + 1).is_some(), "catalog refresh cannot clear descriptor backoff");
+}

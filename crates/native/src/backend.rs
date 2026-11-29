@@ -689,38 +689,7 @@ impl NativeBackend {
     fn replay_cache(&self) {
         if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
             if let Some(feed) = load_signed_nightly_feed(&self.paths) {
-                for app in self.nightly_apps() {
-                    let Some(platform) = self.platform else { continue };
-                    let _reporting = self.shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
-                    let options = self.shared.options.lock().unwrap_or_else(PoisonError::into_inner);
-                    let state = self.shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner);
-                    let key = crate::nightly_lookup::key(&app, platform);
-                    let previous = state.record(&key).tag;
-                    let latest = if let Some(listing) = crate::nightly_lookup::catalog_listing(&feed, &app, previous.as_deref()) {
-                        self.shared.nightly_listings.lock().unwrap_or_else(PoisonError::into_inner).insert(app.id.into(), listing.clone());
-                        self.shared.store_latest(app.id, &listing.release);
-                        LatestRelease::Found(listing.release)
-                    } else if crate::nightly_lookup::catalog_not_listed(&feed, &app, crate::now()) {
-                        self.shared.nightly_listings.lock().unwrap_or_else(PoisonError::into_inner).remove(app.id);
-                        self.shared.nightly_verified.lock().unwrap_or_else(PoisonError::into_inner).remove(app.id);
-                        self.shared.latest.lock().unwrap_or_else(PoisonError::into_inner).remove(app.id);
-                        LatestRelease::None
-                    } else {
-                        continue;
-                    };
-                    let installable = nightly_installable(
-                        &app,
-                        &self.shared,
-                        Some(platform),
-                        &options,
-                        &self.shared.last_system_kinds(),
-                        options.nightly_enabled && state.fresh(&key, crate::now()),
-                    );
-                    self.shared.emit_all([
-                        Event::Installable { app: app.id.into(), installable },
-                        Event::Latest { app: app.id.into(), latest, from: Origin::ArtCraftApi },
-                    ]);
-                }
+                self.replay_nightly_feed(&feed);
             }
             return; // Never use Stable, beta, release pages or descriptors for background discovery.
         }
@@ -740,6 +709,43 @@ impl NativeBackend {
         }
         if let Some(n) = crate::notices::load(None, &self.paths, now) {
             self.shared.emit(Event::Notices { announcements: n.announcements, alerts: n.alerts });
+        }
+    }
+
+    fn replay_nightly_feed(&self, feed: &Feed) {
+        for app in self.nightly_apps() {
+            let Some(platform) = self.platform else { continue };
+            let _reporting = self.shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
+            let options = self.shared.options.lock().unwrap_or_else(PoisonError::into_inner);
+            let state = self.shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner);
+            let key = crate::nightly_lookup::key(&app, platform);
+            let previous = state.record(&key).tag;
+            let latest = if let Some(listing) = crate::nightly_lookup::catalog_listing(feed, &app, previous.as_deref()) {
+                self.shared.nightly_listings.lock().unwrap_or_else(PoisonError::into_inner).insert(app.id.into(), listing.clone());
+                self.shared.store_latest(app.id, &listing.release);
+                LatestRelease::Found(listing.release)
+            } else if crate::nightly_lookup::catalog_not_listed(feed, &app, crate::now()) {
+                self.shared.nightly_listings.lock().unwrap_or_else(PoisonError::into_inner).remove(app.id);
+                self.shared.nightly_verified.lock().unwrap_or_else(PoisonError::into_inner).remove(app.id);
+                if self.shared.latest.lock().unwrap_or_else(PoisonError::into_inner).remove(app.id).is_some() {
+                    self.shared.invalidate_download_size(app.id);
+                }
+                LatestRelease::None
+            } else {
+                continue;
+            };
+            let installable = nightly_installable(
+                &app,
+                &self.shared,
+                Some(platform),
+                &options,
+                &self.shared.last_system_kinds(),
+                options.nightly_enabled && nightly_offer_ready(&app, &self.shared, platform, &state, crate::now()),
+            );
+            self.shared.emit_all([
+                Event::Installable { app: app.id.into(), installable },
+                Event::Latest { app: app.id.into(), latest, from: Origin::ArtCraftApi },
+            ]);
         }
     }
 
@@ -820,7 +826,7 @@ impl NativeBackend {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .get(app.id)
-                .is_some_and(|listing| listing.fresh(crate::now()));
+                .is_some_and(|listing| listing.fresh(crate::now()) && state.record(&key).tag.as_deref() == Some(listing.release.tag.as_str()));
             let record = state.record(&key);
             self.shared.emit(Event::NightlyStatus {
                 app: app.id.into(),
@@ -836,7 +842,6 @@ impl NativeBackend {
     // Background discovery only lists signed ArtCraft metadata. GitHub is used on install, never as a fallback.
     fn check_nightly_at(&self, manual: bool, now: i64) {
         let Some(platform) = self.platform else { return };
-        self.replay_cache();
         let apps = self.nightly_apps();
         // A scheduling failure covers the whole sweep, so its notice names the first app in it.
         let sweep_app = apps.first().map_or(LAUNCHER_ID, |app| app.id);
@@ -899,6 +904,9 @@ impl NativeBackend {
             };
             // One signed catalog fetch (document + detached signature) for the entire roster.
             let catalog = enabled().then(|| http.as_ref().and_then(|http| nightly_catalog(http, &paths, &shared, &enabled))).flatten();
+            if catalog.is_some() {
+                shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner).catalog_started();
+            }
             let mut used_catalog = false;
             if http.is_none() && enabled() {
                 shared.emit(Event::Notice { app: sweep_app.into(), result: Err("Secure Nightly connections are unavailable.".into()) });
@@ -917,9 +925,11 @@ impl NativeBackend {
                 let outcome = if let Some(listing) = listing {
                     used_catalog = true;
                     crate::nightly_lookup::Outcome::Listed(Box::new(listing))
-                } else if catalog.as_ref().is_some_and(|feed| crate::nightly_lookup::catalog_not_listed(feed, app, crate::now())) {
+                } else if let Some(published_at) =
+                    catalog.as_ref().and_then(|feed| crate::nightly_lookup::catalog_omission_time(feed, app, crate::now()))
+                {
                     used_catalog = true;
-                    crate::nightly_lookup::Outcome::NotListed
+                    crate::nightly_lookup::Outcome::NotListed { published_at }
                 } else {
                     crate::nightly_lookup::Outcome::Indeterminate(crate::http::NightlyHttpError {
                         over_budget: false,
@@ -1531,7 +1541,10 @@ fn finish_nightly_result(
     shared: &Shared,
     paths: &Paths,
 ) {
-    publish_nightly_result(app, platform, (generation, outcome, origin), None, shared, paths);
+    if publish_nightly_result(app, platform, (generation, outcome, origin), None, shared, paths) {
+        // Reporting may query the filesystem/host. Never do it under publication locks.
+        report_partial(app, shared, paths, Some(platform));
+    }
 }
 
 /// Descriptor failures belong to the exact job selection, not whichever catalog row is current
@@ -1557,6 +1570,11 @@ fn publish_nightly_result(
             || !nightly_selection_with_state(app, shared, platform, &options, &state).is_ok_and(|selected| selected == *expected))
     {
         return false;
+    }
+    if let Some((expected, _)) = verification
+        && let crate::nightly_lookup::Outcome::Indeterminate(error) = outcome
+    {
+        outcome = crate::nightly_lookup::Outcome::VerificationFailed { tag: expected.release.tag.clone(), error };
     }
     let key = crate::nightly_lookup::key(app, platform);
     let now = crate::now();
@@ -1602,10 +1620,12 @@ fn publish_nightly_result(
             shared.store_latest(app.id, &release);
             LatestRelease::Found(release)
         }
-        Outcome::NotListed => {
+        Outcome::NotListed { .. } => {
             shared.nightly_listings.lock().unwrap_or_else(PoisonError::into_inner).remove(app.id);
             shared.nightly_verified.lock().unwrap_or_else(PoisonError::into_inner).remove(app.id);
-            shared.latest.lock().unwrap_or_else(PoisonError::into_inner).remove(app.id);
+            if shared.latest.lock().unwrap_or_else(PoisonError::into_inner).remove(app.id).is_some() {
+                shared.invalidate_download_size(app.id);
+            }
             LatestRelease::None
         }
         #[cfg(test)]
@@ -1615,13 +1635,20 @@ fn publish_nightly_result(
             shared.latest.lock().unwrap_or_else(PoisonError::into_inner).remove(app.id);
             LatestRelease::None
         }
-        Outcome::Indeterminate(error) => {
+        Outcome::Indeterminate(error) | Outcome::VerificationFailed { error, .. } => {
             record.complete = false;
             record.message = Some(error.why.clone());
             LatestRelease::Failed(error.why)
         }
     };
-    let installable = nightly_installable(app, shared, Some(platform), &options, &system, record.complete && state.fresh(&key, now));
+    let installable = nightly_installable(
+        app,
+        shared,
+        Some(platform),
+        &options,
+        &system,
+        record.complete && nightly_offer_ready(app, shared, platform, &state, now),
+    );
     shared.emit_all([
         Event::Installable { app: app.id.into(), installable },
         Event::Latest { app: app.id.into(), latest, from: origin },
@@ -2294,7 +2321,7 @@ fn installable_event(app: &CraftApp, shared: &Shared, platform: Option<Platform>
         // workers validate the filesystem separately, before any reservation or mutation.
         let options = shared.options.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let fresh = platform.is_some_and(|platform| {
-            shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner).fresh(&crate::nightly_lookup::key(app, platform), crate::now())
+            nightly_offer_ready(app, shared, platform, &shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner), crate::now())
         });
         let system = system.unwrap_or_else(|| shared.last_system_kinds());
         let installable = nightly_installable(app, shared, platform, &options, &system, options.nightly_enabled && fresh);
@@ -2362,6 +2389,17 @@ fn listed_nightly_package<'a>(
         .find(|asset| asset.size > 0 && asset.sha256.is_some() && adapter.bind_release_for_kind(selected, release, asset).is_ok())
         .ok_or("The selected catalog package is unavailable. Refresh before installing.")?;
     Ok((asset, selected))
+}
+
+fn nightly_offer_ready(app: &CraftApp, shared: &Shared, platform: Platform, state: &crate::nightly_lookup::State, now: i64) -> bool {
+    let key = crate::nightly_lookup::key(app, platform);
+    let record = state.record(&key);
+    state.fresh(&key, now)
+        && shared.nightly_listings.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).is_some_and(|listing| {
+            listing.fresh(now)
+                && record.tag.as_deref() == Some(listing.release.tag.as_str())
+                && record.verification_retry(&listing.release.tag, now).is_none()
+        })
 }
 
 fn nightly_installable(
@@ -2971,7 +3009,10 @@ fn nightly_catalog(http: &Http, paths: &Paths, shared: &Shared, enabled: &impl F
     if !http.has_test_transport() {
         return shared.nightly_catalog_fixture.lock().unwrap_or_else(PoisonError::into_inner).clone();
     }
-    nightly_catalog_with_fetch(http, paths, &shared.feed_throttle, enabled, |url, max| http.get_catalog_feed_bytes(url, max))
+    nightly_catalog_with_fetch(http, paths, &shared.feed_throttle, enabled, |url, max| {
+        shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner).catalog_started();
+        http.get_catalog_feed_bytes(url, max)
+    })
 }
 
 fn nightly_catalog_with_fetch(
@@ -3243,12 +3284,17 @@ impl Backend for NativeBackend {
             Command::Cancel { app } => {
                 // Capture admission and the revision together, before a later job can retire.
                 let (running, generation) = {
+                    let _publication = self.shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
                     let process = self.shared.lifecycle.jobs.lock().unwrap_or_else(PoisonError::into_inner);
                     let jobs = self.shared.jobs.lock().unwrap_or_else(PoisonError::into_inner);
-                    (jobs.get(&app).or_else(|| process.get(&self.shared.job_key(&app))).cloned(), self.shared.job_revision(&app))
+                    let running = jobs.get(&app).or_else(|| process.get(&self.shared.job_key(&app))).cloned();
+                    if let Some(stop) = &running {
+                        stop.cancel();
+                    }
+                    (running, self.shared.job_revision(&app))
                 };
                 match running {
-                    Some(stop) => stop.cancel(),
+                    Some(_) => {}
                     // A paused download, or one kept after a failed install: throw the file away.
                     None if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly => {
                         let shared = self.shared.clone();
@@ -5138,7 +5184,7 @@ prerelease = true
         last_ready(backend.poll())
     }
 
-    fn last_ready(events: Vec<Event>) -> Option<bool> {
+    pub(super) fn last_ready(events: Vec<Event>) -> Option<bool> {
         events.into_iter().rev().find_map(|e| match e {
             Event::ReadyToInstall { app, ready } if app == APP => Some(ready),
             _ => None,
@@ -5946,6 +5992,12 @@ fn nightly_selection_with_state(
         .ok_or("No current signed catalog build is available. Refresh before installing.")?;
     if state.record(&crate::nightly_lookup::key(app, platform)).tag.as_deref() != Some(listing.release.tag.as_str()) {
         return Err("The cached Developer Build does not match the last catalog check. Refresh before installing.".into());
+    }
+    if state.record(&crate::nightly_lookup::key(app, platform)).verification_retry(&listing.release.tag, crate::now()).is_some() {
+        return Err(
+            "Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait."
+                .into(),
+        );
     }
     let existing = shared.installed.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
     let record = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).apps.get(app.id).cloned();

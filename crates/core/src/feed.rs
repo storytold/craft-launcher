@@ -11,7 +11,7 @@
 //! [`Feed::parse`] and [`Feed::with_mirror`]): then links under the mirror are accepted too, and
 //! entries never go stale.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ed25519_dalek::VerifyingKey;
 use serde::Deserialize;
@@ -127,22 +127,27 @@ impl Feed {
         let generated_at = doc.generated_at.as_deref().and_then(parse_rfc3339);
         let mut apps = BTreeMap::new();
         let mut nightly_absences = BTreeMap::new();
+        let mut seen = BTreeSet::new();
         if let Some(launcher) = doc.launcher {
             let id = launcher.id.unwrap_or_else(|| "artcraft-launcher".into()).to_lowercase();
+            seen.insert(id.clone());
             if let Some(entry) = launcher.releases.and_then(|r| r.into_feed_app(launcher.repo, generated_at)) {
                 apps.insert(id, entry);
             }
         }
         for app in doc.apps {
             let Some(id) = app.id.filter(|s| !s.is_empty()) else { continue };
-            nightly_absences.remove(&id.to_lowercase());
+            let id = id.to_lowercase();
+            if !seen.insert(id.clone()) {
+                return Err(format!("duplicate normalized catalog app ID: {id}"));
+            }
             if app.releases.as_ref().is_some_and(|channels| channels.nightly.is_none())
                 && let Some(repo) = &app.repo
             {
-                nightly_absences.insert(id.to_lowercase(), repo.clone());
+                nightly_absences.insert(id.clone(), repo.clone());
             }
             if let Some(entry) = app.releases.and_then(|r| r.into_feed_app(app.repo, generated_at)) {
-                apps.insert(id.to_lowercase(), entry);
+                apps.insert(id, entry);
             }
         }
         Ok(Self {
@@ -628,6 +633,24 @@ repo = "storytold/photocraft"
         assert!(empty.nightly_absences.contains_key("photocraft"));
         let now = empty.last_fetched.unwrap();
         assert_eq!(empty.answer(CraftApp::by_id("photocraft").unwrap(), now), FeedAnswer::AskGitHub);
+    }
+
+    #[test]
+    fn duplicate_normalized_catalog_app_ids_are_rejected_in_either_order() {
+        let listed = r#"[[apps]]
+id = "PhotoCraft"
+repo = "storytold/photocraft"
+[apps.releases.nightly]
+tag = "v1.0.0-nightly.20261120.20.1.gabcdefabcdef"
+"#;
+        let omitted = r#"[[apps]]
+id = "photocraft"
+repo = "storytold/photocraft"
+[apps.releases]
+"#;
+        for (first, second) in [(listed, omitted), (omitted, listed)] {
+            assert!(Feed::parse_catalog_toml(&format!("{first}\n{second}")).is_err());
+        }
     }
 
     /// What storyteller-web serves (its `GetCraftAppsReleaseInfoResponse`), abridged.

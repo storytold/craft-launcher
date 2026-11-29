@@ -99,13 +99,18 @@ fn cold_warm_manual_scheduled_and_failed_catalog_refresh_never_contact_github() 
     assert!(requests.lock().unwrap().is_empty());
 }
 
-fn selection(backend: &NativeBackend, run: u64) -> (String, Vec<u8>, Release) {
+fn test_catalog(run: u64) -> (Feed, String, Vec<u8>) {
     let now = crate::now();
     let (mut feed, descriptor_url, body) = nightly_lookup::tests::catalog_fixture(&format!("v1.0.0-nightly.20261120.{run}.1.gabcdefabcdef"), true);
     feed.last_fetched = Some(now);
     let entry = feed.apps.get_mut(app().id).unwrap();
     entry.fetched_at = Some(now);
     entry.nightly.as_mut().unwrap().reconciled_at = Some(now);
+    (feed, descriptor_url, body)
+}
+
+fn selection(backend: &NativeBackend, run: u64) -> (String, Vec<u8>, Release) {
+    let (feed, descriptor_url, body) = test_catalog(run);
     let listing = nightly_lookup::catalog_listing(&feed, app(), None).unwrap();
     let release = listing.release.clone();
     let generation = backend.shared.nightly_state.lock().unwrap().generation;
@@ -178,7 +183,7 @@ fn changed_selection_queued_install_and_off_then_on_never_substitute_a_build() {
             backend.shared.nightly_state.lock().unwrap().invalidate();
             backend.shared.options.lock().unwrap().nightly_enabled = true;
         }
-        selection(&backend, 30);
+        selection(&backend, if revoke_consent { 20 } else { 30 });
         queued.lock().unwrap().remove(0)();
         assert!(requests.lock().unwrap().is_empty());
         assert!(!backend.paths.manifest().exists());
@@ -281,7 +286,10 @@ fn descriptor_response_observes_opt_out_and_server_retry_before_any_payload() {
         assert!(!backend.paths.manifest().exists());
         if !withdraw {
             let state = nightly_lookup::State::load(&backend.paths);
-            assert!(state.backoff(crate::now()).is_some());
+            assert!(state.backoff(crate::now()).is_none(), "descriptor backoff does not block the catalog scheduler");
+            let key = nightly_lookup::key(app(), backend.platform.unwrap());
+            let tag = backend.shared.latest.lock().unwrap()[app().id].tag.clone();
+            assert!(state.record(&key).verification_retry(&tag, crate::now()).is_some());
             assert!(!backend.start_job(app().id, Work::Install(None)), "retry cannot bypass the recorded refusal");
             assert_eq!(requests.lock().unwrap().len(), 1);
         }
@@ -466,8 +474,18 @@ fn review_inflight_cancel_during_descriptor_response_is_job_local_and_keeps_the_
         let (url, body, _) = selection(&backend, 20);
         let before = selected_nightly(app(), &backend.shared, backend.platform.unwrap()).unwrap();
         let shared = backend.shared.clone();
+        let cancel_paths = backend.paths.clone();
         backend.http = Some(Http::new().unwrap().with_test_transport(requests.clone(), move |_, _| {
-            shared.jobs.lock().unwrap().get(app().id).unwrap().cancel();
+            let mut canceller = NativeBackend {
+                shared: shared.clone(),
+                paths: cancel_paths.clone(),
+                http: None,
+                source: None,
+                platform: None,
+                pins: None,
+                spawn: Arc::new(|_| panic!("active cancellation must not spawn")),
+            };
+            canceller.send(Command::Cancel { app: app().id.into() });
             if server_error {
                 Err(FeedError { why: "cancelled request returned a limit".into(), throttled: true, retry_after: Some(3600) })
             } else {
@@ -509,4 +527,141 @@ fn review_inflight_format_change_during_descriptor_response_cannot_invalidate_th
     let record = backend.shared.nightly_state.lock().unwrap().record(&nightly_lookup::key(app(), backend.platform.unwrap()));
     assert!(record.complete && record.retry_at.is_none() && record.message.is_none());
     assert!(!backend.paths.manifest().exists());
+}
+
+#[test]
+fn review_cached_newer_listing_is_visible_but_cannot_borrow_an_older_records_eligibility() {
+    let (_temp, backend, requests) = setup();
+    selection(&backend, 20);
+    let (feed, _, _) = test_catalog(30);
+    backend.shared.events.lock().unwrap().clear();
+    backend.replay_nightly_feed(&feed);
+    assert!(requests.lock().unwrap().is_empty());
+    assert!(backend.shared.events.lock().unwrap().iter().any(|event| matches!(event,
+        Event::Latest { app: id, latest: LatestRelease::Found(release), .. } if id == app().id && release.tag.contains(".30.1."))));
+    assert_eq!(
+        installable_event(app(), &backend.shared, backend.platform, None),
+        Some(Event::Installable { app: app().id.into(), installable: false })
+    );
+    assert!(backend.shared.events.lock().unwrap().iter().all(|event| !matches!(event,
+        Event::Installable { app: id, installable: true } if id == app().id)));
+    assert!(selected_nightly(app(), &backend.shared, backend.platform.unwrap()).is_err());
+    selection(&backend, 30);
+    assert!(selected_nightly(app(), &backend.shared, backend.platform.unwrap()).is_ok());
+}
+
+#[test]
+fn review_catalog_publication_updates_ready_reports_and_preserves_an_unchanged_plan() {
+    let (_temp, mut backend, _) = setup();
+    let (_, _, first) = selection(&backend, 20);
+    let first_asset = listed_nightly_asset(app(), &first, backend.platform.unwrap()).unwrap();
+    let first_path = install::download_path(&backend.paths, first_asset);
+    std::fs::create_dir_all(first_path.parent().unwrap()).unwrap();
+    std::fs::write(&first_path, vec![0; first_asset.size as usize]).unwrap();
+    report_partial(app(), &backend.shared, &backend.paths, backend.platform);
+    assert_eq!(tests::last_ready(backend.poll()), Some(true));
+    let (_, _, second) = selection(&backend, 30);
+    assert_eq!(tests::last_ready(backend.poll()), Some(false));
+    let second_asset = listed_nightly_asset(app(), &second, backend.platform.unwrap()).unwrap();
+    let second_path = install::download_path(&backend.paths, second_asset);
+    assert_ne!(first_path, second_path);
+    assert_eq!(backend.shared.download_sizes.lock().unwrap()[app().id].target.as_ref().map(|(path, _)| path), Some(&second_path));
+    std::fs::write(&second_path, vec![0; second_asset.size as usize]).unwrap();
+    report_partial(app(), &backend.shared, &backend.paths, backend.platform);
+    assert_eq!(tests::last_ready(backend.poll()), Some(true));
+    selection(&backend, 30);
+    assert_eq!(tests::last_ready(backend.poll()), Some(true), "identical metadata keeps its ready download");
+    finish_nightly_result(
+        app(),
+        backend.platform.unwrap(),
+        0,
+        Outcome::NotListed { published_at: crate::now() },
+        Origin::ArtCraftApi,
+        &backend.shared,
+        &backend.paths,
+    );
+    assert_eq!(tests::last_ready(backend.poll()), Some(false));
+    assert!(backend.download_size(app().id).is_none());
+}
+
+#[test]
+fn review_descriptor_deadline_does_not_block_artcraft_refresh_or_get_cleared_by_it() {
+    let (_temp, mut backend, requests) = setup();
+    let (_, _, release) = selection(&backend, 20);
+    backend.http = Some(Http::new().unwrap().with_test_transport(requests.clone(), |_, _| {
+        Err(FeedError { why: "GitHub descriptor limited".into(), throttled: true, retry_after: Some(3600) })
+    }));
+    assert!(backend.start_job(app().id, Work::Install(None)));
+    let key = nightly_lookup::key(app(), backend.platform.unwrap());
+    let deadline = backend.shared.nightly_state.lock().unwrap().record(&key).verification_retry(&release.tag, crate::now()).unwrap();
+    assert!(backend.shared.nightly_state.lock().unwrap().backoff(crate::now()).is_none());
+    // The catalog refresh can still run and successfully re-list this exact candidate.
+    *backend.shared.nightly_catalog_fixture.lock().unwrap() = Some(test_catalog(20).0);
+    backend.http = Some(Http::new().unwrap());
+    backend.check(true);
+    let record = backend.shared.nightly_state.lock().unwrap().record(&key);
+    assert!(record.complete);
+    assert_eq!(record.verification_retry(&release.tag, crate::now()), Some(deadline));
+    assert!(backend.nightly_apps().iter().any(|other| other.id != app().id
+        && backend.shared.nightly_state.lock().unwrap().record(&nightly_lookup::key(other, backend.platform.unwrap())).attempted_at.is_some()));
+    *backend.shared.nightly_state.lock().unwrap() = nightly_lookup::State::load(&backend.paths);
+    assert!(!backend.start_job(app().id, Work::Install(None)), "refresh/restart cannot bypass the active descriptor wait");
+    // Exercise actual catalog transport dispatches as well: the GitHub wait is not an ArtCraft throttle.
+    requests.lock().unwrap().clear();
+    *backend.shared.feed_throttle.lock().unwrap() = FeedThrottle::new();
+    backend.http = Some(Http::new().unwrap().with_test_transport(requests.clone(), |url, _| match url {
+        CATALOG_URL => Ok(Some(BUILD_CATALOG_TOML.to_vec())),
+        SIGNATURE_URL => Ok(Some(BUILD_CATALOG_SIG.to_vec())),
+        _ => panic!("catalog refresh contacted GitHub during descriptor backoff"),
+    }));
+    backend.check(true);
+    assert_catalog_only(&requests, "catalog refresh during descriptor backoff");
+    assert_eq!(requests.lock().unwrap().len(), 2);
+    assert_eq!(backend.shared.nightly_state.lock().unwrap().record(&key).verification_retry(&release.tag, crate::now()), Some(deadline));
+}
+
+#[cfg(unix)]
+#[test]
+fn review_failed_startup_save_does_not_consume_activation_revalidation() {
+    let (temp, mut backend, _) = setup();
+    selection(&backend, 20);
+    let key = nightly_lookup::key(app(), backend.platform.unwrap());
+    let now = crate::now();
+    // Persist a recent attempt, so only activation override can revalidate it.
+    {
+        let mut state = backend.shared.nightly_state.lock().unwrap();
+        state.begin(std::slice::from_ref(&key), &Default::default(), now, true, true);
+        state.attempt(&key, now);
+        state.finish();
+        state.save(&backend.paths).unwrap();
+    }
+    *backend.shared.nightly_state.lock().unwrap() = nightly_lookup::State::load(&backend.paths);
+    let saved = temp.path().join("saved-checks");
+    std::fs::rename(backend.paths.nightly_checks(), &saved).unwrap();
+    std::fs::hard_link(&saved, backend.paths.nightly_checks()).unwrap();
+    let queued = Arc::new(Mutex::new(Vec::<Box<dyn FnOnce() + Send>>::new()));
+    let target = queued.clone();
+    backend.spawn = Arc::new(move |task| target.lock().unwrap().push(task));
+    backend.check(false);
+    assert!(queued.lock().unwrap().is_empty());
+    std::fs::remove_file(backend.paths.nightly_checks()).unwrap();
+    std::fs::rename(saved, backend.paths.nightly_checks()).unwrap();
+    backend.check(false);
+    assert_eq!(queued.lock().unwrap().len(), 1, "storage recovery still gets its first catalog attempt");
+}
+
+#[test]
+fn review_disabled_checks_do_not_replay_or_reverify_the_disk_catalog() {
+    let (_temp, mut backend, _) = setup();
+    let http = Http::new().unwrap();
+    nightly_catalog_with_fetch(&http, &backend.paths, &backend.shared.feed_throttle, &|| true, |url, _| match url {
+        CATALOG_URL => Ok(Some(BUILD_CATALOG_TOML.to_vec())),
+        SIGNATURE_URL => Ok(Some(BUILD_CATALOG_SIG.to_vec())),
+        _ => panic!("unexpected catalog URL"),
+    })
+    .unwrap();
+    backend.shared.options.lock().unwrap().nightly_enabled = false;
+    backend.shared.events.lock().unwrap().clear();
+    backend.check(true);
+    assert!(backend.poll().is_empty(), "cache replay happens at activation, not each check dispatch");
 }
