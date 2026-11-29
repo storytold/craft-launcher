@@ -181,8 +181,9 @@ fn main() -> ExitCode {
             if let Err(e) = result {
                 // The compositor may not be ready yet when a session restore starts the
                 // launcher: retry the same backend a few times before falling back to the
-                // next one or reporting the failure (#1705).
-                if matches!(e, eframe::Error::Winit(_)) && wayland_retries.take(&e.to_string()) {
+                // next one or reporting the failure (#1705). The failure can surface while
+                // the event loop is created just as well as while the window is created.
+                if matches!(e, eframe::Error::Winit(_) | eframe::Error::WinitEventLoop(_)) && wayland_retries.take(&e.to_string()) {
                     log::warn!("the Wayland connection wasn't ready yet ({e}); trying again in {}s", WAYLAND_CONNECT_RETRY_DELAY.as_secs());
                     std::thread::sleep(WAYLAND_CONNECT_RETRY_DELAY);
                     continue;
@@ -332,9 +333,11 @@ const WAYLAND_CONNECT_RETRY_DELAY: Duration = Duration::from_secs(1);
 ///
 /// When KDE restores a session it can start the launcher before the compositor is ready, and
 /// the first window start then fails with a Wayland "Broken pipe" (os error 32) before any
-/// window exists (#1705). A few tries over a few seconds cover a session restore; anything
-/// else fails the same way on every backend, so only this failure earns another attempt, and
-/// the budget is bounded so a start that can never succeed still ends.
+/// window exists (#1705). The connection can break while the event loop is created just as
+/// well as while the window is created, so both surfaces earn the same retries. A few tries
+/// over a few seconds cover a session restore; anything else fails the same way on every
+/// backend, so only this failure earns another attempt, and the budget is bounded so a start
+/// that can never succeed still ends.
 struct WaylandConnectRetries {
     /// Attempts left, not counting the attempt that just failed.
     remaining: u8,
@@ -347,8 +350,9 @@ impl WaylandConnectRetries {
 
     /// Whether the failed start earns another attempt: its message is the early Wayland
     /// connection failure and the budget is not spent. A granted attempt uses one up. The
-    /// caller only passes a winit error's message here; the variant is checked at the call
-    /// site, where the error itself is in hand.
+    /// caller only passes a winit error's message here, from either the window failure or
+    /// the event-loop failure; the variant is checked at the call site, where the error
+    /// itself is in hand.
     fn take(&mut self, message: &str) -> bool {
         if self.remaining == 0 || !wayland_connection_failed_early(message) {
             return false;
@@ -360,8 +364,9 @@ impl WaylandConnectRetries {
 
 /// Whether a failed window start's message is the Wayland connection failing before the
 /// first window exists: the compositor is not ready yet and the socket breaks
-/// ("Broken pipe", os error 32). winit's `OsError` keeps its cause private, so the message
-/// is the only thing to match on.
+/// ("Broken pipe", os error 32). The failure can surface while the event loop is created
+/// just as well as while the window is created, and the message is the same either way.
+/// winit's `OsError` keeps its cause private, so the message is the only thing to match on.
 fn wayland_connection_failed_early(message: &str) -> bool {
     message.contains("Broken pipe")
 }
@@ -1680,6 +1685,17 @@ mod tests {
         }
         // Nothing above spent the budget: the real failure still earns its retries.
         assert!(retries.take("Backend error: Io error: Broken pipe (os error 32)"));
+    }
+
+    /// The same failure can surface while the event loop is created, before any window
+    /// exists: the message is the same, so it earns the same retries (#1705).
+    #[test]
+    fn a_wayland_connection_that_breaks_while_the_event_loop_is_created_is_retried() {
+        // The exact error a connection that breaks this early reports: the event loop
+        // never gets created, so there is no window at all yet.
+        let broken_pipe = "winit EventLoopError: os error at /home/runner/.cargo/git/checkouts/winit-0b02aa607dc0343f/a517b38/src/platform_impl/linux/wayland/event_loop/mod.rs:93: Backend error: Io error: Broken pipe (os error 32)";
+        let mut retries = WaylandConnectRetries::new();
+        assert!(retries.take(broken_pipe));
     }
 
     /// The fallback is OpenGL wherever it exists, never Vulkan (`wgpu_options` says why).
