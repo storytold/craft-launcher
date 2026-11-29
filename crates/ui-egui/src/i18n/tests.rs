@@ -735,3 +735,24 @@ fn italian_locales_and_plurals_work() {
     assert_eq!(tr(Lang::IT, "Settings"), "Impostazioni");
     assert_eq!(message(Lang::IT, "PhotoCraft updated to 0.5.0"), "PhotoCraft aggiornata a 0.5.0");
 }
+
+/// Every bundled app page (headline, story, features, picture captions) has an Italian row, so the
+/// details drawer and the cards' descriptions don't fall back to English.
+#[test]
+fn italian_translates_every_app_page() {
+    use artcraft_launcher_core::details::AppDetails;
+    let mut missing = Vec::new();
+    for app in &artcraft_launcher_core::SUITE {
+        let Some(page) = AppDetails::by_id(app.id) else { continue };
+        let texts = std::iter::once(page.headline)
+            .chain(page.paragraphs())
+            .chain(page.features.iter().flat_map(|f| [f.title, f.text]))
+            .chain(page.shots.iter().map(|s| s.caption));
+        for text in texts {
+            if Lang::IT.catalog().contextual(app.id, text).is_none() {
+                missing.push(format!("{}: {text}", app.id));
+            }
+        }
+    }
+    assert!(missing.is_empty(), "Italian is missing app-page rows: {missing:#?}");
+}
