@@ -242,24 +242,46 @@ mod observed_startup_tests {
 
     #[test]
     fn observed_startup_accepts_clean_single_instance_handoff() {
-        spawn_observed_for(exit_command(0), Duration::from_secs(5)).unwrap();
+        spawn_observed(exit_command(0)).unwrap();
+    }
+
+    #[test]
+    fn observed_startup_reports_missing_binary() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing-app.exe");
+        let error = launch_binary(&missing, &[]).unwrap_err();
+        assert!(error.contains("couldn't start it"), "{error}");
     }
 
     #[cfg(unix)]
     #[test]
     fn observed_startup_does_not_kill_the_running_app() {
         let dir = tempfile::tempdir().unwrap();
+        let release = dir.path().join("release");
         let marker = dir.path().join("finished");
         let mut cmd = command("/bin/sh");
-        cmd.args(["-c", "sleep 1; touch \"$1\"", "fixture"]).arg(&marker);
-        let start = Instant::now();
+        // The child cannot finish successfully until the observer returns and releases it.
+        // A watchdog bounds the fixture even if the observer incorrectly waits for exit.
+        cmd.args([
+            "-c",
+            r#"n=0; while [ ! -f "$1" ]; do
+            [ "$n" -lt 300 ] || exit 1
+            n=$((n + 1))
+            sleep 0.1
+        done
+        touch "$2""#,
+            "fixture",
+        ])
+        .arg(&release)
+        .arg(&marker);
         spawn_observed_for(cmd, Duration::from_millis(50)).unwrap();
-        assert!(start.elapsed() < Duration::from_secs(1));
-        let deadline = Instant::now() + Duration::from_secs(5);
+        assert!(!marker.exists(), "the child must still be waiting for release");
+        std::fs::write(&release, []).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
         while !marker.exists() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));
         }
-        assert!(marker.exists(), "the launched process should finish normally");
+        assert!(marker.exists(), "the launched process should finish normally after release");
     }
 }
 
