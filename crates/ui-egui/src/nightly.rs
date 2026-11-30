@@ -286,7 +286,7 @@ impl NightlyState {
 
     // Initial discovery lives only in Settings. Retained installations keep a management
     // destination after switching off; hiding it would strand Open/Reveal/Uninstall.
-    pub(crate) fn destination_visible(&self, enabled: bool) -> bool {
+    fn destination_visible(&self, enabled: bool) -> bool {
         // Errors, including unusable Pre-Release storage, never stand in for consent; once
         // consent is given the page shows them as scoped errors.
         self.discovering(enabled) || self.entries.iter().any(|entry| entry.installed.is_some())
