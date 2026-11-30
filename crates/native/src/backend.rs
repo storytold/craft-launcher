@@ -255,11 +255,19 @@ impl Shared {
         if self.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly { format!("nightly:{app}") } else { app.to_owned() }
     }
     fn reserve_job(&self, app: &str, stop: Arc<Stop>, automatic: bool) -> Admission {
-        let _reporting = self.reporting.lock().unwrap_or_else(PoisonError::into_inner);
+        let reporting = self.reporting.lock().unwrap_or_else(PoisonError::into_inner);
         let mut process = self.lifecycle.jobs.lock().unwrap_or_else(PoisonError::into_inner);
         let mut jobs = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
         let key = self.job_key(app);
         if jobs.contains_key(app) || process.contains_key(&key) {
+            if automatic {
+                // Queue the waiting event before the active job can retire and report completion.
+                self.events.lock().unwrap_or_else(PoisonError::into_inner).push(Event::AutomaticUpdateWaiting { app: app.to_owned() });
+                drop(jobs);
+                drop(process);
+                drop(reporting);
+                (self.waker)();
+            }
             return Admission::AlreadyActive;
         }
         if automatic && !self.automatic_updates_allowed.load(Ordering::SeqCst) {
@@ -1034,12 +1042,7 @@ impl NativeBackend {
         tests::note_job_preparation("job reservation");
         let stop = Arc::new(Stop::default());
         match self.shared.reserve_job(app.id, stop.clone(), automatic) {
-            Admission::AlreadyActive => {
-                if automatic {
-                    self.shared.emit(Event::AutomaticUpdateWaiting { app: app.id.to_string() });
-                }
-                return None;
-            }
+            Admission::AlreadyActive => return None,
             Admission::NetworkDeferred => {
                 self.shared.emit(Event::AutomaticUpdateDeferred { app: app.id.to_string() });
                 return None;
@@ -1232,17 +1235,11 @@ impl NativeBackend {
         };
         let stop = Arc::new(Stop::default());
         match self.shared.reserve_job(&id, stop.clone(), automatic) {
-            Admission::AlreadyActive => {
-                if automatic {
-                    self.shared.emit(Event::AutomaticUpdateWaiting { app: id });
-                }
-                return;
-            }
+            Admission::AlreadyActive | Admission::Restarting => return,
             Admission::NetworkDeferred => {
                 self.shared.emit(Event::AutomaticUpdateDeferred { app: id });
                 return;
             }
-            Admission::Restarting => return,
             Admission::Reserved => {}
         }
         let job = JobGuard { shared: self.shared.clone(), app_id: id.clone(), finished: false };
@@ -3282,6 +3279,22 @@ mod tests {
         backend.shared.jobs.lock().unwrap().insert(APP.into(), RunningJob { stop: Arc::new(Stop::default()), automatic: false, deferred: false });
         backend.send(Command::AutoUpdate { app: APP.into() });
         assert_eq!(backend.poll(), vec![Event::AutomaticUpdateWaiting { app: APP.into() }]);
+    }
+
+    #[test]
+    fn a_busy_automatic_reservation_queues_waiting_before_the_job_can_finish() {
+        let shared = Arc::new(shared());
+        for app in [APP, LAUNCHER_ID] {
+            assert!(shared.reserve_job(app, Arc::new(Stop::default()), false) == Admission::Reserved);
+            let mut job = JobGuard { shared: shared.clone(), app_id: app.into(), finished: false };
+            assert!(shared.reserve_job(app, Arc::new(Stop::default()), true) == Admission::AlreadyActive);
+
+            // The worker may retire as soon as reservation returns, before its caller does anything else.
+            assert!(!job.finish());
+            let finished = Event::JobFinished { app: app.into(), result: Err(PAUSED.into()) };
+            shared.emit(finished.clone());
+            assert_eq!(std::mem::take(&mut *shared.events.lock().unwrap()), vec![Event::AutomaticUpdateWaiting { app: app.into() }, finished]);
+        }
     }
 
     /// Start on an unrestricted connection, then turn Low Data Mode on and off in System Settings.
