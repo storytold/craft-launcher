@@ -3,7 +3,8 @@
 //! Timestamped signatures outlive their certificates. The unelevated launcher may fetch revocation
 //! information before a prompt; the elevated helper must independently reject known revocations,
 //! even when started directly. It uses only Windows' cache, never the network. Both entry points
-//! share the same decision for good, revoked, unknown and unexpected results.
+//! share the same decision: only a successful check permits installation. Unknown revocation
+//! status refuses too; a warning in an elevated helper's log is not consent to install.
 
 #![cfg_attr(not(windows), allow(dead_code))]
 
@@ -44,9 +45,8 @@ pub(super) fn classify(error: Option<i32>) -> Status {
 /// Checks that `file`'s signing certificates aren't revoked. Call it only on a file whose
 /// signature and publisher already passed.
 ///
-/// shortcut: a check nobody can answer (offline, or no revocation server reachable) continues,
-/// with a warning in the log, so all-users updates and downgrades still work offline. Upgrade to
-/// a refusal if the publisher ever needs a withdrawn package refused on a machine that is offline.
+/// An unanswered check refuses before installation. Offline installs still work when Windows
+/// has usable cached trust information; being unable to check is not proof of a valid package.
 #[cfg(windows)]
 pub(super) fn check(file: &std::path::Path) -> Result<(), String> {
     check_status(file, status(file, true)?)
@@ -54,7 +54,7 @@ pub(super) fn check(file: &std::path::Path) -> Result<(), String> {
 
 /// Repeats revocation verification inside the helper without network retrieval. An untrusted
 /// caller can bypass the launcher's online check, so this must run before any installed copy is
-/// removed. An unknown cached answer follows the same documented offline policy as `check`.
+/// removed. An unknown cached answer refuses just as an unanswered online check does.
 #[cfg(windows)]
 pub fn check_cached(file: &std::path::Path) -> Result<(), String> {
     check_status(file, status(file, false)?)
@@ -67,10 +67,9 @@ fn check_status(file: &std::path::Path, status: Status) -> Result<(), String> {
         Status::Revoked => {
             Err(format!("{shown} was signed with a certificate its publisher has withdrawn, so it wasn't installed. Nothing was changed."))
         }
-        Status::Unknown => {
-            log::warn!("couldn't find out whether {shown}'s signing certificate was withdrawn; continuing without a confirmed revocation result");
-            Ok(())
-        }
+        Status::Unknown => Err(format!(
+            "Windows couldn't confirm whether {shown}'s signing certificate was withdrawn, so it wasn't installed. Nothing was changed. Connect to the internet and try again."
+        )),
         Status::Failed(code) => Err(format!("couldn't check whether {shown}'s signature was withdrawn (error {code:#010x}), so it wasn't installed")),
     }
 }
@@ -107,11 +106,47 @@ mod tests {
     }
 
     #[test]
-    fn a_check_nobody_can_answer_is_unknown_not_revoked() {
+    fn a_check_nobody_can_answer_is_refused_with_an_explanation() {
         for code in [0x8009_2012_u32, 0x8009_2013, 0x800B_010E] {
             let status = classify(Some(code.cast_signed()));
             assert_eq!(status, Status::Unknown, "{code:#x}");
-            assert_eq!(check_status(std::path::Path::new("offline.msi"), status), Ok(()));
+            let error = check_status(std::path::Path::new("offline.msi"), status).unwrap_err();
+            assert!(error.contains("couldn't confirm") && error.contains("Nothing was changed"), "{error}");
+            assert!(error.contains("Connect to the internet and try again"), "{error}");
+        }
+    }
+
+    /// Exercise the helper's admission path with the real revocation decision, not an error
+    /// invented by a mock. Unknown status must stop before product lookup or removal can follow.
+    #[test]
+    fn direct_helper_admission_requires_a_successful_cached_revocation_check() {
+        use crate::install::identity::{self, PackageFacts};
+        use std::cell::Cell;
+        use std::path::Path;
+
+        struct CachedFacts {
+            error: Option<i32>,
+            product_reads: Cell<usize>,
+        }
+        impl PackageFacts for CachedFacts {
+            fn signing_root(&self, _: &Path) -> Result<String, String> {
+                Ok(identity::SIGNING_ROOT_SHA256.into())
+            }
+            fn check_revocation(&self, file: &Path) -> Result<(), String> {
+                check_status(file, classify(self.error))
+            }
+            fn upgrade_code(&self, _: &Path) -> Result<String, String> {
+                self.product_reads.set(self.product_reads.get() + 1);
+                Ok("{5511327B-F305-41BE-92D0-EB84944E7C4D}".into())
+            }
+        }
+
+        let product = "{FCC27CE8-9613-4A6D-9FCE-282D055B404A}";
+        for error in [None, Some(NO_CHECK), Some(OFFLINE), Some(FAILED), Some(REVOKED), Some(CERT_REVOKED)] {
+            let facts = CachedFacts { error, product_reads: Cell::new(0) };
+            let result = identity::check(&facts, Path::new("cached.msi"), "GridCraft", &[product.into()], |_, code| code == product);
+            assert_eq!(result.is_ok(), error.is_none(), "{error:?}: {result:?}");
+            assert_eq!(facts.product_reads.get(), usize::from(error.is_none()), "{error:?}");
         }
     }
 
@@ -125,14 +160,14 @@ mod tests {
     }
 
     /// A real signed package, when given (`ARTCRAFT_REVOCATION_REAL_MSI`): online, Windows must
-    /// answer (not merely fail to); from its cache alone, it must never refuse.
+    /// answer (not merely fail to); its cache must then hold a successful answer too.
     #[cfg(windows)]
     #[test]
     #[ignore = "needs a real signed package and the network: set ARTCRAFT_REVOCATION_REAL_MSI"]
     fn a_real_package_is_not_revoked() {
         let file = std::path::PathBuf::from(std::env::var_os("ARTCRAFT_REVOCATION_REAL_MSI").unwrap_or_default());
         assert_eq!(status(&file, true), Ok(Status::Good));
-        assert!(matches!(status(&file, false), Ok(Status::Good | Status::Unknown)), "{:?}", status(&file, false));
+        assert_eq!(status(&file, false), Ok(Status::Good));
         assert_eq!(check(&file), Ok(()));
         assert_eq!(check_cached(&file), Ok(()));
     }

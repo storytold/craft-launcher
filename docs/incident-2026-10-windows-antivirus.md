@@ -94,7 +94,9 @@ the route.
   DLL load to System32 before it does anything else, so a DLL planted in the launcher's per-user
   folder is never loaded elevated. The job travels on the helper's command line, not in a file. The
   helper checks each package's SHA-256 and Authenticode
-  publisher, copies it into a new folder under `Program Files\ArtCraft`, where ordinary accounts can
+  publisher and requires a successful cached revocation check before any installed copy is
+  removed. Unknown status refuses with an explanation; a usable cached result still works offline.
+  It copies the packages into a new folder under `Program Files\ArtCraft`, where ordinary accounts can
   read but not add, change or delete files, installs only into a folder the app is already
   registered in for all users, and runs `msiexec` directly. No PowerShell, script or encoded
   command remains in the downgrade path. Not yet released, and not yet run against behavioural
