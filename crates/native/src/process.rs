@@ -960,10 +960,10 @@ mod tests {
     /// The system runs an app's extensions without the app, so they don't hold its update back.
     #[test]
     fn an_app_extension_is_not_the_app_running() {
-        let app = "/Applications/SolidCraft.app";
+        let app = format!("/tmp/artcraft-launcher-appex-{}/SolidCraft.app", std::process::id());
         let thumbnailer = format!("{app}/Contents/PlugIns/SolidCraftThumbnail.appex/Contents/MacOS/solidcraft-thumbnail-extension");
-        assert!(!runs_from(&thumbnailer, app));
-        assert!(runs_from(&format!("{app}/Contents/MacOS/SolidCraft"), app), "the app itself runs");
+        assert!(!runs_from(&thumbnailer, &app));
+        assert!(runs_from(&format!("{app}/Contents/MacOS/SolidCraft"), &app), "the app itself runs");
     }
 }
 
