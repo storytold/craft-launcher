@@ -611,7 +611,7 @@ fn cadcraft_linux_layout_requires_its_script_and_binary_and_refuses_other_conten
     let cadcraft = cadcraft_linux();
     let files = |extra: &[&str]| {
         let mut files = vec![PathBuf::from("cadcraft"), PathBuf::from("cadcraft-bin")];
-        files.extend(cadcraft.badge().map(Path::to_path_buf));
+        files.extend(cadcraft.badge());
         files.push(PathBuf::from("LICENSE"));
         files.extend(extra.iter().map(PathBuf::from));
         files
@@ -624,7 +624,7 @@ fn cadcraft_linux_layout_requires_its_script_and_binary_and_refuses_other_conten
     assert!(missing("cadcraft-bin").is_err(), "missing the program the launcher script starts");
     assert!(missing("cadcraft").is_err(), "missing the entrypoint the Launcher opens");
     if let Some(badge) = cadcraft.badge() {
-        assert!(files(&[]).iter().any(|file| file == badge));
+        assert!(files(&[]).iter().any(|file| file == &badge));
         assert!(missing(badge.to_str().unwrap()).is_err(), "missing the declared badge");
     }
     for unwanted in ["helper", "sub/cadcraft", "photocraft-nightly.png", "portable.txt"] {
@@ -776,7 +776,7 @@ fn mac_stable_fence_keeps_photo_crafts_old_list_and_uses_each_apps_own_names() {
     // Its own row admits it on macOS, under its own bundle and display name, and the plist key
     // stays derived from that name rather than guessed per app.
     let cad = crate::nightly_profile::for_app(CraftApp::by_id("cadcraft").unwrap(), Platform { os: Os::MacOs, arch: Arch::Arm64 }).unwrap();
-    assert_eq!(cad.bundle(), Some(("CADCraft Nightly.app", "ai.storyteller.cadcraft.nightly")));
+    assert_eq!(cad.bundle(), Some(("CADCraft Nightly.app".into(), "ai.storyteller.cadcraft.nightly".into())));
     assert_eq!(mac_version_key("PhotoCraft"), "PhotoCraftVersion");
     assert_eq!(mac_version_key("CADCraft"), "CADCraftVersion");
 }

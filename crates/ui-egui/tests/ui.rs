@@ -198,6 +198,7 @@ fn events() -> Vec<Event> {
         });
     }
     ev.push(Event::Latest { app: "soundcraft".into(), latest: LatestRelease::None, from: Origin::ArtCraftApi });
+    ev.push(Event::Latest { app: "solidcraft".into(), latest: LatestRelease::None, from: Origin::ArtCraftApi });
     let installed = [("photocraft", "0.4.1"), ("lightcraft", "0.4.0"), ("wordcraft", "0.3.0"), ("effectcraft", "0.5.0")];
     for app in &SUITE {
         let inst = installed.iter().find(|(id, _)| *id == app.id).map(|(_, v)| Installed {
@@ -3904,8 +3905,16 @@ fn the_lead_picture_can_be_enlarged() {
 /// page that has one or none; the enlarged view is opened wherever there is a picture to enlarge.
 #[test]
 fn every_page_opens_and_pages_through_its_pictures() {
-    let (mut h, _sent) = harness(ViewMode::Grid, egui::Theme::Dark, true);
-    // Tall enough to show all thirteen cards at once.
+    let mut ev = events();
+    // `events()` gives SoundCraft `LatestRelease::None`, which hides it from Stable as
+    // nightly-only; give it a stable release here so every details page is reachable.
+    ev.push(Event::Latest {
+        app: "soundcraft".into(),
+        latest: LatestRelease::Found(release("soundcraft", "0.2.0", NOW - 86_400)),
+        from: Origin::ArtCraftApi,
+    });
+    let (mut h, _sent) = harness_with(ev, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+    // Tall enough to show all cards at once.
     h.set_size(egui::vec2(1180.0, 3000.0));
     h.run_steps(8);
     for d in &artcraft_launcher_core::details::DETAILS {
@@ -5137,4 +5146,31 @@ fn settings_without_app_management_is_one_column() {
         .collect();
     edges.dedup();
     assert!(!edges.is_empty() && edges.iter().all(|x| *x == edges[0]), "checkboxes start at {edges:?}");
+}
+
+/// An official app with no stable release stays hidden from the Stable tab both while Developer
+/// Builds are off and after Developer Builds are enabled (it belongs only in Developer Builds).
+#[test]
+fn nightly_only_app_is_hidden_from_stable_even_when_nightly_enabled() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1180.0, 2600.0));
+    h.run_steps(6);
+    {
+        let ui = h.state().as_ref().expect("launcher state");
+        assert!(!ui.settings.nightly_enabled);
+        assert!(!ui.visible_ids_for_test().contains(&"soundcraft"), "soundcraft has no stable release and must be hidden while nightly is off");
+    }
+    assert_eq!(h.query_all_by_label("Nightly only").count(), 0);
+
+    // Enabling Developer Builds still keeps nightly-only apps out of the Stable tab.
+    if let Some(ui) = h.state_mut().as_mut() {
+        ui.settings.nightly_enabled = true;
+    }
+    h.run_steps(6);
+    {
+        let ui = h.state().as_ref().expect("launcher state");
+        assert!(!ui.visible_ids_for_test().contains(&"soundcraft"), "soundcraft must stay hidden from Stable even when Developer Builds are enabled");
+    }
+    assert_eq!(h.query_all_by_label("Nightly only").count(), 0);
+    assert_eq!(h.query_all_by_label("Available in Developer Builds").count(), 0);
 }

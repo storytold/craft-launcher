@@ -500,7 +500,12 @@ impl LauncherUi {
             }
             match action {
                 UiAction::Command(command) => self.backend.send(command.clone()),
-                UiAction::NightlyCommand(command) => self.nightly.send(command.clone(), self.settings.nightly_enabled),
+                UiAction::NightlyCommand(command) => {
+                    if matches!(command, Command::CheckForUpdates { force: true }) {
+                        self.auto_update_attempted.retain(|(id, _)| !id.ends_with(":nightly"));
+                    }
+                    self.nightly.send(command.clone(), self.settings.nightly_enabled);
+                }
                 UiAction::NightlyConsent(enabled) => {
                     self.settings.nightly_enabled = *enabled;
                     self.nightly.consent_open = false;
@@ -679,9 +684,13 @@ impl LauncherUi {
         }
         if changed {
             self.announce_updates(host);
-            if self.settings.auto_update {
-                self.trigger_auto_updates();
-            }
+        }
+        if changed && self.settings.auto_update {
+            self.trigger_auto_updates();
+        } else {
+            // Nightly eligibility also changes when a verification hold expires,
+            // without any new backend event. Stable updates remain event-driven.
+            self.trigger_nightly_auto_updates();
         }
         if self.restart_requested {
             // The helper is waiting for this process to exit before it starts the new launcher.
@@ -971,6 +980,24 @@ impl LauncherUi {
                 self.auto_update_attempted.insert((id, v));
                 self.send(Command::UpdateLauncher);
             }
+        }
+        self.trigger_nightly_auto_updates();
+    }
+
+    /// When auto-updates are enabled, automatically downloads and installs pending updates for
+    /// already-installed developer builds.
+    fn trigger_nightly_auto_updates(&mut self) {
+        if !self.caps.manage_apps || !self.settings.auto_update {
+            return;
+        }
+        let candidates = self.nightly.auto_update_candidates(&self.settings);
+        for (id, offer) in candidates {
+            let key = (format!("{id}:nightly"), offer.tag.clone());
+            if !self.auto_update_attempted.insert(key) {
+                continue;
+            }
+            log::info!("auto-update: queuing nightly update for {id} to {}", offer.tag);
+            self.nightly.send(Command::InstallOffer { app: id, offer: Box::new(offer) }, self.settings.nightly_enabled);
         }
     }
 
@@ -1289,9 +1316,19 @@ impl LauncherUi {
         self.entries.iter().filter(|e| self.in_filter(e, filter)).count()
     }
 
-    /// Whether `entry` belongs in `filter`. Hidden apps stay out of every list except Hidden.
+    /// Whether `entry` has no stable release (and is not installed on Stable), so it is
+    /// Nightly-only and belongs in Developer Builds rather than the Stable tab.
+    pub(crate) fn is_nightly_only(&self, entry: &AppEntry) -> bool {
+        entry.is_nightly_only(self.platform, self.caps.manage_apps)
+    }
+
+    /// Whether `entry` belongs in `filter`. Hidden apps stay out of every list except Hidden,
+    /// and Nightly-only apps stay out of the Stable lists even when Developer Builds are enabled.
     pub(crate) fn in_filter(&self, entry: &AppEntry, filter: Filter) -> bool {
         let hidden = self.settings.hidden.contains(entry.app.id);
+        if !hidden && self.is_nightly_only(entry) {
+            return false;
+        }
         let status = entry.status(self.platform, self.caps.manage_apps);
         match filter {
             Filter::Hidden => hidden,
@@ -1783,5 +1820,86 @@ mod tests {
         retained.pending.push(UiAction::NightlyConsent(false));
         retained.flush_actions();
         assert!(!retained.settings.nightly_enabled && retained.nightly.active, "OFF must not force an already open management destination away");
+    }
+
+    #[test]
+    /// An official app with no stable release stays hidden from the Stable list and download order
+    /// both while Developer Builds are off and after Developer Builds are enabled.
+    fn nightly_only_app_is_hidden_from_stable_even_when_developer_builds_are_enabled() {
+        let (mut ui, sent, _ctx) = launcher();
+        ui.handle(Event::Latest {
+            app: "soundcraft".into(),
+            latest: LatestRelease::None,
+            from: artcraft_launcher_core::protocol::Origin::ArtCraftApi,
+        });
+        assert!(!ui.settings.nightly_enabled);
+        assert!(!ui.visible_ids().contains(&"soundcraft"), "nightly-only app should be hidden while Developer Builds are off");
+        ui.configure();
+        let order = last_order(&sent).expect("an order is sent");
+        assert!(!order.iter().any(|id| id == "soundcraft"), "nightly-only app should be left out of download order: {order:?}");
+
+        ui.settings.nightly_enabled = true;
+        assert!(!ui.visible_ids().contains(&"soundcraft"), "nightly-only app should stay hidden from Stable when Developer Builds are enabled");
+        ui.configure();
+        let order = last_order(&sent).expect("an order is sent");
+        assert!(!order.iter().any(|id| id == "soundcraft"), "nightly-only app should stay out of Stable download order: {order:?}");
+    }
+
+    #[test]
+    /// Apps stay visible while unchecked, when offline/errored, when already installed on Stable,
+    /// or when they are community apps without a separate Nightly channel.
+    fn nightly_only_app_stays_visible_when_unchecked_offline_installed_or_community() {
+        let (mut ui, _sent, _ctx) = launcher();
+        assert!(!ui.settings.nightly_enabled);
+
+        // Unchecked (latest == None) stays visible.
+        assert!(ui.visible_ids().contains(&"soundcraft"));
+
+        // Offline / failed check stays visible.
+        ui.handle(Event::Latest {
+            app: "soundcraft".into(),
+            latest: LatestRelease::Failed("offline".into()),
+            from: artcraft_launcher_core::protocol::Origin::GitHub,
+        });
+        assert!(ui.visible_ids().contains(&"soundcraft"));
+
+        // Confirmed no stable release, but already installed on Stable -> stays visible.
+        ui.handle(Event::Detected {
+            app: "soundcraft".into(),
+            installed: Some(artcraft_launcher_core::Installed {
+                version: artcraft_launcher_core::version::parse("0.1.0"),
+                source: artcraft_launcher_core::InstallSource::Launcher,
+                location: String::new(),
+                package: None,
+                externally_managed: false,
+                origin: None,
+                installation: None,
+            }),
+        });
+        ui.handle(Event::Latest {
+            app: "soundcraft".into(),
+            latest: LatestRelease::None,
+            from: artcraft_launcher_core::protocol::Origin::ArtCraftApi,
+        });
+        assert!(ui.visible_ids().contains(&"soundcraft"));
+
+        // Community app without a separate Nightly channel stays visible as "Coming soon".
+        ui.handle(Event::Latest {
+            app: "solidcraft".into(),
+            latest: LatestRelease::None,
+            from: artcraft_launcher_core::protocol::Origin::ArtCraftApi,
+        });
+        assert!(ui.visible_ids().contains(&"solidcraft"));
+    }
+
+    #[test]
+    /// Official apps with no stable release display as Nightly-only, while community apps keep
+    /// "Coming soon".
+    fn nightly_only_status_text_distinguishes_official_from_community() {
+        set_current(crate::i18n::Lang::EN);
+        let official = AppEntry::new(artcraft_launcher_core::CraftApp::by_id("soundcraft").unwrap());
+        let community = AppEntry::new(artcraft_launcher_core::CraftApp::by_id("solidcraft").unwrap());
+        assert_eq!(crate::model::entry_status_text(&official, &AppStatus::NoRelease, true), ("Nightly only".into(), crate::model::Tone::Info));
+        assert_eq!(crate::model::entry_status_text(&community, &AppStatus::NoRelease, true), ("Coming soon".into(), crate::model::Tone::Faint));
     }
 }
