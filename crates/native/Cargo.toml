@@ -15,10 +15,15 @@ workspace = true
 # (`cargo xtask local serve`). Development only: release builds never enable it, so a shipped
 # launcher can't be steered away from GitHub's releases by an environment variable.
 local-mirror = ["craft-update/local-mirror"]
+# Test infrastructure only: `backend::test_support` and the in-memory HTTP transport it needs, so
+# another crate's tests (the UI's) can drive a real Developer Builds backend with Native-produced
+# events. Only the UI's non-wasm dev-dependency enables it; production, desktop and wasm builds never do.
+test-support = []
 
 [dependencies]
 artcraft-launcher-core = { workspace = true }
 craft-flags = { workspace = true }
+craft-nightly = { workspace = true }
 craft-ai-agents = { workspace = true }
 craft-update = { workspace = true }
 serde = { workspace = true }
@@ -42,7 +47,7 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [target.'cfg(unix)'.dependencies]
 # Held-directory operations for Nightly only; this exact package is already locked transitively.
-rustix = { version = "=1.1.5", features = ["fs"] }
+rustix = { version = "=1.1.6", features = ["fs"] }
 flate2 = "1"
 tar = { version = "0.4", default-features = false }
 
