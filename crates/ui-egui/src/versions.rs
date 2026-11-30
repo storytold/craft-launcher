@@ -585,7 +585,7 @@ mod tests {
     fn shared_selection_legacy_picker_really_follows_and_pins_main_supported_nightlies() {
         use egui_kittest::kittest::Queryable;
         // Apps without their own Nightly channel keep main's ordinary picker behaviour.
-        for id in ["solidcraft", "pdfcraft"] {
+        for id in ["solidcraft", "mailcraft"] {
             assert!(!CraftApp::by_id(id).unwrap().has_separate_nightly_channel(), "{id} must stay an app without its own Nightly channel");
             let (mut harness, sent) = picker(id, VersionTrack::Stable);
             harness.get_by_value("v0.9.0 (latest release)").click();
