@@ -155,7 +155,8 @@ fn flatpak_does_not_follow_symlinks_below_the_config_root() {
         std::fs::create_dir(&outside).unwrap();
         symlink(&outside, &link).unwrap();
 
-        assert!(flatpak_consent_args(&config, &config.join("ArtCraft/mcp"), None).is_none(), "{component} points outside the registry");
+        let result = flatpak_registry_args(&config, &config.join("ArtCraft/mcp"), None);
+        assert_eq!(result, Err(FLATPAK_REGISTRY_SETUP_FAILED), "{component} points outside the registry");
         assert_eq!(std::fs::read_dir(outside).unwrap().count(), 0, "the target is left alone");
     }
 }

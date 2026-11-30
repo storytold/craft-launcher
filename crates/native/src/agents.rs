@@ -263,6 +263,8 @@ fn flatpak_entry(
 
 #[cfg(target_os = "linux")]
 const FLATPAK_REGISTRY_OVERRIDE: &str = "AI agents are unavailable for this Flatpak app because CRAFT_MCP_DIR points to a custom registry.";
+#[cfg(target_os = "linux")]
+const FLATPAK_REGISTRY_SETUP_FAILED: &str = "AI agents are unavailable for this Flatpak app because the shared registry could not be prepared.";
 
 /// Share the same agent consent with the Flatpak window and the CLI that talks to it. Flatpak
 /// uses a private XDG config directory, so expose only the registry directory, read-only.
@@ -271,8 +273,8 @@ pub(crate) fn flatpak_agent_args(app: &CraftApp) -> Result<Vec<String>, &'static
     if crate::process::in_sandbox() || craft_ai_agents::known_name(app.id).is_none() || !flag_on() {
         return Ok(Vec::new());
     }
-    let Some(dir) = mcp_dir() else { return Ok(Vec::new()) };
-    let config = dirs::config_local_dir().ok_or(FLATPAK_REGISTRY_OVERRIDE)?;
+    let dir = mcp_dir().ok_or(FLATPAK_REGISTRY_SETUP_FAILED)?;
+    let config = dirs::config_local_dir().ok_or(FLATPAK_REGISTRY_SETUP_FAILED)?;
     let flags = std::env::var(craft_flags::ENV).ok();
     flatpak_registry_args(&config, &dir, flags.as_deref())
 }
@@ -282,7 +284,7 @@ fn flatpak_registry_args(config: &Path, dir: &Path, flags: Option<&str>) -> Resu
     if dir != config.join("ArtCraft/mcp") {
         return Err(FLATPAK_REGISTRY_OVERRIDE);
     }
-    Ok(flatpak_consent_args(config, dir, flags).unwrap_or_default())
+    flatpak_consent_args(config, dir, flags).ok_or(FLATPAK_REGISTRY_SETUP_FAILED)
 }
 
 #[cfg(target_os = "linux")]
