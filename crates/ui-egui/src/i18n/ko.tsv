@@ -169,8 +169,6 @@ month	Oct	10월
 month	Nov	11월
 month	Dec	12월
 	Not checked yet	아직 확인하지 않음
-	GitHub's hourly limit was reached; full details return in {min} min	GitHub의 시간당 요청 한도에 도달했습니다. {min}분 후 전체 정보를 다시 볼 수 있습니다
-	GitHub limit hit; back in {min} min	GitHub 요청 한도 초과 · {min}분 후 재개
 	Installing for {platform}	{platform}용 설치
 	Downloads for {platform}	{platform}용 다운로드
 	No downloads for this system	이 시스템용 다운로드 없음
@@ -404,3 +402,149 @@ materialcraft	Preview materials in 2D and on 3D models.	머티리얼을 2D 화�
 	Migrate Flatpak bundles to ArtCraft OCI (experimental)	Flatpak 번들을 ArtCraft OCI로 전환(실험적)
 	On update, switch first party apps when the matching package is available. Otherwise, keep using bundles.	업데이트할 때 해당 패키지가 있으면 ArtCraft 공식 앱을 전환합니다. 없으면 계속 번들을 사용합니다.
 	The OCI repository is a preview with GPG verification disabled.	OCI 저장소는 미리보기 버전이며 GPG 검증이 꺼져 있습니다.
+	Add desktop shortcut	바탕 화면 바로 가기 추가
+	Ask for permission once when updating all apps	모든 앱을 업데이트할 때 권한을 한 번만 요청
+	Hide ArtCraft Launcher from the Dock while in the background	백그라운드에서 실행 중일 때 Dock에서 ArtCraft Launcher 숨기기
+	Pin {name} to top	{name} 맨 위에 고정
+	Unpin {name}	{name} 고정 해제
+	Waiting for another download…	다른 다운로드를 기다리는 중…
+	Simultaneous downloads	동시 다운로드 수
+	No limit	제한 없음
+	Downloads running together share your connection, so each one is slower.	동시에 진행하는 다운로드는 연결을 나눠 쓰므로 각각의 속도가 느려집니다.
+mailcraft	Mail, calendar and contacts	메일, 캘린더 및 연락처
+	Next GitHub check at {time}	다음 GitHub 확인: {time}
+	Next check at {time}	다음 확인: {time}
+@msg	ArtCraft Launcher couldn't start its window on {backend}: {e}	ArtCraft Launcher가 {backend}에서 창을 시작할 수 없습니다: {e}
+	Download size: {size}	다운로드 크기: {size}
+@msg	Desktop shortcut created for {name}	{name} 바탕 화면 바로 가기를 만들었습니다
+@msg	Couldn't create the desktop shortcut: {e}	바탕 화면 바로 가기를 만들 수 없습니다: {e}
+@msg	A desktop shortcut named {name} already exists	이름이 {name}인 바탕 화면 바로 가기가 이미 있습니다
+anicraft	2D vector animation	2D 벡터 애니메이션
+anicraft	Vector animation on a timeline you know.	익숙한 타임라인에서 만드는 벡터 애니메이션.
+anicraft	Open-source 2D vector animation, built in pure Rust.	순수 Rust로 만든 오픈 소스 2D 벡터 애니메이션.
+anicraft	Familiar by design	익숙한 구성
+anicraft	Stage, tools, timeline, layers, keyframes, Properties and Library sit where animators expect them, with onion skinning for in-betweening.	스테이지, 도구, 타임라인, 레이어, 키프레임, 속성, 라이브러리가 애니메이터가 기대하는 자리에 있고, 중간 프레임 작업을 위한 어니언 스킨도 제공합니다.
+anicraft	Tweens that ease	부드러운 트윈
+anicraft	Classic tweens with eight easing presets and custom ease curves, plus shape tweens that morph one vector contour into another.	8가지 이징 프리셋과 사용자 지정 이징 곡선을 갖춘 클래식 트윈, 그리고 벡터 윤곽선을 다른 윤곽선으로 바꾸는 셰이프 트윈을 지원합니다.
+	Version pinned to {version}. Click to unlock.	{version} 버전으로 고정되어 있습니다. 클릭하면 고정을 해제합니다.
+	Unlock version?	버전 고정을 해제하시겠습니까?
+	{app} is pinned to {version}. Follow the latest release instead?	{app} 앱이 {version} 버전으로 고정되어 있습니다. 대신 최신 릴리스를 따르시겠습니까?
+	Unlock	고정 해제
+	AI agents	AI 에이전트
+	While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no agent can reach them, and the entries added here are removed.	이 설정이 켜져 있으면 Claude, Cursor, LM Studio처럼 MCP를 사용하는 AI 앱이 항목 하나로 설치된 모든 Craft 앱을 사용할 수 있습니다. 끄면 어떤 에이전트도 Craft 앱에 접근할 수 없으며, 여기에서 추가한 항목은 제거됩니다.
+	Quick install	빠른 설치
+	Adds the Craft apps to that client. Restart the client afterwards.	해당 클라이언트에 Craft 앱을 추가합니다. 추가한 뒤 클라이언트를 다시 시작하세요.
+	Other clients	기타 클라이언트
+	Copy the configuration and paste it into the client's MCP settings.	구성을 복사하여 클라이언트의 MCP 설정에 붙여 넣으세요.
+	Copy JSON	JSON 복사
+	Copy for VS Code	VS Code용으로 복사
+	Copy for Codex (TOML)	Codex용으로 복사(TOML)
+	Configuration copied.	구성을 복사했습니다.
+	{client} loads its MCP servers only when it starts, so the Craft apps appear after a restart. Restarting closes {client}, including a reply it is still writing.	{client}은(는) 시작할 때만 MCP 서버를 불러오므로 다시 시작한 뒤에 Craft 앱이 나타납니다. 다시 시작하면 작성 중인 응답을 포함해 {client}이(가) 종료됩니다.
+	Restart {client}	{client} 다시 시작
+	Restarting {client}…	{client} 다시 시작하는 중…
+	The Craft gateway (craft-ai-mcp) is not installed beside the launcher.	Craft 게이트웨이(craft-ai-mcp)가 런처와 같은 위치에 설치되어 있지 않습니다.
+	Let AI agents use Craft apps	AI 에이전트가 Craft 앱을 사용하도록 허용
+	Apps agents can reach: {count}	에이전트가 사용할 수 있는 앱: {count}개
+	Added	추가됨
+	Remove	제거
+	Add	추가
+	Fonts	글꼴
+	Allow font downloads	글꼴 다운로드 허용
+	Couldn't change the font download setting: {e}	글꼴 다운로드 설정을 변경할 수 없습니다: {e}
+	Fonts download from their sources only when you install one. Font previews have their own setting below. Every Craft app shares this setting.	글꼴은 설치할 때만 해당 출처에서 다운로드됩니다. 글꼴 미리보기 설정은 아래에 따로 있습니다. 이 설정은 모든 Craft 앱에 공통으로 적용됩니다.
+	Sources	출처
+	Apps	앱
+	Fonts for every Craft app	모든 Craft 앱에서 쓰는 글꼴
+	Show font previews	글꼴 미리보기 표시
+	Font preview server	글꼴 미리보기 서버
+	Couldn't use this server: {e}	이 서버를 사용할 수 없습니다: {e}
+	Couldn't change the font previews setting: {e}	글꼴 미리보기 설정을 변경할 수 없습니다: {e}
+	Set by {name} in the environment.	환경 변수 {name}(으)로 설정되어 있습니다.
+	Fonts you haven't installed show their previews from this server, and installs try it first. Empty uses the default server.	설치하지 않은 글꼴은 이 서버에서 미리보기를 표시하며, 설치할 때도 이 서버를 먼저 시도합니다. 비워 두면 기본 서버를 사용합니다.
+	Enable developer builds	개발자 빌드 사용
+	Enable developer builds?	개발자 빌드를 사용하시겠습니까?
+	Install developer build	개발자 빌드 설치
+	New builds as the apps evolve. Stable copies stay separate.	앱이 발전하는 대로 새 빌드를 받습니다. 안정 버전 사본은 따로 유지됩니다.
+	No developer build is available yet.	아직 사용할 수 있는 개발자 빌드가 없습니다.
+	Only this developer build will be removed. Stable copies and user data are kept.	이 개발자 빌드만 제거됩니다. 안정 버전 사본과 사용자 데이터는 유지됩니다.
+	Only verified, isolated builds are installable. Turning this off never deletes installed copies or their data.	검증되고 분리된 빌드만 설치할 수 있습니다. 이 설정을 꺼도 설치된 사본이나 데이터는 삭제되지 않습니다.
+	Open stable	안정 버전 열기
+	Developer Builds	개발자 빌드
+	Developer Build	개발자 빌드
+	Developer builds are off. Installed copies and their data are kept.	개발자 빌드가 꺼져 있습니다. 설치된 사본과 데이터는 유지됩니다.
+	Developer build installation is unavailable on this platform.	이 플랫폼에서는 개발자 빌드를 설치할 수 없습니다.
+	Show installed copy	설치된 사본 보기
+	Stable	안정 버전
+	These are developer builds. They will have issues and may lose work.	개발자 빌드입니다. 문제가 있을 수 있으며 작업이 손실될 수 있습니다.
+	They install separately with separate settings. Keep backups: files saved by a newer build may not open in stable versions.	별도의 설정으로 따로 설치됩니다. 백업을 유지하세요. 새 빌드에서 저장한 파일은 안정 버전에서 열리지 않을 수 있습니다.
+	Try nightly builds	나이틀리 빌드 사용해 보기
+	Turn off developer builds	개발자 빌드 끄기
+	Uninstall developer build	개발자 빌드 제거
+	Uninstall developer build?	개발자 빌드를 제거하시겠습니까?
+	Uninstall developer build…	개발자 빌드 제거…
+	Developer builds are off.	개발자 빌드가 꺼져 있습니다.
+	Installed copies and their data are kept. To discover new builds, enable developer builds in Settings.	설치된 사본과 데이터는 유지됩니다. 새 빌드를 찾으려면 설정에서 개발자 빌드를 켜세요.
+	Installed developer build	설치된 개발자 빌드
+	Nightly builds use a separate install and settings. Stable updates stay unchanged.	나이틀리 빌드는 별도의 설치와 설정을 사용합니다. 안정 버전 업데이트에는 영향이 없습니다.
+	Could not check for developer builds.	개발자 빌드를 확인할 수 없습니다.
+	No developer builds are available yet.	아직 사용할 수 있는 개발자 빌드가 없습니다.
+	The developer channel is updated automatically every night with the latest code. It may have bugs, performance and stability issues, and unfinished work. Please use the stable channel for important work.	개발자 채널은 매일 밤 최신 코드로 자동 업데이트됩니다. 버그, 성능 및 안정성 문제, 완성되지 않은 기능이 있을 수 있습니다. 중요한 작업에는 안정 채널을 사용하세요.
+	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.	개발자 채널은 매일 밤 최신 코드로 자동 업데이트됩니다. {warning} 중요한 작업에는 안정 채널을 사용하세요.
+	It may have bugs, performance and stability issues, and unfinished work.	버그, 성능 및 안정성 문제, 완성되지 않은 기능이 있을 수 있습니다.
+	Developer builds let you try new work early, but they will have bugs and may lose unsaved work.	개발자 빌드로 새 기능을 먼저 써 볼 수 있지만, 버그가 있고 저장하지 않은 작업이 손실될 수 있습니다.
+	They install alongside your stable apps with their own settings and data, leaving your stable setup untouched. Always back up important files before opening them in a developer build, as newer saves may not open in stable versions.	개발자 빌드는 자체 설정과 데이터로 안정 버전 앱과 나란히 설치되므로 안정 버전 환경은 그대로 유지됩니다. 새 버전에서 저장한 파일은 안정 버전에서 열리지 않을 수 있으므로, 중요한 파일은 개발자 빌드에서 열기 전에 항상 백업하세요.
+	You can turn this off at any time without deleting your installed developer builds or their data.	설치된 개발자 빌드나 데이터를 삭제하지 않고 언제든지 이 설정을 끌 수 있습니다.
+	{month}/{day}/{year}	{year}. {month}. {day}.
+	Nightly builds	나이틀리 빌드
+	Discover nightly builds (Developer Builds page)	나이틀리 빌드 찾기(개발자 빌드 페이지)
+	Separate installs, settings and data. Turning this off keeps installed copies and their data.	설치, 설정, 데이터가 분리되어 있습니다. 이 설정을 꺼도 설치된 사본과 데이터는 유지됩니다.
+	Developer builds aren't available on this platform yet.	이 플랫폼에서는 아직 개발자 빌드를 사용할 수 없습니다.
+	Betas and release candidates can replace your stable installation.	베타 및 릴리스 후보는 설치된 안정 버전을 대체할 수 있습니다.
+	Previous verified result is stale. Check again before installing.	이전 검증 결과가 오래되었습니다. 설치하기 전에 다시 확인하세요.
+	Last verified: {ago}	마지막 검증: {ago}
+	Last attempt: {ago}	마지막 시도: {ago}
+	Retry available in {minutes} min	{minutes}분 후 재시도 가능
+	Announcements	공지
+	No announcements	공지 없음
+@plural	Announcements, {n} unread|Announcements, {n} unread	공지, 읽지 않음 {n}개
+	Go back to {version}?	{version} 버전으로 되돌리시겠습니까?
+	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.	{app} {installed} 버전은 게시되어 있지 않으므로 {chosen} 버전으로 되돌리기에 실패하면 런처가 대신 {fallback} 버전을 다시 설치합니다. 지금 사용 중인 버전일 가능성이 높습니다.
+	Go back	되돌리기
+	{app} {version} isn't published any more, so it couldn't be put back if going back fails.	{app} {version} 버전은 더 이상 게시되지 않으므로, 되돌리기에 실패하면 이 버전을 복구할 수 없습니다.
+	Going back to an older version of {app} isn't available for this kind of install yet.	이 설치 방식에서는 아직 {app} 앱을 이전 버전으로 되돌릴 수 없습니다.
+@msg	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.	이 개발자 빌드의 검증은 서버의 재시도 기한을 기다리는 중입니다. 카탈로그를 새로 고쳐도 대기 시간은 줄어들지 않습니다.
+	Available · {date}	사용 가능 · {date}
+	Available: {version}	사용 가능: {version}
+	Build details	빌드 세부 정보
+	Build info is outdated.	빌드 정보가 오래되었습니다.
+	Check for updates.	업데이트를 확인하세요.
+	Couldn’t check {app} for updates: {reason}	{app} 업데이트를 확인할 수 없습니다: {reason}
+	Couldn’t finish installing the {app} developer build: {reason}	{app} 개발자 빌드 설치를 완료할 수 없습니다: {reason}
+	Couldn’t finish uninstalling the {app} developer build: {reason}	{app} 개발자 빌드 제거를 완료할 수 없습니다: {reason}
+	Couldn’t open the {app} developer build: {reason}	{app} 개발자 빌드를 열 수 없습니다: {reason}
+	Couldn’t show the {app} developer build: {reason}	{app} 개발자 빌드를 표시할 수 없습니다: {reason}
+	Couldn’t verify the latest build.	최신 빌드를 검증할 수 없습니다.
+	Installed · {date}	설치됨 · {date}
+	Installed: {version}	설치됨: {version}
+	Last seen	마지막 확인
+	Last seen · {date}	마지막 확인 · {date}
+	Last seen: {version}	마지막 확인: {version}
+	No verified build information.	검증된 빌드 정보가 없습니다.
+	Not checked yet.	아직 확인하지 않았습니다.
+	This build can’t be installed.	이 빌드는 설치할 수 없습니다.
+	Update available · {date}	업데이트 가능 · {date}
+	Wait for the next check.	다음 확인을 기다리세요.
+	{app} developer build: {reason}	{app} 개발자 빌드: {reason}
+	Check for updates to install.	설치하려면 업데이트를 확인하세요.
+	Show in folder	폴더에서 보기
+	Check details	확인 세부 정보
+	Couldn’t check for developer builds.	개발자 빌드를 확인할 수 없습니다.
+	Developer builds need attention.	개발자 빌드에 확인이 필요합니다.
+	No developer builds available · checked {ago}	사용 가능한 개발자 빌드 없음 · {ago} 확인
+	Some apps couldn’t be checked.	일부 앱을 확인할 수 없습니다.
+	Some apps still need to be checked.	아직 확인해야 할 앱이 있습니다.
+	Try checking again.	다시 확인해 보세요.
+	Nightly only	나이틀리 전용
+	Available in Developer Builds	개발자 빌드에서 사용 가능
+stencilcraft	Vinyl, stencil and laser cut studio	비닐, 스텐실 및 레이저 커팅 스튜디오
