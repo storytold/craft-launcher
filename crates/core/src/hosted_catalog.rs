@@ -366,7 +366,7 @@ fn valid_record(r: &Record) -> bool {
         (None, None) => {}
         (Some(url), Some(sha))
             if sha.len() == 64
-                && sha.bytes().all(|c| c.is_ascii_hexdigit())
+                && sha.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
                 && url == format!("https://getartcraft.com/launcher-nightly-icons/{}-{sha}.png", r.id) => {}
         _ => return false,
     }
