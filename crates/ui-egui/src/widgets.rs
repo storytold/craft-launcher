@@ -190,7 +190,8 @@ pub fn status_bar_drag(ui: &mut Ui, rect: Rect) {
 }
 
 fn window_drag(ui: &mut Ui, rect: Rect, name: &str) {
-    let resp = ui.interact(rect, ui.scope_id().with(name), Sense::click_and_drag());
+    // Not `click_and_drag()`: that adds FOCUSABLE, an unlabeled Tab stop with no keyboard action.
+    let resp = ui.interact(rect, ui.scope_id().with(name), Sense::CLICK | Sense::DRAG);
     // Each press moves the window at most once (`sent`). Where the release always arrives —
     // Windows, macOS, the web — egui's own `drag_started_by` says it and nothing else runs.
     // On Linux and the BSDs the window system never reports the release that ends a move
@@ -1063,6 +1064,25 @@ mod tests {
         };
         assert!(drag(egui::pos2(200.0, 580.0)), "a drag on the empty bar moves the window");
         assert!(!drag(egui::pos2(720.0, 580.0)), "a drag on a control in the bar is the control's");
+    }
+
+    /// The bars' drag areas are no Tab stop: they have no name and no keyboard action.
+    #[test]
+    fn tab_never_focuses_a_window_drag_area() {
+        let ctx = egui::Context::default();
+        let bar = egui::Rect::from_min_max(egui::pos2(0.0, 560.0), egui::pos2(800.0, 600.0));
+        for events in [
+            vec![],
+            vec![egui::Event::Key { key: egui::Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }],
+            vec![],
+        ] {
+            let out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+                title_bar_drag(ui);
+                status_bar_drag(ui, bar);
+            });
+            out.drop_without_applying_deltas();
+        }
+        assert_eq!(ctx.memory(|m| m.focused()), None);
     }
 
     /// The release that ends a window move is never delivered on Linux and the BSDs (#1358), so
