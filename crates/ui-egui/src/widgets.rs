@@ -179,8 +179,18 @@ fn resize_band(ctx: &egui::Context) -> f32 {
 pub fn title_bar_drag(ui: &mut Ui) {
     let r = ui.max_rect();
     let band = resize_band(ui.ctx());
-    let rect = Rect::from_min_max(r.min + vec2(band, band), r.max - vec2(band, 0.0));
-    let resp = ui.interact(rect, ui.scope_id().with("title-bar"), Sense::click_and_drag());
+    window_drag(ui, Rect::from_min_max(r.min + vec2(band, band), r.max - vec2(band, 0.0)), "title-bar");
+}
+
+/// macOS: dragging the status bar's empty space moves the window, as the title bar does. `rect` is the whole bar;
+/// the window's bottom and side edges keep their resize band. Call before drawing the bar, so its controls stay on top.
+pub fn status_bar_drag(ui: &mut Ui, rect: Rect) {
+    let band = resize_band(ui.ctx());
+    window_drag(ui, Rect::from_min_max(rect.min + vec2(band, 0.0), rect.max - vec2(band, band)), "status-bar");
+}
+
+fn window_drag(ui: &mut Ui, rect: Rect, name: &str) {
+    let resp = ui.interact(rect, ui.scope_id().with(name), Sense::click_and_drag());
     // Each press moves the window at most once (`sent`). Where the release always arrives —
     // Windows, macOS, the web — egui's own `drag_started_by` says it and nothing else runs.
     // On Linux and the BSDs the window system never reports the release that ends a move
@@ -1022,6 +1032,38 @@ pub fn heading(text: &str, size: f32, color: Color32) -> RichText {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A drag on the status bar's empty space moves the window; one on a control in the bar that takes drags does not.
+    #[test]
+    fn the_status_bar_moves_the_window_from_its_empty_space_only() {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let bar = egui::Rect::from_min_max(egui::pos2(0.0, 560.0), egui::pos2(800.0, 600.0));
+        let drag = |from: egui::Pos2| {
+            let ctx = egui::Context::default();
+            let frame = |events: Vec<egui::Event>| {
+                let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+                let out = ctx.run_ui(input, |ui| {
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(bar), |ui| {
+                        status_bar_drag(ui, bar);
+                        ui.put(
+                            egui::Rect::from_min_size(egui::pos2(700.0, 570.0), egui::vec2(40.0, 20.0)),
+                            egui::Button::new("link").sense(Sense::click_and_drag()),
+                        );
+                    });
+                });
+                let moved = out.viewport_output.values().flat_map(|v| v.commands.iter()).any(|c| matches!(c, egui::ViewportCommand::StartDrag));
+                out.drop_without_applying_deltas();
+                moved
+            };
+            frame(vec![]);
+            let press =
+                egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE };
+            frame(vec![egui::Event::PointerMoved(from), press]);
+            frame(vec![egui::Event::PointerMoved(from + egui::vec2(40.0, -10.0))])
+        };
+        assert!(drag(egui::pos2(200.0, 580.0)), "a drag on the empty bar moves the window");
+        assert!(!drag(egui::pos2(720.0, 580.0)), "a drag on a control in the bar is the control's");
+    }
 
     /// The release that ends a window move is never delivered on Linux and the BSDs (#1358), so
     /// both drags below are left unreleased on purpose: each must still start its own move.
