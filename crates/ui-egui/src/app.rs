@@ -1313,16 +1313,16 @@ impl LauncherUi {
     }
 
     /// Whether `entry` has no stable release (and is not installed on Stable), so it is
-    /// Nightly-only: hidden when Developer Builds are off, and displayed as Nightly-only when on.
+    /// Nightly-only and belongs in Developer Builds rather than the Stable tab.
     pub(crate) fn is_nightly_only(&self, entry: &AppEntry) -> bool {
         entry.is_nightly_only(self.platform, self.caps.manage_apps)
     }
 
     /// Whether `entry` belongs in `filter`. Hidden apps stay out of every list except Hidden,
-    /// and Nightly-only apps stay out of the Stable lists until Developer Builds are enabled.
+    /// and Nightly-only apps stay out of the Stable lists even when Developer Builds are enabled.
     pub(crate) fn in_filter(&self, entry: &AppEntry, filter: Filter) -> bool {
         let hidden = self.settings.hidden.contains(entry.app.id);
-        if !hidden && !self.settings.nightly_enabled && self.is_nightly_only(entry) {
+        if !hidden && self.is_nightly_only(entry) {
             return false;
         }
         let status = entry.status(self.platform, self.caps.manage_apps);
@@ -1819,9 +1819,9 @@ mod tests {
     }
 
     #[test]
-    /// An official app with no stable release is hidden from the Stable list and download order
-    /// while Developer Builds are off, and reappears once Developer Builds are enabled.
-    fn nightly_only_app_is_hidden_until_developer_builds_are_enabled() {
+    /// An official app with no stable release stays hidden from the Stable list and download order
+    /// both while Developer Builds are off and after Developer Builds are enabled.
+    fn nightly_only_app_is_hidden_from_stable_even_when_developer_builds_are_enabled() {
         let (mut ui, sent, _ctx) = launcher();
         ui.handle(Event::Latest {
             app: "soundcraft".into(),
@@ -1835,10 +1835,10 @@ mod tests {
         assert!(!order.iter().any(|id| id == "soundcraft"), "nightly-only app should be left out of download order: {order:?}");
 
         ui.settings.nightly_enabled = true;
-        assert!(ui.visible_ids().contains(&"soundcraft"), "nightly-only app should be shown when Developer Builds are enabled");
+        assert!(!ui.visible_ids().contains(&"soundcraft"), "nightly-only app should stay hidden from Stable when Developer Builds are enabled");
         ui.configure();
-        let order = last_order(&sent).expect("an updated order is sent");
-        assert!(order.iter().any(|id| id == "soundcraft"), "nightly-only app should rejoin order when Developer Builds are enabled: {order:?}");
+        let order = last_order(&sent).expect("an order is sent");
+        assert!(!order.iter().any(|id| id == "soundcraft"), "nightly-only app should stay out of Stable download order: {order:?}");
     }
 
     #[test]

@@ -100,6 +100,10 @@ fn retry_line(retry_at: Option<i64>, now: i64) -> Option<String> {
     Some(crate::fmt(tl!("Retry available in {minutes} min"), &[("minutes", &minutes.to_string())]))
 }
 
+fn is_no_candidate_error(why: &str) -> bool {
+    why.contains("no current candidate")
+}
+
 fn check_problem(entry: &AppEntry, status: &NightlyStatus, now: i64, tokens: &Tokens) -> Option<(&'static str, egui::Color32)> {
     // A build's descriptor wait is why its Install is held; Check details shows until when.
     if status.message.is_some()
@@ -244,7 +248,9 @@ pub(crate) struct NightlyState {
     statuses: BTreeMap<String, NightlyStatus>,
     checking: bool,
     // Only live check failures, never replayed statuses, should raise a toast.
-    check_failure: Option<String>,
+    // Keep per-app failures until CheckFinished so an unreleased app's "no current candidate"
+    // error can be suppressed when other apps in the same signed catalog loaded cleanly.
+    check_failures: Vec<(String, String)>,
     storage_notices: Vec<(String, String)>,
     scheduling_error: Option<(String, String)>,
     uninstall: Option<String>,
@@ -276,7 +282,7 @@ impl NightlyState {
             requested_at: None,
             statuses: BTreeMap::new(),
             checking: false,
-            check_failure: None,
+            check_failures: Vec::new(),
             storage_notices: Vec::new(),
             scheduling_error: None,
             uninstall: None,
@@ -286,7 +292,7 @@ impl NightlyState {
 
     // Initial discovery lives only in Settings. Retained installations keep a management
     // destination after switching off; hiding it would strand Open/Reveal/Uninstall.
-    pub(crate) fn destination_visible(&self, enabled: bool) -> bool {
+    fn destination_visible(&self, enabled: bool) -> bool {
         // Errors, including unusable Pre-Release storage, never stand in for consent; once
         // consent is given the page shows them as scoped errors.
         self.discovering(enabled) || self.entries.iter().any(|entry| entry.installed.is_some())
@@ -303,6 +309,50 @@ impl NightlyState {
 
     pub fn busy(&self) -> bool {
         self.backend.as_ref().is_some_and(|backend| backend.has_active_jobs()) || self.entries.iter().any(|entry| entry.job.is_some())
+    }
+
+    pub(crate) fn entry_visible(entry: &AppEntry, enabled: bool) -> bool {
+        entry.installed.is_some() || entry.job.is_some() || (enabled && matches!(&entry.latest, Some(LatestRelease::Found(_))))
+    }
+
+    /// Whether the signed catalog responded cleanly for at least one app right now.
+    fn catalog_has_fresh_entry(&self, now: i64) -> bool {
+        self.entries.iter().any(|entry| {
+            matches!(entry.latest, Some(LatestRelease::Found(_) | LatestRelease::None))
+                && self.statuses.get(entry.app.id).and_then(|status| status.current_verified_at(now)).is_some()
+        })
+    }
+
+    /// An unreleased app with no installed copy, no active job, and no catalog entry yet
+    /// returns the generic "no current candidate" indeterminate error while other apps in
+    /// the same signed catalog load cleanly. Treat it as quietly absent rather than a failure.
+    fn is_hidden_uncatalogued(&self, entry: &AppEntry, now: i64) -> bool {
+        if entry.installed.is_some() || entry.job.is_some() || matches!(entry.latest, Some(LatestRelease::Found(_))) {
+            return false;
+        }
+        if !self.catalog_has_fresh_entry(now) {
+            return false;
+        }
+        let Some(status) = self.statuses.get(entry.app.id) else {
+            return false;
+        };
+        if status.retry_at.is_some_and(|until| now < until) || status.verification_retry_at.is_some_and(|until| now < until) {
+            return false;
+        }
+        matches!(&entry.latest, Some(LatestRelease::Failed(why)) if is_no_candidate_error(why))
+            || (entry.latest.is_none() && status.message.as_deref().is_some_and(is_no_candidate_error))
+    }
+
+    fn take_check_failure_toast(&mut self, at: i64, enabled: bool) -> Option<String> {
+        let failures = std::mem::take(&mut self.check_failures);
+        if !enabled {
+            return None;
+        }
+        let now = self.backend.as_ref().map_or(at, |backend| backend.now());
+        let (app, why) = failures
+            .into_iter()
+            .find(|(app, _)| self.entries.iter().find(|entry| entry.app.id == app).is_none_or(|entry| !self.is_hidden_uncatalogued(entry, now)))?;
+        Some(nightly_failure(&app, &why, tl!("Couldn’t check {app} for updates: {reason}")))
     }
 
     pub(crate) fn can_install(&self, entry: &AppEntry, enabled: bool, now: i64) -> bool {
@@ -389,13 +439,11 @@ impl NightlyState {
             match event {
                 Event::CheckStarted => {
                     self.checking = true;
-                    self.check_failure = None;
+                    self.check_failures.clear();
                     self.held_back_until = None;
                 }
-                Event::CheckFinished { rate_limited_until, .. } => {
-                    if let Some(failure) = self.check_failure.take()
-                        && settings.nightly_enabled
-                    {
+                Event::CheckFinished { at, rate_limited_until, .. } => {
+                    if let Some(failure) = self.take_check_failure_toast(at, settings.nightly_enabled) {
                         failure_toasts.push(failure);
                     }
                     self.checking = false;
@@ -420,8 +468,8 @@ impl NightlyState {
                     {
                         if let LatestRelease::Failed(why) = &mut latest {
                             *why = why.chars().take(512).collect();
-                            if self.checking && self.check_failure.is_none() {
-                                self.check_failure = Some(nightly_failure(&app, why, tl!("Couldn’t check {app} for updates: {reason}")));
+                            if self.checking && !self.check_failures.iter().any(|(failed_app, _)| failed_app == &app) {
+                                self.check_failures.push((app.clone(), why.clone()));
                             }
                             let status = self.statuses.entry(app).or_default();
                             status.stale = true;
@@ -613,9 +661,14 @@ impl LauncherUi {
             return Some(tl!("Checking for updates…").into());
         }
         let mut current = 0;
+        let mut expected = 0;
         let mut oldest = None::<i64>;
         let mut has_build = false;
         for entry in &self.nightly.entries {
+            if self.nightly.is_hidden_uncatalogued(entry, now) {
+                continue;
+            }
+            expected += 1;
             if let Some(status) = self.nightly.statuses.get(entry.app.id)
                 && let Some(verified_at) = status.current_verified_at(now)
                 && matches!(entry.latest, Some(LatestRelease::Found(_) | LatestRelease::None))
@@ -642,7 +695,7 @@ impl LauncherUi {
         if wait.is_some() {
             return wait;
         }
-        if current == self.nightly.entries.len()
+        if current == expected
             && let Some(at) = oldest
         {
             let ago = nightly_ago(at, now);
@@ -674,11 +727,10 @@ impl LauncherUi {
     fn has_nightly_check_details(&self, now: i64, tokens: &Tokens) -> bool {
         self.nightly.scheduling_error.is_some()
             || !self.nightly.storage_notices.is_empty()
-            || self
-                .nightly
-                .entries
-                .iter()
-                .any(|entry| self.nightly.statuses.get(entry.app.id).and_then(|s| check_problem(entry, s, now, tokens)).is_some())
+            || self.nightly.entries.iter().any(|entry| {
+                !self.nightly.is_hidden_uncatalogued(entry, now)
+                    && self.nightly.statuses.get(entry.app.id).and_then(|s| check_problem(entry, s, now, tokens)).is_some()
+            })
     }
 
     fn nightly_check_details(&self, ui: &mut Ui, now: i64) {
@@ -688,6 +740,9 @@ impl LauncherUi {
         }
         let mut separated = self.nightly.scheduling_error.is_some() || !self.nightly.storage_notices.is_empty();
         for entry in &self.nightly.entries {
+            if self.nightly.is_hidden_uncatalogued(entry, now) {
+                continue;
+            }
             let tokens = Tokens::get(ui.ctx());
             let Some(status) = self.nightly.statuses.get(entry.app.id) else { continue };
             let Some((label, color)) = check_problem(entry, status, now, &tokens) else {
@@ -859,8 +914,7 @@ impl LauncherUi {
         let enabled = self.nightly.discovering(self.settings.nightly_enabled);
         let now = self.nightly.backend.as_ref().map_or(0, |backend| backend.now());
         let entries = self.nightly.entries.clone();
-        let visible: Vec<_> =
-            entries.iter().filter(|e| e.installed.is_some() || (enabled && matches!(&e.latest, Some(LatestRelease::Found(_))))).collect();
+        let visible: Vec<_> = entries.iter().filter(|e| NightlyState::entry_visible(e, enabled)).collect();
         egui::ScrollArea::vertical().id_salt("pre-release-apps").show(ui, |ui| {
             if !enabled {
                 self.nightly_storage_notices(ui, false);
@@ -2417,6 +2471,70 @@ mod status_tests {
         // Message rendering is covered by the mixed-check popup test.
         assert!(harness.query_by_label("Retry available in 5 min").is_some());
     }
+
+    #[test]
+    fn indeterminate_uncatalogued_app_suppresses_toast_only_when_catalog_is_healthy_and_uninstalled() {
+        const NO_CANDIDATE: &str = "The signed Developer Builds catalog is unavailable or has no current candidate. Refresh before installing; retained copies can still be opened.";
+        let fake = FakeBackend::default();
+        fake.now.set(1000);
+        let mut state = NightlyState::new(Some(Box::new(fake.clone())), None);
+        let settings = Settings { nightly_enabled: true, ..Default::default() };
+
+        // Even when an unreleased app's indeterminate failure arrives before a healthy app's
+        // catalog offer, CheckFinished suppresses the toast because the signed catalog loaded.
+        fake.events.borrow_mut().extend([
+            Event::CheckStarted,
+            Event::Latest { app: "gridcraft".into(), latest: LatestRelease::Failed(NO_CANDIDATE.into()), from: Origin::ArtCraftApi },
+            Event::NightlyStatus {
+                app: "gridcraft".into(),
+                status: NightlyStatus { attempted_at: Some(1000), stale: true, message: Some(NO_CANDIDATE.into()), ..Default::default() },
+            },
+            found(),
+            status(1000, 1000, false, None),
+            finished(1000),
+        ]);
+        let toasts = state.logic(&settings);
+        assert!(toasts.is_empty(), "unreleased uncatalogued app must not toast when the catalog loaded: {toasts:?}");
+        let grid = state.entries.iter().find(|entry| entry.app.id == "gridcraft").unwrap();
+        let photo = state.entries.iter().find(|entry| entry.app.id == "photocraft").unwrap();
+        assert!(!NightlyState::entry_visible(grid, true));
+        assert!(NightlyState::entry_visible(photo, true));
+
+        // If the app already has an installed nightly copy on disk, it stays visible and errors
+        // are not suppressed.
+        state.entries.iter_mut().find(|entry| entry.app.id == "gridcraft").unwrap().installed = Some(artcraft_launcher_core::Installed {
+            version: artcraft_launcher_core::version::parse("0.23.1-nightly.20261120.1.1.gace4bfc68195"),
+            source: artcraft_launcher_core::InstallSource::Launcher,
+            location: "/apps/GridCraft Nightly".into(),
+            package: None,
+            externally_managed: false,
+            origin: None,
+            installation: None,
+        });
+        fake.events.borrow_mut().extend([
+            Event::CheckStarted,
+            Event::Latest { app: "gridcraft".into(), latest: LatestRelease::Failed(NO_CANDIDATE.into()), from: Origin::ArtCraftApi },
+            finished(1000),
+        ]);
+        let toasts = state.logic(&settings);
+        assert_eq!(toasts.len(), 1);
+        assert!(toasts[0].contains("GridCraft"));
+        let grid = state.entries.iter().find(|entry| entry.app.id == "gridcraft").unwrap();
+        assert!(NightlyState::entry_visible(grid, true));
+
+        // When the entire catalog is offline (no app has a fresh result), the offline failure still toasts.
+        let offline_fake = FakeBackend::default();
+        offline_fake.now.set(1000);
+        let mut offline_state = NightlyState::new(Some(Box::new(offline_fake.clone())), None);
+        offline_fake.events.borrow_mut().extend([
+            Event::CheckStarted,
+            Event::Latest { app: "photocraft".into(), latest: LatestRelease::Failed(NO_CANDIDATE.into()), from: Origin::ArtCraftApi },
+            Event::Latest { app: "gridcraft".into(), latest: LatestRelease::Failed(NO_CANDIDATE.into()), from: Origin::ArtCraftApi },
+            finished(1000),
+        ]);
+        let toasts = offline_state.logic(&settings);
+        assert_eq!(toasts.len(), 1, "offline catalog must still surface a failure toast");
+    }
 }
 
 #[cfg(test)]
@@ -2988,6 +3106,74 @@ mod polish_tests {
         set_job(&mut harness, None);
         harness.run_steps(3);
         assert!(harness.query_by_label("Install").is_some(), "the action returns when the job ends");
+    }
+
+    #[test]
+    fn not_listed_and_indeterminate_uninstalled_apps_are_hidden_without_error() {
+        const NO_CANDIDATE: &str = "The signed Developer Builds catalog is unavailable or has no current candidate. Refresh before installing; retained copies can still be opened.";
+        let card = Card { installed: None, installable: Some(true), ..current() };
+        let mut harness = page(1120.0, ThemeChoice::Dark, card, Rc::default());
+        let mut not_listed_names = Vec::new();
+        {
+            let state = &mut harness.state_mut().as_mut().unwrap().nightly;
+            for entry in &mut state.entries {
+                if entry.app.id == "photocraft" {
+                    continue;
+                }
+                if entry.app.id == "gridcraft" {
+                    entry.latest = Some(LatestRelease::Failed(NO_CANDIDATE.into()));
+                    state.statuses.insert(
+                        entry.app.id.into(),
+                        NightlyStatus { attempted_at: Some(1000), stale: true, message: Some(NO_CANDIDATE.into()), ..Default::default() },
+                    );
+                } else {
+                    entry.latest = Some(LatestRelease::None);
+                    state
+                        .statuses
+                        .insert(entry.app.id.into(), NightlyStatus { attempted_at: Some(1000), verified_at: Some(1000), ..Default::default() });
+                    not_listed_names.push(entry.app.name);
+                }
+            }
+        }
+        harness.run_steps(4);
+        harness.get_by_label("PhotoCraft");
+        harness.get_by_label("Install");
+        assert!(harness.query_by_label("GridCraft").is_none(), "indeterminate uncatalogued app must be omitted");
+        for name in not_listed_names {
+            assert!(harness.query_by_label(name).is_none(), "NotListed app {name} must be omitted");
+        }
+        assert!(harness.query_by_label("Check details").is_none(), "hidden unreleased apps must not trigger Check details");
+        harness.get_by_label("Checked just now");
+    }
+
+    #[test]
+    fn installed_nightly_app_stays_visible_when_not_listed_or_indeterminate() {
+        const NO_CANDIDATE: &str = "The signed Developer Builds catalog is unavailable or has no current candidate. Refresh before installing; retained copies can still be opened.";
+
+        let not_listed = Card { installed: Some(Some(CURRENT)), latest: Some(LatestRelease::None), installable: Some(false), ..current() };
+        let harness = page(1120.0, ThemeChoice::Dark, not_listed, Rc::default());
+        harness.get_by_label("PhotoCraft");
+        harness.get_by_label("Open");
+
+        let indeterminate = Card {
+            installed: Some(Some(CURRENT)),
+            latest: Some(LatestRelease::Failed(NO_CANDIDATE.into())),
+            installable: Some(false),
+            status: Some(NightlyStatus { attempted_at: Some(1000), stale: true, message: Some(NO_CANDIDATE.into()), ..Default::default() }),
+            ..current()
+        };
+        let mut harness = page(1120.0, ThemeChoice::Dark, indeterminate, Rc::default());
+        {
+            let state = &mut harness.state_mut().as_mut().unwrap().nightly;
+            let grid = state.entries.iter_mut().find(|entry| entry.app.id == "gridcraft").unwrap();
+            grid.latest = Some(release(CURRENT));
+            grid.installable = Some(true);
+            state.statuses.insert("gridcraft".into(), NightlyStatus { attempted_at: Some(1000), verified_at: Some(1000), ..Default::default() });
+        }
+        harness.run_steps(4);
+        harness.get_by_label("PhotoCraft");
+        harness.get_by_label("Open");
+        assert!(harness.query_by_label("Check details").is_some(), "installed app's indeterminate status stays visible in Check details");
     }
 }
 
