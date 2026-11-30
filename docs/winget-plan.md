@@ -1,0 +1,48 @@
+# Plan: WinGet as the Windows install channel
+
+_Implements [winget-spec.md](winget-spec.md). Steps run in order; each lists its repo, PRs, check and done-when. #565 step numbers in brackets._
+
+## 1. Rule 14 (craft-contrib)
+
+- PR: add rule 14 to `standards/app-agents.md` (spec req. 1). Maintainer sign-off.
+- Done when merged and each app's synced AGENTS.md carries it.
+
+## 2. Lint and release gate (craft-common-actions) [13]
+
+- Merge storytold/craft-common-actions#133 after fixing its P3s (docs say x64 only; no x86).
+- PR: extend `packaging-lint.yml` with an MSI check (spec req. 3): on the Windows job, query `CustomAction` and `Upgrade` through the WindowsInstaller COM object as PdfCraft's `test-msi.ps1` does (CI only, never shipped); fail on a script-host target or missing `AllowDowngrades`.
+- PR: `release.yml` creates the release as a draft and publishes it only after the lint and the Windows jobs pass (req. 4).
+- Check: the lint fails PdfCraft 0.23.0's MSI, passes 0.23.1+.
+- Done when all 19 callers run the lint; `windows-launch-check` stays per-app opt-in until each app's step-12 fix ships.
+
+## 3. App MSIs (each app repo)
+
+- One PR per app: `AllowDowngrades="yes"` (req. 2); turn on `windows-launch-check`.
+- Check whether the exes import `vcruntime140.dll` (`dumpbin /dependents` on a CI artifact). If yes, add `-C target-feature=+crt-static` for the MSVC target.
+- Release each app. PdfCraft's release supersedes 0.23.0, also in winget-pkgs (bot PR #493004).
+- Done when every app's latest release passes the lint.
+
+## 4. Manifests and housekeeping (winget-pkgs, SpecterShell) [1, 2, 3]
+
+- Agree with SpecterShell the bot fields in spec req. 6–8; remove ArtCraft's `.exe`; fix DesignCraft's product codes.
+- Comment on the obsolete/duplicate PRs and ask moderators to close them (req. 10).
+- Check: `winget show --id ArtCraft.<App> --exact` shows both scopes; `winget install --scope machine` lands in `Program Files\ArtCraft`.
+- Done when every published package carries the fields for two consecutive bot releases.
+
+## 5. Launcher drives WinGet (craft-launcher) [4, 5, 7, 8, 9]
+
+1. Rebase #1080 (helper). Fix its P2s: unsafe exception moves to AGENTS.md `## This repository` with maintainer sign-off; `msi_session.rs`'s self-elevation folds into the helper. Delete `msi_batch.rs`'s PowerShell route (req. 11).
+2. `crates/native/src/winget.rs` (#565 step 9 first PR): find and verify `winget.exe`, availability with a reason, app → ID, exit code → D4 action, command lines (req. 12). Unit tests for the mapping and arguments.
+3. Helper runs the WinGet calls and the `msiexec` fallback; nightlies use the fallback route (req. 14, 17).
+4. UI: indeterminate progress and per-app results (req. 15).
+5. Catalog `winget_id`, ownership record, adoption, D10 health check, craft-update stepping aside: #565 steps 4–7 as written.
+- Check: #565 step 10 matrix plus the spec's acceptance list.
+- Done when `git grep -i powershell crates/native/src/install*` is empty and the matrix passes.
+
+## 6. Follow-up tickets (craft-launcher)
+
+- Open two issues: Claude Desktop restart without PowerShell (req. 19); native Authenticode check (req. 20, needs the rule-13 exception).
+
+## Tracking
+
+- Update #565's tracking block and checklist with each merge; link this plan and the spec from its "Where to find things" table.
