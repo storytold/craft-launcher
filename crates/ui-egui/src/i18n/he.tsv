@@ -43,15 +43,15 @@
 	Download for {os}	הורדה עבור {os}
 	Download	הורדה
 	Coming soon	בקרוב
-	Checking…	בודק…
+	Checking…	בדיקה…
 	Not available	לא זמין
 	Offline	לא מקוון
-	Downloading {done} of {total}	מוריד {done} מתוך {total}
-	Downloading…	מוריד…
-	Reconnecting…	מתחבר מחדש…
+	Downloading {done} of {total}	הורדת {done} מתוך {total}
+	Downloading…	הורדה…
+	Reconnecting…	התחברות מחדש…
 	Verifying…	מאמת…
-	Installing, then restarting…	מתקין ומפעיל מחדש…
-	Installing…	מתקין…
+	Installing, then restarting…	התקנה והפעלה מחדש…
+	Installing…	התקנה…
 	Removing…	מסיר…
 	Pause download	השהיית הורדה
 	Cancel download	ביטול הורדה
@@ -107,10 +107,10 @@
 	Quit ArtCraft Launcher	יציאה מ-ArtCraft Launcher
 	Done	סיום
 	Uninstall {name}?	להסיר את ההתקנה של {name}?
-	The app will be moved to the Trash. Your documents and settings stay.	היישום יועבר לאשפה. המסמכים וההגדרות שלך יישארו.
-	Windows will remove it like any installed program. Your documents and settings stay.	Windows תסיר אותו כמו כל תוכנית מותקנת אחרת. המסמכים וההגדרות שלך יישארו.
-	Your system's package manager will remove it, and may ask for your password. Your documents and settings stay.	מנהל החבילות של המערכת יסיר אותו, ועשוי לבקש את הסיסמה שלך. המסמכים וההגדרות שלך יישארו.
-	The app will be removed. Your documents and settings stay.	היישום יוסר. המסמכים וההגדרות שלך יישארו.
+	The app will be moved to the Trash. Your documents and settings stay.	היישום יועבר לאשפה. המסמכים וההגדרות יישארו.
+	Windows will remove it like any installed program. Your documents and settings stay.	Windows תסיר אותו כמו כל תוכנית מותקנת אחרת. המסמכים וההגדרות יישארו.
+	Your system's package manager will remove it, and may ask for your password. Your documents and settings stay.	מנהל החבילות של המערכת יסיר אותו, ועשוי לבקש סיסמה. המסמכים וההגדרות יישארו.
+	The app will be removed. Your documents and settings stay.	היישום יוסר. המסמכים וההגדרות יישארו.
 	Uninstall	הסרת התקנה
 	Cancel	ביטול
 	Checked {ago}	נבדק {ago}
@@ -146,7 +146,7 @@
 	Open link	פתיחת קישור
 	Update	עדכון
 	{name} icon	סמל {name}
-	Loading ArtCraft Launcher…	טוען את ArtCraft Launcher…
+	Loading ArtCraft Launcher…	טעינת ArtCraft Launcher…
 	Cancel update	ביטול עדכון
 	Stop waiting; the update can be started again later	הפסקת המתנה; ניתן להתחיל את העדכון שוב מאוחר יותר
 	Download again	הורדה מחדש
@@ -158,12 +158,12 @@
 	Retry update	ניסיון עדכון חוזר
 	Retry update to {version}	ניסיון עדכון חוזר לגרסה {version}
 	The download is still here. It's checked again, then installed.	ההורדה עדיין כאן. היא תיבדק שוב ולאחר מכן תותקן.
-	Waiting for another app…	ממתין ליישום אחר…
-	Waiting for another download…	ממתין להשלמת הורדה אחרת…
+	Waiting for another app…	המתנה ליישום אחר…
+	Waiting for another download…	המתנה להשלמת הורדה אחרת…
 	Simultaneous downloads	הורדות בו־זמניות
 	No limit	ללא הגבלה
 	Downloads running together share your connection, so each one is slower.	הורדות בו־זמניות חולקות את חיבור האינטרנט, ולכן כל אחת מהן איטית יותר.
-	Waiting for other installs…	ממתין להתקנות אחרות…
+	Waiting for other installs…	המתנה להתקנות אחרות…
 	Installer (.msi)	תוכנית התקנה (.msi)
 	Portable (.zip)	נייד (.zip)
 	Disk image (.dmg)	תמונת דיסק (.dmg)
@@ -204,7 +204,7 @@ month	Dec	דצמ׳
 	Not checked yet	טרם נבדק
 	Next GitHub check at {time}	הבדיקה הבאה ב־GitHub: {time}
 	Next check at {time}	הבדיקה הבאה: {time}
-	Installing for {platform}	מתקין עבור {platform}
+	Installing for {platform}	התקנה עבור {platform}
 	Downloads for {platform}	הורדות עבור {platform}
 	No downloads for this system	אין הורדות עבור מערכת זו
 	Join the ArtCraft community on Discord	הצטרפו לקהילת ArtCraft ב-Discord
@@ -218,7 +218,7 @@ month	Dec	דצמ׳
 	Installed	מותקן
 	installed	מותקן
 	Not available here	לא זמין כאן
-	Updating…	מעדכן…
+	Updating…	עדכון…
 	Update paused	העדכון הושהה
 	Download paused	ההורדה הושהתה
 	{version} installed → {latest} released	{version} מותקנת ← {latest} פורסמה
@@ -240,12 +240,12 @@ month	Dec	דצמ׳
 	Click to sort by this column	לחיצה למיון לפי עמודה זו
 	Like {name}	כמו {name}
 	{done} of {total}	{done} מתוך {total}
-	Downloading	מוריד
+	Downloading	הורדה
 	Verifying checksum…	מאמת סכום ביקורת…
 	Resume	המשך
 	{done} of {total} downloaded	{done} מתוך {total} הורדו
 	{done} downloaded	{done} הורדו
-	Checking for updates…	בודק עדכונים…
+	Checking for updates…	בדיקת עדכונים…
 	Downloads the new version, replaces this one and opens it again	מוריד את הגרסה החדשה, מחליף את הנוכחית ופותח אותה מחדש
 	Couldn't check for updates: {f}	לא ניתן לבדוק עדכונים: {f}
 	GitHub repository	מאגר GitHub
@@ -350,7 +350,7 @@ filter	Installed	מותקנים
 	Click to enlarge	לחיצה להגדלה
 	Previous picture (←)	התמונה הקודמת (←)
 	Next picture (→)	התמונה הבאה (→)
-	Loading pictures…	טוען תמונות…
+	Loading pictures…	טעינת תמונות…
 	Pictures couldn't be loaded. Reopen this page to try again.	לא ניתן היה לטעון את התמונות. יש לפתוח עמוד זה מחדש כדי לנסות שוב.
 @plural	ArtCraft Launcher · {n} update available|ArtCraft Launcher · {n} updates available	ArtCraft Launcher · {n} עדכון זמין|ArtCraft Launcher · {n} עדכונים זמינים|ArtCraft Launcher · {n} עדכונים זמינים
 	Download size: {size}	גודל ההורדה: {size}
@@ -437,7 +437,7 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Configuration copied.	התצורה הועתקה.
 	{client} loads its MCP servers only when it starts, so the Craft apps appear after a restart. Restarting closes {client}, including a reply it is still writing.	{client} טוען את שרתי ה־MCP שלו רק בעת ההפעלה, ולכן יישומי Craft יופיעו לאחר הפעלה מחדש. הפעלה מחדש תסגור את {client}, לרבות תשובה שעדיין נמצאת בתהליך כתיבה.
 	Restart {client}	הפעלה מחדש של {client}
-	Restarting {client}…	מפעיל מחדש את {client}…
+	Restarting {client}…	הפעלה מחדש של {client}…
 	The Craft gateway (craft-ai-mcp) is not installed beside the launcher.	שער התקשורת של Craft (craft-ai-mcp) אינו מותקן לצד מפעיל היישומים.
 	Let AI agents use Craft apps	מתן אפשרות לסוכני בינה מלאכותית להשתמש ביישומי Craft
 	Apps agents can reach: {count}	יישומים הזמינים לסוכנים: {count}
@@ -540,3 +540,6 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Some apps couldn’t be checked.	לא ניתן היה לבדוק חלק מהיישומים.
 	Some apps still need to be checked.	חלק מהיישומים עדיין דורשים בדיקה.
 	Try checking again.	ניתן לנסות לבדוק שוב.
+	Available in Developer Builds	זמין בגרסאות פיתוח
+	Nightly only	Nightly בלבד
+stencilcraft	Vinyl, stencil and laser cut studio	סטודיו לחיתוך ויניל, שבלונות ולייזר
