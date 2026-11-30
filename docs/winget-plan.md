@@ -2,9 +2,9 @@
 
 _Implements [winget-spec.md](winget-spec.md). Steps run in order; each lists its repo, PRs, check and done-when. #565 step numbers in brackets._
 
-## 1. Rule 14 (craft-contrib)
+## 1. RFC-0102 (craft-contrib)
 
-- PR: add rule 14 to `standards/app-agents.md` (spec req. 1). Maintainer sign-off.
+- PR: storytold/craft-contrib#102 adds `standards/processes.md` and links it from shared rule 20 (spec req. 1). Maintainer sign-off.
 - Done when merged and each app's synced AGENTS.md carries it.
 
 ## 2. Lint and release gate (craft-common-actions) [13]

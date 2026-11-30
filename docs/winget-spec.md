@@ -27,13 +27,13 @@ PdfCraft 0.23.0's MSI ran hidden PowerShell that P/Invoked `shell32` after insta
 
 ### Rule (craft-contrib)
 
-1. `standards/app-agents.md` gains rule 14: an installer, launcher or app MUST NOT start a script host (PowerShell, `cmd /c`, `wscript`, `cscript`, `mshta`, `rundll32`), MUST NOT start any process hidden or with an encoded command, and only `winget.exe`, `msiexec.exe` or our own signed helper may run elevated.
+1. `standards/processes.md`, linked from shared rule 20 (RFC-0102, storytold/craft-contrib#102): shipped code MUST NOT start a script host or pass an encoded command, and only `msiexec.exe`, a verified `winget.exe` or a signed helper named in `## This repository` may run elevated; an app or launcher never elevates itself.
 
 ### Packaging (each app repo, craft-common-actions)
 
 2. Every app `.wxs` sets `<MajorUpgrade AllowDowngrades="yes" …/>` (drops `DowngradeErrorMessage`).
 3. craft-common-actions' packaging lint fails a release when an MSI:
-   - has a `CustomAction` whose target names a script host (rule 14 list), or
+   - has a `CustomAction` whose target names a script host (`standards/processes.md` rule 1), or
    - lacks `AllowDowngrades`.
 4. A release is published only after the lint and `windows-launch-check` (storytold/craft-common-actions#133) pass; until then it stays a draft. The bot only sees published releases, so a failing build never reaches winget-pkgs.
 
