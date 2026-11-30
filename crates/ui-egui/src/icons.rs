@@ -92,9 +92,20 @@ pub fn artcraft_mark() -> ImageSource<'static> {
     egui::include_image!("../../../docs/brand/artcraft-mark.svg")
 }
 
-/// Deep-background nightly artwork for every bundled official catalog app.
+fn nightly_icon_revision(id: &str) -> &'static str {
+    artcraft_launcher_core::hosted_catalog::metadata(id)
+        .and_then(|m| m.nightly_icon_sha256.as_deref())
+        .unwrap_or("bundled")
+}
+
+/// Deep-background nightly artwork: prefers the signed hosted catalog's nightly icon from
+/// `getartcraft.com/launcher-nightly-icons/`, falling back to bundled artwork for offline use.
 /// Community or future unknown brands retain their supplied artwork, never a runtime tint.
 fn nightly_app(id: &str) -> Option<ImageSource<'static>> {
+    if let Some(png) = artcraft_launcher_core::hosted_catalog::nightly_icon(id) {
+        let revision = nightly_icon_revision(id);
+        return Some(ImageSource::Bytes { uri: format!("bytes://nightly-icons/{id}/{revision}.png").into(), bytes: png.into() });
+    }
     Some(match id {
         "photocraft" => egui::include_image!("../../../assets/nightly-icons/photocraft.png"),
         "vectorcraft" => egui::include_image!("../../../assets/nightly-icons/vectorcraft.png"),

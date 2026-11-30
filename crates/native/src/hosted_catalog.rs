@@ -81,7 +81,33 @@ pub fn load_once(http: Option<&Http>, paths: &Paths) {
                     icons.insert(id.to_string(), icon);
                 }
             }
-            catalog.activate(icons);
+            let mut nightly_icons = HashMap::new();
+            for (id, url, digest) in catalog.nightly_icons() {
+                let saved = cache.with_file_name(format!("catalog-nightly-icon-{digest}.png"));
+                let icon = read_capped(&saved, MAX_ICON_BYTES).filter(|b| valid_icon(b, digest)).or_else(|| {
+                    if !network_available {
+                        return None;
+                    }
+                    let bytes = match http?.get_catalog_bytes(url, MAX_ICON_BYTES) {
+                        Ok(bytes) => bytes?,
+                        Err(_) => {
+                            network_available = false;
+                            return None;
+                        }
+                    };
+                    if !valid_icon(&bytes, digest) {
+                        return None;
+                    }
+                    if let Err(why) = write_atomic(&saved, &bytes) {
+                        log::warn!("could not cache catalog nightly icon: {why}");
+                    }
+                    Some(bytes)
+                });
+                if let Some(icon) = icon {
+                    nightly_icons.insert(id.to_string(), icon);
+                }
+            }
+            catalog.activate_with_nightly_icons(icons, nightly_icons);
         }
     });
 }
