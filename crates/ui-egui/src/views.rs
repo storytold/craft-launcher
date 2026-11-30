@@ -704,7 +704,7 @@ impl LauncherUi {
         let blocked = self.shown_blocker(&entry, &status);
         if blocked.is_some() || !matches!(status, AppStatus::UpToDate | AppStatus::Installed) {
             ui.horizontal(|ui| {
-                let (text, tone) = model::entry_status_text(&entry, &status, blocked.is_some(), self.caps.manage_apps);
+                let (text, tone) = model::entry_status_text(&entry, &status, self.stopped(&entry, &status, blocked.is_some()), self.caps.manage_apps);
                 let r = widgets::badge(ui, &text, widgets::tone_color(&t, tone));
                 if let Some(f) = entry.failure() {
                     r.on_hover_text(fmt(tl!("Couldn't check for updates: {f}"), &[("f", f)]));
@@ -973,7 +973,7 @@ impl LauncherUi {
         let (text, tone) = if *status == AppStatus::UpToDate && entry.job.is_none() && entry.paused.is_none() && blocked.is_none() {
             model::status_text(&AppStatus::Installed, self.caps.manage_apps)
         } else {
-            model::entry_status_text(entry, status, blocked.is_some(), self.caps.manage_apps)
+            model::entry_status_text(entry, status, self.stopped(entry, status, blocked.is_some()), self.caps.manage_apps)
         };
         // A badge with blocker details is a Tab stop, so the keyboard reaches its tooltip.
         let sense = if blocked.is_some() { egui::Sense::hover() | egui::Sense::FOCUSABLE } else { egui::Sense::hover() };
@@ -1054,6 +1054,22 @@ impl LauncherUi {
             _ => false,
         };
         retry.then_some((failure, model::TryAgain::Retry))
+    }
+
+    /// What the status badge says stopped: a reinstall only when the try being retried is not a
+    /// version chosen by name other than the installed one.
+    fn stopped(&self, entry: &AppEntry, status: &AppStatus, blocked: bool) -> model::Stopped {
+        if !blocked {
+            return model::Stopped::No;
+        }
+        match self.primary_action(entry, status) {
+            Primary::SelectedVersion { tag, .. }
+                if artcraft_launcher_core::version::parse(&tag) != entry.installed.as_ref().and_then(|installed| installed.version.clone()) =>
+            {
+                model::Stopped::Other
+            }
+            _ => model::Stopped::Reinstall,
+        }
     }
 
     /// The managed download's planned size, or all manual formats for the visitor's platform.
@@ -1790,9 +1806,13 @@ fn details_tooltip(response: egui::Response, text: String) -> egui::Response {
 }
 
 /// The one-line details of what stopped an update. The line is cut to the card's width, so the
-/// full text is in the tooltip.
+/// full text is in the tooltip, which the keyboard reaches too: the line is a Tab stop.
 fn blocker_details_label(ui: &mut egui::Ui, details: String, color: egui::Color32) -> egui::Response {
-    ui.add(egui::Label::new(RichText::new(&details).size(12.0).color(color)).truncate().show_tooltip_when_elided(false)).on_hover_text(details)
+    let label = egui::Label::new(RichText::new(&details).size(12.0).color(color))
+        .truncate()
+        .show_tooltip_when_elided(false)
+        .sense(egui::Sense::hover() | egui::Sense::FOCUSABLE);
+    details_tooltip(ui.add(label), details)
 }
 
 #[cfg(test)]
@@ -1912,6 +1932,26 @@ mod tests {
         harness.key_press(egui::Key::Tab);
         harness.run_steps(2);
         assert!(*harness.state(), "Tab must reach the badge that holds the blocker details");
+    }
+
+    #[test]
+    fn the_blocker_details_line_takes_the_keyboard_focus() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let setup = |ctx: &egui::Context| crate::theme::install_fonts(ctx, None);
+        let mut harness = egui_kittest::Harness::builder().with_context_setup(setup).build_ui_state(
+            |ui, focused: &mut bool| {
+                let _ = ui.button("Before");
+                *focused = blocker_details_label(ui, "1603 \u{b7} C:\\Temp\\installer.log".into(), egui::Color32::GRAY).has_focus();
+            },
+            false,
+        );
+        harness.run_steps(2);
+        harness.get_by_label("Before").focus();
+        harness.run_steps(2);
+        assert!(harness.get_by_label("Before").accesskit_node().is_focused());
+        harness.key_press(egui::Key::Tab);
+        harness.run_steps(2);
+        assert!(*harness.state(), "Tab must reach the details line");
     }
 
     #[test]

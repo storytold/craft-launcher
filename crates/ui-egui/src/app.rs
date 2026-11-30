@@ -910,7 +910,7 @@ impl LauncherUi {
             // try, and the same release coming back keeps it. A check that finds no release
             // forgets it too, so a release found later never shows the old stop.
             if let Some(LatestRelease::Found(was)) = &e.latest
-                && !matches!(&latest, LatestRelease::Found(now) if now.tag == was.tag)
+                && !matches!(&latest, LatestRelease::Found(now) if now.tag == was.tag && now.version == was.version && now.assets == was.assets)
                 && !named_retry
             {
                 e.blocked = None;
@@ -2044,6 +2044,25 @@ mod tests {
         assert!(ui.visible_ids().contains(&"solidcraft"));
     }
 
+    /// A release that comes back under the same tag with other files is a new try, so the last
+    /// stop is cleared; the same release coming back keeps it.
+    #[test]
+    fn a_same_tag_release_with_other_assets_clears_the_last_stop() {
+        use artcraft_launcher_core::protocol::{Blocker, InstallFailure, Origin};
+        let (mut ui, _sent, _ctx) = launcher();
+        let asset = |name: &str| artcraft_launcher_core::release::Asset { name: name.into(), ..Default::default() };
+        let release = artcraft_launcher_core::release::Release { tag: "v0.5.0".into(), assets: vec![asset("a.msi")], ..Default::default() };
+        let found = |release: &artcraft_launcher_core::release::Release| LatestRelease::Found(release.clone());
+        ui.handle(Event::Latest { app: "photocraft".into(), latest: found(&release), from: Origin::GitHub });
+        let failure = InstallFailure { blocker: Blocker::AppOpen, details: String::new() };
+        ui.entry_mut("photocraft").unwrap().blocked = Some(failure.clone());
+        ui.handle(Event::Latest { app: "photocraft".into(), latest: found(&release), from: Origin::GitHub });
+        assert_eq!(ui.entry("photocraft").unwrap().blocked, Some(failure));
+        let rebuilt = artcraft_launcher_core::release::Release { assets: vec![asset("b.msi")], ..release };
+        ui.handle(Event::Latest { app: "photocraft".into(), latest: found(&rebuilt), from: Origin::GitHub });
+        assert_eq!(ui.entry("photocraft").unwrap().blocked, None);
+    }
+
     #[test]
     /// Official apps with no stable release display as Nightly-only, while community apps keep
     /// "Coming soon".
@@ -2051,10 +2070,21 @@ mod tests {
         set_current(crate::i18n::Lang::EN);
         let official = AppEntry::new(artcraft_launcher_core::CraftApp::by_id("soundcraft").unwrap());
         let community = AppEntry::new(artcraft_launcher_core::CraftApp::by_id("solidcraft").unwrap());
-        assert_eq!(crate::model::entry_status_text(&official, &AppStatus::NoRelease, false, true), ("Nightly only".into(), crate::model::Tone::Info));
-        assert_eq!(
-            crate::model::entry_status_text(&community, &AppStatus::NoRelease, false, true),
-            ("Coming soon".into(), crate::model::Tone::Faint)
-        );
+        let no = crate::model::Stopped::No;
+        assert_eq!(crate::model::entry_status_text(&official, &AppStatus::NoRelease, no, true), ("Nightly only".into(), crate::model::Tone::Info));
+        assert_eq!(crate::model::entry_status_text(&community, &AppStatus::NoRelease, no, true), ("Coming soon".into(), crate::model::Tone::Faint));
+    }
+
+    /// An up-to-date app says a reinstall stopped only when the stopped try reinstalled the
+    /// installed version.
+    #[test]
+    fn a_stopped_try_is_called_a_reinstall_only_for_the_installed_version() {
+        use crate::model::Stopped;
+        set_current(crate::i18n::Lang::EN);
+        let entry = AppEntry::new(artcraft_launcher_core::CraftApp::by_id("photocraft").unwrap());
+        let text = |stopped| crate::model::entry_status_text(&entry, &AppStatus::UpToDate, stopped, true).0;
+        assert_eq!(text(Stopped::Reinstall), "Reinstall stopped");
+        assert_eq!(text(Stopped::Other), "Install stopped");
+        assert_eq!(crate::model::entry_status_text(&entry, &AppStatus::UpdateAvailable, Stopped::Other, true).0, "Update stopped");
     }
 }

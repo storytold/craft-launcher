@@ -967,7 +967,7 @@ pub fn match_running(targets: &[PathBuf], programs: &[RunningProgram]) -> Runnin
                     && targets.iter().zip(&identities).any(|(target, target_identity)| {
                         let reported = path.to_string_lossy().replace('/', "\\");
                         let expected = target.to_string_lossy().replace('/', "\\");
-                        reported.trim_start_matches(r"\\?\").eq_ignore_ascii_case(expected.trim_start_matches(r"\\?\"))
+                        windows_names_equal(reported.trim_start_matches(r"\\?\"), expected.trim_start_matches(r"\\?\"))
                             && (target_identity.is_none() || identity.is_none())
                     })
                 {
@@ -975,7 +975,7 @@ pub fn match_running(targets: &[PathBuf], programs: &[RunningProgram]) -> Runnin
                 }
             }
             None if possible.is_none()
-                && targets.iter().any(|target| windows_file_name(target).is_some_and(|name| name.eq_ignore_ascii_case(&program.name))) =>
+                && targets.iter().any(|target| windows_file_name(target).is_some_and(|name| windows_names_equal(&name, &program.name))) =>
             {
                 possible = Some(program.name.clone());
             }
@@ -983,6 +983,25 @@ pub fn match_running(targets: &[PathBuf], programs: &[RunningProgram]) -> Runnin
         }
     }
     possible.map_or(Running::No, Running::Possible)
+}
+
+/// Whether two Windows file names or paths are equal ignoring case, as NTFS compares them: each
+/// character in the Basic Multilingual Plane is compared by its single-character uppercase form,
+/// non-ASCII letters included. Windows folds only UTF-16 code units, so other characters are
+/// compared as they are.
+fn windows_names_equal(a: &str, b: &str) -> bool {
+    fn upper(c: char) -> char {
+        if u32::from(c) > 0xFFFF {
+            return c;
+        }
+        let mut upper = c.to_uppercase();
+        match (upper.next(), upper.next()) {
+            // Windows does not fold a non-ASCII letter such as the dotless `ı` onto an ASCII one.
+            (Some(u), None) if u32::from(u) <= 0xFFFF && (c.is_ascii() || !u.is_ascii()) => u,
+            _ => c,
+        }
+    }
+    a.chars().map(upper).eq(b.chars().map(upper))
 }
 
 /// The file name at the end of a Windows path, after the last `\` or `/`, on every platform.
@@ -1216,6 +1235,23 @@ mod running_tests {
         let path = dir.path().join("photocraft.exe");
         let programs = [RunningProgram { name: "photocraft.exe".into(), path: Some(path.clone()) }];
         assert_eq!(match_running(&[path], &programs), Running::Possible("photocraft.exe".into()));
+    }
+
+    /// Windows compares names without case for non-ASCII letters too.
+    #[test]
+    fn an_unreadable_path_or_name_matches_without_case_beyond_ascii() {
+        let target = PathBuf::from(r"C:\Équipe\Photocraft.exe");
+        let by_path = [RunningProgram { name: "photocraft.exe".into(), path: Some(PathBuf::from(r"c:\équipe\photocraft.exe")) }];
+        assert_eq!(match_running(std::slice::from_ref(&target), &by_path), Running::Possible("photocraft.exe".into()));
+        let named = PathBuf::from(r"C:\Apps\Éditeur.exe");
+        let by_name = [RunningProgram { name: "éditeur.exe".into(), path: None }];
+        assert_eq!(match_running(&[named], &by_name), Running::Possible("éditeur.exe".into()));
+        let other = [RunningProgram { name: "photocraft.exe".into(), path: Some(PathBuf::from(r"c:\equipe\photocraft.exe")) }];
+        assert_eq!(match_running(&[target], &other), Running::No);
+        let deseret = [RunningProgram { name: "a.exe".into(), path: Some(PathBuf::from("C:\\\u{10428}\\a.exe")) }];
+        assert_eq!(match_running(&[PathBuf::from("C:\\\u{10400}\\a.exe")], &deseret), Running::No);
+        let dotless = [RunningProgram { name: "F\u{131}lmCraft.exe".into(), path: None }];
+        assert_eq!(match_running(&[PathBuf::from(r"C:\Apps\FilmCraft.exe")], &dotless), Running::No);
     }
 
     #[test]

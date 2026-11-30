@@ -36,7 +36,7 @@ fn the_newer_copy_goes_before_the_chosen_version_and_nothing_is_put_back_on_succ
 #[test]
 fn a_failed_removal_changes_nothing_and_installs_nothing() {
     let (result, ran) = downgrade(Err(("the Windows Installer stopped with error 1603", false)), Ok(()), Ok(()));
-    assert_eq!(result, Err(Failed::without_put_back("the Windows Installer stopped with error 1603".to_string())));
+    assert_eq!(result, Err(Failed::nothing_removed("the Windows Installer stopped with error 1603".to_string())));
     assert_eq!(ran, ["remove"]);
 }
 
@@ -117,7 +117,7 @@ fn a_failed_chosen_install_keeps_its_exit_code_and_log() {
         &|_: &Path, _: &mut Exit| panic!("nothing installs"),
         &mut exit,
     );
-    assert_eq!(result, Err(Failed::without_put_back(busy.to_string())));
+    assert_eq!(result, Err(Failed::nothing_removed(busy.to_string())));
     assert_eq!(exit, Some((1618, None)));
     // A removal that stopped after removing one registration keeps its code over the put-back's.
     let mut exit = None;
@@ -209,7 +209,9 @@ fn each_outcome_tells_the_person_what_is_installed_now() {
     let message = &removal.error;
     assert!(message.contains("FilmCraft 0.14.0 couldn't be removed") && message.contains("nothing was changed"), "{message}");
     assert!(!message.contains("Its log is at"), "a removal writes no log: {message}");
-    assert_eq!(removal.put_back, PutBack::Not);
+    assert_eq!(removal.put_back, PutBack::NothingRemoved);
+    // A removal prompt dismissed before anything was removed is an ordinary cancel.
+    assert_eq!(report(Ended::RemovalFailed(1602)), Err(Failed::nothing_removed(CANCELLED.to_string())));
     let back = report(Ended::PutBack(1603)).unwrap_err();
     assert!(back.error.contains("FilmCraft 0.14.0 was put back") && names(&back.error, chosen_log), "{}", back.error);
     assert_eq!(back.put_back, PutBack::AfterRemoval, "every registration the removal step covers is gone, so its registration is reported");

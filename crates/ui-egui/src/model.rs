@@ -146,17 +146,31 @@ pub fn status_text(status: &AppStatus, manage_apps: bool) -> (String, Tone) {
     }
 }
 
+/// Whether a cause the card names stopped the last try, and whether that try reinstalled the
+/// installed version.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stopped {
+    No,
+    /// The last try installed the version that is installed now.
+    Reinstall,
+    /// The last try installed something else, or what it installed is unknown.
+    Other,
+}
+
 /// [`status_text`], but saying so when a download is paused or reconnecting, or, when `stopped`
 /// is set, that a cause the card names stopped the last try (a reinstall, for an app that is up
-/// to date).
-pub fn entry_status_text(e: &AppEntry, status: &AppStatus, stopped: bool, manage_apps: bool) -> (String, Tone) {
+/// to date and whose last try was a retry of the installed version).
+pub fn entry_status_text(e: &AppEntry, status: &AppStatus, stopped: Stopped, manage_apps: bool) -> (String, Tone) {
+    let reinstall = stopped == Stopped::Reinstall;
+    let stopped = stopped != Stopped::No;
     match (e.job, e.paused) {
         (Some(JobPhase::Reconnecting { .. }), _) => (t("Reconnecting…").to_string(), Tone::Warn),
         (Some(JobPhase::Downloading { .. }), _) if status.is_installed() => (t("Updating…").to_string(), Tone::Info),
         (Some(JobPhase::Downloading { .. }), _) => (t("Downloading…").to_string(), Tone::Info),
         (None, Some(_)) if status.is_installed() => (t("Update paused").to_string(), Tone::Warn),
         (None, Some(_)) => (t("Download paused").to_string(), Tone::Warn),
-        (None, None) if stopped && *status == AppStatus::UpToDate => (t("Reinstall stopped").to_string(), Tone::Warn),
+        (None, None) if reinstall && *status == AppStatus::UpToDate => (t("Reinstall stopped").to_string(), Tone::Warn),
+        (None, None) if stopped && *status == AppStatus::UpToDate => (t("Install stopped").to_string(), Tone::Warn),
         (None, None) if stopped && status.is_installed() => (t("Update stopped").to_string(), Tone::Warn),
         (None, None) if stopped => (t("Install stopped").to_string(), Tone::Warn),
         _ if *status == AppStatus::NoRelease && e.app.has_separate_nightly_channel() => (t("Nightly only").to_string(), Tone::Info),

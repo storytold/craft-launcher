@@ -116,6 +116,8 @@ pub struct PutBack {
 struct Failure {
     error: String,
     put_back: Option<PutBack>,
+    /// A downgrade's first removal stopped before anything was removed.
+    nothing_removed: bool,
 }
 
 /// Whether going back over `existing` keeps the old copy until the new one is in place, the same
@@ -381,6 +383,9 @@ fn install_at_with_profile(
     (job.phase)(JobPhase::Installing);
     #[cfg(windows)]
     let mut msi_exit = None;
+    // A downgrade whose first removal stopped before removing anything: the app is unchanged.
+    #[cfg(windows)]
+    let mut nothing_removed = false;
     #[cfg(windows)]
     let mut refused = None;
     // What ran when a portable replacement failed, looked for before its previous files go back.
@@ -502,13 +507,14 @@ fn install_at_with_profile(
                         &mut |running| blocked_by_running(app, running_copy, running, &mut blocked.borrow_mut()),
                         &mut msi_exit,
                     )
-                    .map_err(|error| Failure { error, put_back: None })
+                    .map_err(|error| Failure { error, put_back: None, nothing_removed: false })
                 }
             };
             // A failed downgrade that put the previous package back says which registration that
             // install made; nothing else may record it (see `Job::put_back`).
             if let Err(failed) = &failure {
                 job.put_back = failed.put_back.clone();
+                nothing_removed = failed.nothing_removed;
             }
             failure.map(|()| None).map_err(|failure| failure.error)
         }
@@ -600,6 +606,8 @@ fn install_at_with_profile(
                     &error,
                     &running_at_refusal.take().unwrap_or(process::Running::No),
                 )),
+                // A prompt dismissed before the downgrade removed anything changed nothing.
+                (None, Some((1602, _))) if nothing_removed => None,
                 (None, Some((code, log))) => {
                     msi_failure(app, running_copy, *code, log.as_deref(), rollback.as_ref().map(|_| error.as_str()), running)
                 }
@@ -3020,7 +3028,13 @@ pub mod windows {
         // removal step removes, so a registration that appears afterwards is never removed behind
         // the listing's back.
         let installs = crate::detect::windows::msi_installs(app);
-        let locations: Vec<PathBuf> = installs.iter().filter_map(|install| install.exe.clone()).collect();
+        // The copies that must be closed are the ones the removal step removes: an all-users
+        // downgrade removes only the per-machine registrations.
+        let locations: Vec<PathBuf> = installs
+            .iter()
+            .filter(|install| scope != Some(MsiScope::PerMachine) || install.scope == MsiScope::PerMachine)
+            .filter_map(|install| install.exe.clone())
+            .collect();
         let mut ready = || ready(&locations);
         let previous_numbers = super::version::parse(previous.version);
         if scope == Some(MsiScope::PerMachine) {
@@ -3031,7 +3045,7 @@ pub mod windows {
                 Ok(())
             });
             if let Err(error) = started {
-                return Err(super::Failure { error, put_back: None });
+                return Err(super::Failure { error, put_back: None, nothing_removed: false });
             }
             // Separate prompts are no fallback: refusing a later one would leave no app at all.
             return match elevated {
@@ -3040,7 +3054,7 @@ pub mod windows {
                     msi_downgrade::report(ended, app.name, chosen.version, previous.version, [&chosen_log, &previous_log])
                         .map_err(|failed| reported(app, failed, previous_numbers.as_ref()))
                 }
-                None => Err(super::Failure { error: msi_downgrade::no_session(app.name, chosen.version), put_back: None }),
+                None => Err(super::Failure { error: msi_downgrade::no_session(app.name, chosen.version), put_back: None, nothing_removed: false }),
             };
         }
         // One turn for all three steps: once the copy is removed, nothing waiting in the queue
@@ -3066,7 +3080,7 @@ pub mod windows {
         if let Some(failed) = failed {
             return Err(reported(app, failed, previous_numbers.as_ref()));
         }
-        started.map_err(|error| super::Failure { error, put_back: None })
+        started.map_err(|error| super::Failure { error, put_back: None, nothing_removed: false })
     }
 
     /// What a failed downgrade reports: its message, and — only when the installer says it removed
@@ -3082,7 +3096,8 @@ pub mod windows {
             let after: Vec<_> = crate::detect::windows::msi_installs(app).into_iter().map(|m| (m.product_code, m.version)).collect();
             put_back = msi_downgrade::put_back_registration(failed.put_back, &after, previous).map(|product_code| super::PutBack { product_code });
         }
-        super::Failure { error: failed.error, put_back }
+        let nothing_removed = failed.put_back == msi_downgrade::PutBack::NothingRemoved;
+        super::Failure { error: failed.error, put_back, nothing_removed }
     }
 
     /// The one-prompt route: both packages held unchanged and checked again, then one elevated

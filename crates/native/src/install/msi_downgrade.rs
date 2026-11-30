@@ -72,6 +72,8 @@ pub(super) enum PutBack {
     /// The previous package was not put back (nothing needed it, or putting it back failed too),
     /// so no registration was created that could be recorded.
     Not,
+    /// The first removal stopped before anything was removed, so the app is as it was.
+    NothingRemoved,
     /// The removal step removed every registration it covers, and the checked previous package
     /// then went back in. Windows Installer gives a package the same product code every time, so
     /// the restore can carry a code the machine already listed before the downgrade. What the step
@@ -89,6 +91,11 @@ pub(super) enum PutBack {
 impl Failed {
     fn without_put_back(error: String) -> Self {
         Self { error, put_back: PutBack::Not }
+    }
+
+    /// The first removal stopped with nothing removed.
+    fn nothing_removed(error: String) -> Self {
+        Self { error, put_back: PutBack::NothingRemoved }
     }
 
     /// The previous package is back after the removal step removed every registration it covers.
@@ -110,7 +117,7 @@ pub(super) fn run(steps: Steps<'_>) -> Result<(), Failed> {
     let Steps { app, chosen, previous, remove, install_chosen, reinstall_previous } = steps;
     if let Err(Removal { error, partly, .. }) = remove() {
         if !partly {
-            return Err(Failed::without_put_back(error));
+            return Err(Failed::nothing_removed(error));
         }
         let why = reason(&error);
         return match reinstall_previous() {
@@ -304,8 +311,10 @@ pub(super) fn report(ended: Ended, app: &str, chosen: &str, previous: &str, logs
     match ended {
         Ended::Done => Ok(()),
         Ended::Declined => Err(Failed::without_put_back(CANCELLED.to_string())),
+        // A removal prompt dismissed before anything was removed is an ordinary cancel.
+        Ended::RemovalFailed(1602) => Err(Failed::nothing_removed(CANCELLED.to_string())),
         Ended::RemovalFailed(code) => {
-            Err(Failed::without_put_back(format!("{app} {previous} couldn't be removed ({}), so nothing was changed.", msiexec(code))))
+            Err(Failed::nothing_removed(format!("{app} {previous} couldn't be removed ({}), so nothing was changed.", msiexec(code))))
         }
         Ended::PutBack(code) => Err(Failed::completed_removal_put_back(put_back(app, chosen, previous, &installed(code, chosen_log)))),
         Ended::NotPutBack { install, back } => {

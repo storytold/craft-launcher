@@ -855,7 +855,11 @@ fn nightly_cancel_without_active_job_discards_off_ui_thread_while_active_job_can
     std::fs::write(&newer, b"new").unwrap();
     shared.invalidate_download_size(app().id);
     let revision = shared.download_revision(app().id);
-    assert!(shared.report_download(app().id, revision, Some((PackageKind::TarGz, 3)), Some((newer.clone(), 3)), None, true));
+    assert!(shared.report_download(
+        app().id,
+        revision,
+        DownloadReport { plan: Some((PackageKind::TarGz, 3)), target: Some((newer.clone(), 3)), ready: true, ..Default::default() }
+    ));
     queued.lock().unwrap().remove(0)();
     assert!(!dest.exists());
     assert_eq!(std::fs::read(&newer).unwrap(), b"new");
