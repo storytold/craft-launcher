@@ -286,7 +286,7 @@ impl NightlyState {
 
     // Initial discovery lives only in Settings. Retained installations keep a management
     // destination after switching off; hiding it would strand Open/Reveal/Uninstall.
-    fn destination_visible(&self, enabled: bool) -> bool {
+    pub(crate) fn destination_visible(&self, enabled: bool) -> bool {
         // Errors, including unusable Pre-Release storage, never stand in for consent; once
         // consent is given the page shows them as scoped errors.
         self.discovering(enabled) || self.entries.iter().any(|entry| entry.installed.is_some())
@@ -910,7 +910,9 @@ impl LauncherUi {
             crate::icons::nightly_icon(ui, entry.app.id, entry.app.name, 48.0);
             ui.horizontal_wrapped(|ui| {
                 ui.add(egui::Label::new(crate::widgets::heading(entry.app.name, crate::theme::DIALOG_TITLE, tokens.ink_strong)).wrap());
-                crate::widgets::badge(ui, tl!("Nightly"), tokens.accent_ink);
+                let badge =
+                    if self.entry(entry.app.id).is_some_and(|stable| self.is_nightly_only(stable)) { tl!("Nightly only") } else { tl!("Nightly") };
+                crate::widgets::badge(ui, badge, tokens.accent_ink);
             });
         });
         if installed {

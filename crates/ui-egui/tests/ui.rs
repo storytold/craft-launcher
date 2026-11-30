@@ -198,6 +198,7 @@ fn events() -> Vec<Event> {
         });
     }
     ev.push(Event::Latest { app: "soundcraft".into(), latest: LatestRelease::None, from: Origin::ArtCraftApi });
+    ev.push(Event::Latest { app: "solidcraft".into(), latest: LatestRelease::None, from: Origin::ArtCraftApi });
     let installed = [("photocraft", "0.4.1"), ("lightcraft", "0.4.0"), ("wordcraft", "0.3.0"), ("effectcraft", "0.5.0")];
     for app in &SUITE {
         let inst = installed.iter().find(|(id, _)| *id == app.id).map(|(_, v)| Installed {
@@ -3905,9 +3906,13 @@ fn the_lead_picture_can_be_enlarged() {
 #[test]
 fn every_page_opens_and_pages_through_its_pictures() {
     let (mut h, _sent) = harness(ViewMode::Grid, egui::Theme::Dark, true);
-    // Tall enough to show all thirteen cards at once.
+    // Tall enough to show all cards at once, including nightly-only apps such as SoundCraft in `events()`.
     h.set_size(egui::vec2(1180.0, 3000.0));
-    h.run_steps(8);
+    h.run_steps(4);
+    if let Some(ui) = h.state_mut().as_mut() {
+        ui.settings.nightly_enabled = true;
+    }
+    h.run_steps(4);
     for d in &artcraft_launcher_core::details::DETAILS {
         let name = SUITE.iter().find(|a| a.id == d.id).map(|a| a.name).unwrap_or(d.id);
         h.get_by_label(&format!("{name} details")).scroll_to_me();
@@ -5137,4 +5142,31 @@ fn settings_without_app_management_is_one_column() {
         .collect();
     edges.dedup();
     assert!(!edges.is_empty() && edges.iter().all(|x| *x == edges[0]), "checkboxes start at {edges:?}");
+}
+
+/// An official app with no stable release is hidden until Developer Builds are enabled, and then
+/// shown as Nightly-only instead of Stable.
+#[test]
+fn nightly_only_app_is_hidden_when_off_and_shown_as_nightly_only_when_on() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1180.0, 2600.0));
+    h.run_steps(6);
+    {
+        let ui = h.state().as_ref().expect("launcher state");
+        assert!(!ui.settings.nightly_enabled);
+        assert!(!ui.visible_ids_for_test().contains(&"soundcraft"), "soundcraft has no stable release and must be hidden while nightly is off");
+    }
+    assert_eq!(h.query_all_by_label("Nightly only").count(), 0);
+
+    // Enabling Developer Builds reveals the app as Nightly-only with a path to Developer Builds.
+    if let Some(ui) = h.state_mut().as_mut() {
+        ui.settings.nightly_enabled = true;
+    }
+    h.run_steps(6);
+    {
+        let ui = h.state().as_ref().expect("launcher state");
+        assert!(ui.visible_ids_for_test().contains(&"soundcraft"), "soundcraft must appear once Developer Builds are enabled");
+    }
+    assert!(h.query_all_by_label("Nightly only").count() >= 1);
+    assert!(h.query_all_by_label("Available in Developer Builds").count() >= 1);
 }
