@@ -586,11 +586,15 @@ impl LauncherUi {
             icon_styles: icons.clone(),
         };
         if self.sent_options.as_ref() != Some(&options) {
-            // A style the user just picked belongs on the desktop too, not only in this grid.
+            // A style the user just picked belongs on the desktop too, not only in this grid. An
+            // app the backend has no style for yet (the hosted catalog added it) wears its own icon,
+            // as the backend assumes too.
             let changed: Vec<String> = match &self.sent_options {
-                Some(old) => {
-                    icons.iter().filter(|(id, style)| old.icon_styles.get(*id).copied() != Some(**style)).map(|(id, _)| id.to_string()).collect()
-                }
+                Some(old) => icons
+                    .iter()
+                    .filter(|(id, style)| old.icon_styles.get(*id).copied().unwrap_or_default() != **style)
+                    .map(|(id, _)| id.to_string())
+                    .collect(),
                 None => Vec::new(),
             };
             // Configure first: the styles the backend is about to apply come with it.
@@ -1502,6 +1506,39 @@ mod tests {
             Command::DownloadOrder(order) => Some(order.clone()),
             _ => None,
         })
+    }
+
+    /// The app lists of every `ApplyIcons` in `sent`, in the order they were sent.
+    fn icon_applies(sent: &RefCell<Vec<Command>>) -> Vec<Vec<String>> {
+        sent.borrow()
+            .iter()
+            .filter_map(|command| match command {
+                Command::ApplyIcons { apps } => Some(apps.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    /// An app the hosted catalog adds after the first frame is a new key in the icon styles. It
+    /// wears its own icon, so nothing is applied for it; a style the user really picks still is.
+    fn an_app_the_catalog_adds_on_its_own_icon_is_not_applied() {
+        let (mut launcher, sent, _ctx) = launcher();
+        launcher.configure();
+        let apps = artcraft_launcher_core::hosted_catalog::apps();
+        let added = apps.iter().find(|app| !app.has_alternate_icons()).expect("an app without alternates").id;
+        let drawn = apps.iter().find(|app| app.has_alternate_icons()).expect("an app with alternates");
+        // The backend was configured before the catalog knew `added`.
+        launcher.sent_options.as_mut().expect("configured on the first call").icon_styles.remove(added);
+        launcher.configure();
+        assert!(icon_applies(&sent).is_empty(), "{:?}", icon_applies(&sent));
+        let pack = artcraft_launcher_core::IconStyle::Pack(artcraft_launcher_core::icons::packs_for(drawn.id).next().expect("a pack").id);
+        launcher.settings.icon_style = pack;
+        launcher.configure();
+        let applies = icon_applies(&sent);
+        assert_eq!(applies.len(), 1, "{applies:?}");
+        assert!(applies[0].iter().any(|id| id == drawn.id), "{applies:?}");
+        assert!(!applies[0].iter().any(|id| id == added), "{applies:?}");
     }
 
     #[test]
