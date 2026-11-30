@@ -28,8 +28,9 @@ pub trait PackageFacts {
     /// SHA-256 (lower-case hex) of the root certificate of the chain Windows built while verifying
     /// `file`'s signature. An error when the signature doesn't verify.
     fn signing_root(&self, file: &Path) -> Result<String, String>;
-    /// Reject a known-revoked signing certificate using only Windows' cache. Required on every
-    /// provider: a caller starting the helper directly cannot be trusted to have checked it.
+    /// Require a successful revocation check using only Windows' cache: known-revoked and
+    /// unknown results both refuse. Required on every provider: a caller starting the helper
+    /// directly cannot be trusted to have checked it.
     fn check_revocation(&self, file: &Path) -> Result<(), String>;
     /// `file`'s `UpgradeCode` property, as written in the package.
     fn upgrade_code(&self, file: &Path) -> Result<String, String>;

@@ -112,8 +112,10 @@ redundant. Removing or "simplifying" one reopens it, so change them only with th
   through required `PackageFacts::check_revocation`, before reading the product or removing it,
   so starting the helper directly cannot bypass a known revocation. Every helper trust check is
   cache-only (`WTD_CACHE_ONLY_URL_RETRIEVAL` for the raw WinTrust root check); skipping revocation
-  alone does not prevent network retrieval. An unanswerable check (offline) continues with a
-  warning; that is a stated `shortcut:`, not a promise of fresh revocation information.
+  alone does not prevent network retrieval. An unknown or unavailable revocation result refuses
+  installation with an explanation, including when the helper is started directly. Only a
+  successful check permits installation; usable cached trust information still works offline.
+  A warning in the helper's log is not consent to accept an unverified revocation status.
 - **The helper installs a package only for the app it replaces:** Windows Installer's HKLM
   registration must link the package's UpgradeCode to every product being removed
   (`identity::check`). Our publisher signs every Craft app and the launcher, so the signature alone
