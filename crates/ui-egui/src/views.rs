@@ -71,8 +71,6 @@ enum Primary {
         checked: bool,
     },
     Open,
-    /// No stable release; open the separate Developer Builds (Nightly) destination.
-    OpenNightly,
     Download(String),
     Unavailable(&'static str),
 }
@@ -1040,11 +1038,7 @@ impl LauncherUi {
 
     fn primary_action(&self, entry: &AppEntry, status: &AppStatus) -> Primary {
         if self.is_nightly_only(entry) {
-            return if self.settings.nightly_enabled && self.nightly.destination_visible(self.settings.nightly_enabled) {
-                Primary::OpenNightly
-            } else {
-                Primary::Unavailable(tl!("Nightly only"))
-            };
+            return Primary::Unavailable(tl!("Nightly only"));
         }
         if !self.caps.manage_apps {
             let platform = self.platform;
@@ -1343,12 +1337,6 @@ impl LauncherUi {
             Primary::Open => {
                 if widgets::button(ui, tl!("Open"), Kind::Secondary, main_w).clicked() {
                     self.launch_app(id);
-                }
-            }
-            Primary::OpenNightly => {
-                if widgets::button(ui, tl!("Developer Builds"), Kind::Secondary, main_w).clicked() {
-                    self.nightly.active = true;
-                    self.detail = None;
                 }
             }
             Primary::Download(url) => {
