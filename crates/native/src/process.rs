@@ -830,14 +830,18 @@ pub fn is_running(path: &Path) -> bool {
 /// A process that only names `path` among its arguments (an AI app's wrapper around an MCP
 /// server) doesn't run from it. Nor does the app's command-line tool (`…-cli`): AI apps keep it
 /// running as their MCP server for as long as they are open, and a running program keeps its own
-/// copy while the app is replaced, so it needn't hold an update back (craft-launcher#1511).
+/// copy while the app is replaced, so it needn't hold an update back (craft-launcher#1511). The
+/// same goes for an app extension (`….appex`, such as a Finder thumbnailer), which macOS starts on
+/// its own whether the app is open or not.
 fn runs_from(command: &str, path: &str) -> bool {
     let Some(rest) = command.strip_prefix(path) else { return false };
     if !(rest.is_empty() || rest.starts_with(['/', ' '])) {
         return false;
     }
     let program = format!("{path}{}", rest.split(' ').next().unwrap_or_default());
-    !Path::new(&program).file_stem().and_then(OsStr::to_str).is_some_and(|stem| stem.ends_with("-cli"))
+    let program = Path::new(&program);
+    let extension = program.components().any(|c| c.as_os_str().to_str().is_some_and(|name| name.ends_with(".appex")));
+    !extension && !program.file_stem().and_then(OsStr::to_str).is_some_and(|stem| stem.ends_with("-cli"))
 }
 
 fn windows_system_program(relative: &str) -> Result<PathBuf, String> {
@@ -951,6 +955,15 @@ mod tests {
         }
         let _app = RunningProbe::start(&format!("{app}/Contents/MacOS/SolidCraft"), &[]);
         assert!(is_running(Path::new(&app)), "the app itself runs");
+    }
+
+    /// The system runs an app's extensions without the app, so they don't hold its update back.
+    #[test]
+    fn an_app_extension_is_not_the_app_running() {
+        let app = "/Applications/SolidCraft.app";
+        let thumbnailer = format!("{app}/Contents/PlugIns/SolidCraftThumbnail.appex/Contents/MacOS/solidcraft-thumbnail-extension");
+        assert!(!runs_from(&thumbnailer, app));
+        assert!(runs_from(&format!("{app}/Contents/MacOS/SolidCraft"), app), "the app itself runs");
     }
 }
 
