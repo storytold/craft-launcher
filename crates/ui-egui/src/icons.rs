@@ -93,9 +93,7 @@ pub fn artcraft_mark() -> ImageSource<'static> {
 }
 
 fn nightly_icon_revision(id: &str) -> &'static str {
-    artcraft_launcher_core::hosted_catalog::metadata(id)
-        .and_then(|m| m.nightly_icon_sha256.as_deref())
-        .unwrap_or("bundled")
+    artcraft_launcher_core::hosted_catalog::metadata(id).and_then(|m| m.nightly_icon_sha256.as_deref()).unwrap_or("bundled")
 }
 
 /// Deep-background nightly artwork: prefers the signed hosted catalog's nightly icon from

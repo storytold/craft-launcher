@@ -544,10 +544,8 @@ mod tests {
         record.nightly_icon_url = Some(format!("https://getartcraft.com/launcher-nightly-icons/examplecraft-{nightly_digest}.png"));
         record.nightly_icon_sha256 = Some(nightly_digest.clone());
         assert!(valid_record(&record));
-        let snapshot = VerifiedCatalog { records: vec![record], rejected_entries: 0 }.into_snapshot(
-            HashMap::from([("examplecraft".into(), icon.clone())]),
-            HashMap::from([("examplecraft".into(), icon.clone())]),
-        );
+        let snapshot = VerifiedCatalog { records: vec![record], rejected_entries: 0 }
+            .into_snapshot(HashMap::from([("examplecraft".into(), icon.clone())]), HashMap::from([("examplecraft".into(), icon.clone())]));
         assert_eq!(snapshot.apps.len(), SUITE.len() + 1);
         assert_eq!(snapshot.apps[0].id, "examplecraft");
         assert_eq!(snapshot.apps[0].repo, "storytold/examplecraft");
