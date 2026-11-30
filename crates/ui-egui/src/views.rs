@@ -71,6 +71,8 @@ enum Primary {
         checked: bool,
     },
     Open,
+    /// No stable release; open the separate Developer Builds (Nightly) destination.
+    OpenNightly,
     Download(String),
     Unavailable(&'static str),
 }
@@ -1037,6 +1039,13 @@ impl LauncherUi {
     }
 
     fn primary_action(&self, entry: &AppEntry, status: &AppStatus) -> Primary {
+        if self.is_nightly_only(entry) {
+            return if self.settings.nightly_enabled && self.nightly.destination_visible(self.settings.nightly_enabled) {
+                Primary::OpenNightly
+            } else {
+                Primary::Unavailable(tl!("Nightly only"))
+            };
+        }
         if !self.caps.manage_apps {
             let platform = self.platform;
             let url = entry.release().zip(platform).and_then(|(r, p)| {
@@ -1334,6 +1343,12 @@ impl LauncherUi {
             Primary::Open => {
                 if widgets::button(ui, tl!("Open"), Kind::Secondary, main_w).clicked() {
                     self.launch_app(id);
+                }
+            }
+            Primary::OpenNightly => {
+                if widgets::button(ui, tl!("Developer Builds"), Kind::Secondary, main_w).clicked() {
+                    self.nightly.active = true;
+                    self.detail = None;
                 }
             }
             Primary::Download(url) => {
@@ -1646,6 +1661,7 @@ pub(crate) fn version_line(e: &AppEntry, status: &AppStatus) -> String {
         (_, Some(i), None) => fmt(tl!("Version {version} installed"), &[("version", i)]),
         (_, None, None) if e.installed.is_some() => tl!("Installed").to_string(),
         (_, None, Some(l)) => format!("{}{released}", fmt(tl!("Version {latest}"), &[("latest", l)])),
+        (AppStatus::NoRelease, None, None) if e.app.has_separate_nightly_channel() => tl!("Available in Developer Builds").to_string(),
         (AppStatus::NoRelease, None, None) => tl!("No release published yet").to_string(),
         _ => " ".to_string(),
     }
