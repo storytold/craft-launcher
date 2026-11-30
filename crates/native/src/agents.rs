@@ -247,9 +247,7 @@ fn flatpak_entry(
         // invalidate its last known CLI. Rebuild the arguments with today's registry settings.
         _ => {
             let prior = previous.filter(|entry| {
-                entry.command == flatpak
-                    && entry.args.starts_with(&["run".into(), scope.clone()])
-                    && entry.args.ends_with(&[id.into(), "mcp".into()])
+                entry.command == flatpak && entry.args.starts_with(&["run".into(), scope.clone()]) && entry.args.ends_with(&[id.into(), "mcp".into()])
             })?;
             let command = prior.args.get(2)?;
             app.stems().any(|stem| *command == format!("--command={stem}-cli")).then(|| command.clone())?
