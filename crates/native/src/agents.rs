@@ -197,6 +197,8 @@ pub fn unregister(config: &Path, gateway: &Path) -> Result<(), String> {
 /// Every installed Craft app with a usable MCP command, in suite order.
 /// The backend supplies detection so tests can substitute their own installed copies.
 pub fn installed_apps(detect: impl Fn(&CraftApp) -> Option<artcraft_launcher_core::Installed>) -> Vec<AppEntry> {
+    #[cfg(target_os = "linux")]
+    let previous = mcp_dir().and_then(|dir| craft_ai_agents::load(&dir).ok().flatten()).map(|(apps, _)| apps).unwrap_or_default();
     artcraft_launcher_core::SUITE
         .iter()
         .filter_map(|app| {
@@ -207,7 +209,10 @@ pub fn installed_apps(detect: impl Fn(&CraftApp) -> Option<artcraft_launcher_cor
                 if crate::process::in_sandbox() {
                     return None;
                 }
-                return flatpak_entry(app, &installed, crate::process::which("flatpak")?, flatpak_agent_args(app));
+                let prior = previous.iter().find(|entry| entry.id == app.id);
+                return flatpak_entry(app, &installed, crate::process::which("flatpak")?, flatpak_agent_args(app).ok()?, prior, |info| {
+                    crate::process::run_command(info, "flatpak", std::time::Duration::from_secs(3))
+                });
             }
             native_entry(app, &installed.location)
         })
@@ -220,39 +225,68 @@ fn native_entry(app: &CraftApp, location: &str) -> Option<AppEntry> {
 }
 
 #[cfg(target_os = "linux")]
-fn flatpak_entry(app: &CraftApp, installed: &artcraft_launcher_core::Installed, flatpak: PathBuf, agent_args: Vec<String>) -> Option<AppEntry> {
+fn flatpak_entry(
+    app: &CraftApp,
+    installed: &artcraft_launcher_core::Installed,
+    flatpak: PathBuf,
+    agent_args: Vec<String>,
+    previous: Option<&AppEntry>,
+    probe: impl FnOnce(std::process::Command) -> Result<String, String>,
+) -> Option<AppEntry> {
     let id = installed.package.as_deref()?;
     let scope = crate::packages::flatpak_scope(installed.installation.as_deref());
     let mut info = crate::process::command(&flatpak);
     info.args(["info", &scope, "--show-location", id]);
-    let location = crate::process::run_command(info, "flatpak", std::time::Duration::from_secs(3)).ok()?;
-    let deployment = Path::new(location.trim());
-    if !deployment.is_absolute() {
-        return None;
-    }
-    // Inspect the deployment to confirm the CLI ships with this app, but run it through Flatpak
-    // so it gets the runtime and permissions of the installed package.
-    let bin = deployment.join("files/bin");
-    let cli = app.stems().map(|stem| format!("{stem}-cli")).find(|name| bin.join(name).is_file())?;
-    let mut args = vec!["run".into(), scope, format!("--command={cli}")];
+    let command = match probe(info) {
+        Ok(location) if Path::new(location.trim()).is_absolute() => {
+            let bin = Path::new(location.trim()).join("files/bin");
+            let cli = app.stems().map(|stem| format!("{stem}-cli")).find(|name| bin.join(name).is_file())?;
+            format!("--command={cli}")
+        }
+        // Detection still found this installation. A failed location probe alone doesn't
+        // invalidate its last known CLI. Rebuild the arguments with today's registry settings.
+        _ => {
+            let prior = previous.filter(|entry| {
+                entry.command == flatpak
+                    && entry.args.starts_with(&["run".into(), scope.clone()])
+                    && entry.args.ends_with(&[id.into(), "mcp".into()])
+            })?;
+            let command = prior.args.get(2)?;
+            app.stems().any(|stem| *command == format!("--command={stem}-cli")).then(|| command.clone())?
+        }
+    };
+    let mut args = vec!["run".into(), scope, command];
     args.extend(agent_args);
     args.extend([id.into(), "mcp".into()]);
     Some(AppEntry { id: app.id.into(), name: app.name.into(), command: flatpak, args })
 }
 
+#[cfg(target_os = "linux")]
+const FLATPAK_REGISTRY_OVERRIDE: &str = "AI agents are unavailable for this Flatpak app because CRAFT_MCP_DIR points to a custom registry.";
+
 /// Share the same agent consent with the Flatpak window and the CLI that talks to it. Flatpak
 /// uses a private XDG config directory, so expose only the registry directory, read-only.
 #[cfg(target_os = "linux")]
-pub(crate) fn flatpak_agent_args(app: &CraftApp) -> Vec<String> {
+pub(crate) fn flatpak_agent_args(app: &CraftApp) -> Result<Vec<String>, &'static str> {
     if crate::process::in_sandbox() || craft_ai_agents::known_name(app.id).is_none() || !flag_on() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    let (Some(config), Some(dir)) = (dirs::config_local_dir(), mcp_dir()) else { return Vec::new() };
-    flatpak_consent_args(&config, &dir).unwrap_or_default()
+    let Some(dir) = mcp_dir() else { return Ok(Vec::new()) };
+    let config = dirs::config_local_dir().ok_or(FLATPAK_REGISTRY_OVERRIDE)?;
+    let flags = std::env::var(craft_flags::ENV).ok();
+    flatpak_registry_args(&config, &dir, flags.as_deref())
 }
 
 #[cfg(target_os = "linux")]
-fn flatpak_consent_args(config: &Path, dir: &Path) -> Option<Vec<String>> {
+fn flatpak_registry_args(config: &Path, dir: &Path, flags: Option<&str>) -> Result<Vec<String>, &'static str> {
+    if dir != config.join("ArtCraft/mcp") {
+        return Err(FLATPAK_REGISTRY_OVERRIDE);
+    }
+    Ok(flatpak_consent_args(config, dir, flags).unwrap_or_default())
+}
+
+#[cfg(target_os = "linux")]
+fn flatpak_consent_args(config: &Path, dir: &Path, inherited_flags: Option<&str>) -> Option<Vec<String>> {
     // CRAFT_MCP_DIR can name an arbitrary folder. Only the dedicated default registry is shared.
     if !config.is_absolute() || dir != config.join("ArtCraft/mcp") {
         return None;
@@ -277,7 +311,15 @@ fn flatpak_consent_args(config: &Path, dir: &Path) -> Option<Vec<String>> {
         }
     }
     let path = registry.to_str()?;
-    Some(vec![format!("--filesystem={path}:ro"), format!("--env={DIR_ENV}={path}"), format!("--env={}={}", craft_flags::ENV, craft_flags::AI_MCP.id)])
+    // Flatpak replaces this environment variable wholesale. Keep the existing per-run overrides.
+    // The caller has already checked that they do not disable AI-MCP.
+    let mcp = &craft_flags::AI_MCP;
+    let flags = match inherited_flags.filter(|flags| !flags.is_empty()) {
+        Some(flags) if craft_flags::Flags::from_parts(None, Some(flags)).enabled(mcp) => flags.to_owned(),
+        Some(flags) => format!("{},{flags}", mcp.id),
+        None => mcp.id.to_owned(),
+    };
+    Some(vec![format!("--filesystem={path}:ro"), format!("--env={DIR_ENV}={path}"), format!("--env={}={flags}", craft_flags::ENV)])
 }
 
 /// The `-cli` binary beside a detected main executable, under any name the app has shipped as

@@ -3594,11 +3594,13 @@ impl Backend for NativeBackend {
                     return;
                 };
                 let result = match self.installed(&app) {
-                    Some(inst) => install::launch(def, &inst, &self.paths, &args),
+                    Some(inst) => install::launch_with_notice(def, &inst, &self.paths, &args),
                     None => Err(format!("{} isn't installed", def.name)),
                 };
-                if let Err(e) = result {
-                    self.shared.emit(Event::JobFinished { app, result: Err(e) });
+                match result {
+                    Ok(Some(message)) => self.shared.emit(Event::Notice { app, result: Err(message.into()) }),
+                    Ok(None) => {}
+                    Err(e) => self.shared.emit(Event::JobFinished { app, result: Err(e) }),
                 }
             }
             Command::Reveal { app } => {
