@@ -47,27 +47,6 @@ pub fn apply(app: &CraftApp, style: IconStyle, installed: Option<&Installed>, pa
     }
 }
 
-/// The app's own icon, as bundled in `assets/app-icons` (the 128 px PNG each app's repository
-/// publishes). `None` for a name that isn't a Craft App.
-pub fn own_png(id: &str) -> Option<&'static [u8]> {
-    Some(match id {
-        "photocraft" => include_bytes!("../../../assets/app-icons/photocraft.png"),
-        "vectorcraft" => include_bytes!("../../../assets/app-icons/vectorcraft.png"),
-        "filmcraft" => include_bytes!("../../../assets/app-icons/filmcraft.png"),
-        "lightcraft" => include_bytes!("../../../assets/app-icons/lightcraft.png"),
-        "pdfcraft" => include_bytes!("../../../assets/app-icons/pdfcraft.png"),
-        "effectcraft" => include_bytes!("../../../assets/app-icons/effectcraft.png"),
-        "designcraft" => include_bytes!("../../../assets/app-icons/designcraft.png"),
-        "wordcraft" => include_bytes!("../../../assets/app-icons/wordcraft.png"),
-        "deckcraft" => include_bytes!("../../../assets/app-icons/deckcraft.png"),
-        "gridcraft" => include_bytes!("../../../assets/app-icons/gridcraft.png"),
-        "cadcraft" => include_bytes!("../../../assets/app-icons/cadcraft.png"),
-        "soundcraft" => include_bytes!("../../../assets/app-icons/soundcraft.png"),
-        "figcraft" => include_bytes!("../../../assets/app-icons/figcraft.png"),
-        _ => return None,
-    })
-}
-
 /// The master render, decoded. Resizing it to each size an OS asks for reads it once.
 #[cfg(any(target_os = "linux", target_os = "freebsd", windows))]
 fn decoded(png: &[u8]) -> Result<image::RgbaImage, String> {
@@ -98,9 +77,10 @@ mod theme {
     use std::path::{Path, PathBuf};
     use std::time::Duration;
 
+    use artcraft_launcher_core::catalog::app_icon_png;
     use artcraft_launcher_core::{CraftApp, IconStyle};
 
-    use super::{artwork, decoded, own_png, png_of};
+    use super::{artwork, decoded, png_of};
 
     /// The sizes the theme's fixed folders are filled at. The master render is 512 px, so nothing
     /// is ever enlarged.
@@ -141,7 +121,7 @@ mod theme {
             match &source {
                 Some(source) => crate::paths::write_atomic(&path, &png_of(source, size)?)?,
                 None if size == OWN_SIZE => {
-                    if let Some(png) = own_png(app.id) {
+                    if let Some(png) = app_icon_png(app.id) {
                         crate::paths::write_atomic(&path, png)?;
                     }
                 }
@@ -246,17 +226,25 @@ mod windows {
         if !folder.is_dir() {
             return Ok(());
         }
+        let ours = paths.data.join("icons").join(format!("{}.ico", app.id));
         let icon = match artwork(app, style) {
             Some(art) => {
-                let file = paths.data.join("icons").join(format!("{}.ico", app.id));
-                crate::paths::write_atomic(&file, &ico(art.png)?)?;
-                file
+                crate::paths::write_atomic(&ours, &ico(art.png)?)?;
+                ours.clone()
             }
+            // No shortcut was ever pointed at an icon of ours, so they all still show the exe's
+            // own: nothing to put back, and no script host starts on an ordinary install or update
+            // (docs/incident-2026-10-windows-antivirus.md).
+            None if !ours.is_file() => return Ok(()),
             // Back to the exe's own embedded icon, where the app's installer points the shortcuts.
             None => exe.clone(),
         };
         let script = script(&exe, &folder, &icon, &shortcut_roots());
         crate::process::run("powershell", &["-NoProfile", "-NonInteractive", "-Command", &script], Duration::from_secs(180))?;
+        if icon == exe {
+            // Every shortcut shows the exe's icon again: ours is no longer pointed at.
+            let _ = std::fs::remove_file(&ours);
+        }
         // The shell holds shortcut icons in memory; this makes it read them again now rather than
         // at the next sign-in. Best effort.
         let _ = crate::process::capture("ie4uinit.exe", &["-show"], Duration::from_secs(30));
