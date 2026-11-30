@@ -1,0 +1,3599 @@
+//! Pre-release discovery and consent. The same backend contract owns all side effects.
+
+use artcraft_launcher_core::Platform;
+use artcraft_launcher_core::protocol::{Backend, BackendOptions, Command, Event, JobPhase, LatestRelease, NightlyOperation, NightlyStatus};
+use egui::{RichText, Ui};
+use std::collections::BTreeMap;
+
+use crate::app::{LauncherUi, UiAction};
+use crate::model::AppEntry;
+use crate::settings::Settings;
+use crate::theme::Tokens;
+
+// Nightly tags encode a build calendar day, not a publication instant. Do not pass this
+// through local_time: changing time zones must never change a build's identity.
+fn nightly_build_date(text: &str) -> Option<(i64, u32, u32)> {
+    let version = artcraft_launcher_core::version::parse(text)?;
+    let parts: Vec<_> = version.pre.as_str().split('.').collect();
+    let [channel, date, run, attempt, revision] = parts.as_slice() else { return None };
+    if *channel != "nightly"
+        || date.len() != 8
+        || !date.bytes().all(|c| c.is_ascii_digit())
+        || !run.parse::<u64>().is_ok_and(|n| n > 0)
+        || !attempt.parse::<u64>().is_ok_and(|n| n > 0)
+        || revision.len() != 13
+        || !revision.starts_with('g')
+        || !revision[1..].bytes().all(|c| c.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    let year: i64 = date.get(..4)?.parse().ok()?;
+    let month: u32 = date.get(4..6)?.parse().ok()?;
+    let day: u32 = date.get(6..)?.parse().ok()?;
+    if year == 0 {
+        return None;
+    }
+    let at = artcraft_launcher_core::time::parse_rfc3339(&format!("{year:04}-{month:02}-{day:02}T00:00:00Z"))?;
+    // The shared parser tolerates days beyond a month's length; reject their rollover.
+    (artcraft_launcher_core::time::civil_from_unix(at) == (year, month, day)).then_some((year, month, day))
+}
+
+fn nightly_date_label(version: &str, language: crate::i18n::Lang) -> Option<String> {
+    let (year, month, day) = nightly_build_date(version)?;
+    Some(crate::i18n::fmt(
+        crate::i18n::tr(language, "{month}/{day}/{year}"),
+        &[("month", &month.to_string()), ("day", &day.to_string()), ("year", &year.to_string())],
+    ))
+}
+
+fn nightly_release_version(entry: &AppEntry) -> Option<String> {
+    let Some(LatestRelease::Found(release)) = &entry.latest else { return None };
+    // The immutable tag is authoritative; a cached parsed field is only a convenience.
+    Some(artcraft_launcher_core::version::parse(&release.tag).map_or_else(|| release.tag.clone(), |version| version.to_string()))
+}
+
+/// The card's caption and progress for a running Nightly job, in the same words as other jobs.
+fn nightly_job_progress(phase: JobPhase) -> (Option<f32>, String) {
+    match phase {
+        JobPhase::Downloading { done, total } if total > 0 => (
+            Some(done as f32 / total as f32),
+            crate::fmt(
+                tl!("Downloading {done} of {total}"),
+                &[("done", &crate::widgets::human_bytes(done)), ("total", &crate::widgets::human_bytes(total))],
+            ),
+        ),
+        JobPhase::Downloading { .. } | JobPhase::Reconnecting { .. } => (None, tl!("Downloading…").to_string()),
+        JobPhase::Verifying => (None, tl!("Verifying…").to_string()),
+        JobPhase::Queued => (None, tl!("Waiting for another download…").to_string()),
+        JobPhase::Waiting => (None, tl!("Waiting for other installs…").to_string()),
+        JobPhase::Installing => (None, tl!("Installing…").to_string()),
+        JobPhase::Removing => (None, tl!("Removing…").to_string()),
+    }
+}
+
+/// The line the Developer Builds page shows while a catalog hold (a server backoff or the ArtCraft
+/// throttle) is holding the next check back. Developer Builds discovery never asks GitHub, so it
+/// uses the stable page's neutral short wording. `None` when there is no hold in the future.
+fn held_back_line(until: Option<i64>, now: i64) -> Option<String> {
+    use crate::i18n::fmt;
+    let until = until.filter(|until| *until > now)?;
+    let (hour, minute) = crate::local_time::clock(until);
+    Some(fmt(tl!("Next check at {time}"), &[("time", &format!("{hour:02}:{minute:02}"))]))
+}
+
+fn nightly_ago(at: i64, now: i64) -> String {
+    use crate::i18n::tn;
+    use artcraft_launcher_core::time::{TimeAgo, ago_kind};
+    match ago_kind(at, now) {
+        TimeAgo::JustNow => tl!("just now").into(),
+        TimeAgo::Minutes(n) => tn(n, "{n} min ago", "{n} min ago"),
+        TimeAgo::Hours(n) => tn(n, "{n} h ago", "{n} h ago"),
+        TimeAgo::Yesterday => tl!("yesterday").into(),
+        TimeAgo::Days(n) => tn(n, "{n} day ago", "{n} days ago"),
+        TimeAgo::Date(at) => crate::views::date_text(at),
+    }
+}
+
+fn retry_line(retry_at: Option<i64>, now: i64) -> Option<String> {
+    let at = retry_at.filter(|at| *at > now)?;
+    let minutes = at.saturating_sub(now).saturating_add(59) / 60;
+    Some(crate::fmt(tl!("Retry available in {minutes} min"), &[("minutes", &minutes.to_string())]))
+}
+
+fn check_problem(entry: &AppEntry, status: &NightlyStatus, now: i64, tokens: &Tokens) -> Option<(&'static str, egui::Color32)> {
+    // A build's descriptor wait is why its Install is held; Check details shows until when.
+    if status.message.is_some()
+        || matches!(entry.latest, Some(LatestRelease::Failed(_)))
+        || status.verification_retry_at.is_some_and(|until| now < until)
+    {
+        return Some((tl!("Couldn’t verify the latest build."), tokens.bad));
+    }
+    if status.current_verified_at(now).is_none() {
+        return if status.verified_at.is_some() {
+            Some((tl!("Build info is outdated."), tokens.warn))
+        } else {
+            status.attempted_at.map(|_| (tl!("No verified build information."), tokens.muted))
+        };
+    }
+    match &entry.latest {
+        Some(LatestRelease::Found(_)) if entry.installable != Some(true) && !nightly_install_is_redundant(entry) => {
+            Some((tl!("This build can’t be installed."), tokens.warn))
+        }
+        None => Some((tl!("No verified build information."), tokens.muted)),
+        _ => None,
+    }
+}
+
+fn nightly_check_details_id() -> egui::Id {
+    egui::Id::unique("nightly-check-details-popup")
+}
+
+fn scroll_check_details(ui: &Ui, trigger: &egui::Response, line: f32, page: f32) {
+    ui.memory_mut(|memory| {
+        memory.set_focus_lock_filter(trigger.id, egui::EventFilter { vertical_arrows: true, ..Default::default() });
+    });
+    let delta = ui.input_mut(|input| {
+        let mut delta = 0.0;
+        for (key, distance) in [(egui::Key::ArrowUp, line), (egui::Key::ArrowDown, -line), (egui::Key::PageUp, page), (egui::Key::PageDown, -page)] {
+            if input.consume_key(egui::Modifiers::NONE, key) {
+                delta += distance;
+            }
+        }
+        delta
+    });
+    if delta != 0.0 {
+        ui.scroll_with_delta_animation(egui::vec2(0.0, delta), egui::style::ScrollAnimation::none());
+    }
+}
+
+pub(crate) const NIGHTLY_INTRO_TEMPLATE: &str =
+    "The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.";
+pub(crate) const NIGHTLY_INTRO_WARNING: &str = "It may have bugs, performance and stability issues, and unfinished work.";
+
+fn nightly_intro(ui: &mut Ui, tokens: &Tokens) {
+    let paragraph = crate::i18n::t(NIGHTLY_INTRO_TEMPLATE);
+    let warning = crate::i18n::t(NIGHTLY_INTRO_WARNING);
+    let mut job = egui::text::LayoutJob::default();
+    let normal = egui::TextFormat::simple(egui::TextStyle::Body.resolve(ui.style()), tokens.ink);
+    // Keep the existing translated paragraph until both annotated replacements are localized.
+    let use_original = crate::i18n::current() != crate::i18n::Lang::EN && (paragraph == NIGHTLY_INTRO_TEMPLATE || warning == NIGHTLY_INTRO_WARNING);
+    if let Some((before, after)) = paragraph.split_once("{warning}").filter(|_| !use_original) {
+        let emphasis = egui::TextFormat { font_id: egui::FontId::new(normal.font_id.size, crate::theme::bold()), ..normal.clone() };
+        job.append(before.trim_end(), 0.0, normal.clone());
+        job.append("\n", 0.0, normal.clone());
+        job.append(warning, 0.0, emphasis);
+        job.append(after, 0.0, normal);
+    } else {
+        job.append(tl!("The developer channel is updated automatically every night with the latest code. It may have bugs, performance and stability issues, and unfinished work. Please use the stable channel for important work."), 0.0, normal);
+    }
+    job.wrap.max_width = ui.available_width().min(600.0);
+    ui.label(ui.painter().layout_job(job));
+}
+
+fn nightly_status_times(ui: &mut Ui, status: &NightlyStatus, now: i64) {
+    let time = |ui: &mut Ui, template, at| {
+        let text = crate::fmt(template, &[("ago", &nightly_ago(at, now))]);
+        let style = RichText::new(text).small().monospace().color(Tokens::get(ui.ctx()).muted);
+        ui.add(egui::Label::new(style).wrap());
+    };
+    if let Some(at) = status.verified_at {
+        time(ui, tl!("Last verified: {ago}"), at);
+    }
+    if let Some(at) = status.attempted_at.filter(|at| Some(*at) != status.verified_at) {
+        time(ui, tl!("Last attempt: {ago}"), at);
+    }
+    if let Some(line) = retry_line(status.retry_at.into_iter().chain(status.verification_retry_at).max(), now) {
+        ui.add(egui::Label::new(line).wrap());
+    }
+}
+
+fn build_identity(ui: &mut Ui, version: Option<&str>, date_key: &str, plain: &str, tokens: &Tokens) {
+    let label = version
+        .and_then(|version| nightly_date_label(version, crate::i18n::current()))
+        .map_or_else(|| plain.to_owned(), |date| crate::fmt(date_key, &[("date", &date)]));
+    ui.add(egui::Label::new(RichText::new(label).color(tokens.ink)).wrap());
+    if let Some(version) = version {
+        // A build identifier is not prose: use the available line instead of breaking
+        // at the first hyphen. Keep the entire value selectable and in the accessibility tree.
+        let mut job = egui::text::LayoutJob::simple(version.into(), egui::TextStyle::Small.resolve(ui.style()), tokens.muted, ui.available_width());
+        job.wrap.break_anywhere = true;
+        ui.add(egui::Label::new(job).wrap().selectable(true));
+    }
+}
+
+// Compare the immutable tag, not the cached parsed version. An unknown build is
+// neither a known redundant install nor a proven upgrade.
+fn nightly_update_available(entry: &AppEntry) -> Option<bool> {
+    let installed = entry.installed.as_ref()?.version.as_ref()?;
+    let Some(LatestRelease::Found(release)) = &entry.latest else { return None };
+    let latest = artcraft_launcher_core::version::parse(&release.tag)?;
+    nightly_build_date(&release.tag)?;
+    nightly_build_date(&installed.to_string())?;
+    Some(artcraft_launcher_core::version::is_update(&latest, installed))
+}
+
+fn nightly_install_is_redundant(entry: &AppEntry) -> bool {
+    nightly_update_available(entry) == Some(false)
+}
+
+fn nightly_failure(app: &str, reason: &str, template: &str) -> String {
+    let name = artcraft_launcher_core::CraftApp::by_id(app).map_or(app, |app| app.name);
+    crate::fmt(template, &[("app", name), ("reason", &crate::i18n::msg(reason))])
+}
+
+pub(crate) struct NightlyState {
+    backend: Option<Box<dyn Backend>>,
+    /// New builds can be discovered and installed here: the platform's signing trust is
+    /// configured. Copies already installed are managed either way.
+    available: bool,
+    pub active: bool,
+    pub consent_open: bool,
+    consent_focus: bool,
+    return_focus: Option<egui::Id>,
+    return_settings: bool,
+    focus_tab: bool,
+    pub entries: Vec<AppEntry>,
+    options: Option<BackendOptions>,
+    checked_at: Option<i64>,
+    /// When the launcher's own GitHub budget will let the next sweep ask again, from the backend's
+    /// `CheckFinished`. The page says it is waiting for GitHub instead of reporting "nothing found".
+    held_back_until: Option<i64>,
+    attempted_at: Option<i64>,
+    // Request throttling is not evidence that Native actually attempted a lookup.
+    requested_at: Option<i64>,
+    statuses: BTreeMap<String, NightlyStatus>,
+    checking: bool,
+    // Only live check failures, never replayed statuses, should raise a toast.
+    check_failure: Option<String>,
+    storage_notices: Vec<(String, String)>,
+    scheduling_error: Option<(String, String)>,
+    uninstall: Option<String>,
+    uninstall_focus: bool,
+}
+
+impl NightlyState {
+    pub fn new(backend: Option<Box<dyn Backend>>, platform: Option<Platform>) -> Self {
+        // Without a nightly context the page already says installation is unavailable.
+        let available = backend.as_ref().is_none_or(|backend| backend.nightly_available());
+        Self {
+            backend,
+            available,
+            active: false,
+            consent_open: false,
+            consent_focus: false,
+            return_focus: None,
+            return_settings: false,
+            focus_tab: false,
+            entries: artcraft_launcher_core::hosted_catalog::apps()
+                .iter()
+                .filter(|app| app.has_separate_nightly_channel() && platform.is_none_or(|p| app.runs_on(p.os)))
+                .map(AppEntry::new)
+                .collect(),
+            options: None,
+            checked_at: None,
+            held_back_until: None,
+            attempted_at: None,
+            requested_at: None,
+            statuses: BTreeMap::new(),
+            checking: false,
+            check_failure: None,
+            storage_notices: Vec::new(),
+            scheduling_error: None,
+            uninstall: None,
+            uninstall_focus: false,
+        }
+    }
+
+    // Initial discovery lives only in Settings. Retained installations keep a management
+    // destination after switching off; hiding it would strand Open/Reveal/Uninstall.
+    pub(crate) fn destination_visible(&self, enabled: bool) -> bool {
+        // Errors, including unusable Pre-Release storage, never stand in for consent; once
+        // consent is given the page shows them as scoped errors.
+        self.discovering(enabled) || self.entries.iter().any(|entry| entry.installed.is_some())
+    }
+
+    /// Whether new builds are looked for and offered: consent, on a platform that can verify them.
+    fn discovering(&self, enabled: bool) -> bool {
+        enabled && self.available
+    }
+
+    pub(crate) fn available(&self) -> bool {
+        self.available
+    }
+
+    pub fn busy(&self) -> bool {
+        self.backend.as_ref().is_some_and(|backend| backend.has_active_jobs()) || self.entries.iter().any(|entry| entry.job.is_some())
+    }
+
+    pub(crate) fn can_install(&self, entry: &AppEntry, enabled: bool, now: i64) -> bool {
+        let status = enabled.then(|| self.statuses.get(entry.app.id)).flatten();
+        // A date, cached result or retained copy is not an installation capability.
+        // The existing UI offer gate is unchanged and Native still revalidates.
+        let needs_verification = status.and_then(|status| status.current_verified_at(now)).is_none();
+        // A descriptor wait holds Install by this clock until it ends; Native's eligibility stays the
+        // package answer, so Install returns at the deadline without another event.
+        let verification_held = status.and_then(|status| status.verification_retry_at).is_some_and(|until| now < until);
+        enabled
+            && !nightly_install_is_redundant(entry)
+            && matches!(entry.latest, Some(LatestRelease::Found(_)))
+            && entry.installable == Some(true)
+            && !needs_verification
+            && !verification_held
+    }
+
+    /// Installed developer builds that are currently eligible to update automatically.
+    pub(crate) fn auto_update_candidates(&self, settings: &Settings) -> Vec<(String, artcraft_launcher_core::Release)> {
+        let Some(backend) = self.backend.as_ref() else { return Vec::new() };
+        let enabled = self.discovering(settings.nightly_enabled);
+        if !enabled {
+            return Vec::new();
+        }
+        let now = backend.now();
+        self.entries
+            .iter()
+            .filter(|entry| {
+                nightly_update_available(entry) == Some(true)
+                    && entry.job.is_none()
+                    && self.uninstall.as_deref() != Some(entry.app.id)
+                    && self.can_install(entry, enabled, now)
+            })
+            .filter_map(|entry| {
+                let Some(LatestRelease::Found(offer)) = &entry.latest else { return None };
+                Some((entry.app.id.to_string(), offer.clone()))
+            })
+            .collect()
+    }
+
+    pub fn configure(&mut self, settings: &Settings) {
+        let options = BackendOptions {
+            kinds: settings.nightly_preferred_kinds(),
+            nightly_enabled: self.discovering(settings.nightly_enabled),
+            simultaneous_downloads: settings.simultaneous_downloads,
+            ..Default::default()
+        };
+        if self.options.as_ref() != Some(&options) {
+            if let Some(backend) = &mut self.backend {
+                backend.send(Command::Configure(options.clone()));
+            }
+            self.options = Some(options);
+        }
+    }
+
+    pub fn send(&mut self, command: Command, enabled: bool) {
+        if !self.discovering(enabled)
+            && matches!(
+                &command,
+                Command::Install { .. }
+                    | Command::InstallOffer { .. }
+                    | Command::InstallChosen { .. }
+                    | Command::InstallAll { .. }
+                    | Command::Replace { .. }
+                    | Command::CheckForUpdates { .. }
+            )
+        {
+            return; // Consent is not inferred from installed copies or from an old pending click.
+        }
+        if let Some(backend) = &mut self.backend {
+            if matches!(&command, Command::CheckForUpdates { .. }) {
+                self.requested_at = Some(backend.now());
+            }
+            backend.send(command);
+        }
+    }
+
+    pub fn logic(&mut self, settings: &Settings) -> Vec<String> {
+        let mut failure_toasts = Vec::new();
+        self.configure(settings);
+        let events = self.backend.as_mut().map_or_else(Vec::new, |backend| backend.poll());
+        for event in events {
+            match event {
+                Event::CheckStarted => {
+                    self.checking = true;
+                    self.check_failure = None;
+                    self.held_back_until = None;
+                }
+                Event::CheckFinished { rate_limited_until, .. } => {
+                    if let Some(failure) = self.check_failure.take()
+                        && settings.nightly_enabled
+                    {
+                        failure_toasts.push(failure);
+                    }
+                    self.checking = false;
+                    // Only a launcher-budget hold is worth saying out loud on this page: a server's
+                    // own backoff arrives through each app's status.
+                    self.held_back_until = rate_limited_until;
+                }
+                Event::NightlyStatus { app, mut status } => {
+                    if self.entries.iter().any(|entry| entry.app.id == app) {
+                        status.message = status.message.map(|message| message.chars().take(512).collect());
+                        self.statuses.insert(app, status);
+                        self.attempted_at = self.statuses.values().filter_map(|status| status.attempted_at).max();
+                        self.checked_at = self.statuses.values().filter_map(|status| status.verified_at).max();
+                    }
+                }
+                Event::Latest { app, mut latest, from } => {
+                    // An in-flight check can finish after consent is withdrawn. It must not
+                    // create discoveries or replace the retained local-management presentation.
+                    if self.available
+                        && settings.nightly_enabled
+                        && let Some(entry) = self.entries.iter_mut().find(|e| e.app.id == app)
+                    {
+                        if let LatestRelease::Failed(why) = &mut latest {
+                            *why = why.chars().take(512).collect();
+                            if self.checking && self.check_failure.is_none() {
+                                self.check_failure = Some(nightly_failure(&app, why, tl!("Couldn’t check {app} for updates: {reason}")));
+                            }
+                            let status = self.statuses.entry(app).or_default();
+                            status.stale = true;
+                            status.message = Some(why.clone());
+                            entry.installable = Some(false);
+                        }
+                        if !(matches!(latest, LatestRelease::Failed(_)) && matches!(entry.latest, Some(LatestRelease::Found(_)))) {
+                            entry.latest = Some(latest);
+                            entry.origin = Some(from);
+                        }
+                    }
+                }
+                Event::Detected { app, installed } => {
+                    if let Some(entry) = self.entries.iter_mut().find(|e| e.app.id == app) {
+                        entry.installed = installed;
+                        entry.detected = true;
+                    }
+                }
+                Event::Installable { app, installable } => {
+                    if let Some(entry) = self.entries.iter_mut().find(|e| e.app.id == app) {
+                        entry.installable = Some(self.available && settings.nightly_enabled && installable);
+                    }
+                }
+                Event::Progress { app, phase } => {
+                    if let Some(entry) = self.entries.iter_mut().find(|entry| entry.app.id == app) {
+                        entry.job = Some(phase);
+                    }
+                }
+                Event::NightlyJobFinished { app, operation, result } => {
+                    // Reserved completions are queued before the next job can report progress.
+                    // Open never reports a phase of its own.
+                    if operation != NightlyOperation::Open
+                        && let Some(entry) = self.entries.iter_mut().find(|entry| entry.app.id == app)
+                    {
+                        entry.job = None;
+                    }
+                    if let Err(why) = result {
+                        failure_toasts.push(nightly_job_failure(&app, operation, &why));
+                    }
+                }
+                Event::NightlyJobRefused { app, operation, error } => {
+                    failure_toasts.push(nightly_job_failure(&app, operation, &error));
+                }
+                Event::NightlyRevealFailed { app, error } => {
+                    failure_toasts.push(nightly_failure(&app, &error, tl!("Couldn’t show the {app} developer build: {reason}")));
+                }
+                Event::NightlyScheduling { app, result } => {
+                    self.scheduling_error = result.err().map(|why| (app, why));
+                }
+                // Local storage refusals do not recover just because discovery works again.
+                Event::Notice { app, result: Err(why) } if !self.storage_notices.iter().any(|(old_app, old)| *old_app == app && *old == why) => {
+                    self.storage_notices.push((app, why));
+                    if self.storage_notices.len() > 4 {
+                        self.storage_notices.remove(0);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(backend) = &mut self.backend else { return failure_toasts };
+        // Nightly asks on its own hourly clock, independent of Stable's preference; the backend
+        // decides which apps are due. Poll persisted metadata before requesting work; Native remains
+        // the final gate, including the budget, server backoff and manual request coalescing.
+        let now = backend.now();
+        // Like Native, treat an attempt in the future after clock rollback as stale.
+        let hourly_due = self.attempted_at.is_none_or(|at| now < at || now.saturating_sub(at) >= 60 * 60);
+        // A hold the launcher's own budget imposed decides the next check by itself: while it runs,
+        // nothing is asked even if the hourly gate would say yes; once it passes, ask at once rather
+        // than wait out the hour of a sweep that never ran. Consent, coalescing and server backoff
+        // still guard the request. A sweep that completed without a hold keeps the hourly gate.
+        // A signed offer or omission that expired after its last check is revalidated without
+        // waiting out the hour, by Native's own rule: only once its last attempt is a minute old,
+        // and only until an attempt lands after the expiry. A catalog hold still decides first.
+        let expiry_due = self.statuses.values().any(|status| {
+            status.valid_until.is_some_and(|until| now > until && status.attempted_at.is_none_or(|at| at <= until && now.saturating_sub(at) >= 60))
+        });
+        let due = match self.held_back_until {
+            Some(until) => now >= until,
+            None => hourly_due || expiry_due,
+        };
+        // Unacknowledged requests are coalesced briefly, not treated as actual attempts.
+        // A future request permits one replacement, which resets this baseline to now.
+        let request_allowed = self.requested_at.is_none_or(|at| now < at || now.saturating_sub(at) >= 60);
+        let retry_allowed = self.statuses.values().all(|status| status.retry_at.is_none_or(|at| now >= at));
+        if self.available && settings.nightly_enabled && !self.checking && due && request_allowed && retry_allowed {
+            // A request is not a successful verification, including when Native coalesces it.
+            self.requested_at = Some(now);
+            // The hold has been answered: a fresh hold, if any, arrives with the next CheckFinished.
+            self.held_back_until = None;
+            backend.send(Command::CheckForUpdates { force: false });
+        }
+        failure_toasts
+    }
+}
+
+fn nightly_job_failure(app: &str, operation: NightlyOperation, why: &str) -> String {
+    let label = match operation {
+        NightlyOperation::Open => tl!("Couldn’t open the {app} developer build: {reason}"),
+        NightlyOperation::Install => tl!("Couldn’t finish installing the {app} developer build: {reason}"),
+        NightlyOperation::Uninstall => tl!("Couldn’t finish uninstalling the {app} developer build: {reason}"),
+    };
+    nightly_failure(app, why, label)
+}
+
+impl LauncherUi {
+    pub(crate) fn open_nightly_consent(&mut self, return_focus: egui::Id) {
+        self.nightly.consent_open = true;
+        self.nightly.consent_focus = true;
+        self.nightly.return_focus = Some(return_focus);
+        self.nightly.return_settings = matches!(self.dialog, Some(crate::app::Dialog::Settings));
+    }
+
+    /// Width reserved in the top bar, before decorative caption text gets space.
+    /// Clearing stale active state here also handles removal of the final retained copy.
+    pub(crate) fn channel_navigation_width(&mut self, ui: &Ui) -> Option<f32> {
+        if !self.nightly.destination_visible(self.settings.nightly_enabled) {
+            self.nightly.active = false;
+            self.nightly.focus_tab = false;
+            return None;
+        }
+        let width: f32 = [tl!("Stable"), tl!("Developer Builds")].iter().map(|label| channel_label_width(ui, label)).sum();
+        Some(width)
+    }
+
+    pub(crate) fn channel_navigation(&mut self, ui: &mut Ui) {
+        let tab = channel_switch(ui, &mut self.nightly.active, [tl!("Stable"), tl!("Developer Builds")]);
+        if self.nightly.focus_tab {
+            tab.request_focus();
+            self.nightly.focus_tab = false;
+        }
+    }
+
+    /// Align the actions to the title's right when their translated labels fit.
+    /// Allocate left to right so visual and keyboard order remain the same.
+    fn nightly_page_heading(&mut self, ui: &mut Ui, tokens: &Tokens) {
+        let intro = |ui: &mut Ui| {
+            ui.heading(tl!("Developer Builds"));
+            ui.add_space(crate::theme::PAD / 3.0);
+            nightly_intro(ui, tokens);
+        };
+        if !self.nightly.discovering(self.settings.nightly_enabled) {
+            intro(ui);
+            return;
+        }
+        let style = stock_button_style(ui).atom_layout;
+        let width = [tl!("Check for updates"), tl!("Turn off developer builds")]
+            .iter()
+            .map(|s| ui.painter().layout_no_wrap((*s).into(), style.text_style.font_id.clone(), tokens.ink).size().x)
+            .fold(0.0, f32::max)
+            + style.frame.total_margin().sum().x;
+        let gap = crate::theme::COLUMN_GAP;
+        let text_width = ui.available_width() - gap - width;
+        if text_width >= crate::views::CARD_MIN_W {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                let text = ui.vertical(|ui| {
+                    ui.set_width(text_width);
+                    intro(ui);
+                });
+                ui.vertical(|ui| {
+                    ui.set_width(width);
+                    let stack = 2.0 * ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
+                    ui.add_space(((text.response.rect.height() - stack) / 2.0).max(0.0));
+                    self.nightly_page_actions(ui, width);
+                });
+            });
+        } else {
+            intro(ui);
+            self.nightly_page_actions(ui, width.min(ui.available_width()));
+        }
+    }
+
+    fn nightly_page_actions(&mut self, ui: &mut Ui, width: f32) {
+        let now = self.nightly.backend.as_ref().map_or(0, |backend| backend.now());
+        let retry_allowed = self.nightly.statuses.values().all(|status| status.retry_at.is_none_or(|at| now >= at));
+        if ui
+            .add_enabled(!self.nightly.checking && retry_allowed, egui::Button::new(tl!("Check for updates")).min_size(egui::vec2(width, 0.0)))
+            .clicked()
+        {
+            self.act(UiAction::NightlyCommand(Command::CheckForUpdates { force: true }));
+        }
+        if ui.add(egui::Button::new(tl!("Turn off developer builds")).min_size(egui::vec2(width, 0.0))).clicked() {
+            self.act(UiAction::NightlyConsent(false));
+        }
+    }
+
+    fn nightly_check_status(&self, now: i64) -> Option<String> {
+        if self.nightly.checking {
+            return Some(tl!("Checking for updates…").into());
+        }
+        let mut current = 0;
+        let mut oldest = None::<i64>;
+        let mut has_build = false;
+        for entry in &self.nightly.entries {
+            if let Some(status) = self.nightly.statuses.get(entry.app.id)
+                && let Some(verified_at) = status.current_verified_at(now)
+                && matches!(entry.latest, Some(LatestRelease::Found(_) | LatestRelease::None))
+            {
+                // A fresh NotListed omission anchors `verified_at` to the catalog's publication
+                // time so its expiry tracks the signed snapshot. Show the actual check time when
+                // this current entry was checked more recently, so clicking "Check for updates"
+                // updates "Checked {ago}" instead of staying pinned to the catalog's age.
+                let checked_at = status.attempted_at.filter(|&attempted| attempted >= verified_at && attempted <= now).unwrap_or(verified_at);
+                current += 1;
+                oldest = Some(oldest.map_or(checked_at, |then| then.min(checked_at)));
+                has_build |= matches!(entry.latest, Some(LatestRelease::Found(_)));
+            }
+        }
+        // One Check button is held back by the longest per-app backoff. It must not
+        // be offered as recovery in the summary while that button is disabled.
+        let retry = self.nightly.statuses.values().filter_map(|status| status.retry_at).max();
+        let wait = retry_line(retry, now).or_else(|| held_back_line(self.nightly.held_back_until, now));
+        if !self.nightly.storage_notices.is_empty() || self.nightly.scheduling_error.is_some() {
+            // The actionable reason is in Check details.
+            let problem = tl!("Developer builds need attention.");
+            return Some(wait.map_or_else(|| problem.into(), |wait| format!("{problem} {wait}")));
+        }
+        if wait.is_some() {
+            return wait;
+        }
+        if current == self.nightly.entries.len()
+            && let Some(at) = oldest
+        {
+            let ago = nightly_ago(at, now);
+            return Some(if has_build {
+                crate::fmt(tl!("Checked {ago}"), &[("ago", &ago)])
+            } else {
+                crate::fmt(tl!("No developer builds available · checked {ago}"), &[("ago", &ago)])
+            });
+        }
+        if current > 0 || self.nightly.checked_at.is_some() || self.nightly.attempted_at.is_some() {
+            // Saved timestamps belong in Check details, not a summary with no current answer.
+            None
+        } else {
+            Some(tl!("Not checked yet").into())
+        }
+    }
+
+    pub(crate) fn nightly_check_summary(&self, ui: &mut Ui) {
+        if !self.nightly.discovering(self.settings.nightly_enabled) {
+            return;
+        }
+        let now = self.nightly.backend.as_ref().map_or(0, |backend| backend.now());
+        if let Some(summary) = self.nightly_check_status(now) {
+            let response = crate::widgets::hud_elided(ui, &summary, Tokens::get(ui.ctx()).muted, ui.available_width().max(0.0));
+            ui.ctx().accesskit_node_builder(response.id, |node| node.set_live(egui::accesskit::Live::Polite));
+        }
+    }
+
+    fn has_nightly_check_details(&self, now: i64, tokens: &Tokens) -> bool {
+        self.nightly.scheduling_error.is_some()
+            || !self.nightly.storage_notices.is_empty()
+            || self
+                .nightly
+                .entries
+                .iter()
+                .any(|entry| self.nightly.statuses.get(entry.app.id).and_then(|s| check_problem(entry, s, now, tokens)).is_some())
+    }
+
+    fn nightly_check_details(&self, ui: &mut Ui, now: i64) {
+        self.nightly_storage_notices(ui, true);
+        if let Some((app, why)) = &self.nightly.scheduling_error {
+            ui.add(egui::Label::new(nightly_failure(app, why, tl!("{app} developer build: {reason}"))).wrap());
+        }
+        let mut separated = self.nightly.scheduling_error.is_some() || !self.nightly.storage_notices.is_empty();
+        for entry in &self.nightly.entries {
+            let tokens = Tokens::get(ui.ctx());
+            let Some(status) = self.nightly.statuses.get(entry.app.id) else { continue };
+            let Some((label, color)) = check_problem(entry, status, now, &tokens) else {
+                continue;
+            };
+            if separated {
+                ui.add_space(crate::theme::PAD / 6.0);
+                ui.separator();
+            }
+            separated = true;
+            let reason = |ui: &mut Ui| {
+                ui.add(egui::Label::new(crate::widgets::heading(entry.app.name, crate::theme::DIALOG_TITLE, tokens.ink_strong)).wrap());
+                ui.horizontal(|ui| {
+                    let diameter = ui.text_style_height(&egui::TextStyle::Small) * 0.5;
+                    let (dot, _) = ui.allocate_exact_size(egui::Vec2::splat(diameter), egui::Sense::hover());
+                    ui.painter().circle_filled(dot.center(), diameter / 2.0, color);
+                    let text = status.message.as_deref().map(crate::i18n::msg).unwrap_or_else(|| label.to_owned());
+                    ui.add(egui::Label::new(RichText::new(text).color(tokens.ink)).wrap());
+                });
+            };
+            if ui.available_width() >= 440.0 && (status.verified_at.is_some() || status.attempted_at.is_some()) {
+                let width = ui.available_width();
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(width * 0.56);
+                        reason(ui);
+                    });
+                    ui.vertical(|ui| nightly_status_times(ui, status, now));
+                });
+            } else {
+                reason(ui);
+                nightly_status_times(ui, status, now);
+            }
+        }
+    }
+
+    pub(crate) fn nightly_check_details_trigger(&self, ui: &mut Ui) -> Option<egui::Response> {
+        let now = self.nightly.backend.as_ref().map_or(0, |backend| backend.now());
+        if !self.nightly.discovering(self.settings.nightly_enabled) || !self.has_nightly_check_details(now, &Tokens::get(ui.ctx())) {
+            return None;
+        }
+        let arrow = egui::Atom::paint(egui::vec2(8.0, 8.0), |ui, args| {
+            let c = args.rect.center();
+            ui.painter().add(egui::Shape::line(
+                vec![c + egui::vec2(-3.0, 1.5), c + egui::vec2(0.0, -1.5), c + egui::vec2(3.0, 1.5)],
+                egui::Stroke::new(1.2, args.fallback_text_color),
+            ));
+        });
+        ui.spacing_mut().button_padding.x = crate::theme::PAD / 6.0;
+        Some(ui.add(egui::Button::new((RichText::new(tl!("Check details")).small(), arrow)).truncate().frame_when_inactive(false)))
+    }
+
+    /// A read-only disclosure: its trigger stays focused for scrolling and Escape, while the
+    /// popup's contents are also exposed beneath it in the accessibility tree.
+    pub(crate) fn nightly_check_details_popup(&self, ctx: &egui::Context, trigger: Option<egui::Response>) {
+        let id = nightly_check_details_id();
+        let Some(trigger) = trigger else {
+            egui::Popup::close_id(ctx, id);
+            return;
+        };
+        let screen = ctx.content_rect();
+        let t = Tokens::get(ctx);
+        let frame = egui::Frame::new()
+            .fill(t.bg)
+            .stroke(egui::Stroke::new(1.0, t.line_strong))
+            .inner_margin(crate::theme::BOX_MARGIN)
+            .shadow(crate::theme::shadow(&t));
+        let margins = frame.total_margin().sum();
+        let gap = crate::theme::PAD / 4.0;
+        let width = 560.0_f32.min(screen.width() - 2.0 * gap);
+        let height = trigger.rect.top() - screen.top() - 2.0 * gap - margins.y;
+        let was_open = egui::Popup::is_id_open(ctx, id);
+        let blocked = !self.nightly.active
+            || !self.nightly.discovering(self.settings.nightly_enabled)
+            || self.dialog.is_some()
+            || self.nightly.uninstall.is_some()
+            || self.nightly.consent_open
+            || self.detail.is_some()
+            || self.bell_open
+            || width <= margins.x
+            || height <= 0.0;
+        let escaped = was_open && !blocked && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        let tabbed = was_open && ctx.input(|i| i.key_pressed(egui::Key::Tab));
+        if blocked || escaped || tabbed {
+            egui::Popup::close_id(ctx, id);
+            if escaped {
+                trigger.request_focus();
+            }
+        } else if trigger.clicked() || was_open {
+            if trigger.clicked() {
+                trigger.request_focus();
+            }
+            let x = trigger.rect.left().min(screen.right() - gap - width).max(screen.left() + gap);
+            let now = self.nightly.backend.as_ref().map_or(0, |backend| backend.now());
+            egui::Popup::from_toggle_button_response(&trigger)
+                .id(id)
+                .at_position(egui::pos2(x, trigger.rect.top()))
+                .align(egui::RectAlign::TOP_START)
+                .align_alternatives(&[])
+                .gap(gap)
+                .width(width)
+                .frame(frame)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .accessible_name(tl!("Check details"))
+                .show(|ui| {
+                    ui.set_width(width - margins.x);
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                    let line = ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y;
+                    let max_height = height.min(12.0 * line);
+                    ui.set_max_height(max_height);
+                    let scroll = egui::ScrollArea::vertical().max_height(max_height).min_scrolled_height(0.0).auto_shrink([false, true]);
+                    scroll.show(ui, |ui| {
+                        if trigger.has_focus() {
+                            scroll_check_details(ui, &trigger, line, max_height);
+                        }
+                        self.nightly_check_details(ui, now);
+                    });
+                });
+            if was_open && !egui::Popup::is_id_open(ctx, id) && ctx.memory(|m| m.focused().is_none()) {
+                trigger.request_focus();
+            }
+        }
+        let expanded = egui::Popup::is_id_open(ctx, id);
+        ctx.accesskit_node_builder(trigger.id, |node| {
+            node.set_role(egui::accesskit::Role::DisclosureTriangle);
+            node.set_expanded(expanded);
+        });
+    }
+
+    fn nightly_storage_notices(&self, ui: &mut Ui, in_check_details: bool) {
+        for (app, why) in &self.nightly.storage_notices {
+            if in_check_details && self.nightly.statuses.get(app).is_some_and(|status| status.message.as_ref() == Some(why)) {
+                continue; // The app's check details already carry this explanation.
+            }
+            ui.add(egui::Label::new(nightly_failure(app, why, tl!("{app} developer build: {reason}"))).wrap());
+        }
+    }
+
+    pub(crate) fn nightly_page(&mut self, ui: &mut Ui) {
+        let tokens = Tokens::get(ui.ctx());
+        self.nightly_page_heading(ui, &tokens);
+        ui.add_space(8.0);
+        if self.settings.nightly_enabled && !self.nightly.available() {
+            egui::Frame::new().fill(tokens.sunken).inner_margin(12).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.add(egui::Label::new(RichText::new(tl!("Developer builds aren't available on this platform yet.")).strong()).wrap());
+                ui.add(egui::Label::new(tl!("Separate installs, settings and data. Turning this off keeps installed copies and their data.")).wrap());
+                if ui.button(tl!("Turn off developer builds")).clicked() {
+                    self.act(UiAction::NightlyConsent(false));
+                }
+            });
+        } else if !self.settings.nightly_enabled {
+            egui::Frame::new().fill(tokens.sunken).inner_margin(12).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new(tl!("Developer builds are off.")).strong());
+                ui.add(
+                    egui::Label::new(tl!("Installed copies and their data are kept. To discover new builds, enable developer builds in Settings."))
+                        .wrap(),
+                );
+                // Only Settings may enable the channel; this page only manages retained copies.
+                if ui.button(tl!("Settings")).clicked() {
+                    self.dialog = Some(crate::app::Dialog::Settings);
+                }
+            });
+        }
+        if self.nightly.backend.is_none() {
+            ui.label(tl!("Developer build installation is unavailable on this platform."));
+        }
+        let enabled = self.nightly.discovering(self.settings.nightly_enabled);
+        let now = self.nightly.backend.as_ref().map_or(0, |backend| backend.now());
+        let entries = self.nightly.entries.clone();
+        let visible: Vec<_> =
+            entries.iter().filter(|e| e.installed.is_some() || (enabled && matches!(&e.latest, Some(LatestRelease::Found(_))))).collect();
+        egui::ScrollArea::vertical().id_salt("pre-release-apps").show(ui, |ui| {
+            if !enabled {
+                self.nightly_storage_notices(ui, false);
+            }
+            ui.add_space(12.0);
+            let (columns, card_width) = crate::views::app_grid_columns(ui.available_width());
+            let content_spacing = ui.spacing().item_spacing;
+            ui.spacing_mut().item_spacing.y = -1.0;
+            let frame = egui::Frame::new().fill(tokens.bg).stroke(egui::Stroke::new(1.0, tokens.line_strong)).inner_margin(16);
+            for row in visible.chunks(columns) {
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = -1.0;
+                    let mut frames = Vec::with_capacity(row.len());
+                    for entry in row {
+                        let card = ui.allocate_ui_with_layout(egui::vec2(card_width, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                            let mut card = frame.begin(ui);
+                            card.content_ui.spacing_mut().item_spacing = content_spacing;
+                            card.content_ui.set_width(card_width - frame.total_margin().sum().x);
+                            card.content_ui.push_id(entry.app.id, |ui| self.nightly_card(ui, entry, enabled, now, &tokens));
+                            card.allocate_space(ui);
+                            card
+                        });
+                        frames.push(card.inner);
+                    }
+                    // Paint after all siblings have laid out. Long IDs and wrapped actions determine
+                    // the row height without measuring twice or dispatching an action a second time.
+                    let height = frames.iter().map(|card| card.content_ui.min_rect().height()).fold(0.0, f32::max);
+                    for mut card in frames {
+                        let rect = card.content_ui.min_rect();
+                        card.content_ui.expand_to_include_rect(egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), height)));
+                        card.paint(ui);
+                    }
+                });
+            }
+        });
+    }
+
+    fn nightly_card(&mut self, ui: &mut Ui, entry: &AppEntry, enabled: bool, now: i64, tokens: &Tokens) {
+        let status = enabled.then(|| self.nightly.statuses.get(entry.app.id)).flatten();
+        let needs_verification = status.and_then(|status| status.current_verified_at(now)).is_none();
+        let verification_held = status.and_then(|status| status.verification_retry_at).is_some_and(|until| now < until);
+        let can_install = self.nightly.can_install(entry, enabled, now);
+        let installed = entry.installed.is_some();
+        let installed_version = entry.installed.as_ref().and_then(|copy| copy.version.as_ref()).map(ToString::to_string);
+        let candidate = (enabled && (!installed || can_install)).then(|| nightly_release_version(entry)).flatten();
+        ui.horizontal(|ui| {
+            crate::icons::nightly_icon(ui, entry.app.id, entry.app.name, 48.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.add(egui::Label::new(crate::widgets::heading(entry.app.name, crate::theme::DIALOG_TITLE, tokens.ink_strong)).wrap());
+                let badge =
+                    if self.entry(entry.app.id).is_some_and(|stable| self.is_nightly_only(stable)) { tl!("Nightly only") } else { tl!("Nightly") };
+                crate::widgets::badge(ui, badge, tokens.accent_ink);
+            });
+        });
+        if installed {
+            build_identity(ui, installed_version.as_deref(), tl!("Installed · {date}"), tl!("Installed"), tokens);
+        }
+        if let Some(candidate) = candidate.as_deref() {
+            if installed {
+                ui.add_space(2.0);
+                build_identity(ui, Some(candidate), tl!("Update available · {date}"), tl!("Update available"), tokens);
+            } else if can_install {
+                build_identity(ui, Some(candidate), tl!("Available · {date}"), tl!("Available"), tokens);
+            } else {
+                build_identity(ui, Some(candidate), tl!("Last seen · {date}"), tl!("Last seen"), tokens);
+            }
+        }
+        if !installed && !can_install && !needs_verification && !verification_held && candidate.is_some() {
+            ui.add(egui::Label::new(tl!("This build can’t be installed.")).wrap());
+        }
+        let stable_installed = self.is_installed(entry.app.id);
+        let offer_install = entry.job.is_none() && can_install;
+        if installed || offer_install || stable_installed {
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                if installed && ui.add(egui::Button::new(RichText::new(tl!("Open")).color(tokens.invert_fg)).fill(tokens.invert_bg)).clicked() {
+                    self.act(UiAction::NightlyCommand(Command::Launch { app: entry.app.id.into(), args: Vec::new() }));
+                }
+                if offer_install {
+                    let label = if installed { tl!("Update") } else { tl!("Install") };
+                    let button = if installed {
+                        egui::Button::new(label)
+                    } else {
+                        egui::Button::new(RichText::new(label).color(tokens.invert_fg)).fill(tokens.invert_bg)
+                    };
+                    if ui.add(button).clicked()
+                        && let Some(LatestRelease::Found(offer)) = &entry.latest
+                    {
+                        // Bound to the build this card shows: Native refuses if its offer changed since.
+                        let offer = Box::new(offer.clone());
+                        self.act(UiAction::NightlyCommand(Command::InstallOffer { app: entry.app.id.into(), offer }));
+                    }
+                }
+                if installed {
+                    if ui.button(tl!("Show in folder")).clicked() {
+                        self.act(UiAction::NightlyCommand(Command::Reveal { app: entry.app.id.into() }));
+                    }
+                    // Removal needs its own confirmation, independent of opt-in or stable records.
+                    let uninstall = ui.button(tl!("Uninstall…"));
+                    if uninstall.clicked() {
+                        self.nightly_uninstall_prompt(entry.app.id, uninstall.id);
+                    }
+                }
+                // Existing stable actions always go to the stable backend, never this context.
+                if stable_installed && ui.button(tl!("Open stable")).clicked() {
+                    self.launch_app(entry.app.id);
+                }
+            });
+        }
+        if let Some(phase) = entry.job {
+            let (fraction, caption) = nightly_job_progress(phase);
+            crate::widgets::progress(ui, fraction, &caption, tokens.accent, ui.available_width());
+        }
+    }
+
+    pub(crate) fn nightly_consent_modal(&mut self, ctx: &egui::Context) {
+        if self.nightly.uninstall.is_none() && !self.nightly.consent_open {
+            if let Some(id) = self.nightly.return_focus.take() {
+                ctx.memory_mut(|m| m.request_focus(id));
+            }
+            return;
+        }
+        let tokens = Tokens::get(ctx);
+        let frame = egui::Frame::new()
+            .fill(tokens.bg)
+            .stroke(egui::Stroke::new(1.0, tokens.line_strong))
+            .shadow(crate::theme::shadow(&tokens))
+            .inner_margin(24);
+        if let Some(id) = self.nightly.uninstall.clone() {
+            let mut remove = false;
+            let mut cancel = false;
+            let response = egui::Modal::new(egui::Id::unique("nightly-uninstall-v1")).frame(frame).show(ctx, |ui| {
+                ui.set_width(440.0_f32.min(ctx.content_rect().width() - 80.0).max(100.0));
+                ui.label(crate::widgets::heading(tl!("Uninstall developer build?"), crate::theme::DIALOG_TITLE, tokens.ink_strong));
+                ui.add_space(8.0);
+                ui.add(egui::Label::new(tl!("Only this developer build will be removed. Stable copies and user data are kept.")).wrap());
+                ui.add_space(16.0);
+                ui.horizontal_wrapped(|ui| {
+                    let no = ui.button(tl!("Cancel"));
+                    if self.nightly.uninstall_focus {
+                        no.request_focus();
+                        self.nightly.uninstall_focus = false;
+                    }
+                    cancel = no.clicked();
+                    remove = ui.button(tl!("Uninstall developer build")).clicked();
+                });
+            });
+            if remove {
+                self.act(UiAction::NightlyCommand(Command::Uninstall { app: id }));
+                self.nightly.return_focus = None;
+            }
+            if remove || cancel || response.should_close() {
+                self.nightly.uninstall = None;
+            }
+            return;
+        }
+        let mut enable = false;
+        let mut cancel = false;
+        let response = egui::Modal::new(egui::Id::unique("nightly-consent-v1")).frame(frame).show(ctx, |ui| {
+            ui.set_width(440.0_f32.min(ctx.content_rect().width() - 80.0).max(100.0));
+            ui.label(crate::widgets::heading(tl!("Enable developer builds?"), crate::theme::DIALOG_TITLE, tokens.ink_strong));
+            ui.add_space(8.0);
+            ui.add(egui::Label::new(RichText::new(tl!("Developer builds let you try new work early, but they will have bugs and may lose unsaved work.")).strong()).wrap());
+            ui.add_space(8.0);
+            ui.add(
+                egui::Label::new(tl!(
+                    "They install alongside your stable apps with their own settings and data, leaving your stable setup untouched. Always back up important files before opening them in a developer build, as newer saves may not open in stable versions."
+                ))
+                .wrap(),
+            );
+            ui.add_space(8.0);
+            ui.add(
+                egui::Label::new(tl!(
+                    "You can turn this off at any time without deleting your installed developer builds or their data."
+                ))
+                .wrap(),
+            );
+            ui.add_space(16.0);
+            ui.horizontal_wrapped(|ui| {
+                let no = ui.button(tl!("Cancel"));
+                if self.nightly.consent_focus {
+                    no.request_focus();
+                    self.nightly.consent_focus = false;
+                }
+                cancel = no.clicked();
+                enable = ui.button(tl!("Enable developer builds")).clicked();
+            });
+        });
+        if enable {
+            self.act(UiAction::NightlyConsent(true));
+            self.nightly.return_focus = None;
+            self.nightly.focus_tab = true;
+        } else if cancel || response.should_close() {
+            self.nightly.consent_open = false; // Cancel/Escape/outside never grants consent.
+            if self.nightly.return_settings {
+                self.dialog = Some(crate::app::Dialog::Settings);
+            }
+            // Restore focus next frame, after the returned control is present again.
+        }
+    }
+
+    fn nightly_uninstall_prompt(&mut self, id: &str, return_focus: egui::Id) {
+        self.nightly.uninstall = Some(id.into());
+        self.nightly.uninstall_focus = true;
+        self.nightly.return_focus = Some(return_focus);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use artcraft_launcher_core::PackageKind;
+    use artcraft_launcher_core::protocol::Capabilities;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    pub(super) struct Recorder(pub(super) Rc<RefCell<Vec<Command>>>);
+    impl Backend for Recorder {
+        fn send(&mut self, command: Command) {
+            self.0.borrow_mut().push(command);
+        }
+        fn poll(&mut self) -> Vec<Event> {
+            Vec::new()
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities { manage_apps: true, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+        }
+        fn platform(&self) -> Option<Platform> {
+            None
+        }
+        fn now(&self) -> i64 {
+            1000
+        }
+    }
+
+    #[test]
+    fn appimage_host_automatic_settings_leave_nightly_preference_to_planner() {
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let mut state = NightlyState::new(Some(Box::new(Recorder(sent.clone()))), None);
+        let mut settings = Settings {
+            nightly_enabled: true,
+            preferred_kinds: vec![PackageKind::AppImage],
+            preferred_kinds_explicit: Some(false),
+            ..Default::default()
+        };
+        state.configure(&settings);
+        assert!(matches!(sent.borrow().last(), Some(Command::Configure(options)) if options.kinds.is_empty()));
+        settings.preferred_kinds_explicit = Some(true);
+        state.configure(&settings);
+        assert!(matches!(sent.borrow().last(), Some(Command::Configure(options)) if options.kinds == [PackageKind::AppImage]));
+    }
+
+    #[test]
+    fn off_keeps_installed_copies_but_rejects_new_install_and_update_commands() {
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let mut state = NightlyState::new(Some(Box::new(Recorder(sent.clone()))), None);
+        let mut settings = Settings { nightly_enabled: true, ..Default::default() };
+        state.entries[0].installed = Some(artcraft_launcher_core::Installed {
+            version: None,
+            source: artcraft_launcher_core::InstallSource::Launcher,
+            location: "/nightly/photo".into(),
+            package: None,
+            externally_managed: false,
+            origin: None,
+            installation: None,
+        });
+        let before = state.entries[0].installed.clone();
+        state.configure(&settings);
+        settings.nightly_enabled = false;
+        state.configure(&settings);
+        sent.borrow_mut().clear();
+        state.send(Command::Install { app: "photocraft".into() }, false);
+        state.send(Command::InstallAll { apps: vec!["photocraft".into()] }, false);
+        state.send(Command::CheckForUpdates { force: true }, false);
+        state.send(Command::Launch { app: "photocraft".into(), args: Vec::new() }, false);
+        state.send(Command::Reveal { app: "photocraft".into() }, false);
+        assert_eq!(state.entries[0].installed, before);
+        assert!(!sent.borrow().iter().any(|c| matches!(
+            c,
+            Command::Install { .. } | Command::InstallAll { .. } | Command::CheckForUpdates { .. } | Command::Uninstall { .. }
+        )));
+        assert!(sent.borrow().iter().any(|c| matches!(c, Command::Launch { .. })));
+        assert!(sent.borrow().iter().any(|c| matches!(c, Command::Reveal { .. })));
+    }
+
+    #[test]
+    fn stable_and_nightly_commands_do_not_share_the_same_backend_instance() {
+        let stable = Rc::new(RefCell::new(Vec::new()));
+        let nightly = Rc::new(RefCell::new(Vec::new()));
+        let mut stable_backend = Recorder(stable.clone());
+        let mut state = NightlyState::new(Some(Box::new(Recorder(nightly.clone()))), None);
+        state.send(Command::Install { app: "photocraft".into() }, true);
+        stable_backend.send(Command::Launch { app: "photocraft".into(), args: Vec::new() });
+        assert!(!stable.borrow().iter().any(|c| matches!(c, Command::Install { .. })));
+        assert!(!nightly.borrow().iter().any(|c| matches!(c, Command::Launch { .. })));
+    }
+
+    #[test]
+    fn old_settings_do_not_grant_pre_release_consent() {
+        let settings: Settings = serde_json::from_str(r#"{"prereleases":true,"versions":{"photocraft":"Nightly"}}"#).unwrap();
+        assert!(!settings.nightly_enabled);
+        let saved = serde_json::to_string(&settings).unwrap();
+        assert!(!serde_json::from_str::<Settings>(&saved).unwrap().nightly_enabled);
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let mut nightly = NightlyState::new(Some(Box::new(Recorder(sent.clone()))), None);
+        nightly.configure(&settings);
+        assert!(
+            matches!(sent.borrow().as_slice(), [Command::Configure(options)] if !options.nightly_enabled && !options.prereleases),
+            "legacy beta/RC opt-in sends only disabled nightly configuration, never discovery or install work"
+        );
+    }
+}
+
+#[cfg(test)]
+mod keyboard_tests {
+    use super::*;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::{NodeT, Queryable};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    struct Host;
+    impl crate::Host for Host {}
+
+    #[test]
+    fn consent_has_real_keyboard_focus_escape_cancels_and_confirm_is_explicit() {
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let mut backend = Some(super::tests::Recorder(sent));
+        let mut harness =
+            Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(1180.0, 900.0)).build_ui_state(
+                move |ui, state: &mut Option<LauncherUi>| {
+                    if state.is_none()
+                        && let Some(backend) = backend.take()
+                    {
+                        *state = Some(LauncherUi::new(
+                            ui.ctx(),
+                            Box::new(backend),
+                            Settings { language: "en".into(), notify: false, ..Default::default() },
+                        ));
+                    }
+                    if let Some(launcher) = state {
+                        launcher.logic(&ui.ctx().clone(), &mut Host);
+                        launcher.ui(ui, &mut Host);
+                    }
+                },
+                None,
+            );
+        harness.run_steps(5);
+        assert!(harness.query_by_label("Try nightly builds").is_none());
+        assert!(harness.query_by_label("Developer Builds").is_none(), "no first-run OFF destination");
+        harness.get_by_label("Settings").focus();
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(3);
+        harness.get_by_label("Include pre-releases (betas and release candidates)").focus();
+        harness.key_press(egui::Key::Space);
+        harness.run_steps(3);
+        assert!(harness.state().as_ref().unwrap().settings.prereleases, "the existing beta/RC filter still changes independently");
+        assert!(!harness.state().as_ref().unwrap().settings.nightly_enabled);
+        assert!(!harness.state().as_ref().unwrap().nightly.consent_open);
+        assert!(harness.query_by_label("Developer Builds").is_none(), "the beta/RC filter never opts into nightly discovery");
+        harness.get_by_label("Discover nightly builds (Developer Builds page)").focus();
+        harness.key_press(egui::Key::Space);
+        harness.run_steps(3);
+        assert!(!harness.state().as_ref().unwrap().settings.nightly_enabled);
+        assert!(harness.get_by_label("Cancel").accesskit_node().is_focused());
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(3);
+        assert!(!harness.state().as_ref().unwrap().settings.nightly_enabled);
+        assert!(!harness.state().as_ref().unwrap().nightly.consent_open);
+        assert!(matches!(harness.state().as_ref().unwrap().dialog, Some(crate::app::Dialog::Settings)));
+        assert!(harness.state().as_ref().unwrap().settings.prereleases, "cancelling nightly consent keeps the beta/RC choice");
+        assert!(
+            harness.get_by_label("Discover nightly builds (Developer Builds page)").accesskit_node().is_focused(),
+            "Cancel restores the real Settings checkbox focus"
+        );
+        harness.get_by_label("Discover nightly builds (Developer Builds page)").focus();
+        harness.key_press(egui::Key::Space);
+        harness.run_steps(3);
+        harness.key_press(egui::Key::Tab);
+        harness.run_steps(2);
+        assert!(harness.get_by_label("Enable developer builds").accesskit_node().is_focused());
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(3);
+        assert!(harness.state().as_ref().unwrap().settings.nightly_enabled);
+        assert!(harness.state().as_ref().unwrap().settings.prereleases, "nightly confirmation does not alter the beta/RC filter");
+        assert!(harness.state().as_ref().unwrap().nightly.active, "dedicated destination appears only after consent");
+        assert!(!harness.state().as_ref().unwrap().nightly.consent_open);
+        assert!(harness.get_by_role_and_label(egui::accesskit::Role::Button, "Developer Builds").accesskit_node().is_focused());
+    }
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[test]
+    fn unavailable_backend_does_not_retry_a_failed_check_every_frame() {
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let mut state = NightlyState::new(Some(Box::new(super::tests::Recorder(sent.clone()))), None);
+        let settings = Settings { nightly_enabled: true, ..Default::default() };
+        for _ in 0..20 {
+            state.logic(&settings);
+        }
+        assert_eq!(sent.borrow().iter().filter(|c| matches!(c, Command::CheckForUpdates { .. })).count(), 1);
+    }
+}
+
+#[cfg(test)]
+mod discovery_tests {
+    use super::*;
+
+    #[test]
+    fn first_run_off_hides_destination_until_settings_consent() {
+        let state = NightlyState::new(None, None);
+        assert!(!state.destination_visible(false));
+        assert!(state.destination_visible(true));
+        assert!(state.entries.iter().all(|entry| entry.installed.is_none()));
+    }
+
+    #[test]
+    fn switching_off_keeps_retained_copy_management_without_granting_consent() {
+        let mut state = NightlyState::new(None, None);
+        let copy = artcraft_launcher_core::Installed {
+            version: None,
+            source: artcraft_launcher_core::InstallSource::Launcher,
+            location: "/nightly/photo".into(),
+            package: None,
+            externally_managed: false,
+            origin: None,
+            installation: None,
+        };
+        state.entries[0].installed = Some(copy.clone());
+        assert!(state.destination_visible(false));
+        assert!(!Settings::default().nightly_enabled);
+        assert_eq!(state.entries[0].installed, Some(copy));
+        state.entries[0].installed = None;
+        assert!(!state.destination_visible(false));
+    }
+}
+
+#[cfg(test)]
+mod build_date_tests {
+    use super::*;
+    const VERSION: &str = "0.23.1-nightly.20261120.20261120211929.1.gace4bfc68195";
+    fn entry() -> AppEntry {
+        AppEntry::new(artcraft_launcher_core::hosted_catalog::apps().iter().find(|app| app.id == "photocraft").unwrap())
+    }
+    #[test]
+    fn build_date_is_a_validated_calendar_day_not_a_local_timestamp() {
+        assert_eq!(nightly_build_date(VERSION), Some((2026, 11, 20)));
+        assert_eq!(nightly_build_date(&format!("v{VERSION}")), Some((2026, 11, 20)));
+        assert_eq!(nightly_build_date("0.23.1-nightly.20240229.1.1.gace4bfc68195"), Some((2024, 2, 29)));
+    }
+    #[test]
+    fn malformed_and_non_calendar_tags_never_invent_a_build_day() {
+        for bad in [
+            "",
+            "nightly",
+            "v0.23.1",
+            "0.23.1-beta.20261120.1.1.gace4bfc68195",
+            "0.23.1-nightly.20260229.1.1.gace4bfc68195",
+            "0.23.1-nightly.20260230.1.1.gace4bfc68195",
+            "0.23.1-nightly.20261301.1.1.gace4bfc68195",
+            "0.23.1-nightly.20261100.1.1.gace4bfc68195",
+            "0.23.1-nightly.20261120.0.1.gace4bfc68195",
+            "0.23.1-nightly.20261120.1.0.gace4bfc68195",
+            "0.23.1-nightly.20261120.1.1.gbad",
+            "0.23.1-nightly.20261120.1.1.gxxxxxxxxxxxx",
+        ] {
+            assert_eq!(nightly_build_date(bad), None, "{bad}");
+            assert_eq!(nightly_date_label(bad, crate::i18n::Lang::EN), None);
+        }
+    }
+    #[test]
+    fn build_day_uses_the_ui_languages_date_order() {
+        assert_eq!(nightly_date_label(VERSION, crate::i18n::Lang::EN).as_deref(), Some("11/20/2026"));
+        assert_eq!(nightly_date_label(VERSION, crate::i18n::Lang::DE).as_deref(), Some("20.11.2026"));
+    }
+    #[test]
+    fn build_day_comes_from_the_tag_not_publication_or_a_stale_parsed_version() {
+        let mut entry = entry();
+        entry.latest = Some(LatestRelease::Found(artcraft_launcher_core::Release {
+            tag: format!("v{VERSION}"),
+            version: artcraft_launcher_core::version::parse("0.23.1"),
+            published_at: Some(1_795_294_800),
+            ..Default::default()
+        }));
+        let full = nightly_release_version(&entry).unwrap();
+        assert_eq!(full, VERSION);
+        assert_eq!(nightly_date_label(&full, crate::i18n::Lang::EN).as_deref(), Some("11/20/2026"));
+    }
+}
+
+/// The widest a header switch label is drawn, in points before its padding. A longer
+/// translation is cut short with "…" so it can't push the gear and the bell out of the
+/// header; the full label stays in its tooltip and accessible name.
+const CHANNEL_LABEL_MAX: f32 = 140.0;
+/// The switch buttons' horizontal padding on both sides, plus a point so a label that fits
+/// isn't cut by rounding.
+const CHANNEL_LABEL_PAD: f32 = 25.0;
+
+/// The font a header switch button lays its label out in.
+fn channel_label_font(ui: &Ui) -> egui::FontId {
+    stock_button_style(ui).atom_layout.text_style.font_id
+}
+
+/// The stock style Button lays its label out with (this SDK's default uses Body, not
+/// TextStyle::Button), read without a widget id: `Ui::widget_style` asks for another frame
+/// whenever the id has no response yet, which for a measurement is every frame.
+fn stock_button_style(ui: &Ui) -> egui::widget_style::ButtonStyle {
+    ui.ctx().get_widget_style(&egui::widget_style::StyleArgs {
+        classes: &Default::default(),
+        state: Default::default(),
+        stack: ui.stack(),
+        style: ui.style(),
+        ctx: ui.ctx(),
+    })
+}
+
+/// The width one header switch button takes, its label capped at [`CHANNEL_LABEL_MAX`].
+fn channel_label_width(ui: &Ui, label: &str) -> f32 {
+    let natural = ui.painter().layout_no_wrap(label.into(), channel_label_font(ui), Tokens::get(ui.ctx()).ink).size().x;
+    natural.min(CHANNEL_LABEL_MAX) + CHANNEL_LABEL_PAD
+}
+
+/// The Stable / Developer Builds switch; returns the Developer Builds tab.
+fn channel_switch(ui: &mut Ui, active: &mut bool, [stable, nightly]: [&str; 2]) -> egui::Response {
+    let tokens = Tokens::get(ui.ctx());
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.spacing_mut().button_padding.x = 12.0;
+        ui.visuals_mut().selection.bg_fill = tokens.invert_bg;
+        ui.visuals_mut().selection.stroke.color = tokens.invert_fg;
+        ui.horizontal(|ui| {
+            let mut tab = |ui: &mut Ui, label: &str, value: bool| {
+                let color = if *active == value { tokens.invert_fg } else { tokens.ink };
+                let width = channel_label_width(ui, label);
+                let cut = width - CHANNEL_LABEL_PAD >= CHANNEL_LABEL_MAX;
+                let mut response = ui
+                    .scope(|ui| {
+                        ui.set_max_width(width);
+                        ui.add(egui::Button::selectable(*active == value, RichText::new(label).color(color)).truncate())
+                    })
+                    .inner;
+                if cut {
+                    response = response.on_hover_text(label);
+                }
+                if response.clicked() && *active != value {
+                    *active = value;
+                    response.mark_changed();
+                }
+                response
+            };
+            tab(ui, stable, false);
+            tab(ui, nightly, true)
+        })
+        .inner
+    })
+    .inner
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::{NodeT, Queryable};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    const VERSION: &str = "0.23.1-nightly.20261120.20261120211929.1.gace4bfc68195";
+    struct Host;
+    impl crate::Host for Host {}
+
+    fn page(width: f32) -> Harness<'static, Option<LauncherUi>> {
+        let mut harness =
+            Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(width, 900.0)).build_ui_state(
+                |ui, state: &mut Option<LauncherUi>| {
+                    if state.is_none() {
+                        let backend = super::tests::Recorder(Rc::new(RefCell::new(Vec::new())));
+                        let mut launcher = LauncherUi::new(
+                            ui.ctx(),
+                            Box::new(backend),
+                            Settings { language: "en".into(), notify: false, nightly_enabled: true, ..Default::default() },
+                        );
+                        launcher.nightly.active = true;
+                        let photo = launcher.nightly.entries.iter_mut().find(|entry| entry.app.id == "photocraft").unwrap();
+                        photo.latest =
+                            Some(LatestRelease::Found(artcraft_launcher_core::Release { tag: format!("v{VERSION}"), ..Default::default() }));
+                        *state = Some(launcher);
+                    }
+                    if let Some(launcher) = state {
+                        launcher.logic(&ui.ctx().clone(), &mut Host);
+                        launcher.ui(ui, &mut Host);
+                    }
+                },
+                None,
+            );
+        harness.run_steps(5);
+        harness
+    }
+
+    #[test]
+    fn a_long_switch_label_is_cut_short_and_keeps_its_full_name() {
+        const LONG: &str = "Сборки для разработчиков с ночными изменениями";
+        let mut harness = Harness::new_ui_state(
+            |ui, active: &mut bool| {
+                channel_switch(ui, active, ["Stable", LONG]);
+            },
+            false,
+        );
+        assert!(harness.try_run().is_ok(), "measuring the labels doesn't ask for frame after frame");
+        let tab = harness.get_by_label(LONG);
+        assert!(tab.rect().width() <= CHANNEL_LABEL_MAX + CHANNEL_LABEL_PAD + 0.5, "the label is capped: {:?}", tab.rect());
+        tab.click();
+        harness.run_steps(2);
+        assert!(*harness.state(), "the cut-short tab still switches");
+        let stable = harness.get_by_label("Stable").rect();
+        assert!(stable.width() < CHANNEL_LABEL_MAX, "a short label keeps its own width: {stable:?}");
+    }
+
+    #[test]
+    fn page_actions_share_the_heading_row_when_they_fit_and_stack_when_narrow() {
+        for width in [1120.0, 432.0] {
+            let harness = page(width);
+            let heading = harness
+                .get_all_by_label("Developer Builds")
+                .filter(|node| node.accesskit_node().role() == egui::accesskit::Role::Label)
+                .map(|node| node.rect())
+                .min_by(|a, b| a.top().total_cmp(&b.top()))
+                .unwrap();
+            let check = harness.get_by_label("Check for updates").rect();
+            let off = harness.get_by_label("Turn off developer builds").rect();
+            assert!(check.bottom() <= off.top() && (check.left() - off.left()).abs() <= 1.0);
+            if width > 1000.0 {
+                let intro = harness
+                    .get_all_by_role(egui::accesskit::Role::Label)
+                    .find(|node| node.accesskit_node().value().is_some_and(|text| text.contains(NIGHTLY_INTRO_WARNING)))
+                    .unwrap()
+                    .rect();
+                let header_center = (heading.top() + intro.bottom()) / 2.0;
+                assert!(
+                    ((check.top() + off.bottom()) / 2.0 - header_center).abs() <= 2.0,
+                    "header {heading:?} / {intro:?}; buttons {check:?} / {off:?}"
+                );
+                assert!(check.left() > heading.right(), "actions stay to the title's right");
+                assert!(
+                    off.right() > width - 48.0 && off.right() <= width,
+                    "actions align to the content's right edge: heading={heading:?}, check={check:?}, off={off:?}, viewport={width}"
+                );
+            } else {
+                assert!(check.top() > heading.bottom(), "actions stack instead of squeezing the title");
+                assert!(off.right() <= width, "translated controls must remain within the viewport");
+            }
+        }
+    }
+
+    #[test]
+    fn exact_version_is_visible_by_default_and_wraps_inside_the_card() {
+        let harness = page(432.0);
+        harness.get_by_label("Last seen · 11/20/2026");
+        let full = harness.get_by_label(VERSION);
+        assert_eq!(full.accesskit_node().value().as_deref(), Some(VERSION));
+        assert!(full.rect().right() < 432.0, "the technical identifier stays inside the card");
+        let first = full.children_recursive().find(|node| node.accesskit_node().role() == egui::accesskit::Role::TextRun).unwrap();
+        assert!(first.accesskit_node().value().unwrap().contains("nightly."), "do not wrap immediately before the first hyphen");
+    }
+
+    #[test]
+    fn inline_actions_keep_visual_keyboard_order_and_can_turn_the_channel_off() {
+        let mut harness = page(1180.0);
+        harness.get_by_label("Check for updates").focus();
+        harness.run_steps(2);
+        harness.key_press(egui::Key::Tab);
+        harness.run_steps(2);
+        assert!(harness.get_by_label("Turn off developer builds").accesskit_node().is_focused());
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(3);
+        assert!(!harness.state().as_ref().unwrap().settings.nightly_enabled);
+    }
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::*;
+    #[test]
+    fn review_cached_catalog_install_action_expires_without_another_backend_event() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        struct Host;
+        impl crate::Host for Host {}
+        let fake = FakeBackend::default();
+        let now = 1_000_000;
+        let until = now + 1;
+        fake.now.set(now);
+        let version = "0.23.1-nightly.20261121.20261121033640.1.gf0e5170d529c";
+        fake.events.borrow_mut().extend([
+            Event::Detected { app: "photocraft".into(), installed: None },
+            Event::Installable { app: "photocraft".into(), installable: true },
+            Event::Latest {
+                app: "photocraft".into(),
+                latest: LatestRelease::Found(artcraft_launcher_core::Release {
+                    tag: format!("v{version}"),
+                    version: artcraft_launcher_core::version::parse(version),
+                    prerelease: true,
+                    ..Default::default()
+                }),
+                from: Origin::ArtCraftApi,
+            },
+            Event::NightlyStatus {
+                app: "photocraft".into(),
+                status: NightlyStatus { attempted_at: Some(now), verified_at: Some(now), valid_until: Some(until), ..Default::default() },
+            },
+        ]);
+        let bridge = fake.clone();
+        let mut harness =
+            Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(1180.0, 900.0)).build_ui_state(
+                move |ui, state: &mut Option<LauncherUi>| {
+                    let launcher = state.get_or_insert_with(|| {
+                        let mut launcher = LauncherUi::new(
+                            ui.ctx(),
+                            Box::new(FakeBackend::default()),
+                            Settings { language: "en".into(), nightly_enabled: true, notify: false, ..Default::default() },
+                        );
+                        launcher.nightly = NightlyState::new(Some(Box::new(bridge.clone())), None);
+                        launcher.nightly.active = true;
+                        launcher
+                    });
+                    launcher.logic(&ui.ctx().clone(), &mut Host);
+                    launcher.ui(ui, &mut Host);
+                },
+                None,
+            );
+        harness.run_steps(5);
+        assert!(!harness.get_by_label("Install").accesskit_node().is_disabled());
+        assert!(fake.events.borrow().is_empty(), "the cached producer snapshot has been consumed");
+        fake.now.set(until);
+        harness.run_steps(3);
+        harness.get_by_label("Install").focus();
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(3);
+        let installs = || fake.sent.borrow().iter().filter(|command| matches!(command, Command::InstallOffer { .. })).count();
+        assert!(installs() > 0, "the last accepted second still offers the exact-build install command");
+        let before = installs();
+        fake.now.set(until + 1);
+        harness.run_steps(3);
+        assert!(harness.query_by_label("Install").is_none(), "a cached Installable(true) cannot outlive its signed source");
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(3);
+        assert_eq!(installs(), before, "the expired action cannot be invoked by keyboard");
+    }
+
+    #[test]
+    fn review_followup_build_wait_restores_install_at_its_deadline_without_another_event() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+        struct Host;
+        impl crate::Host for Host {}
+        for listing_expires_first in [false, true] {
+            let fake = FakeBackend::default();
+            let now = 1_000_000;
+            let wait_until = now + 60;
+            let valid_until = if listing_expires_first { wait_until - 1 } else { now + 3600 };
+            fake.now.set(now);
+            let version = "0.23.1-nightly.20261121.20261121033640.1.gf0e5170d529c";
+            fake.events.borrow_mut().extend([
+                Event::Detected { app: "photocraft".into(), installed: None },
+                Event::Installable { app: "photocraft".into(), installable: true },
+                Event::Latest {
+                    app: "photocraft".into(),
+                    latest: LatestRelease::Found(artcraft_launcher_core::Release {
+                        tag: format!("v{version}"),
+                        version: artcraft_launcher_core::version::parse(version),
+                        prerelease: true,
+                        ..Default::default()
+                    }),
+                    from: Origin::ArtCraftApi,
+                },
+                Event::NightlyStatus {
+                    app: "photocraft".into(),
+                    status: NightlyStatus {
+                        attempted_at: Some(now),
+                        verified_at: Some(now),
+                        verification_retry_at: Some(wait_until),
+                        valid_until: Some(valid_until),
+                        ..Default::default()
+                    },
+                },
+            ]);
+            let bridge = fake.clone();
+            let mut harness =
+                Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(1180.0, 900.0)).build_ui_state(
+                    move |ui, state: &mut Option<LauncherUi>| {
+                        let launcher = state.get_or_insert_with(|| {
+                            let mut launcher = LauncherUi::new(
+                                ui.ctx(),
+                                Box::new(FakeBackend::default()),
+                                Settings { language: "en".into(), nightly_enabled: true, notify: false, ..Default::default() },
+                            );
+                            launcher.nightly = NightlyState::new(Some(Box::new(bridge.clone())), None);
+                            launcher.nightly.active = true;
+                            launcher
+                        });
+                        launcher.logic(&ui.ctx().clone(), &mut Host);
+                        launcher.ui(ui, &mut Host);
+                    },
+                    None,
+                );
+            harness.run_steps(5);
+            assert!(harness.query_by_label("Install").is_none(), "the descriptor wait holds Install (expires first: {listing_expires_first})");
+            assert!(fake.events.borrow().is_empty());
+            fake.now.set(wait_until);
+            harness.run_steps(3);
+            let install = harness.query_by_label("Install");
+            if listing_expires_first {
+                assert!(install.is_none(), "a listing that expired during the wait stays ineligible");
+            } else {
+                install.expect("the wait ending restores Install without another backend event").focus();
+                harness.key_press(egui::Key::Enter);
+                harness.run_steps(3);
+                assert!(fake.sent.borrow().iter().any(|command| matches!(command, Command::InstallOffer { .. })));
+            }
+        }
+    }
+
+    use artcraft_launcher_core::protocol::{Capabilities, Origin, Source};
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    #[derive(Clone, Default)]
+    struct FakeBackend {
+        events: Rc<RefCell<Vec<Event>>>,
+        sent: Rc<RefCell<Vec<Command>>>,
+        now: Rc<Cell<i64>>,
+        active_jobs: Rc<Cell<bool>>,
+    }
+    impl Backend for FakeBackend {
+        fn has_active_jobs(&self) -> bool {
+            self.active_jobs.get()
+        }
+        fn send(&mut self, command: Command) {
+            self.sent.borrow_mut().push(command);
+        }
+        fn poll(&mut self) -> Vec<Event> {
+            std::mem::take(&mut *self.events.borrow_mut())
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities { manage_apps: true, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+        }
+        fn platform(&self) -> Option<Platform> {
+            None
+        }
+        fn now(&self) -> i64 {
+            self.now.get()
+        }
+    }
+    #[test]
+    fn review_probe_nightly_jobs_block_quit_before_progress_through_off_until_terminal() {
+        let fake = FakeBackend::default();
+        let stable = FakeBackend::default();
+        let ctx = egui::Context::default();
+        let mut ui = LauncherUi::new(&ctx, Box::new(stable), Settings { language: "en".into(), ..Default::default() });
+        ui.nightly = NightlyState::new(Some(Box::new(fake.clone())), None);
+        let mut settings = Settings { nightly_enabled: true, ..Default::default() };
+        assert!(!ui.busy());
+        fake.active_jobs.set(true); // Native admission has happened; no progress event exists yet.
+        assert!(ui.busy());
+        fake.events.borrow_mut().push(Event::Progress { app: "photocraft".into(), phase: artcraft_launcher_core::protocol::JobPhase::Removing });
+        ui.nightly.logic(&settings);
+        assert!(ui.nightly.entries.iter().find(|entry| entry.app.id == "photocraft").unwrap().job.is_some());
+        settings.nightly_enabled = false;
+        ui.nightly.logic(&settings);
+        assert!(ui.busy());
+        fake.active_jobs.set(false);
+        fake.events.borrow_mut().push(Event::NightlyJobFinished {
+            app: "photocraft".into(),
+            operation: NightlyOperation::Uninstall,
+            result: Ok("finished".into()),
+        });
+        ui.nightly.logic(&settings);
+        assert!(!ui.busy());
+        fake.events.borrow_mut().push(Event::CheckStarted);
+        ui.nightly.logic(&settings);
+        assert!(ui.nightly.checking);
+        assert!(!ui.busy());
+        fake.events.borrow_mut().push(Event::Progress { app: "photocraft".into(), phase: artcraft_launcher_core::protocol::JobPhase::Installing });
+        ui.nightly.logic(&settings);
+        assert!(ui.busy());
+        fake.events.borrow_mut().push(Event::NightlyJobFinished {
+            app: "photocraft".into(),
+            operation: NightlyOperation::Install,
+            result: Err("cancelled".into()),
+        });
+        ui.nightly.logic(&settings);
+        assert!(!ui.busy());
+    }
+
+    fn status(attempted_at: i64, verified_at: i64, stale: bool, retry_at: Option<i64>) -> Event {
+        Event::NightlyStatus {
+            app: "photocraft".into(),
+            status: NightlyStatus {
+                attempted_at: Some(attempted_at),
+                verified_at: Some(verified_at),
+                stale,
+                retry_at,
+                verification_retry_at: None,
+                valid_from: None,
+                valid_until: None,
+                message: stale.then(|| "offline".into()),
+            },
+        }
+    }
+    fn found() -> Event {
+        Event::Latest {
+            app: "photocraft".into(),
+            latest: LatestRelease::Found(artcraft_launcher_core::Release {
+                tag: "v0.23.1-nightly.20261120.1.1.gace4bfc68195".into(),
+                ..Default::default()
+            }),
+            from: Origin::GitHub,
+        }
+    }
+    fn finished(at: i64) -> Event {
+        Event::CheckFinished { at, source: Source::GitHubApi, rate_limited_until: None }
+    }
+    fn checks(fake: &FakeBackend) -> usize {
+        fake.sent.borrow().iter().filter(|command| matches!(command, Command::CheckForUpdates { .. })).count()
+    }
+
+    #[test]
+    fn review_build_verification_wait_does_not_pause_scheduled_catalog_or_other_apps() {
+        let fake = FakeBackend::default();
+        fake.now.set(5000);
+        let mut state = NightlyState::new(Some(Box::new(fake.clone())), None);
+        let settings = Settings { nightly_enabled: true, ..Default::default() };
+        fake.events.borrow_mut().extend([
+            Event::NightlyStatus {
+                app: "photocraft".into(),
+                status: NightlyStatus {
+                    attempted_at: Some(100),
+                    verified_at: Some(100),
+                    verification_retry_at: Some(9000),
+                    stale: true,
+                    message: Some("descriptor server limited".into()),
+                    ..Default::default()
+                },
+            },
+            Event::Installable { app: "photocraft".into(), installable: false },
+            Event::NightlyStatus { app: "filmcraft".into(), status: NightlyStatus { verified_at: Some(5000), ..Default::default() } },
+            Event::Installable { app: "filmcraft".into(), installable: true },
+            finished(100),
+        ]);
+        state.logic(&settings);
+        assert_eq!(checks(&fake), 1, "one build’s descriptor deadline is not a catalog hold");
+        assert!(fake.sent.borrow().iter().any(|command| matches!(command, Command::CheckForUpdates { force: false })));
+        assert_eq!(state.entries.iter().find(|entry| entry.app.id == "photocraft").unwrap().installable, Some(false));
+        assert_eq!(state.entries.iter().find(|entry| entry.app.id == "filmcraft").unwrap().installable, Some(true));
+        assert!(state.statuses["photocraft"].verification_retry_at.is_some_and(|until| until > fake.now.get()));
+    }
+
+    #[test]
+    fn review_followup_expired_offer_asks_for_one_revalidation_before_the_hourly_gate() {
+        let fake = FakeBackend::default();
+        fake.now.set(5000);
+        let mut state = NightlyState::new(Some(Box::new(fake.clone())), None);
+        let settings = Settings { nightly_enabled: true, ..Default::default() };
+        let status = |attempted: i64| Event::NightlyStatus {
+            app: "photocraft".into(),
+            status: NightlyStatus { attempted_at: Some(attempted), verified_at: Some(4000), valid_until: Some(4900), ..Default::default() },
+        };
+        fake.events.borrow_mut().extend([status(4000), finished(4000)]);
+        state.logic(&settings);
+        assert_eq!(checks(&fake), 1, "an offer that expired after its last check is revalidated before the hourly gate");
+        // The revalidation ran, but the signed source is still past its bound: wait for the hourly gate.
+        fake.events.borrow_mut().extend([Event::CheckStarted, status(5050), finished(5050)]);
+        fake.now.set(5100);
+        state.logic(&settings);
+        fake.now.set(5200);
+        state.logic(&settings);
+        assert_eq!(checks(&fake), 1, "a source that stays stale is not polled again before the hourly gate");
+    }
+
+    #[test]
+    fn failed_after_success_stops_spinner_without_advancing_verified_time_or_losing_selection() {
+        let fake = FakeBackend::default();
+        fake.now.set(100);
+        let mut state = NightlyState::new(Some(Box::new(fake.clone())), None);
+        let settings = Settings { nightly_enabled: true, ..Default::default() };
+        fake.events.borrow_mut().extend([Event::CheckStarted, found(), status(100, 100, false, None), finished(100)]);
+        state.logic(&settings);
+        let previous = state.entries.iter().find(|entry| entry.app.id == "photocraft").unwrap().latest.clone();
+        fake.now.set(200);
+        fake.events.borrow_mut().extend([
+            Event::CheckStarted,
+            Event::Latest { app: "photocraft".into(), latest: LatestRelease::Failed("offline".into()), from: Origin::ArtCraftApi },
+            status(200, 100, true, Some(600)),
+            finished(201),
+        ]);
+        let toasts = state.logic(&settings);
+        assert_eq!(toasts.len(), 1);
+        assert!(toasts[0].contains("PhotoCraft") && toasts[0].contains("offline"));
+        fake.events.borrow_mut().push(status(200, 100, true, Some(600)));
+        assert!(state.logic(&settings).is_empty(), "replaying status must not raise another toast");
+        let entry = state.entries.iter().find(|entry| entry.app.id == "photocraft").unwrap();
+        assert_eq!(entry.latest, previous);
+        assert_eq!(entry.origin, Some(Origin::GitHub));
+        assert_eq!(entry.installable, Some(false));
+        assert!(!state.checking);
+        assert_eq!(state.checked_at, Some(100));
+        assert_eq!(state.attempted_at, Some(200));
+        assert!(state.statuses["photocraft"].stale);
+        assert_eq!(state.statuses["photocraft"].message.as_deref(), Some("offline"));
+    }
+
+    #[test]
+    fn a_budget_hold_is_shown_as_waiting_and_cleared_by_the_next_check() {
+        let fake = FakeBackend::default();
+        fake.now.set(1000);
+        let hold = Event::CheckFinished { at: 1000, source: Source::GitHubApi, rate_limited_until: Some(1000 + 60 * 60) };
+        fake.events.borrow_mut().extend([Event::CheckStarted, hold]);
+        let mut state = NightlyState::new(Some(Box::new(fake.clone())), None);
+        state.logic(&Settings::default());
+        assert_eq!(state.held_back_until, Some(1000 + 60 * 60), "a held-back sweep says when the catalog is asked again");
+        let (hour, minute) = crate::local_time::clock(1000 + 60 * 60);
+        assert_eq!(held_back_line(state.held_back_until, 1000).as_deref(), Some(format!("Next check at {hour:02}:{minute:02}").as_str()));
+        assert_eq!(held_back_line(state.held_back_until, 1000 + 60 * 60), None, "a hold that has passed says nothing");
+        fake.events.borrow_mut().push(Event::CheckStarted);
+        state.logic(&Settings::default());
+        assert_eq!(state.held_back_until, None, "the next check clears it");
+    }
+
+    #[test]
+    fn an_expired_budget_hold_makes_the_next_check_eligible_without_waiting_the_hour() {
+        let fake = FakeBackend::default();
+        fake.now.set(1000);
+        // A sweep that ran and found nothing, held back by the launcher's budget until 1600.
+        fake.events.borrow_mut().extend([
+            Event::CheckStarted,
+            status(400, 400, true, None),
+            Event::CheckFinished { at: 1000, source: Source::GitHubApi, rate_limited_until: Some(1600) },
+        ]);
+        let mut state = NightlyState::new(Some(Box::new(fake.clone())), None);
+        let enabled = Settings { nightly_enabled: true, ..Default::default() };
+        fake.now.set(1599);
+        state.logic(&enabled);
+        assert_eq!(checks(&fake), 0, "still inside the hold");
+        fake.now.set(1600);
+        state.logic(&enabled);
+        assert_eq!(checks(&fake), 1, "the hold has passed, so ask now instead of waiting for the hourly gate");
+        assert_eq!(state.held_back_until, None, "the hold is spent once it has been answered");
+        fake.now.set(1601);
+        state.logic(&enabled);
+        assert_eq!(checks(&fake), 1, "unacknowledged requests still coalesce");
+    }
+
+    #[test]
+    fn a_hold_left_by_a_partly_refused_sweep_is_waited_out_and_then_asks_for_the_deferred_app() {
+        // One sweep: PhotoCraft's Nightly verified, then the launcher's budget refused the rest, so
+        // the backend deferred FilmCraft (its attempt time is put back, which is what makes it due
+        // again). The page must not ask before the hold expires, must ask at the moment it does, and
+        // every other guard must still stand.
+        let fake = FakeBackend::default();
+        fake.now.set(1000);
+        let deferred = Event::NightlyStatus {
+            app: "filmcraft".into(),
+            status: NightlyStatus {
+                attempted_at: None,
+                verified_at: None,
+                retry_at: None,
+                verification_retry_at: None,
+                valid_from: None,
+                valid_until: None,
+                stale: false,
+                message: None,
+            },
+        };
+        fake.events.borrow_mut().extend([
+            Event::CheckStarted,
+            status(1000, 1000, false, None),
+            deferred,
+            Event::CheckFinished { at: 1000, source: Source::GitHubApi, rate_limited_until: Some(1600) },
+        ]);
+        let mut state = NightlyState::new(Some(Box::new(fake.clone())), None);
+        let enabled = Settings { nightly_enabled: true, ..Default::default() };
+
+        // Inside the hold: the hourly gate alone would also say no, so this only proves patience.
+        fake.now.set(1599);
+        state.logic(&enabled);
+        assert_eq!(checks(&fake), 0, "nothing is asked while the budget is still holding the sweep");
+
+        // The deferred app is due at the backend (its attempt time was put back); the page asks now
+        // rather than waiting the rest of the hour, and the sweep that runs picks it up.
+        fake.now.set(1600);
+        state.logic(&enabled);
+        assert_eq!(checks(&fake), 1, "the hold has expired, so ask for the deferred app");
+        assert_eq!(state.held_back_until, None, "the hold is spent once it has been answered");
+
+        // Coalescing: an unacknowledged request is not repeated.
+        fake.now.set(1601);
+        state.logic(&enabled);
+        assert_eq!(checks(&fake), 1, "a request already sent is coalesced for sixty seconds");
+
+        // Consent still wins: with Nightly switched off, an expired hold asks nothing.
+        let fake = FakeBackend::default();
+        fake.now.set(2000);
+        fake.events
+            .borrow_mut()
+            .extend([Event::CheckStarted, Event::CheckFinished { at: 2000, source: Source::GitHubApi, rate_limited_until: Some(2500) }]);
+        let mut off = NightlyState::new(Some(Box::new(fake.clone())), None);
+        fake.now.set(2600);
+        off.logic(&Settings::default());
+        assert_eq!(checks(&fake), 0, "consent is not inferred from an expired budget hold");
+
+        // A server's own backoff still holds the page back even when the launcher's hold has passed.
+        let fake = FakeBackend::default();
+        fake.now.set(3000);
+        fake.events.borrow_mut().extend([
+            Event::CheckStarted,
+            status(3000, 3000, false, Some(3600)),
+            Event::CheckFinished { at: 3000, source: Source::GitHubApi, rate_limited_until: Some(3100) },
+        ]);
+        let mut backed_off = NightlyState::new(Some(Box::new(fake.clone())), None);
+        fake.now.set(3100);
+        backed_off.logic(&enabled);
+        assert_eq!(checks(&fake), 0, "an app's server backoff still gates the request");
+        fake.now.set(3600);
+        backed_off.logic(&enabled);
+        assert_eq!(checks(&fake), 1, "and the request goes once the server's backoff is over");
+
+        // A hold still in the future is honoured, not treated as expired.
+        let fake = FakeBackend::default();
+        fake.now.set(4000);
+        // An attempt just now, so the hourly gate itself says no, and a hold ten minutes out.
+        fake.events.borrow_mut().extend([
+            Event::CheckStarted,
+            status(4000, 4000, false, None),
+            Event::CheckFinished { at: 4000, source: Source::GitHubApi, rate_limited_until: Some(4600) },
+        ]);
+        let mut later = NightlyState::new(Some(Box::new(fake.clone())), None);
+        later.logic(&enabled);
+        assert_eq!(checks(&fake), 0, "a future hold is waited out");
+        fake.now.set(4600);
+        later.logic(&enabled);
+        assert_eq!(checks(&fake), 1, "and asking resumes when it passes");
+    }
+
+    #[test]
+    fn a_future_hold_holds_even_when_the_hourly_gate_would_ask() {
+        // Two shapes of an already-due page: an attempt long enough ago, and no attempt at all.
+        for attempt in [Some(-2600), None] {
+            let fake = FakeBackend::default();
+            fake.now.set(1000);
+            let mut events = vec![Event::CheckStarted];
+            if let Some(at) = attempt {
+                events.push(status(at, at, false, None));
+            }
+            events.push(Event::CheckFinished { at: 1000, source: Source::GitHubApi, rate_limited_until: Some(1600) });
+            fake.events.borrow_mut().extend(events);
+            let mut state = NightlyState::new(Some(Box::new(fake.clone())), None);
+            let enabled = Settings { nightly_enabled: true, ..Default::default() };
+            fake.now.set(1599);
+            state.logic(&enabled);
+            assert_eq!(checks(&fake), 0, "{attempt:?}: a running hold is honoured though the hourly gate says yes");
+            fake.now.set(1600);
+            state.logic(&enabled);
+            assert_eq!(checks(&fake), 1, "{attempt:?}: and asking resumes the moment it passes");
+        }
+    }
+
+    #[test]
+    fn completion_without_verified_status_never_claims_success() {
+        let fake = FakeBackend::default();
+        fake.now.set(100);
+        fake.events.borrow_mut().extend([Event::CheckStarted, finished(100)]);
+        let mut state = NightlyState::new(Some(Box::new(fake.clone())), None);
+        state.logic(&Settings::default());
+        assert!(!state.checking);
+        assert_eq!(state.checked_at, None);
+        assert_eq!(state.attempted_at, None);
+        assert_eq!(checks(&fake), 0);
+    }
+
+    #[test]
+    fn persisted_attempt_controls_hourly_boundary_independently_of_stable_and_clock_rollback() {
+        for check_every in [crate::settings::CheckEvery::Hour, crate::settings::CheckEvery::Day, crate::settings::CheckEvery::Never] {
+            let fake = FakeBackend::default();
+            fake.events.borrow_mut().push(status(1000, 500, true, None));
+            fake.now.set(1000 + 60 * 60 - 1);
+            let mut state = NightlyState::new(Some(Box::new(fake.clone())), None);
+            let settings = Settings { nightly_enabled: true, check_every, ..Default::default() };
+            state.logic(&settings);
+            assert_eq!(checks(&fake), 0, "restart polls persisted scheduling metadata before any request");
+            assert!(state.entries.iter().all(|entry| entry.latest.is_none()), "metadata never recreates a release body");
+            fake.now.set(1000 + 60 * 60);
+            state.logic(&settings);
+            assert_eq!(checks(&fake), 1);
+            state.logic(&settings);
+            assert_eq!(checks(&fake), 1, "an unacknowledged request is throttled, not recorded as an actual attempt");
+            // Roll back far enough that the saved actual attempt remains in the future
+            // throughout the short request-coalescing boundary below.
+            fake.now.set(900);
+            for _ in 0..3 {
+                state.logic(&settings);
+            }
+            assert_eq!(checks(&fake), 2, "future attempt is due, but a future request resets only once after rollback");
+            fake.now.set(900 + 59);
+            state.logic(&settings);
+            assert_eq!(checks(&fake), 2, "unacknowledged requests coalesce for sixty seconds");
+            fake.now.set(900 + 60);
+            state.logic(&settings);
+            assert_eq!(checks(&fake), 3, "an unacknowledged request can be retried after the short coalescing window");
+            assert_eq!(state.attempted_at, Some(1000));
+            assert_eq!(state.checked_at, Some(500));
+            fake.events.borrow_mut().push(status(960, 500, true, None));
+            state.logic(&settings);
+            assert_eq!(state.attempted_at, Some(960));
+            assert_eq!(state.checked_at, Some(500));
+            fake.now.set(960 + 60 * 60 - 1);
+            state.logic(&settings);
+            assert_eq!(checks(&fake), 3, "a confirmed actual attempt restores the hourly policy");
+            fake.now.set(960 + 60 * 60);
+            state.logic(&settings);
+            assert_eq!(checks(&fake), 4);
+        }
+    }
+
+    #[test]
+    fn server_backoff_defers_due_automatic_requests() {
+        let fake = FakeBackend::default();
+        let retry = 1000 + 8 * 60 * 60;
+        fake.now.set(retry - 1);
+        fake.events.borrow_mut().push(status(1000, 500, true, Some(retry)));
+        let mut state = NightlyState::new(Some(Box::new(fake.clone())), None);
+        let settings = Settings { nightly_enabled: true, ..Default::default() };
+        state.logic(&settings);
+        assert_eq!(checks(&fake), 0);
+        fake.now.set(retry);
+        state.logic(&settings);
+        assert_eq!(checks(&fake), 1);
+    }
+
+    #[test]
+    fn scheduling_recovery_exposes_checked_time_without_hiding_a_storage_refusal() {
+        let fake = FakeBackend::default();
+        let now = 1000;
+        fake.now.set(now);
+        let settings = Settings { language: "en".into(), nightly_enabled: true, ..Default::default() };
+        let mut ui = LauncherUi::new(&egui::Context::default(), Box::new(FakeBackend::default()), settings.clone());
+        ui.nightly = NightlyState::new(Some(Box::new(fake.clone())), None);
+        let check_error = || Event::NightlyScheduling { app: "photocraft".into(), result: Err("controlled scheduling write refusal".into()) };
+        let recovered = || Event::NightlyScheduling { app: "photocraft".into(), result: Ok(()) };
+        let room = "Developer builds need attention.";
+        fake.events.borrow_mut().push(check_error());
+        ui.nightly.logic(&settings);
+        assert_eq!(ui.nightly_check_status(now).as_deref(), Some(room));
+
+        // The Native replay contract: explicit no-build, non-installable, and a fresh timestamp.
+        for entry in &ui.nightly.entries {
+            fake.events.borrow_mut().extend([
+                Event::Installable { app: entry.app.id.into(), installable: false },
+                Event::Latest { app: entry.app.id.into(), latest: LatestRelease::None, from: Origin::GitHub },
+                Event::NightlyStatus {
+                    app: entry.app.id.into(),
+                    status: NightlyStatus { attempted_at: Some(now), verified_at: Some(now), ..Default::default() },
+                },
+            ]);
+        }
+        fake.events.borrow_mut().push(finished(now));
+        ui.nightly.logic(&settings);
+        assert_eq!(ui.nightly_check_status(now).as_deref(), Some(room), "latest status and CheckFinished do not prove local recovery");
+        fake.events.borrow_mut().push(recovered());
+        ui.nightly.logic(&settings);
+        assert_eq!(ui.nightly_check_status(now).as_deref(), Some("No developer builds available · checked just now"));
+        assert!(ui.nightly.entries.iter().all(|entry| entry.installable == Some(false)));
+        assert!(ui.nightly_check_status(now + NightlyStatus::FRESH_FOR).is_none(), "old absences are not current even without another event");
+
+        let storage = "The profile folder contains an alias.";
+        fake.events.borrow_mut().extend([
+            check_error(),
+            Event::Notice { app: "photocraft".into(), result: Err(storage.into()) },
+            recovered(),
+            finished(now),
+        ]);
+        ui.nightly.logic(&settings);
+        assert!(ui.nightly.scheduling_error.is_none());
+        assert_eq!(ui.nightly_check_status(now).as_deref(), Some(room));
+        assert!(ui.nightly.storage_notices.iter().any(|(_, error)| error == storage));
+    }
+
+    #[test]
+    fn check_status_uses_check_time_when_not_listed_apps_anchor_verified_at_to_catalog_age() {
+        let fake = FakeBackend::default();
+        let published_at = 1_000;
+        let now = published_at + 6 * 60;
+        let omission_valid_until = published_at + 2 * 60 * 60 - 1;
+        fake.now.set(now);
+        let settings = Settings { language: "en".into(), nightly_enabled: true, ..Default::default() };
+        let mut ui = LauncherUi::new(&egui::Context::default(), Box::new(FakeBackend::default()), settings.clone());
+        ui.nightly = NightlyState::new(Some(Box::new(fake.clone())), None);
+        assert!(ui.nightly.entries.len() >= 2);
+
+        for (index, entry) in ui.nightly.entries.iter().enumerate() {
+            let (latest, status) = if index == 0 {
+                (
+                    LatestRelease::Found(artcraft_launcher_core::Release::default()),
+                    NightlyStatus {
+                        attempted_at: Some(now),
+                        verified_at: Some(now),
+                        valid_from: Some(published_at),
+                        valid_until: Some(published_at + 2 * 60 * 60),
+                        ..Default::default()
+                    },
+                )
+            } else {
+                (
+                    LatestRelease::None,
+                    NightlyStatus {
+                        attempted_at: Some(now),
+                        verified_at: Some(published_at),
+                        valid_until: Some(omission_valid_until),
+                        ..Default::default()
+                    },
+                )
+            };
+            fake.events.borrow_mut().extend([
+                Event::Latest { app: entry.app.id.into(), latest, from: Origin::ArtCraftApi },
+                Event::NightlyStatus { app: entry.app.id.into(), status },
+            ]);
+        }
+        fake.events.borrow_mut().push(finished(now));
+        ui.nightly.logic(&settings);
+
+        assert_eq!(
+            ui.nightly_check_status(now).as_deref(),
+            Some("Checked just now"),
+            "fresh NotListed omissions must not pin the summary to an older catalog generation time"
+        );
+        assert_eq!(ui.nightly_check_status(now + 3 * 60).as_deref(), Some("Checked 3 min ago"));
+        assert!(
+            ui.nightly_check_status(omission_valid_until + 1).is_none(),
+            "NotListed expiry must remain anchored to the signed catalog publication time"
+        );
+
+        // If every app is NotListed and the clock rolls back before `attempted_at` (still after
+        // `published_at`), fall back to `verified_at` rather than trusting a future attempt time.
+        let first_id = ui.nightly.entries[0].app.id.to_owned();
+        fake.events.borrow_mut().extend([
+            Event::Latest { app: first_id.clone(), latest: LatestRelease::None, from: Origin::ArtCraftApi },
+            Event::NightlyStatus {
+                app: first_id,
+                status: NightlyStatus {
+                    attempted_at: Some(now),
+                    verified_at: Some(published_at),
+                    valid_until: Some(omission_valid_until),
+                    ..Default::default()
+                },
+            },
+        ]);
+        ui.nightly.logic(&settings);
+        assert_eq!(ui.nightly_check_status(now).as_deref(), Some("No developer builds available · checked just now"));
+        assert_eq!(ui.nightly_check_status(published_at + 2 * 60).as_deref(), Some("No developer builds available · checked 2 min ago"));
+    }
+
+    #[test]
+    fn storage_refusals_deduplicate_only_the_same_app_and_reason() {
+        let fake = FakeBackend::default();
+        let mut state = NightlyState::new(Some(Box::new(fake.clone())), None);
+        let why = "The profile folder contains an alias.";
+        for app in ["photocraft", "photocraft", "gridcraft"] {
+            fake.events.borrow_mut().push(Event::Notice { app: app.into(), result: Err(why.into()) });
+        }
+        state.logic(&Settings::default());
+        for app in ["photocraft", "gridcraft"] {
+            assert_eq!(
+                state.storage_notices.iter().filter(|(id, reason)| id == app && reason == why).count(),
+                1,
+                "each unresolved app keeps its own refusal"
+            );
+        }
+    }
+
+    #[test]
+    fn unusable_storage_errors_never_open_the_destination_without_consent() {
+        let fake = FakeBackend::default();
+        let mut state = NightlyState::new(Some(Box::new(fake.clone())), None);
+        let refusal = "Developer build storage is unavailable: the nightly folder contains an alias.";
+        fake.events.borrow_mut().push(Event::Notice { app: "photocraft".into(), result: Err(refusal.into()) });
+        state.logic(&Settings::default());
+        assert!(!state.destination_visible(false), "an error is not consent");
+        assert!(state.destination_visible(true));
+        assert!(state.storage_notices.iter().any(|(_, notice)| notice == refusal), "after consent the page can show the scoped refusal");
+    }
+
+    #[test]
+    fn failed_open_and_refused_request_do_not_clear_same_app_uninstall_progress() {
+        let fake = FakeBackend::default();
+        let mut state = NightlyState::new(Some(Box::new(fake.clone())), None);
+        fake.events.borrow_mut().extend([
+            Event::NightlyJobFinished { app: "photocraft".into(), operation: NightlyOperation::Open, result: Err("controlled spawn failure".into()) },
+            Event::Progress { app: "photocraft".into(), phase: JobPhase::Removing },
+            Event::NightlyJobRefused { app: "photocraft".into(), operation: NightlyOperation::Install, error: "controlled admission refusal".into() },
+        ]);
+        let toasts = state.logic(&Settings::default());
+        assert_eq!(
+            toasts,
+            [
+                "Couldn’t open the PhotoCraft developer build: controlled spawn failure",
+                "Couldn’t finish installing the PhotoCraft developer build: controlled admission refusal",
+            ]
+        );
+        assert_eq!(state.entries.iter().find(|entry| entry.app.id == "photocraft").unwrap().job, Some(JobPhase::Removing));
+        assert!(state.busy());
+        fake.events.borrow_mut().push(Event::NightlyJobFinished {
+            app: "photocraft".into(),
+            operation: NightlyOperation::Uninstall,
+            result: Ok("removed".into()),
+        });
+        assert!(state.logic(&Settings::default()).is_empty());
+        assert!(!state.busy());
+    }
+
+    #[test]
+    fn reveal_and_last_copy_removal_failures_toast_once_even_while_off() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+        const REVEAL: &str = "Couldn’t show the PhotoCraft developer build: The folder could not be opened.";
+        const REMOVE: &str = "Couldn’t finish uninstalling the PhotoCraft developer build: Could not save the removal record.";
+        struct Host;
+        impl crate::Host for Host {}
+        let fake = FakeBackend::default();
+        fake.now.set(1000);
+        fake.events.borrow_mut().extend([
+            Event::Detected {
+                app: "photocraft".into(),
+                installed: Some(artcraft_launcher_core::Installed {
+                    version: None,
+                    source: artcraft_launcher_core::InstallSource::Launcher,
+                    location: "/fixtures/PhotoCraft Nightly".into(),
+                    package: None,
+                    externally_managed: false,
+                    origin: None,
+                    installation: None,
+                }),
+            },
+            Event::Progress { app: "photocraft".into(), phase: JobPhase::Removing },
+        ]);
+        let backend = fake.clone();
+        let mut harness =
+            Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(560.0, 900.0)).build_ui_state(
+                move |ui, state: &mut Option<LauncherUi>| {
+                    let launcher = state.get_or_insert_with(|| {
+                        let mut launcher = LauncherUi::new(
+                            ui.ctx(),
+                            Box::new(FakeBackend::default()),
+                            Settings { language: "en".into(), notify: false, ..Default::default() },
+                        );
+                        launcher.nightly = NightlyState::new(Some(Box::new(backend.clone())), None);
+                        launcher.nightly.active = true;
+                        launcher
+                    });
+                    launcher.logic(ui.ctx(), &mut Host);
+                    launcher.ui(ui, &mut Host);
+                },
+                None,
+            );
+        harness.run_steps(5);
+        harness.get_by_label("Removing…");
+        fake.events.borrow_mut().extend([
+            Event::NightlyRevealFailed { app: "photocraft".into(), error: "The folder could not be opened.".into() },
+            Event::NightlyJobFinished { app: "gridcraft".into(), operation: NightlyOperation::Open, result: Ok("Fixture success.".into()) },
+            status(1000, 1000, true, None),
+        ]);
+        harness.run_steps(5);
+        assert_eq!(harness.get_all_by_label(REVEAL).count(), 1);
+        let alert = harness.get_by_role(egui::accesskit::Role::Alert);
+        alert.get_by_label(REVEAL);
+        harness.get_by_label("Removing…");
+        assert!(harness.query_by_label("Fixture success.").is_none());
+        harness.get_by_label(REVEAL).click();
+        harness.run_steps(4);
+        assert!(harness.query_by_label(REVEAL).is_none(), "dismissal must not replay the failure");
+
+        fake.events.borrow_mut().extend([
+            Event::Detected { app: "photocraft".into(), installed: None },
+            Event::NightlyJobFinished {
+                app: "photocraft".into(),
+                operation: NightlyOperation::Uninstall,
+                result: Err("Could not save the removal record.".into()),
+            },
+        ]);
+        harness.run_steps(6);
+        assert!(harness.query_by_label("Developer Builds").is_none(), "off with no copies leaves the destination");
+        harness.get_by_role(egui::accesskit::Role::Alert).get_by_label(REMOVE);
+        assert_eq!(harness.get_all_by_label(REMOVE).count(), 1);
+    }
+
+    #[test]
+    fn off_ignores_in_flight_discoveries_and_blocks_all_remote_actions() {
+        let fake = FakeBackend::default();
+        fake.now.set(1000);
+        let mut state = NightlyState::new(Some(Box::new(fake.clone())), None);
+        fake.events.borrow_mut().extend([found(), status(100, 100, false, None), finished(100)]);
+        state.logic(&Settings::default());
+        assert!(!state.destination_visible(false));
+        assert!(state.entries.iter().all(|entry| entry.latest.is_none()));
+        assert_eq!(checks(&fake), 0);
+        let enabled = Settings { nightly_enabled: true, ..Default::default() };
+        fake.events.borrow_mut().push(found());
+        state.logic(&enabled);
+        let previous = state.entries.iter().find(|entry| entry.app.id == "photocraft").unwrap().latest.clone();
+        fake.events.borrow_mut().push(Event::Latest { app: "photocraft".into(), latest: LatestRelease::None, from: Origin::GitHub });
+        state.logic(&Settings::default());
+        assert_eq!(state.entries.iter().find(|entry| entry.app.id == "photocraft").unwrap().latest, previous);
+        fake.sent.borrow_mut().clear();
+        state.send(Command::CheckForUpdates { force: true }, false);
+        state.send(Command::Install { app: "photocraft".into() }, false);
+        state.send(Command::InstallAll { apps: vec!["photocraft".into()] }, false);
+        for _ in 0..3 {
+            state.logic(&Settings::default());
+        }
+        assert!(fake.sent.borrow().is_empty());
+    }
+
+    #[test]
+    fn expanded_diagnostics_keep_distinct_times_and_bounded_failure() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+        let fake = FakeBackend::default();
+        fake.now.set(500);
+        let mut value = NightlyStatus {
+            attempted_at: Some(440),
+            verified_at: Some(100),
+            retry_at: Some(800),
+            verification_retry_at: None,
+            valid_from: None,
+            valid_until: None,
+            stale: true,
+            message: Some("x".repeat(2000)),
+        };
+        fake.events.borrow_mut().push(Event::NightlyStatus { app: "photocraft".into(), status: value.clone() });
+        let mut state = NightlyState::new(Some(Box::new(fake)), None);
+        state.logic(&Settings::default());
+        value = state.statuses["photocraft"].clone();
+        assert_eq!(value.message.as_ref().unwrap().len(), 512);
+        value.message = Some("offline".into());
+        let mut harness = Harness::new_ui(move |ui| {
+            crate::i18n::set_current(crate::i18n::Lang::EN);
+            nightly_status_times(ui, &value, 500);
+        });
+        harness.run_steps(3);
+        assert!(harness.query_by_label("Last verified: 6 min ago").is_some());
+        assert!(harness.query_by_label("Last attempt: 1 min ago").is_some());
+        // Message rendering is covered by the mixed-check popup test.
+        assert!(harness.query_by_label("Retry available in 5 min").is_some());
+    }
+}
+
+#[cfg(test)]
+mod polish_tests {
+    use super::*;
+    use crate::theme::ThemeChoice;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::{NodeT, Queryable};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    const CURRENT: &str = "0.23.1-nightly.20261121.20261121033640.1.gf0e5170d529c";
+    const OLDER: &str = "0.23.1-nightly.20261120.20261120211929.1.gace4bfc68195";
+    const EARLIER_SAME_DAY: &str = "0.23.1-nightly.20261121.20261121033639.1.gf0e5170d529c";
+    type Commands = Rc<RefCell<Vec<Command>>>;
+    struct Host;
+    impl crate::Host for Host {}
+
+    #[derive(Clone)]
+    struct Card {
+        // None is no copy; Some(None) is a copy whose version could not be read.
+        installed: Option<Option<&'static str>>,
+        latest: Option<LatestRelease>,
+        installable: Option<bool>,
+        enabled: bool,
+        status: Option<NightlyStatus>,
+    }
+    fn release(tag: &str) -> LatestRelease {
+        LatestRelease::Found(artcraft_launcher_core::Release {
+            tag: format!("v{tag}"),
+            version: artcraft_launcher_core::version::parse(tag),
+            prerelease: true,
+            ..Default::default()
+        })
+    }
+    fn current() -> Card {
+        Card {
+            installed: Some(Some(CURRENT)),
+            latest: Some(release(CURRENT)),
+            installable: Some(false),
+            enabled: true,
+            status: Some(NightlyStatus { attempted_at: Some(1000), verified_at: Some(1000), ..Default::default() }),
+        }
+    }
+    fn page(width: f32, theme: ThemeChoice, card: Card, sent: Commands) -> Harness<'static, Option<LauncherUi>> {
+        let mut harness =
+            Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(width, 900.0)).build_ui_state(
+                move |ui, state: &mut Option<LauncherUi>| {
+                    let launcher = state.get_or_insert_with(|| {
+                        let stable = super::tests::Recorder(Rc::new(RefCell::new(Vec::new())));
+                        let mut launcher = LauncherUi::new(
+                            ui.ctx(),
+                            Box::new(stable),
+                            Settings { language: "en".into(), notify: false, theme, nightly_enabled: card.enabled, ..Default::default() },
+                        );
+                        launcher.nightly.backend = Some(Box::new(super::tests::Recorder(sent.clone())));
+                        launcher.nightly.active = true;
+                        if let Some(status) = &card.status {
+                            launcher.nightly.statuses.insert("photocraft".into(), status.clone());
+                            launcher.nightly.checked_at = status.verified_at;
+                            launcher.nightly.attempted_at = status.attempted_at;
+                        }
+                        let photo = launcher.nightly.entries.iter_mut().find(|entry| entry.app.id == "photocraft").unwrap();
+                        photo.detected = true;
+                        photo.latest = card.latest.clone();
+                        photo.installable = card.installable;
+                        photo.installed = card.installed.map(|version| artcraft_launcher_core::Installed {
+                            version: version.and_then(artcraft_launcher_core::version::parse),
+                            source: artcraft_launcher_core::InstallSource::Launcher,
+                            location: "/apps/PhotoCraft Nightly".into(),
+                            package: None,
+                            externally_managed: false,
+                            origin: None,
+                            installation: None,
+                        });
+                        launcher
+                    });
+                    launcher.logic(&ui.ctx().clone(), &mut Host);
+                    launcher.ui(ui, &mut Host);
+                },
+                None,
+            );
+        harness.run_steps(5);
+        harness
+    }
+
+    #[test]
+    fn review_followup_card_install_names_the_build_it_shows() {
+        for (installed, label) in [(None, "Install"), (Some(Some(OLDER)), "Update")] {
+            let sent: Commands = Rc::default();
+            let card = Card { installed, installable: Some(true), ..current() };
+            let mut harness = page(1180.0, ThemeChoice::Light, card, sent.clone());
+            harness.get_by_label(label).focus();
+            harness.key_press(egui::Key::Enter);
+            harness.run_steps(3);
+            let shown = format!("v{CURRENT}");
+            assert!(
+                sent.borrow().iter().any(|command| !matches!(command, Command::Install { .. }) && format!("{command:?}").contains(&shown)),
+                "{label} must carry the exact build the card shows, not just the app: {:?}",
+                sent.borrow()
+            );
+        }
+    }
+
+    #[test]
+    fn review_verification_wait_keeps_manual_catalog_check_enabled_and_install_blocked() {
+        let sent: Commands = Rc::default();
+        let card = Card {
+            installed: None,
+            // Native keeps a current, compatible listing eligible; the wait is a separate time hold.
+            installable: Some(true),
+            status: Some(NightlyStatus { verified_at: Some(1000), verification_retry_at: Some(4600), ..Default::default() }),
+            ..current()
+        };
+        let mut harness = page(1180.0, ThemeChoice::Light, card, sent.clone());
+        assert!(harness.query_by_label("Install").is_none(), "a held build has no actionable Install control");
+        assert!(harness.query_by_label("This build can’t be installed.").is_none(), "a timed wait is not a package incompatibility");
+        harness.get_by_role_and_label(egui::accesskit::Role::DisclosureTriangle, "Check details").focus();
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(3);
+        assert!(harness.query_by_label("Retry available in 60 min").is_some(), "the build wait remains visible in per-app Check details");
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(3);
+        let check = harness.get_by_label("Check for updates");
+        assert!(!check.accesskit_node().is_disabled());
+        check.focus();
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(3);
+        assert!(sent.borrow().iter().any(|command| matches!(command, Command::CheckForUpdates { force: true })));
+        assert!(!sent.borrow().iter().any(|command| matches!(command, Command::Install { .. } | Command::InstallOffer { .. })));
+    }
+
+    #[test]
+    fn install_action_distinguishes_current_new_older_blocked_and_unknown_copies() {
+        let mut stale_cache = current();
+        if let Some(LatestRelease::Found(release)) = &mut stale_cache.latest {
+            release.version = artcraft_launcher_core::version::parse(OLDER);
+        }
+        let cases = [
+            ("current", current(), false),
+            ("immutable tag overrides stale cache", stale_cache, false),
+            ("missing", Card { installed: None, installable: Some(true), ..current() }, true),
+            ("older", Card { installed: Some(Some(OLDER)), installable: Some(true), ..current() }, true),
+            ("earlier same day", Card { installed: Some(Some(EARLIER_SAME_DAY)), installable: Some(true), ..current() }, true),
+            ("blocked newer build", Card { installed: Some(Some(OLDER)), ..current() }, false),
+            ("no verified status", Card { installed: Some(Some(OLDER)), installable: Some(true), status: None, ..current() }, false),
+            (
+                "stale verified status",
+                Card {
+                    installed: Some(Some(OLDER)),
+                    installable: Some(true),
+                    status: Some(NightlyStatus { verified_at: Some(1000), stale: true, ..Default::default() }),
+                    ..current()
+                },
+                false,
+            ),
+            ("non-nightly installed version", Card { installed: Some(Some("0.23.1")), ..current() }, false),
+            ("unknown installed version", Card { installed: Some(None), ..current() }, false),
+            ("unknown latest version", Card { latest: Some(release("invalid")), ..current() }, false),
+            ("failed lookup", Card { latest: Some(LatestRelease::Failed("offline".into())), ..current() }, false),
+            ("no available release", Card { latest: Some(LatestRelease::None), ..current() }, false),
+            ("pending lookup", Card { latest: None, ..current() }, false),
+            ("OFF with cached newer build", Card { installed: Some(Some(OLDER)), installable: Some(true), enabled: false, ..current() }, false),
+        ];
+        for theme in [ThemeChoice::Light, ThemeChoice::Dark] {
+            for width in [560.0, 1180.0] {
+                for (name, card, install) in &cases {
+                    let sent = Rc::new(RefCell::new(Vec::new()));
+                    let mut harness = page(width, theme, card.clone(), sent.clone());
+                    let label = if card.installed.is_some() { "Update" } else { "Install" };
+                    let button = harness.query_by_label(label);
+                    if *install {
+                        let button = button.unwrap_or_else(|| panic!("missing install action: {name}"));
+                        assert!(!button.accesskit_node().is_disabled(), "{name}");
+                        assert!(button.rect().right() < width, "{name}: {:?}", button.rect());
+                        button.focus();
+                        harness.key_press(egui::Key::Enter);
+                        harness.run_steps(3);
+                        assert!(sent.borrow().iter().any(|cmd| matches!(cmd, Command::InstallOffer { app, .. } if app == "photocraft")), "{name}");
+                    } else {
+                        assert!(button.is_none(), "unavailable or redundant install action: {name}");
+                    }
+                    if card.installed.is_some() {
+                        harness.get_by_label("Open");
+                        harness.get_by_label("Show in folder");
+                        harness.get_by_label("Uninstall…");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn stale_installed_and_first_time_cards_offer_recovery_not_installation() {
+        for installed in [Some(Some(CURRENT)), None] {
+            let card = Card {
+                installed,
+                latest: if installed.is_some() { None } else { Some(release(CURRENT)) },
+                installable: Some(true), // A previous offer does not keep a stale build installable.
+                status: Some(NightlyStatus { stale: true, ..current().status.unwrap() }),
+                ..current()
+            };
+            let sent = Rc::new(RefCell::new(Vec::new()));
+            let mut harness = page(560.0, ThemeChoice::Dark, card, sent.clone());
+            assert!(harness.query_by_label("Check for updates to see what’s available.").is_none());
+            harness.get_by_role_and_label(egui::accesskit::Role::DisclosureTriangle, "Check details");
+            harness.get_by_label(CURRENT);
+            if installed.is_none() {
+                harness.get_by_label("Last seen · 11/21/2026");
+            }
+            assert!(harness.query_by_label("Not checked yet").is_none());
+            assert!(harness.query_by_label("Last verified: just now").is_none());
+            assert!(harness.query_by_label("Install").is_none());
+            assert!(harness.query_by_label("Update").is_none());
+            harness.get_by_label("Check for updates").focus();
+            harness.key_press(egui::Key::Enter);
+            harness.run_steps(3);
+            assert!(sent.borrow().iter().any(|command| matches!(command, Command::CheckForUpdates { force: true })));
+            harness.state_mut().as_mut().unwrap().nightly.checking = true;
+            harness.run_steps(3);
+            harness.get_by_label("Checking for updates…");
+        }
+    }
+
+    #[test]
+    fn same_day_installed_and_available_ids_are_distinct_and_off_hides_the_offer() {
+        let card = Card { installed: Some(Some(EARLIER_SAME_DAY)), installable: Some(true), ..current() };
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let mut harness = page(560.0, ThemeChoice::Dark, card, sent);
+        harness.get_by_label("Installed · 11/21/2026");
+        harness.get_by_label("Update available · 11/21/2026");
+        let installed = harness.get_by_label(EARLIER_SAME_DAY).rect();
+        let available = harness.get_by_label(CURRENT).rect();
+        assert!(installed.bottom() < available.top(), "both builds read in installed/available order");
+        harness.state_mut().as_mut().unwrap().nightly.statuses.get_mut("photocraft").unwrap().stale = true;
+        harness.run_steps(5);
+        harness.get_by_label(EARLIER_SAME_DAY);
+        assert!(harness.query_by_label(CURRENT).is_none(), "don’t show a stale candidate next to an installed copy");
+        harness.state_mut().as_mut().unwrap().settings.nightly_enabled = false;
+        harness.run_steps(5);
+        harness.get_by_label(EARLIER_SAME_DAY);
+        assert!(harness.query_by_label(CURRENT).is_none());
+        assert!(harness.query_by_label("Check details").is_none());
+        assert!(harness.query_by_label("Check for updates").is_none());
+        assert!(harness.query_by_label("Update").is_none());
+        harness.get_by_label("Open");
+        harness.get_by_label("Show in folder");
+        harness.get_by_label("Uninstall…");
+    }
+
+    #[test]
+    fn channel_check_time_requires_current_results_not_just_saved_timestamps() {
+        let mut harness = page(560.0, ThemeChoice::Dark, current(), Rc::default());
+        assert!(harness.query_by_label("Some apps still need to be checked.").is_none());
+        assert!(harness.query_by_label("Check details").is_none(), "healthy answers need no disclosure");
+        let state = &mut harness.state_mut().as_mut().unwrap().nightly;
+        for entry in &mut state.entries {
+            entry.latest = Some(LatestRelease::None);
+            state.statuses.insert(entry.app.id.into(), NightlyStatus { verified_at: Some(1000), ..Default::default() });
+        }
+        harness.run_steps(4);
+        harness.get_by_label("No developer builds available · checked just now");
+        let state = &mut harness.state_mut().as_mut().unwrap().nightly;
+        for entry in &mut state.entries {
+            entry.latest = None;
+        }
+        harness.run_steps(4);
+        assert!(harness.query_by_label("No developer builds available · checked just now").is_none());
+        assert!(harness.state().as_ref().unwrap().nightly_check_status(1000).is_none());
+        assert!(harness.query_by_label("Not checked yet").is_none());
+        assert!(harness.query_by_label("Last verified: just now").is_none());
+        harness.get_by_label("Check details").focus();
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(10);
+        assert!(harness.get_all_by_label("Last verified: just now").next().is_some());
+        assert!(harness.get_by_role_and_label(egui::accesskit::Role::DisclosureTriangle, "Check details").is_focused());
+    }
+
+    #[test]
+    fn mixed_check_keeps_verified_install_available_while_failed_apps_wait() {
+        let card = Card { installed: None, installable: Some(true), ..current() };
+        let mut harness = page(1120.0, ThemeChoice::Dark, card, Rc::default());
+        let state = &mut harness.state_mut().as_mut().unwrap().nightly;
+        let grid = state.entries.iter_mut().find(|entry| entry.app.id == "gridcraft").unwrap();
+        grid.latest = Some(LatestRelease::Failed("Offline fixture".into()));
+        state.statuses.insert(
+            "gridcraft".into(),
+            NightlyStatus {
+                attempted_at: Some(975),
+                retry_at: Some(1300),
+                stale: true,
+                message: Some("Offline fixture".into()),
+                ..Default::default()
+            },
+        );
+        harness.run_steps(4);
+        let summary = harness.get_by_label("Retry available in 5 min");
+        let check = harness.get_by_label("Check for updates");
+        assert!(check.accesskit_node().is_disabled());
+        assert!(check.rect().bottom() < summary.rect().top());
+        assert!(summary.rect().right() <= harness.get_by_label("Website").rect().left(), "footer status leaves room for links");
+        assert!(!harness.get_by_label("Install").accesskit_node().is_disabled());
+        assert!(harness.query_by_label("Offline fixture").is_none());
+        harness.get_by_role_and_label(egui::accesskit::Role::DisclosureTriangle, "Check details").focus();
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(10);
+        harness.get_by_label("Offline fixture");
+        let reason = harness.get_by_label("Offline fixture").rect();
+        assert!(harness.query_by_label("Available to install").is_none(), "only the failing app is in details");
+        let popup = harness.ctx.memory(|m| m.area_rect(nightly_check_details_id())).unwrap();
+        assert!(harness.ctx.content_rect().contains_rect(popup) && popup.contains_rect(reason));
+        assert!(
+            (popup.left() - harness.get_by_role_and_label(egui::accesskit::Role::DisclosureTriangle, "Check details").rect().left()).abs() <= 1.0
+        );
+        assert!(harness.get_by_role_and_label(egui::accesskit::Role::DisclosureTriangle, "Check details").is_focused());
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(10);
+        assert!(harness.query_by_label("Offline fixture").is_none());
+        assert!(harness.get_by_role_and_label(egui::accesskit::Role::DisclosureTriangle, "Check details").is_focused());
+    }
+
+    #[test]
+    fn check_details_suppress_a_storage_reason_only_for_its_own_app() {
+        let mut harness = page(1120.0, ThemeChoice::Dark, current(), Rc::default());
+        let why = "The profile folder contains an alias.";
+        let photo_notice = nightly_failure("photocraft", why, tl!("{app} developer build: {reason}"));
+        let grid_notice = nightly_failure("gridcraft", why, tl!("{app} developer build: {reason}"));
+        let state = &mut harness.state_mut().as_mut().unwrap().nightly;
+        state.storage_notices = vec![("photocraft".into(), why.into()), ("gridcraft".into(), why.into())];
+        state.statuses.insert("gridcraft".into(), NightlyStatus { stale: true, message: Some(why.into()), ..Default::default() });
+        harness.run_steps(4);
+        harness.get_by_role_and_label(egui::accesskit::Role::DisclosureTriangle, "Check details").focus();
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(10);
+        harness.get_by_label(&photo_notice); // GridCraft's matching check reason cannot hide PhotoCraft's refusal.
+        assert!(harness.query_by_label(&grid_notice).is_none(), "GridCraft already shows this reason in its own check details");
+        harness.get_by_label(why);
+        assert!(harness.get_by_role_and_label(egui::accesskit::Role::DisclosureTriangle, "Check details").is_focused());
+    }
+
+    #[test]
+    fn mixed_height_cards_share_grid_tracks_on_the_last_row() {
+        let mut harness = page(840.0, ThemeChoice::Dark, current(), Rc::default());
+        let state = &mut harness.state_mut().as_mut().unwrap().nightly;
+        let mut names = vec!["PhotoCraft"];
+        for entry in state.entries.iter_mut().filter(|entry| entry.app.id != "photocraft").take(2) {
+            entry.latest = Some(release(CURRENT));
+            names.push(entry.app.name);
+        }
+        harness.run_steps(4);
+        // Read the actual painted frame around each accessible app heading, not the grid's target size.
+        let mut cards: Vec<_> = names
+            .into_iter()
+            .map(|name| {
+                let title = harness.get_by_label(name).rect();
+                harness
+                    .output()
+                    .shapes
+                    .iter()
+                    .filter_map(|clipped| match &clipped.shape {
+                        egui::Shape::Rect(shape) if shape.stroke.color == Tokens::DARK.line_strong && shape.rect.contains_rect(title) => {
+                            Some(shape.rect)
+                        }
+                        _ => None,
+                    })
+                    .min_by(|a, b| a.area().total_cmp(&b.area()))
+                    .unwrap()
+            })
+            .collect();
+        cards.sort_by(|a, b| a.top().total_cmp(&b.top()).then_with(|| a.left().total_cmp(&b.left())));
+        let [left, right, last] = cards[..] else { panic!("three app cards") };
+        assert!((left.right() - right.left() - 1.0).abs() <= 1.0 && (right.bottom() - last.top() - 1.0).abs() <= 1.0, "card seams: {cards:?}");
+        assert!((left.width() - right.width()).abs() <= 1.0 && (left.height() - right.height()).abs() <= 1.0);
+        assert!((last.left() - left.left()).abs() <= 1.0 && (last.right() - left.right()).abs() <= 1.0);
+    }
+
+    #[test]
+    fn footer_check_details_can_scroll_without_reflowing_the_cards() {
+        use egui::accesskit::Role;
+        // Enough cards to scroll the underlying page, and enough diagnostic text to scroll the popup.
+        let mut harness = page(320.0, ThemeChoice::Dark, current(), Rc::default());
+        harness.set_size(egui::vec2(320.0, 620.0));
+        let state = &mut harness.state_mut().as_mut().unwrap().nightly;
+        let reason =
+            format!("{}\n{}", "The development release service could not be reached. ".repeat(4), "No fresh result is available. ".repeat(4));
+        for (index, entry) in state.entries.iter_mut().enumerate() {
+            entry.latest = Some(release(CURRENT));
+            state
+                .statuses
+                .insert(entry.app.id.into(), NightlyStatus { message: Some(format!("Diagnostic {index}: {reason}")), ..Default::default() });
+        }
+        let first = format!("Diagnostic 0: {reason}");
+        harness.run_steps(5);
+        let card = harness.get_by_label("Open").rect();
+        let trigger = harness.get_by_role_and_label(Role::DisclosureTriangle, "Check details");
+        let anchor = trigger.rect();
+        assert!(anchor.right() < harness.get_by_label("Website").rect().left());
+        assert!(anchor.top() > card.bottom());
+        assert_eq!(trigger.accesskit_node().data().is_expanded(), Some(false));
+        trigger.focus();
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(5);
+        let screen = harness.ctx.content_rect();
+        let popup = harness.ctx.memory(|m| m.area_rect(nightly_check_details_id())).unwrap();
+        assert!(screen.contains_rect(popup), "{popup:?} escaped {screen:?}");
+        assert!(popup.bottom() < anchor.top());
+        let trigger = harness.get_by_role_and_label(Role::DisclosureTriangle, "Check details");
+        assert_eq!(trigger.accesskit_node().data().is_expanded(), Some(true));
+        assert!(trigger.is_focused());
+        let top = harness.get_by_label(&first).rect();
+        assert!(top.height() > harness.get_by_label("Check for updates").rect().height());
+        assert!(top.right() <= popup.right());
+        assert_eq!(harness.get_by_label("Open").rect(), card);
+
+        harness.key_press(egui::Key::ArrowDown);
+        harness.run_steps(3);
+        let arrow = harness.get_by_label(&first).rect().top();
+        assert!(arrow < top.top());
+        harness.hover_at(popup.center());
+        harness.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -75.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.run_steps(6);
+        assert!(harness.get_by_label(&first).rect().top() < arrow);
+        assert_eq!(harness.get_by_label("Open").rect(), card, "popup scrolling leaked to the page");
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(3);
+        assert!(harness.query_by_label(&first).is_none());
+        assert!(harness.get_by_role_and_label(Role::DisclosureTriangle, "Check details").is_focused());
+    }
+
+    #[test]
+    fn footer_check_details_fit_a_short_window_and_do_not_return_after_leaving() {
+        use egui::accesskit::Role;
+        let mut harness = page(432.0, ThemeChoice::Dark, current(), Rc::default());
+        harness.set_size(egui::vec2(320.0, 150.0));
+        let state = &mut harness.state_mut().as_mut().unwrap().nightly;
+        let status = state.statuses.get_mut("photocraft").unwrap();
+        status.message = Some("Short-window diagnostic. ".repeat(18));
+        let diagnostic = status.message.clone().unwrap();
+        harness.run_steps(5);
+        let open = |harness: &mut Harness<'_, Option<LauncherUi>>| {
+            harness.get_by_role_and_label(Role::DisclosureTriangle, "Check details").click();
+            harness.run_steps(5);
+            harness.get_by_label(&diagnostic);
+        };
+        open(&mut harness);
+        let popup = harness.ctx.memory(|m| m.area_rect(nightly_check_details_id())).unwrap();
+        assert!(harness.ctx.content_rect().contains_rect(popup), "{popup:?}");
+        assert!(popup.bottom() < harness.get_by_role_and_label(Role::DisclosureTriangle, "Check details").rect().top());
+
+        // Blank space outside the popup. Use a real pointer click, not an AccessKit action.
+        let outside = egui::pos2(2.0, 130.0);
+        harness.hover_at(outside);
+        harness.drag_at(outside);
+        harness.run_steps(1);
+        harness.drop_at(outside);
+        harness.run_steps(4);
+        assert!(harness.query_by_label(&diagnostic).is_none());
+        assert!(harness.get_by_role_and_label(Role::DisclosureTriangle, "Check details").is_focused());
+
+        open(&mut harness);
+        harness.state_mut().as_mut().unwrap().dialog = Some(crate::app::Dialog::Settings);
+        harness.run_steps(4);
+        assert!(harness.query_by_label(&diagnostic).is_none());
+        harness.state_mut().as_mut().unwrap().dialog = None;
+        harness.run_steps(4);
+        assert!(harness.query_by_label(&diagnostic).is_none());
+
+        open(&mut harness);
+        harness.state_mut().as_mut().unwrap().nightly.active = false;
+        harness.run_steps(4);
+        assert!(harness.query_by_label(&diagnostic).is_none());
+        assert!(harness.query_by_label("Check details").is_none());
+        harness.get_by_label("Website");
+        harness.state_mut().as_mut().unwrap().nightly.active = true;
+        harness.run_steps(4);
+        assert!(harness.query_by_label(&diagnostic).is_none());
+    }
+
+    #[test]
+    fn uninstall_modal_keeps_safe_keyboard_confirmation_and_responsive_layout() {
+        for theme in [ThemeChoice::Light, ThemeChoice::Dark] {
+            for width in [560.0, 1180.0] {
+                let mut consent = page(width, theme, current(), Rc::new(RefCell::new(Vec::new())));
+                consent.state_mut().as_mut().unwrap().open_nightly_consent(egui::Id::unique("polish-consent-reference"));
+                consent.run_steps(3);
+                let consent_title = consent.get_by_label("Enable developer builds?").rect();
+                let consent_frame = consent.ctx.memory(|memory| memory.area_rect(egui::Id::unique("nightly-consent-v1"))).unwrap();
+                let consent_padding = consent_title.min - consent_frame.min;
+                for enabled in [false, true] {
+                    let sent = Rc::new(RefCell::new(Vec::new()));
+                    let mut harness = page(width, theme, Card { enabled, ..current() }, sent.clone());
+                    for cancel_key in [egui::Key::Escape, egui::Key::Enter] {
+                        harness.get_by_label("Uninstall…").focus();
+                        harness.key_press(egui::Key::Enter);
+                        harness.run_steps(3);
+                        let title = harness.get_by_label("Uninstall developer build?").rect();
+                        let body = harness.get_by_label("Only this developer build will be removed. Stable copies and user data are kept.").rect();
+                        let cancel = harness.get_by_label("Cancel");
+                        let frame = harness.ctx.memory(|memory| memory.area_rect(egui::Id::unique("nightly-uninstall-v1"))).unwrap();
+                        let padding = title.min - frame.min;
+                        assert!((padding - consent_padding).length() < 1.0, "uninstall uses the consent modal's padded frame");
+                        assert_eq!(title.height(), consent_title.height(), "both confirmations use the same title typography");
+                        assert!(cancel.accesskit_node().is_focused());
+                        assert!(title.left() > 0.0 && title.right() < width, "heading stays inside the viewport");
+                        assert!(title.bottom() < body.top() && body.bottom() < cancel.rect().top(), "dialog sections have breathing room");
+                        assert!(body.left() > 0.0 && body.right() < width, "explanation wraps inside the viewport");
+                        assert!(harness.query_by_role(egui::accesskit::Role::Dialog).is_some());
+                        harness.key_press(cancel_key);
+                        harness.run_steps(3);
+                        assert!(harness.state().as_ref().unwrap().nightly.uninstall.is_none());
+                        assert!(harness.get_by_label("Uninstall…").accesskit_node().is_focused());
+                        assert!(!sent.borrow().iter().any(|cmd| matches!(cmd, Command::Uninstall { .. })));
+                        assert!(harness.state().as_ref().unwrap().nightly.entries.iter().any(|entry| entry.installed.is_some()));
+                    }
+                    harness.get_by_label("Uninstall…").focus();
+                    harness.key_press(egui::Key::Enter);
+                    harness.run_steps(3);
+                    harness.key_press(egui::Key::Tab);
+                    harness.run_steps(2);
+                    assert!(harness.get_by_label("Uninstall developer build").accesskit_node().is_focused());
+                    harness.key_press(egui::Key::Enter);
+                    harness.run_steps(3);
+                    assert_eq!(sent.borrow().iter().filter(|cmd| matches!(cmd, Command::Uninstall { app } if app == "photocraft")).count(), 1);
+                    assert_eq!(harness.state().as_ref().unwrap().settings.nightly_enabled, enabled);
+                }
+            }
+        }
+    }
+    #[test]
+    fn shared_selection_pre_release_destination_lists_every_explicit_channel_app_on_every_host() {
+        for os in [artcraft_launcher_core::Os::Windows, artcraft_launcher_core::Os::Linux, artcraft_launcher_core::Os::MacOs] {
+            let state = NightlyState::new(None, Some(Platform { os, arch: artcraft_launcher_core::Arch::X64 }));
+            let expected: Vec<&str> = artcraft_launcher_core::hosted_catalog::apps()
+                .iter()
+                .filter(|app| app.has_separate_nightly_channel() && app.runs_on(os))
+                .map(|app| app.id)
+                .collect();
+            assert!(expected.len() > 1, "the destination is not a one-app page: {expected:?}");
+            assert_eq!(state.entries.iter().map(|entry| entry.app.id).collect::<Vec<_>>(), expected, "{os:?}");
+        }
+    }
+    #[test]
+    fn a_running_install_shows_its_progress_instead_of_the_install_action() {
+        let sent: Commands = Rc::default();
+        let card = Card { installed: None, installable: Some(true), ..current() };
+        let mut harness = page(1180.0, ThemeChoice::Light, card, sent);
+        assert!(harness.query_by_label("Install").is_some(), "precondition: an installable build offers the install action");
+        let set_job = |harness: &mut Harness<'static, Option<LauncherUi>>, job: Option<JobPhase>| {
+            let launcher = harness.state_mut().as_mut().unwrap();
+            launcher.nightly.entries.iter_mut().find(|entry| entry.app.id == "photocraft").unwrap().job = job;
+        };
+        for (phase, caption) in [
+            (JobPhase::Downloading { done: 0, total: 0 }, "Downloading…"),
+            (JobPhase::Verifying, "Verifying…"),
+            (JobPhase::Installing, "Installing…"),
+        ] {
+            set_job(&mut harness, Some(phase));
+            harness.run_steps(3);
+            assert!(harness.query_by_label("Install").is_none(), "{caption}: the install action must not stay clickable while installing");
+            let progress = harness.get_by_label(caption);
+            assert_eq!(progress.accesskit_node().role(), egui::accesskit::Role::ProgressIndicator, "{caption}");
+        }
+        set_job(&mut harness, None);
+        harness.run_steps(3);
+        assert!(harness.query_by_label("Install").is_some(), "the action returns when the job ends");
+    }
+}
+
+#[cfg(test)]
+mod trust_gate_tests {
+    use super::*;
+    use artcraft_launcher_core::protocol::Capabilities;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::{NodeT, Queryable};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    /// A nightly context whose platform trust is (or isn't) configured, as Native reports it.
+    struct Context {
+        available: bool,
+        sent: Rc<RefCell<Vec<Command>>>,
+        events: Rc<RefCell<Vec<Event>>>,
+    }
+    impl Backend for Context {
+        fn nightly_available(&self) -> bool {
+            self.available
+        }
+        fn send(&mut self, command: Command) {
+            self.sent.borrow_mut().push(command);
+        }
+        fn poll(&mut self) -> Vec<Event> {
+            std::mem::take(&mut *self.events.borrow_mut())
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities { manage_apps: true, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+        }
+        fn platform(&self) -> Option<Platform> {
+            None
+        }
+        fn now(&self) -> i64 {
+            1000
+        }
+    }
+
+    type Sent = Rc<RefCell<Vec<Command>>>;
+    type Pending = Rc<RefCell<Vec<Event>>>;
+
+    fn context(available: bool) -> (NightlyState, Sent, Pending) {
+        let (sent, events) = (Rc::default(), Rc::default());
+        let backend = Context { available, sent: Rc::clone(&sent), events: Rc::clone(&events) };
+        (NightlyState::new(Some(Box::new(backend)), None), sent, events)
+    }
+
+    fn installed_copy() -> artcraft_launcher_core::Installed {
+        artcraft_launcher_core::Installed {
+            version: None,
+            source: artcraft_launcher_core::InstallSource::Launcher,
+            location: "/nightly/photo".into(),
+            package: None,
+            externally_managed: false,
+            origin: None,
+            installation: None,
+        }
+    }
+
+    fn discovery(sent: &[Command]) -> bool {
+        sent.iter()
+            .any(|c| matches!(c, Command::Install { .. } | Command::InstallAll { .. } | Command::Replace { .. } | Command::CheckForUpdates { .. }))
+    }
+
+    /// With consent but no configured trust nothing is looked for or offered, so nobody
+    /// downloads a build only to have the signature check refuse it. Copies already installed
+    /// stay manageable.
+    #[test]
+    fn unconfigured_trust_offers_no_discovery_or_install_but_keeps_management() {
+        let (mut state, sent, events) = context(false);
+        let settings = Settings { nightly_enabled: true, ..Default::default() };
+        assert!(!state.available());
+        state.logic(&settings);
+        assert!(!discovery(&sent.borrow()), "{:?}", sent.borrow());
+        assert!(
+            sent.borrow().iter().any(|c| matches!(c, Command::Configure(options) if !options.nightly_enabled)),
+            "the context is configured without discovery: {:?}",
+            sent.borrow()
+        );
+        state.send(Command::Install { app: "photocraft".into() }, true);
+        state.send(Command::CheckForUpdates { force: true }, true);
+        assert!(!discovery(&sent.borrow()));
+        events.borrow_mut().extend([
+            Event::Latest {
+                app: "photocraft".into(),
+                latest: LatestRelease::Found(artcraft_launcher_core::Release::default()),
+                from: artcraft_launcher_core::protocol::Origin::GitHub,
+            },
+            Event::Installable { app: "photocraft".into(), installable: true },
+        ]);
+        state.logic(&settings);
+        assert!(state.entries[0].latest.is_none(), "no discovery is shown");
+        assert_eq!(state.entries[0].installable, Some(false));
+        assert!(!state.destination_visible(true), "no Developer Builds page without a copy to manage");
+        state.entries[0].installed = Some(installed_copy());
+        assert!(state.destination_visible(true) && state.destination_visible(false), "a retained copy keeps its page");
+        sent.borrow_mut().clear();
+        for command in [
+            Command::Launch { app: "photocraft".into(), args: Vec::new() },
+            Command::Reveal { app: "photocraft".into() },
+            Command::Uninstall { app: "photocraft".into() },
+        ] {
+            state.send(command, true);
+        }
+        assert_eq!(sent.borrow().len(), 3, "Open, Show and Uninstall still reach the backend: {:?}", sent.borrow());
+    }
+
+    #[test]
+    fn configured_trust_discovers_and_installs_with_consent() {
+        let (mut state, sent, events) = context(true);
+        let settings = Settings { nightly_enabled: true, ..Default::default() };
+        assert!(state.available());
+        state.logic(&settings);
+        assert!(sent.borrow().iter().any(|c| matches!(c, Command::CheckForUpdates { .. })), "{:?}", sent.borrow());
+        assert!(state.destination_visible(true));
+        events.borrow_mut().push(Event::Installable { app: "photocraft".into(), installable: true });
+        state.logic(&settings);
+        assert_eq!(state.entries[0].installable, Some(true));
+        state.send(Command::Install { app: "photocraft".into() }, true);
+        assert!(sent.borrow().iter().any(|c| matches!(c, Command::Install { .. })));
+        // Consent is still needed where trust is configured.
+        let (mut off, sent, _) = context(true);
+        off.logic(&Settings::default());
+        off.send(Command::Install { app: "photocraft".into() }, false);
+        assert!(!discovery(&sent.borrow()));
+    }
+
+    /// The stable backend, handing out a nightly context with or without configured trust.
+    struct Stable(bool);
+    impl Backend for Stable {
+        fn nightly_context(&self) -> Option<Box<dyn Backend>> {
+            Some(Box::new(Context { available: self.0, sent: Rc::default(), events: Rc::default() }))
+        }
+        fn send(&mut self, _: Command) {}
+        fn poll(&mut self) -> Vec<Event> {
+            Vec::new()
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities { manage_apps: true, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+        }
+        fn platform(&self) -> Option<Platform> {
+            None
+        }
+        fn now(&self) -> i64 {
+            1000
+        }
+    }
+
+    struct Host;
+    impl crate::Host for Host {}
+
+    fn settings_open(available: bool, nightly_enabled: bool) -> Harness<'static, Option<LauncherUi>> {
+        let mut backend = Some(Stable(available));
+        let mut harness =
+            Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(1180.0, 900.0)).build_ui_state(
+                move |ui, state: &mut Option<LauncherUi>| {
+                    if state.is_none()
+                        && let Some(backend) = backend.take()
+                    {
+                        let settings = Settings { language: "en".into(), notify: false, nightly_enabled, ..Default::default() };
+                        *state = Some(LauncherUi::new(ui.ctx(), Box::new(backend), settings));
+                    }
+                    if let Some(launcher) = state {
+                        launcher.logic(&ui.ctx().clone(), &mut Host);
+                        launcher.ui(ui, &mut Host);
+                    }
+                },
+                None,
+            );
+        harness.run_steps(5);
+        harness.get_by_label("Settings").focus();
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(3);
+        assert!(matches!(harness.state().as_ref().unwrap().dialog, Some(crate::app::Dialog::Settings)));
+        harness
+    }
+
+    const CHECKBOX: &str = "Discover nightly builds (Developer Builds page)";
+    const NOT_YET: &str = "Developer builds aren't available on this platform yet.";
+
+    #[test]
+    fn settings_says_pre_release_is_not_available_yet_without_configured_trust() {
+        let mut harness = settings_open(false, false);
+        assert!(harness.get_by_label(CHECKBOX).accesskit_node().is_disabled(), "consent can't be given");
+        harness.get_by_label(NOT_YET);
+        // By keyboard, as a user reaches it: the Settings sheet scrolls, so a pointer click
+        // depends on where the panel happens to be.
+        harness.get_by_label(CHECKBOX).focus();
+        harness.key_press(egui::Key::Space);
+        harness.run_steps(3);
+        let state = harness.state().as_ref().unwrap();
+        assert!(!state.settings.nightly_enabled && !state.nightly.consent_open);
+        assert!(harness.query_by_label("Developer Builds").is_none(), "no Developer Builds destination");
+    }
+
+    #[test]
+    fn settings_offers_pre_release_with_configured_trust() {
+        let harness = settings_open(true, false);
+        assert!(!harness.get_by_label(CHECKBOX).accesskit_node().is_disabled());
+        assert!(harness.query_by_label(NOT_YET).is_none());
+    }
+
+    /// Consent given before the build lost (or never had) trust can still be withdrawn.
+    #[test]
+    fn an_earlier_choice_can_still_be_turned_off_without_configured_trust() {
+        let mut harness = settings_open(false, true);
+        assert!(!harness.get_by_label(CHECKBOX).accesskit_node().is_disabled());
+        harness.get_by_label(NOT_YET);
+        harness.get_by_label(CHECKBOX).focus();
+        harness.key_press(egui::Key::Space);
+        harness.run_steps(3);
+        assert!(!harness.state().as_ref().unwrap().settings.nightly_enabled);
+    }
+}
+
+#[cfg(test)]
+mod auto_update_tests {
+    use super::*;
+    use artcraft_launcher_core::protocol::{Capabilities, Origin, Source};
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    const NOW: i64 = 5_000;
+    const OLD_TAG: &str = "0.23.1-nightly.20261119.1.1.g000000000001";
+    const NEW_TAG: &str = "v0.23.1-nightly.20261120.1.1.gace4bfc68195";
+    const NEWER_TAG: &str = "v0.23.1-nightly.20261121.1.1.gace4bfc68196";
+
+    struct Host;
+    impl crate::Host for Host {}
+
+    struct NightlyFake {
+        sent: Rc<RefCell<Vec<Command>>>,
+        events: Rc<RefCell<Vec<Event>>>,
+        clock: Rc<Cell<i64>>,
+    }
+    impl Backend for NightlyFake {
+        fn send(&mut self, command: Command) {
+            self.sent.borrow_mut().push(command);
+        }
+        fn poll(&mut self) -> Vec<Event> {
+            std::mem::take(&mut *self.events.borrow_mut())
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities { manage_apps: true, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+        }
+        fn platform(&self) -> Option<Platform> {
+            None
+        }
+        fn now(&self) -> i64 {
+            self.clock.get()
+        }
+    }
+
+    struct StableFake {
+        manage_apps: bool,
+        nightly_sent: Rc<RefCell<Vec<Command>>>,
+        nightly_events: Rc<RefCell<Vec<Event>>>,
+        clock: Rc<Cell<i64>>,
+    }
+    impl Backend for StableFake {
+        fn nightly_context(&self) -> Option<Box<dyn Backend>> {
+            Some(Box::new(NightlyFake {
+                sent: Rc::clone(&self.nightly_sent),
+                events: Rc::clone(&self.nightly_events),
+                clock: Rc::clone(&self.clock),
+            }))
+        }
+        fn send(&mut self, _: Command) {}
+        fn poll(&mut self) -> Vec<Event> {
+            Vec::new()
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities { manage_apps: self.manage_apps, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+        }
+        fn platform(&self) -> Option<Platform> {
+            None
+        }
+        fn now(&self) -> i64 {
+            self.clock.get()
+        }
+    }
+
+    fn installed(version: &str) -> artcraft_launcher_core::Installed {
+        artcraft_launcher_core::Installed {
+            version: artcraft_launcher_core::version::parse(version),
+            source: artcraft_launcher_core::InstallSource::Launcher,
+            location: "/nightly/photo".into(),
+            package: None,
+            externally_managed: false,
+            origin: None,
+            installation: None,
+        }
+    }
+
+    fn offer_events(installed_version: Option<&str>, latest_tag: &str) -> Vec<Event> {
+        vec![
+            Event::Detected { app: "photocraft".into(), installed: installed_version.map(installed) },
+            Event::NightlyStatus {
+                app: "photocraft".into(),
+                status: NightlyStatus { attempted_at: Some(NOW), verified_at: Some(NOW), ..Default::default() },
+            },
+            Event::Latest {
+                app: "photocraft".into(),
+                latest: LatestRelease::Found(artcraft_launcher_core::Release { tag: latest_tag.into(), ..Default::default() }),
+                from: Origin::GitHub,
+            },
+            Event::Installable { app: "photocraft".into(), installable: true },
+            Event::CheckFinished { at: NOW, source: Source::GitHubApi, rate_limited_until: None },
+        ]
+    }
+
+    fn install_offers(sent: &RefCell<Vec<Command>>) -> Vec<(String, String)> {
+        sent.borrow()
+            .iter()
+            .filter_map(|command| match command {
+                Command::InstallOffer { app, offer } => Some((app.clone(), offer.tag.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    type Sent = Rc<RefCell<Vec<Command>>>;
+    type Pending = Rc<RefCell<Vec<Event>>>;
+
+    struct Fixture {
+        ctx: egui::Context,
+        launcher: LauncherUi,
+        sent: Sent,
+        events: Pending,
+        clock: Rc<Cell<i64>>,
+    }
+
+    fn setup(auto_update: bool, manage_apps: bool) -> Fixture {
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let clock = Rc::new(Cell::new(NOW));
+        let stable = StableFake { manage_apps, nightly_sent: Rc::clone(&sent), nightly_events: Rc::clone(&events), clock: Rc::clone(&clock) };
+        let ctx = egui::Context::default();
+        let settings = Settings { auto_update, nightly_enabled: true, notify: false, ..Default::default() };
+        let launcher = LauncherUi::new(&ctx, Box::new(stable), settings);
+        Fixture { ctx, launcher, sent, events, clock }
+    }
+
+    #[test]
+    fn installed_nightly_auto_updates_once_per_tag_and_queues_newer_tags() {
+        let mut f = setup(true, true);
+        f.events.borrow_mut().extend(offer_events(Some(OLD_TAG), NEW_TAG));
+        f.launcher.logic(&f.ctx, &mut Host);
+        assert_eq!(install_offers(&f.sent), [("photocraft".to_string(), NEW_TAG.to_string())]);
+
+        // Repeat ticks and duplicate check events for the same tag do not re-queue.
+        f.launcher.logic(&f.ctx, &mut Host);
+        f.events.borrow_mut().push(Event::CheckFinished { at: NOW, source: Source::GitHubApi, rate_limited_until: None });
+        f.launcher.logic(&f.ctx, &mut Host);
+        assert_eq!(install_offers(&f.sent), [("photocraft".to_string(), NEW_TAG.to_string())]);
+
+        // A newer nightly tag is queued once.
+        f.events.borrow_mut().extend([
+            Event::Latest {
+                app: "photocraft".into(),
+                latest: LatestRelease::Found(artcraft_launcher_core::Release { tag: NEWER_TAG.into(), ..Default::default() }),
+                from: Origin::GitHub,
+            },
+            Event::CheckFinished { at: NOW, source: Source::GitHubApi, rate_limited_until: None },
+        ]);
+        f.launcher.logic(&f.ctx, &mut Host);
+        assert_eq!(install_offers(&f.sent), [("photocraft".to_string(), NEW_TAG.to_string()), ("photocraft".to_string(), NEWER_TAG.to_string())]);
+    }
+
+    #[test]
+    fn nightly_auto_update_is_not_queued_when_auto_update_is_disabled() {
+        let mut f = setup(false, true);
+        f.events.borrow_mut().extend(offer_events(Some(OLD_TAG), NEW_TAG));
+        f.launcher.logic(&f.ctx, &mut Host);
+        f.launcher.logic(&f.ctx, &mut Host);
+        assert!(install_offers(&f.sent).is_empty(), "expected no nightly auto-update: {:?}", f.sent.borrow());
+    }
+
+    #[test]
+    fn uninstalled_nightly_is_not_auto_installed() {
+        let mut f = setup(true, true);
+        f.events.borrow_mut().extend(offer_events(None, NEW_TAG));
+        f.launcher.logic(&f.ctx, &mut Host);
+        f.launcher.logic(&f.ctx, &mut Host);
+        assert!(install_offers(&f.sent).is_empty(), "must never auto-install an uninstalled nightly: {:?}", f.sent.borrow());
+    }
+
+    #[test]
+    fn installed_nightly_waits_until_verification_hold_expires_without_an_event() {
+        let mut f = setup(true, true);
+        f.events.borrow_mut().extend(offer_events(Some(OLD_TAG), NEW_TAG));
+        f.events.borrow_mut().push(Event::NightlyStatus {
+            app: "photocraft".into(),
+            status: NightlyStatus { attempted_at: Some(NOW), verified_at: Some(NOW), verification_retry_at: Some(NOW + 2), ..Default::default() },
+        });
+        f.launcher.logic(&f.ctx, &mut Host);
+        assert!(install_offers(&f.sent).is_empty());
+        f.clock.set(NOW + 1);
+        f.launcher.logic(&f.ctx, &mut Host);
+        assert!(install_offers(&f.sent).is_empty());
+        f.clock.set(NOW + 2);
+        f.launcher.logic(&f.ctx, &mut Host);
+        assert_eq!(install_offers(&f.sent), [("photocraft".to_string(), NEW_TAG.to_string())]);
+        f.launcher.logic(&f.ctx, &mut Host);
+        assert_eq!(install_offers(&f.sent).len(), 1);
+    }
+
+    #[test]
+    fn auto_update_requires_a_known_older_nightly_build() {
+        for (existing, offer) in [("unknown", NEW_TAG), ("0.23.1", NEW_TAG), ("0.23.1-nightly", NEW_TAG), (NEWER_TAG, NEW_TAG), (OLD_TAG, "v0.23.2")]
+        {
+            let mut f = setup(true, true);
+            f.events.borrow_mut().extend(offer_events(Some(existing), offer));
+            f.launcher.logic(&f.ctx, &mut Host);
+            assert!(install_offers(&f.sent).is_empty(), "could not prove upgrade from {existing} to {offer}");
+        }
+    }
+
+    #[test]
+    fn installed_nightly_skips_auto_update_when_current_busy_or_unmanaged() {
+        // Already up to date.
+        let mut f = setup(true, true);
+        f.events.borrow_mut().extend(offer_events(Some(NEW_TAG), NEW_TAG));
+        f.launcher.logic(&f.ctx, &mut Host);
+        assert!(install_offers(&f.sent).is_empty(), "up-to-date nightly should not re-update: {:?}", f.sent.borrow());
+
+        // Active nightly job in progress.
+        let mut f = setup(true, true);
+        f.events.borrow_mut().push(Event::Progress { app: "photocraft".into(), phase: JobPhase::Downloading { done: 10, total: 100 } });
+        f.events.borrow_mut().extend(offer_events(Some(OLD_TAG), NEW_TAG));
+        f.launcher.logic(&f.ctx, &mut Host);
+        assert!(install_offers(&f.sent).is_empty(), "busy nightly should not queue another update: {:?}", f.sent.borrow());
+
+        // Platform without manage_apps capability.
+        let mut f = setup(true, false);
+        f.events.borrow_mut().extend(offer_events(Some(OLD_TAG), NEW_TAG));
+        f.launcher.logic(&f.ctx, &mut Host);
+        assert!(install_offers(&f.sent).is_empty(), "unmanaged host should not auto-update nightlies: {:?}", f.sent.borrow());
+    }
+}
+
+/// Developer Builds UI driven by a real Native backend's own events (Native's `test-support`
+/// bridge; Linux, where its fixture's signing trust is configured). Only the UI's clock is injected.
+#[cfg(test)]
+#[cfg(target_os = "linux")]
+mod native_bridge_tests {
+    use super::*;
+    use artcraft_launcher_core::protocol::Capabilities;
+    use artcraft_launcher_native::backend::test_support::{Scenario, developer_builds_backend};
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+    use std::sync::{Arc, Mutex};
+
+    struct Host;
+    impl crate::Host for Host {}
+
+    struct Stable;
+    impl Backend for Stable {
+        fn send(&mut self, _: Command) {}
+        fn poll(&mut self) -> Vec<Event> {
+            Vec::new()
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities { manage_apps: true, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+        }
+        fn platform(&self) -> Option<Platform> {
+            None
+        }
+        fn now(&self) -> i64 {
+            0
+        }
+    }
+
+    /// The real Native backend, with every command it is sent recorded and the UI's clock injected.
+    struct Clocked {
+        native: artcraft_launcher_native::NativeBackend,
+        now: Rc<Cell<i64>>,
+        sent: Rc<RefCell<Vec<Command>>>,
+    }
+    impl Backend for Clocked {
+        fn has_active_jobs(&self) -> bool {
+            self.native.has_active_jobs()
+        }
+        fn nightly_available(&self) -> bool {
+            self.native.nightly_available()
+        }
+        fn send(&mut self, command: Command) {
+            self.sent.borrow_mut().push(command.clone());
+            self.native.send(command);
+        }
+        fn poll(&mut self) -> Vec<Event> {
+            self.native.poll()
+        }
+        fn capabilities(&self) -> Capabilities {
+            self.native.capabilities()
+        }
+        fn platform(&self) -> Option<Platform> {
+            self.native.platform()
+        }
+        fn now(&self) -> i64 {
+            self.now.get()
+        }
+    }
+
+    struct Bridge {
+        harness: Harness<'static, Option<LauncherUi>>,
+        clock: Rc<Cell<i64>>,
+        sent: Rc<RefCell<Vec<Command>>>,
+        requests: Arc<Mutex<Vec<String>>>,
+        offer: artcraft_launcher_core::Release,
+        root: std::path::PathBuf,
+    }
+    impl Drop for Bridge {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn bridge(name: &str, scenario: &Scenario) -> Bridge {
+        let root = std::env::temp_dir().join(format!("artcraft-ui-native-bridge-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let (native, offer) = developer_builds_backend(&root, requests.clone(), scenario).unwrap();
+        let clock = Rc::new(Cell::new(artcraft_launcher_native::now()));
+        let sent: Rc<RefCell<Vec<Command>>> = Rc::default();
+        let mut backend = Some(Clocked { native, now: clock.clone(), sent: sent.clone() });
+        let mut harness =
+            Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(1180.0, 900.0)).build_ui_state(
+                move |ui, state: &mut Option<LauncherUi>| {
+                    let launcher = state.get_or_insert_with(|| {
+                        let mut launcher = LauncherUi::new(
+                            ui.ctx(),
+                            Box::new(Stable),
+                            Settings { language: "en".into(), nightly_enabled: true, notify: false, ..Default::default() },
+                        );
+                        let native = backend.take().map(|backend| Box::new(backend) as Box<dyn Backend>);
+                        launcher.nightly = NightlyState::new(native, None);
+                        launcher.nightly.active = true;
+                        launcher
+                    });
+                    launcher.logic(&ui.ctx().clone(), &mut Host);
+                    launcher.ui(ui, &mut Host);
+                },
+                None,
+            );
+        harness.run_steps(5);
+        Bridge { harness, clock, sent, requests, offer, root }
+    }
+
+    fn checks(sent: &RefCell<Vec<Command>>) -> usize {
+        sent.borrow().iter().filter(|command| matches!(command, Command::CheckForUpdates { .. })).count()
+    }
+
+    #[test]
+    fn review_followup_real_native_retry_after_holds_install_until_its_deadline_without_a_refresh() {
+        let mut b = bridge("retry-after", &Scenario { retry_after: 600, ..Default::default() });
+        b.harness.get_by_label("Install").focus();
+        b.harness.key_press(egui::Key::Enter);
+        b.harness.run_steps(5);
+        assert_eq!(b.requests.lock().unwrap().len(), 1, "the click asked only for the selected build's descriptor: {:?} {:?}", b.requests, b.sent);
+        assert!(b.harness.query_by_label("Install").is_none(), "Native's real Retry-After holds Install");
+        let deadline = b.harness.state().as_ref().unwrap().nightly.statuses["photocraft"].verification_retry_at.unwrap();
+        b.clock.set(deadline - 1);
+        b.harness.run_steps(3);
+        assert!(b.harness.query_by_label("Install").is_none());
+        b.clock.set(deadline);
+        b.harness.run_steps(3);
+        b.harness.get_by_label("Install").focus();
+        b.harness.key_press(egui::Key::Enter);
+        b.harness.run_steps(3);
+        let offers: Vec<_> = b
+            .sent
+            .borrow()
+            .iter()
+            .filter_map(|command| match command {
+                Command::InstallOffer { offer, .. } => Some((**offer).clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(offers, [b.offer.clone(), b.offer.clone()], "the same current offer returns at the deadline");
+        assert_eq!(checks(&b.sent), 0, "no catalog refresh restored it");
+    }
+
+    #[test]
+    fn review_followup_real_native_catalog_hold_retries_an_expired_offer_exactly_at_its_deadline() {
+        let now = artcraft_launcher_native::now();
+        let held = now + 900;
+        let scenario =
+            Scenario { reconciled_at: now - 2 * 60 * 60 - 10, checked_at: now - 120, catalog_held_until: Some(held), ..Default::default() };
+        let mut b = bridge("catalog-hold", &scenario);
+        assert_eq!(checks(&b.sent), 1, "the expired offer was revalidated before the hourly gate: {:?}", b.sent);
+        assert!(b.requests.lock().unwrap().is_empty(), "the ArtCraft throttle held that request");
+        assert_eq!(b.harness.state().as_ref().unwrap().nightly.held_back_until, Some(held), "Native reported the hold's deadline");
+        for at in [now + 60, now + 300, held - 1] {
+            b.clock.set(at);
+            b.harness.run_steps(2);
+            assert_eq!(checks(&b.sent), 1, "no request before the hold ends ({at})");
+        }
+        b.clock.set(held);
+        b.harness.run_steps(3);
+        assert_eq!(checks(&b.sent), 2, "exactly one automatic retry at the deadline");
+        assert!(!b.sent.borrow().iter().any(|command| matches!(command, Command::CheckForUpdates { force: true })), "no manual action");
+    }
+}

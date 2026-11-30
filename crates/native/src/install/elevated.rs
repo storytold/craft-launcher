@@ -37,6 +37,8 @@ use std::path::{Path, PathBuf};
 use artcraft_launcher_core::catalog::{AppKind, CraftApp};
 use sha2::{Digest, Sha256};
 
+use super::msi_downgrade::Failed;
+
 /// The first argument of the helper, followed by the job ([`parameters`]).
 pub const FLAG: &str = "--elevated-windows-installer";
 /// The installer helper's file name, in the launcher's own folder.
@@ -48,7 +50,7 @@ const RUNS: &str = "Launcher installer runs";
 const RUN_PREFIX: &str = "artcraft-launcher-elevated-";
 /// Held without sharing while the helper works.
 const LOCK: &str = "running";
-/// Written before the lock is let go: `ok`, or `failed` and the message on the next line.
+/// The serialized downgrade result, written before the lock is released.
 const RESULT: &str = "result";
 /// The packages' names in the run folder; `msiexec` writes its log beside each.
 const CHOSEN: &str = "chosen.msi";
@@ -237,25 +239,17 @@ fn stage(package: &Package, dir: &Path, name: &str) -> Result<PathBuf, String> {
 }
 
 /// Writes the result file. Created new, so nothing already there is followed or overwritten.
-fn write_result(dir: &Path, result: &Result<(), String>) -> std::io::Result<()> {
-    let text = match result {
-        Ok(()) => "ok\n".to_string(),
-        Err(e) => format!("failed\n{e}"),
-    };
+fn write_result(dir: &Path, result: &Result<(), Failed>) -> std::io::Result<()> {
     let mut file = std::fs::File::create_new(dir.join(RESULT))?;
-    file.write_all(text.as_bytes())?;
+    serde_json::to_writer(&mut file, result)?;
     file.flush()
 }
 
-/// What the helper reported. No result once the lock is let go means it stopped part way.
-fn read_result(dir: &Path, app: &str) -> Result<(), String> {
-    let stopped = || format!("the installer helper stopped unexpectedly. Check which version of {app} is installed.");
-    let text = std::fs::read_to_string(dir.join(RESULT)).map_err(|_| stopped())?;
-    match text.split_once('\n') {
-        Some(("ok", _)) => Ok(()),
-        Some(("failed", message)) if !message.trim().is_empty() => Err(message.trim().to_string()),
-        _ => Err(stopped()),
-    }
+/// A missing or incomplete result cannot confirm that the previous package was restored.
+fn read_result(dir: &Path, app: &str) -> Result<(), Failed> {
+    let stopped = || Failed::from(format!("the installer helper stopped unexpectedly. Check which version of {app} is installed."));
+    let file = std::fs::File::open(dir.join(RESULT)).map_err(|_| stopped())?;
+    serde_json::from_reader(file).map_err(|_| stopped())?
 }
 
 /// Clears run folders older than a day, left by earlier runs: only the names a run writes, one
@@ -415,7 +409,7 @@ fn wait(lock: &Path, start: std::time::Duration) -> Result<(), String> {
 /// permission prompt, and waits for it. A refused prompt is
 /// [`CANCELLED`](artcraft_launcher_core::protocol::CANCELLED) and changes nothing.
 #[cfg(windows)]
-pub(super) fn run(job: &Job, app: &str) -> Result<(), String> {
+pub(super) fn run(job: &Job, app: &str) -> Result<(), Failed> {
     use artcraft_launcher_core::protocol::CANCELLED;
     use winsafe::{SHELLEXECUTEINFO, ShellExecuteEx, co};
 
@@ -436,8 +430,8 @@ pub(super) fn run(job: &Job, app: &str) -> Result<(), String> {
     });
     match asked {
         Ok(()) => {}
-        Err(co::ERROR::CANCELLED) => return Err(CANCELLED.to_string()),
-        Err(e) => return Err(format!("couldn't ask Windows for permission ({e}), so nothing was changed")),
+        Err(co::ERROR::CANCELLED) => return Err(CANCELLED.to_string().into()),
+        Err(e) => return Err(format!("couldn't ask Windows for permission ({e}), so nothing was changed").into()),
     }
     // Only an administrator can make or fill this folder, so the result is the helper's.
     let dir = run_dir(&runs_base()?, &run);
@@ -487,25 +481,25 @@ pub fn finish(args: &[OsString], facts: &dyn super::identity::PackageFacts, log_
     let done = downgrade(&dir, &job, facts);
     match &done {
         Ok(()) => log::info!("installer helper: done"),
-        Err(e) => log::warn!("installer helper: {e}"),
+        Err(e) => log::warn!("installer helper: {}", e.error),
     }
     if let Err(e) = write_result(&dir, &done) {
         log::warn!("couldn't record the installer helper's result ({e})");
     }
     drop(lock);
-    Some(done)
+    Some(done.map_err(|failed| failed.error))
 }
 
 /// Checks the folder and both packages, stages them, then removes, installs and if needed puts back.
 #[cfg(windows)]
-fn downgrade(dir: &Path, job: &Job, facts: &dyn super::identity::PackageFacts) -> Result<(), String> {
+fn downgrade(dir: &Path, job: &Job, facts: &dyn super::identity::PackageFacts) -> Result<(), Failed> {
     use super::{MsiScope, identity, msi_downgrade, windows};
 
     let app = artcraft_launcher_core::catalog::CraftApp::by_id(&job.app).ok_or_else(|| format!("{} isn't a Craft app", job.app))?;
     let installs: Vec<_> = crate::detect::windows::msi_installs(app).into_iter().filter(|m| m.scope == MsiScope::PerMachine).collect();
     // The products the removal step takes away: both packages must belong to every one of them.
     let removed: Vec<String> = installs.iter().map(|m| m.product_code.clone()).collect();
-    let registered: Vec<PathBuf> = installs.into_iter().filter_map(|m| m.exe.and_then(|exe| exe.parent().map(Path::to_path_buf))).collect();
+    let registered: Vec<PathBuf> = installs.iter().filter_map(|m| m.exe.as_ref().and_then(|exe| exe.parent().map(Path::to_path_buf))).collect();
     let folder = checked_folder(job.folder.as_deref(), &registered, app.name)?;
     let me = std::env::current_exe().map_err(|e| format!("couldn't find this program ({e})"))?;
     // Every staged copy goes when this returns, whatever stopped it: Windows Installer keeps its
@@ -524,7 +518,7 @@ fn downgrade(dir: &Path, job: &Job, facts: &dyn super::identity::PackageFacts) -
         previous: &job.previous.version,
         // Only the machine's registrations: an elevated `msiexec /x` must never take a product
         // code from HKCU, which the person's own programs can write.
-        remove: &mut || windows::remove_registrations(app, scope),
+        remove: &mut || windows::remove_listed(app, &installs),
         install_chosen: &mut || windows::run_direct(&chosen, folder, scope),
         reinstall_previous: &mut || windows::run_direct(&previous, folder, scope),
     });

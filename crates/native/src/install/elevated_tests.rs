@@ -158,24 +158,35 @@ fn a_staged_copy_is_kept_only_when_it_matches_the_release_checksum() {
 }
 
 #[test]
-fn the_result_says_what_happened_and_a_missing_one_says_to_check() {
-    let dir = tempfile::tempdir().unwrap();
-    let missing = read_result(dir.path(), "FilmCraft").unwrap_err();
-    assert!(missing.contains("Check which version of FilmCraft is installed"), "{missing}");
+fn the_result_preserves_every_rollback_outcome_and_message() {
+    use super::super::msi_downgrade::PutBack;
 
+    let dir = tempfile::tempdir().unwrap();
     write_result(dir.path(), &Ok(())).unwrap();
     assert_eq!(read_result(dir.path(), "FilmCraft"), Ok(()));
-    // Written new: a second result can't replace the first.
-    assert!(write_result(dir.path(), &Err("late".into())).is_err());
+    assert!(write_result(dir.path(), &Err(String::from("late").into())).is_err());
 
-    let failed = tempfile::tempdir().unwrap();
-    let message = "FilmCraft 0.13.0 couldn't be installed (error 1603). FilmCraft 0.14.0 was put back.";
-    write_result(failed.path(), &Err(message.into())).unwrap();
-    assert_eq!(read_result(failed.path(), "FilmCraft"), Err(message.into()));
+    for put_back in [PutBack::Not, PutBack::AfterRemoval, PutBack::AfterPartialRemoval] {
+        let dir = tempfile::tempdir().unwrap();
+        let result = Err(Failed { error: "installer message\nwith a second line".into(), put_back });
+        write_result(dir.path(), &result).unwrap();
+        assert_eq!(read_result(dir.path(), "FilmCraft"), result);
+    }
+}
 
-    let odd = tempfile::tempdir().unwrap();
-    std::fs::write(odd.path().join(RESULT), "maybe\n").unwrap();
-    assert!(read_result(odd.path(), "FilmCraft").unwrap_err().contains("stopped unexpectedly"));
+#[test]
+fn a_missing_or_incomplete_result_never_confirms_a_restore() {
+    use super::super::msi_downgrade::PutBack;
+
+    let dir = tempfile::tempdir().unwrap();
+    for data in [None, Some(""), Some(r#"{"Err":{"error":"failed","put_back":"AfterRemoval""#), Some(r#"{"Err":{"error":"failed"}}"#)] {
+        if let Some(data) = data {
+            std::fs::write(dir.path().join(RESULT), data).unwrap();
+        }
+        let failed = read_result(dir.path(), "FilmCraft").unwrap_err();
+        assert_eq!(failed.put_back, PutBack::Not);
+        assert!(failed.error.contains("Check which version of FilmCraft is installed"), "{}", failed.error);
+    }
 }
 
 #[test]
