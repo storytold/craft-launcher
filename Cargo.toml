@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "apps/*", "xtask"]
 
 [workspace.package]
-version = "0.20.5"
+version = "0.20.6"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.95"
@@ -35,6 +35,9 @@ log = "0.4"
 jiff = "0.2"
 # Feature flags (craft-libs#1118, merged in craft-libs#1119).
 craft-flags = { version = "=0.1.0", git = "https://github.com/storytold/craft-libs", rev = "de994d8ddfbd4cb78a1b05d690bd86e41c680ca4" }
+# Shared nightly profile isolation protocol (`LAUNCH_PROFILE_FLAG`, `PROFILE_ROOT_FLAG`,
+# `NIGHTLY_V1_CONTRACT`, `nightly_package_id`, `nightly_flatpak_id`, `launch_arguments`).
+craft-nightly = { version = "=0.1.0", git = "https://github.com/storytold/craft-libs", rev = "1f6c3a21f85ed96f8fd4ddd5a959d4e1edbedb24" }
 # The agents switch and app list (Settings › AI agents), shared with the craft-ai-mcp gateway and
 # every Craft app. Pinned to the merge of storytold/craft-ai-integrations#197.
 craft-ai-agents = { git = "https://github.com/storytold/craft-ai-integrations", rev = "0d76ea02a06299a5a6eee1993863fbcafe9c2cc3" }
