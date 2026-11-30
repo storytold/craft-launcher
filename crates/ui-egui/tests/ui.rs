@@ -3906,9 +3906,13 @@ fn the_lead_picture_can_be_enlarged() {
 #[test]
 fn every_page_opens_and_pages_through_its_pictures() {
     let (mut h, _sent) = harness(ViewMode::Grid, egui::Theme::Dark, true);
-    // Tall enough to show all thirteen cards at once.
+    // Tall enough to show all cards at once, including nightly-only apps such as SoundCraft in `events()`.
     h.set_size(egui::vec2(1180.0, 3000.0));
-    h.run_steps(8);
+    h.run_steps(4);
+    if let Some(ui) = h.state_mut().as_mut() {
+        ui.settings.nightly_enabled = true;
+    }
+    h.run_steps(4);
     for d in &artcraft_launcher_core::details::DETAILS {
         let name = SUITE.iter().find(|a| a.id == d.id).map(|a| a.name).unwrap_or(d.id);
         h.get_by_label(&format!("{name} details")).scroll_to_me();
