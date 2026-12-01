@@ -1,6 +1,6 @@
 //! Where the launcher keeps its own files.
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::PathBuf;
 
 /// The launcher's folders.
@@ -126,6 +126,14 @@ pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> 
     tmp.write_all(bytes).map_err(|e| format!("couldn't write {} ({e})", tmp.path().display()))?;
     tmp.persist(path).map_err(|e| format!("couldn't replace {} ({e})", path.display()))?;
     Ok(())
+}
+
+/// Reads at most `cap` bytes of `path`; `None` when the file is longer. The length is checked on
+/// what is read, not on what the file system announces.
+pub fn read_capped(path: &std::path::Path, cap: u64) -> std::io::Result<Option<Vec<u8>>> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?.take(cap + 1).read_to_end(&mut bytes)?;
+    Ok((bytes.len() as u64 <= cap).then_some(bytes))
 }
 
 /// `path` with the aliases in its longest existing ancestor resolved and the missing rest

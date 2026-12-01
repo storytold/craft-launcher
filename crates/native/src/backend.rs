@@ -608,24 +608,26 @@ fn finish_pack_change(shared: &Shared, answer: Option<String>, apply_failure: Op
 /// panic), so the window never waits for an answer that cannot come.
 struct PackAnswer<'a> {
     shared: &'a Shared,
+    request: u64,
     answered: bool,
 }
 
 impl<'a> PackAnswer<'a> {
-    fn new(shared: &'a Shared) -> Self {
-        Self { shared, answered: false }
+    fn new(shared: &'a Shared, request: u64) -> Self {
+        Self { shared, request, answered: false }
     }
 
     fn send(mut self, result: Result<Option<String>, String>) {
         self.answered = true;
-        self.shared.emit(Event::IconPacksChanged { result });
+        self.shared.emit(Event::IconPacksChanged { request: Some(self.request), result });
     }
 }
 
 impl Drop for PackAnswer<'_> {
     fn drop(&mut self) {
         if !self.answered {
-            self.shared.emit(Event::IconPacksChanged { result: Err("The icon pack change stopped unexpectedly.".into()) });
+            self.shared
+                .emit(Event::IconPacksChanged { request: Some(self.request), result: Err("The icon pack change stopped unexpectedly.".into()) });
         }
     }
 }
@@ -726,7 +728,7 @@ impl NativeBackend {
         });
         let backend = Self { shared, paths, http, source, platform: native_platform(), pins, spawn };
         artcraft_launcher_core::icons::set_imported(crate::icon_packs::load(&backend.paths.icon_packs()));
-        backend.shared.emit(Event::IconPacksChanged { result: Ok(None) });
+        backend.shared.emit(Event::IconPacksChanged { request: None, result: Ok(None) });
         backend.replay_cache();
         if channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
             backend.replay_nightly_status(crate::now);
@@ -1646,17 +1648,17 @@ impl NativeBackend {
 
     /// Imports into a pack or removes one, on its own thread. It then reloads the packs, tells
     /// the registry, gives the apps that use the pack their desktop icon again and answers with
-    /// [`Event::IconPacksChanged`]: the pack's id after an import, `None` after a removal, the
-    /// reason when it failed.
-    fn change_icon_packs(&self, change: PackChange) {
+    /// [`Event::IconPacksChanged`] with the command's `request`: the pack's id after an import,
+    /// `None` after a removal, the reason when it failed.
+    fn change_icon_packs(&self, request: u64, change: PackChange) {
         let shared = self.shared.clone();
         let paths = self.paths.clone();
         let options = self.options();
-        std::thread::spawn(move || {
-            let answer = PackAnswer::new(&shared);
+        (self.spawn)(Box::new(move || {
+            let answer = PackAnswer::new(&shared, request);
             let result = run_pack_change(&shared, &paths, &options, change);
             answer.send(result);
-        });
+        }));
     }
 
     /// Downloads the newer launcher, puts it in place and asks the UI to quit so it can start.
@@ -3817,9 +3819,8 @@ impl Backend for NativeBackend {
             Command::UpdateLauncher => self.update_launcher(),
             Command::FetchScreenshots { app } => self.fetch_screenshots(&app),
             Command::ApplyIcons { apps } => self.apply_icons(apps),
-            // Task 3 replaces this: the import itself is not written yet and nothing sends it.
-            Command::ImportIconPack { pack, label, files } => self.change_icon_packs(PackChange::Import { pack, label, files }),
-            Command::RemoveIconPack { pack } => self.change_icon_packs(PackChange::Remove { pack }),
+            Command::ImportIconPack { request, pack, label, files } => self.change_icon_packs(request, PackChange::Import { pack, label, files }),
+            Command::RemoveIconPack { request, pack } => self.change_icon_packs(request, PackChange::Remove { pack }),
             Command::DownloadOrder(order) => {
                 if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable {
                     install::DOWNLOADS.set_order(order);
@@ -5638,20 +5639,14 @@ prerelease = true
         assert_eq!(told(backend.poll()), ["installable true", "detected"], "the launcher's own copy takes the tarball");
     }
 
-    /// Waits (at most 10 s) for the next `IconPacksChanged` and returns its answer.
-    fn next_pack_answer(backend: &mut NativeBackend) -> Result<Option<String>, String> {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
-            let answer = backend.poll().into_iter().find_map(|e| match e {
-                Event::IconPacksChanged { result } => Some(result),
-                _ => None,
-            });
-            if let Some(answer) = answer {
-                return answer;
-            }
-            assert!(Instant::now() < deadline, "no IconPacksChanged arrived");
-            std::thread::sleep(Duration::from_millis(10));
-        }
+    /// The `IconPacksChanged` that is waiting: its request number and its answer. The backend of
+    /// these tests runs its jobs on the caller's thread, so the answer is there when `send` returns.
+    fn pack_answer(backend: &mut NativeBackend) -> (Option<u64>, Result<Option<String>, String>) {
+        let answer = backend.poll().into_iter().find_map(|e| match e {
+            Event::IconPacksChanged { request, result } => Some((request, result)),
+            _ => None,
+        });
+        answer.expect("no IconPacksChanged arrived")
     }
 
     #[test]
@@ -5676,11 +5671,13 @@ prerelease = true
         let mut backend = backend(dir.path(), platform, None);
         let shared = backend.shared.clone();
         let thread = std::thread::spawn(move || {
-            let _answer = PackAnswer::new(&shared);
+            let _answer = PackAnswer::new(&shared, 7);
             panic!("the job broke");
         });
         assert!(thread.join().is_err());
-        assert!(next_pack_answer(&mut backend).is_err(), "the window is told, not left waiting");
+        let (request, result) = pack_answer(&mut backend);
+        assert_eq!(request, Some(7), "the answer carries the request that broke");
+        assert!(result.is_err(), "the window is told, not left waiting");
     }
 
     #[test]
@@ -5690,39 +5687,42 @@ prerelease = true
         };
         let dir = tempfile::tempdir().unwrap();
         let mut backend = backend(dir.path(), platform, None);
+        backend.spawn = Arc::new(|work| work());
         let picture = dir.path().join("photocraft.png");
-        let mut bytes = Vec::new();
-        image::RgbaImage::from_pixel(256, 256, image::Rgba([10, 120, 200, 255]))
-            .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
-            .unwrap();
-        std::fs::write(&picture, &bytes).unwrap();
+        std::fs::write(&picture, crate::icon_packs::test_png(256, 256, [10, 120, 200])).unwrap();
 
         backend.send(Command::ImportIconPack {
+            request: 11,
             pack: None,
             label: "Backend wiring probe".into(),
             files: vec![("photocraft".into(), picture.to_string_lossy().into_owned())],
         });
-        let id = next_pack_answer(&mut backend).unwrap().expect("an import names its pack");
+        let (request, result) = pack_answer(&mut backend);
+        assert_eq!(request, Some(11), "an answer carries the number of the command it answers");
+        let id = result.unwrap().expect("an import names its pack");
         assert!(id.starts_with(artcraft_launcher_core::IMPORTED_PREFIX), "{id} is an imported pack");
         assert!(crate::icon_packs::load(&backend.paths.icon_packs()).iter().any(|p| p.id == id), "the pack is on disk");
 
         // The protocol names an app by its id; a file name, or an id the catalog lacks, is refused.
         for wrong in ["photocraft.png", "no-such-app"] {
             backend.send(Command::ImportIconPack {
+                request: 12,
                 pack: Some(id.clone()),
                 label: "Backend wiring probe".into(),
                 files: vec![(wrong.into(), picture.to_string_lossy().into_owned())],
             });
-            let why = next_pack_answer(&mut backend).expect_err("an unknown app id is refused");
+            let why = pack_answer(&mut backend).1.expect_err("an unknown app id is refused");
             assert!(why.contains(wrong), "the refusal names {wrong}: {why}");
         }
 
-        backend.send(Command::RemoveIconPack { pack: id.clone() });
-        assert_eq!(next_pack_answer(&mut backend), Ok(None));
+        backend.send(Command::RemoveIconPack { request: 13, pack: id.clone() });
+        assert_eq!(pack_answer(&mut backend), (Some(13), Ok(None)));
         assert!(crate::icon_packs::load(&backend.paths.icon_packs()).iter().all(|p| p.id != id), "the pack is gone");
 
-        backend.send(Command::RemoveIconPack { pack: id });
-        assert!(next_pack_answer(&mut backend).is_err(), "a missing pack is an error, not silence");
+        backend.send(Command::RemoveIconPack { request: 14, pack: id });
+        let (request, result) = pack_answer(&mut backend);
+        assert_eq!(request, Some(14));
+        assert!(result.is_err(), "a missing pack is an error, not silence");
     }
 
     /// Reports again, and returns what the UI was last told about a kept download.

@@ -57,8 +57,7 @@ pub fn developer_builds_backend(
     requests: Arc<Mutex<Vec<String>>>,
     scenario: &Scenario,
 ) -> Result<(NativeBackend, Release), String> {
-    let channel = artcraft_launcher_core::nightly::InstallChannel::Nightly;
-    let paths = Paths::under(root).for_channel(channel);
+    let paths = Paths::under(root).for_channel(CHANNEL);
     if let Some(until) = scenario.catalog_held_until {
         if let Some(folder) = paths.feed_throttle().parent() {
             std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
@@ -66,10 +65,7 @@ pub fn developer_builds_backend(
         let saved = serde_json::json!({ "not_before": until, "failures": 1, "throttles": 0 }).to_string();
         std::fs::write(paths.feed_throttle(), saved).map_err(|e| e.to_string())?;
     }
-    let mut backend = NativeBackend::with_paths(channel, || {}, paths);
-    let platform = Platform { os: artcraft_launcher_core::Os::Linux, arch: artcraft_launcher_core::Arch::X64 };
-    backend.platform = Some(platform);
-    backend.spawn = Arc::new(|task| task());
+    let (mut backend, platform) = offline_backend(paths);
     let retry_after = scenario.retry_after;
     backend.http = Some(Http::new()?.with_test_transport(requests, move |_, _| {
         Err(FeedError { why: "The server asked to retry later.".into(), throttled: true, retry_after: Some(retry_after) })
@@ -116,17 +112,26 @@ pub fn developer_builds_backend(
 /// request is answered with an error in memory, and the channel is Nightly, so a pack change never
 /// applies an icon to the desktop and no PowerShell runs. Packs saved under `root` are loaded at
 /// start-up, so a second backend on the same `root` is a restart. Pack changes answer from their
-/// own thread: poll [`Backend::poll`](artcraft_launcher_core::protocol::Backend::poll) until
-/// `Event::IconPacksChanged` arrives.
+/// the caller's thread, so `Event::IconPacksChanged` is there at the next
+/// [`Backend::poll`](artcraft_launcher_core::protocol::Backend::poll).
 pub fn icon_pack_backend(root: &std::path::Path) -> NativeBackend {
-    let channel = artcraft_launcher_core::nightly::InstallChannel::Nightly;
-    let mut backend = NativeBackend::with_paths(channel, || {}, Paths::under(root).for_channel(channel));
-    backend.platform = Some(Platform { os: artcraft_launcher_core::Os::Linux, arch: artcraft_launcher_core::Arch::X64 });
-    backend.spawn = Arc::new(|task| task());
+    let (mut backend, _) = offline_backend(Paths::under(root).for_channel(CHANNEL));
     backend.http = Http::new().ok().map(|http| {
         http.with_test_transport(Arc::default(), |_, _| {
             Err(FeedError { why: "No network in this test.".into(), throttled: false, retry_after: None })
         })
     });
     backend
+}
+
+const CHANNEL: artcraft_launcher_core::nightly::InstallChannel = artcraft_launcher_core::nightly::InstallChannel::Nightly;
+
+/// A Nightly backend on `paths` for Linux x64 that runs its jobs on the caller's thread; the
+/// caller sets `http`. The platform is returned too.
+fn offline_backend(paths: Paths) -> (NativeBackend, Platform) {
+    let mut backend = NativeBackend::with_paths(CHANNEL, || {}, paths);
+    let platform = Platform { os: artcraft_launcher_core::Os::Linux, arch: artcraft_launcher_core::Arch::X64 };
+    backend.platform = Some(platform);
+    backend.spawn = Arc::new(|task| task());
+    (backend, platform)
 }

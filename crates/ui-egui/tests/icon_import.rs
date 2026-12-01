@@ -4,7 +4,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
 
 use artcraft_launcher_core::icons::{self, ImportedPack};
 use artcraft_launcher_core::protocol::{Backend, Capabilities, Command, Event};
@@ -160,7 +159,7 @@ fn removing_an_imported_pack_asks_first() {
     // The question replaces the first button, so one control reads "Remove pack".
     h.get_by_role_and_label(Role::Button, "Remove pack").click();
     h.run_steps(3);
-    assert!(sent.borrow().contains(&Command::RemoveIconPack { pack: "imported/neon".into() }), "{:?}", sent.borrow());
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::RemoveIconPack { pack, .. } if pack == "imported/neon")), "{:?}", sent.borrow());
 }
 
 #[test]
@@ -179,15 +178,24 @@ fn saving_changes_to_an_imported_pack_names_the_pack() {
     assert_eq!(h.get_by_role_and_label(Role::TextInput, "VectorCraft file").value().as_deref(), Some("C:/icons/v.png"));
     h.get_by_label("Import").click();
     h.run_steps(3);
-    assert!(sent.borrow().contains(&Command::ImportIconPack {
-        pack: Some("imported/neon".into()),
-        label: "Neon".into(),
-        files: vec![("vectorcraft".into(), "C:/icons/v.png".into())],
-    }));
+    assert!(sent.borrow().iter().any(|c| matches!(
+        c,
+        Command::ImportIconPack { pack: Some(pack), label, files, .. }
+            if pack == "imported/neon" && label == "Neon" && files == &[("vectorcraft".to_string(), "C:/icons/v.png".to_string())]
+    )));
 }
 
-fn saved(id: &str) -> Event {
-    Event::IconPacksChanged { result: Ok(Some(id.into())) }
+/// The number the window gave the last import or removal it sent.
+fn last_request(sent: &Sent) -> u64 {
+    let request = sent.borrow().iter().rev().find_map(|c| match c {
+        Command::ImportIconPack { request, .. } | Command::RemoveIconPack { request, .. } => Some(*request),
+        _ => None,
+    });
+    request.expect("the window sent an import or a removal")
+}
+
+fn saved(request: u64, id: &str) -> Event {
+    Event::IconPacksChanged { request: Some(request), result: Ok(Some(id.into())) }
 }
 
 #[test]
@@ -195,6 +203,7 @@ fn an_answer_to_an_earlier_window_does_not_close_a_new_one() {
     let _turn = serial();
     let (mut h, sent, told) = harness_with(Settings { notify: false, ..Default::default() });
     start_import(&mut h, "First");
+    let first = last_request(&sent);
     // The user gives up waiting, and opens the window again.
     h.get_by_label("Cancel").click();
     h.run_steps(3);
@@ -202,21 +211,36 @@ fn an_answer_to_an_earlier_window_does_not_close_a_new_one() {
     open_import(&mut h);
     start_import(&mut h, "Second");
     assert_eq!(sent.borrow().iter().filter(|c| matches!(c, Command::ImportIconPack { .. })).count(), 2);
+    assert_ne!(last_request(&sent), first, "each command has a number of its own");
     // The first request finishes now: it is not the new window's answer.
-    told.borrow_mut().push(saved("imported/first"));
+    told.borrow_mut().push(saved(first, "imported/first"));
     h.run_steps(4);
     assert!(import_is_open(&h), "the answer to the first window's request left the second window open");
     h.get_by_label("Saving the icon pack…");
-    told.borrow_mut().push(saved("imported/second"));
+    told.borrow_mut().push(saved(last_request(&sent), "imported/second"));
     h.run_steps(4);
     assert!(!import_is_open(&h), "the window's own answer closes it");
+}
+
+#[test]
+fn a_failure_after_the_window_closed_is_a_toast() {
+    let _turn = serial();
+    let (mut h, sent, told) = harness_with(Settings { notify: false, ..Default::default() });
+    start_import(&mut h, "Probe");
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    assert!(!import_is_open(&h));
+    told.borrow_mut().push(Event::IconPacksChanged { request: Some(last_request(&sent)), result: Err("VectorCraft: not a PNG file".into()) });
+    h.run_steps(4);
+    assert!(h.query_by_role(Role::Alert).is_some(), "nobody shows the failure but a toast");
 }
 
 #[test]
 fn an_answer_with_no_request_of_the_window_leaves_it_alone() {
     let _turn = serial();
     let (mut h, _sent, told) = harness_with(Settings { notify: false, ..Default::default() });
-    told.borrow_mut().push(saved("imported/other"));
+    told.borrow_mut().push(saved(1, "imported/other"));
+    told.borrow_mut().push(Event::IconPacksChanged { request: None, result: Ok(None) });
     h.run_steps(4);
     assert!(import_is_open(&h));
 }
@@ -224,9 +248,10 @@ fn an_answer_with_no_request_of_the_window_leaves_it_alone() {
 #[test]
 fn a_refused_import_is_told_in_the_window_and_in_no_toast() {
     let _turn = serial();
-    let (mut h, _sent, told) = harness_with(Settings { notify: false, ..Default::default() });
+    let (mut h, sent, told) = harness_with(Settings { notify: false, ..Default::default() });
     start_import(&mut h, "Probe");
-    told.borrow_mut().push(Event::IconPacksChanged { result: Err("VectorCraft: the picture is 300 × 200 px, not square".into()) });
+    let request = Some(last_request(&sent));
+    told.borrow_mut().push(Event::IconPacksChanged { request, result: Err("VectorCraft: the picture is 300 × 200 px, not square".into()) });
     h.run_steps(4);
     assert!(import_is_open(&h), "the window stays open with what was typed");
     assert_eq!(h.query_all_by_label_contains("not square").count(), 1, "the reason shows once, in the window");
@@ -256,11 +281,38 @@ fn a_removed_pack_stops_being_the_chosen_style() {
     assert!(sent.borrow().iter().any(|c| matches!(c, Command::RemoveIconPack { .. })));
     // Nothing changes before the backend says the pack is gone.
     assert_eq!(h.state().as_ref().unwrap().settings.icon_style, neon);
-    told.borrow_mut().push(Event::IconPacksChanged { result: Ok(None) });
+    told.borrow_mut().push(Event::IconPacksChanged { request: Some(last_request(&sent)), result: Ok(None) });
     h.run_steps(4);
     let settings = &h.state().as_ref().unwrap().settings;
     assert_eq!(settings.icon_style, artcraft_launcher_core::IconStyle::Default);
     assert!(settings.app_icons.values().all(|style| *style != neon), "{:?}", settings.app_icons);
+}
+
+#[test]
+fn a_removal_answered_after_the_window_reopened_still_resets_the_style() {
+    let _turn = serial();
+    let neon = artcraft_launcher_core::IconStyle::Pack("imported/neon".into());
+    let settings = Settings { notify: false, icon_style: neon.clone(), ..Default::default() };
+    let (mut h, sent, told) = harness_with(settings);
+    h.get_by_role_and_label(Role::ComboBox, "Icon pack").click();
+    h.run_steps(3);
+    h.get_by_label("Neon").click();
+    h.run_steps(3);
+    h.get_by_label("Remove pack").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, "Remove pack").click();
+    h.run_steps(3);
+    let removal = last_request(&sent);
+    // The user leaves and comes back before the backend answers.
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    assert!(!import_is_open(&h));
+    open_import(&mut h);
+    assert!(import_is_open(&h));
+    told.borrow_mut().push(Event::IconPacksChanged { request: Some(removal), result: Ok(None) });
+    h.run_steps(4);
+    assert_eq!(h.state().as_ref().unwrap().settings.icon_style, artcraft_launcher_core::IconStyle::Default);
+    assert!(import_is_open(&h), "an answer to the earlier window leaves the new one open");
 }
 
 #[test]
@@ -301,6 +353,11 @@ fn a_reopened_window_starts_at_the_top() {
     h.run_steps(3);
     open_import(&mut h);
     assert_eq!(h.get_by_role_and_label(Role::TextInput, "Pack name").rect().min.y, top, "the window opens at its top, not where it was left");
+}
+
+/// A solid-colour square PNG at `path`.
+fn write_png(path: &std::path::Path, side: u32, rgb: [u8; 3]) {
+    image::RgbaImage::from_pixel(side, side, image::Rgba([rgb[0], rgb[1], rgb[2], 255])).save(path).unwrap();
 }
 
 /// The window against a real backend, not a fake that records commands: what the window sends
@@ -350,7 +407,7 @@ mod real_backend {
         std::fs::create_dir_all(&root).unwrap();
         std::fs::create_dir_all(&src).unwrap();
         let picture = src.join("art.png");
-        image::RgbaImage::from_pixel(256, 256, image::Rgba([200, 40, 60, 255])).save(&picture).unwrap();
+        write_png(&picture, 256, [200, 40, 60]);
         let path = picture.to_string_lossy().replace('\\', "/");
 
         let mut h = rig(&root);
@@ -364,15 +421,11 @@ mod real_backend {
         type_into(&mut h, "Pack name", "Contract probe");
         type_into(&mut h, "PhotoCraft file", &path);
         h.get_by_label("Import").click();
-
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while h.query_by_role_and_label(Role::TextInput, "Pack name").is_some() && Instant::now() < deadline {
-            h.run_steps(2);
-            std::thread::sleep(Duration::from_millis(25));
-        }
+        // The backend runs its jobs on this thread: its answer is there on the next frames.
+        h.run_steps(4);
         assert!(h.query_by_role_and_label(Role::TextInput, "Pack name").is_none(), "the window closes once the backend saved the pack");
         assert!(has_file(&root, "photocraft.png"), "the pack's picture is on disk");
-        assert!(icons::packs().iter().any(|p| p.imported && &*p.label == "Contract probe"), "the registry lists the pack");
+        assert!(icons::packs().iter().any(|p| p.is_imported() && &*p.label == "Contract probe"), "the registry lists the pack");
         // Back on Settings: the App icons picker offers the new pack.
         h.run_steps(3);
         h.get_by_label("Contract probe");

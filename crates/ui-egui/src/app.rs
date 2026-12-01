@@ -11,6 +11,7 @@ use artcraft_launcher_core::status::AppStatus;
 use artcraft_launcher_core::{Arch, CraftApp, PackageKind, Platform};
 
 use crate::i18n::set_current;
+use crate::icon_import::Outcome;
 use crate::model::AppEntry;
 use crate::motion;
 use crate::settings::{Filter, Settings, SortKey, ViewMode};
@@ -173,6 +174,16 @@ impl Dialog {
             Dialog::IconPackImport => ("icon-import", ""),
         }
     }
+
+    /// The dialog this one was opened from, and the control there that takes focus back when this
+    /// one closes. Closing a dialog with no parent leaves none open.
+    pub(crate) fn parent(&self) -> Option<(Dialog, Option<FocusTarget>)> {
+        match self {
+            Dialog::UnlockVersion { app, .. } if app == artcraft_launcher_core::catalog::LAUNCHER_ID => Some((Dialog::Settings, None)),
+            Dialog::IconPackImport => Some((Dialog::Settings, Some(FocusTarget::ImportButton))),
+            _ => None,
+        }
+    }
 }
 
 pub struct LauncherUi {
@@ -218,10 +229,11 @@ pub struct LauncherUi {
     pub(crate) dialog: Option<Dialog>,
     /// The icon pack import window's state.
     pub(crate) icon_import: crate::icon_import::IconImport,
-    /// The icon pack changes sent and not yet answered, oldest first: each answer is the first one's.
-    pack_requests: std::collections::VecDeque<PackRequest>,
-    /// The import window just closed: Settings puts focus back on the button that opened it.
-    pub(crate) focus_import_button: bool,
+    /// Pack removals sent and not answered yet, by request number. Kept here, not in the window:
+    /// the answer resets the styles that named the pack even if the window closed meanwhile.
+    pub(crate) pack_removals: Vec<(u64, String)>,
+    /// A dialog just closed into its parent: the control there that takes focus back.
+    pub(crate) focus_return: Option<FocusTarget>,
     /// Release-note text scale for this session, independent of the main UI zoom.
     pub(crate) notes_zoom: f32,
     /// The app whose details drawer is open (or closing: see `detail_shown`).
@@ -279,12 +291,11 @@ pub struct LauncherUi {
     pub(crate) pin_dragging: Option<(String, Vec<String>)>,
 }
 
-/// An icon pack change the import window sent.
-struct PackRequest {
-    /// The [`IconImport::epoch`](crate::icon_import::IconImport::epoch) of the window that sent it.
-    window: u64,
-    /// The pack a removal deletes.
-    removes: Option<String>,
+/// A control that takes focus back when the dialog that was opened from it closes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FocusTarget {
+    /// Settings' "Import icon pack" button.
+    ImportButton,
 }
 
 /// The language to draw in: the preference, or English where it needs a CJK font the system
@@ -364,8 +375,8 @@ impl LauncherUi {
             search: String::new(),
             toasts: Vec::new(),
             icon_import: Default::default(),
-            pack_requests: std::collections::VecDeque::new(),
-            focus_import_button: false,
+            pack_removals: Vec::new(),
+            focus_return: None,
             dialog: None,
             notes_zoom: 1.0,
             detail: None,
@@ -519,18 +530,7 @@ impl LauncherUi {
                 continue;
             }
             match action {
-                UiAction::Command(command) => {
-                    match command {
-                        Command::ImportIconPack { .. } => {
-                            self.pack_requests.push_back(PackRequest { window: self.icon_import.epoch(), removes: None });
-                        }
-                        Command::RemoveIconPack { pack } => {
-                            self.pack_requests.push_back(PackRequest { window: self.icon_import.epoch(), removes: Some(pack.clone()) });
-                        }
-                        _ => {}
-                    }
-                    self.backend.send(command.clone());
-                }
+                UiAction::Command(command) => self.backend.send(command.clone()),
                 UiAction::NightlyCommand(command) => {
                     if matches!(command, Command::CheckForUpdates { force: true }) {
                         self.auto_update_attempted.retain(|(id, _)| !id.ends_with(":nightly"));
@@ -834,32 +834,37 @@ impl LauncherUi {
                 self.on_notice(result);
                 true
             }
-            // The import window answers its own question: the answer to the request it sent, while
-            // it is open and waiting. Any other answer is an earlier request finishing, and only a
-            // failure is worth saying (the window shows its own failures itself, a toast would
-            // cover its buttons).
-            Event::IconPacksChanged { result } => {
-                let request = self.pack_requests.pop_front();
-                let own = matches!(self.dialog, Some(Dialog::IconPackImport))
-                    && self.icon_import.is_waiting()
-                    && request.as_ref().is_some_and(|r| r.window == self.icon_import.epoch());
-                match result {
-                    Ok(Some(_)) if own => {
-                        self.toast(tl!("Icon pack saved."), false);
-                        self.close_icon_import();
+            // The import window takes the answer to the request it sent. Any other answer is a
+            // request of a window that was closed, and only a failure is worth saying (the window
+            // shows its own failures itself, a toast would cover its buttons).
+            Event::IconPacksChanged { request, result } => {
+                let open = matches!(self.dialog, Some(Dialog::IconPackImport));
+                if let Some(at) = request.and_then(|answered| self.pack_removals.iter().position(|(sent, _)| *sent == answered)) {
+                    let (_, pack) = self.pack_removals.swap_remove(at);
+                    if result.is_ok() {
+                        self.forget_pack(&pack);
                     }
-                    Ok(None) => {
-                        if let Some(pack) = request.and_then(|r| r.removes) {
-                            self.forget_pack(&pack);
+                }
+                match self.icon_import.on_pack_answer(request, &result) {
+                    Some(Outcome::Saved) => {
+                        if open {
+                            self.toast(tl!("Icon pack saved."), false);
+                            self.close_dialog(&Dialog::IconPackImport);
                         }
-                        if own && self.icon_import.is_removing() {
+                    }
+                    Some(Outcome::Removed) => {
+                        if open {
                             self.toast(tl!("Icon pack removed."), false);
-                            self.close_icon_import();
+                            self.close_dialog(&Dialog::IconPackImport);
                         }
                     }
-                    Ok(_) => {}
-                    Err(why) if own => self.icon_import.fail(why),
-                    Err(why) => self.toast(why, true),
+                    // An open window shows its own failure.
+                    Some(Outcome::Failed) if open => {}
+                    Some(Outcome::Failed) | None => {
+                        if let Err(why) = result {
+                            self.toast(why, true);
+                        }
+                    }
                 }
                 true
             }

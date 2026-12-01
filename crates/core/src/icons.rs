@@ -14,7 +14,9 @@
 //! The process-wide registry is replaced as a whole by [`set_imported`]; [`generation`] changes
 //! each time, so a cache keyed by it never serves stale artwork.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 
@@ -28,7 +30,7 @@ pub const IMPORTED_PREFIX: &str = "imported/";
 /// The longest slug [`slug_for`] returns.
 const MAX_SLUG: usize = 40;
 /// The longest label [`check_label`] accepts, in characters.
-const MAX_LABEL: usize = 60;
+pub const MAX_LABEL: usize = 60;
 
 /// One bundled pack, as the generated table lists it.
 #[derive(Clone, Copy, Debug)]
@@ -48,8 +50,26 @@ pub struct IconPack {
     /// The label shown in the UI. Bundled labels are English keys the UI translates; imported
     /// ones are shown as the user typed them.
     pub label: Arc<str>,
+}
+
+impl IconPack {
     /// Whether the user imported this pack.
-    pub imported: bool,
+    pub fn is_imported(&self) -> bool {
+        is_imported(&self.id)
+    }
+
+    fn bundled(pack: &BundledPack) -> Self {
+        Self { id: pack.id.into(), label: pack.label.into() }
+    }
+
+    fn imported(pack: &ImportedPack) -> Self {
+        Self { id: pack.id.as_str().into(), label: pack.label.as_str().into() }
+    }
+}
+
+/// Whether a pack id names an imported pack (it starts with [`IMPORTED_PREFIX`]).
+pub fn is_imported(id: &str) -> bool {
+    id.starts_with(IMPORTED_PREFIX)
 }
 
 /// PNG bytes that are either compiled in or shared at run time.
@@ -103,14 +123,22 @@ impl Registry {
 
     /// Every pack: bundled in `packs.tsv` order, then imported in their order.
     pub fn packs(&self) -> Vec<IconPack> {
-        let bundled = PACKS.iter().map(|p| IconPack { id: p.id.into(), label: p.label.into(), imported: false });
-        let imported = self.imported.iter().map(|p| IconPack { id: p.id.as_str().into(), label: p.label.as_str().into(), imported: true });
-        bundled.chain(imported).collect()
+        PACKS.iter().map(IconPack::bundled).chain(self.imported.iter().map(IconPack::imported)).collect()
+    }
+
+    /// The imported packs, in their order.
+    pub fn imported_packs(&self) -> Vec<IconPack> {
+        self.imported.iter().map(IconPack::imported).collect()
     }
 
     /// The pack with this id, or `None` for one this build doesn't have.
     pub fn pack(&self, id: &str) -> Option<IconPack> {
-        self.packs().into_iter().find(|p| &*p.id == id)
+        PACKS.iter().find(|p| p.id == id).map(IconPack::bundled).or_else(|| self.imported.iter().find(|p| p.id == id).map(IconPack::imported))
+    }
+
+    /// The label of the pack `id`, without building the pack.
+    pub fn label(&self, id: &str) -> Option<&str> {
+        PACKS.iter().find(|p| p.id == id).map(|p| p.label).or_else(|| self.imported.iter().find(|p| p.id == id).map(|p| p.label.as_str()))
     }
 
     /// The artwork of `app` in the pack `id`, or `None` where that pack holds none for it.
@@ -125,19 +153,27 @@ impl Registry {
 
     /// The packs that hold artwork for `app`, in the order the launcher offers them.
     pub fn packs_for(&self, app: &str) -> Vec<IconPack> {
-        self.packs().into_iter().filter(|p| self.has_artwork(app, &p.id)).collect()
+        let bundled = PACKS.iter().filter(|p| bundled_holds(app, p.id)).map(IconPack::bundled);
+        bundled.chain(self.imported.iter().filter(|p| imported_holds(p, app)).map(IconPack::imported)).collect()
     }
 
     /// Whether the pack `id` holds artwork for `app`.
     pub fn has_artwork(&self, app: &str, id: &str) -> bool {
-        self.artwork(app, id).is_some()
+        bundled_holds(app, id) || self.imported.iter().any(|p| p.id == id && imported_holds(p, app))
     }
 
     /// Whether any pack holds artwork for `app`.
     pub fn has_packs(&self, app: &str) -> bool {
-        ARTWORK.iter().any(|(_, drawn_for, _, _)| *drawn_for == app)
-            || self.imported.iter().any(|p| p.art.iter().any(|(drawn_for, _)| drawn_for == app))
+        ARTWORK.iter().any(|(_, drawn_for, _, _)| *drawn_for == app) || self.imported.iter().any(|p| imported_holds(p, app))
     }
+}
+
+fn bundled_holds(app: &str, id: &str) -> bool {
+    ARTWORK.iter().any(|(pack, drawn_for, _, _)| *pack == id && *drawn_for == app)
+}
+
+fn imported_holds(pack: &ImportedPack, app: &str) -> bool {
+    pack.art.iter().any(|(drawn_for, _)| drawn_for == app)
 }
 
 static REGISTRY: RwLock<Registry> = RwLock::new(Registry { imported: Vec::new() });
@@ -161,6 +197,20 @@ pub fn generation() -> u64 {
 /// Every pack of the process-wide registry. See [`Registry::packs`].
 pub fn packs() -> Vec<IconPack> {
     current(Registry::packs)
+}
+
+/// The imported packs of the process-wide registry. See [`Registry::imported_packs`].
+pub fn imported_packs() -> Vec<IconPack> {
+    current(Registry::imported_packs)
+}
+
+/// The label of the pack `id`: a bundled one is `'static`, so only an imported one is copied.
+/// See [`Registry::label`].
+pub fn label(id: &str) -> Option<Cow<'static, str>> {
+    match PACKS.iter().find(|p| p.id == id) {
+        Some(pack) => Some(Cow::Borrowed(pack.label)),
+        None => current(|r| r.label(id).map(|label| Cow::Owned(label.to_string()))),
+    }
 }
 
 /// The pack with this id. See [`Registry::pack`].
@@ -196,6 +246,12 @@ pub fn is_reserved_slug(slug: &str) -> bool {
         || slug.strip_prefix("com").or_else(|| slug.strip_prefix("lpt")).is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']))
 }
 
+/// Whether `slug` is one [`slug_for`] could return, as a folder name: not empty, only lower-case
+/// ASCII letters, digits and `-`, and no Windows device name.
+pub fn is_valid_slug(slug: &str) -> bool {
+    !slug.is_empty() && slug.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') && !is_reserved_slug(slug)
+}
+
 /// A folder-safe slug for a pack label: lower-case ASCII letters and digits, runs of anything else
 /// as one `-`, at most 40 characters, never empty and never `default`. A slug in `taken` gets a
 /// `-2`, `-3`, ... suffix.
@@ -226,20 +282,38 @@ pub fn slug_for(label: &str, taken: &[&str]) -> String {
         .unwrap_or(base)
 }
 
-/// The label trimmed, or why it can't name a pack: empty, longer than 60 characters, or holding a
-/// control character.
-pub fn check_label(label: &str) -> Result<String, String> {
+/// Why [`check_label`] refused a label.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LabelError {
+    Empty,
+    /// Longer than [`MAX_LABEL`] characters.
+    TooLong,
+    Control,
+}
+
+impl std::fmt::Display for LabelError {
+    /// The English text of the refusal; the UI shows its own translated text per variant.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Empty => f.write_str("The pack needs a name."),
+            Self::TooLong => write!(f, "The pack name is longer than {MAX_LABEL} characters."),
+            Self::Control => f.write_str("The pack name holds a control character."),
+        }
+    }
+}
+
+/// The label trimmed, or why it can't name a pack.
+pub fn check_label(label: &str) -> Result<String, LabelError> {
     let label = label.trim();
     if label.is_empty() {
-        return Err("The pack needs a name.".to_string());
+        Err(LabelError::Empty)
+    } else if label.chars().count() > MAX_LABEL {
+        Err(LabelError::TooLong)
+    } else if label.chars().any(char::is_control) {
+        Err(LabelError::Control)
+    } else {
+        Ok(label.to_string())
     }
-    if label.chars().count() > MAX_LABEL {
-        return Err(format!("The pack name is longer than {MAX_LABEL} characters."));
-    }
-    if label.chars().any(char::is_control) {
-        return Err("The pack name holds a control character.".to_string());
-    }
-    Ok(label.to_string())
 }
 
 /// A PNG's width and height from its signature and IHDR alone, so a file can be refused before
@@ -253,13 +327,18 @@ pub fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     Some((field(16)?, field(20)?))
 }
 
+/// Whether `path` names a `.png` file, whatever the case of the extension.
+pub fn is_png(path: impl AsRef<Path>) -> bool {
+    path.as_ref().extension().is_some_and(|e| e.eq_ignore_ascii_case("png"))
+}
+
 /// The app a file named `<app id>.png` is meant for, whatever the case.
 pub fn app_for_file_name(name: &str) -> Option<&'static CraftApp> {
-    let (stem, extension) = name.rsplit_once('.')?;
-    if !extension.eq_ignore_ascii_case("png") {
+    let path = Path::new(name);
+    if !is_png(path) {
         return None;
     }
-    CraftApp::by_id(&stem.to_ascii_lowercase())
+    CraftApp::by_id(&path.file_stem()?.to_str()?.to_ascii_lowercase())
 }
 
 /// The ids of the apps whose style is the pack `pack`.
@@ -357,9 +436,10 @@ mod tests {
     #[test]
     fn labels_are_trimmed_and_bounded() {
         assert_eq!(check_label("  Neon  ").as_deref(), Ok("Neon"));
-        assert!(check_label("   ").is_err());
-        assert!(check_label("a\tb").is_err());
-        assert!(check_label(&"x".repeat(61)).is_err());
+        assert_eq!(check_label("   "), Err(LabelError::Empty));
+        assert_eq!(check_label("a\tb"), Err(LabelError::Control));
+        assert_eq!(check_label(&"x".repeat(MAX_LABEL + 1)), Err(LabelError::TooLong));
+        assert!(check_label(&"x".repeat(MAX_LABEL)).is_ok());
     }
 
     #[test]
@@ -383,11 +463,11 @@ mod tests {
     fn an_imported_pack_answers_only_for_the_apps_it_holds() {
         let png: std::sync::Arc<[u8]> = std::sync::Arc::from(vec![0u8; 8]);
         let registry = Registry::new(vec![ImportedPack { id: "imported/neon".into(), label: "Neon".into(), art: vec![("photocraft".into(), png)] }]);
-        assert!(registry.packs().iter().any(|p| &*p.id == "imported/neon" && p.imported));
+        assert!(registry.packs().iter().any(|p| &*p.id == "imported/neon" && p.is_imported()));
         assert!(registry.artwork("photocraft", "imported/neon").is_some());
         assert!(registry.artwork("wordcraft", "imported/neon").is_none());
         // Bundled packs stay first and stay offered.
-        assert!(!registry.packs()[0].imported);
+        assert!(!registry.packs()[0].is_imported());
     }
 
     #[test]

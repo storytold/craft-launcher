@@ -5258,6 +5258,12 @@ impl Backend for ImportFake {
 
 type ImportHarness = (Harness<'static, Option<LauncherUi>>, Rc<RefCell<Vec<Command>>>, Rc<RefCell<Vec<Event>>>);
 
+/// The number the window gave the last import it sent.
+fn last_import_request(sent: &Rc<RefCell<Vec<Command>>>) -> u64 {
+    let request = sent.borrow().iter().rev().find_map(|c| if let Command::ImportIconPack { request, .. } = c { Some(*request) } else { None });
+    request.expect("the window sent an import")
+}
+
 fn import_harness(import: bool) -> ImportHarness {
     artcraft_launcher_ui_egui::i18n::set_test_lang(artcraft_launcher_ui_egui::i18n::Lang::EN);
     let sent = Rc::new(RefCell::new(Vec::new()));
@@ -5308,11 +5314,11 @@ fn importing_a_pack_by_file_name_sends_it() {
     h.get_by_label("Import").click();
     h.run_steps(3);
     assert!(
-        sent.borrow().contains(&Command::ImportIconPack {
-            pack: None,
-            label: "Neon".into(),
-            files: vec![("photocraft".into(), "C:/icons/photo.png".into())],
-        }),
+        sent.borrow().iter().any(|c| matches!(
+            c,
+            Command::ImportIconPack { pack: None, label, files, .. }
+                if label == "Neon" && files == &[("photocraft".to_string(), "C:/icons/photo.png".to_string())]
+        )),
         "{:?}",
         sent.borrow()
     );
@@ -5385,7 +5391,7 @@ fn a_file_dropped_on_a_tile_goes_to_that_app_and_the_tile_says_so() {
 #[test]
 fn a_refusal_stays_in_the_window_and_a_success_closes_it() {
     use egui::accesskit::Role;
-    let (mut h, _, events) = import_harness(true);
+    let (mut h, sent, events) = import_harness(true);
     open_import_window(&mut h);
     // A name is required: the window says so in its own words and sends nothing.
     h.get_by_label("Import").click();
@@ -5401,7 +5407,8 @@ fn a_refusal_stays_in_the_window_and_a_success_closes_it() {
     h.run_steps(2);
     h.get_by_label("Import").click();
     h.run_steps(3);
-    events.borrow_mut().push(Event::IconPacksChanged { result: Err("photocraft: not a PNG file".into()) });
+    let request = Some(last_import_request(&sent));
+    events.borrow_mut().push(Event::IconPacksChanged { request, result: Err("photocraft: not a PNG file".into()) });
     h.run_steps(3);
     assert_eq!(h.query_all_by_label("photocraft: not a PNG file").count(), 1);
     assert!(h.query_by_role(Role::Alert).is_none());
@@ -5409,7 +5416,8 @@ fn a_refusal_stays_in_the_window_and_a_success_closes_it() {
     // A second try, and its answer.
     h.get_by_label("Import").click();
     h.run_steps(3);
-    events.borrow_mut().push(Event::IconPacksChanged { result: Ok(Some("imported/neon".into())) });
+    let request = Some(last_import_request(&sent));
+    events.borrow_mut().push(Event::IconPacksChanged { request, result: Ok(Some("imported/neon".into())) });
     h.run_steps(3);
     assert!(h.query_by_role_and_label(Role::TextInput, "Pack name").is_none(), "the window closes on success");
     h.get_by_label("Import icon pack…");

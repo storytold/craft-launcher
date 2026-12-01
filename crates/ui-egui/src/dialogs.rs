@@ -57,15 +57,7 @@ impl LauncherUi {
             return;
         }
         if close || response.should_close() || self.nightly.consent_open {
-            self.dialog = if matches!(&dialog, Dialog::UnlockVersion { app, .. } if app == artcraft_launcher_core::catalog::LAUNCHER_ID) {
-                Some(Dialog::Settings)
-            } else if matches!(dialog, Dialog::IconPackImport) {
-                // Back to Settings, with focus on the button that opened this window.
-                self.focus_import_button = true;
-                Some(Dialog::Settings)
-            } else {
-                None
-            };
+            self.close_dialog(&dialog);
             if matches!(dialog, Dialog::Versions(_)) {
                 // Close, Escape or a click outside: a version chosen there is dropped.
                 self.revert_version_choice();
@@ -301,16 +293,21 @@ impl LauncherUi {
             crate::icon_import::Act::None => false,
             crate::icon_import::Act::Close => true,
             crate::icon_import::Act::Send(command) => {
+                if let Command::RemoveIconPack { request, pack } = &command {
+                    self.pack_removals.push((*request, pack.clone()));
+                }
                 self.act_command(command);
                 false
             }
         }
     }
 
-    /// Leaves the import window for Settings, with focus back on its button.
-    pub(crate) fn close_icon_import(&mut self) {
-        self.dialog = Some(Dialog::Settings);
-        self.focus_import_button = true;
+    /// Closes `dialog`: back to its parent, with focus back on the control that opened it, or to
+    /// no dialog at all.
+    pub(crate) fn close_dialog(&mut self, dialog: &Dialog) {
+        let parent = dialog.parent();
+        self.focus_return = parent.as_ref().and_then(|(_, focus)| *focus);
+        self.dialog = parent.map(|(parent, _)| parent);
     }
 
     /// Warns that `path` already exists and asks whether to replace it, returning `true` when the

@@ -24,11 +24,7 @@ pub fn app(id: &str, style: &IconStyle) -> Option<ImageSource<'static>> {
 /// one id, so only its URI carries the registry's generation; the bundled packs' textures stay
 /// loaded when an import bumps it.
 fn pack_uri(pack: &str, id: &str, generation: u64) -> String {
-    if pack.starts_with(artcraft_launcher_core::IMPORTED_PREFIX) {
-        format!("bytes://app-icons/{pack}/{id}.png?v={generation}")
-    } else {
-        format!("bytes://app-icons/{pack}/{id}.png")
-    }
+    if icons::is_imported(pack) { format!("bytes://app-icons/{pack}/{id}.png?v={generation}") } else { format!("bytes://app-icons/{pack}/{id}.png") }
 }
 
 /// The app's own icon, as its release ships it.
@@ -42,11 +38,10 @@ fn own(id: &str) -> Option<ImageSource<'static>> {
 /// English label from `packs.tsv`, translated like any other string. An imported pack's label is
 /// shown as the user typed it.
 pub fn icon_style_label(style: &IconStyle) -> Cow<'static, str> {
-    match style.pack().and_then(icons::pack) {
-        Some(pack) if pack.imported => Cow::Owned(pack.label.to_string()),
-        Some(pack) => Cow::Owned(crate::i18n::t(&pack.label).to_string()),
-        None => Cow::Borrowed(crate::i18n::t("Default")),
-    }
+    let Some((pack, label)) = style.pack().and_then(|pack| Some((pack, icons::label(pack)?))) else {
+        return Cow::Borrowed(crate::i18n::t("Default"));
+    };
+    if icons::is_imported(pack) { label } else { Cow::Owned(crate::i18n::t(&label).to_string()) }
 }
 
 fn icon_revision(id: &str) -> &'static str {
@@ -65,7 +60,10 @@ pub fn app_image(ctx: &egui::Context, id: &str, style: &IconStyle, in_colour: bo
     if let Some(colour) = &colour {
         let _ = colour.load_for_size(ctx, egui::Vec2::splat(64.0));
     }
-    let key = egui::Id::unique(("grey-app-icon", id, style.pack(), icons::generation(), icon_revision(id)));
+    // Only an imported pack's pictures change under one id, so only its key carries the generation:
+    // an import does not decode the bundled packs' grey textures again.
+    let generation = style.pack().filter(|pack| icons::is_imported(pack)).map(|_| icons::generation());
+    let key = egui::Id::unique(("grey-app-icon", id, style.pack(), generation, icon_revision(id)));
     if let Some(texture) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(key)) {
         return Some(egui::Image::new(&texture));
     }

@@ -100,16 +100,20 @@ pub enum Command {
     ApplyIcons {
         apps: Vec<String>,
     },
-    /// Add or replace an imported icon pack. `pack` is the id of the pack to replace, or `None` for
-    /// a new one; `label` is the name the user typed; `files` is `(app id, path)` for each PNG
-    /// picked for an app. The answer is [`Event::IconPacksChanged`].
+    /// Add or replace an imported icon pack. `request` is the sender's number for this command,
+    /// echoed in the answer; `pack` is the id of the pack to replace, or `None` for a new one;
+    /// `label` is the name the user typed; `files` is `(app id, path)` for each PNG picked for an
+    /// app. The answer is [`Event::IconPacksChanged`].
     ImportIconPack {
+        request: u64,
         pack: Option<String>,
         label: String,
         files: Vec<(String, String)>,
     },
-    /// Delete an imported icon pack by id. The answer is [`Event::IconPacksChanged`].
+    /// Delete an imported icon pack by id. `request` is echoed in the answer,
+    /// [`Event::IconPacksChanged`].
     RemoveIconPack {
+        request: u64,
         pack: String,
     },
     /// Change how the backend behaves.
@@ -329,9 +333,11 @@ impl Source {
 /// Something the backend wants the UI to know.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    /// An icon pack import or removal finished, or the imported packs were loaded. `Ok` holds the id
-    /// of the pack that was added or replaced, if any; `Err` holds the reason it failed.
+    /// An icon pack import or removal finished, or the imported packs were loaded. `request` is the
+    /// number the command carried, `None` for the load at start-up. `Ok` holds the id of the pack
+    /// that was added or replaced, if any; `Err` holds the reason it failed.
     IconPacksChanged {
+        request: Option<u64>,
         result: Result<Option<String>, String>,
     },
     /// A signed startup catalog has replaced the bundled app list.

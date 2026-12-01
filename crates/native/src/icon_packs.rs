@@ -4,12 +4,13 @@
 //! and one folder per pack with a 512 x 512 `<app>.png` for each app the pack covers. Every input
 //! is hostile: a file the user picked, and a registry or folder somebody edited by hand.
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use artcraft_launcher_core::icons::{IMPORTED_PREFIX, check_label, is_reserved_slug, png_dimensions, slug_for};
-use artcraft_launcher_core::{ImportedPack, SUITE};
+use artcraft_launcher_core::icons::{IMPORTED_PREFIX, check_label, is_valid_slug, png_dimensions, slug_for};
+use artcraft_launcher_core::{CraftApp, ImportedPack, SUITE};
+
+use crate::paths::{read_capped, write_atomic};
 
 const MAX_PACKS: usize = 32;
 const MAX_FILE: u64 = 8 * 1024 * 1024;
@@ -19,19 +20,25 @@ const MAX_SIDE: u32 = 2048;
 const MASTER: u32 = 512;
 const REGISTRY: &str = "packs.tsv";
 
-/// The slug of a well-formed pack id: `imported/<slug>` with a non-empty slug of `a-z0-9-` that
-/// is no Windows device name.
+/// The slug of a well-formed pack id: `imported/<slug>` with a valid slug.
 fn slug_of(id: &str) -> Option<&str> {
-    let slug = id.strip_prefix(IMPORTED_PREFIX)?;
-    (!slug.is_empty() && slug.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') && !is_reserved_slug(slug)).then_some(slug)
+    id.strip_prefix(IMPORTED_PREFIX).filter(|slug| is_valid_slug(slug))
 }
 
-/// Reads at most `cap` bytes of `path`; `None` when the file is longer.
-fn read_capped(path: &Path, cap: u64) -> std::io::Result<Option<Vec<u8>>> {
-    let file = std::fs::File::open(path)?;
-    let mut bytes = Vec::new();
-    file.take(cap + 1).read_to_end(&mut bytes)?;
-    Ok((bytes.len() as u64 <= cap).then_some(bytes))
+/// Deletes a folder and what is in it; one that is not there is no failure.
+fn remove_dir_quiet(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_dir_all(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// Deletes a file; one that is not there is no failure.
+fn remove_file_quiet(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
 }
 
 /// The registry's well-formed rows, `(id, label)`, without duplicates. Bad rows are logged. A
@@ -59,7 +66,7 @@ fn read_rows(root: &Path) -> Result<Vec<(String, String)>, String> {
 
 fn write_rows(root: &Path, rows: &[(String, String)]) -> Result<(), String> {
     let text: String = rows.iter().map(|(id, label)| format!("{id}\t{label}\n")).collect();
-    crate::paths::write_atomic(&root.join(REGISTRY), text.as_bytes())
+    write_atomic(&root.join(REGISTRY), text.as_bytes())
 }
 
 /// Every imported pack on disk. A bad row, file or folder is skipped and logged; this never fails.
@@ -95,7 +102,7 @@ pub fn load(root: &Path) -> Vec<ImportedPack> {
 
 /// The name of an app as the user knows it; an id the suite does not list stays as it is.
 fn name_of(app: &str) -> &str {
-    SUITE.iter().find(|known| known.id == app).map_or(app, |known| known.name)
+    CraftApp::by_id(app).map_or(app, |known| known.name)
 }
 
 /// `image` as a [`MASTER`] px square. Colour is scaled premultiplied by alpha: with straight alpha
@@ -118,12 +125,8 @@ fn resize_premultiplied(image: &image::RgbaImage) -> image::RgbaImage {
 
 /// One input file as a 512 x 512 PNG, or why it can't be one.
 fn master(app: &str, path: &Path) -> Result<Vec<u8>, String> {
-    if !SUITE.iter().any(|known| known.id == app) {
+    if CraftApp::by_id(app).is_none() {
         return Err("not a Craft app".to_string());
-    }
-    let len = std::fs::metadata(path).map_err(|e| format!("can't read the file ({e})"))?.len();
-    if len > MAX_FILE {
-        return Err("the file is larger than 8 MiB".to_string());
     }
     let bytes = read_capped(path, MAX_FILE).map_err(|e| format!("can't read the file ({e})"))?.ok_or("the file is larger than 8 MiB")?;
     let (width, height) = png_dimensions(&bytes).ok_or("not a PNG file")?;
@@ -152,19 +155,15 @@ impl Undo {
     /// Puts everything back and returns what it could not.
     fn run(&self) -> Vec<String> {
         let mut problems = Vec::new();
-        if self.fresh {
-            match std::fs::remove_dir_all(&self.folder) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => problems.push(format!("couldn't delete {} ({e})", self.folder.display())),
-                _ => {}
-            }
+        if self.fresh
+            && let Err(e) = remove_dir_quiet(&self.folder)
+        {
+            problems.push(format!("couldn't delete {} ({e})", self.folder.display()));
         }
         for (path, old) in &self.before {
             let done = match old {
-                Some(bytes) => crate::paths::write_atomic(path, bytes),
-                None => match std::fs::remove_file(path) {
-                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
-                    _ => Ok(()),
-                },
+                Some(bytes) => write_atomic(path, bytes),
+                None => remove_file_quiet(path).map_err(|e| e.to_string()),
             };
             if let Err(e) = done {
                 problems.push(format!("couldn't restore {} ({e})", path.display()));
@@ -212,7 +211,7 @@ fn store(folder: &Path, masters: &[(&String, Vec<u8>)], fresh: bool) -> Result<U
     }
     let undo = Undo { folder: folder.to_path_buf(), fresh, before };
     for (app, png) in masters {
-        if let Err(e) = crate::paths::write_atomic(&folder.join(format!("{app}.png")), png) {
+        if let Err(e) = write_atomic(&folder.join(format!("{app}.png")), png) {
             return Err(undo.fail(e));
         }
     }
@@ -231,7 +230,7 @@ type WriteRows<'a> = dyn Fn(&Path, &[(String, String)]) -> Result<(), String> + 
 
 /// [`import`] with the registry writer a test can make fail.
 fn import_with(root: &Path, pack: Option<&str>, label: &str, files: &[(String, PathBuf)], write: &WriteRows) -> Result<String, String> {
-    let label = check_label(label)?;
+    let label = check_label(label).map_err(|e| e.to_string())?;
     if pack.is_none() && files.is_empty() {
         return Err("Pick at least one picture for the new pack.".to_string());
     }
@@ -239,17 +238,18 @@ fn import_with(root: &Path, pack: Option<&str>, label: &str, files: &[(String, P
         return Err(format!("{}: two files were given for this app", name_of(app)));
     }
     let mut rows = read_rows(root)?;
-    let id = match pack {
+    let (id, slug) = match pack {
         Some(id) => {
-            slug_of(id).filter(|_| rows.iter().any(|(known, _)| known == id)).ok_or("That icon pack doesn't exist.")?;
-            id.to_string()
+            let slug = slug_of(id).filter(|_| rows.iter().any(|(known, _)| known == id)).ok_or("That icon pack doesn't exist.")?;
+            (id.to_string(), slug.to_string())
         }
         None => {
             if rows.len() >= MAX_PACKS {
                 return Err(format!("There can be at most {MAX_PACKS} imported icon packs."));
             }
             let taken: Vec<&str> = rows.iter().filter_map(|(id, _)| slug_of(id)).collect();
-            format!("{IMPORTED_PREFIX}{}", slug_for(&label, &taken))
+            let slug = slug_for(&label, &taken);
+            (format!("{IMPORTED_PREFIX}{slug}"), slug)
         }
     };
     let mut masters = Vec::new();
@@ -263,15 +263,11 @@ fn import_with(root: &Path, pack: Option<&str>, label: &str, files: &[(String, P
     if !failures.is_empty() {
         return Err(failures.join("\n"));
     }
-    let slug = slug_of(&id).ok_or("That icon pack doesn't exist.")?;
     let folder = root.join(slug);
     let fresh = pack.is_none();
-    if fresh {
-        // A folder with no row is left over from a failed write or a hand edit; none of it belongs here.
-        match std::fs::remove_dir_all(&folder) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("couldn't clear {} ({e})", folder.display())),
-            _ => {}
-        }
+    // A folder with no row is left over from a failed write or a hand edit; none of it belongs here.
+    if fresh && let Err(e) = remove_dir_quiet(&folder) {
+        return Err(format!("couldn't clear {} ({e})", folder.display()));
     }
     let undo = store(&folder, &masters, fresh)?;
     match rows.iter_mut().find(|(known, _)| *known == id) {
@@ -294,21 +290,27 @@ pub fn remove(root: &Path, pack: &str) -> Result<(), String> {
     }
     rows.retain(|(id, _)| id != pack);
     write_rows(root, &rows)?;
-    match std::fs::remove_dir_all(&folder) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("couldn't delete {} ({e})", folder.display())),
-        _ => Ok(()),
-    }
+    remove_dir_quiet(&folder).map_err(|e| format!("couldn't delete {} ({e})", folder.display()))
+}
+
+/// A solid-colour PNG of `width` x `height` px, for tests.
+#[cfg(test)]
+pub(crate) fn test_png(width: u32, height: u32, rgb: [u8; 3]) -> Vec<u8> {
+    let image = image::RgbaImage::from_pixel(width, height, image::Rgba([rgb[0], rgb[1], rgb[2], 255]));
+    let mut out = Vec::new();
+    image.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).unwrap();
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn png(w: u32, h: u32) -> Vec<u8> {
-        let image = image::RgbaImage::from_pixel(w, h, image::Rgba([200, 30, 90, 255]));
-        let mut out = Vec::new();
-        image.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).unwrap();
-        out
+    const PINK: [u8; 3] = [200, 30, 90];
+
+    /// A source folder and an empty pack root.
+    fn fixture() -> (tempfile::TempDir, tempfile::TempDir) {
+        (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap())
     }
 
     fn file(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
@@ -318,7 +320,7 @@ mod tests {
     }
 
     fn one(dir: &Path, app: &str, side: u32) -> Vec<(String, PathBuf)> {
-        vec![(app.to_string(), file(dir, &format!("{app}-{side}.png"), &png(side, side)))]
+        vec![(app.to_string(), file(dir, &format!("{app}-{side}.png"), &test_png(side, side, PINK)))]
     }
 
     fn pack_folders(root: &Path) -> Vec<String> {
@@ -329,7 +331,7 @@ mod tests {
 
     #[test]
     fn a_square_png_is_imported_as_a_512_master() {
-        let (src, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (src, root) = fixture();
         let id = import(root.path(), None, "Neon", &one(src.path(), "photocraft", 1024)).unwrap();
         assert!(id.starts_with("imported/"));
         let packs = load(root.path());
@@ -343,15 +345,15 @@ mod tests {
 
     #[test]
     fn every_bad_file_is_named_and_nothing_is_written() {
-        let (src, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (src, root) = fixture();
         let root = root.path().join("packs");
         let files = vec![
-            ("photocraft".to_string(), file(src.path(), "a.png", &png(1024, 1024))),
-            ("vectorcraft".to_string(), file(src.path(), "b.png", &png(300, 200))),
-            ("filmcraft".to_string(), file(src.path(), "c.png", &png(64, 64))),
+            ("photocraft".to_string(), file(src.path(), "a.png", &test_png(1024, 1024, PINK))),
+            ("vectorcraft".to_string(), file(src.path(), "b.png", &test_png(300, 200, PINK))),
+            ("filmcraft".to_string(), file(src.path(), "c.png", &test_png(64, 64, PINK))),
             ("pdfcraft".to_string(), file(src.path(), "d.png", b"this is not a png")),
             ("lightcraft".to_string(), src.path().join("missing.png")),
-            ("notanapp".to_string(), file(src.path(), "e.png", &png(1024, 1024))),
+            ("notanapp".to_string(), file(src.path(), "e.png", &test_png(1024, 1024, PINK))),
         ];
         let text = import(&root, None, "Neon", &files).unwrap_err();
         for app in ["VectorCraft", "FilmCraft", "PdfCraft", "LightCraft", "notanapp"] {
@@ -366,9 +368,9 @@ mod tests {
 
     #[test]
     fn naming_an_app_twice_is_refused_and_writes_nothing() {
-        let (src, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (src, root) = fixture();
         let mut files = one(src.path(), "photocraft", 128);
-        files.push(("photocraft".to_string(), file(src.path(), "other.png", &png(256, 256))));
+        files.push(("photocraft".to_string(), file(src.path(), "other.png", &test_png(256, 256, PINK))));
         let text = import(root.path(), None, "Neon", &files).unwrap_err();
         assert!(text.contains("PhotoCraft"), "{text}");
         assert!(load(root.path()).is_empty());
@@ -377,16 +379,12 @@ mod tests {
 
     #[test]
     fn a_failed_registry_write_puts_an_existing_packs_files_back() {
-        let (src, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (src, root) = fixture();
         let id = import(root.path(), None, "Neon", &one(src.path(), "photocraft", 256)).unwrap();
         let before = load(root.path());
-        let mut other = Vec::new();
-        image::RgbaImage::from_pixel(256, 256, image::Rgba([1, 2, 3, 255]))
-            .write_to(&mut std::io::Cursor::new(&mut other), image::ImageFormat::Png)
-            .unwrap();
         let files = vec![
-            ("photocraft".to_string(), file(src.path(), "new.png", &other)),
-            ("vectorcraft".to_string(), file(src.path(), "v.png", &png(256, 256))),
+            ("photocraft".to_string(), file(src.path(), "new.png", &test_png(256, 256, [1, 2, 3]))),
+            ("vectorcraft".to_string(), file(src.path(), "v.png", &test_png(256, 256, PINK))),
         ];
         let failing = |_: &Path, _: &[(String, String)]| Err("the registry is locked".to_string());
         let text = import_with(root.path(), Some(&id), "Renamed", &files, &failing).unwrap_err();
@@ -400,7 +398,7 @@ mod tests {
 
     #[test]
     fn a_restore_that_fails_is_part_of_the_error() {
-        let (src, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (src, root) = fixture();
         let id = import(root.path(), None, "Neon", &one(src.path(), "photocraft", 256)).unwrap();
         let stored = root.path().join("neon").join("photocraft.png");
         let files = one(src.path(), "photocraft", 128);
@@ -435,7 +433,7 @@ mod tests {
 
     #[test]
     fn a_header_claiming_a_huge_image_is_refused_before_decoding() {
-        let (src, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (src, root) = fixture();
         let mut bytes = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13];
         bytes.extend_from_slice(b"IHDR");
         bytes.extend_from_slice(&30000u32.to_be_bytes());
@@ -448,7 +446,7 @@ mod tests {
 
     #[test]
     fn a_file_over_8_mib_is_refused() {
-        let (src, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (src, root) = fixture();
         let big = vec![0u8; 8 * 1024 * 1024 + 1];
         let files = vec![("photocraft".to_string(), file(src.path(), "big.png", &big))];
         let text = import(root.path(), None, "Neon", &files).unwrap_err();
@@ -457,7 +455,7 @@ mod tests {
 
     #[test]
     fn adding_to_a_pack_keeps_its_other_apps_and_can_rename_it() {
-        let (src, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (src, root) = fixture();
         let id = import(root.path(), None, "Neon", &one(src.path(), "photocraft", 256)).unwrap();
         let again = import(root.path(), Some(&id), "Neon 2", &one(src.path(), "vectorcraft", 256)).unwrap();
         assert_eq!(again, id);
@@ -470,7 +468,7 @@ mod tests {
 
     #[test]
     fn a_new_pack_needs_a_file_and_a_label() {
-        let (src, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (src, root) = fixture();
         assert!(import(root.path(), None, "Neon", &[]).is_err());
         assert!(import(root.path(), None, "   ", &one(src.path(), "photocraft", 128)).is_err());
         assert!(load(root.path()).is_empty());
@@ -478,7 +476,7 @@ mod tests {
 
     #[test]
     fn the_33rd_pack_is_refused() {
-        let (src, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (src, root) = fixture();
         let files = one(src.path(), "photocraft", 128);
         for n in 0..32 {
             import(root.path(), None, &format!("Pack {n}"), &files).unwrap();
@@ -489,7 +487,7 @@ mod tests {
 
     #[test]
     fn a_hand_edited_registry_loses_only_its_bad_rows() {
-        let (src, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (src, root) = fixture();
         let id = import(root.path(), None, "Good", &one(src.path(), "photocraft", 128)).unwrap();
         let folder = root.path().join("texty");
         std::fs::create_dir_all(&folder).unwrap();
@@ -514,17 +512,14 @@ mod tests {
 
     #[test]
     fn a_failed_write_to_an_existing_pack_restores_its_files() {
-        let (src, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (src, root) = fixture();
         let id = import(root.path(), None, "Neon", &one(src.path(), "photocraft", 256)).unwrap();
         let before = load(root.path());
         // A folder where `vectorcraft.png` must go makes the second write fail.
         std::fs::create_dir_all(root.path().join("neon").join("vectorcraft.png")).unwrap();
-        let other = image::RgbaImage::from_pixel(256, 256, image::Rgba([1, 2, 3, 255]));
-        let mut bytes = Vec::new();
-        other.write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png).unwrap();
         let files = vec![
-            ("photocraft".to_string(), file(src.path(), "new.png", &bytes)),
-            ("vectorcraft".to_string(), file(src.path(), "v.png", &png(256, 256))),
+            ("photocraft".to_string(), file(src.path(), "new.png", &test_png(256, 256, [1, 2, 3]))),
+            ("vectorcraft".to_string(), file(src.path(), "v.png", &test_png(256, 256, PINK))),
         ];
         assert!(import(root.path(), Some(&id), "Renamed", &files).is_err());
         let after = load(root.path());
@@ -536,10 +531,10 @@ mod tests {
 
     #[test]
     fn a_new_pack_does_not_inherit_a_stale_folder() {
-        let (src, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (src, root) = fixture();
         let stale = root.path().join("neon");
         std::fs::create_dir_all(&stale).unwrap();
-        std::fs::write(stale.join("vectorcraft.png"), png(512, 512)).unwrap();
+        std::fs::write(stale.join("vectorcraft.png"), test_png(512, 512, PINK)).unwrap();
         import(root.path(), None, "Neon", &one(src.path(), "photocraft", 256)).unwrap();
         let packs = load(root.path());
         assert_eq!(packs.len(), 1);
@@ -549,19 +544,18 @@ mod tests {
 
     #[test]
     fn a_failed_new_pack_leaves_no_folder() {
-        let (src, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let root = tempfile::tempdir().unwrap();
         let folder = root.path().join("neon");
         std::fs::create_dir_all(folder.join("vectorcraft.png")).unwrap();
         let (first, second) = ("photocraft".to_string(), "vectorcraft".to_string());
-        let masters = vec![(&first, png(512, 512)), (&second, png(512, 512))];
+        let masters = vec![(&first, test_png(512, 512, PINK)), (&second, test_png(512, 512, PINK))];
         assert!(store(&folder, &masters, true).is_err());
         assert!(!folder.exists());
-        drop(src);
     }
 
     #[test]
     fn an_unreadable_registry_is_never_rewritten() {
-        let (src, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (src, root) = fixture();
         let registry = root.path().join(REGISTRY);
         let mut big = b"imported/keep\tKeep\n".to_vec();
         big.resize(MAX_REGISTRY as usize + 1, b'\n');
@@ -575,12 +569,12 @@ mod tests {
 
     #[test]
     fn windows_device_names_are_not_pack_folders() {
-        let (src, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (src, root) = fixture();
         let id = import(root.path(), None, "Con", &one(src.path(), "photocraft", 128)).unwrap();
         assert_ne!(id, "imported/con");
         let folder = root.path().join("con");
         std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(folder.join("photocraft.png"), png(512, 512)).unwrap();
+        std::fs::write(folder.join("photocraft.png"), test_png(512, 512, PINK)).unwrap();
         let mut rows = std::fs::read_to_string(root.path().join(REGISTRY)).unwrap();
         rows.push_str("imported/con\tCon\n");
         std::fs::write(root.path().join(REGISTRY), rows).unwrap();
@@ -591,7 +585,7 @@ mod tests {
 
     #[test]
     fn remove_deletes_folder_and_row_and_refuses_bundled_ids() {
-        let (src, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (src, root) = fixture();
         let id = import(root.path(), None, "Neon", &one(src.path(), "photocraft", 128)).unwrap();
         assert_eq!(pack_folders(root.path()).len(), 1);
         remove(root.path(), &id).unwrap();

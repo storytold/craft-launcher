@@ -489,7 +489,7 @@ impl LauncherUi {
             if self.caps.import_icon_packs {
                 ui.add_space(6.0);
                 let import = widgets::button(ui, tl!("Import icon pack…"), Kind::Secondary, 0.0);
-                if std::mem::take(&mut self.focus_import_button) {
+                if self.focus_return.take_if(|target| *target == crate::app::FocusTarget::ImportButton).is_some() {
                     import.request_focus();
                 }
                 if import.clicked() {
