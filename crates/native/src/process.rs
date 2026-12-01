@@ -839,14 +839,18 @@ fn runs_from(command: &str, path: &str) -> bool {
         return false;
     }
     // `ps` joins the program and its arguments with spaces, so the program is the longest cut at a
-    // space that names a file; a path with no such file ends at the first space.
-    let mut cuts = rest.match_indices(' ').map(|(at, _)| &rest[..at]).chain([rest]);
-    let first = rest.split(' ').next().unwrap_or_default();
-    let program = cuts.rfind(|cut| Path::new(&format!("{path}{cut}")).is_file()).unwrap_or(first);
-    let program = format!("{path}{program}");
-    let program = Path::new(&program);
-    let extension = program.components().any(|c| c.as_os_str().to_str().is_some_and(|name| name.ends_with(".appex")));
-    !extension && !program.file_stem().and_then(OsStr::to_str).is_some_and(|stem| stem.ends_with("-cli"))
+    // space that names a file. When none does (the bundle was swapped since), any cut that is a CLI
+    // or an extension counts.
+    let cuts: Vec<String> = rest.match_indices(' ').map(|(at, _)| &rest[..at]).chain([rest]).map(|cut| format!("{path}{cut}")).collect();
+    let tool = |program: &String| {
+        let program = Path::new(program);
+        program.components().any(|c| c.as_os_str().to_str().is_some_and(|name| name.ends_with(".appex")))
+            || program.file_stem().and_then(OsStr::to_str).is_some_and(|stem| stem.ends_with("-cli"))
+    };
+    match cuts.iter().rfind(|cut| Path::new(cut).is_file()) {
+        Some(program) => !tool(program),
+        None => !cuts.iter().any(tool),
+    }
 }
 
 fn windows_system_program(relative: &str) -> Result<PathBuf, String> {
@@ -983,6 +987,7 @@ mod tests {
         let cli_runs = runs_from(&format!("{cli} mcp --automation-read-root /tmp"), app);
         let app_runs = runs_from(&format!("{app}/Contents/MacOS/SolidCraft --open a b"), app);
         std::fs::remove_dir_all(&root).unwrap();
+        assert!(!runs_from(&format!("{cli} mcp --automation-read-root /tmp"), app), "a CLI swapped out with its bundle is still the CLI");
         assert!(!cli_runs, "the CLI under a folder with a space");
         assert!(app_runs, "the app itself runs");
     }
