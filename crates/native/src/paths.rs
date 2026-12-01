@@ -131,8 +131,13 @@ pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> 
 /// Reads at most `cap` bytes of `path`; `None` when the file is longer. The length is checked on
 /// what is read, not on what the file system announces.
 pub fn read_capped(path: &std::path::Path, cap: u64) -> std::io::Result<Option<Vec<u8>>> {
+    read_capped_from(std::fs::File::open(path)?, cap)
+}
+
+/// [`read_capped`] for a file that is already open.
+pub fn read_capped_from(file: std::fs::File, cap: u64) -> std::io::Result<Option<Vec<u8>>> {
     let mut bytes = Vec::new();
-    std::fs::File::open(path)?.take(cap + 1).read_to_end(&mut bytes)?;
+    file.take(cap + 1).read_to_end(&mut bytes)?;
     Ok((bytes.len() as u64 <= cap).then_some(bytes))
 }
 

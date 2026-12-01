@@ -10,7 +10,7 @@ use std::sync::Arc;
 use artcraft_launcher_core::icons::{IMPORTED_PREFIX, check_label, is_valid_slug, png_dimensions, slug_for, suite_app};
 use artcraft_launcher_core::{CraftApp, ImportedPack, SUITE};
 
-use crate::paths::{read_capped, write_atomic};
+use crate::paths::{read_capped, read_capped_from, write_atomic};
 
 const MAX_PACKS: usize = 32;
 const MAX_FILE: u64 = 8 * 1024 * 1024;
@@ -127,18 +127,76 @@ fn resize_premultiplied(image: &image::RgbaImage) -> image::RgbaImage {
     out
 }
 
+/// The refusal for a path that is not a file.
+const NOT_A_FILE: &str = "this path is not a file";
+
+/// Opens `path` for reading without ever waiting for a writer: a pipe opened for reading would
+/// block until somebody opens its other end, and with it every later pack change.
+#[cfg(unix)]
+fn open_for_check(path: &Path) -> Result<std::fs::File, String> {
+    use rustix::fs::{Mode, OFlags};
+    let fd = rustix::fs::open(path, OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC, Mode::empty())
+        .map_err(|e| format!("can't read the file ({e})"))?;
+    Ok(fd.into())
+}
+
+/// Opens `path` for reading; a device path is refused before it is opened.
+#[cfg(windows)]
+fn open_for_check(path: &Path) -> Result<std::fs::File, String> {
+    if is_device_path(path) {
+        return Err(NOT_A_FILE.to_string());
+    }
+    use std::os::windows::fs::OpenOptionsExt;
+    // Backup semantics let a folder open too, so it is told "not a file" like any other non-file.
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    std::fs::OpenOptions::new().read(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(path).map_err(|e| format!("can't read the file ({e})"))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn open_for_check(path: &Path) -> Result<std::fs::File, String> {
+    std::fs::File::open(path).map_err(|e| format!("can't read the file ({e})"))
+}
+
+/// Whether a Windows path names a device (`\\.\pipe\x`, `\\.\COM1`, `\\?\GLOBALROOT\...`) or
+/// carries a reserved device name such as `CON`, instead of a file. Of the `\\?\` form only a
+/// drive path and a `UNC` path name files.
+#[cfg(windows)]
+fn is_device_path(path: &Path) -> bool {
+    let text = path.to_string_lossy().replace('/', "\\");
+    if text.starts_with("\\\\.\\") {
+        return true;
+    }
+    if let Some(rest) = text.strip_prefix("\\\\?\\") {
+        let drive = rest.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) && rest.get(1..).is_some_and(|tail| tail.starts_with(":\\"));
+        let unc = rest.get(..4).is_some_and(|head| head.eq_ignore_ascii_case("UNC\\"));
+        if !drive && !unc {
+            return true;
+        }
+    }
+    let name = text.rsplit('\\').next().unwrap_or_default();
+    let stem = name.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+    let numbered = |prefix: &str| stem.strip_prefix(prefix).is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']));
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$") || numbered("COM") || numbered("LPT")
+}
+
+/// At most `cap` bytes of the file at `path` (`None` when it is longer). The check that it is a
+/// file runs on the open handle, so a path swapped for a pipe after a check cannot slip through.
+fn read_regular(path: &Path, cap: u64) -> Result<Option<Vec<u8>>, String> {
+    let file = open_for_check(path)?;
+    match file.metadata() {
+        Ok(meta) if meta.is_file() => {}
+        Ok(_) => return Err(NOT_A_FILE.to_string()),
+        Err(e) => return Err(format!("can't read the file ({e})")),
+    }
+    read_capped_from(file, cap).map_err(|e| format!("can't read the file ({e})"))
+}
+
 /// One input file as a 512 x 512 PNG, or why it can't be one.
 fn master(app: &str, path: &Path) -> Result<Vec<u8>, String> {
     if suite_app(app).is_none() {
         return Err("not an app of the Craft suite".to_string());
     }
-    // Opening a pipe or a device can wait for ever, and with it every later pack change.
-    match std::fs::metadata(path) {
-        Ok(meta) if meta.is_file() => {}
-        Ok(_) => return Err("this path is not a file".to_string()),
-        Err(e) => return Err(format!("can't read the file ({e})")),
-    }
-    let bytes = read_capped(path, MAX_FILE).map_err(|e| format!("can't read the file ({e})"))?.ok_or("the file is larger than 8 MiB")?;
+    let bytes = read_regular(path, MAX_FILE)?.ok_or("the file is larger than 8 MiB")?;
     let (width, height) = png_dimensions(&bytes).ok_or("not a PNG file")?;
     if width != height {
         return Err(format!("the picture is {width} x {height} px, not square"));
@@ -477,6 +535,40 @@ mod tests {
         assert!(load(root.path()).is_empty());
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn a_device_path_is_refused_before_it_is_opened() {
+        let (_src, root) = fixture();
+        for device in
+            [r"\\.\pipe\artcraft-test", r"\\.\COM1", "//./pipe/artcraft-test", r"\\?\GLOBALROOT\Device\Null", r"C:\Users\nobody\con.png", "NUL"]
+        {
+            let files = vec![("photocraft".to_string(), PathBuf::from(device))];
+            let text = import(root.path(), None, "Neon", &files).unwrap_err();
+            assert!(text.contains("PhotoCraft") && text.contains("not a file"), "{device}: {text}");
+        }
+        assert!(!is_device_path(Path::new(r"C:\Users\me\icon.png")));
+        assert!(!is_device_path(Path::new(r"\\?\C:\Users\me\icon.png")));
+        assert!(!is_device_path(Path::new(r"\\?\UNC\server\share\icon.png")));
+        assert!(!is_device_path(Path::new(r"\\server\share\icon.png")));
+    }
+
+    #[cfg(all(unix, not(target_vendor = "apple")))]
+    #[test]
+    fn a_pipe_is_refused_and_does_not_block_the_import() {
+        let (src, root) = fixture();
+        let fifo = src.path().join("pipe.png");
+        rustix::fs::mknodat(rustix::fs::CWD, fifo.as_path(), rustix::fs::FileType::Fifo, rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR, 0).unwrap();
+        let (sent, received) = std::sync::mpsc::channel();
+        let packs = root.path().to_path_buf();
+        std::thread::spawn(move || {
+            let _ = sent.send(import(&packs, None, "Neon", &[("photocraft".to_string(), fifo)]));
+        });
+        let answer = received.recv_timeout(std::time::Duration::from_secs(10)).expect("the import waited for a pipe");
+        let text = answer.unwrap_err();
+        assert!(text.contains("PhotoCraft") && text.contains("not a file"), "{text}");
+        assert!(load(root.path()).is_empty());
+    }
+
     #[test]
     fn a_file_over_8_mib_is_refused() {
         let (src, root) = fixture();
@@ -529,10 +621,7 @@ mod tests {
         std::fs::create_dir_all(&extra).unwrap();
         std::fs::write(extra.join("photocraft.png"), test_png(512, 512, PINK)).unwrap();
         let mut rows = std::fs::read_to_string(root.path().join(REGISTRY)).unwrap();
-        rows.push_str(
-            "imported/extra	Extra
-",
-        );
+        rows.push_str("imported/extra\tExtra\n");
         std::fs::write(root.path().join(REGISTRY), rows).unwrap();
         let packs = load(root.path());
         assert_eq!(packs.len(), MAX_PACKS);
