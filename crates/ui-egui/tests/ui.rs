@@ -5390,12 +5390,25 @@ fn a_refusal_stays_in_the_window_and_a_success_closes_it() {
     // A name is required: the window says so in its own words and sends nothing.
     h.get_by_label("Import").click();
     h.run_steps(3);
-    // Once in the window and once in the live region (the toast).
-    assert_eq!(h.query_all_by_label("The pack needs a name.").count(), 2);
+    // Only in the window, a live region of its own: a toast would cover its buttons.
+    assert_eq!(h.query_all_by_label("The pack needs a name.").count(), 1);
+    assert!(h.query_by_role(Role::Alert).is_none());
+    h.get_by_role_and_label(Role::TextInput, "Pack name").click();
+    h.get_by_role_and_label(Role::TextInput, "Pack name").type_text("Neon");
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::TextInput, "PhotoCraft file").click();
+    h.get_by_role_and_label(Role::TextInput, "PhotoCraft file").type_text("C:/icons/p.png");
+    h.run_steps(2);
+    h.get_by_label("Import").click();
+    h.run_steps(3);
     events.borrow_mut().push(Event::IconPacksChanged { result: Err("photocraft: not a PNG file".into()) });
     h.run_steps(3);
-    assert_eq!(h.query_all_by_label("photocraft: not a PNG file").count(), 2);
+    assert_eq!(h.query_all_by_label("photocraft: not a PNG file").count(), 1);
+    assert!(h.query_by_role(Role::Alert).is_none());
     h.get_by_role_and_label(Role::TextInput, "Pack name");
+    // A second try, and its answer.
+    h.get_by_label("Import").click();
+    h.run_steps(3);
     events.borrow_mut().push(Event::IconPacksChanged { result: Ok(Some("imported/neon".into())) });
     h.run_steps(3);
     assert!(h.query_by_role_and_label(Role::TextInput, "Pack name").is_none(), "the window closes on success");
