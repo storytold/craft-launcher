@@ -17,7 +17,18 @@ pub fn app(id: &str, style: &IconStyle) -> Option<ImageSource<'static>> {
         PngBytes::Static(png) => egui::load::Bytes::Static(png),
         PngBytes::Shared(png) => egui::load::Bytes::Shared(png),
     };
-    Some(ImageSource::Bytes { uri: format!("bytes://app-icons/{pack}/{id}.png?v={}", icons::generation()).into(), bytes })
+    Some(ImageSource::Bytes { uri: pack_uri(pack, id, icons::generation()).into(), bytes })
+}
+
+/// The image URI of an app's picture in a pack. Only an imported pack's pictures can change under
+/// one id, so only its URI carries the registry's generation; the bundled packs' textures stay
+/// loaded when an import bumps it.
+fn pack_uri(pack: &str, id: &str, generation: u64) -> String {
+    if pack.starts_with(artcraft_launcher_core::IMPORTED_PREFIX) {
+        format!("bytes://app-icons/{pack}/{id}.png?v={generation}")
+    } else {
+        format!("bytes://app-icons/{pack}/{id}.png")
+    }
 }
 
 /// The app's own icon, as its release ships it.
@@ -158,7 +169,7 @@ pub(crate) fn nightly_icon(ui: &mut egui::Ui, id: &str, name: &str, size: f32) {
 
 #[cfg(test)]
 mod tests {
-    use super::desaturate;
+    use super::{desaturate, pack_uri};
 
     #[test]
     fn grey_pixels_have_no_colour_and_keep_their_alpha() {
@@ -170,5 +181,11 @@ mod tests {
         assert_eq!([px[3], px[7], px[11]], [200, 17, 255]);
         // Pure red is darker than pure white and pure grey stays put.
         assert!(px[0] < 255 && px[8] == 10);
+    }
+
+    #[test]
+    fn only_an_imported_packs_picture_changes_its_address_with_the_generation() {
+        assert_eq!(pack_uri("initial-icons/dark", "photocraft", 1), pack_uri("initial-icons/dark", "photocraft", 2));
+        assert_ne!(pack_uri("imported/neon", "photocraft", 1), pack_uri("imported/neon", "photocraft", 2));
     }
 }
