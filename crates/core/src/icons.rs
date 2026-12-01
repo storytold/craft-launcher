@@ -188,6 +188,14 @@ pub fn has_packs(app: &str) -> bool {
     current(|r| r.has_packs(app))
 }
 
+/// Whether `slug` is a name Windows reserves for a device (`con`, `prn`, `aux`, `nul`, `com1` to
+/// `com9`, `lpt1` to `lpt9`), which can't be a folder name there.
+pub fn is_reserved_slug(slug: &str) -> bool {
+    let slug = slug.to_ascii_lowercase();
+    matches!(slug.as_str(), "con" | "prn" | "aux" | "nul")
+        || slug.strip_prefix("com").or_else(|| slug.strip_prefix("lpt")).is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']))
+}
+
 /// A folder-safe slug for a pack label: lower-case ASCII letters and digits, runs of anything else
 /// as one `-`, at most 40 characters, never empty and never `default`. A slug in `taken` gets a
 /// `-2`, `-3`, ... suffix.
@@ -202,7 +210,7 @@ pub fn slug_for(label: &str, taken: &[&str]) -> String {
     }
     let mut base: String = slug.trim_matches('-').chars().take(MAX_SLUG).collect();
     base.truncate(base.trim_end_matches('-').len());
-    if base.is_empty() || base == crate::catalog::ICON_STYLE_DEFAULT {
+    if base.is_empty() || base == crate::catalog::ICON_STYLE_DEFAULT || is_reserved_slug(&base) {
         base = "pack".to_string();
     }
     if !taken.contains(&base.as_str()) {
@@ -328,6 +336,22 @@ mod tests {
         assert_ne!(slug_for("My Pack", &[first.as_str()]), first);
         let long = slug_for(&"x".repeat(80), &[]);
         assert!(slug_for(&"x".repeat(80), &[long.as_str()]).len() <= 40);
+    }
+
+    #[test]
+    fn a_slug_is_never_a_windows_device_name() {
+        let reserved = ["con", "prn", "aux", "nul", "com1", "com9", "lpt1", "lpt9"];
+        for name in reserved {
+            assert!(is_reserved_slug(name), "{name}");
+            assert!(is_reserved_slug(&name.to_ascii_uppercase()), "{name}");
+            let slug = slug_for(name, &[]);
+            assert!(!is_reserved_slug(&slug) && !slug.is_empty(), "{name} -> {slug}");
+            let slug = slug_for(&format!(" {} ", name.to_ascii_uppercase()), &[]);
+            assert!(!is_reserved_slug(&slug), "{name} -> {slug}");
+        }
+        for name in ["com0", "com10", "console", "lpt", "con-2", "pack"] {
+            assert!(!is_reserved_slug(name), "{name}");
+        }
     }
 
     #[test]
