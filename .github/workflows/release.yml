@@ -9,10 +9,6 @@ on:
         description: "Version override for a test run, e.g. 0.2.0-rc.1 (empty: Cargo.toml)"
         type: string
         default: ""
-      dry-run:
-        description: "Build without publishing; use a non-release branch to avoid release signing steps"
-        type: boolean
-        default: true
 
 permissions:
   contents: write
@@ -27,10 +23,10 @@ jobs:
     # Intentionally tracked at @main (not SHA-pinned) so org-wide CI improvements, security fixes, and build optimizations propagate without PR churn across all craftapp repos.
     uses: storytold/craft-common-actions/.github/workflows/release.yml@main
     with:
-      dry-run: ${{ inputs.dry-run }}
-      has-freebsd: false
       app-name: craft-launcher
       app-title: ArtCraft Launcher
+      macos-runner: macos-15
+      has-freebsd: false
       version: ${{ inputs.version }}
     secrets:
       APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
