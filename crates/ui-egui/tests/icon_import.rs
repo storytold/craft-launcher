@@ -3,7 +3,8 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use artcraft_launcher_core::icons::{self, ImportedPack};
 use artcraft_launcher_core::protocol::{Backend, Capabilities, Command, Event};
@@ -37,6 +38,12 @@ impl Backend for Fake {
 
 struct NoHost;
 impl Host for NoHost {}
+
+/// The pack registry and the UI language are process-wide: tests of this binary take turns.
+fn serial() -> MutexGuard<'static, ()> {
+    static TURN: Mutex<()> = Mutex::new(());
+    TURN.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 fn harness() -> (Harness<'static, Option<LauncherUi>>, Rc<RefCell<Vec<Command>>>) {
     artcraft_launcher_ui_egui::i18n::set_test_lang(artcraft_launcher_ui_egui::i18n::Lang::EN);
@@ -81,6 +88,7 @@ fn harness() -> (Harness<'static, Option<LauncherUi>>, Rc<RefCell<Vec<Command>>>
 
 #[test]
 fn removing_an_imported_pack_asks_first() {
+    let _turn = serial();
     let (mut h, sent) = harness();
     // The pack choice lists the imported pack, and picking it loads its name for editing.
     h.get_by_role_and_label(Role::ComboBox, "Icon pack").click();
@@ -112,6 +120,7 @@ fn removing_an_imported_pack_asks_first() {
 
 #[test]
 fn saving_changes_to_an_imported_pack_names_the_pack() {
+    let _turn = serial();
     let (mut h, sent) = harness();
     h.get_by_role_and_label(Role::ComboBox, "Icon pack").click();
     h.run_steps(3);
@@ -130,4 +139,97 @@ fn saving_changes_to_an_imported_pack_names_the_pack() {
         label: "Neon".into(),
         files: vec![("vectorcraft".into(), "C:/icons/v.png".into())],
     }));
+}
+
+/// The window against a real backend, not a fake that records commands: what the window sends
+/// is what the backend must accept.
+mod real_backend {
+    use super::*;
+    use artcraft_launcher_native::backend::test_support::icon_pack_backend;
+
+    fn rig(root: &std::path::Path) -> Harness<'static, Option<LauncherUi>> {
+        artcraft_launcher_ui_egui::i18n::set_test_lang(artcraft_launcher_ui_egui::i18n::Lang::EN);
+        icons::set_imported(Vec::new());
+        let mut backend = Some(icon_pack_backend(root));
+        egui_kittest::HarnessBuilder::default()
+            .with_accessibility_check(true)
+            .with_render_cursor(false)
+            .with_context_setup(|ctx| {
+                artcraft_launcher_ui_egui::framework::install_headless(ctx);
+                artcraft_launcher_ui_egui::theme::install_fonts(ctx, None);
+                egui_extras::install_image_loaders(ctx);
+                artcraft_launcher_ui_egui::theme::apply(ctx, artcraft_launcher_ui_egui::theme::ThemeChoice::Dark);
+            })
+            .with_size(egui::vec2(1180.0, 1200.0))
+            .build_ui_state(
+                move |ui, state: &mut Option<LauncherUi>| {
+                    if let Some(backend) = backend.take() {
+                        *state = Some(LauncherUi::new(ui.ctx(), Box::new(backend), Settings { notify: false, ..Default::default() }));
+                    }
+                    if let Some(launcher) = state {
+                        launcher.logic(ui.ctx(), &mut NoHost);
+                        launcher.ui(ui, &mut NoHost);
+                    }
+                },
+                None,
+            )
+    }
+
+    /// Types `text` into a field, again when the first try does not stick.
+    fn type_into(h: &mut Harness<'static, Option<LauncherUi>>, label: &str, text: &str) {
+        for _ in 0..5 {
+            h.get_by_role_and_label(Role::TextInput, label).scroll_to_me();
+            h.run_steps(2);
+            h.get_by_role_and_label(Role::TextInput, label).click();
+            h.run_steps(2);
+            h.get_by_role_and_label(Role::TextInput, label).type_text(text);
+            h.run_steps(2);
+            if h.get_by_role_and_label(Role::TextInput, label).value().as_deref() == Some(text) {
+                return;
+            }
+        }
+    }
+
+    fn has_file(dir: &std::path::Path, name: &str) -> bool {
+        std::fs::read_dir(dir).into_iter().flatten().flatten().any(|e| e.file_name() == name || (e.path().is_dir() && has_file(&e.path(), name)))
+    }
+
+    #[test]
+    fn what_the_window_sends_is_what_the_backend_accepts() {
+        let _turn = serial();
+        let base = std::env::temp_dir().join(format!("artcraft-icon-import-contract-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (root, src) = (base.join("root"), base.join("src"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&src).unwrap();
+        let picture = src.join("art.png");
+        image::RgbaImage::from_pixel(256, 256, image::Rgba([200, 40, 60, 255])).save(&picture).unwrap();
+        let path = picture.to_string_lossy().replace('\\', "/");
+
+        let mut h = rig(&root);
+        h.run_steps(6);
+        h.get_by_label("Settings").click();
+        h.run_steps(4);
+        h.get_by_label("Import icon pack…").scroll_to_me();
+        h.run_steps(3);
+        h.get_by_label("Import icon pack…").click();
+        h.run_steps(4);
+        type_into(&mut h, "Pack name", "Contract probe");
+        type_into(&mut h, "PhotoCraft file", &path);
+        h.get_by_label("Import").click();
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while h.query_by_role_and_label(Role::TextInput, "Pack name").is_some() && Instant::now() < deadline {
+            h.run_steps(2);
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert!(h.query_by_role_and_label(Role::TextInput, "Pack name").is_none(), "the window closes once the backend saved the pack");
+        assert!(has_file(&root, "photocraft.png"), "the pack's picture is on disk");
+        assert!(icons::packs().iter().any(|p| p.imported && &*p.label == "Contract probe"), "the registry lists the pack");
+        // Back on Settings: the App icons picker offers the new pack.
+        h.run_steps(3);
+        h.get_by_label("Contract probe");
+        drop(h);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

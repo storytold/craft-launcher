@@ -101,8 +101,8 @@ pub enum Command {
         apps: Vec<String>,
     },
     /// Add or replace an imported icon pack. `pack` is the id of the pack to replace, or `None` for
-    /// a new one; `label` is the name the user typed; `files` is `(file name, path)` for each PNG
-    /// named `<app id>.png`. The answer is [`Event::IconPacksChanged`].
+    /// a new one; `label` is the name the user typed; `files` is `(app id, path)` for each PNG
+    /// picked for an app. The answer is [`Event::IconPacksChanged`].
     ImportIconPack {
         pack: Option<String>,
         label: String,

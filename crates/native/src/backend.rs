@@ -568,10 +568,10 @@ fn run_pack_change(shared: &Shared, paths: &Paths, options: &BackendOptions, cha
         PackChange::Import { pack, label, files } => {
             let mut named = Vec::new();
             let mut unknown = Vec::new();
-            for (name, path) in files {
-                match artcraft_launcher_core::icons::app_for_file_name(&name) {
+            for (id, path) in files {
+                match CraftApp::by_id(&id) {
                     Some(app) => named.push((app.id.to_string(), std::path::PathBuf::from(path))),
-                    None => unknown.push(format!("{name}: the file name must be an app id and .png")),
+                    None => unknown.push(format!("{id}: not an app of the Craft suite")),
                 }
             }
             if !unknown.is_empty() {
@@ -5637,11 +5637,22 @@ prerelease = true
         backend.send(Command::ImportIconPack {
             pack: None,
             label: "Backend wiring probe".into(),
-            files: vec![("photocraft.png".into(), picture.to_string_lossy().into_owned())],
+            files: vec![("photocraft".into(), picture.to_string_lossy().into_owned())],
         });
         let id = next_pack_answer(&mut backend).unwrap().expect("an import names its pack");
         assert!(id.starts_with(artcraft_launcher_core::IMPORTED_PREFIX), "{id} is an imported pack");
         assert!(crate::icon_packs::load(&backend.paths.icon_packs()).iter().any(|p| p.id == id), "the pack is on disk");
+
+        // The protocol names an app by its id; a file name, or an id the catalog lacks, is refused.
+        for wrong in ["photocraft.png", "no-such-app"] {
+            backend.send(Command::ImportIconPack {
+                pack: Some(id.clone()),
+                label: "Backend wiring probe".into(),
+                files: vec![(wrong.into(), picture.to_string_lossy().into_owned())],
+            });
+            let why = next_pack_answer(&mut backend).expect_err("an unknown app id is refused");
+            assert!(why.contains(wrong), "the refusal names {wrong}: {why}");
+        }
 
         backend.send(Command::RemoveIconPack { pack: id.clone() });
         assert_eq!(next_pack_answer(&mut backend), Ok(None));
