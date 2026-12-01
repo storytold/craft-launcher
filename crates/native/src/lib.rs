@@ -19,6 +19,7 @@ pub mod feed_throttle;
 mod github_budget;
 pub mod hosted_catalog;
 pub mod http;
+pub mod icon_packs;
 pub mod install;
 pub mod login;
 pub mod manifest;

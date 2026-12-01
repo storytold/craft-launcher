@@ -59,6 +59,11 @@ impl Paths {
         self.cache.join("downloads")
     }
 
+    /// The icon packs the user imported: one folder per pack and the `packs.tsv` registry.
+    pub fn icon_packs(&self) -> PathBuf {
+        self.data.join("icon-packs")
+    }
+
     pub fn release_cache(&self) -> PathBuf {
         self.cache.join("releases.json")
     }
