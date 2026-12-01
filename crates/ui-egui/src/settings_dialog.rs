@@ -151,7 +151,7 @@ impl LauncherUi {
         let installed = self.cjk_font;
         sheet::panel_with_heading(ui, tl!("Language"), |ui, heading| {
             let width = ui.available_width();
-            craft_ui::ComboBox::from_id_salt("language")
+            egui::ComboBox::from_id_salt("language")
                 .selected_text(Settings::language_label(&lang_code, installed))
                 .width(width)
                 .show_ui(ui, |ui| {
@@ -189,7 +189,7 @@ impl LauncherUi {
         sheet::panel(ui, tl!("Updates"), |ui| {
             let mut every = self.settings.check_every;
             row(ui, tl!("Check for updates"), 150.0, &mut |ui, label| {
-                craft_ui::ComboBox::from_id_salt("every")
+                egui::ComboBox::from_id_salt("every")
                     .selected_text(every.label())
                     .width(150.0)
                     .show_ui(ui, |ui| {
@@ -213,7 +213,7 @@ impl LauncherUi {
                 let mut at_once = self.settings.simultaneous_downloads.min(4);
                 let no_limit = tl!("No limit").to_string();
                 row(ui, tl!("Simultaneous downloads"), 150.0, &mut |ui, label| {
-                    craft_ui::ComboBox::from_id_salt("at_once")
+                    egui::ComboBox::from_id_salt("at_once")
                         .selected_text(if at_once == 0 { no_limit.clone() } else { at_once.to_string() })
                         .width(150.0)
                         .show_ui(ui, |ui| {
@@ -305,7 +305,7 @@ impl LauncherUi {
                 .or(Some(PackageKind::Msi));
             row(ui, tl!("Install new apps as"), 210.0, &mut |ui, label| {
                 let shown = choice.map_or_else(|| crate::i18n::t(PackageKind::Msi.label()), |kind| crate::i18n::t(kind.label()));
-                craft_ui::ComboBox::from_id_salt("windows-kind")
+                egui::ComboBox::from_id_salt("windows-kind")
                     .selected_text(shown)
                     .width(210.0)
                     .show_ui(ui, |ui| {
@@ -334,20 +334,18 @@ impl LauncherUi {
             } else {
                 None
             };
-            let mut choice = self.settings.preferred_kinds.first().copied().or(default_kind);
+            let inferred: Vec<_> = default_kind.into_iter().collect();
+            let explicit = self.settings.preferred_kinds_is_explicit(&inferred);
+            let original = if explicit { self.settings.preferred_kinds.first().copied() } else { None };
+            let mut choice = original;
             row(ui, tl!("Install new apps as"), 210.0, &mut |ui, label| {
-                let default_label = match default_kind {
-                    Some(k) => crate::i18n::t(k.label()),
-                    None => tl!("System package (recommended)"),
-                };
+                let default_label = tl!("Auto");
                 let shown = choice.map_or(default_label, |k| crate::i18n::t(k.label()));
-                craft_ui::ComboBox::from_id_salt("kind")
+                egui::ComboBox::from_id_salt("kind")
                     .selected_text(shown)
                     .width(210.0)
                     .show_ui(ui, |ui| {
-                        if !is_flatpak && !is_appimage {
-                            ui.selectable_value(&mut choice, None, tl!("System package (recommended)"));
-                        }
+                        ui.selectable_value(&mut choice, None, default_label);
                         for k in [PackageKind::Deb, PackageKind::Rpm, PackageKind::ArchPkg, PackageKind::Flatpak, PackageKind::AppImage] {
                             ui.selectable_value(&mut choice, Some(k), crate::i18n::t(k.label()));
                         }
@@ -360,7 +358,10 @@ impl LauncherUi {
                     .response
                     .labelled_by(label);
             });
-            self.settings.preferred_kinds = choice.into_iter().collect();
+            if choice != original {
+                self.settings.preferred_kinds_explicit = Some(choice.is_some());
+                self.settings.preferred_kinds = choice.or(default_kind).into_iter().collect();
+            }
             note(ui, tl!("Updates always use the format an app was installed with."));
         });
     }
@@ -388,8 +389,7 @@ impl LauncherUi {
             ui.add_space(10.0);
             widgets::hud(ui, tl!("Sources"), Tokens::get(ui.ctx()).faint);
             ui.add_space(2.0);
-            let lang = crate::app::drawable_lang(&self.settings.language, self.cjk_font);
-            self.fonts.sources_ui(ui, &self.settings.fonts, lang.code());
+            self.fonts.sources_ui(ui, &self.framework.host, &self.settings.fonts);
         });
     }
 

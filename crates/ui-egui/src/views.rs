@@ -157,6 +157,12 @@ pub(crate) const HEADER_H: f32 = 48.0;
 pub(crate) const FOOTER_H: f32 = 34.0;
 
 pub(crate) const CARD_MIN_W: f32 = 320.0;
+/// Column count and width for the app grids. Adjacent cards share a one-point border.
+pub(crate) fn app_grid_columns(width: f32) -> (usize, f32) {
+    let columns = ((width / CARD_MIN_W).floor() as usize).max(1);
+    (columns, (width + columns as f32 - 1.0) / columns as f32)
+}
+
 const CARD_H: f32 = 314.0;
 /// The app column's name and tagline sizes, to centre them on the icon.
 const TITLE_SIZE: f32 = 16.0;
@@ -408,7 +414,7 @@ impl LauncherUi {
     /// The grid's sort combo box. It writes the chosen key and direction directly (not through the
     /// action queue) and carries an accessible "Sort" name.
     fn sort_picker(&mut self, ui: &mut Ui) {
-        craft_ui::ComboBox::from_id_salt("sort")
+        egui::ComboBox::from_id_salt("sort")
             .selected_text(RichText::new(grid_sort_label(grid_sort_now(&self.settings))).size(13.0))
             .width(190.0)
             .show_ui(ui, |ui| {
@@ -442,27 +448,7 @@ impl LauncherUi {
         }
     }
 
-    pub(crate) fn footer(&mut self, ui: &mut Ui) {
-        let t = Tokens::get(ui.ctx());
-        let now = self.backend.now();
-        let status = if self.checking {
-            tl!("Checking for updates…").to_string()
-        } else if let Some(at) = self.settings.last_check {
-            let ago = ago_text(at, now);
-            match self.sources_label() {
-                Some(using) => fmt(tl!("Checked {ago} · using {sources}"), &[("ago", &ago), ("sources", &using)]),
-                None => fmt(tl!("Checked {ago}"), &[("ago", &ago)]),
-            }
-        } else {
-            tl!("Not checked yet").to_string()
-        };
-        // The full notice, and a short one for a narrow window.
-        let notice = self.rate_limited_until.filter(|u| *u > now).map(|until| {
-            let min = ((until - now) / 60).max(1).to_string();
-            let full = fmt(tl!("GitHub's hourly limit was reached; full details return in {min} min"), &[("min", &min)]);
-            let short = fmt(tl!("GitHub limit hit; back in {min} min"), &[("min", &min)]);
-            (format!("· {full}"), format!("· {short}"))
-        });
+    pub(crate) fn footer(&mut self, ui: &mut Ui) -> Option<egui::Response> {
         use artcraft_launcher_core::catalog::{COMMUNITY_URL, UPSTREAM_URL};
         // Every link is an icon: the Mirai community on GitHub, then the project this fork is
         // based on, kept clearly apart from the fork's own links.
@@ -485,6 +471,47 @@ impl LauncherUi {
         ];
         let icon = 13.0;
         let spacing = ui.spacing().item_spacing.x;
+        if self.nightly.active {
+            return ui
+                .horizontal(|ui| {
+                    // Reserve the icons' full target widths, but give the left control first focus order.
+                    let details_w = (ui.available_width() - widgets::icon_links_width(links.len(), icon) - spacing).max(0.0);
+                    let trigger = ui
+                        .allocate_ui_with_layout(vec2(details_w, ui.available_height()), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.set_min_width(details_w);
+                            let trigger = self.nightly_check_details_trigger(ui);
+                            self.nightly_check_summary(ui);
+                            trigger
+                        })
+                        .inner;
+                    widgets::icon_links(ui, icon, &links);
+                    trigger
+                })
+                .inner;
+        }
+        let t = Tokens::get(ui.ctx());
+        let now = self.backend.now();
+        let status = if self.checking {
+            tl!("Checking for updates…").to_string()
+        } else if let Some(at) = self.settings.last_check {
+            let ago = ago_text(at, now);
+            match self.sources_label() {
+                Some(using) => fmt(tl!("Checked {ago} · using {sources}"), &[("ago", &ago), ("sources", &using)]),
+                None => fmt(tl!("Checked {ago}"), &[("ago", &ago)]),
+            }
+        } else {
+            tl!("Not checked yet").to_string()
+        };
+        // The full notice, and a short one for a narrow window.
+        // Saved answers stand in until then, whether GitHub refused or the launcher's own budget
+        // held the request back (#713).
+        let notice = self.rate_limited_until.filter(|u| *u > now).map(|until| {
+            let (hour, minute) = crate::local_time::clock(until);
+            let time = format!("{hour:02}:{minute:02}");
+            let full = fmt(tl!("Next GitHub check at {time}"), &[("time", &time)]);
+            let short = fmt(tl!("Next check at {time}"), &[("time", &time)]);
+            (format!("· {full}"), format!("· {short}"))
+        });
         // The icons on the right keep their size; the status on the left gets what is left and
         // is cut short with "…", never drawn under them.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -513,6 +540,7 @@ impl LauncherUi {
                 }
             });
         });
+        None
     }
 
     // ---- grid ----------------------------------------------------------------------------
@@ -549,8 +577,7 @@ impl LauncherUi {
         }
         let width = ui.available_width();
         // Neighbouring cards share their 1 px hairline, like the site's `gap-px` grid.
-        let cols = ((width / CARD_MIN_W).floor() as usize).max(1);
-        let card_w = (width + (cols as f32 - 1.0)) / cols as f32;
+        let (cols, card_w) = app_grid_columns(width);
         let rows = ids.len().div_ceil(cols);
         let height = rows as f32 * (CARD_H - 1.0) + 1.0;
         let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
@@ -1011,6 +1038,9 @@ impl LauncherUi {
     }
 
     fn primary_action(&self, entry: &AppEntry, status: &AppStatus) -> Primary {
+        if self.is_nightly_only(entry) {
+            return Primary::Unavailable(tl!("Nightly only"));
+        }
         if !self.caps.manage_apps {
             let platform = self.platform;
             let url = entry.release().zip(platform).and_then(|(r, p)| {
@@ -1030,6 +1060,7 @@ impl LauncherUi {
         {
             // Checked by the backend, and an install of it would go ahead here.
             let checked = self.version_installs(entry, tag) == Some(true)
+                && self.version_refusal(entry, tag).is_none()
                 && !matches!(status, AppStatus::Checking | AppStatus::NoRelease | AppStatus::Unavailable);
             return Primary::SelectedVersion { tag: tag.clone(), checked };
         }
@@ -1267,9 +1298,10 @@ impl LauncherUi {
             fmt(tl!("{done} downloaded"), &[("done", &widgets::human_bytes(p.done))])
         };
         if resp.on_hover_text(tip).clicked() {
-            self.install_app(id);
+            self.resume_app(id);
         }
         if widgets::glyph_button(ui, widgets::Glyph::Close, tl!("Discard download")).clicked() {
+            self.chosen_installs.remove(id);
             self.act_command(Command::Cancel { app: id.to_string() });
         }
         if show_pin {
@@ -1292,6 +1324,7 @@ impl LauncherUi {
                     self.update_button(ui, entry, status, &labels, main_w, place);
                 }
             }
+            Primary::SelectedVersion { tag, checked } if entry.installed.is_some() => self.chosen_beside_open(ui, entry, &tag, checked, main_w),
             Primary::SelectedVersion { tag, checked } => {
                 let label = fmt(tl!("Install version {version}"), &[("version", &tag)]);
                 let resp = ui.add_enabled_ui(checked, |ui| widgets::button(ui, &label, Kind::Primary, main_w)).inner;
@@ -1324,6 +1357,44 @@ impl LauncherUi {
         }
     }
 
+    /// A chosen version that isn't the installed copy: Open stays the main action, with "Install
+    /// version X" beside it, as for an update, disabled with the reason on hover while it can't go
+    /// ahead (#1616). Where the two don't fit side by side, an install that would go ahead shows
+    /// alone, as an update does, and one that wouldn't leaves Open alone: a refused install never
+    /// takes the place of Open. Open is in the `⋯` menu either way.
+    fn chosen_beside_open(&mut self, ui: &mut Ui, entry: &AppEntry, tag: &str, checked: bool, main_w: f32) {
+        let id = entry.app.id;
+        let install = fmt(tl!("Install version {version}"), &[("version", tag)]);
+        let open = entry.installed_label().map_or_else(|| tl!("Open").to_string(), |v| fmt(tl!("Open {version}"), &[("version", &v)]));
+        let why = self.version_refusal(entry, tag);
+        let explain = |resp: egui::Response| match &why {
+            Some(why) => resp.on_disabled_hover_text(why),
+            None => resp,
+        };
+        if let Some(split) = widgets::split_layout(ui, main_w, &[&open, tl!("Open")], &[&install, tl!("Install")], false) {
+            let (opened, installed) = widgets::split_button(
+                ui,
+                widgets::Half { label: &open, kind: Kind::Secondary, enabled: true },
+                widgets::Half { label: &install, kind: Kind::Primary, enabled: checked },
+                split,
+            );
+            if opened.clicked() {
+                self.launch_app(id);
+            }
+            let installed = explain(installed);
+            if checked && self.size_hint(installed, entry).clicked() {
+                self.install_app(id);
+            }
+        } else if checked {
+            let resp = widgets::labelled_button(ui, fitted(ui, &install, &[tl!("Install")], main_w), &install, Kind::Primary, main_w);
+            if self.size_hint(resp, entry).clicked() {
+                self.install_app(id);
+            }
+        } else if widgets::labelled_button(ui, fitted(ui, &open, &[tl!("Open")], main_w), &open, Kind::Secondary, main_w).clicked() {
+            self.launch_app(id);
+        }
+    }
+
     /// The button that installs an update (`update`). While the update waits, an installed copy
     /// can still be opened as it is: an Open half, naming its version where there's room, sits
     /// before the update half, or above it in a table row too narrow for both side by side. Where
@@ -1335,8 +1406,8 @@ impl LauncherUi {
         {
             let (open, install) = widgets::split_button(
                 ui,
-                widgets::Half { label: &about, kind: Kind::Secondary },
-                widgets::Half { label: &update.label, kind: Kind::Primary },
+                widgets::Half { label: &about, kind: Kind::Secondary, enabled: true },
+                widgets::Half { label: &update.label, kind: Kind::Primary, enabled: true },
                 split,
             );
             if open.on_hover_text(&about).clicked() {
@@ -1581,6 +1652,7 @@ pub(crate) fn version_line(e: &AppEntry, status: &AppStatus) -> String {
         (_, Some(i), None) => fmt(tl!("Version {version} installed"), &[("version", i)]),
         (_, None, None) if e.installed.is_some() => tl!("Installed").to_string(),
         (_, None, Some(l)) => format!("{}{released}", fmt(tl!("Version {latest}"), &[("latest", l)])),
+        (AppStatus::NoRelease, None, None) if e.app.has_separate_nightly_channel() => tl!("Available in Developer Builds").to_string(),
         (AppStatus::NoRelease, None, None) => tl!("No release published yet").to_string(),
         _ => " ".to_string(),
     }
