@@ -179,9 +179,18 @@ pub fn artcraft_mark() -> ImageSource<'static> {
     egui::include_image!("../../../docs/brand/artcraft-mark.svg")
 }
 
-/// Deep-background nightly artwork for every bundled official catalog app.
+fn nightly_icon_revision(id: &str) -> &'static str {
+    artcraft_launcher_core::hosted_catalog::metadata(id).and_then(|m| m.nightly_icon_sha256.as_deref()).unwrap_or("bundled")
+}
+
+/// Deep-background nightly artwork: prefers the signed hosted catalog's nightly icon from
+/// `getartcraft.com/launcher-nightly-icons/`, falling back to bundled artwork for offline use.
 /// Community or future unknown brands retain their supplied artwork, never a runtime tint.
 fn nightly_app(id: &str) -> Option<ImageSource<'static>> {
+    if let Some(png) = artcraft_launcher_core::hosted_catalog::nightly_icon(id) {
+        let revision = nightly_icon_revision(id);
+        return Some(ImageSource::Bytes { uri: format!("bytes://nightly-icons/{id}/{revision}.png").into(), bytes: png.into() });
+    }
     Some(match id {
         "photocraft" => egui::include_image!("../../../assets/nightly-icons/photocraft.png"),
         "vectorcraft" => egui::include_image!("../../../assets/nightly-icons/vectorcraft.png"),
@@ -216,7 +225,14 @@ pub(crate) fn nightly_icon(ui: &mut egui::Ui, id: &str, name: &str, size: f32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{desaturate, pack_uri};
+    use super::{desaturate, nightly_app, nightly_icon_revision, pack_uri};
+
+    #[test]
+    fn nightly_icon_falls_back_to_bundled_or_app_icon_when_unactivated() {
+        assert_eq!(nightly_icon_revision("photocraft"), "bundled");
+        assert!(nightly_app("photocraft").is_some());
+        assert!(nightly_app("nonexistent-app-id").is_none());
+    }
 
     #[test]
     fn grey_pixels_have_no_colour_and_keep_their_alpha() {

@@ -2261,16 +2261,18 @@ fn pinning_an_app_keeps_it_on_top_until_unpinned() {
     // Name sort would put CADCraft before PhotoCraft; a pin must still win.
     h.state_mut().as_mut().unwrap().settings.sort = artcraft_launcher_ui_egui::settings::SortKey::Name;
     h.state_mut().as_mut().unwrap().settings.sort_descending = false;
-    h.run_steps(2);
+    // Keep PhotoCraft's table row in view regardless of how many apps precede it alphabetically.
+    h.get_by_role(egui::accesskit::Role::TextInput).click();
+    h.get_by_role(egui::accesskit::Role::TextInput).type_text("PhotoCraft");
+    h.run_steps(4);
     // Card/row pin button (menu Pin to top is covered by pinned_app_menu_offers_unpin).
-    // Keep the row on screen as the suite gains more cards, then show the full list again.
-    h.state_mut().as_mut().unwrap().set_search_for_test("PhotoCraft");
-    h.run_steps(3);
     h.get_by_label("Pin PhotoCraft to top").click();
     h.run_steps(4);
     assert_eq!(h.state().as_ref().unwrap().settings.pinned, vec!["photocraft".to_string()]);
-    h.state_mut().as_mut().unwrap().set_search_for_test("");
-    h.run_steps(3);
+    h.get_by_role(egui::accesskit::Role::TextInput).click();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.key_press(egui::Key::Backspace);
+    h.run_steps(4);
     let ids = h.state().as_ref().unwrap().visible_ids_for_test();
     assert_eq!(ids.first().copied(), Some("photocraft"), "pinned app stays first under Name sort: {ids:?}");
     h.state_mut().as_mut().unwrap().settings.pin_app("filmcraft");
@@ -4348,7 +4350,7 @@ fn install_and_update_actions_preview_download_sizes() {
             let (mut h, _) = harness(view, egui::Theme::Dark, true);
             h.run_steps(4);
             if view == ViewMode::Grid {
-                assert!(h.query_all_by_label("Download size: 150 MB").count() >= 2);
+                assert!(h.query_all_by_label("150 MB").count() >= 2);
             }
             // Keep the action visible as the suite gains more cards.
             h.get_by_role(egui::accesskit::Role::TextInput).click();
@@ -4381,6 +4383,8 @@ fn unknown_download_sizes_are_not_presented_as_one_kilobyte() {
     h.hover_at(h.get_by_label("Update to 0.5.0").rect().center());
     h.run_steps(40);
     assert!(h.query_by_label_contains("Download size:").is_none());
+    assert!(h.query_by_label("0 B").is_none());
+    assert!(h.query_by_label("1 KB").is_none());
     assert!(h.query_by_label_contains("Disk image (.dmg) ·").is_none());
 }
 
@@ -4458,12 +4462,14 @@ fn download_size_preview_uses_the_managed_plan_or_manual_platform_formats() {
         h.get_by_role(egui::accesskit::Role::TextInput).type_text("PhotoCraft");
         h.run_steps(4);
         if manage && has_plan && installer_size > 0 {
-            h.get_by_label("Download size: 100 MB");
+            h.get_by_label("100 MB");
         } else if !manage && installer_size > 0 {
-            h.get_by_label("Download size: 100 MB – 2.0 GB");
+            h.get_by_label("100 MB – 2.0 GB");
         } else {
             assert!(
-                h.query_by_label_contains("Download size:").is_none(),
+                h.query_by_label_contains("Download size:").is_none()
+                    && h.query_by_label("100 MB").is_none()
+                    && h.query_by_label("100 MB – 2.0 GB").is_none(),
                 "an unknown managed plan or partial manual range must not imply a known size"
             );
         }
