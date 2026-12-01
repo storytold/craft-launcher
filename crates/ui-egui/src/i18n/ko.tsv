@@ -412,6 +412,7 @@ materialcraft	Preview materials in 2D and on 3D models.	머티리얼을 2D 화�
 	No limit	제한 없음
 	Downloads running together share your connection, so each one is slower.	동시에 진행하는 다운로드는 연결을 나눠 쓰므로 각각의 속도가 느려집니다.
 mailcraft	Mail, calendar and contacts	메일, 캘린더 및 연락처
+notecraft	Notes, notebooks and canvas pages	노트, 노트북 및 캔버스 페이지
 	Next GitHub check at {time}	다음 GitHub 확인: {time}
 	Next check at {time}	다음 확인: {time}
 @msg	ArtCraft Launcher couldn't start its window on {backend}: {e}	ArtCraft Launcher가 {backend}에서 창을 시작할 수 없습니다: {e}
