@@ -191,7 +191,7 @@ pub(crate) fn validate_namespaces(adapter: Adapter, paths: &Paths) -> Result<(),
 }
 
 fn notice(text: &str) -> bool {
-    ["README.md", "LICENSE", "LICENSE-MIT", "LICENSE-APACHE", "COPYRIGHT", "NOTICE", "ATTRIBUTION.md"].contains(&text)
+    ["README.md", "LICENSE", "LICENSE-MIT", "LICENSE-APACHE", "COPYRIGHT", "NOTICE", "ATTRIBUTION.md", "ASSETS.md"].contains(&text)
         || (text.starts_with("OFL-") && text.ends_with(".txt") && !text.contains('/') && text.len() > "OFL-.txt".len())
 }
 
