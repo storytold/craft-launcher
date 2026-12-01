@@ -232,6 +232,10 @@ fn a_refused_import_is_told_in_the_window_and_in_no_toast() {
     assert_eq!(h.query_all_by_label_contains("not square").count(), 1, "the reason shows once, in the window");
     assert!(h.query_by_role(Role::Alert).is_none(), "no toast covers the window's buttons");
     assert_eq!(h.get_by_role_and_label(Role::TextInput, "VectorCraft file").value().as_deref(), Some("C:/icons/v.png"));
+    // The window is in reach: one click on Cancel closes it.
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    assert!(!import_is_open(&h), "the first click on Cancel closes the window");
 }
 
 #[test]
