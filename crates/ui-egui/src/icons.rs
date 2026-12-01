@@ -1,15 +1,23 @@
 //! Bundled images: each Craft App's icon (in the style the user picked) and the launcher's own.
 
-use artcraft_launcher_core::IconStyle;
+use std::borrow::Cow;
+
+use artcraft_launcher_core::icons::PngBytes;
+use artcraft_launcher_core::{IconStyle, icons};
 use egui::ImageSource;
 
 /// A Craft App's icon: [`IconStyle::Default`] is the app's own 128 px icon
 /// ([`catalog::app_icon_png`](artcraft_launcher_core::catalog::app_icon_png)), a pack is the bundled
-/// artwork `assets/app-icons/alternate_icons/` holds.
-pub fn app(id: &str, style: IconStyle) -> Option<ImageSource<'static>> {
+/// artwork `assets/app-icons/alternate_icons/` holds or the PNGs the user imported. The URI carries
+/// the registry's generation, so replacing an imported pack never shows its old pictures.
+pub fn app(id: &str, style: &IconStyle) -> Option<ImageSource<'static>> {
     let Some(pack) = style.pack() else { return own(id) };
-    let art = artcraft_launcher_core::icons::artwork(id, pack)?;
-    Some(ImageSource::Bytes { uri: format!("bytes://app-icons/{pack}/{id}.png").into(), bytes: egui::load::Bytes::Static(art.png) })
+    let art = icons::artwork(id, pack)?;
+    let bytes = match art.png {
+        PngBytes::Static(png) => egui::load::Bytes::Static(png),
+        PngBytes::Shared(png) => egui::load::Bytes::Shared(png),
+    };
+    Some(ImageSource::Bytes { uri: format!("bytes://app-icons/{pack}/{id}.png?v={}", icons::generation()).into(), bytes })
 }
 
 /// The app's own icon, as its release ships it.
@@ -19,12 +27,14 @@ fn own(id: &str) -> Option<ImageSource<'static>> {
     Some(ImageSource::Bytes { uri: format!("bytes://app-icons/{id}/{revision}.png").into(), bytes: png.into() })
 }
 
-/// The label of an icon style, in the language the UI is drawn in: `Default`, or a pack's English
-/// label from `packs.tsv`, translated like any other string.
-pub fn icon_style_label(style: IconStyle) -> &'static str {
-    match style.pack().and_then(artcraft_launcher_core::icons::pack) {
-        Some(pack) => crate::i18n::t(pack.label),
-        None => crate::i18n::t("Default"),
+/// The label of an icon style, in the language the UI is drawn in: `Default`, or a bundled pack's
+/// English label from `packs.tsv`, translated like any other string. An imported pack's label is
+/// shown as the user typed it.
+pub fn icon_style_label(style: &IconStyle) -> Cow<'static, str> {
+    match style.pack().and_then(icons::pack) {
+        Some(pack) if pack.imported => Cow::Owned(pack.label.to_string()),
+        Some(pack) => Cow::Owned(crate::i18n::t(&pack.label).to_string()),
+        None => Cow::Borrowed(crate::i18n::t("Default")),
     }
 }
 
@@ -34,7 +44,7 @@ fn icon_revision(id: &str) -> &'static str {
 
 /// A Craft App's icon in `style`: in colour, or in greys for an app that is not installed. The
 /// grey copy is made once per app and style from the same bundled picture and kept in the context.
-pub fn app_image(ctx: &egui::Context, id: &str, style: IconStyle, in_colour: bool) -> Option<egui::Image<'static>> {
+pub fn app_image(ctx: &egui::Context, id: &str, style: &IconStyle, in_colour: bool) -> Option<egui::Image<'static>> {
     let colour = app(id, style).map(egui::Image::new);
     if in_colour {
         return colour;
@@ -44,7 +54,7 @@ pub fn app_image(ctx: &egui::Context, id: &str, style: IconStyle, in_colour: boo
     if let Some(colour) = &colour {
         let _ = colour.load_for_size(ctx, egui::Vec2::splat(64.0));
     }
-    let key = egui::Id::unique(("grey-app-icon", id, style.pack(), icon_revision(id)));
+    let key = egui::Id::unique(("grey-app-icon", id, style.pack(), icons::generation(), icon_revision(id)));
     if let Some(texture) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(key)) {
         return Some(egui::Image::new(&texture));
     }
@@ -134,7 +144,7 @@ fn nightly_app(id: &str) -> Option<ImageSource<'static>> {
         "craft-anything" => egui::include_image!("../../../assets/nightly-icons/craft-anything.png"),
         artcraft_launcher_core::catalog::LAUNCHER_ID => egui::include_image!("../../../assets/nightly-icons/artcraft-launcher.png"),
         // Developer Builds keep their own artwork: the icon styles are for the stable apps.
-        _ => return app(id, IconStyle::Default),
+        _ => return app(id, &IconStyle::Default),
     })
 }
 

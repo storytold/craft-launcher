@@ -183,8 +183,8 @@ impl Settings {
     /// suite-wide choice — falling back to the app's own icon for a style no pack was drawn for
     /// that app in.
     pub fn icon_for(&self, app: &CraftApp) -> IconStyle {
-        let style = self.app_icons.get(app.id).copied().unwrap_or(self.icon_style);
-        if app.supports_icon_style(style) { style } else { IconStyle::Default }
+        let style = self.app_icons.get(app.id).unwrap_or(&self.icon_style);
+        if app.supports_icon_style(style) { style.clone() } else { IconStyle::Default }
     }
 
     /// Every app's icon style, as the backend wants them (`BackendOptions::icon_styles`).
@@ -194,7 +194,7 @@ impl Settings {
 
     /// Whether any app is drawn differently from the suite-wide choice.
     pub fn has_icon_overrides(&self) -> bool {
-        artcraft_launcher_core::hosted_catalog::apps().iter().any(|app| self.app_icons.get(app.id).copied().is_some_and(|s| s != self.icon_style))
+        artcraft_launcher_core::hosted_catalog::apps().iter().any(|app| self.app_icons.get(app.id).is_some_and(|s| *s != self.icon_style))
     }
 
     /// Set `app`'s icon style: the suite-wide one (dropping any entry of its own) or a choice.
@@ -392,27 +392,27 @@ mod tests {
 
     /// The first pack that was drawn for `app`, so the test never names one that may be renamed.
     fn a_pack_for(app: &str) -> IconStyle {
-        IconStyle::Pack(artcraft_launcher_core::icons::packs_for(app).next().unwrap().id)
+        IconStyle::Pack(artcraft_launcher_core::icons::packs_for(app).into_iter().next().unwrap().id)
     }
 
     #[test]
     fn the_suite_wide_choice_applies_wherever_an_app_has_no_choice_of_its_own() {
         let photo = CraftApp::by_id("photocraft").unwrap();
         let word = CraftApp::by_id("wordcraft").unwrap();
-        let (dark, light) = (a_pack_for(photo.id), IconStyle::Pack(artcraft_launcher_core::icons::PACKS[1].id));
+        let (dark, light) = (a_pack_for(photo.id), IconStyle::Pack(artcraft_launcher_core::icons::PACKS[1].id.into()));
         let mut settings = Settings::default();
         assert_eq!(settings.icon_for(photo), IconStyle::Default);
-        settings.icon_style = dark;
+        settings.icon_style = dark.clone();
         // Every app the pack was drawn for follows the suite-wide choice…
         assert_eq!(settings.icon_for(photo), dark);
         // …and an app without artwork keeps its own icon, rather than a style it has none for.
         assert_eq!(settings.icon_for(word), IconStyle::Default);
         // An app set apart from the rest keeps its own choice.
-        settings.app_icons.insert("photocraft".into(), light);
+        settings.app_icons.insert("photocraft".into(), light.clone());
         assert_eq!(settings.icon_for(photo), light);
         assert!(settings.has_icon_overrides());
         // Going back to the suite-wide choice drops the entry rather than storing it.
-        settings.set_app_icon(photo, dark);
+        settings.set_app_icon(photo, dark.clone());
         assert!(settings.app_icons.is_empty());
         assert!(!settings.has_icon_overrides());
         // What the backend is told is what the grid draws.

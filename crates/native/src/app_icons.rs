@@ -22,15 +22,15 @@ use artcraft_launcher_core::{CraftApp, IconStyle, Installed};
 /// The bundled artwork for `app` in `style`: `None` for [`IconStyle::Default`] (the app's own icon
 /// belongs to the app, not to us) and for an app the pack wasn't drawn for. Where the packs and
 /// their artwork are is [`artcraft_launcher_core::icons`].
-fn artwork(app: &CraftApp, style: IconStyle) -> Option<artcraft_launcher_core::icons::Artwork> {
+fn artwork(app: &CraftApp, style: &IconStyle) -> Option<artcraft_launcher_core::icons::Artwork> {
     artcraft_launcher_core::icons::artwork(app.id, style.pack()?)
 }
 
 /// Give `app` the icon `style` everywhere this machine looks for one. [`IconStyle::Default`] puts
 /// the app's own icon back. `installed` is where the app is, for the platforms that need to reach
 /// it (macOS and Windows); `paths` is where the launcher keeps its own files.
-pub fn apply(app: &CraftApp, style: IconStyle, installed: Option<&Installed>, paths: &crate::paths::Paths) -> Result<(), String> {
-    let style = if app.supports_icon_style(style) { style } else { IconStyle::Default };
+pub fn apply(app: &CraftApp, style: &IconStyle, installed: Option<&Installed>, paths: &crate::paths::Paths) -> Result<(), String> {
+    let style = if app.supports_icon_style(style) { style } else { &IconStyle::Default };
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     {
         let _ = (installed, paths);
@@ -108,15 +108,15 @@ mod theme {
         data.join("icons/hicolor/scalable/apps").join(format!("{}.svg", app.bundle_id()))
     }
 
-    pub fn apply(app: &CraftApp, style: IconStyle) -> Result<(), String> {
+    pub fn apply(app: &CraftApp, style: &IconStyle) -> Result<(), String> {
         let data = data_dir().ok_or("no per-user data folder on this system")?;
         apply_into(&data, app, style)
     }
 
     /// [`apply`] into the data folder `data`.
-    pub(crate) fn apply_into(data: &Path, app: &CraftApp, style: IconStyle) -> Result<(), String> {
+    pub(crate) fn apply_into(data: &Path, app: &CraftApp, style: &IconStyle) -> Result<(), String> {
         let art = artwork(app, style);
-        let source = art.as_ref().map(|art| decoded(art.png)).transpose()?;
+        let source = art.as_ref().map(|art| decoded(art.png.as_ref())).transpose()?;
         for (size, path) in sized_files(data, app) {
             match &source {
                 Some(source) => crate::paths::write_atomic(&path, &png_of(source, size)?)?,
@@ -132,8 +132,9 @@ mod theme {
             }
         }
         let scalable = scalable_file(data, app);
-        match &art {
-            Some(art) => crate::paths::write_atomic(&scalable, art.svg.as_bytes())?,
+        // Only a bundled pack has an SVG; an imported one is PNG only, so a stale one goes.
+        match art.as_ref().and_then(|art| art.svg) {
+            Some(svg) => crate::paths::write_atomic(&scalable, svg.as_bytes())?,
             None => {
                 let _ = std::fs::remove_file(&scalable);
             }
@@ -175,13 +176,14 @@ mod macos {
 
     /// The largest icon macOS shows is a 256 pt Dock icon at 2x, so the master render is passed
     /// through as it is.
-    pub fn apply(app: &CraftApp, style: IconStyle, installed: Option<&Installed>) -> Result<(), String> {
+    pub fn apply(app: &CraftApp, style: &IconStyle, installed: Option<&Installed>) -> Result<(), String> {
         let Some(bundle) = installed.map(|i| Path::new(&i.location)) else { return Ok(()) };
         if !bundle.exists() {
             return Ok(());
         }
         let path = bundle.to_str().ok_or("unusual characters in the app's path")?;
         let png = artwork(app, style).map(|art| art.png);
+        let png = png.as_ref().map(AsRef::<[u8]>::as_ref);
         let changed = autoreleasepool(|_| {
             let image = png.map(NSData::with_bytes).and_then(|data| NSImage::initWithData(NSImage::alloc(), &data));
             NSWorkspace::sharedWorkspace().setIcon_forFile_options(
@@ -215,7 +217,7 @@ mod windows {
     /// The sizes a Windows `.ico` carries. 256 px is the largest an icon entry may be.
     const ICO_SIZES: [u32; 7] = [16, 24, 32, 48, 64, 128, 256];
 
-    pub fn apply(app: &CraftApp, style: IconStyle, installed: Option<&Installed>, paths: &crate::paths::Paths) -> Result<(), String> {
+    pub fn apply(app: &CraftApp, style: &IconStyle, installed: Option<&Installed>, paths: &crate::paths::Paths) -> Result<(), String> {
         let Some(recorded) = installed.map(|i| PathBuf::from(&i.location)) else { return Ok(()) };
         // Detection records the exe on Windows and the folder for a portable copy; take either.
         let (exe, folder) = if recorded.is_dir() {
@@ -229,7 +231,7 @@ mod windows {
         let ours = paths.data.join("icons").join(format!("{}.ico", app.id));
         let icon = match artwork(app, style) {
             Some(art) => {
-                crate::paths::write_atomic(&ours, &ico(art.png)?)?;
+                crate::paths::write_atomic(&ours, &ico(art.png.as_ref())?)?;
                 ours.clone()
             }
             // No shortcut was ever pointed at an icon of ours, so they all still show the exe's
@@ -326,34 +328,34 @@ mod tests {
     fn every_style_the_catalog_offers_has_artwork_behind_it() {
         for app in &artcraft_launcher_core::SUITE {
             for style in app.icon_styles() {
-                let art = artwork(app, style).unwrap_or_else(|| panic!("{} has no {style:?} artwork", app.id));
-                assert!(art.svg.contains("<svg"), "{} {style:?}: the SVG isn't one", app.id);
-                assert_eq!(image::guess_format(art.png).ok(), Some(image::ImageFormat::Png), "{} {style:?}", app.id);
+                let art = artwork(app, &style).unwrap_or_else(|| panic!("{} has no {style:?} artwork", app.id));
+                assert!(art.svg.is_some_and(|svg| svg.contains("<svg")), "{} {style:?}: the SVG isn't one", app.id);
+                assert_eq!(image::guess_format(art.png.as_ref()).ok(), Some(image::ImageFormat::Png), "{} {style:?}", app.id);
             }
             // An app with no artwork of its own is drawn with its own icon, never a pack's.
             if !app.has_alternate_icons() {
-                for style in IconStyle::all().filter(|s| s.pack().is_some()) {
-                    assert!(artwork(app, style).is_none(), "{} {style:?}", app.id);
+                for style in IconStyle::all().into_iter().filter(|s| s.pack().is_some()) {
+                    assert!(artwork(app, &style).is_none(), "{} {style:?}", app.id);
                 }
             }
         }
     }
 
-    /// A pack a build doesn't have (a saved setting from elsewhere) falls back to the app's own
-    /// icon rather than failing.
+    /// A pack a build doesn't have (a saved setting from elsewhere) has no artwork, so the app keeps
+    /// its own icon rather than failing.
     #[test]
     fn an_unknown_pack_is_the_apps_own_icon() {
         let app = CraftApp::by_id("photocraft").unwrap();
         let unknown = IconStyle::from("no-such-pack".to_string());
-        assert_eq!(unknown, IconStyle::Default);
-        assert!(artwork(app, unknown).is_none());
+        assert!(!app.supports_icon_style(&unknown));
+        assert!(artwork(app, &unknown).is_none());
     }
 
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     #[test]
     fn scaling_gives_a_square_png_of_the_size_asked_for() {
-        let art = artwork(CraftApp::by_id("photocraft").unwrap(), IconStyle::all().nth(1).unwrap()).unwrap();
-        let source = decoded(art.png).unwrap();
+        let art = artwork(CraftApp::by_id("photocraft").unwrap(), &IconStyle::all().remove(1)).unwrap();
+        let source = decoded(art.png.as_ref()).unwrap();
         for size in [16, 256, 512] {
             let image = image::load_from_memory(&png_of(&source, size).unwrap()).unwrap();
             assert_eq!((image.width(), image.height()), (size, size));
@@ -371,14 +373,14 @@ mod tests {
         let icon = |size: u32| data.join(format!("icons/hicolor/{size}x{size}/apps/{}.png", app.bundle_id()));
         let scalable = data.join(format!("icons/hicolor/scalable/apps/{}.svg", app.bundle_id()));
 
-        theme::apply_into(&data, app, IconStyle::all().nth(1).unwrap()).unwrap();
+        theme::apply_into(&data, app, &IconStyle::all().remove(1)).unwrap();
         for size in [16, 24, 32, 48, 64, 128, 256, 512] {
             assert!(icon(size).is_file(), "{}", icon(size).display());
         }
         assert!(scalable.is_file());
         assert_eq!(image::load_from_memory(&std::fs::read(icon(16)).unwrap()).unwrap().width(), 16);
 
-        theme::apply_into(&data, app, IconStyle::Default).unwrap();
+        theme::apply_into(&data, app, &IconStyle::Default).unwrap();
         assert!(icon(128).is_file(), "the app's own icon stays where the AppImage integration put it");
         for size in [16, 24, 32, 48, 64, 256, 512] {
             assert!(!icon(size).exists(), "{}", icon(size).display());

@@ -124,7 +124,7 @@ impl HostDetection {
     /// Gives `app` the icon `style` on this machine ([`crate::app_icons::apply`]): its icon theme,
     /// Finder icon or shortcuts. A test's stub machine is left alone, so no test writes to the
     /// real desktop.
-    fn apply_icon(&self, app: &CraftApp, style: IconStyle, installed: Option<&Installed>, paths: &Paths) -> Result<(), String> {
+    fn apply_icon(&self, app: &CraftApp, style: &IconStyle, installed: Option<&Installed>, paths: &Paths) -> Result<(), String> {
         match self {
             Self::System => crate::app_icons::apply(app, style, installed, paths),
             #[cfg(test)]
@@ -514,7 +514,7 @@ impl Backend for RefusedNightlyBackend {
         std::mem::take(&mut self.events)
     }
     fn capabilities(&self) -> Capabilities {
-        Capabilities { manage_apps: false, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+        Capabilities { manage_apps: false, reveal_label: "Show", self_update: false, desktop_shortcuts: false, import_icon_packs: false }
     }
     fn platform(&self) -> Option<Platform> {
         self.platform
@@ -1350,7 +1350,7 @@ impl NativeBackend {
                     match &existing {
                         Some(inst) => {
                             // Our icon goes away with the app: nothing of ours is left behind.
-                            if let Err(e) = shared.host.apply_icon(app, IconStyle::Default, Some(inst), &paths) {
+                            if let Err(e) = shared.host.apply_icon(app, &IconStyle::Default, Some(inst), &paths) {
                                 log::warn!("{}: couldn't take the icon away: {e}", app.name);
                             }
                             install::uninstall(app, inst, record.as_ref(), &paths, &stop, &mut phase).map(|()| {
@@ -1426,8 +1426,8 @@ impl NativeBackend {
                     && !launching
                     && let Some(found) = &found
                 {
-                    let style = options.icon_styles.get(app.id).copied().unwrap_or_default();
-                    if let Err(e) = shared.host.apply_icon(app, style, Some(found), &paths) {
+                    let style = options.icon_styles.get(app.id).cloned().unwrap_or_default();
+                    if let Err(e) = shared.host.apply_icon(app, &style, Some(found), &paths) {
                         log::warn!("{}: couldn't change the icon: {e}", app.name);
                     }
                 }
@@ -1551,8 +1551,8 @@ impl NativeBackend {
                 if installed.is_none() && !cfg!(any(target_os = "linux", target_os = "freebsd")) {
                     continue;
                 }
-                let style = options.icon_styles.get(app.id).copied().unwrap_or_default();
-                if let Err(e) = shared.host.apply_icon(app, style, installed.as_ref(), &paths) {
+                let style = options.icon_styles.get(app.id).cloned().unwrap_or_default();
+                if let Err(e) = shared.host.apply_icon(app, &style, installed.as_ref(), &paths) {
                     log::warn!("{}: couldn't change the icon: {e}", app.name);
                     failed.get_or_insert(e);
                 }
@@ -3719,6 +3719,8 @@ impl Backend for NativeBackend {
             Command::UpdateLauncher => self.update_launcher(),
             Command::FetchScreenshots { app } => self.fetch_screenshots(&app),
             Command::ApplyIcons { apps } => self.apply_icons(apps),
+            // Task 3 replaces this: the import itself is not written yet and nothing sends it.
+            Command::ImportIconPack { .. } | Command::RemoveIconPack { .. } => log::warn!("icon pack import is not available in this build"),
             Command::DownloadOrder(order) => {
                 if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable {
                     install::DOWNLOADS.set_order(order);
@@ -3808,6 +3810,7 @@ impl Backend for NativeBackend {
             self_update: self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable && self.launcher_update_job().is_some(),
             desktop_shortcuts: self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable
                 && matches!(self.platform.map(|p| p.os), Some(Os::Windows)),
+            import_icon_packs: false,
         }
     }
 

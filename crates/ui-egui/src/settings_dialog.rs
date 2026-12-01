@@ -466,10 +466,15 @@ impl LauncherUi {
     /// The Craft Apps' icons, in the launcher and on the desktop alike: one style for every app,
     /// and the way back to it once single apps were given their own (an installed app's menu).
     fn settings_app_icons(&mut self, ui: &mut Ui) {
-        let mut icon_choice = self.settings.icon_style;
-        let styles: Vec<(IconStyle, Cell)> = IconStyle::all()
-            .map(|style| (style, Cell { label: crate::icons::icon_style_label(style), tip: crate::icons::icon_style_label(style), count: None }))
+        let mut icon_choice = self.settings.icon_style.clone();
+        let labels: Vec<(IconStyle, std::borrow::Cow<'static, str>)> = IconStyle::all()
+            .into_iter()
+            .map(|style| {
+                let label = crate::icons::icon_style_label(&style);
+                (style, label)
+            })
             .collect();
+        let styles: Vec<(IconStyle, Cell)> = labels.iter().map(|(style, label)| (style.clone(), Cell { label, tip: label, count: None })).collect();
         sheet::panel(ui, tl!("App icons"), |ui| {
             ui.horizontal(|ui| {
                 widgets::cells(ui, &mut icon_choice, &styles);

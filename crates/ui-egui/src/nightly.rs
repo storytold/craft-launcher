@@ -1140,7 +1140,7 @@ mod tests {
             Vec::new()
         }
         fn capabilities(&self) -> Capabilities {
-            Capabilities { manage_apps: true, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+            Capabilities { manage_apps: true, reveal_label: "Show", self_update: false, desktop_shortcuts: false, import_icon_packs: false }
         }
         fn platform(&self) -> Option<Platform> {
             None
@@ -1763,7 +1763,7 @@ mod status_tests {
             std::mem::take(&mut *self.events.borrow_mut())
         }
         fn capabilities(&self) -> Capabilities {
-            Capabilities { manage_apps: true, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+            Capabilities { manage_apps: true, reveal_label: "Show", self_update: false, desktop_shortcuts: false, import_icon_packs: false }
         }
         fn platform(&self) -> Option<Platform> {
             None
@@ -3203,7 +3203,7 @@ mod trust_gate_tests {
             std::mem::take(&mut *self.events.borrow_mut())
         }
         fn capabilities(&self) -> Capabilities {
-            Capabilities { manage_apps: true, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+            Capabilities { manage_apps: true, reveal_label: "Show", self_update: false, desktop_shortcuts: false, import_icon_packs: false }
         }
         fn platform(&self) -> Option<Platform> {
             None
@@ -3313,7 +3313,7 @@ mod trust_gate_tests {
             Vec::new()
         }
         fn capabilities(&self) -> Capabilities {
-            Capabilities { manage_apps: true, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+            Capabilities { manage_apps: true, reveal_label: "Show", self_update: false, desktop_shortcuts: false, import_icon_packs: false }
         }
         fn platform(&self) -> Option<Platform> {
             None
@@ -3418,7 +3418,7 @@ mod auto_update_tests {
             std::mem::take(&mut *self.events.borrow_mut())
         }
         fn capabilities(&self) -> Capabilities {
-            Capabilities { manage_apps: true, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+            Capabilities { manage_apps: true, reveal_label: "Show", self_update: false, desktop_shortcuts: false, import_icon_packs: false }
         }
         fn platform(&self) -> Option<Platform> {
             None
@@ -3447,7 +3447,13 @@ mod auto_update_tests {
             Vec::new()
         }
         fn capabilities(&self) -> Capabilities {
-            Capabilities { manage_apps: self.manage_apps, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+            Capabilities {
+                manage_apps: self.manage_apps,
+                reveal_label: "Show",
+                self_update: false,
+                desktop_shortcuts: false,
+                import_icon_packs: false,
+            }
         }
         fn platform(&self) -> Option<Platform> {
             None
@@ -3640,7 +3646,7 @@ mod native_bridge_tests {
             Vec::new()
         }
         fn capabilities(&self) -> Capabilities {
-            Capabilities { manage_apps: true, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+            Capabilities { manage_apps: true, reveal_label: "Show", self_update: false, desktop_shortcuts: false, import_icon_packs: false }
         }
         fn platform(&self) -> Option<Platform> {
             None

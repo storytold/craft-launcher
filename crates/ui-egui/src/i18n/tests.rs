@@ -726,8 +726,8 @@ fn picker_lists_english_first_then_names_alphabetically() {
 #[test]
 fn complete_catalogs_translate_every_icon_pack() {
     for lang in Lang::all().filter(|l| l.complete_menus()) {
-        for pack in artcraft_launcher_core::icons::packs() {
-            assert!(super::has(lang, pack.label), "{}: {} ({})", lang.code(), pack.label, pack.id);
+        for pack in artcraft_launcher_core::icons::packs().into_iter().filter(|p| !p.imported) {
+            assert!(super::has(lang, &pack.label), "{}: {} ({})", lang.code(), pack.label, pack.id);
         }
     }
 }

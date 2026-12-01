@@ -138,7 +138,7 @@ impl LauncherUi {
         let date = release.published_at.map(|d| fmt(tl!("Released {date}"), &[("date", &crate::views::date_text(d))])).unwrap_or_default();
         let hero_h = crate::sheet::hero(
             ui,
-            crate::icons::app(id, self.settings.icon_for(entry.app)),
+            crate::icons::app(id, &self.settings.icon_for(entry.app)),
             &format!("{} {}", entry.app.name, release.version_label()),
             &date,
             |_| {},
@@ -223,7 +223,7 @@ impl LauncherUi {
         let Some(entry) = self.entry(id).cloned() else { return true };
         let t = Tokens::get(ui.ctx());
         ui.set_width(420.0);
-        Self::title(ui, crate::icons::app(id, self.settings.icon_for(entry.app)), &fmt(tl!("Uninstall {name}?"), &[("name", entry.app.name)]), "");
+        Self::title(ui, crate::icons::app(id, &self.settings.icon_for(entry.app)), &fmt(tl!("Uninstall {name}?"), &[("name", entry.app.name)]), "");
         let how = match entry.installed.as_ref().map(|i| i.source) {
             Some(artcraft_launcher_core::InstallSource::MacApp) => tl!("The app will be moved to the Trash. Your documents and settings stay."),
             Some(artcraft_launcher_core::InstallSource::Msi) => {
@@ -259,7 +259,7 @@ impl LauncherUi {
         let Some(app) = self.entry(id).map(|e| e.app) else { return true };
         let t = Tokens::get(ui.ctx());
         ui.set_width(460.0f32.min(ui.ctx().content_rect().width() - 80.0));
-        Self::title(ui, crate::icons::app(id, self.settings.icon_for(app)), &fmt(tl!("{name} launch options"), &[("name", app.name)]), "");
+        Self::title(ui, crate::icons::app(id, &self.settings.icon_for(app)), &fmt(tl!("{name} launch options"), &[("name", app.name)]), "");
         let label = ui.label(tl!("Flags added each time the app is opened"));
         ui.add(egui::TextEdit::singleline(flags).id_salt("launch_flags").hint_text("--flag \"…\"").desired_width(f32::INFINITY))
             .labelled_by(label.id);
@@ -296,7 +296,7 @@ impl LauncherUi {
         let Some(app) = self.entry(id).map(|e| e.app) else { return true };
         let t = Tokens::get(ui.ctx());
         ui.set_width(440.0f32.min(ui.ctx().content_rect().width() - 80.0));
-        Self::title(ui, crate::icons::app(id, self.settings.icon_for(app)), tl!("Replace what's there?"), "");
+        Self::title(ui, crate::icons::app(id, &self.settings.icon_for(app)), tl!("Replace what's there?"), "");
         ui.label(
             RichText::new(fmt(tl!("{path} already exists. Installing {name} will overwrite it."), &[("path", path), ("name", app.name)]))
                 .color(t.muted),
@@ -325,7 +325,7 @@ impl LauncherUi {
         let t = Tokens::get(ui.ctx());
         let shown = |tag: &str| artcraft_launcher_core::version::parse(tag).map_or_else(|| tag.to_string(), |v| v.to_string());
         ui.set_width(440.0f32.min(ui.ctx().content_rect().width() - 80.0));
-        Self::title(ui, crate::icons::app(id, self.settings.icon_for(app)), &fmt(tl!("Go back to {version}?"), &[("version", &shown(chosen))]), "");
+        Self::title(ui, crate::icons::app(id, &self.settings.icon_for(app)), &fmt(tl!("Go back to {version}?"), &[("version", &shown(chosen))]), "");
         ui.add(
             egui::Label::new(
                 RichText::new(fmt(

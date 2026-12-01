@@ -624,13 +624,13 @@ pub struct Cell<'a> {
 
 /// Mutually exclusive options in a row of hairline cells (the site's share bar); the chosen one
 /// is inverted. Returns whether the choice changed.
-pub fn cells<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, Cell<'_>)]) -> bool {
+pub fn cells<T: PartialEq + Clone>(ui: &mut Ui, value: &mut T, options: &[(T, Cell<'_>)]) -> bool {
     cells_apart(ui, value, options, 0.0)
 }
 
 /// Like [`cells`], but with `gap` between the options: with a gap each option has a hairline box
 /// of its own instead of sharing one.
-pub fn cells_apart<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, Cell<'_>)], gap: f32) -> bool {
+pub fn cells_apart<T: PartialEq + Clone>(ui: &mut Ui, value: &mut T, options: &[(T, Cell<'_>)], gap: f32) -> bool {
     let t = Tokens::get(ui.ctx());
     let mut changed = false;
     // In a right-to-left parent the row fills from the right: keep the options' order.
@@ -664,7 +664,7 @@ pub fn cells_apart<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(
 
 /// Paints one cell: its label and count over a hairline box, and its hover/click behaviour.
 /// Returns the cell's rect (for the row's hairlines) and whether the click chose it.
-fn paint_cell<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, opt: &T, cell: &Cell<'_>, t: &Tokens) -> (Rect, bool) {
+fn paint_cell<T: PartialEq + Clone>(ui: &mut Ui, value: &mut T, opt: &T, cell: &Cell<'_>, t: &Tokens) -> (Rect, bool) {
     let mut changed = false;
     let on = *value == *opt;
     let label = hud_galley(ui, cell.label, t.ink);
@@ -693,7 +693,7 @@ fn paint_cell<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, opt: &T, cell: &C
     };
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &name));
     if resp.on_hover_text(cell.tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !on {
-        *value = *opt;
+        *value = opt.clone();
         changed = true;
     }
     (rect, changed)

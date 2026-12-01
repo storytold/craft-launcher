@@ -592,7 +592,7 @@ impl LauncherUi {
             let changed: Vec<String> = match &self.sent_options {
                 Some(old) => icons
                     .iter()
-                    .filter(|(id, style)| old.icon_styles.get(*id).copied().unwrap_or_default() != **style)
+                    .filter(|(id, style)| old.icon_styles.get(*id).cloned().unwrap_or_default() != **style)
                     .map(|(id, _)| id.to_string())
                     .collect(),
                 None => Vec::new(),
@@ -801,6 +801,14 @@ impl LauncherUi {
             }
             Event::Notice { result, .. } => {
                 self.on_notice(result);
+                true
+            }
+            // The import screen (a later task) answers its own question; until then a failure is
+            // shown as the backend worded it.
+            Event::IconPacksChanged { result } => {
+                if let Err(why) = result {
+                    self.toast(why, true);
+                }
                 true
             }
             Event::IconsApplied { app, result } => {
@@ -1444,7 +1452,7 @@ mod tests {
         /// No install management, a neutral reveal label and no self-update, so UI paths needing them
         /// stay off.
         fn capabilities(&self) -> Capabilities {
-            Capabilities { manage_apps: false, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+            Capabilities { manage_apps: false, reveal_label: "Show", self_update: false, desktop_shortcuts: false, import_icon_packs: false }
         }
         /// Reports no platform, so the UI offers no OS-specific package format.
         fn platform(&self) -> Option<Platform> {
@@ -1532,7 +1540,7 @@ mod tests {
         launcher.sent_options.as_mut().expect("configured on the first call").icon_styles.remove(added);
         launcher.configure();
         assert!(icon_applies(&sent).is_empty(), "{:?}", icon_applies(&sent));
-        let pack = artcraft_launcher_core::IconStyle::Pack(artcraft_launcher_core::icons::packs_for(drawn.id).next().expect("a pack").id);
+        let pack = artcraft_launcher_core::IconStyle::Pack(artcraft_launcher_core::icons::packs_for(drawn.id).into_iter().next().expect("a pack").id);
         launcher.settings.icon_style = pack;
         launcher.configure();
         let applies = icon_applies(&sent);

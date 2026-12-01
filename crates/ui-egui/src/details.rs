@@ -359,7 +359,7 @@ impl LauncherUi {
         let app = entry.app;
         let hero_w = ui.available_width();
         ui.horizontal(|ui| {
-            if let Some(icon) = crate::icons::app(app.id, self.settings.icon_for(app)) {
+            if let Some(icon) = crate::icons::app(app.id, &self.settings.icon_for(app)) {
                 // Decorative: the wordmark beside it carries the app name.
                 ui.add(egui::Image::new(icon).fit_to_exact_size(vec2(ICON, ICON)));
             }

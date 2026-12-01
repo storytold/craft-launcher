@@ -673,7 +673,7 @@ impl LauncherUi {
                 egui::epaint::Shadow { offset: [0, 6], blur: 14, spread: 0, color: Color32::from_black_alpha(71) }
                     .as_shape(icon_rect.shrink(4.0), CornerRadius::same(12)),
             );
-            if let Some(icon) = crate::icons::app_image(ui.ctx(), app.id, self.settings.icon_for(app), in_colour) {
+            if let Some(icon) = crate::icons::app_image(ui.ctx(), app.id, &self.settings.icon_for(app), in_colour) {
                 icon.paint_at(ui, icon_rect);
             }
             ui.add_space(6.0);
@@ -927,7 +927,7 @@ impl LauncherUi {
             }
         }
         let installed = entry.status(self.platform, self.caps.manage_apps).is_installed();
-        if let Some(icon) = crate::icons::app_image(ui.ctx(), entry.app.id, self.settings.icon_for(entry.app), installed) {
+        if let Some(icon) = crate::icons::app_image(ui.ctx(), entry.app.id, &self.settings.icon_for(entry.app), installed) {
             // Decorative: the wordmark beside it carries the app name.
             ui.add(icon.fit_to_exact_size(vec2(38.0, 38.0)));
         }
@@ -1554,7 +1554,7 @@ impl LauncherUi {
                     ui.separator();
                 }
                 for style in IconStyle::all() {
-                    if ui.selectable_label(current == style, crate::icons::icon_style_label(style)).clicked() && current != style {
+                    if ui.selectable_label(current == style, crate::icons::icon_style_label(&style)).clicked() && current != style {
                         self.settings.set_app_icon(entry.app, style);
                         ui.close();
                     }

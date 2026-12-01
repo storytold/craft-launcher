@@ -96,7 +96,13 @@ impl Backend for Fake {
         out
     }
     fn capabilities(&self) -> Capabilities {
-        Capabilities { manage_apps: self.manage, reveal_label: "Show in Finder", self_update: self.manage, desktop_shortcuts: false }
+        Capabilities {
+            manage_apps: self.manage,
+            reveal_label: "Show in Finder",
+            self_update: self.manage,
+            desktop_shortcuts: false,
+            import_icon_packs: false,
+        }
     }
     fn platform(&self) -> Option<Platform> {
         Some(Platform { os: Os::MacOs, arch: Arch::Arm64 })
@@ -478,7 +484,7 @@ impl Backend for VersionsFake {
         self.launcher_kind
     }
     fn capabilities(&self) -> Capabilities {
-        Capabilities { manage_apps: true, reveal_label: "Show in Finder", self_update: true, desktop_shortcuts: false }
+        Capabilities { manage_apps: true, reveal_label: "Show in Finder", self_update: true, desktop_shortcuts: false, import_icon_packs: false }
     }
     fn platform(&self) -> Option<Platform> {
         Some(self.platform)
@@ -5199,8 +5205,8 @@ fn picking_an_icon_style_reaches_the_backend_for_the_apps_that_have_one() {
     assert!(told(&sent).is_some(), "the backend is configured on the first frame");
 
     // FigCraft has artwork in both packs, so it follows a suite-wide choice like the classic apps.
-    let pack = IconStyle::Pack(artcraft_launcher_core::icons::packs_for("figcraft").next().expect("FigCraft has an alternate").id);
-    h.state_mut().as_mut().unwrap().settings.icon_style = pack;
+    let pack = IconStyle::Pack(artcraft_launcher_core::icons::packs_for("figcraft").into_iter().next().expect("FigCraft has an alternate").id);
+    h.state_mut().as_mut().unwrap().settings.icon_style = pack.clone();
     h.run_steps(3);
 
     let calls = applied(&sent);
@@ -5219,6 +5225,6 @@ fn picking_an_icon_style_reaches_the_backend_for_the_apps_that_have_one() {
     expected.sort();
     assert_eq!(sorted, expected);
     // The styles themselves travel with the command that applies them, not after it.
-    assert_eq!(told(&sent).and_then(|s| s.get("figcraft").copied()), Some(pack), "the style reaches the backend with it");
-    assert_eq!(told(&sent).and_then(|s| s.get("wordcraft").copied()), Some(IconStyle::Default), "an app with no artwork is untouched");
+    assert_eq!(told(&sent).and_then(|s| s.get("figcraft").cloned()), Some(pack), "the style reaches the backend with it");
+    assert_eq!(told(&sent).and_then(|s| s.get("wordcraft").cloned()), Some(IconStyle::Default), "an app with no artwork is untouched");
 }

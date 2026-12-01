@@ -100,6 +100,18 @@ pub enum Command {
     ApplyIcons {
         apps: Vec<String>,
     },
+    /// Add or replace an imported icon pack. `pack` is the id of the pack to replace, or `None` for
+    /// a new one; `label` is the name the user typed; `files` is `(file name, path)` for each PNG
+    /// named `<app id>.png`. The answer is [`Event::IconPacksChanged`].
+    ImportIconPack {
+        pack: Option<String>,
+        label: String,
+        files: Vec<(String, String)>,
+    },
+    /// Delete an imported icon pack by id. The answer is [`Event::IconPacksChanged`].
+    RemoveIconPack {
+        pack: String,
+    },
     /// Change how the backend behaves.
     Configure(BackendOptions),
     /// The app ids in the order they are on screen. Downloads run one at a time, and those
@@ -317,6 +329,11 @@ impl Source {
 /// Something the backend wants the UI to know.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
+    /// An icon pack import or removal finished, or the imported packs were loaded. `Ok` holds the id
+    /// of the pack that was added or replaced, if any; `Err` holds the reason it failed.
+    IconPacksChanged {
+        result: Result<Option<String>, String>,
+    },
     /// A signed startup catalog has replaced the bundled app list.
     CatalogUpdated,
     Latest {
@@ -511,6 +528,8 @@ pub struct Capabilities {
     pub self_update: bool,
     /// Offer "Add desktop shortcut" for installed apps (Windows desktop only).
     pub desktop_shortcuts: bool,
+    /// The user can import icon packs from folders of PNG files (desktop).
+    pub import_icon_packs: bool,
 }
 
 /// The UI's view of a backend.

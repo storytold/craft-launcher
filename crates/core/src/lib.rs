@@ -25,6 +25,7 @@ pub mod time;
 pub mod version;
 
 pub use catalog::{CraftApp, IconStyle, SUITE};
+pub use icons::{IMPORTED_PREFIX, IconPack, ImportedPack, PngBytes, Registry};
 pub use platform::{Arch, Os, PackageKind, Platform};
 pub use release::{Asset, Release};
 pub use status::{AppStatus, InstallSource, Installed, Latest};
