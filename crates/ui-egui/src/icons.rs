@@ -14,12 +14,14 @@ use egui::ImageSource;
 /// the registry's generation, so replacing an imported pack never shows its old pictures.
 pub fn app(id: &str, style: &IconStyle) -> Option<ImageSource<'static>> {
     let Some(pack) = style.pack() else { return own(id) };
+    // The generation first: a change that lands between the two reads then leaves an old picture
+    // under an old address, never an old picture under a new one.
+    let generation = icons::generation();
     let art = icons::artwork(id, pack)?;
     let bytes = match art.png {
         PngBytes::Static(png) => egui::load::Bytes::Static(png),
         PngBytes::Shared(png) => egui::load::Bytes::Shared(png),
     };
-    let generation = icons::generation();
     let uri = pack_uri(pack, id, generation);
     if icons::is_imported(pack) {
         note_shown(generation, Shown::Image(uri.clone()));
