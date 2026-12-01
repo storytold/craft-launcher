@@ -62,10 +62,10 @@ pub struct CraftApp {
 
 impl CraftApp {
     /// This app has a separate Nightly destination on every host, even where installation refuses.
-    /// Every official Craft App in the signed catalog uses the separate Nightly channel; community
-    /// apps and the launcher itself keep the ordinary version picker.
+    /// Official upstream apps use the separate Nightly channel. Forks, community apps and the
+    /// launcher itself use the ordinary version picker.
     pub fn has_separate_nightly_channel(&self) -> bool {
-        self.kind == AppKind::Official && self.id != LAUNCHER_ID
+        self.kind == AppKind::Official && self.channel.is_none() && self.id != LAUNCHER_ID
     }
 
     /// `ai.storyteller.<id>`: macOS bundle id, Flatpak id and Linux desktop-file id.
@@ -254,10 +254,10 @@ mod tests {
     #[test]
     fn separate_nightly_channel_follows_official_apps_in_the_signed_catalog() {
         for app in &SUITE {
-            assert_eq!(app.has_separate_nightly_channel(), app.kind == AppKind::Official, "{}", app.id);
+            assert_eq!(app.has_separate_nightly_channel(), app.kind == AppKind::Official && app.channel.is_none(), "{}", app.id);
         }
         assert!(CraftApp::by_id("craft-anything").unwrap().has_separate_nightly_channel());
-        assert!(CraftApp::by_id("pdfcraft").unwrap().has_separate_nightly_channel());
+        assert!(!CraftApp::by_id("pdfcraft").unwrap().has_separate_nightly_channel());
         assert!(!CraftApp::by_id("solidcraft").unwrap().has_separate_nightly_channel());
         assert!(!CraftApp::by_id("mailcraft").unwrap().has_separate_nightly_channel());
         assert!(!LAUNCHER.has_separate_nightly_channel());
@@ -276,10 +276,11 @@ mod tests {
             if app.channel == Some("mirai") {
                 assert_eq!(repository, format!("storytold/{id}"), "{id}");
                 assert_ne!(app.repo, repository, "{id} must retain its fork");
+                assert!(!app.has_separate_nightly_channel(), "{id} must not use the upstream Nightly channel");
             } else {
                 assert_eq!(app.repo, repository, "{id}");
+                assert!(app.has_separate_nightly_channel(), "{id} is in the registry but not the separate Nightly channel");
             }
-            assert!(app.has_separate_nightly_channel(), "{id} is in the registry but not the separate Nightly channel");
         }
     }
 

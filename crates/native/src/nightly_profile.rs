@@ -163,11 +163,7 @@ fn pinned_mac_team(pinned: Option<&'static str>, stable: Option<&str>) -> Result
 /// descriptor-supplied command.
 pub(crate) fn for_app(app: &CraftApp, platform: Platform) -> Result<Adapter, String> {
     let catalog = CraftApp::by_id(app.id)
-        .filter(|entry| {
-            app.kind == artcraft_launcher_core::catalog::AppKind::Official
-                && entry.kind == artcraft_launcher_core::catalog::AppKind::Official
-                && app.repo == entry.repo
-        })
+        .filter(|entry| app.has_separate_nightly_channel() && entry.has_separate_nightly_channel() && app.repo == entry.repo)
         .ok_or_else(|| "No separate nightly profile is known for this app and platform.".to_string())?;
     if !matches!(
         platform,
@@ -895,7 +891,8 @@ mod tests {
     /// dynamically from the signed catalog, and community/unknown apps are refused.
     #[test]
     fn derived_adapters_match_the_checked_in_registry() {
-        let targets = registry_targets();
+        let mut targets = registry_targets();
+        targets.retain(|target| CraftApp::by_id(&target.app).is_none_or(|app| app.channel != Some("mirai")));
         let platforms = [
             Platform { os: Os::Windows, arch: Arch::X64 },
             Platform { os: Os::Linux, arch: Arch::X64 },
@@ -904,10 +901,10 @@ mod tests {
         let mut derived = Vec::new();
         for app in artcraft_launcher_core::hosted_catalog::apps() {
             for platform in platforms {
-                if app.kind == artcraft_launcher_core::catalog::AppKind::Official {
+                if app.has_separate_nightly_channel() {
                     derived.push(for_app(app, platform).unwrap_or_else(|e| panic!("{} {platform:?}: {e}", app.id)));
                 } else {
-                    assert!(for_app(app, platform).is_err(), "community app {} must not get a nightly adapter", app.id);
+                    assert!(for_app(app, platform).is_err(), "{} must not get an upstream nightly adapter", app.id);
                 }
             }
         }
@@ -975,7 +972,7 @@ mod tests {
     }
 
     #[test]
-    fn craft_anything_and_pdfcraft_derive_expected_identities_and_flatpak_id() {
+    fn craft_anything_has_expected_identities_and_mirai_reader_is_excluded() {
         let linux = Platform { os: Os::Linux, arch: Arch::X64 };
         let windows = Platform { os: Os::Windows, arch: Arch::X64 };
         let mac = Platform { os: Os::MacOs, arch: Arch::Arm64 };
@@ -1003,17 +1000,9 @@ mod tests {
         assert_eq!(format!("{ca_mac:?}"), "CraftAnythingMacV1");
 
         let pdf = CraftApp::by_id("pdfcraft").unwrap();
-        let pdf_linux = for_app(pdf, linux).unwrap();
-        assert_eq!(pdf_linux.display(), "PdfCraft");
-        assert_eq!(pdf_linux.package_id(), "ai.storyteller.pdfcraft.nightly");
-        assert_eq!(pdf_linux.flatpak_id(), "ai.storyteller.pdfcraft.nightly");
-        assert_eq!(pdf_linux.executable(), Path::new("pdfcraft"));
-        assert_eq!(pdf_linux.binary(), Some(PathBuf::from("pdfcraft-bin")));
-        assert_eq!(format!("{pdf_linux:?}"), "PdfCraftLinuxV1");
-
-        let pdf_mac = for_app(pdf, mac).unwrap();
-        assert_eq!(pdf_mac.bundle(), Some(("PdfCraft Nightly.app".into(), "ai.storyteller.pdfcraft.nightly".into())));
-        assert_eq!(format!("{pdf_mac:?}"), "PdfCraftMacV1");
+        for platform in [linux, windows, mac] {
+            assert!(for_app(pdf, platform).is_err(), "Mirai Reader must not use the upstream Nightly adapter");
+        }
 
         // Community apps and unknown IDs are refused.
         assert!(for_app(CraftApp::by_id("solidcraft").unwrap(), linux).is_err());

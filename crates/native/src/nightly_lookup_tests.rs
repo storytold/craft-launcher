@@ -215,7 +215,10 @@ fn persisted_scheduling_keys_keep_each_apps_existing_identity() {
     assert_eq!(key(cad, Platform { os: Os::Linux, arch: Arch::X64 }), "craft-nightly/v1:storytold/cadcraft:cadcraft:Linux:X64:CADCraftLinuxV1");
     assert_eq!(key(cad, Platform { os: Os::Windows, arch: Arch::X64 }), "craft-nightly/v1:storytold/cadcraft:cadcraft:Windows:X64:CADCraftWindowsV1");
     let pdf = CraftApp::by_id("pdfcraft").unwrap();
-    assert_eq!(key(pdf, Platform { os: Os::Linux, arch: Arch::X64 }), "craft-nightly/v1:storytold/pdfcraft:pdfcraft:Linux:X64:PdfCraftLinuxV1");
+    assert_eq!(
+        key(pdf, Platform { os: Os::Linux, arch: Arch::X64 }),
+        "craft-nightly/v1:mirasins/mirai-reader-pdfcraft-fork:pdfcraft:Linux:X64:unsupported"
+    );
     let ca = CraftApp::by_id("craft-anything").unwrap();
     assert_eq!(
         key(ca, Platform { os: Os::Linux, arch: Arch::X64 }),
