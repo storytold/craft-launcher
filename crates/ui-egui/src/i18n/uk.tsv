@@ -199,6 +199,7 @@ gridcraft	Spreadsheets and data	Електронні таблиці та дан�
 craft-anything	Find out how any software works, then craft your own	Дізнайтеся, як працює будь-яка програма, і створіть свою
 solidcraft	Parametric 3D CAD	Параметричний 3D CAD
 mailcraft	Mail, calendar and contacts	Пошта, календар і контакти
+notecraft	Notes, notebooks and canvas pages	Нотатки, записники та сторінки-полотна
 cadcraft	Computer-aided design and drafting	Комп’ютерне проєктування та креслення
 soundcraft	Recording, editing and mixing audio	Запис, редагування та зведення звуку
 figcraft	Interface design and prototyping	Дизайн інтерфейсів та прототипування
@@ -583,3 +584,6 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Some apps couldn’t be checked.	Some apps couldn’t be checked.
 	Some apps still need to be checked.	Some apps still need to be checked.
 	Try checking again.	Try checking again.
+	Nightly only	Лише нічна збірка
+	Available in Developer Builds	Доступно в Developer Builds
+stencilcraft	Vinyl, stencil and laser cut studio	Студія вінілу, трафаретів і лазерного різання

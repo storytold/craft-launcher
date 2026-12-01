@@ -213,6 +213,7 @@ solidcraft	Parametric 3D CAD	CAD 3D paramétrico
 solidcraft	Parametric 3D CAD, with editable sketches and solids.	CAD 3D paramétrico con bocetos y sólidos editables.
 mailcraft	Mail, calendar and contacts	Correo, calendario y contactos
 mailcraft	Mail, calendar, contacts and tasks, in one native app.	Correo, calendario, contactos y tareas en una sola app nativa.
+notecraft	Notes, notebooks and canvas pages	Notas, cuadernos y páginas de lienzo
 cadcraft	Computer-aided design and drafting	CAD: diseño y dibujo técnico
 cadcraft	Computer-aided drafting, with a familiar workflow.	Dibujo técnico asistido, con un flujo de trabajo familiar.
 soundcraft	Recording, editing and mixing audio	Grabación, edición y mezcla de audio
@@ -594,3 +595,6 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Some apps couldn’t be checked.	Some apps couldn’t be checked.
 	Some apps still need to be checked.	Some apps still need to be checked.
 	Try checking again.	Try checking again.
+	Nightly only	Solo nocturna
+	Available in Developer Builds	Disponible en Developer Builds
+stencilcraft	Vinyl, stencil and laser cut studio	Estudio de vinilo, plantillas y corte láser

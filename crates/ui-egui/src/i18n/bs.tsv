@@ -434,6 +434,7 @@ anicraft	Stage, tools, timeline, layers, keyframes, Properties and Library sit w
 anicraft	Tweens that ease	Tweenovi s ublažavanjem
 anicraft	Vector animation on a timeline you know.	Vektorska animacija na vremenskoj liniji koju poznajete.
 mailcraft	Mail, calendar and contacts	Pošta, kalendar i kontakti
+notecraft	Notes, notebooks and canvas pages	Bilješke, bilježnice i stranice platna
 
 # Version pinning, desktop shortcuts and the MCP setting.
 	ArtCraft Launcher can't install version {version} over this copy.	ArtCraft Launcher ne može instalirati verziju {version} preko ove kopije.
@@ -571,3 +572,6 @@ artcraft	AI image and video creation	Kreiranje slika i videa pomoću AI
 	Some apps couldn’t be checked.	Some apps couldn’t be checked.
 	Some apps still need to be checked.	Some apps still need to be checked.
 	Try checking again.	Try checking again.
+	Nightly only	Samo noćna verzija
+	Available in Developer Builds	Dostupno u Developer Builds
+stencilcraft	Vinyl, stencil and laser cut studio	Studio za vinil, šablone i lasersko rezanje

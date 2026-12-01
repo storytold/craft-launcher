@@ -205,6 +205,7 @@ gridcraft	Spreadsheets and data	Tabellenkalkulation und Daten
 craft-anything	Find out how any software works, then craft your own	Verstehen, wie jede Software funktioniert, und die eigene bauen
 solidcraft	Parametric 3D CAD	Parametrisches 3D-CAD
 mailcraft	Mail, calendar and contacts	E-Mail, Kalender und Kontakte
+notecraft	Notes, notebooks and canvas pages	Notizen, Notizbücher und Canvas-Seiten
 cadcraft	Computer-aided design and drafting	Computergestütztes Konstruieren und Zeichnen
 soundcraft	Recording, editing and mixing audio	Audio aufnehmen, bearbeiten und mischen
 figcraft	Interface design and prototyping	Interface-Design und Prototyping
@@ -597,3 +598,6 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Some apps couldn’t be checked.	Some apps couldn’t be checked.
 	Some apps still need to be checked.	Some apps still need to be checked.
 	Try checking again.	Try checking again.
+	Nightly only	Nur Nightly
+	Available in Developer Builds	In Developer Builds verfügbar
+stencilcraft	Vinyl, stencil and laser cut studio	Studio für Vinyl, Schablonen und Laserschnitt

@@ -922,6 +922,72 @@
         }
       ]
     },
+    "stencilcraft": {
+      "default_branch": "main",
+      "initial_nightly_version": "0.1.0",
+      "display_name": "StencilCraft",
+      "entrypoints": {
+        "linux-x86_64": {
+          "binary": "stencilcraft-bin",
+          "entrypoint": "stencilcraft"
+        },
+        "macos-aarch64": {
+          "binary": "StencilCraft Nightly.app/Contents/MacOS/StencilCraft",
+          "entrypoint": "StencilCraft Nightly.app/Contents/MacOS/StencilCraft"
+        },
+        "windows-x86_64": {
+          "binary": "stencilcraft.exe",
+          "entrypoint": "stencilcraft.exe"
+        }
+      },
+      "env_prefix": "STENCILCRAFT",
+      "note": "StencilCraft nightly-v1 Windows x86_64 GUI ZIP (stencilcraft.exe at the archive root), Linux x86_64 GUI tar.gz started through the canonical launcher (stencilcraft) with stencilcraft-bin beside it, and macOS aarch64 notarized app ZIP (StencilCraft Nightly.app), published together in one release.",
+      "repository": "storytold/stencilcraft",
+      "targets": [
+        {
+          "asset_pattern": "stencilcraft-{version}-windows-x86_64-nightly.zip",
+          "isolation": {
+            "associations": "none",
+            "package_identity": "ai.storyteller.stencilcraft.nightly",
+            "profile_contract": "nightly",
+            "profile_version": 1
+          },
+          "target": {
+            "arch": "x86_64",
+            "format": "portable_zip",
+            "os": "windows"
+          }
+        },
+        {
+          "asset_pattern": "stencilcraft-{version}-linux-x86_64-nightly.tar.gz",
+          "isolation": {
+            "associations": "none",
+            "package_identity": "ai.storyteller.stencilcraft.nightly",
+            "profile_contract": "nightly",
+            "profile_version": 1
+          },
+          "target": {
+            "arch": "x86_64",
+            "format": "tar_gz",
+            "os": "linux"
+          }
+        },
+        {
+          "asset_pattern": "stencilcraft-{version}-macos-aarch64-nightly.zip",
+          "isolation": {
+            "associations": "none",
+            "package_identity": "ai.storyteller.stencilcraft.nightly",
+            "profile_contract": "nightly",
+            "profile_version": 1
+          },
+          "target": {
+            "arch": "aarch64",
+            "format": "portable_zip",
+            "os": "macos"
+          }
+        }
+      ]
+    },
     "texturecraft": {
       "default_branch": "main",
       "display_name": "TextureCraft",

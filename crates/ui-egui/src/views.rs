@@ -707,27 +707,49 @@ impl LauncherUi {
                 ui.add_space(8.0);
             }
         }
-        if entry.job.is_none()
+        let download_size = (entry.job.is_none()
             && entry.paused.is_none()
-            && matches!(self.primary_action(&entry, &status), Primary::Install | Primary::Update(_) | Primary::Download(_))
-        {
+            && matches!(self.primary_action(&entry, &status), Primary::Install | Primary::Update(_) | Primary::Download(_)))
+        .then(|| {
             let sizes = self.download_sizes(&entry);
-            if !sizes.iter().any(|(_, size)| *size == 0)
-                && let Some((_, bytes)) = sizes.first()
-            {
-                let (min, max) = sizes.iter().fold((*bytes, *bytes), |(min, max), (_, size)| (min.min(*size), max.max(*size)));
-                let size =
-                    if min == max { widgets::human_bytes(min) } else { format!("{} – {}", widgets::human_bytes(min), widgets::human_bytes(max)) };
-                ui.add(egui::Label::new(RichText::new(fmt(tl!("Download size: {size}"), &[("size", &size)])).size(12.5).color(t.muted)).truncate())
-                    .on_hover_text(Self::sizes_text(&sizes));
+            if sizes.iter().any(|(_, size)| *size == 0) {
+                return None;
             }
-        }
+            let (_, bytes) = sizes.first()?;
+            let (min, max) = sizes.iter().fold((*bytes, *bytes), |(min, max), (_, size)| (min.min(*size), max.max(*size)));
+            let size =
+                if min == max { widgets::human_bytes(min) } else { format!("{} – {}", widgets::human_bytes(min), widgets::human_bytes(max)) };
+            Some((size, Self::sizes_text(&sizes)))
+        })
+        .flatten();
         if let Some(details) = AppDetails::by_id(id) {
-            crate::card_parts::blurb(ui, tr_ctx(current(), details.id, details.headline), t.muted, 4);
+            crate::card_parts::blurb(ui, tr_ctx(current(), details.id, details.headline), t.muted, 3);
         }
-        if let Some(line) = crate::card_parts::last_updated(&entry) {
-            ui.add_space(6.0);
-            ui.add(egui::Label::new(RichText::new(line).size(12.5).color(t.faint)).selectable(false));
+        let last_updated = crate::card_parts::last_updated(&entry);
+        match (download_size, last_updated) {
+            (Some((size, hover)), Some(updated)) => {
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.add(egui::Label::new(RichText::new(size).size(12.5).color(t.muted)).selectable(false)).on_hover_text(hover);
+                    ui.add(egui::Label::new(RichText::new("·").size(12.5).color(t.faint)).selectable(false));
+                    ui.add(egui::Label::new(RichText::new(updated).size(12.5).color(t.faint)).truncate().selectable(false));
+                });
+            }
+            (Some((size, hover)), None) => {
+                ui.add_space(6.0);
+                ui.add(
+                    egui::Label::new(RichText::new(fmt(tl!("Download size: {size}"), &[("size", &size)])).size(12.5).color(t.muted))
+                        .truncate()
+                        .selectable(false),
+                )
+                .on_hover_text(hover);
+            }
+            (None, Some(updated)) => {
+                ui.add_space(6.0);
+                ui.add(egui::Label::new(RichText::new(updated).size(12.5).color(t.faint)).truncate().selectable(false));
+            }
+            (None, None) => {}
         }
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
             ui.horizontal(|ui| self.actions_in(ui, &entry, &status, inner.width(), Place::Card));
@@ -1037,6 +1059,9 @@ impl LauncherUi {
     }
 
     fn primary_action(&self, entry: &AppEntry, status: &AppStatus) -> Primary {
+        if self.is_nightly_only(entry) {
+            return Primary::Unavailable(tl!("Nightly only"));
+        }
         if !self.caps.manage_apps {
             let platform = self.platform;
             let url = entry.release().zip(platform).and_then(|(r, p)| {
@@ -1646,6 +1671,7 @@ pub(crate) fn version_line(e: &AppEntry, status: &AppStatus) -> String {
         (_, Some(i), None) => fmt(tl!("Version {version} installed"), &[("version", i)]),
         (_, None, None) if e.installed.is_some() => tl!("Installed").to_string(),
         (_, None, Some(l)) => format!("{}{released}", fmt(tl!("Version {latest}"), &[("latest", l)])),
+        (AppStatus::NoRelease, None, None) if e.app.has_separate_nightly_channel() => tl!("Available in Developer Builds").to_string(),
         (AppStatus::NoRelease, None, None) => tl!("No release published yet").to_string(),
         _ => " ".to_string(),
     }
