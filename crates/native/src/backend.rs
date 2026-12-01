@@ -129,12 +129,18 @@ impl HostDetection {
             Self::System => crate::app_icons::apply(app, style, installed, paths),
             #[cfg(test)]
             Self::Stub(_) => {
-                let _ = (app, style, installed, paths);
+                let _ = installed;
+                APPLIED.lock().unwrap_or_else(PoisonError::into_inner).push((paths.icon_packs(), app.id.to_string(), style.clone()));
                 Ok(())
             }
         }
     }
 }
+
+/// What a test's stub machine was told to show, as (pack folder, app id, style): the machine
+/// itself is left alone.
+#[cfg(test)]
+static APPLIED: Mutex<Vec<(std::path::PathBuf, String, IconStyle)>> = Mutex::new(Vec::new());
 
 #[derive(PartialEq, Eq)]
 enum Admission {
@@ -569,20 +575,43 @@ static PACK_CHANGE: Mutex<()> = Mutex::new(());
 /// Does `change` on disk, then makes the new state the process's (registry first, desktop second).
 fn run_pack_change(shared: &Shared, paths: &Paths, options: &BackendOptions, change: PackChange) -> Result<Option<String>, String> {
     let root = paths.icon_packs();
-    let (pack, answer) = {
+    let removing = match &change {
+        PackChange::Remove { pack } => Some(pack.clone()),
+        PackChange::Import { .. } => None,
+    };
+    let done = {
         let _one_at_a_time = PACK_CHANGE.lock().unwrap_or_else(PoisonError::into_inner);
         let done = change_on_disk(&root, change);
-        // The registry follows the disk, a failed change too: a removal can write its row and then
-        // fail to delete the folder.
-        artcraft_launcher_core::icons::set_imported(crate::icon_packs::load(&root));
-        done?
+        // The registry follows the disk when the disk may have changed: after a change that
+        // worked, and after any removal, which can write its row and then fail to delete the
+        // folder. A refused import wrote nothing, so the pictures stay as they are.
+        if done.is_ok() || removing.is_some() {
+            artcraft_launcher_core::icons::set_imported(crate::icon_packs::load(&root));
+        }
+        let gone = removing.filter(|pack| artcraft_launcher_core::icons::label(pack).is_none());
+        (done, gone)
+    };
+    let (done, gone) = done;
+    // A removal that failed but took the pack out of the registry still frees the apps that
+    // showed it: they go back to their own icon.
+    let (pack, result) = match (done, gone) {
+        (Ok((pack, answer)), _) => (pack, Ok(answer)),
+        (Err(why), Some(pack)) => (pack, Err(why)),
+        (Err(why), _) => return Err(why),
     };
     if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable {
         let apps = artcraft_launcher_core::icons::apps_using(&pack, &options.icon_styles);
         let wanted = apps.iter().filter_map(|id| CraftApp::by_id(id)).collect();
-        return Ok(finish_pack_change(shared, answer, apply_icons_to(shared, paths, options, wanted)));
+        let failure = apply_icons_to(shared, paths, options, wanted);
+        return match result {
+            Ok(answer) => Ok(finish_pack_change(shared, answer, failure)),
+            Err(why) => {
+                finish_pack_change(shared, None, failure);
+                Err(why)
+            }
+        };
     }
-    Ok(answer)
+    result
 }
 
 /// The pack's id and the answer of a change that is stored on disk.
@@ -665,8 +694,10 @@ impl NativeBackend {
     /// [`Backend::nightly_context`] builds keeps its files in another folder, and its (empty)
     /// folder would replace the packs of the main one.
     pub(crate) fn load_icon_packs(&self) {
-        let _one_at_a_time = PACK_CHANGE.lock().unwrap_or_else(PoisonError::into_inner);
-        artcraft_launcher_core::icons::set_imported(crate::icon_packs::load(&self.paths.icon_packs()));
+        {
+            let _one_at_a_time = PACK_CHANGE.lock().unwrap_or_else(PoisonError::into_inner);
+            artcraft_launcher_core::icons::set_imported(crate::icon_packs::load(&self.paths.icon_packs()));
+        }
         self.shared.emit(Event::IconPacksChanged { request: None, result: Ok(None) });
     }
 
@@ -5855,6 +5886,47 @@ prerelease = true
         let on_disk = crate::icon_packs::load(&backend.paths.icon_packs());
         assert!(on_disk.iter().all(|p| p.id != id), "the registry file no longer lists the pack");
         assert!(!listed(&id), "the registry no longer offers the pack");
+    }
+
+    /// What the stub machine was told to show for `app` under `paths`, oldest first.
+    fn applied(paths: &Paths, app: &str) -> Vec<IconStyle> {
+        let told = APPLIED.lock().unwrap_or_else(PoisonError::into_inner);
+        told.iter().filter(|(root, id, _)| *root == paths.icon_packs() && id == app).map(|(_, _, style)| style.clone()).collect()
+    }
+
+    #[test]
+    fn a_removal_that_fails_after_its_row_write_still_frees_the_apps_using_the_pack() {
+        let _turn = crate::icon_packs::registry_turn();
+        let platform = Platform { os: artcraft_launcher_core::Os::Linux, arch: artcraft_launcher_core::Arch::X64 };
+        let dir = tempfile::tempdir().unwrap();
+        let backend = backend(dir.path(), platform, None);
+        let id = store_pack(&backend.paths, "Stuck");
+        backend.load_icon_packs();
+        let folder = backend.paths.icon_packs().join(id.trim_start_matches(artcraft_launcher_core::IMPORTED_PREFIX));
+        let Some(_blocked) = block_deletion(&folder) else { return };
+        backend.shared.installed.lock().unwrap().insert("photocraft".to_string(), copy_of("1.0.0", InstallSource::Binary, "/opt/photocraft"));
+        let options = BackendOptions { icon_styles: [("photocraft".to_string(), IconStyle::Pack(id.as_str().into()))].into(), ..Default::default() };
+        let change = PackChange::Remove { pack: id };
+        assert!(run_pack_change(&backend.shared, &backend.paths, &options, change).is_err(), "the folder could not be deleted");
+        // The stub machine is told the style the options name; the registry no longer has the
+        // pack, so the real machine falls back to the app's own icon. What matters here: the app
+        // is asked again at all.
+        assert_eq!(applied(&backend.paths, "photocraft").len(), 1, "the app that used the pack was given its icon again");
+    }
+
+    #[test]
+    fn a_refused_import_leaves_the_registry_generation_alone() {
+        let _turn = crate::icon_packs::registry_turn();
+        let platform = Platform { os: artcraft_launcher_core::Os::Linux, arch: artcraft_launcher_core::Arch::X64 };
+        let dir = tempfile::tempdir().unwrap();
+        let backend = backend(dir.path(), platform, None);
+        store_pack(&backend.paths, "Kept");
+        backend.load_icon_packs();
+        let before = artcraft_launcher_core::icons::generation();
+        let files = vec![("photocraft".to_string(), dir.path().join("missing.png").to_string_lossy().into_owned())];
+        let change = PackChange::Import { pack: None, label: "Nope".into(), files };
+        assert!(run_pack_change(&backend.shared, &backend.paths, &BackendOptions::default(), change).is_err());
+        assert_eq!(artcraft_launcher_core::icons::generation(), before, "nothing changed on disk, so no picture is decoded again");
     }
 
     /// Reports again, and returns what the UI was last told about a kept download.
