@@ -5108,6 +5108,7 @@ fn wide_settings_columns_are_about_the_same_height() {
     h.run_steps(8);
     let top = h.get_by_label("Language").accesskit_node().bounding_box().unwrap().y0 - 40.0;
     let split = h.get_by_label("Install folder").accesskit_node().bounding_box().unwrap().x0 - 20.0;
+    let quit = artcraft_launcher_core::brand::rebrand("Quit ArtCraft Launcher");
     let (mut left, mut right) = (top, top);
     for node in h.root().children_recursive() {
         let node = node.accesskit_node();
@@ -5117,7 +5118,7 @@ fn wide_settings_columns_are_about_the_same_height() {
             in_dialog |= parent.role() == egui::accesskit::Role::Dialog;
             ancestor = parent.parent();
         }
-        let footer = matches!(node.label().as_deref(), Some("Quit ArtCraft Launcher" | "Done"));
+        let footer = node.label().as_deref().is_some_and(|label| label == quit || label == "Done");
         let Some(rect) = node.bounding_box().filter(|rect| in_dialog && !footer && rect.y0 >= top) else { continue };
         let column = if rect.x0 < split { &mut left } else { &mut right };
         *column = column.max(rect.y1);
