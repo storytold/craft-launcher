@@ -11,7 +11,7 @@ use artcraft_launcher_core::{Arch, Os, Platform};
 use artcraft_launcher_ui_egui::{Host, LauncherUi, Settings};
 use egui::accesskit::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 struct Fake {
     sent: Rc<RefCell<Vec<Command>>>,
@@ -103,7 +103,7 @@ fn open_import(h: &mut H) {
     h.run_steps(4);
 }
 
-/// Types `text` into a field, again when the first try does not stick.
+/// Types `text` into a field, again when the first try does not stick, and fails when none does.
 fn type_into(h: &mut H, label: &str, text: &str) {
     for _ in 0..5 {
         h.get_by_role_and_label(Role::TextInput, label).scroll_to_me();
@@ -116,6 +116,8 @@ fn type_into(h: &mut H, label: &str, text: &str) {
             return;
         }
     }
+    let shown = h.get_by_role_and_label(Role::TextInput, label).value();
+    panic!("the field {label:?} holds {shown:?} after 5 tries, not {text:?}");
 }
 
 fn import_is_open(h: &H) -> bool {
@@ -247,6 +249,42 @@ fn a_save_answered_after_the_window_closed_is_a_toast() {
     told.borrow_mut().push(saved(last_request(&sent), "imported/probe"));
     h.run_steps(4);
     h.get_by_label("Icon pack saved.");
+}
+
+#[test]
+fn the_windows_footer_notice_is_a_polite_live_region() {
+    let _turn = serial();
+    let (mut h, _sent, _told) = harness_with(Settings { notify: false, ..Default::default() });
+    h.get_by_label("Import").click();
+    h.run_steps(3);
+    let notice = h.get_by_label("The pack needs a name.");
+    assert_eq!(notice.accesskit_node().live(), egui::accesskit::Live::Polite, "a screen reader announces the refusal");
+}
+
+#[test]
+fn enter_in_a_tiles_path_field_moves_focus_to_the_next_tile() {
+    let _turn = serial();
+    let (mut h, _sent, _told) = harness_with(Settings { notify: false, ..Default::default() });
+    let [first, second] = [0, 1].map(|n| format!("{} file", artcraft_launcher_core::SUITE[n].name));
+    h.get_by_role_and_label(Role::TextInput, &first).click();
+    h.get_by_role_and_label(Role::TextInput, &first).type_text("C:/icons/a.png");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!(h.get_by_role_and_label(Role::TextInput, &second).is_focused(), "focus moved to the field of the next app");
+    assert!(!h.get_by_role_and_label(Role::TextInput, &first).is_focused());
+}
+
+#[test]
+fn the_remove_question_focuses_its_safe_answer() {
+    let _turn = serial();
+    let (mut h, _sent, _told) = harness_with(Settings { notify: false, ..Default::default() });
+    h.get_by_role_and_label(Role::ComboBox, "Icon pack").click();
+    h.run_steps(3);
+    h.get_by_label("Neon").click();
+    h.run_steps(3);
+    h.get_by_label("Remove pack").click();
+    h.run_steps(4);
+    assert!(h.get_by_label("Keep pack").is_focused(), "the question opens on Keep pack, not on Remove pack");
 }
 
 #[test]

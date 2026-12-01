@@ -5437,17 +5437,34 @@ fn escape_closes_the_window_and_returns_focus_to_its_button() {
 }
 
 #[test]
-fn the_import_window_names_its_controls_for_assistive_technology() {
+fn the_import_window_exposes_its_controls_as_editable_until_it_waits() {
     use egui::accesskit::Role;
     let (mut h, _, _) = import_harness(true);
     open_import_window(&mut h);
-    // Every tile's field is a text input named by its visible label.
-    for app in SUITE.iter() {
-        h.get_by_role_and_label(Role::TextInput, &format!("{} file", app.name));
-    }
-    h.get_by_role_and_label(Role::TextInput, "Pack name");
-    for button in ["Import", "Cancel"] {
-        h.get_by_role_and_label(Role::Button, button);
-    }
+    let fields = |h: &Harness<'static, Option<LauncherUi>>| {
+        let mut fields: Vec<_> = SUITE.iter().map(|app| format!("{} file", app.name)).collect();
+        fields.push("Pack name".to_string());
+        fields
+            .into_iter()
+            .map(|label| h.get_by_role_and_label(Role::TextInput, &label).accesskit_node().is_read_only_or_disabled())
+            .collect::<Vec<_>>()
+    };
+    let buttons = |h: &Harness<'static, Option<LauncherUi>>| {
+        ["Import", "Cancel"].map(|b| h.get_by_role_and_label(Role::Button, b).accesskit_node().is_disabled())
+    };
+    assert!(fields(&h).iter().all(|locked| !locked), "every field takes typing");
+    assert_eq!(buttons(&h), [false, false]);
     assert!(h.query_by_label("Remove pack").is_none(), "a new pack has nothing to remove");
+    // Once the import is sent, the window waits for the answer: its fields stop taking typing and
+    // its Import button is off, so the state is not told by colour alone.
+    h.get_by_role_and_label(Role::TextInput, "Pack name").click();
+    h.get_by_role_and_label(Role::TextInput, "Pack name").type_text("Neon");
+    h.get_by_role_and_label(Role::TextInput, "PhotoCraft file").click();
+    h.get_by_role_and_label(Role::TextInput, "PhotoCraft file").type_text("C:/icons/photo.png");
+    h.run_steps(2);
+    h.get_by_label("Import").click();
+    h.run_steps(3);
+    h.get_by_label("Saving the icon pack…");
+    assert!(fields(&h).iter().all(|locked| *locked), "no field takes typing while the pack is saved");
+    assert_eq!(buttons(&h), [true, false], "Import is off, Cancel stays in reach");
 }
