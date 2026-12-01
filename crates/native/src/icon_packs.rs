@@ -227,7 +227,7 @@ pub fn import(root: &Path, pack: Option<&str>, label: &str, files: &[(String, Pa
 }
 
 /// Writes the registry rows; a test swaps it for one that fails.
-type WriteRows = dyn Fn(&Path, &[(String, String)]) -> Result<(), String>;
+type WriteRows<'a> = dyn Fn(&Path, &[(String, String)]) -> Result<(), String> + 'a;
 
 /// [`import`] with the registry writer a test can make fail.
 fn import_with(root: &Path, pack: Option<&str>, label: &str, files: &[(String, PathBuf)], write: &WriteRows) -> Result<String, String> {

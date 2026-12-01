@@ -589,12 +589,45 @@ fn run_pack_change(shared: &Shared, paths: &Paths, options: &BackendOptions, cha
     if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable {
         let apps = artcraft_launcher_core::icons::apps_using(&pack, &options.icon_styles);
         let wanted = apps.iter().filter_map(|id| CraftApp::by_id(id)).collect();
-        if let Some(e) = apply_icons_to(shared, paths, options, wanted) {
-            // The pack itself is stored; only the desktop icons failed, and the user must hear it.
-            return Err(format!("The pack is saved, but an app's icon couldn't change: {e}"));
-        }
+        return Ok(finish_pack_change(shared, answer, apply_icons_to(shared, paths, options, wanted)));
     }
     Ok(answer)
+}
+
+/// The answer of a pack change whose pack is stored. A desktop icon that couldn't change is not
+/// a failed change (a retry would store a second pack): it is told the way every icon change
+/// tells it, with [`Event::IconsApplied`].
+fn finish_pack_change(shared: &Shared, answer: Option<String>, apply_failure: Option<String>) -> Option<String> {
+    if let Some(why) = apply_failure {
+        shared.emit(Event::IconsApplied { app: None, result: Err(why) });
+    }
+    answer
+}
+
+/// Answers a pack change when its thread ends, with an error if it ended without answering (a
+/// panic), so the window never waits for an answer that cannot come.
+struct PackAnswer<'a> {
+    shared: &'a Shared,
+    answered: bool,
+}
+
+impl<'a> PackAnswer<'a> {
+    fn new(shared: &'a Shared) -> Self {
+        Self { shared, answered: false }
+    }
+
+    fn send(mut self, result: Result<Option<String>, String>) {
+        self.answered = true;
+        self.shared.emit(Event::IconPacksChanged { result });
+    }
+}
+
+impl Drop for PackAnswer<'_> {
+    fn drop(&mut self) {
+        if !self.answered {
+            self.shared.emit(Event::IconPacksChanged { result: Err("The icon pack change stopped unexpectedly.".into()) });
+        }
+    }
 }
 
 impl NativeBackend {
@@ -1620,8 +1653,9 @@ impl NativeBackend {
         let paths = self.paths.clone();
         let options = self.options();
         std::thread::spawn(move || {
+            let answer = PackAnswer::new(&shared);
             let result = run_pack_change(&shared, &paths, &options, change);
-            shared.emit(Event::IconPacksChanged { result });
+            answer.send(result);
         });
     }
 
@@ -5618,6 +5652,35 @@ prerelease = true
             assert!(Instant::now() < deadline, "no IconPacksChanged arrived");
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn an_icon_that_fails_to_apply_still_answers_with_the_saved_pack() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        let answer = finish_pack_change(&backend.shared, Some("imported/neon".into()), Some("no permission".into()));
+        assert_eq!(answer.as_deref(), Some("imported/neon"));
+        let told: Vec<_> = backend.poll().into_iter().filter(|e| matches!(e, Event::IconsApplied { .. })).collect();
+        assert_eq!(told, [Event::IconsApplied { app: None, result: Err("no permission".into()) }]);
+    }
+
+    #[test]
+    fn a_pack_thread_that_panics_still_answers() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        let shared = backend.shared.clone();
+        let thread = std::thread::spawn(move || {
+            let _answer = PackAnswer::new(&shared);
+            panic!("the job broke");
+        });
+        assert!(thread.join().is_err());
+        assert!(next_pack_answer(&mut backend).is_err(), "the window is told, not left waiting");
     }
 
     #[test]
