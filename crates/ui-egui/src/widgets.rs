@@ -942,6 +942,12 @@ pub struct IconLink<'a> {
     pub url: &'a str,
 }
 
+/// The width [`icon_links`] takes for `count` logos `size` wide.
+pub fn icon_links_width(count: usize, size: f32) -> f32 {
+    let n = count as f32;
+    n * (size + 2.0 * crate::theme::ICON_LINK_PAD) + (n - 1.0).max(0.0) * crate::theme::ICON_LINK_GAP
+}
+
 /// A row of logo links, given in reading order; each is `size` wide, spaced by the theme's
 /// `ICON_LINK_PAD` and `ICON_LINK_GAP` wherever the row is. In a right-to-left parent they still
 /// read in the order given.

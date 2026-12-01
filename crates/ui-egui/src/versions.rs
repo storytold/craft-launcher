@@ -190,9 +190,7 @@ impl LauncherUi {
     /// the latest release. `None` until the list is in.
     fn listed_latest(&self, app: &CraftApp) -> Option<String> {
         let releases = self.version_lists.get(app.id)?.as_ref().ok()?;
-        choose_version_in(releases, &VersionTrack::Stable, app.channel)
-            .filter(|r| self.has_version_download(app, r))
-            .map(|r| r.tag)
+        choose_version_in(releases, &VersionTrack::Stable, app.channel).filter(|r| self.has_version_download(app, r)).map(|r| r.tag)
     }
 
     /// The tag the version dialog's Install goes back to by name: the latest release (or nightly)
