@@ -295,6 +295,8 @@ fn an_answer_with_no_request_of_the_window_leaves_it_alone() {
     told.borrow_mut().push(Event::IconPacksChanged { request: None, result: Ok(None) });
     h.run_steps(4);
     assert!(import_is_open(&h));
+    assert_eq!(h.query_all_by_label("Icon pack saved.").count(), 1, "only the answer with a request is told");
+    assert!(h.query_by_label("Icon pack removed.").is_none(), "the start-up answer says nothing");
 }
 
 #[test]
@@ -338,6 +340,73 @@ fn a_removed_pack_stops_being_the_chosen_style() {
     let settings = &h.state().as_ref().unwrap().settings;
     assert_eq!(settings.icon_style, artcraft_launcher_core::IconStyle::Default);
     assert!(settings.app_icons.values().all(|style| *style != neon), "{:?}", settings.app_icons);
+}
+
+/// Chooses Neon and confirms its removal; returns the request number of the removal.
+fn start_removal(h: &mut H, sent: &Sent) -> u64 {
+    h.get_by_role_and_label(Role::ComboBox, "Icon pack").click();
+    h.run_steps(3);
+    h.get_by_label("Neon").click();
+    h.run_steps(3);
+    h.get_by_label("Remove pack").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, "Remove pack").click();
+    h.run_steps(3);
+    last_request(sent)
+}
+
+#[test]
+fn a_removal_that_failed_but_took_the_pack_away_still_resets_the_style() {
+    let _turn = serial();
+    let neon = artcraft_launcher_core::IconStyle::Pack("imported/neon".into());
+    let settings = Settings { notify: false, icon_style: neon.clone(), ..Default::default() };
+    let (mut h, sent, told) = harness_with(settings);
+    let removal = start_removal(&mut h, &sent);
+    // The backend wrote the row, could not delete the folder, and the registry lost the pack.
+    icons::set_imported(Vec::new());
+    told.borrow_mut().push(Event::IconPacksChanged { request: Some(removal), result: Err("couldn't delete the folder".into()) });
+    h.run_steps(4);
+    assert_eq!(h.state().as_ref().unwrap().settings.icon_style, artcraft_launcher_core::IconStyle::Default);
+}
+
+#[test]
+fn a_removal_that_failed_and_kept_the_pack_keeps_the_style() {
+    let _turn = serial();
+    let neon = artcraft_launcher_core::IconStyle::Pack("imported/neon".into());
+    let settings = Settings { notify: false, icon_style: neon.clone(), ..Default::default() };
+    let (mut h, sent, told) = harness_with(settings);
+    let removal = start_removal(&mut h, &sent);
+    told.borrow_mut().push(Event::IconPacksChanged { request: Some(removal), result: Err("the registry is locked".into()) });
+    h.run_steps(4);
+    assert_eq!(h.state().as_ref().unwrap().settings.icon_style, neon);
+}
+
+#[test]
+fn a_removal_answered_after_the_window_closed_is_told_in_a_toast() {
+    let _turn = serial();
+    let (mut h, sent, told) = harness_with(Settings { notify: false, ..Default::default() });
+    let removal = start_removal(&mut h, &sent);
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    assert!(!import_is_open(&h));
+    assert!(h.query_by_label("Icon pack removed.").is_none());
+    told.borrow_mut().push(Event::IconPacksChanged { request: Some(removal), result: Ok(None) });
+    h.run_steps(4);
+    h.get_by_label("Icon pack removed.");
+}
+
+#[test]
+fn a_removal_answered_after_the_window_reopened_is_told_in_a_toast() {
+    let _turn = serial();
+    let (mut h, sent, told) = harness_with(Settings { notify: false, ..Default::default() });
+    let removal = start_removal(&mut h, &sent);
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    open_import(&mut h);
+    told.borrow_mut().push(Event::IconPacksChanged { request: Some(removal), result: Ok(None) });
+    h.run_steps(4);
+    assert!(import_is_open(&h));
+    h.get_by_label("Icon pack removed.");
 }
 
 #[test]

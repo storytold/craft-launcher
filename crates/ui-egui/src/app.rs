@@ -837,16 +837,21 @@ impl LauncherUi {
                 self.on_notice(result);
                 true
             }
-            // The import window takes the answer to the request it sent. Any other answer is a
-            // request of a window that was closed, and only a failure is worth saying (the window
-            // shows its own failures itself, a toast would cover its buttons).
+            // The import window takes the answer to the request it sent and shows its failure
+            // itself (a toast would cover its buttons). An answer that no open window takes is
+            // told in a toast: a failure, or what was saved or removed. The start-up load has no
+            // request and is silent.
             Event::IconPacksChanged { request, result } => {
                 let open = matches!(self.dialog, Some(Dialog::IconPackImport));
-                if let Some(at) = request.and_then(|answered| self.pack_removals.iter().position(|(sent, _)| *sent == answered)) {
-                    let (_, pack) = self.pack_removals.swap_remove(at);
-                    if result.is_ok() {
-                        self.forget_pack(&pack);
-                    }
+                // A removal can write its row and then fail to delete the folder: the pack is gone
+                // from the registry (the backend sets it before it answers), so it is forgotten.
+                let removed = request
+                    .and_then(|answered| self.pack_removals.iter().position(|(sent, _)| *sent == answered))
+                    .map(|at| self.pack_removals.swap_remove(at).1);
+                if let Some(pack) = &removed
+                    && (result.is_ok() || artcraft_launcher_core::icons::label(pack).is_none())
+                {
+                    self.forget_pack(pack);
                 }
                 match self.icon_import.on_pack_answer(request, &result) {
                     Some(Outcome::Saved) => {
@@ -856,8 +861,8 @@ impl LauncherUi {
                         }
                     }
                     Some(Outcome::Removed) => {
+                        self.toast(tl!("Icon pack removed."), false);
                         if open {
-                            self.toast(tl!("Icon pack removed."), false);
                             self.close_dialog(&Dialog::IconPackImport);
                         }
                     }
@@ -865,9 +870,12 @@ impl LauncherUi {
                     Some(Outcome::Failed) if open => {}
                     Some(Outcome::Failed) | None => match result {
                         Err(why) => self.toast(why, true),
-                        // A save that no open window shows: the window was closed or opened again.
-                        Ok(Some(_)) if request.is_some() => self.toast(tl!("Icon pack saved."), false),
-                        Ok(_) => {}
+                        // A success that no open window shows: the window was closed or opened
+                        // again. The start-up load has no request and stays silent.
+                        Ok(_) if request.is_none() => {}
+                        Ok(_) if removed.is_some() => self.toast(tl!("Icon pack removed."), false),
+                        Ok(Some(_)) => self.toast(tl!("Icon pack saved."), false),
+                        Ok(None) => {}
                     },
                 }
                 true
