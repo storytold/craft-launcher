@@ -89,6 +89,31 @@ its own — no error, and the picker still offers both. Finish the second pack w
    needs one, with its author, source and license.
 6. `cargo xtask ci`.
 
+## Your own packs
+
+Users import their own packs in the launcher under **Settings → App icons → Import icon pack…**.
+The window shows one tile per app. A user drops a PNG onto an app's tile, types a path into its
+file field, or drops files named like the app (`photocraft.png`, case does not matter) anywhere in
+the window. A dropped folder works too, when it holds such files.
+
+Imported packs are stored in the data folder, not in this directory:
+
+- `<data folder>/icon-packs/packs.tsv` holds one row per pack: `id<TAB>label`. The id is `imported/<slug>`.
+- `<data folder>/icon-packs/<slug>/<app>.png` holds the icon of each app in that pack.
+
+Limits:
+
+- The label has 1 to 60 characters.
+- The slug uses only ASCII `a-z`, `0-9` and `-`, and has at most 40 characters.
+- The launcher keeps at most 32 imported packs.
+- An input PNG is square, has a side of 128 to 2048 px, and is at most 8 MiB.
+- The launcher stores each input as a 512 x 512 re-encode.
+
+Import is all or nothing. The error names every failed file.
+
+Imported packs are the user's own files. They stay on the user's machine. They never enter the
+build or the repository, and they need no `ATTRIBUTION.md` row.
+
 ## Rules
 
 - **A pack's folder is its id**, saved in the user's settings. Renaming one after a release sends

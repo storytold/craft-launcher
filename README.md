@@ -159,6 +159,7 @@ icons** (and from an installed app's `…` menu). Several apps ship an ArtCraft 
 mark on a flat dark or light square — and the picker appears for exactly the apps that have one;
 any other keeps its own icon. Adding an alternate is a matter of adding files; see
 [`assets/app-icons/alternate_icons/README.md`](assets/app-icons/alternate_icons/README.md).
+The same screen imports your own PNG icons, one per app; they stay on your machine.
 
 The change reaches outside the launcher too, so the Dock, the taskbar, the Start menu, the desktop
 and the application menu all show it:
