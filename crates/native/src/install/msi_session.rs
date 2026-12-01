@@ -68,9 +68,7 @@ pub(super) fn checked_outcome(
                 _ => None,
             }
         });
-        if running.is_none() {
-            ready()?;
-        }
+        ready()?;
         return blocked_by(running.as_ref());
     }
     outcome
@@ -696,7 +694,7 @@ mod tests {
             crate::process::Running::Possible("photocraft-cli.exe".into()),
         ] {
             let mut observed = None;
-            let outcome = checked_outcome(running_outcome(&running), &mut || Err("the GUI is running".into()), &mut |recorded| {
+            let outcome = checked_outcome(running_outcome(&running), &mut || Ok(()), &mut |recorded| {
                 observed = recorded.cloned();
                 Err("retry".into())
             });
