@@ -77,6 +77,10 @@ pub fn load(root: &Path) -> Vec<ImportedPack> {
         Vec::new()
     });
     for (id, label) in rows {
+        if packs.len() >= MAX_PACKS {
+            log::warn!("skipped icon pack {id}: at most {MAX_PACKS} are loaded");
+            continue;
+        }
         let Some(slug) = slug_of(&id) else { continue };
         let folder = root.join(slug);
         let mut art = Vec::new();
@@ -512,6 +516,27 @@ mod tests {
         }
         assert!(import(root.path(), None, "One too many", &files).is_err());
         assert_eq!(load(root.path()).len(), 32);
+    }
+
+    #[test]
+    fn a_hand_edited_registry_loads_at_most_32_packs() {
+        let (src, root) = fixture();
+        let files = one(src.path(), "photocraft", 128);
+        for n in 0..32 {
+            import(root.path(), None, &format!("Pack {n}"), &files).unwrap();
+        }
+        let extra = root.path().join("extra");
+        std::fs::create_dir_all(&extra).unwrap();
+        std::fs::write(extra.join("photocraft.png"), test_png(512, 512, PINK)).unwrap();
+        let mut rows = std::fs::read_to_string(root.path().join(REGISTRY)).unwrap();
+        rows.push_str(
+            "imported/extra	Extra
+",
+        );
+        std::fs::write(root.path().join(REGISTRY), rows).unwrap();
+        let packs = load(root.path());
+        assert_eq!(packs.len(), MAX_PACKS);
+        assert!(packs.iter().all(|p| p.id != "imported/extra"), "the rows past the cap are skipped");
     }
 
     #[test]
