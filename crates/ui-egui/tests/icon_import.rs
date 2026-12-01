@@ -37,8 +37,49 @@ impl Backend for Fake {
     }
 }
 
-struct NoHost;
-impl Host for NoHost {}
+/// The file the file browser hands out when it opens next; `None` is a browser the user cancels.
+static NEXT_PICK: Mutex<Option<String>> = Mutex::new(None);
+
+fn next_pick() -> MutexGuard<'static, Option<String>> {
+    NEXT_PICK.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A shell whose file browser hands out [`NEXT_PICK`].
+struct Shell;
+impl Host for Shell {
+    fn pick_file(&mut self, _initial: Option<&str>, _kind: &str, _extensions: &[&str]) -> Option<String> {
+        next_pick().take()
+    }
+}
+
+/// The accessible name of `app`'s tile, the button that opens the file browser.
+fn tile(app: &str) -> String {
+    format!("{app}: choose a PNG file")
+}
+
+/// Runs frames until `app`'s tile stops moving: a scroll or a growing footer moves it over
+/// several frames, and a click on a stale position hits another tile.
+fn settle(h: &mut H, app: &str) {
+    let mut last = h.get_by_role_and_label(Role::Button, &tile(app)).rect();
+    for _ in 0..30 {
+        h.run_steps(1);
+        let now = h.get_by_role_and_label(Role::Button, &tile(app)).rect();
+        if now == last {
+            return;
+        }
+        last = now;
+    }
+}
+
+/// Clicks `app`'s tile and picks `path` in the file browser it opens.
+fn choose(h: &mut H, app: &str, path: &str) {
+    *next_pick() = Some(path.to_string());
+    h.get_by_role_and_label(Role::Button, &tile(app)).scroll_to_me();
+    settle(h, app);
+    h.get_by_role_and_label(Role::Button, &tile(app)).click();
+    h.run_steps(3);
+    assert!(next_pick().is_none(), "a click on the {app} tile opened the file browser");
+}
 
 /// The pack registry and the UI language are process-wide: tests of this binary take turns.
 fn serial() -> MutexGuard<'static, ()> {
@@ -82,8 +123,8 @@ fn harness_with(settings: Settings) -> (H, Sent, Told) {
                     *state = Some(LauncherUi::new(ui.ctx(), Box::new(backend), settings));
                 }
                 if let Some(launcher) = state {
-                    launcher.logic(ui.ctx(), &mut NoHost);
-                    launcher.ui(ui, &mut NoHost);
+                    launcher.logic(ui.ctx(), &mut Shell);
+                    launcher.ui(ui, &mut Shell);
                 }
             },
             None,
@@ -124,10 +165,10 @@ fn import_is_open(h: &H) -> bool {
     h.query_by_role_and_label(Role::TextInput, "Pack name").is_some()
 }
 
-/// Fills a name and a path for VectorCraft and clicks Import.
+/// Fills a name, chooses a file for VectorCraft and clicks Import.
 fn start_import(h: &mut H, name: &str) {
     type_into(h, "Pack name", name);
-    type_into(h, "VectorCraft file", "C:/icons/v.png");
+    choose(h, "VectorCraft", "C:/icons/v.png");
     h.get_by_label("Import").click();
     h.run_steps(3);
 }
@@ -172,12 +213,7 @@ fn saving_changes_to_an_imported_pack_names_the_pack() {
     h.run_steps(3);
     h.get_by_label("Neon").click();
     h.run_steps(3);
-    h.get_by_role_and_label(Role::TextInput, "VectorCraft file").click();
-    h.get_by_role_and_label(Role::TextInput, "VectorCraft file").type_text("\"C:/icons/v.png\"");
-    h.key_press(egui::Key::Enter);
-    h.run_steps(3);
-    // Enter confirms the path: a path pasted with its quotes loses them.
-    assert_eq!(h.get_by_role_and_label(Role::TextInput, "VectorCraft file").value().as_deref(), Some("C:/icons/v.png"));
+    choose(&mut h, "VectorCraft", "C:/icons/v.png");
     h.get_by_label("Import").click();
     h.run_steps(3);
     assert!(sent.borrow().iter().any(|c| matches!(
@@ -262,16 +298,28 @@ fn the_windows_footer_notice_is_a_polite_live_region() {
 }
 
 #[test]
-fn enter_in_a_tiles_path_field_moves_focus_to_the_next_tile() {
+fn the_keyboard_chooses_a_tiles_file_and_clears_it() {
     let _turn = serial();
     let (mut h, _sent, _told) = harness_with(Settings { notify: false, ..Default::default() });
-    let [first, second] = [0, 1].map(|n| format!("{} file", artcraft_launcher_core::SUITE[n].name));
-    h.get_by_role_and_label(Role::TextInput, &first).click();
-    h.get_by_role_and_label(Role::TextInput, &first).type_text("C:/icons/a.png");
+    *next_pick() = Some("C:/icons/v.png".into());
+    h.get_by_role_and_label(Role::Button, &tile("VectorCraft")).focus();
+    h.run_steps(2);
     h.key_press(egui::Key::Enter);
-    h.run_steps(4);
-    assert!(h.get_by_role_and_label(Role::TextInput, &second).is_focused(), "focus moved to the field of the next app");
-    assert!(!h.get_by_role_and_label(Role::TextInput, &first).is_focused());
+    h.run_steps(3);
+    h.get_by_label("Chosen: v.png");
+    assert_eq!(
+        h.get_by_label("Files added for: VectorCraft").accesskit_node().live(),
+        egui::accesskit::Live::Polite,
+        "a screen reader hears that the file was taken"
+    );
+    // The choice can be taken back; focus goes back to the tile, not to nowhere.
+    h.get_by_label("Clear the file for VectorCraft").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert!(h.query_by_label("Chosen: v.png").is_none(), "the tile keeps the app's own icon again");
+    assert!(h.query_by_label("Clear the file for VectorCraft").is_none());
+    assert!(h.get_by_role_and_label(Role::Button, &tile("VectorCraft")).is_focused());
 }
 
 #[test]
@@ -310,7 +358,7 @@ fn a_refused_import_is_told_in_the_window_and_in_no_toast() {
     assert!(import_is_open(&h), "the window stays open with what was typed");
     assert_eq!(h.query_all_by_label_contains("not square").count(), 1, "the reason shows once, in the window");
     assert!(h.query_by_role(Role::Alert).is_none(), "no toast covers the window's buttons");
-    assert_eq!(h.get_by_role_and_label(Role::TextInput, "VectorCraft file").value().as_deref(), Some("C:/icons/v.png"));
+    h.get_by_label("Chosen: v.png");
     // The window is in reach: one click on Cancel closes it.
     h.get_by_label("Cancel").click();
     h.run_steps(3);
@@ -450,16 +498,19 @@ fn a_tile_scrolled_out_of_view_takes_no_drop() {
         }
     }
     let (mut h, _sent, _told) = harness_with(Settings { notify: false, ..Default::default() });
-    // The last tile in view pushes the first one out of the scrolled body.
-    h.get_by_role_and_label(Role::TextInput, "SoundCraft file").scroll_to_me();
+    // A short window: the last tile in view pushes the first one out of the scrolled body.
+    h.set_size(egui::vec2(1180.0, 640.0));
     h.run_steps(4);
-    let first = h.get_by_role_and_label(Role::TextInput, "PhotoCraft file").rect();
-    let body = h.get_by_role_and_label(Role::TextInput, "SoundCraft file").rect();
-    assert!(first.max.y < body.min.y, "the first tile is above the last one");
+    h.get_by_role_and_label(Role::Button, &tile("SoundCraft")).scroll_to_me();
+    h.run_steps(4);
+    let first = h.get_by_role_and_label(Role::Button, &tile("PhotoCraft")).rect();
+    let hero = h.get_by_label("Import icon pack").rect();
+    assert!(first.max.y < hero.max.y + 40.0, "the first tile is scrolled up under the window's header");
     h.event(egui::Event::PointerMoved(first.center()));
     h.input_mut().dropped_files.push(Arc::new(Dropped));
     h.run_steps(3);
-    assert_eq!(h.get_by_role_and_label(Role::TextInput, "PhotoCraft file").value().unwrap_or_default(), "");
+    h.get_by_label("Not matched to an app: art.png");
+    assert!(h.query_by_label("Chosen: art.png").is_none(), "the hidden tile took the file");
 }
 
 #[test]
@@ -467,7 +518,7 @@ fn a_reopened_window_starts_at_the_top() {
     let _turn = serial();
     let (mut h, _sent, _told) = harness_with(Settings { notify: false, ..Default::default() });
     let top = h.get_by_role_and_label(Role::TextInput, "Pack name").rect().min.y;
-    h.get_by_role_and_label(Role::TextInput, "SoundCraft file").scroll_to_me();
+    h.get_by_role_and_label(Role::Button, &tile("SoundCraft")).scroll_to_me();
     h.run_steps(4);
     assert!(h.get_by_role_and_label(Role::TextInput, "Pack name").rect().min.y < top, "the body scrolled");
     h.get_by_label("Cancel").click();
@@ -532,8 +583,8 @@ mod real_backend {
                         *state = Some(LauncherUi::new(ui.ctx(), Box::new(backend), Settings { notify: false, ..Default::default() }));
                     }
                     if let Some(launcher) = state {
-                        launcher.logic(ui.ctx(), &mut NoHost);
-                        launcher.ui(ui, &mut NoHost);
+                        launcher.logic(ui.ctx(), &mut Shell);
+                        launcher.ui(ui, &mut Shell);
                     }
                 },
                 None,
@@ -565,7 +616,7 @@ mod real_backend {
         h.get_by_label("Import icon pack…").click();
         h.run_steps(4);
         type_into(&mut h, "Pack name", "Contract probe");
-        type_into(&mut h, "PhotoCraft file", &path);
+        choose(&mut h, "PhotoCraft", &path);
         h.get_by_label("Import").click();
         // The backend runs its jobs on this thread: its answer is there on the next frames.
         h.run_steps(4);

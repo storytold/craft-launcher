@@ -575,13 +575,14 @@ stencilcraft	Vinyl, stencil and laser cut studio	卡典西德、模板與雷射�
 	Import icon pack…	匯入圖示包…
 	Import icon pack	匯入圖示包
 	Your own pictures for the app icons	用你自己的圖片作為應用程式圖示
-	Drop PNG files on an app, or type a file path in its field. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	把 PNG 檔拖曳到某個應用程式上，或在它的欄位輸入檔案路徑。以應用程式命名的檔案（例如 photocraft.png）會歸入該應用程式，裝有這類檔案的資料夾也一樣。
+	Click an app to choose its PNG file, or drop PNG files on it. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	點擊某個應用程式來選擇它的 PNG 檔，或把 PNG 檔拖曳到它上面。以應用程式命名的檔案（例如 photocraft.png）會歸入該應用程式，裝有這類檔案的資料夾也一樣。
 	Not matched to an app: {files}	未對應到應用程式：{files}
 	Files added for: {apps}	已為以下應用程式加入檔案：{apps}
 	Icon pack	圖示包
 	New pack	新增圖示包
 	Pack name	圖示包名稱
-	{name} file	{name}的檔案
+	{name}: choose a PNG file	{name}：選擇 PNG 檔
+	Clear the file for {name}	清除 {name} 的檔案
 	Drop to use for {name}	放開以用於{name}
 	Chosen: {file}	已選擇：{file}
 	Not a PNG file	不是 PNG 檔

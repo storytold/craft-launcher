@@ -63,6 +63,11 @@ pub trait Host {
     fn pick_folder(&mut self, _initial: Option<&str>) -> Option<String> {
         None
     }
+    /// Asks for one file whose extension is one of `extensions` (shown as `kind`), starting in
+    /// the folder of `initial`. `None` when the person cancels or the host has no file browser.
+    fn pick_file(&mut self, _initial: Option<&str>, _kind: &str, _extensions: &[&str]) -> Option<String> {
+        None
+    }
     /// The folder a new install of this format goes inside when the person hasn't chosen one, so
     /// the install-folder field can show that folder instead of only saying "System default".
     /// `arch` is the package's architecture when the release names one. `None` when this host

@@ -616,13 +616,14 @@ stencilcraft	Vinyl, stencil and laser cut studio	Vinil-, sablon- és lézervág�
 	Import icon pack…	Ikoncsomag importálása…
 	Import icon pack	Ikoncsomag importálása
 	Your own pictures for the app icons	Saját képeid az alkalmazásikonokhoz
-	Drop PNG files on an app, or type a file path in its field. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	Húzz PNG-fájlokat egy alkalmazásra, vagy írd be a fájl elérési útját a mezőjébe. Az alkalmazásról elnevezett fájl, például a photocraft.png, ahhoz az alkalmazáshoz kerül, és az ilyen fájlokat tartalmazó mappa is.
+	Click an app to choose its PNG file, or drop PNG files on it. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	Kattints egy alkalmazásra a PNG-fájlja kiválasztásához, vagy húzz rá PNG-fájlokat. Az alkalmazásról elnevezett fájl, például a photocraft.png, ahhoz az alkalmazáshoz kerül, és az ilyen fájlokat tartalmazó mappa is.
 	Not matched to an app: {files}	Nem tartozik alkalmazáshoz: {files}
 	Files added for: {apps}	Hozzáadott fájlok ehhez: {apps}
 	Icon pack	Ikoncsomag
 	New pack	Új csomag
 	Pack name	Csomag neve
-	{name} file	{name} fájlja
+	{name}: choose a PNG file	{name}: PNG-fájl kiválasztása
+	Clear the file for {name}	{name} fájljának törlése
 	Drop to use for {name}	Engedd el, hogy ezt használja: {name}
 	Chosen: {file}	Kiválasztva: {file}
 	Not a PNG file	Nem PNG-fájl

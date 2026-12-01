@@ -613,13 +613,14 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio de vinyle, pochoirs et d
 	Import icon pack…	Importer un pack d'icônes…
 	Import icon pack	Importer un pack d'icônes
 	Your own pictures for the app icons	Vos propres images pour les icônes des applications
-	Drop PNG files on an app, or type a file path in its field. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	Déposez des fichiers PNG sur une application, ou saisissez un chemin de fichier dans son champ. Un fichier nommé d'après une application, par exemple photocraft.png, va à cette application, et un dossier de tels fichiers aussi.
+	Click an app to choose its PNG file, or drop PNG files on it. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	Cliquez sur une application pour choisir son fichier PNG, ou déposez des fichiers PNG dessus. Un fichier nommé d'après une application, par exemple photocraft.png, va à cette application, et un dossier de tels fichiers aussi.
 	Not matched to an app: {files}	Sans application correspondante : {files}
 	Files added for: {apps}	Fichiers ajoutés pour : {apps}
 	Icon pack	Pack d'icônes
 	New pack	Nouveau pack
 	Pack name	Nom du pack
-	{name} file	Fichier pour {name}
+	{name}: choose a PNG file	{name} : choisir un fichier PNG
+	Clear the file for {name}	Retirer le fichier pour {name}
 	Drop to use for {name}	Déposer pour l'utiliser pour {name}
 	Chosen: {file}	Choisi : {file}
 	Not a PNG file	Ce n'est pas un fichier PNG

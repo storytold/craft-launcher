@@ -1,9 +1,10 @@
-//! The window that builds or edits an imported icon pack: one tile per app, files dropped on a
-//! tile or typed by path, then Import. The window only collects what the user chose; the backend
-//! checks and stores the pictures (`Command::ImportIconPack`).
+//! The window that builds or edits an imported icon pack: one tile per app, a file chosen in the
+//! file browser (a click on the tile) or dropped on it, then Import. The window only collects what
+//! the user chose; the backend checks and stores the pictures (`Command::ImportIconPack`).
 //!
-//! Invariants: every colour comes from [`Tokens`]; nothing here sends a command, [`IconImport::show`]
-//! hands the command back; a drop never reads file contents, only lists a dropped folder's names.
+//! Invariants: every colour comes from [`Tokens`]; nothing here sends a command or opens the file
+//! browser, [`IconImport::show`] hands that back; a drop never reads file contents, only lists a
+//! dropped folder's names.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -11,23 +12,30 @@ use std::path::{Path, PathBuf};
 
 use artcraft_launcher_core::protocol::Command;
 use artcraft_launcher_core::{CraftApp, IconStyle, SUITE, icons};
-use egui::{Rect, RichText, Ui, vec2};
+use egui::{Color32, Rect, RichText, Sense, Stroke, Ui, vec2};
 
 use crate::i18n::fmt;
 use crate::sheet;
 use crate::theme::{self, Tokens};
-use crate::widgets::{self, Kind};
+use crate::widgets::{self, Glyph, Kind};
 
 /// The width a tile is drawn at, at least.
 const TILE_W: f32 = 250.0;
 const TILE_GAP: f32 = 10.0;
+const TILE_PAD: f32 = 10.0;
 const LOGO: f32 = 40.0;
+/// The side of the button that clears a tile's file, in the tile's top right corner.
+const CLEAR: f32 = 20.0;
+/// What the file browser offers, as a name and extensions: PNG, the only kind the backend takes.
+pub(crate) const PICK_FILTER: (&str, &[&str]) = ("PNG", &["png"]);
 
 /// What the window asks its caller to do.
 pub(crate) enum Act {
     None,
     /// Send this command and wait for `IconPacksChanged`.
     Send(Command),
+    /// Open the file browser for this app's picture, then hand the file to [`IconImport::picked`].
+    Pick(&'static CraftApp),
     /// Close the window.
     Close,
 }
@@ -60,7 +68,7 @@ pub(crate) struct IconImport {
     /// The imported pack being edited; `None` for a new one.
     pack: Option<String>,
     label: String,
-    /// The typed or dropped path of each app's picture, by app id.
+    /// The chosen or dropped file of each app's picture, by app id.
     files: BTreeMap<&'static str, String>,
     /// Where each tile was drawn last frame, for a drop's hit test.
     rects: Vec<(&'static CraftApp, Rect)>,
@@ -143,18 +151,32 @@ impl IconImport {
         }
         let target = pos.and_then(|p| self.tile_at(p));
         let (assigned, mut unmatched) = assign_dropped(&dropped, target, &list_dir);
-        let mut apps: Vec<&str> = Vec::new();
+        let mut taken = Vec::new();
         for (app, path) in assigned {
-            match path.to_str() {
-                Some(path) => {
-                    self.files.insert(app.id, path.to_string());
-                    apps.push(app.name);
-                }
-                None => unmatched.push(path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
+            match path.into_os_string().into_string() {
+                Ok(path) => taken.push((app, path)),
+                Err(path) => unmatched.push(Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
             }
         }
-        self.error = None;
+        self.put(taken, unmatched);
+    }
+
+    /// Where the file browser for `app` starts: at the tile's own file, else at any chosen one.
+    pub(crate) fn pick_start(&self, app: &CraftApp) -> Option<&str> {
+        self.files.get(app.id).or_else(|| self.files.values().next()).map(String::as_str)
+    }
+
+    /// Puts the file chosen in the file browser on `app`'s tile.
+    pub(crate) fn picked(&mut self, app: &'static CraftApp, path: String) {
+        self.put(vec![(app, path)], Vec::new());
+    }
+
+    /// Puts files on their tiles and says so in the footer, with the names that fit no app.
+    fn put(&mut self, files: Vec<(&'static CraftApp, String)>, unmatched: Vec<String>) {
+        let apps: Vec<&str> = files.iter().map(|(app, _)| app.name).collect();
         self.added = (!apps.is_empty()).then(|| fmt(tl!("Files added for: {apps}"), &[("apps", &apps.join(", "))]));
+        self.files.extend(files.into_iter().map(|(app, path)| (app.id, path)));
+        self.error = None;
         self.unmatched = unmatched;
     }
 
@@ -164,11 +186,7 @@ impl IconImport {
             Ok(label) => label,
             Err(problem) => return self.refuse(label_problem(problem).to_string()),
         };
-        let files: Vec<(String, String)> = SUITE
-            .iter()
-            .filter_map(|app| self.files.get(app.id).map(|p| (app.id.to_string(), p.trim().to_string())))
-            .filter(|(_, p)| !p.is_empty())
-            .collect();
+        let files: Vec<(String, String)> = SUITE.iter().filter_map(|app| self.files.get(app.id).map(|p| (app.id.to_string(), p.clone()))).collect();
         if self.pack.is_none() && files.is_empty() {
             return self.refuse(tl!("Add at least one file.").to_string());
         }
@@ -183,7 +201,7 @@ impl IconImport {
         None
     }
 
-    /// Draws the window. Only the tiles' drop targets and the buttons change state or send.
+    /// Draws the window. Only the tiles (a click or a drop) and the buttons change state or send.
     pub(crate) fn show(&mut self, ui: &mut Ui) -> Act {
         let ctx = ui.ctx().clone();
         let t = Tokens::get(&ctx);
@@ -204,15 +222,16 @@ impl IconImport {
         let body_h = (size.y - hero_h - footer_h - 2.0).max(0.0);
         let saved = sheet::accent_scroll(ui, &t, t.accent);
         let mut next_rects = Vec::with_capacity(SUITE.len());
+        let mut pick = None;
         egui::ScrollArea::vertical().id_salt(("icon-import-body", self.opening)).max_height(body_h).auto_shrink([false, true]).show(ui, |ui| {
             *ui.visuals_mut() = saved;
             egui::Frame::new().inner_margin(egui::Margin::same(theme::PAD as i8)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 self.choice_fields(ui);
                 ui.add_space(10.0);
-                ui.add(egui::Label::new(RichText::new(tl!("Drop PNG files on an app, or type a file path in its field. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.")).size(12.0).color(t.muted)).wrap());
+                ui.add(egui::Label::new(RichText::new(tl!("Click an app to choose its PNG file, or drop PNG files on it. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.")).size(12.0).color(t.muted)).wrap());
                 ui.add_space(12.0);
-                self.tiles(ui, hover_tile, &mut next_rects);
+                pick = self.tiles(ui, hover_tile, &mut next_rects);
             });
         });
         self.rects = next_rects;
@@ -231,7 +250,10 @@ impl IconImport {
             ui.add_space(6.0);
             act = self.footer(ui, &t);
         });
-        act
+        match (act, pick) {
+            (Act::None, Some(app)) => Act::Pick(app),
+            (act, _) => act,
+        }
     }
 
     /// The lines above the buttons: what is going on, why it failed, what the last drop did.
@@ -286,85 +308,94 @@ impl IconImport {
         }
     }
 
-    fn tiles(&mut self, ui: &mut Ui, hover_tile: Option<&'static CraftApp>, rects: &mut Vec<(&'static CraftApp, Rect)>) {
+    /// The tiles, row by row. Returns the app whose tile was clicked.
+    fn tiles(&mut self, ui: &mut Ui, hover_tile: Option<&'static CraftApp>, rects: &mut Vec<(&'static CraftApp, Rect)>) -> Option<&'static CraftApp> {
         let columns = (((ui.available_width() + TILE_GAP) / (TILE_W + TILE_GAP)).floor() as usize).max(1);
         let width = ((ui.available_width() - TILE_GAP * (columns - 1) as f32) / columns as f32).floor().max(1.0);
-        let mut focus_next: Option<egui::Id> = None;
-        for (row, apps) in SUITE.chunks(columns).enumerate() {
+        let mut clicked = None;
+        for apps in SUITE.chunks(columns) {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = TILE_GAP;
-                for (column, app) in apps.iter().enumerate() {
+                for app in apps {
                     let hovered = hover_tile.is_some_and(|hover| hover.id == app.id);
-                    let rect = self.tile(ui, app, width, hovered, &mut focus_next, SUITE.get(row * columns + column + 1));
+                    let (rect, pick) = self.tile(ui, app, width, hovered);
+                    if pick {
+                        clicked = Some(app);
+                    }
                     rects.push((app, rect));
                 }
             });
             ui.add_space(TILE_GAP);
         }
-        if let Some(id) = focus_next {
-            ui.memory_mut(|m| m.request_focus(id));
-        }
+        clicked
     }
 
-    /// One app: its logo, name, status and file field. Returns where it was drawn.
-    fn tile(
-        &mut self,
-        ui: &mut Ui,
-        app: &'static CraftApp,
-        width: f32,
-        hovered: bool,
-        focus_next: &mut Option<egui::Id>,
-        next: Option<&CraftApp>,
-    ) -> Rect {
+    /// One app: its logo, name and status. The whole tile is a button that opens the file
+    /// browser; a tile with a chosen file also has a button in its corner that clears it. Returns
+    /// where the tile was drawn and whether it was clicked.
+    fn tile(&mut self, ui: &mut Ui, app: &'static CraftApp, width: f32, hovered: bool) -> (Rect, bool) {
         let t = Tokens::get(ui.ctx());
-        let stroke = if hovered { egui::Stroke::new(2.0, t.accent) } else { t.hairline() };
-        let shown = egui::Frame::new().stroke(stroke).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
-            // The row of tiles runs left to right; one tile's contents run down.
-            ui.vertical(|ui| {
-                ui.set_width(width - 20.0);
-                ui.horizontal(|ui| {
-                    let style = match &self.pack {
-                        Some(pack) if icons::artwork(app.id, pack).is_some() => IconStyle::Pack(pack.as_str().into()),
-                        _ => IconStyle::Default,
-                    };
-                    if let Some(logo) = crate::icons::app(app.id, &style) {
-                        // Decorative: the name beside it says which app this is.
-                        ui.add(egui::Image::new(logo).fit_to_exact_size(vec2(LOGO, LOGO)));
-                    }
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        ui.label(RichText::new(app.name).family(theme::semibold()).color(t.ink_strong));
-                        let (text, colour) = self.status(app, hovered, &t);
-                        ui.add(egui::Label::new(RichText::new(text).size(12.0).color(colour)).wrap());
+        let waiting = self.is_waiting();
+        let (status, colour) = self.status(app, hovered, &t);
+        // The tile senses clicks below its contents, so the clear button on top keeps its own.
+        let button = egui::UiBuilder::new().id_salt(("icon-import-tile", app.id)).sense(Sense::click());
+        let tile = ui
+            .scope_builder(button, |ui| {
+                // Text in the tile is not selectable: a click on it is a click on the tile.
+                ui.style_mut().interaction.selectable_labels = false;
+                let own = ui.response();
+                // The pointer or keyboard focus lights the tile. The accent for a file held over it
+                // is painted over the outline below, so the tile keeps its size.
+                let lit = !waiting && (own.contains_pointer() || own.has_focus());
+                let stroke = if own.has_focus() { Stroke::new(1.0, t.line_strong) } else { t.hairline() };
+                let fill = if lit { t.sunken } else { Color32::TRANSPARENT };
+                egui::Frame::new().fill(fill).stroke(stroke).inner_margin(egui::Margin::same(TILE_PAD as i8)).show(ui, |ui| {
+                    ui.set_width(width - 2.0 * TILE_PAD);
+                    ui.horizontal(|ui| {
+                        let style = match &self.pack {
+                            Some(pack) if icons::artwork(app.id, pack).is_some() => IconStyle::Pack(pack.as_str().into()),
+                            _ => IconStyle::Default,
+                        };
+                        if let Some(logo) = crate::icons::app(app.id, &style) {
+                            // Decorative: the name beside it says which app this is.
+                            ui.add(egui::Image::new(logo).fit_to_exact_size(vec2(LOGO, LOGO)));
+                        }
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            // The name's line leaves the corner free for the clear button; the status
+                            // runs below it.
+                            let name_w = ui.available_width() - CLEAR - 4.0;
+                            ui.scope(|ui| {
+                                ui.set_max_width(name_w);
+                                ui.add(egui::Label::new(RichText::new(app.name).family(theme::semibold()).color(t.ink_strong)).truncate());
+                            });
+                            ui.add(egui::Label::new(RichText::new(&status).size(12.0).color(colour)).wrap());
+                        });
                     });
                 });
-                ui.add_space(6.0);
-                let label = ui.label(RichText::new(fmt(tl!("{name} file"), &[("name", app.name)])).size(12.0).color(t.muted));
-                let id = egui::Id::unique(("icon-import-file", app.id));
-                let mut text = self.files.get(app.id).cloned().unwrap_or_default();
-                let field = ui
-                    .add(
-                        egui::TextEdit::singleline(&mut text)
-                            .id(id)
-                            .hint_text(format!("{}.png", app.id))
-                            .desired_width(f32::INFINITY)
-                            .interactive(!self.is_waiting()),
-                    )
-                    .labelled_by(label.id);
-                // Enter confirms the path (a path copied as text often comes in quotes) and moves on.
-                if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    text = text.trim().trim_matches('"').trim().to_string();
-                    *focus_next = Some(next.map_or(id, |n| egui::Id::unique(("icon-import-file", n.id))));
-                }
-                if text.trim().is_empty() {
-                    self.files.remove(app.id);
-                } else {
-                    self.files.insert(app.id, text);
-                }
-            });
-        });
+            })
+            .response;
+        if hovered {
+            ui.painter().rect_stroke(tile.rect, egui::CornerRadius::ZERO, Stroke::new(2.0, t.accent), egui::StrokeKind::Inside);
+        }
+        tile.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !waiting, fmt(tl!("{name}: choose a PNG file"), &[("name", app.name)])));
+        // The status is the button's description: a screen reader hears what Import will do.
+        ui.ctx().accesskit_node_builder(tile.id, |node| node.set_description(status));
+        let pick = !waiting && tile.clicked();
+        let tile = if waiting { tile } else { tile.on_hover_cursor(egui::CursorIcon::PointingHand) };
+        if self.files.contains_key(app.id) {
+            let corner = Rect::from_min_size(egui::pos2(tile.rect.right() - TILE_PAD - CLEAR, tile.rect.top() + TILE_PAD), vec2(CLEAR, CLEAR));
+            let mut corner_ui = ui.new_child(egui::UiBuilder::new().id_salt(("icon-import-clear", app.id)).max_rect(corner));
+            let tip = fmt(tl!("Clear the file for {name}"), &[("name", app.name)]);
+            if widgets::inline_glyph_button(&mut corner_ui, Glyph::Close, &tip).clicked() && !waiting {
+                self.files.remove(app.id);
+                self.added = None;
+                // The clear button is gone: focus goes back to its tile, not to nowhere.
+                tile.request_focus();
+            }
+        }
         // Only what is on screen takes a drop: a tile scrolled out of view is not under the pointer.
-        shown.response.rect.intersect(ui.clip_rect())
+        (tile.rect.intersect(ui.clip_rect()), pick)
     }
 
     /// What this tile will do on Import, in words (colour is not the only signal).
@@ -372,7 +403,7 @@ impl IconImport {
         if hovered {
             return (fmt(tl!("Drop to use for {name}"), &[("name", app.name)]), t.accent_ink);
         }
-        match self.files.get(app.id).map(|p| p.trim()).filter(|p| !p.is_empty()) {
+        match self.files.get(app.id) {
             Some(path) if icons::is_png(path) => {
                 let name = Path::new(path).file_name().map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned());
                 (fmt(tl!("Chosen: {file}"), &[("file", &name)]), t.good)

@@ -615,13 +615,14 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio für Vinyl, Schablonen u
 	Import icon pack…	Symbolpaket importieren…
 	Import icon pack	Symbolpaket importieren
 	Your own pictures for the app icons	Deine eigenen Bilder für die App-Symbole
-	Drop PNG files on an app, or type a file path in its field. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	Ziehe PNG-Dateien auf eine App oder gib den Dateipfad in ihrem Feld ein. Dateien, die nach einer App benannt sind, etwa photocraft.png, gehen an diese App, ebenso ein Ordner mit solchen Dateien.
+	Click an app to choose its PNG file, or drop PNG files on it. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	Klicke auf eine App, um ihre PNG-Datei zu wählen, oder ziehe PNG-Dateien auf sie. Dateien, die nach einer App benannt sind, etwa photocraft.png, gehen an diese App, ebenso ein Ordner mit solchen Dateien.
 	Not matched to an app: {files}	Keiner App zugeordnet: {files}
 	Files added for: {apps}	Dateien hinzugefügt für: {apps}
 	Icon pack	Symbolpaket
 	New pack	Neues Paket
 	Pack name	Paketname
-	{name} file	Datei für {name}
+	{name}: choose a PNG file	{name}: PNG-Datei wählen
+	Clear the file for {name}	Datei für {name} entfernen
 	Drop to use for {name}	Loslassen, um es für {name} zu verwenden
 	Chosen: {file}	Gewählt: {file}
 	Not a PNG file	Keine PNG-Datei

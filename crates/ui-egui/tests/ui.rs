@@ -5262,7 +5262,9 @@ impl Backend for ImportFake {
     }
 }
 
-type ImportHarness = (Harness<'static, Option<LauncherUi>>, Rc<RefCell<Vec<Command>>>, Rc<RefCell<Vec<Event>>>);
+/// The harness, the commands sent, the events to tell, and the file the file browser hands out
+/// when it opens next (`None`: the user cancels it).
+type ImportHarness = (Harness<'static, Option<LauncherUi>>, Rc<RefCell<Vec<Command>>>, Rc<RefCell<Vec<Event>>>, Rc<RefCell<Option<String>>>);
 
 /// The number the window gave the last import it sent.
 fn last_import_request(sent: &Rc<RefCell<Vec<Command>>>) -> u64 {
@@ -5271,6 +5273,12 @@ fn last_import_request(sent: &Rc<RefCell<Vec<Command>>>) -> u64 {
 }
 
 fn import_harness(import: bool) -> ImportHarness {
+    struct Picker(Rc<RefCell<Option<String>>>);
+    impl Host for Picker {
+        fn pick_file(&mut self, _initial: Option<&str>, _kind: &str, _extensions: &[&str]) -> Option<String> {
+            self.0.borrow_mut().take()
+        }
+    }
     artcraft_launcher_ui_egui::i18n::set_test_lang(artcraft_launcher_ui_egui::i18n::Lang::EN);
     let sent = Rc::new(RefCell::new(Vec::new()));
     let queue = Rc::new(RefCell::new(Vec::new()));
@@ -5284,25 +5292,40 @@ fn import_harness(import: bool) -> ImportHarness {
         clock: Rc::new(Cell::new(NOW)),
     };
     let mut backend = Some(ImportFake { inner, import, events: queue.clone() });
+    let picked = Rc::new(RefCell::new(None));
+    let mut host = Picker(picked.clone());
     let harness = test_harness_builder(egui::Theme::Dark).with_size(egui::vec2(1180.0, 1200.0)).build_ui_state(
         move |ui, state: &mut Option<LauncherUi>| {
             if let Some(backend) = backend.take() {
                 *state = Some(LauncherUi::new(ui.ctx(), Box::new(backend), Settings { notify: false, ..Default::default() }));
             }
             if let Some(launcher) = state {
-                launcher.logic(ui.ctx(), &mut NoHost);
-                launcher.ui(ui, &mut NoHost);
+                launcher.logic(ui.ctx(), &mut host);
+                launcher.ui(ui, &mut host);
             }
         },
         None,
     );
-    (harness, sent, queue)
+    (harness, sent, queue, picked)
+}
+
+/// Clicks `app`'s tile; its file browser hands out `path`.
+fn choose_file(h: &mut Harness<'static, Option<LauncherUi>>, picked: &Rc<RefCell<Option<String>>>, app: &str, path: &str) {
+    *picked.borrow_mut() = Some(path.to_string());
+    h.get_by_role_and_label(egui::accesskit::Role::Button, &format!("{app}: choose a PNG file")).click();
+    h.run_steps(3);
+    assert!(picked.borrow().is_none(), "a click on the {app} tile opened the file browser");
+}
+
+/// What `app`'s tile says it will do on Import (its description).
+fn tile_status(h: &Harness<'static, Option<LauncherUi>>, app: &str) -> Option<String> {
+    h.get_by_role_and_label(egui::accesskit::Role::Button, &format!("{app}: choose a PNG file")).accesskit_node().description()
 }
 
 #[test]
 fn importing_a_pack_by_file_name_sends_it() {
     use egui::accesskit::Role;
-    let (mut h, sent, _) = import_harness(true);
+    let (mut h, sent, _, picked) = import_harness(true);
     h.run_steps(6);
     h.get_by_label("Settings").click();
     h.run_steps(4);
@@ -5313,10 +5336,7 @@ fn importing_a_pack_by_file_name_sends_it() {
     h.get_by_role_and_label(Role::TextInput, "Pack name").click();
     h.get_by_role_and_label(Role::TextInput, "Pack name").type_text("Neon");
     h.run_steps(2);
-    h.get_by_role_and_label(Role::TextInput, "PhotoCraft file").click();
-    h.get_by_role_and_label(Role::TextInput, "PhotoCraft file").type_text("C:/icons/photo.png");
-    h.key_press(egui::Key::Enter);
-    h.run_steps(3);
+    choose_file(&mut h, &picked, "PhotoCraft", "C:/icons/photo.png");
     h.get_by_label("Import").click();
     h.run_steps(3);
     assert!(
@@ -5332,12 +5352,12 @@ fn importing_a_pack_by_file_name_sends_it() {
 
 #[test]
 fn the_import_button_needs_the_capability() {
-    let (mut with, _, _) = import_harness(true);
+    let (mut with, _, _, _) = import_harness(true);
     with.run_steps(6);
     with.get_by_label("Settings").click();
     with.run_steps(4);
     with.get_by_label("Import icon pack…");
-    let (mut h, _, _) = import_harness(false);
+    let (mut h, _, _, _) = import_harness(false);
     h.run_steps(6);
     h.get_by_label("Settings").click();
     h.run_steps(4);
@@ -5371,10 +5391,10 @@ impl egui::DroppedFile for Dropped {
 #[test]
 fn a_file_dropped_on_a_tile_goes_to_that_app_and_the_tile_says_so() {
     use egui::accesskit::Role;
-    let (mut h, sent, _) = import_harness(true);
+    let (mut h, sent, _, _) = import_harness(true);
     open_import_window(&mut h);
-    let field = h.get_by_role_and_label(Role::TextInput, "VectorCraft file").rect();
-    h.event(egui::Event::PointerMoved(field.center()));
+    let tile = h.get_by_role_and_label(Role::Button, "VectorCraft: choose a PNG file").rect();
+    h.event(egui::Event::PointerMoved(tile.center()));
     h.input_mut().hovered_files.push(egui::HoveredFile { path: None, mime: "image/png".into() });
     h.run_steps(3);
     h.get_by_label("Drop to use for VectorCraft");
@@ -5382,8 +5402,8 @@ fn a_file_dropped_on_a_tile_goes_to_that_app_and_the_tile_says_so() {
     // The file's own name says PhotoCraft; the tile it landed on wins.
     h.input_mut().dropped_files.push(std::sync::Arc::new(Dropped("C:/icons/photocraft.png".into())));
     h.run_steps(3);
-    assert_eq!(h.get_by_role_and_label(Role::TextInput, "VectorCraft file").value().as_deref(), Some("C:/icons/photocraft.png"));
-    assert_eq!(h.get_by_role_and_label(Role::TextInput, "PhotoCraft file").value().as_deref().unwrap_or(""), "");
+    assert_eq!(tile_status(&h, "VectorCraft").as_deref(), Some("Chosen: photocraft.png"));
+    assert_eq!(tile_status(&h, "PhotoCraft").as_deref(), Some("Keeps the app's own icon"));
     snapshot(&mut h, "icon-import-dropped");
     h.get_by_role_and_label(Role::TextInput, "Pack name").type_text("Neon");
     h.run_steps(2);
@@ -5397,7 +5417,7 @@ fn a_file_dropped_on_a_tile_goes_to_that_app_and_the_tile_says_so() {
 #[test]
 fn a_refusal_stays_in_the_window_and_a_success_closes_it() {
     use egui::accesskit::Role;
-    let (mut h, sent, events) = import_harness(true);
+    let (mut h, sent, events, picked) = import_harness(true);
     open_import_window(&mut h);
     // A name is required: the window says so in its own words and sends nothing.
     h.get_by_label("Import").click();
@@ -5408,9 +5428,7 @@ fn a_refusal_stays_in_the_window_and_a_success_closes_it() {
     h.get_by_role_and_label(Role::TextInput, "Pack name").click();
     h.get_by_role_and_label(Role::TextInput, "Pack name").type_text("Neon");
     h.run_steps(2);
-    h.get_by_role_and_label(Role::TextInput, "PhotoCraft file").click();
-    h.get_by_role_and_label(Role::TextInput, "PhotoCraft file").type_text("C:/icons/p.png");
-    h.run_steps(2);
+    choose_file(&mut h, &picked, "PhotoCraft", "C:/icons/p.png");
     h.get_by_label("Import").click();
     h.run_steps(3);
     let request = Some(last_import_request(&sent));
@@ -5433,7 +5451,7 @@ fn a_refusal_stays_in_the_window_and_a_success_closes_it() {
 #[test]
 fn escape_closes_the_window_and_returns_focus_to_its_button() {
     use egui::accesskit::Role;
-    let (mut h, _, _) = import_harness(true);
+    let (mut h, _, _, _) = import_harness(true);
     open_import_window(&mut h);
     assert!(h.get_by_role_and_label(Role::TextInput, "Pack name").is_focused(), "the first field takes focus on open");
     h.key_press(egui::Key::Escape);
@@ -5445,32 +5463,33 @@ fn escape_closes_the_window_and_returns_focus_to_its_button() {
 #[test]
 fn the_import_window_exposes_its_controls_as_editable_until_it_waits() {
     use egui::accesskit::Role;
-    let (mut h, _, _) = import_harness(true);
+    let (mut h, _, _, picked) = import_harness(true);
     open_import_window(&mut h);
-    let fields = |h: &Harness<'static, Option<LauncherUi>>| {
-        let mut fields: Vec<_> = SUITE.iter().map(|app| format!("{} file", app.name)).collect();
-        fields.push("Pack name".to_string());
-        fields
-            .into_iter()
-            .map(|label| h.get_by_role_and_label(Role::TextInput, &label).accesskit_node().is_read_only_or_disabled())
+    let name_locked =
+        |h: &Harness<'static, Option<LauncherUi>>| h.get_by_role_and_label(Role::TextInput, "Pack name").accesskit_node().is_read_only_or_disabled();
+    let tiles_off = |h: &Harness<'static, Option<LauncherUi>>| {
+        SUITE
+            .iter()
+            .map(|app| h.get_by_role_and_label(Role::Button, &format!("{}: choose a PNG file", app.name)).accesskit_node().is_disabled())
             .collect::<Vec<_>>()
     };
     let buttons = |h: &Harness<'static, Option<LauncherUi>>| {
         ["Import", "Cancel"].map(|b| h.get_by_role_and_label(Role::Button, b).accesskit_node().is_disabled())
     };
-    assert!(fields(&h).iter().all(|locked| !locked), "every field takes typing");
+    assert!(!name_locked(&h), "the name takes typing");
+    assert!(tiles_off(&h).iter().all(|off| !off), "every tile opens the file browser");
     assert_eq!(buttons(&h), [false, false]);
     assert!(h.query_by_label("Remove pack").is_none(), "a new pack has nothing to remove");
-    // Once the import is sent, the window waits for the answer: its fields stop taking typing and
-    // its Import button is off, so the state is not told by colour alone.
+    // Once the import is sent, the window waits for the answer: its name stops taking typing, its
+    // tiles and its Import button are off, so the state is not told by colour alone.
     h.get_by_role_and_label(Role::TextInput, "Pack name").click();
     h.get_by_role_and_label(Role::TextInput, "Pack name").type_text("Neon");
-    h.get_by_role_and_label(Role::TextInput, "PhotoCraft file").click();
-    h.get_by_role_and_label(Role::TextInput, "PhotoCraft file").type_text("C:/icons/photo.png");
     h.run_steps(2);
+    choose_file(&mut h, &picked, "PhotoCraft", "C:/icons/photo.png");
     h.get_by_label("Import").click();
     h.run_steps(3);
     h.get_by_label("Saving the icon pack…");
-    assert!(fields(&h).iter().all(|locked| *locked), "no field takes typing while the pack is saved");
+    assert!(name_locked(&h), "the name takes no typing while the pack is saved");
+    assert!(tiles_off(&h).iter().all(|off| *off), "no tile opens the file browser while the pack is saved");
     assert_eq!(buttons(&h), [true, false], "Import is off, Cancel stays in reach");
 }

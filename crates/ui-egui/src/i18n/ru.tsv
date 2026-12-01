@@ -611,13 +611,14 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студия винила, тр
 	Import icon pack…	Импортировать набор значков…
 	Import icon pack	Импорт набора значков
 	Your own pictures for the app icons	Ваши собственные изображения для значков приложений
-	Drop PNG files on an app, or type a file path in its field. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	Перетащите файлы PNG на приложение или введите путь к файлу в его поле. Файл с именем приложения, например photocraft.png, попадёт в это приложение, как и папка с такими файлами.
+	Click an app to choose its PNG file, or drop PNG files on it. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	Нажмите на приложение, чтобы выбрать его файл PNG, или перетащите на него файлы PNG. Файл с именем приложения, например photocraft.png, попадёт в это приложение, как и папка с такими файлами.
 	Not matched to an app: {files}	Не отнесено к приложению: {files}
 	Files added for: {apps}	Файлы добавлены для: {apps}
 	Icon pack	Набор значков
 	New pack	Новый набор
 	Pack name	Название набора
-	{name} file	Файл для {name}
+	{name}: choose a PNG file	{name}: выбрать файл PNG
+	Clear the file for {name}	Убрать файл для {name}
 	Drop to use for {name}	Отпустите, чтобы использовать для {name}
 	Chosen: {file}	Выбрано: {file}
 	Not a PNG file	Это не файл PNG

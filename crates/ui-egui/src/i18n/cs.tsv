@@ -583,13 +583,14 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio pro vinyl, šablony a la
 	Import icon pack…	Importovat sadu ikon…
 	Import icon pack	Importovat sadu ikon
 	Your own pictures for the app icons	Vaše vlastní obrázky pro ikony aplikací
-	Drop PNG files on an app, or type a file path in its field. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	Přetáhněte soubory PNG na aplikaci nebo napište cestu k souboru do jejího pole. Soubor pojmenovaný podle aplikace, například photocraft.png, patří této aplikaci, stejně jako složka s takovými soubory.
+	Click an app to choose its PNG file, or drop PNG files on it. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	Klepněte na aplikaci a vyberte její soubor PNG, nebo na ni přetáhněte soubory PNG. Soubor pojmenovaný podle aplikace, například photocraft.png, patří této aplikaci, stejně jako složka s takovými soubory.
 	Not matched to an app: {files}	Nepřiřazeno k žádné aplikaci: {files}
 	Files added for: {apps}	Soubory přidány pro: {apps}
 	Icon pack	Sada ikon
 	New pack	Nová sada
 	Pack name	Název sady
-	{name} file	Soubor pro {name}
+	{name}: choose a PNG file	{name}: vyberte soubor PNG
+	Clear the file for {name}	Zrušit soubor pro {name}
 	Drop to use for {name}	Pusťte pro použití u aplikace {name}
 	Chosen: {file}	Vybráno: {file}
 	Not a PNG file	Není to soubor PNG

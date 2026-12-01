@@ -50,7 +50,7 @@ impl LauncherUi {
             Dialog::LauncherUpdate(r) => modal.show(ctx, |ui| close = self.launcher_update_dialog(ui, r)),
             Dialog::Versions(id) => modal.show(ctx, |ui| close = self.version_dialog(ui, id)),
             Dialog::LaunchFlags { app, flags } => modal.show(ctx, |ui| close = self.launch_flags_dialog(ui, app, flags)),
-            Dialog::IconPackImport => modal.show(ctx, |ui| close = self.icon_import_dialog(ui)),
+            Dialog::IconPackImport => modal.show(ctx, |ui| close = self.icon_import_dialog(ui, host)),
         };
         if self.dialog.as_ref().is_some_and(|active| active.key() != dialog.key()) {
             // A control inside a dialog opened a different one; don't restore the old dialog.
@@ -286,12 +286,19 @@ impl LauncherUi {
         close
     }
 
-    /// The icon pack import window: sends what [`crate::icon_import::IconImport`] asks for and
-    /// returns `true` when the window should close.
-    fn icon_import_dialog(&mut self, ui: &mut egui::Ui) -> bool {
+    /// The icon pack import window: sends what [`crate::icon_import::IconImport`] asks for, opens
+    /// the file browser for a tile, and returns `true` when the window should close.
+    fn icon_import_dialog(&mut self, ui: &mut egui::Ui, host: &mut dyn Host) -> bool {
         match self.icon_import.show(ui) {
             crate::icon_import::Act::None => false,
             crate::icon_import::Act::Close => true,
+            crate::icon_import::Act::Pick(app) => {
+                let (kind, extensions) = crate::icon_import::PICK_FILTER;
+                if let Some(path) = host.pick_file(self.icon_import.pick_start(app), kind, extensions) {
+                    self.icon_import.picked(app, path);
+                }
+                false
+            }
             crate::icon_import::Act::Send(command) => {
                 if let Command::RemoveIconPack { request, pack } = &command {
                     self.pack_removals.push((*request, pack.clone()));
