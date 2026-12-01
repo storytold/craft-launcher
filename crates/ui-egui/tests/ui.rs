@@ -2257,9 +2257,14 @@ fn pinning_an_app_keeps_it_on_top_until_unpinned() {
     h.state_mut().as_mut().unwrap().settings.sort_descending = false;
     h.run_steps(2);
     // Card/row pin button (menu Pin to top is covered by pinned_app_menu_offers_unpin).
+    // Keep the row on screen as the suite gains more cards, then show the full list again.
+    h.state_mut().as_mut().unwrap().set_search_for_test("PhotoCraft");
+    h.run_steps(3);
     h.get_by_label("Pin PhotoCraft to top").click();
     h.run_steps(4);
     assert_eq!(h.state().as_ref().unwrap().settings.pinned, vec!["photocraft".to_string()]);
+    h.state_mut().as_mut().unwrap().set_search_for_test("");
+    h.run_steps(3);
     let ids = h.state().as_ref().unwrap().visible_ids_for_test();
     assert_eq!(ids.first().copied(), Some("photocraft"), "pinned app stays first under Name sort: {ids:?}");
     h.state_mut().as_mut().unwrap().settings.pin_app("filmcraft");
