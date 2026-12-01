@@ -45,8 +45,19 @@ pub struct Http {
     direct_download: ureq::Agent,
     token: Option<String>,
     nightly_mirror: Option<NightlyMirror>,
+    #[cfg(any(test, feature = "test-support"))]
+    test_transport: Option<TestTransport>,
     /// Shared by every clone, so every GitHub API request counts against the one budget.
     budget: std::sync::Arc<crate::github_budget::GitHubBudget>,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+type TestGet = dyn Fn(&str, usize) -> Result<Option<Vec<u8>>, FeedError> + Send + Sync;
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Clone)]
+struct TestTransport {
+    get: std::sync::Arc<TestGet>,
+    requests: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
 }
 
 /// An indeterminate Nightly lookup; a server-supplied backoff applies to every resource kind.
@@ -67,6 +78,12 @@ pub struct FeedError {
     pub throttled: bool,
     /// The server's `Retry-After`, in seconds.
     pub retry_after: Option<i64>,
+}
+
+impl FeedError {
+    pub(crate) fn failed(why: impl Into<String>) -> Self {
+        Self { why: why.into(), throttled: false, retry_after: None }
+    }
 }
 
 /// `http://<loopback host>:<port>` and an optional path: the host must be exactly 127.0.0.1,
@@ -201,7 +218,19 @@ impl Http {
         // to api.github.com.
         let token = std::env::var("ARTCRAFT_LAUNCHER_GITHUB_TOKEN").ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
         let budget = std::sync::Arc::new(crate::github_budget::GitHubBudget::in_memory(crate::github_budget::STABLE));
-        Ok(Self { small, feed, no_redirect, download, direct, direct_download, token, nightly_mirror: None, budget })
+        Ok(Self {
+            small,
+            feed,
+            no_redirect,
+            download,
+            direct,
+            direct_download,
+            token,
+            nightly_mirror: None,
+            #[cfg(any(test, feature = "test-support"))]
+            test_transport: None,
+            budget,
+        })
     }
 
     /// Counts GitHub API requests against `budget` instead of a fresh one.
@@ -221,11 +250,37 @@ impl Http {
         Ok(self)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn with_test_transport(
+        mut self,
+        requests: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+        get: impl Fn(&str, usize) -> Result<Option<Vec<u8>>, FeedError> + Send + Sync + 'static,
+    ) -> Self {
+        self.test_transport = Some(TestTransport { get: std::sync::Arc::new(get), requests });
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_test_transport(&self) -> bool {
+        self.test_transport.is_some()
+    }
+
     fn request<'a>(&'a self, logical: &'a str, default: &'a ureq::Agent) -> Result<(std::borrow::Cow<'a, str>, &'a ureq::Agent), String> {
+        self.intercept_test_request(logical)?;
         match &self.nightly_mirror {
             Some(mirror) => Ok((std::borrow::Cow::Owned(mirror.request_url(logical)?), &mirror.agent)),
             None => Ok((std::borrow::Cow::Borrowed(logical), default)),
         }
+    }
+
+    fn intercept_test_request(&self, logical: &str) -> Result<(), String> {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(transport) = &self.test_transport {
+            transport.requests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(logical.into());
+            return Err("Test transport intercepted the payload; no synthetic program is installed or executed.".into());
+        }
+        let _ = logical;
+        Ok(())
     }
 
     /// This client without the user's GitHub token, for tests that must not depend on the
@@ -298,6 +353,7 @@ impl Http {
     /// ArtCraft's release feed, or why it couldn't be read. Never takes more than ~10 seconds.
     pub fn get_feed(&self, url: &str) -> Result<String, FeedError> {
         let failed = |why: String| FeedError { why, throttled: false, retry_after: None };
+        self.intercept_test_request(url).map_err(failed)?;
         let agent = if is_loopback(url) { &self.direct } else { &self.feed };
         let mut resp =
             agent.get(url).header("Accept", "application/json").call().map_err(|e| failed(format!("{UNREACHABLE} {} ({e})", host(url))))?;
@@ -327,7 +383,7 @@ impl Http {
     pub fn get_bytes(&self, url: &str, max: usize) -> Result<Option<Vec<u8>>, String> {
         let agent = if is_loopback(url) { &self.direct } else { &self.small };
         let (physical, agent) = self.request(url, agent)?;
-        Self::get_bytes_with(agent, physical.as_ref(), max)
+        Self::get_bytes_with(agent, physical.as_ref(), max).map_err(|e| e.why)
     }
 
     /// Nightly-only transport: one bounded decoded body and one elapsed-time budget, including
@@ -337,12 +393,6 @@ impl Http {
     #[cfg(test)]
     pub(crate) fn nightly_get(&self, url: &str, max: usize, timeout: Duration, lookup_now: i64) -> Result<Option<Vec<u8>>, NightlyHttpError> {
         self.nightly_get_as(url, max, timeout, lookup_now, artcraft_launcher_core::release::Priority::Discovery)
-    }
-
-    /// When the launcher's own GitHub budget would let a Nightly request of `priority` go again,
-    /// if it cannot go now. Not a server backoff: nothing persists it.
-    pub(crate) fn nightly_budget_retry_at(&self, priority: artcraft_launcher_core::release::Priority, now: i64) -> Option<i64> {
-        self.budget.next_free(priority, now)
     }
 
     /// [`nightly_get`](Self::nightly_get), with an API request counted against the GitHub budget
@@ -375,6 +425,15 @@ impl Http {
         timeout: Duration,
         receipt_now: impl Fn() -> i64,
     ) -> Result<Option<Vec<u8>>, NightlyHttpError> {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(transport) = &self.test_transport {
+            transport.requests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(url.into());
+            return (transport.get)(url, max).map_err(|error| NightlyHttpError {
+                why: error.why,
+                retry_at: error.retry_after.map(|wait| receipt_now().saturating_add(wait)),
+                over_budget: false,
+            });
+        }
         let started = std::time::Instant::now();
         let failed = |why: String| NightlyHttpError { over_budget: false, why, retry_at: None };
         let api = url.starts_with("https://api.github.com/");
@@ -449,32 +508,46 @@ impl Http {
 
     /// Catalog resources remain on the pinned HTTPS website; redirect responses are refused.
     pub fn get_catalog_bytes(&self, url: &str, max: usize) -> Result<Option<Vec<u8>>, String> {
+        self.get_catalog_feed_bytes(url, max).map_err(|e| e.why)
+    }
+
+    pub(crate) fn get_catalog_feed_bytes(&self, url: &str, max: usize) -> Result<Option<Vec<u8>>, FeedError> {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(transport) = &self.test_transport {
+            transport.requests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(url.into());
+            return (transport.get)(url, max);
+        }
         if !url.starts_with("https://getartcraft.com/") {
-            return Err("catalog resources must use the pinned HTTPS website".into());
+            return Err(FeedError::failed("catalog resources must use the pinned HTTPS website"));
         }
         Self::get_bytes_with(&self.no_redirect, url, max)
     }
 
-    fn get_bytes_with(agent: &ureq::Agent, url: &str, max: usize) -> Result<Option<Vec<u8>>, String> {
-        let mut resp = agent.get(url).call().map_err(|e| format!("{UNREACHABLE} {} ({e})", host(url)))?;
+    fn get_bytes_with(agent: &ureq::Agent, url: &str, max: usize) -> Result<Option<Vec<u8>>, FeedError> {
+        let mut resp = agent.get(url).call().map_err(|e| FeedError::failed(format!("{UNREACHABLE} {} ({e})", host(url))))?;
         match resp.status().as_u16() {
             200 => {
                 let announced = resp.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
-                let too_big = || format!("{} sent more than {max} bytes", host(url));
+                let too_big = || FeedError::failed(format!("{} sent more than {max} bytes", host(url)));
                 if announced.is_some_and(|n| n > max as u64) {
                     return Err(too_big());
                 }
                 let body = read_bytes_capped(&mut resp, max)
-                    .map_err(|e| if e.contains("larger than") { too_big() } else { format!("unreadable answer ({e})") })?;
+                    .map_err(|e| if e.contains("larger than") { too_big() } else { FeedError::failed(format!("unreadable answer ({e})")) })?;
                 Ok(Some(body))
             }
             404 => Ok(None),
-            s => Err(format!("{} answered HTTP {s}", host(url))),
+            s => Err(FeedError {
+                why: format!("{} answered HTTP {s}", host(url)),
+                throttled: s == 429,
+                retry_after: resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|r| r.trim().parse::<i64>().ok()),
+            }),
         }
     }
 
     /// Where `url` redirects to, without following it.
     pub fn redirect_target(&self, url: &str) -> Result<Option<String>, String> {
+        self.intercept_test_request(url)?;
         let resp = self.no_redirect.head(url).call().map_err(|e| format!("{UNREACHABLE} {} ({e})", host(url)))?;
         match resp.status().as_u16() {
             300..=399 => Ok(resp.headers().get("location").and_then(|v| v.to_str().ok()).map(str::to_string)),
@@ -992,6 +1065,16 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn test_transport_intercepts_direct_feed_and_redirect_requests() {
+        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let http = Http::new().unwrap().with_test_transport(requests.clone(), |_, _| Err(FeedError::failed("unexpected transport callback")));
+        let url = "https://example.invalid/feed";
+        assert!(http.get_feed(url).is_err());
+        assert!(http.redirect_target(url).is_err());
+        assert_eq!(*requests.lock().unwrap(), vec![url.to_owned(), url.to_owned()]);
+    }
+
+    #[test]
     fn nightly_test_transport_cannot_change_the_logical_repository_or_escape_its_asset_path() {
         let mirror = NightlyMirror::new("http://127.0.0.1:9021/fixture").unwrap();
         assert_eq!(
@@ -1335,6 +1418,20 @@ pub(crate) mod tests {
         assert!(error.retry_at.is_none());
         assert!(error.why.contains("unreadable") || error.why.contains("couldn't reach"), "{}", error.why);
         worker.join().unwrap();
+    }
+
+    #[test]
+    fn catalog_byte_transport_preserves_429_and_retry_after() {
+        let (base, seen, worker) =
+            nightly_fixture(vec![(Duration::ZERO, nightly_response("429 Too Many Requests", "Retry-After: 1800\r\nContent-Length: 0\r\n", b""))]);
+        let http = Http::new().unwrap();
+        let error = Http::get_bytes_with(&http.direct, &base, 1024).unwrap_err();
+        assert!(error.throttled);
+        assert_eq!(error.retry_after, Some(1800));
+        seen.recv_timeout(Duration::from_secs(2)).unwrap();
+        worker.join().unwrap();
+        // Test transport never changes the production catalog's pinned origin policy.
+        assert!(http.get_catalog_feed_bytes(&base, 1024).is_err());
     }
 
     #[test]

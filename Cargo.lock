@@ -297,7 +297,7 @@ dependencies = [
 
 [[package]]
 name = "artcraft-launcher"
-version = "0.20.3"
+version = "0.20.7"
 dependencies = [
  "artcraft-launcher-core",
  "artcraft-launcher-native",
@@ -322,7 +322,7 @@ dependencies = [
 
 [[package]]
 name = "artcraft-launcher-core"
-version = "0.20.3"
+version = "0.20.7"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -332,22 +332,24 @@ dependencies = [
  "serde_json",
  "sha2",
  "toml 1.1.8+spec-1.1.0",
+ "ureq",
 ]
 
 [[package]]
 name = "artcraft-launcher-mcp"
-version = "0.20.3"
+version = "0.20.7"
 dependencies = [
  "craft-ai-mcp",
 ]
 
 [[package]]
 name = "artcraft-launcher-native"
-version = "0.20.3"
+version = "0.20.7"
 dependencies = [
  "artcraft-launcher-core",
  "craft-ai-agents",
  "craft-flags",
+ "craft-nightly",
  "craft-update",
  "dirs 6.0.0",
  "dunce",
@@ -371,9 +373,10 @@ dependencies = [
 
 [[package]]
 name = "artcraft-launcher-ui-egui"
-version = "0.20.3"
+version = "0.20.7"
 dependencies = [
  "artcraft-launcher-core",
+ "artcraft-launcher-native",
  "craft-font-manager",
  "craft-font-store",
  "craft-host",
@@ -398,7 +401,7 @@ dependencies = [
 
 [[package]]
 name = "artcraft-launcher-web"
-version = "0.20.3"
+version = "0.20.7"
 dependencies = [
  "artcraft-launcher-core",
  "artcraft-launcher-ui-egui",
@@ -1384,6 +1387,14 @@ dependencies = [
  "egui",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "craft-nightly"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=1f6c3a21f85ed96f8fd4ddd5a959d4e1edbedb24#1f6c3a21f85ed96f8fd4ddd5a959d4e1edbedb24"
+dependencies = [
+ "winsafe",
 ]
 
 [[package]]
@@ -7895,8 +7906,9 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.20.3"
+version = "0.20.7"
 dependencies = [
+ "image",
  "jiff",
  "semver",
  "tempfile",

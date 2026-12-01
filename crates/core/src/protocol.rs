@@ -29,6 +29,14 @@ pub enum Command {
     Install {
         app: String,
     },
+    /// A Developer Build `Install`/`Update` for exactly the build the person was shown (`offer` is
+    /// the `Latest` release on its card). Refused before anything is reserved or fetched when
+    /// the current offer differs in any way (tag, packages, checksums, sizes, addresses). Stable
+    /// backends refuse it; `Install` keeps its app-only meaning for every channel.
+    InstallOffer {
+        app: String,
+        offer: Box<Release>,
+    },
     /// Install or update every app in `apps` together: their downloads run as for [`Command::Install`],
     /// but where the platform needs a permission prompt (polkit on Linux, elevation on Windows)
     /// the batch shares one prompt instead of one per app. Apps already running a job are left out.
@@ -184,9 +192,40 @@ pub enum LatestRelease {
 pub struct NightlyStatus {
     pub attempted_at: Option<i64>,
     pub verified_at: Option<i64>,
+    /// Catalog/discovery retry deadline; may gate the page-wide refresh controls.
     pub retry_at: Option<i64>,
+    /// This build’s verification wait, never a gate on catalog refresh or other apps.
+    pub verification_retry_at: Option<i64>,
+    /// Inclusive lower eligibility bound from the signed catalog's reconciliation, independent of
+    /// lookup time: a clock before it (after rollback) is not current.
+    pub valid_from: Option<i64>,
+    /// Inclusive eligibility bound from the record and signed catalog, independent of lookup time.
+    pub valid_until: Option<i64>,
     pub stale: bool,
     pub message: Option<String>,
+}
+
+impl NightlyStatus {
+    /// Fallback freshness window; a signed source may impose an earlier eligibility bound.
+    pub const FRESH_FOR: i64 = 6 * 60 * 60;
+
+    pub fn current_verified_at(&self, now: i64) -> Option<i64> {
+        self.verified_at.filter(|&at| {
+            !self.stale
+                && now >= at
+                && now.saturating_sub(at) < Self::FRESH_FOR
+                && self.valid_from.is_none_or(|from| now >= from)
+                && self.valid_until.is_none_or(|until| now <= until)
+        })
+    }
+}
+
+/// An operation in the separate Nightly context; Open has no progress phase.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NightlyOperation {
+    Open,
+    Install,
+    Uninstall,
 }
 
 /// What a running job is doing.
@@ -367,11 +406,28 @@ pub enum Event {
         app: String,
         result: Result<String, String>,
     },
+    /// A reserved Nightly job ended. Queued before another job for the same app can start.
+    NightlyJobFinished {
+        app: String,
+        operation: NightlyOperation,
+        result: Result<String, String>,
+    },
+    /// The request never acquired a reservation and does not own progress.
+    NightlyJobRefused {
+        app: String,
+        operation: NightlyOperation,
+        error: String,
+    },
     /// A short status toast that is not tied to an install/uninstall job phase
     /// (e.g. creating a desktop shortcut). Does not clear `Progress` state.
     Notice {
         app: String,
         result: Result<String, String>,
+    },
+    /// Showing the installed Nightly copy failed. This side action does not own a job phase.
+    NightlyRevealFailed {
+        app: String,
+        error: String,
     },
     /// One picture of an app's details page, or why it couldn't be had (offline, not published,
     /// not a JPEG). `key` is the [`crate::details::Shot::key`].
@@ -383,6 +439,12 @@ pub enum Event {
     NightlyStatus {
         app: String,
         status: NightlyStatus,
+    },
+    /// A sweep could not load/store scheduling metadata, or that same condition recovered.
+    /// This does not resolve other storage or ownership refusals.
+    NightlyScheduling {
+        app: String,
+        result: Result<(), String>,
     },
     CheckStarted,
     CheckFinished {

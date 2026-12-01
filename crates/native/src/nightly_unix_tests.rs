@@ -611,7 +611,7 @@ fn cadcraft_linux_layout_requires_its_script_and_binary_and_refuses_other_conten
     let cadcraft = cadcraft_linux();
     let files = |extra: &[&str]| {
         let mut files = vec![PathBuf::from("cadcraft"), PathBuf::from("cadcraft-bin")];
-        files.extend(cadcraft.badge().map(Path::to_path_buf));
+        files.extend(cadcraft.badge());
         files.push(PathBuf::from("LICENSE"));
         files.extend(extra.iter().map(PathBuf::from));
         files
@@ -624,7 +624,7 @@ fn cadcraft_linux_layout_requires_its_script_and_binary_and_refuses_other_conten
     assert!(missing("cadcraft-bin").is_err(), "missing the program the launcher script starts");
     assert!(missing("cadcraft").is_err(), "missing the entrypoint the Launcher opens");
     if let Some(badge) = cadcraft.badge() {
-        assert!(files(&[]).iter().any(|file| file == badge));
+        assert!(files(&[]).iter().any(|file| file == &badge));
         assert!(missing(badge.to_str().unwrap()).is_err(), "missing the declared badge");
     }
     for unwanted in ["helper", "sub/cadcraft", "photocraft-nightly.png", "portable.txt"] {
@@ -776,7 +776,7 @@ fn mac_stable_fence_keeps_photo_crafts_old_list_and_uses_each_apps_own_names() {
     // Its own row admits it on macOS, under its own bundle and display name, and the plist key
     // stays derived from that name rather than guessed per app.
     let cad = crate::nightly_profile::for_app(CraftApp::by_id("cadcraft").unwrap(), Platform { os: Os::MacOs, arch: Arch::Arm64 }).unwrap();
-    assert_eq!(cad.bundle(), Some(("CADCraft Nightly.app", "ai.storyteller.cadcraft.nightly")));
+    assert_eq!(cad.bundle(), Some(("CADCraft Nightly.app".into(), "ai.storyteller.cadcraft.nightly".into())));
     assert_eq!(mac_version_key("PhotoCraft"), "PhotoCraftVersion");
     assert_eq!(mac_version_key("CADCraft"), "CADCraftVersion");
 }
@@ -788,4 +788,114 @@ fn xdg_roots_use_the_home_default_for_unset_empty_and_relative_values() {
         assert_eq!(xdg_root(value.map(Into::into), home, ".local/state"), home.join(".local/state"), "{value:?}");
     }
     assert_eq!(xdg_root(Some("/srv/state".into()), home, ".local/state"), PathBuf::from("/srv/state"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn nightly_appimage_install_update_validate_approve_and_remove_transact_cleanly() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let paths = Paths::under(&root).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+    let adapter = Adapter::PhotoCraftLinuxV1;
+    let v1 = "1.0.0-nightly.20261120.10.1.gabcdefabcdef";
+    let v2 = "1.0.0-nightly.20261121.20.1.gabcdefabcdef";
+
+    let mut elf_v1 = vec![0u8; 64];
+    elf_v1[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+    elf_v1[16..20].copy_from_slice(&[2, 0, 62, 0]);
+    let mut elf_v2 = elf_v1.clone();
+    elf_v2[63] = 2;
+
+    let src_v1 = root.join("src-v1.AppImage");
+    let src_v2 = root.join("src-v2.AppImage");
+    std::fs::write(&src_v1, &elf_v1).unwrap();
+    std::fs::write(&src_v2, &elf_v2).unwrap();
+    let sha_v1 = crate::http::sha256_file(&src_v1).unwrap();
+    let sha_v2 = crate::http::sha256_file(&src_v2).unwrap();
+
+    // Fresh install commits the single private AppImage under paths.apps().join("photocraft").
+    let lease = crate::nightly_transaction::Lease::acquire(&paths, adapter).unwrap();
+    let rec_v1 = install_appimage(
+        Package { adapter, file: &src_v1, version: v1, previous: None, paths: &paths, archive_sha256: sha_v1.clone(), lease: Some(&lease) },
+        &mut |rec| lease.publish(None, Some(rec)).map(|_| ()),
+    )
+    .unwrap();
+    assert_eq!(rec_v1.kind, artcraft_launcher_core::PackageKind::AppImage);
+    assert_eq!(rec_v1.path, paths.apps().join("photocraft/photocraft-nightly.AppImage"));
+    assert_eq!(rec_v1.files, vec![rec_v1.path.clone()]);
+    assert_eq!(std::fs::read(&rec_v1.path).unwrap(), elf_v1);
+    assert!(validate_record(adapter, &paths, &rec_v1).is_ok());
+    assert!(approve(adapter, &paths, &rec_v1).is_ok());
+    assert!(
+        validate_layout_for_kind(adapter, artcraft_launcher_core::PackageKind::AppImage, &[PathBuf::from("photocraft-nightly.AppImage")]).is_ok()
+    );
+    assert!(validate_layout_for_kind(adapter, artcraft_launcher_core::PackageKind::AppImage, &[PathBuf::from("other.AppImage")]).is_err());
+
+    // Update replaces the AppImage in place using the existing record.
+    let rec_v2 = install_appimage(
+        Package { adapter, file: &src_v2, version: v2, previous: Some(&rec_v1), paths: &paths, archive_sha256: sha_v2, lease: Some(&lease) },
+        &mut |rec| lease.publish(Some(&rec_v1), Some(rec)).map(|_| ()),
+    )
+    .unwrap();
+    assert_eq!(rec_v2.version, v2);
+    assert_eq!(std::fs::read(&rec_v2.path).unwrap(), elf_v2);
+
+    // Non-executable or wrong-path AppImage records are refused by validate_record and approve.
+    std::fs::set_permissions(&rec_v2.path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(validate_record(adapter, &paths, &rec_v2).is_err());
+    assert!(approve(adapter, &paths, &rec_v2).is_err());
+    std::fs::set_permissions(&rec_v2.path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut bad_files = rec_v2.clone();
+    bad_files.files.push(paths.apps().join("photocraft/extra"));
+    assert!(validate_record(adapter, &paths, &bad_files).is_err());
+
+    // Error paths: empty file, non-ELF file, and non-Linux adapter are refused cleanly.
+    let empty = root.join("empty.AppImage");
+    std::fs::write(&empty, b"").unwrap();
+    let empty_sha = crate::http::sha256_file(&empty).unwrap();
+    assert!(
+        install_appimage(
+            Package { adapter, file: &empty, version: v2, previous: Some(&rec_v2), paths: &paths, archive_sha256: empty_sha, lease: Some(&lease) },
+            &mut |_| Ok(()),
+        )
+        .is_err()
+    );
+    let not_elf = root.join("not-elf.AppImage");
+    std::fs::write(&not_elf, b"not an elf binary").unwrap();
+    let not_elf_sha = crate::http::sha256_file(&not_elf).unwrap();
+    assert!(
+        install_appimage(
+            Package {
+                adapter,
+                file: &not_elf,
+                version: v2,
+                previous: Some(&rec_v2),
+                paths: &paths,
+                archive_sha256: not_elf_sha,
+                lease: Some(&lease)
+            },
+            &mut |_| Ok(()),
+        )
+        .is_err()
+    );
+    assert!(
+        install_appimage(
+            Package {
+                adapter: Adapter::PhotoCraftWindowsV1,
+                file: &src_v1,
+                version: v1,
+                previous: None,
+                paths: &paths,
+                archive_sha256: sha_v1,
+                lease: None,
+            },
+            &mut |_| Ok(()),
+        )
+        .is_err()
+    );
+
+    // Transactional removal removes the private AppImage and leaves profiles intact.
+    drop(lease);
+    remove_with_checkpoints(adapter, &rec_v2, &paths, &mut |_| Ok(())).unwrap();
+    assert!(!rec_v2.path.exists());
 }

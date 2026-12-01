@@ -44,7 +44,12 @@ fn every_app_is_verified_within_six_hours_under_the_developers_budget() {
     for _ in 0..6 {
         let chosen = state.begin(&keys, &installed, now, false, true);
         let mut refused = false;
+        let mut used = 0;
         for key in &chosen {
+            if !reserve_fallback(false, false, &mut used) {
+                state.defer(key);
+                continue;
+            }
             if refused || budget.take(Priority::Discovery, now).is_err() {
                 refused = true;
                 refusals += 1;
@@ -52,6 +57,7 @@ fn every_app_is_verified_within_six_hours_under_the_developers_budget() {
                 assert_eq!(state.records.get(key).and_then(|record| record.attempted_at), None, "a refusal leaves the key where it was");
                 continue;
             }
+            state.attempt(key, now);
             state.outcome(key, now, &Outcome::NoCompatibleBuild);
         }
         state.finish();
@@ -91,10 +97,15 @@ fn a_sweep_takes_installed_first_then_never_attempted_then_the_longest_waiting()
     }
     assert_eq!(state.begin(&keys, &installed, NOW, false, true), vec!["installed", "never", "stale", "fresh"]);
     state.finish();
-    // An automatic sweep stops at its three-app discovery allowance.
+    // Catalog discovery can inspect every due app; only fallback uses the old three-app allowance.
     let mut state = State::default();
     let keys: Vec<String> = ["a", "b", "c", "d", "e"].iter().map(|key| key.to_string()).collect();
-    assert_eq!(state.begin(&keys, &BTreeSet::new(), NOW, false, true), vec!["a", "b", "c"]);
+    assert_eq!(state.begin(&keys, &BTreeSet::new(), NOW, false, true), vec!["a", "b", "c", "d", "e"]);
+    let mut used = 0;
+    assert!((0..3).all(|_| reserve_fallback(false, false, &mut used)));
+    assert!(!reserve_fallback(false, false, &mut used));
+    assert!(reserve_fallback(false, true, &mut used));
+    assert!(reserve_fallback(true, false, &mut used));
 }
 
 #[test]
@@ -102,9 +113,11 @@ fn a_deferred_key_keeps_its_place_and_finish_forgets_its_old_values() {
     let installed = BTreeSet::new();
     let keys: Vec<String> = ["a", "b", "c", "d"].iter().map(|key| key.to_string()).collect();
     let mut state = State::default();
-    assert_eq!(state.begin(&keys, &installed, NOW, false, true), vec!["a", "b", "c"]);
+    assert_eq!(state.begin(&keys, &installed, NOW, false, true), vec!["a", "b", "c", "d"]);
+    state.attempt("a", NOW);
     state.defer("b");
     state.defer("c");
+    state.defer("d");
     assert_eq!(state.records.get("b").and_then(|record| record.attempted_at), None, "the refusal never happened");
     assert!(state.deferred_from.contains_key("b"), "the sweep remembers what it stamped");
     state.finish();
@@ -181,7 +194,7 @@ fn invalidate_forgets_a_sweeps_deferred_snapshot() {
     state.defer("a");
     let record = state.records.get("a").unwrap();
     assert!(!record.complete, "a deferral cannot revive a record across a generation change");
-    assert_eq!(record.attempted_at, Some(NOW), "and it does not restore the older attempt either");
+    assert_eq!(record.attempted_at, None, "the unstarted app remains due");
 }
 
 #[test]
@@ -201,9 +214,16 @@ fn persisted_scheduling_keys_keep_each_apps_existing_identity() {
     let cad = CraftApp::by_id("cadcraft").unwrap();
     assert_eq!(key(cad, Platform { os: Os::Linux, arch: Arch::X64 }), "craft-nightly/v1:storytold/cadcraft:cadcraft:Linux:X64:CADCraftLinuxV1");
     assert_eq!(key(cad, Platform { os: Os::Windows, arch: Arch::X64 }), "craft-nightly/v1:storytold/cadcraft:cadcraft:Windows:X64:CADCraftWindowsV1");
-    // An app with no Nightly row keeps its one shared unsupported identity, as before the table.
     let pdf = CraftApp::by_id("pdfcraft").unwrap();
-    assert_eq!(key(pdf, Platform { os: Os::Linux, arch: Arch::X64 }), "craft-nightly/v1:storytold/pdfcraft:pdfcraft:Linux:X64:unsupported");
+    assert_eq!(key(pdf, Platform { os: Os::Linux, arch: Arch::X64 }), "craft-nightly/v1:storytold/pdfcraft:pdfcraft:Linux:X64:PdfCraftLinuxV1");
+    let ca = CraftApp::by_id("craft-anything").unwrap();
+    assert_eq!(
+        key(ca, Platform { os: Os::Linux, arch: Arch::X64 }),
+        "craft-nightly/v1:storytold/craft-anything:craft-anything:Linux:X64:CraftAnythingLinuxV1"
+    );
+    // An app with no Nightly adapter keeps its one shared unsupported identity.
+    let solid = CraftApp::by_id("solidcraft").unwrap();
+    assert_eq!(key(solid, Platform { os: Os::Linux, arch: Arch::X64 }), "craft-nightly/v1:tangency-labs/solidcraft:solidcraft:Linux:X64:unsupported");
 }
 
 /// Entirely synthetic metadata/body fixture; its payload is never downloaded or executed.
@@ -435,13 +455,15 @@ fn metadata_keeps_attempt_and_verified_success_distinct_without_body_or_token_ca
     let key = key(app(), platform());
     let mut state = State::default();
     assert_eq!(state.begin(std::slice::from_ref(&key), &Default::default(), NOW, false, true).as_slice(), std::slice::from_ref(&key));
+    state.attempt(&key, NOW);
     state.persist_outcome(&paths, &key, NOW, &Outcome::Verified(Box::new(verified(20)))).unwrap();
     state.finish();
     assert!(state.fresh(&key, NOW));
     let later = NOW + EVERY;
     assert!(!state.begin(std::slice::from_ref(&key), &Default::default(), later, false, true).is_empty());
+    state.attempt(&key, later);
     let error = Outcome::Indeterminate(NightlyHttpError { over_budget: false, why: "offline".into(), retry_at: Some(later + 120) });
-    let record = state.persist_outcome(&paths, &key, later, &error).unwrap();
+    let (record, _) = state.persist_outcome(&paths, &key, later, &error).unwrap();
     state.finish();
     assert_eq!(record.attempted_at, Some(later));
     assert_eq!(record.verified_at, Some(NOW));
@@ -463,17 +485,21 @@ fn six_hour_boundaries_manual_coalescing_and_clock_rollback_are_explicit() {
     let mut state = State::default();
     assert!(state.begin(std::slice::from_ref(&key), &Default::default(), NOW, false, false).is_empty());
     assert!(!state.begin(std::slice::from_ref(&key), &Default::default(), NOW, false, true).is_empty());
+    state.attempt(&key, NOW);
     state.finish();
     assert!(state.begin(std::slice::from_ref(&key), &Default::default(), NOW + EVERY - 1, false, true).is_empty());
     assert!(state.begin(std::slice::from_ref(&key), &Default::default(), NOW + 59, true, true).is_empty());
     assert!(!state.begin(std::slice::from_ref(&key), &Default::default(), NOW + 60, true, true).is_empty());
+    state.attempt(&key, NOW + 60);
     state.finish();
     assert!(!state.begin(std::slice::from_ref(&key), &Default::default(), NOW + 60 + EVERY, false, true).is_empty());
+    state.attempt(&key, NOW + 60 + EVERY);
     state.finish();
     assert!(
         !state.begin(std::slice::from_ref(&key), &Default::default(), NOW - 60, false, true).is_empty(),
         "future attempts are stale after rollback"
     );
+    state.attempt(&key, NOW - 60);
     state.finish();
     state.outcome(&key, NOW, &Outcome::Indeterminate(NightlyHttpError { over_budget: false, why: "limited".into(), retry_at: Some(NOW + 120) }));
     assert!(
@@ -784,4 +810,692 @@ fn shared_selection_unconfigured_platform_lookup_refuses_before_any_network_body
     );
     assert!(matches!(result, Outcome::Indeterminate(_)));
     assert_eq!(requests, 0);
+}
+
+#[test]
+fn signed_catalog_selects_all_due_apps_without_the_fallback_cap() {
+    let keys: Vec<_> = (0..15).map(|index| format!("app-{index:02}")).collect();
+    let mut state = State::default();
+    assert_eq!(state.begin(&keys, &BTreeSet::new(), NOW, false, true), keys);
+}
+
+pub(crate) fn catalog_fixture(tag: &str, linux: bool) -> (artcraft_launcher_core::feed::Feed, String, Vec<u8>) {
+    use artcraft_launcher_core::feed::{Feed, FeedApp, FeedRelease};
+    let (item, url, body) = candidate(tag, linux);
+    let release = artcraft_launcher_core::release::parse_github_release(&item.to_string(), app().repo).unwrap();
+    let feed = Feed {
+        channel_aware: true,
+        last_fetched: Some(NOW),
+        apps: [(
+            app().id.into(),
+            FeedApp {
+                repo: Some(app().repo.into()),
+                fetched_at: Some(NOW),
+                nightly: Some(FeedRelease {
+                    tag: release.tag,
+                    published_at: release.published_at,
+                    reconciled_at: Some(NOW),
+                    prerelease: true,
+                    assets: release.assets.into_iter().map(|a| (a.name, a.size, a.url, a.sha256)).collect(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )]
+        .into(),
+        ..Default::default()
+    };
+    (feed, url, body)
+}
+
+#[test]
+fn complete_catalog_candidate_uses_only_descriptor_then_reuses_same_verified_identity() {
+    let (feed, descriptor_url, body) = catalog_fixture(&tag(20), true);
+    // The fixture represents an already verified signed document. Signature verification is
+    // separately tested at the ingestion boundary; this tests the native selection boundary.
+    let release = catalog_candidate(&feed, app(), NOW + 1, None).unwrap();
+    let mut calls = Vec::new();
+    let verified = verify_catalog(
+        app(),
+        platform(),
+        NOW + 1,
+        (release.clone(), None),
+        &mut |url, _, _, _| {
+            calls.push(url.to_owned());
+            Ok(Some(body.clone()))
+        },
+        &|| Duration::ZERO,
+        &|| true,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(calls, [descriptor_url]);
+    assert_eq!(verified.release().tag, tag(20));
+    let again = verify_catalog(
+        app(),
+        platform(),
+        NOW + 2,
+        (release, Some(&verified)),
+        &mut |_, _, _, _| panic!("unchanged catalog needs no GitHub request"),
+        &|| Duration::ZERO,
+        &|| true,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(again.release().tag, tag(20));
+}
+
+#[test]
+fn stale_missing_or_incomplete_catalog_and_a_newer_remembered_tag_require_github() {
+    let (mut feed, _, _) = catalog_fixture(&tag(20), true);
+    assert!(catalog_candidate(&feed, app(), NOW + 2 * 3600 + 1, None).is_none());
+    assert!(catalog_candidate(&feed, app(), NOW + 1, Some(&tag(30))).is_none());
+    feed.apps.get_mut(app().id).unwrap().nightly.as_mut().unwrap().published_at = None;
+    assert!(catalog_candidate(&feed, app(), NOW + 1, None).is_none());
+    feed.apps.get_mut(app().id).unwrap().nightly = None;
+    assert!(catalog_candidate(&feed, app(), NOW + 1, None).is_none());
+}
+
+#[test]
+fn catalog_without_the_current_platform_target_is_not_authoritative_absence() {
+    let (feed, _, body) = catalog_fixture(&tag(20), false);
+    let release = catalog_candidate(&feed, app(), NOW + 1, None).unwrap();
+    let selected =
+        verify_catalog(app(), platform(), NOW + 1, (release, None), &mut |_, _, _, _| Ok(Some(body.clone())), &|| Duration::ZERO, &|| true).unwrap();
+    assert!(selected.is_none(), "caller must fall back to other GitHub candidates");
+}
+
+#[test]
+fn catalog_uses_each_admitted_app_and_platform_row() {
+    use artcraft_launcher_core::feed::{Feed, FeedApp, FeedRelease};
+    let mut checked = 0;
+    for app in artcraft_launcher_core::hosted_catalog::apps().iter().filter(|app| app.has_separate_nightly_channel()) {
+        for (platform, os, arch, format, suffix) in [
+            (Platform { os: Os::Linux, arch: Arch::X64 }, "linux", "x86_64", "tar_gz", "linux-x86_64-nightly.tar.gz"),
+            (Platform { os: Os::MacOs, arch: Arch::Arm64 }, "macos", "aarch64", "portable_zip", "macos-aarch64-nightly.zip"),
+            (Platform { os: Os::Windows, arch: Arch::X64 }, "windows", "x86_64", "portable_zip", "windows-x86_64-nightly.zip"),
+        ] {
+            let adapter = crate::nightly_profile::admit_new(app, platform).unwrap();
+            let tag = tag(20);
+            let version = version::parse(&tag).unwrap();
+            let prefix = format!("https://github.com/{}/releases/download/{tag}/", app.repo);
+            let name = format!("{}-{version}-{suffix}", app.id);
+            let url = format!("{prefix}{name}");
+            let sha = "a".repeat(64);
+            let mut artifact = json!({"target":{"os":os,"arch":arch,"format":format}, "asset":{"name":name,"url":url,"size":123,"sha256":sha},"isolation":{"package_identity":format!("ai.storyteller.{}.nightly",app.id),"profile_contract":"nightly","profile_version":1,"associations":"none"}});
+            let mut assets = vec![(name.clone(), 123, url, Some(sha))];
+            if os == "linux" {
+                let signature = format!("{name}.asc");
+                let url = format!("{prefix}{signature}");
+                let sha = "b".repeat(64);
+                artifact["signature"] = json!({"name":signature,"url":url,"size":123,"sha256":sha});
+                assets.push((signature, 123, url, Some(sha)));
+            }
+            let descriptor = serde_json::to_vec(&json!({"schema":"craft-nightly/v2","channel":"nightly","app":app.id,"repository":app.repo,"tag":tag,"source_commit":"abcdefabcdefabcdefabcdefabcdefabcdefabcd","published_at":NOW,"artifacts":[artifact]})).unwrap();
+            let descriptor_url = format!("{prefix}NIGHTLY.json");
+            assets.push(("NIGHTLY.json".into(), descriptor.len() as u64, descriptor_url.clone(), Some(format!("{:x}", Sha256::digest(&descriptor)))));
+            let feed = Feed {
+                channel_aware: true,
+                last_fetched: Some(NOW),
+                apps: [(
+                    app.id.into(),
+                    FeedApp {
+                        repo: Some(app.repo.into()),
+                        fetched_at: Some(NOW),
+                        nightly: Some(FeedRelease {
+                            tag,
+                            published_at: Some(NOW),
+                            reconciled_at: Some(NOW),
+                            prerelease: true,
+                            assets,
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    },
+                )]
+                .into(),
+                ..Default::default()
+            };
+            let release = catalog_candidate(&feed, app, NOW + 1, None).unwrap();
+            let result = verify_catalog(
+                app,
+                platform,
+                NOW + 1,
+                (release, None),
+                &mut |url, _, _, _| {
+                    assert_eq!(url, descriptor_url);
+                    Ok(Some(descriptor.clone()))
+                },
+                &|| Duration::ZERO,
+                &|| true,
+            )
+            .unwrap()
+            .unwrap();
+            assert_eq!(result.adapter(), adapter);
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 3 * artcraft_launcher_core::hosted_catalog::apps().iter().filter(|app| app.has_separate_nightly_channel()).count());
+}
+
+#[test]
+fn catalog_first_lookup_preserves_fallback_selection_and_the_request_allowance() {
+    let (feed, descriptor_url, body) = catalog_fixture(&tag(20), true);
+    let release = catalog_candidate(&feed, app(), NOW + 1, None).unwrap();
+    let mut used = DISCOVERY_PER_SWEEP;
+    let mut calls = Vec::new();
+    let answer = lookup_prefer_catalog(
+        app(),
+        platform(),
+        NOW + 1,
+        LookupPolicy {
+            candidate: Some(release.clone()),
+            previous: None,
+            backoff: None,
+            github_blocked: false,
+            before_lookup: &mut || Ok(()),
+            manual: false,
+            installed: false,
+            fallback_used: &mut used,
+        },
+        &mut |url, _, _, _| {
+            calls.push(url.to_owned());
+            Ok(Some(body.clone()))
+        },
+        &|| Duration::ZERO,
+        &|| true,
+    )
+    .unwrap();
+    assert_eq!(answer.1, Origin::ArtCraftApi);
+    let Outcome::Verified(verified) = answer.0 else { panic!("catalog candidate must verify") };
+    assert_eq!(calls, [descriptor_url]);
+    assert_eq!(used, DISCOVERY_PER_SWEEP);
+    let answer = lookup_prefer_catalog(
+        app(),
+        platform(),
+        NOW + 2,
+        LookupPolicy {
+            candidate: Some(release),
+            previous: Some(&verified),
+            backoff: None,
+            github_blocked: false,
+            before_lookup: &mut || Ok(()),
+            manual: false,
+            installed: false,
+            fallback_used: &mut used,
+        },
+        &mut |_, _, _, _| panic!("unchanged candidate needs no request"),
+        &|| Duration::ZERO,
+        &|| true,
+    )
+    .unwrap();
+    assert!(matches!(answer, (Outcome::Verified(_), Origin::ArtCraftApi)));
+    assert!(
+        lookup_prefer_catalog(
+            app(),
+            platform(),
+            NOW + 2,
+            LookupPolicy {
+                candidate: None,
+                previous: None,
+                backoff: None,
+                github_blocked: false,
+                before_lookup: &mut || Ok(()),
+                manual: false,
+                installed: false,
+                fallback_used: &mut used
+            },
+            &mut |_, _, _, _| panic!("cap must defer missing catalog entries"),
+            &|| Duration::ZERO,
+            &|| true
+        )
+        .is_none()
+    );
+
+    let (api_row, api_descriptor, api_body) = candidate(&tag(10), true);
+    let data = fixtures(vec![api_row], vec![(api_descriptor, api_body)]);
+    let (unsupported_feed, unsupported_url, unsupported_body) = catalog_fixture(&tag(20), false);
+    let unsupported = catalog_candidate(&unsupported_feed, app(), NOW + 1, None).unwrap();
+    let mut used = 0;
+    let mut asked = Vec::new();
+    let answer = lookup_prefer_catalog(
+        app(),
+        platform(),
+        NOW + 1,
+        LookupPolicy {
+            candidate: Some(unsupported),
+            previous: None,
+            backoff: None,
+            github_blocked: false,
+            before_lookup: &mut || Ok(()),
+            manual: false,
+            installed: false,
+            fallback_used: &mut used,
+        },
+        &mut |url, _, _, _| {
+            asked.push(url.to_owned());
+            if url == unsupported_url { Ok(Some(unsupported_body.clone())) } else { Ok(data.get(url).cloned()) }
+        },
+        &|| Duration::ZERO,
+        &|| true,
+    )
+    .unwrap();
+    assert_eq!(answer.1, Origin::GitHub);
+    assert!(matches!(answer.0,Outcome::Verified(v) if v.release().tag==tag(10)));
+    assert_eq!(used, 1);
+    assert_eq!(asked[0], unsupported_url);
+    assert_eq!(asked[1], api(1));
+}
+
+#[test]
+fn catalog_first_lookup_respects_backoff_and_falls_back_if_descriptor_is_unavailable() {
+    let (feed, _, _) = catalog_fixture(&tag(20), true);
+    let release = catalog_candidate(&feed, app(), NOW + 1, None).unwrap();
+    let mut used = 0;
+    let answer = lookup_prefer_catalog(
+        app(),
+        platform(),
+        NOW + 1,
+        LookupPolicy {
+            candidate: Some(release.clone()),
+            previous: None,
+            backoff: Some(NOW + 600),
+            github_blocked: false,
+            before_lookup: &mut || panic!("backoff is not an attempt"),
+            manual: true,
+            installed: false,
+            fallback_used: &mut used,
+        },
+        &mut |_, _, _, _| panic!("no network during backoff"),
+        &|| Duration::ZERO,
+        &|| true,
+    );
+    assert!(answer.is_none());
+    let answer = lookup_prefer_catalog(
+        app(),
+        platform(),
+        NOW + 1,
+        LookupPolicy {
+            candidate: Some(release.clone()),
+            previous: None,
+            backoff: None,
+            github_blocked: false,
+            before_lookup: &mut || Ok(()),
+            manual: true,
+            installed: false,
+            fallback_used: &mut used,
+        },
+        &mut |_, _, _, _| Err(NightlyHttpError { over_budget: false, why: "server backoff".into(), retry_at: Some(NOW + 600) }),
+        &|| Duration::ZERO,
+        &|| true,
+    )
+    .unwrap();
+    assert!(matches!(answer,(Outcome::Indeterminate(e),Origin::ArtCraftApi) if e.retry_at==Some(NOW+600)));
+    let mut calls = Vec::new();
+    let answer = lookup_prefer_catalog(
+        app(),
+        platform(),
+        NOW + 1,
+        LookupPolicy {
+            candidate: Some(release),
+            previous: None,
+            backoff: None,
+            github_blocked: false,
+            before_lookup: &mut || Ok(()),
+            manual: true,
+            installed: false,
+            fallback_used: &mut used,
+        },
+        &mut |url, _, _, _| {
+            calls.push(url.to_owned());
+            if url == api(1) { Ok(Some(b"[]".to_vec())) } else { Ok(None) }
+        },
+        &|| Duration::ZERO,
+        &|| true,
+    )
+    .unwrap();
+    assert!(matches!(answer, (Outcome::NoCompatibleBuild, Origin::GitHub)));
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[1], api(1));
+}
+
+#[test]
+fn catalog_descriptor_failure_counts_as_attempt_when_fallback_is_unavailable() {
+    let (feed, descriptor_url, _) = catalog_fixture(&tag(20), true);
+    let release = catalog_candidate(&feed, app(), NOW + 1, None).unwrap();
+    for github_blocked in [false, true] {
+        let mut used = if github_blocked { 0 } else { DISCOVERY_PER_SWEEP };
+        let mut attempts = 0;
+        let mut requests = 0;
+        let answer = lookup_prefer_catalog(
+            app(),
+            platform(),
+            NOW + 1,
+            LookupPolicy {
+                candidate: Some(release.clone()),
+                previous: None,
+                backoff: None,
+                github_blocked,
+                before_lookup: &mut || {
+                    attempts += 1;
+                    Ok(())
+                },
+                manual: false,
+                installed: false,
+                fallback_used: &mut used,
+            },
+            &mut |url, _, _, _| {
+                assert_eq!(url, descriptor_url);
+                requests += 1;
+                Ok(None)
+            },
+            &|| Duration::ZERO,
+            &|| true,
+        );
+        assert!(matches!(answer, Some((Outcome::Indeterminate(error), Origin::ArtCraftApi)) if error.why.contains("not found")));
+        assert_eq!((attempts, requests), (1, 1));
+    }
+}
+
+#[test]
+fn generated_catalog_time_does_not_refresh_old_reconciliation() {
+    let (mut feed, _, _) = catalog_fixture(&tag(20), true);
+    let now = NOW + 3 * 3600;
+    feed.last_fetched = Some(now);
+    let entry = feed.apps.get_mut(app().id).unwrap();
+    entry.fetched_at = Some(now);
+    assert!(catalog_candidate(&feed, app(), now, None).is_none());
+    feed.apps.get_mut(app().id).unwrap().nightly.as_mut().unwrap().reconciled_at = Some(now);
+    assert!(catalog_candidate(&feed, app(), now, None).is_some());
+    feed.apps.get_mut(app().id).unwrap().nightly.as_mut().unwrap().reconciled_at = None;
+    assert!(catalog_candidate(&feed, app(), now, None).is_none());
+}
+
+#[test]
+fn queued_apps_keep_previous_attempts_across_process_exit_and_server_backoff() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = Paths::under(&temp.path().canonicalize().unwrap()).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+    let keys = vec!["first".to_string(), "second".to_string(), "third".to_string()];
+    let mut state = State::default();
+    assert_eq!(state.begin(&keys, &Default::default(), NOW, false, true), keys);
+    state.attempt("first", NOW);
+    state
+        .persist_outcome(
+            &paths,
+            "first",
+            NOW,
+            &Outcome::Indeterminate(NightlyHttpError { over_budget: false, why: "offline".into(), retry_at: Some(NOW + 120) }),
+        )
+        .unwrap();
+    // Simulate a restart before the other two queued apps reached a lookup.
+    let mut restarted = State::load(&paths);
+    assert_eq!(restarted.record("first").attempted_at, Some(NOW));
+    assert_eq!(restarted.record("second").attempted_at, None);
+    assert!(restarted.begin(&keys, &Default::default(), NOW + 119, false, true).is_empty());
+    assert_eq!(restarted.begin(&keys, &Default::default(), NOW + 120, false, true), vec!["second", "third"]);
+}
+
+#[test]
+fn changed_descriptor_metadata_on_same_tag_does_not_reuse_old_token() {
+    let (feed, _, body) = catalog_fixture(&tag(20), true);
+    let mut release = catalog_candidate(&feed, app(), NOW + 1, None).unwrap();
+    let verified =
+        verify_catalog(app(), platform(), NOW + 1, (release.clone(), None), &mut |_, _, _, _| Ok(Some(body.clone())), &|| Duration::ZERO, &|| true)
+            .unwrap()
+            .unwrap();
+    release.assets.iter_mut().find(|a| a.name == "NIGHTLY.json").unwrap().sha256 = Some("c".repeat(64));
+    let mut calls = 0;
+    assert!(
+        verify_catalog(
+            app(),
+            platform(),
+            NOW + 2,
+            (release, Some(&verified)),
+            &mut |_, _, _, _| {
+                calls += 1;
+                Ok(Some(body.clone()))
+            },
+            &|| Duration::ZERO,
+            &|| true
+        )
+        .is_err()
+    );
+    assert_eq!(calls, 1);
+}
+
+#[test]
+fn review_omission_matches_repository_identity_and_expires_from_publication() {
+    let now = NOW + 2 * 3600 - 60;
+    let mut feed = artcraft_launcher_core::feed::Feed {
+        channel_aware: true,
+        last_fetched: Some(NOW),
+        nightly_absences: [(app().id.into(), "Storytold/PhotoCraft".into())].into(),
+        ..Default::default()
+    };
+    assert_eq!(catalog_omission_time(&feed, app(), now), Some(NOW));
+    feed.nightly_absences.insert(app().id.into(), "another/photocraft".into());
+    assert!(!catalog_not_listed(&feed, app(), now));
+    let mut state = State::default();
+    state.outcome("app", now, &Outcome::NotListed { published_at: NOW });
+    assert!(state.fresh("app", now));
+    assert!(!state.fresh("app", now + 61), "replaying an omission does not give it a new lifetime");
+    assert_eq!(state.record("app").verified_at, Some(NOW));
+}
+
+#[test]
+fn review_followup_live_and_replayed_omissions_share_one_expiry_boundary() {
+    let feed = artcraft_launcher_core::feed::Feed {
+        channel_aware: true,
+        last_fetched: Some(NOW),
+        nightly_absences: [(app().id.into(), app().repo.into())].into(),
+        ..Default::default()
+    };
+    for age in [0, 2 * 3600 - 1, 2 * 3600, 2 * 3600 + 1] {
+        let now = NOW + age;
+        let accepted = catalog_omission_time(&feed, app(), now).is_some();
+        let mut state = State::default();
+        let record = state.outcome("app", now, &Outcome::NotListed { published_at: NOW });
+        assert_eq!(accepted, record.complete, "age {age}: an omission the sweep accepts must also be a complete result");
+        assert_eq!(accepted, state.fresh("app", now), "age {age}");
+        assert_eq!(accepted, record.status(true).valid_until.is_some_and(|until| now <= until), "age {age}");
+    }
+}
+
+#[test]
+fn review_followup_expiry_revalidation_keeps_the_coalescing_window() {
+    let keys = vec!["app".to_string()];
+    let expiries: BTreeMap<String, i64> = [("app".to_string(), NOW)].into();
+    let mut state = State::default();
+    assert_eq!(state.begin_at(&keys, &BTreeSet::new(), &expiries, NOW - 1, true, true), keys);
+    state.attempt("app", NOW - 1);
+    state.finish();
+    for manual in [true, false] {
+        assert!(
+            state.begin_at(&keys, &BTreeSet::new(), &expiries, NOW + 1, manual, true).is_empty(),
+            "manual={manual}: an expiry right after a check does not start a second sweep inside the coalescing window"
+        );
+    }
+    assert_eq!(state.begin_at(&keys, &BTreeSet::new(), &expiries, NOW - 1 + 60, false, true), keys, "the automatic expiry wakeup still runs");
+    state.attempt("app", NOW + 59);
+    state.finish();
+    assert!(state.begin_at(&keys, &BTreeSet::new(), &expiries, NOW + 200, false, true).is_empty(), "one revalidation per expiry");
+}
+
+#[test]
+fn review_startup_survives_failed_scheduling_save_and_retries_transient_failures() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = Paths::under(&temp.path().canonicalize().unwrap()).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+    let keys = vec!["app".to_string()];
+    let mut original = State::default();
+    original.begin(&keys, &Default::default(), NOW, false, true);
+    original.attempt("app", NOW);
+    original.persist_outcome(&paths, "app", NOW, &Outcome::Indeterminate(failure("temporarily offline"))).unwrap();
+    let mut restarted = State::load(&paths);
+    assert_eq!(restarted.begin(&keys, &Default::default(), NOW + 1, false, true), keys);
+    // A failed save releases the sweep without ever entering the catalog worker.
+    restarted.finish();
+    assert_eq!(restarted.begin(&keys, &Default::default(), NOW + 2, false, true), keys);
+    restarted.catalog_started();
+    restarted.attempt("app", NOW + 2);
+    restarted.finish();
+    assert!(restarted.begin(&keys, &Default::default(), NOW + 3, false, true).is_empty());
+}
+
+#[test]
+fn review_verification_deadline_is_exact_durable_and_independent_of_catalog_cadence() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = Paths::under(&temp.path().canonicalize().unwrap()).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+    let (feed, _, _) = catalog_fixture(&tag(20), true);
+    let listing = catalog_listing(&feed, app(), None).unwrap();
+    let mut state = State::default();
+    state.persist_outcome(&paths, "app", NOW, &Outcome::Listed(Box::new(listing.clone()))).unwrap();
+    state
+        .persist_outcome(
+            &paths,
+            "app",
+            NOW,
+            &Outcome::VerificationFailed {
+                tag: tag(20),
+                error: NightlyHttpError { why: "limited".into(), retry_at: Some(NOW + 3600), over_budget: false },
+            },
+        )
+        .unwrap();
+    let mut reloaded = State::load(&paths);
+    assert!(reloaded.backoff(NOW + 1).is_none());
+    assert!(reloaded.record("app").verification_retry(&tag(20), NOW + 1).is_some());
+    assert!(reloaded.record("app").verification_retry(&tag(30), NOW + 1).is_none());
+    assert!(reloaded.record("app").verification_retry(&tag(20), NOW + 3601).is_none());
+    reloaded.persist_outcome(&paths, "app", NOW + 1, &Outcome::Listed(Box::new(listing))).unwrap();
+    assert!(reloaded.fresh("app", NOW + 1));
+    assert!(reloaded.record("app").verification_retry(&tag(20), NOW + 1).is_some(), "catalog refresh cannot clear descriptor backoff");
+}
+
+/// Authored old-format fixture: deliberately not serialized from the current `Record`.
+/// The old writer had no `verification` key, including when its value would be null today.
+pub(crate) fn legacy_scheduling_fixture(now: i64) -> String {
+    let until = now + 3600;
+    format!(
+        r#"{{"records":{{
+        "craft-nightly/v1:storytold/photocraft:photocraft:Linux:X64:PhotoCraftLinuxV1":{{
+            "attempted_at":{now},"verified_at":{now},"retry_at":{until},
+            "tag":"v1.0.0-nightly.20261120.20.1.gabcdefabcdef","message":"Old GitHub Retry-After","complete":false
+        }},
+        "unrelated":{{"attempted_at":{now},"verified_at":{now},"retry_at":null,"tag":null,"message":"Retained result","complete":true}}
+    }}}}"#
+    )
+}
+
+#[test]
+fn review_legacy_generic_hold_is_removed_on_load_and_repaired_reread_without_resetting_records() {
+    for repair in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = Paths::under(&temp.path().canonicalize().unwrap()).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+        std::fs::create_dir_all(&paths.data).unwrap();
+        let fixture = legacy_scheduling_fixture(NOW);
+        let mut state = if repair {
+            std::fs::write(paths.nightly_checks(), b"unreadable old metadata").unwrap();
+            State::load(&paths)
+        } else {
+            std::fs::write(paths.nightly_checks(), &fixture).unwrap();
+            State::load(&paths)
+        };
+        std::fs::write(paths.nightly_checks(), &fixture).unwrap();
+        state.prepare(&paths).unwrap();
+        assert!(state.backoff(NOW).is_none(), "an old GitHub hold is not an ArtCraft catalog hold");
+        let mut expected: Value = serde_json::from_str(&fixture).unwrap();
+        for record in expected["records"].as_object_mut().unwrap().values_mut() {
+            record["retry_at"] = Value::Null;
+            record["verification"] = Value::Null;
+        }
+        assert_eq!(
+            serde_json::to_value(Metadata { records: state.records.clone() }).unwrap(),
+            expected,
+            "only the ambiguous legacy hold changes; identities, attempts, messages and unrelated records survive"
+        );
+    }
+}
+
+#[test]
+fn legacy_no_build_is_not_a_signed_catalog_omission() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = Paths::under(&temp.path().canonicalize().unwrap()).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+    std::fs::create_dir_all(&paths.data).unwrap();
+    let mut fixture: Value = serde_json::from_str(&legacy_scheduling_fixture(NOW)).unwrap();
+    fixture["records"]["unrelated"]["message"] = Value::Null;
+    std::fs::write(paths.nightly_checks(), serde_json::to_vec(&fixture).unwrap()).unwrap();
+    let state = State::load(&paths);
+    assert!(!state.record("unrelated").no_compatible_build());
+    assert!(!state.fresh("unrelated", NOW));
+}
+
+#[test]
+fn review_current_catalog_and_exact_build_holds_survive_load_and_repaired_reread() {
+    for repair in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = Paths::under(&temp.path().canonicalize().unwrap()).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+        let mut original = State::default();
+        original
+            .persist_outcome(
+                &paths,
+                "catalog",
+                NOW,
+                &Outcome::Indeterminate(NightlyHttpError {
+                    over_budget: false,
+                    why: "ArtCraft catalog Retry-After".into(),
+                    retry_at: Some(NOW + 120),
+                }),
+            )
+            .unwrap();
+        let (feed, _, _) = catalog_fixture(&tag(20), true);
+        original.persist_outcome(&paths, "build", NOW, &Outcome::Listed(Box::new(catalog_listing(&feed, app(), None).unwrap()))).unwrap();
+        original
+            .persist_outcome(
+                &paths,
+                "build",
+                NOW,
+                &Outcome::VerificationFailed {
+                    tag: tag(20),
+                    error: NightlyHttpError { over_budget: false, why: "descriptor Retry-After".into(), retry_at: Some(NOW + 3600) },
+                },
+            )
+            .unwrap();
+        let bytes = std::fs::read(paths.nightly_checks()).unwrap();
+        let serialized: Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(
+            serialized["records"]["catalog"].get("verification").is_some_and(Value::is_null),
+            "the current writer must distinguish explicit null from a missing legacy field"
+        );
+        let mut restored = if repair {
+            std::fs::write(paths.nightly_checks(), b"unreadable current metadata").unwrap();
+            State::load(&paths)
+        } else {
+            State::load(&paths)
+        };
+        std::fs::write(paths.nightly_checks(), bytes).unwrap();
+        restored.prepare(&paths).unwrap();
+        assert_eq!(serde_json::to_value(Metadata { records: restored.records.clone() }).unwrap(), serialized);
+        assert_eq!(restored.backoff(NOW), original.backoff(NOW));
+        assert_eq!(restored.record("build").verification_retry(&tag(20), NOW), original.record("build").verification_retry(&tag(20), NOW));
+    }
+}
+
+#[test]
+fn review_record_status_bounds_match_build_and_absence_freshness_without_promoting_rollback_or_stale_records() {
+    for verified_at in [1_000_000, i64::MAX - 1] {
+        for tag in [None, Some("v1.0.0-nightly.20261120.20.1.gabcdefabcdef".to_owned())] {
+            let mut state = State::default();
+            state.records.insert("app/platform".into(), Record { verified_at: Some(verified_at), complete: true, tag, ..Default::default() });
+            let status = state.record("app/platform").status(state.fresh("app/platform", verified_at));
+            let until = status.valid_until.unwrap();
+            assert!(state.fresh("app/platform", until));
+            assert!(status.current_verified_at(until).is_some());
+            if let Some(next) = until.checked_add(1) {
+                assert!(!state.fresh("app/platform", next));
+                assert!(status.current_verified_at(next).is_none());
+            }
+            assert!(status.current_verified_at(verified_at - 1).is_none());
+            let stale = NightlyStatus { stale: true, ..status };
+            assert!(stale.current_verified_at(verified_at).is_none());
+        }
+    }
 }
