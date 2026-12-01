@@ -4349,14 +4349,18 @@ fn the_lead_picture_can_be_enlarged() {
 /// page that has one or none; the enlarged view is opened wherever there is a picture to enlarge.
 #[test]
 fn every_page_opens_and_pages_through_its_pictures() {
-    let (mut h, _sent) = harness(ViewMode::Grid, egui::Theme::Dark, true);
-    // Tall enough to show all cards at once, including nightly-only apps such as SoundCraft in `events()`.
+    let mut ev = events();
+    // `events()` gives SoundCraft `LatestRelease::None`, which hides it from Stable as
+    // nightly-only; give it a stable release here so every details page is reachable.
+    ev.push(Event::Latest {
+        app: "soundcraft".into(),
+        latest: LatestRelease::Found(release("soundcraft", "0.2.0", NOW - 86_400)),
+        from: Origin::ArtCraftApi,
+    });
+    let (mut h, _sent) = harness_with(ev, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+    // Tall enough to show all cards at once.
     h.set_size(egui::vec2(1180.0, 3000.0));
-    h.run_steps(4);
-    if let Some(ui) = h.state_mut().as_mut() {
-        ui.settings.nightly_enabled = true;
-    }
-    h.run_steps(4);
+    h.run_steps(8);
     for d in &artcraft_launcher_core::details::DETAILS {
         let name = SUITE.iter().find(|a| a.id == d.id).map(|a| a.name).unwrap_or(d.id);
         h.get_by_label(&format!("{name} details")).scroll_to_me();
@@ -4776,7 +4780,7 @@ fn install_and_update_actions_preview_download_sizes() {
             let (mut h, _) = harness(view, egui::Theme::Dark, true);
             h.run_steps(4);
             if view == ViewMode::Grid {
-                assert!(h.query_all_by_label("Download size: 150 MB").count() >= 2);
+                assert!(h.query_all_by_label("150 MB").count() >= 2);
             }
             // Keep the action visible as the suite gains more cards.
             h.get_by_role(egui::accesskit::Role::TextInput).click();
@@ -4809,6 +4813,8 @@ fn unknown_download_sizes_are_not_presented_as_one_kilobyte() {
     h.hover_at(h.get_by_label("Update to 0.5.0").rect().center());
     h.run_steps(40);
     assert!(h.query_by_label_contains("Download size:").is_none());
+    assert!(h.query_by_label("0 B").is_none());
+    assert!(h.query_by_label("1 KB").is_none());
     assert!(h.query_by_label_contains("Disk image (.dmg) ·").is_none());
 }
 
@@ -4886,12 +4892,14 @@ fn download_size_preview_uses_the_managed_plan_or_manual_platform_formats() {
         h.get_by_role(egui::accesskit::Role::TextInput).type_text("PhotoCraft");
         h.run_steps(4);
         if manage && has_plan && installer_size > 0 {
-            h.get_by_label("Download size: 100 MB");
+            h.get_by_label("100 MB");
         } else if !manage && installer_size > 0 {
-            h.get_by_label("Download size: 100 MB – 2.0 GB");
+            h.get_by_label("100 MB – 2.0 GB");
         } else {
             assert!(
-                h.query_by_label_contains("Download size:").is_none(),
+                h.query_by_label_contains("Download size:").is_none()
+                    && h.query_by_label("100 MB").is_none()
+                    && h.query_by_label("100 MB – 2.0 GB").is_none(),
                 "an unknown managed plan or partial manual range must not imply a known size"
             );
         }
@@ -5588,10 +5596,10 @@ fn settings_without_app_management_is_one_column() {
     assert!(!edges.is_empty() && edges.iter().all(|x| *x == edges[0]), "checkboxes start at {edges:?}");
 }
 
-/// An official app with no stable release is hidden until Developer Builds are enabled, and then
-/// shown as Nightly-only instead of Stable.
+/// An official app with no stable release stays hidden from the Stable tab both while Developer
+/// Builds are off and after Developer Builds are enabled (it belongs only in Developer Builds).
 #[test]
-fn nightly_only_app_is_hidden_when_off_and_shown_as_nightly_only_when_on() {
+fn nightly_only_app_is_hidden_from_stable_even_when_nightly_enabled() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1180.0, 2600.0));
     h.run_steps(6);
@@ -5602,15 +5610,15 @@ fn nightly_only_app_is_hidden_when_off_and_shown_as_nightly_only_when_on() {
     }
     assert_eq!(h.query_all_by_label("Nightly only").count(), 0);
 
-    // Enabling Developer Builds reveals the app as Nightly-only with a path to Developer Builds.
+    // Enabling Developer Builds still keeps nightly-only apps out of the Stable tab.
     if let Some(ui) = h.state_mut().as_mut() {
         ui.settings.nightly_enabled = true;
     }
     h.run_steps(6);
     {
         let ui = h.state().as_ref().expect("launcher state");
-        assert!(ui.visible_ids_for_test().contains(&"soundcraft"), "soundcraft must appear once Developer Builds are enabled");
+        assert!(!ui.visible_ids_for_test().contains(&"soundcraft"), "soundcraft must stay hidden from Stable even when Developer Builds are enabled");
     }
-    assert!(h.query_all_by_label("Nightly only").count() >= 1);
-    assert!(h.query_all_by_label("Available in Developer Builds").count() >= 1);
+    assert_eq!(h.query_all_by_label("Nightly only").count(), 0);
+    assert_eq!(h.query_all_by_label("Available in Developer Builds").count(), 0);
 }
