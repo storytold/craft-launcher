@@ -561,10 +561,31 @@ fn apply_icons_to(shared: &Shared, paths: &Paths, options: &BackendOptions, want
     failed
 }
 
+/// One pack change or load at a time in the process: each change reads the registry file, writes
+/// it again and sets the process's registry, and two overlapping ones would lose a row, delete a
+/// folder the other just wrote or set the registry out of order.
+static PACK_CHANGE: Mutex<()> = Mutex::new(());
+
 /// Does `change` on disk, then makes the new state the process's (registry first, desktop second).
 fn run_pack_change(shared: &Shared, paths: &Paths, options: &BackendOptions, change: PackChange) -> Result<Option<String>, String> {
     let root = paths.icon_packs();
-    let (pack, answer) = match change {
+    let (pack, answer) = {
+        let _one_at_a_time = PACK_CHANGE.lock().unwrap_or_else(PoisonError::into_inner);
+        let done = change_on_disk(&root, change)?;
+        artcraft_launcher_core::icons::set_imported(crate::icon_packs::load(&root));
+        done
+    };
+    if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable {
+        let apps = artcraft_launcher_core::icons::apps_using(&pack, &options.icon_styles);
+        let wanted = apps.iter().filter_map(|id| CraftApp::by_id(id)).collect();
+        return Ok(finish_pack_change(shared, answer, apply_icons_to(shared, paths, options, wanted)));
+    }
+    Ok(answer)
+}
+
+/// The pack's id and the answer of a change that is stored on disk.
+fn change_on_disk(root: &std::path::Path, change: PackChange) -> Result<(String, Option<String>), String> {
+    Ok(match change {
         PackChange::Import { pack, label, files } => {
             let mut named = Vec::new();
             let mut unknown = Vec::new();
@@ -577,21 +598,14 @@ fn run_pack_change(shared: &Shared, paths: &Paths, options: &BackendOptions, cha
             if !unknown.is_empty() {
                 return Err(unknown.join("\n"));
             }
-            let id = crate::icon_packs::import(&root, pack.as_deref(), &label, &named)?;
+            let id = crate::icon_packs::import(root, pack.as_deref(), &label, &named)?;
             (id.clone(), Some(id))
         }
         PackChange::Remove { pack } => {
-            crate::icon_packs::remove(&root, &pack)?;
+            crate::icon_packs::remove(root, &pack)?;
             (pack, None)
         }
-    };
-    artcraft_launcher_core::icons::set_imported(crate::icon_packs::load(&root));
-    if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable {
-        let apps = artcraft_launcher_core::icons::apps_using(&pack, &options.icon_styles);
-        let wanted = apps.iter().filter_map(|id| CraftApp::by_id(id)).collect();
-        return Ok(finish_pack_change(shared, answer, apply_icons_to(shared, paths, options, wanted)));
-    }
-    Ok(answer)
+    })
 }
 
 /// The answer of a pack change whose pack is stored. A desktop icon that couldn't change is not
@@ -649,6 +663,7 @@ impl NativeBackend {
     /// [`Backend::nightly_context`] builds keeps its files in another folder, and its (empty)
     /// folder would replace the packs of the main one.
     pub(crate) fn load_icon_packs(&self) {
+        let _one_at_a_time = PACK_CHANGE.lock().unwrap_or_else(PoisonError::into_inner);
         artcraft_launcher_core::icons::set_imported(crate::icon_packs::load(&self.paths.icon_packs()));
         self.shared.emit(Event::IconPacksChanged { request: None, result: Ok(None) });
     }
@@ -5757,6 +5772,34 @@ prerelease = true
         let nightly_paths = Paths::under(&dir.path().join("pre-release")).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
         let _context = stable.nightly_with_paths(nightly_paths);
         assert!(listed(), "building the Developer Builds backend left the packs as they were");
+    }
+
+    #[test]
+    fn overlapping_pack_changes_lose_neither_row_nor_registry() {
+        const THREADS: usize = 6;
+        let _turn = crate::icon_packs::registry_turn();
+        let dir = tempfile::tempdir().unwrap();
+        let platform = Platform { os: artcraft_launcher_core::Os::Linux, arch: artcraft_launcher_core::Arch::X64 };
+        let backend = backend(dir.path(), platform, None);
+        let picture = dir.path().join("photocraft.png");
+        std::fs::write(&picture, crate::icon_packs::test_png(256, 256, [10, 120, 200])).unwrap();
+        let start = Arc::new(std::sync::Barrier::new(THREADS));
+        let workers: Vec<_> = (0..THREADS)
+            .map(|n| {
+                let (shared, paths, start) = (backend.shared.clone(), backend.paths.clone(), start.clone());
+                let files = vec![("photocraft".to_string(), picture.to_string_lossy().into_owned())];
+                std::thread::spawn(move || {
+                    start.wait();
+                    let change = PackChange::Import { pack: None, label: format!("Pack {n}"), files };
+                    run_pack_change(&shared, &paths, &BackendOptions::default(), change)
+                })
+            })
+            .collect();
+        for worker in workers {
+            worker.join().unwrap().unwrap();
+        }
+        assert_eq!(crate::icon_packs::load(&backend.paths.icon_packs()).len(), THREADS, "every import kept its row");
+        assert_eq!(artcraft_launcher_core::icons::imported_packs().len(), THREADS, "the registry shows what is on disk");
     }
 
     /// Reports again, and returns what the UI was last told about a kept download.
