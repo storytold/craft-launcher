@@ -416,11 +416,12 @@ mod tests {
 
     #[test]
     fn malformed_entries_and_unknown_fields_do_not_spoil_valid_apps() {
+        let baseline = VerifiedCatalog::verify(BUNDLED, SIGNATURE).unwrap();
         let text = std::str::from_utf8(BUNDLED).unwrap();
         let text = format!("unknown_top_level = true\n{text}\n[[apps]]\nid = 42\n");
         let verified = signed(text.as_bytes()).unwrap();
-        assert_eq!(verified.records.len(), SUITE.len());
-        assert_eq!(verified.rejected_entries, 1);
+        assert!(verified.records.iter().map(|r| &r.id).eq(baseline.records.iter().map(|r| &r.id)));
+        assert_eq!(verified.rejected_entries, baseline.rejected_entries + 1);
         assert!(signed(b"not = [valid").is_err());
         assert!(signed(b"apps = []").is_err());
     }

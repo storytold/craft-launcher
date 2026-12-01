@@ -272,7 +272,13 @@ mod tests {
             }
             let repository = entry["repository"].as_str().unwrap_or_else(|| panic!("{id} has no repository"));
             let app = CraftApp::by_id(id).unwrap_or_else(|| panic!("{id} is not in the catalog"));
-            assert!(app.kind == AppKind::Official && app.repo == repository, "{id} is not the official {repository} app");
+            assert_eq!(app.kind, AppKind::Official, "{id}");
+            if app.channel == Some("mirai") {
+                assert_eq!(repository, format!("storytold/{id}"), "{id}");
+                assert_ne!(app.repo, repository, "{id} must retain its fork");
+            } else {
+                assert_eq!(app.repo, repository, "{id}");
+            }
             assert!(app.has_separate_nightly_channel(), "{id} is in the registry but not the separate Nightly channel");
         }
     }
