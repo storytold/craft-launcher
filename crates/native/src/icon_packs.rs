@@ -175,18 +175,7 @@ impl Undo {
     /// `why` with what the undo could not put back.
     fn fail(&self, why: String) -> String {
         let problems = self.run();
-        if problems.is_empty() {
-            why
-        } else {
-            format!(
-                "{why}
-{}",
-                problems.join(
-                    "
-"
-                )
-            )
-        }
+        if problems.is_empty() { why } else { format!("{why}\n{}", problems.join("\n")) }
     }
 }
 
