@@ -486,6 +486,17 @@ impl LauncherUi {
                 }
             }
             note(ui, tl!("Apps without an ArtCraft alternate keep their own icon."));
+            if self.caps.import_icon_packs {
+                ui.add_space(6.0);
+                let import = widgets::button(ui, tl!("Import icon pack…"), Kind::Secondary, 0.0);
+                if std::mem::take(&mut self.focus_import_button) {
+                    import.request_focus();
+                }
+                if import.clicked() {
+                    self.icon_import.open();
+                    self.dialog = Some(crate::app::Dialog::IconPackImport);
+                }
+            }
         });
         self.settings.icon_style = icon_choice;
     }

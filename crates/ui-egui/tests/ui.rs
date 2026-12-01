@@ -5228,3 +5228,205 @@ fn picking_an_icon_style_reaches_the_backend_for_the_apps_that_have_one() {
     assert_eq!(told(&sent).and_then(|s| s.get("figcraft").cloned()), Some(pack), "the style reaches the backend with it");
     assert_eq!(told(&sent).and_then(|s| s.get("wordcraft").cloned()), Some(IconStyle::Default), "an app with no artwork is untouched");
 }
+
+/// A managing backend whose icon pack import can be switched on and off.
+struct ImportFake {
+    inner: Fake,
+    import: bool,
+    events: Rc<RefCell<Vec<Event>>>,
+}
+
+impl Backend for ImportFake {
+    fn send(&mut self, command: Command) {
+        self.inner.send(command);
+    }
+    fn poll(&mut self) -> Vec<Event> {
+        let mut out = self.inner.poll();
+        out.append(&mut self.events.borrow_mut());
+        out
+    }
+    fn capabilities(&self) -> Capabilities {
+        Capabilities { import_icon_packs: self.import, ..self.inner.capabilities() }
+    }
+    fn platform(&self) -> Option<Platform> {
+        self.inner.platform()
+    }
+    fn now(&self) -> i64 {
+        self.inner.now()
+    }
+}
+
+type ImportHarness = (Harness<'static, Option<LauncherUi>>, Rc<RefCell<Vec<Command>>>, Rc<RefCell<Vec<Event>>>);
+
+fn import_harness(import: bool) -> ImportHarness {
+    artcraft_launcher_ui_egui::i18n::set_test_lang(artcraft_launcher_ui_egui::i18n::Lang::EN);
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    let queue = Rc::new(RefCell::new(Vec::new()));
+    let inner = Fake {
+        events: events(),
+        sent: sent.clone(),
+        manage: true,
+        pictures: Rc::default(),
+        asked: vec![],
+        downloads: Default::default(),
+        clock: Rc::new(Cell::new(NOW)),
+    };
+    let mut backend = Some(ImportFake { inner, import, events: queue.clone() });
+    let harness = test_harness_builder(egui::Theme::Dark).with_size(egui::vec2(1180.0, 1200.0)).build_ui_state(
+        move |ui, state: &mut Option<LauncherUi>| {
+            if let Some(backend) = backend.take() {
+                *state = Some(LauncherUi::new(ui.ctx(), Box::new(backend), Settings { notify: false, ..Default::default() }));
+            }
+            if let Some(launcher) = state {
+                launcher.logic(ui.ctx(), &mut NoHost);
+                launcher.ui(ui, &mut NoHost);
+            }
+        },
+        None,
+    );
+    (harness, sent, queue)
+}
+
+#[test]
+fn importing_a_pack_by_file_name_sends_it() {
+    use egui::accesskit::Role;
+    let (mut h, sent, _) = import_harness(true);
+    h.run_steps(6);
+    h.get_by_label("Settings").click();
+    h.run_steps(4);
+    h.get_by_label("Import icon pack…").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("Import icon pack…").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::TextInput, "Pack name").click();
+    h.get_by_role_and_label(Role::TextInput, "Pack name").type_text("Neon");
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::TextInput, "PhotoCraft file").click();
+    h.get_by_role_and_label(Role::TextInput, "PhotoCraft file").type_text("C:/icons/photo.png");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    h.get_by_label("Import").click();
+    h.run_steps(3);
+    assert!(
+        sent.borrow().contains(&Command::ImportIconPack {
+            pack: None,
+            label: "Neon".into(),
+            files: vec![("photocraft".into(), "C:/icons/photo.png".into())],
+        }),
+        "{:?}",
+        sent.borrow()
+    );
+}
+
+#[test]
+fn the_import_button_needs_the_capability() {
+    let (mut with, _, _) = import_harness(true);
+    with.run_steps(6);
+    with.get_by_label("Settings").click();
+    with.run_steps(4);
+    with.get_by_label("Import icon pack…");
+    let (mut h, _, _) = import_harness(false);
+    h.run_steps(6);
+    h.get_by_label("Settings").click();
+    h.run_steps(4);
+    h.get_by_label("App icons");
+    assert!(h.query_by_label("Import icon pack…").is_none());
+}
+
+/// Opens Settings, then the icon pack import window.
+fn open_import_window(h: &mut Harness<'static, Option<LauncherUi>>) {
+    h.run_steps(6);
+    h.get_by_label("Settings").click();
+    h.run_steps(4);
+    h.get_by_label("Import icon pack…").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("Import icon pack…").click();
+    h.run_steps(4);
+}
+
+#[derive(Debug)]
+struct Dropped(std::path::PathBuf);
+
+impl egui::DroppedFile for Dropped {
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        Err("the window never reads a dropped file".into())
+    }
+}
+
+#[test]
+fn a_file_dropped_on_a_tile_goes_to_that_app_and_the_tile_says_so() {
+    use egui::accesskit::Role;
+    let (mut h, sent, _) = import_harness(true);
+    open_import_window(&mut h);
+    let field = h.get_by_role_and_label(Role::TextInput, "VectorCraft file").rect();
+    h.event(egui::Event::PointerMoved(field.center()));
+    h.input_mut().hovered_files.push(egui::HoveredFile { path: None, mime: "image/png".into() });
+    h.run_steps(3);
+    h.get_by_label("Drop to use for VectorCraft");
+    h.input_mut().hovered_files.clear();
+    // The file's own name says PhotoCraft; the tile it landed on wins.
+    h.input_mut().dropped_files.push(std::sync::Arc::new(Dropped("C:/icons/photocraft.png".into())));
+    h.run_steps(3);
+    assert_eq!(h.get_by_role_and_label(Role::TextInput, "VectorCraft file").value().as_deref(), Some("C:/icons/photocraft.png"));
+    assert_eq!(h.get_by_role_and_label(Role::TextInput, "PhotoCraft file").value().as_deref().unwrap_or(""), "");
+    snapshot(&mut h, "icon-import-dropped");
+    h.get_by_role_and_label(Role::TextInput, "Pack name").type_text("Neon");
+    h.run_steps(2);
+    h.get_by_label("Import").click();
+    h.run_steps(3);
+    assert!(sent.borrow().iter().any(
+        |c| matches!(c, Command::ImportIconPack { files, .. } if files == &[("vectorcraft".to_string(), "C:/icons/photocraft.png".to_string())])
+    ));
+}
+
+#[test]
+fn a_refusal_stays_in_the_window_and_a_success_closes_it() {
+    use egui::accesskit::Role;
+    let (mut h, _, events) = import_harness(true);
+    open_import_window(&mut h);
+    // A name is required: the window says so in its own words and sends nothing.
+    h.get_by_label("Import").click();
+    h.run_steps(3);
+    // Once in the window and once in the live region (the toast).
+    assert_eq!(h.query_all_by_label("The pack needs a name.").count(), 2);
+    events.borrow_mut().push(Event::IconPacksChanged { result: Err("photocraft: not a PNG file".into()) });
+    h.run_steps(3);
+    assert_eq!(h.query_all_by_label("photocraft: not a PNG file").count(), 2);
+    h.get_by_role_and_label(Role::TextInput, "Pack name");
+    events.borrow_mut().push(Event::IconPacksChanged { result: Ok(Some("imported/neon".into())) });
+    h.run_steps(3);
+    assert!(h.query_by_role_and_label(Role::TextInput, "Pack name").is_none(), "the window closes on success");
+    h.get_by_label("Import icon pack…");
+    h.get_by_label("Icon pack saved.");
+}
+
+#[test]
+fn escape_closes_the_window_and_returns_focus_to_its_button() {
+    use egui::accesskit::Role;
+    let (mut h, _, _) = import_harness(true);
+    open_import_window(&mut h);
+    assert!(h.get_by_role_and_label(Role::TextInput, "Pack name").is_focused(), "the first field takes focus on open");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(h.query_by_role_and_label(Role::TextInput, "Pack name").is_none());
+    assert!(h.get_by_label("Import icon pack…").is_focused(), "focus returns to the button that opened the window");
+}
+
+#[test]
+fn the_import_window_names_its_controls_for_assistive_technology() {
+    use egui::accesskit::Role;
+    let (mut h, _, _) = import_harness(true);
+    open_import_window(&mut h);
+    // Every tile's field is a text input named by its visible label.
+    for app in SUITE.iter() {
+        h.get_by_role_and_label(Role::TextInput, &format!("{} file", app.name));
+    }
+    h.get_by_role_and_label(Role::TextInput, "Pack name");
+    for button in ["Import", "Cancel"] {
+        h.get_by_role_and_label(Role::Button, button);
+    }
+    assert!(h.query_by_label("Remove pack").is_none(), "a new pack has nothing to remove");
+}

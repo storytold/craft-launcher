@@ -151,6 +151,8 @@ pub(crate) enum Dialog {
         app: String,
         flags: String,
     },
+    /// Build or edit an imported icon pack; its state is [`LauncherUi::icon_import`].
+    IconPackImport,
 }
 
 impl Dialog {
@@ -168,6 +170,7 @@ impl Dialog {
             Dialog::LauncherUpdate(r) => ("launcher-update", &r.tag),
             Dialog::Versions(id) => ("versions", id),
             Dialog::LaunchFlags { app, .. } => ("launch-flags", app),
+            Dialog::IconPackImport => ("icon-import", ""),
         }
     }
 }
@@ -213,6 +216,10 @@ pub struct LauncherUi {
     pub(crate) search: String,
     pub(crate) toasts: Vec<Toast>,
     pub(crate) dialog: Option<Dialog>,
+    /// The icon pack import window's state.
+    pub(crate) icon_import: crate::icon_import::IconImport,
+    /// The import window just closed: Settings puts focus back on the button that opened it.
+    pub(crate) focus_import_button: bool,
     /// Release-note text scale for this session, independent of the main UI zoom.
     pub(crate) notes_zoom: f32,
     /// The app whose details drawer is open (or closing: see `detail_shown`).
@@ -346,6 +353,8 @@ impl LauncherUi {
             alerts: Vec::new(),
             search: String::new(),
             toasts: Vec::new(),
+            icon_import: Default::default(),
+            focus_import_button: false,
             dialog: None,
             notes_zoom: 1.0,
             detail: None,
@@ -803,11 +812,26 @@ impl LauncherUi {
                 self.on_notice(result);
                 true
             }
-            // The import screen (a later task) answers its own question; until then a failure is
-            // shown as the backend worded it.
+            // The import window answers its own question; an answer with no window open is an
+            // earlier request finishing, and only a failure is worth saying.
             Event::IconPacksChanged { result } => {
-                if let Err(why) = result {
-                    self.toast(why, true);
+                let open = matches!(self.dialog, Some(Dialog::IconPackImport));
+                match result {
+                    Ok(Some(_)) if open => {
+                        self.toast(tl!("Icon pack saved."), false);
+                        self.close_icon_import();
+                    }
+                    Ok(None) if open && self.icon_import.is_removing() => {
+                        self.toast(tl!("Icon pack removed."), false);
+                        self.close_icon_import();
+                    }
+                    Ok(_) => {}
+                    // The window shows the text itself; the toast is its live-region announcement.
+                    Err(why) if open => {
+                        self.icon_import.fail(why.clone());
+                        self.toast(why, true);
+                    }
+                    Err(why) => self.toast(why, true),
                 }
                 true
             }

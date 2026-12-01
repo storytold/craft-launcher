@@ -598,3 +598,29 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Nightly only	Лише нічна збірка
 	Available in Developer Builds	Доступно в Developer Builds
 stencilcraft	Vinyl, stencil and laser cut studio	Студія вінілу, трафаретів і лазерного різання
+	Import icon pack…	Імпортувати набір значків…
+	Import icon pack	Імпорт набору значків
+	Your own pictures for the app icons	Ваші власні зображення для значків застосунків
+	Drop PNG files on an app, or type a file path in its field. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	Перетягніть файли PNG на застосунок або введіть шлях до файлу в його полі. Файл з назвою застосунку, наприклад photocraft.png, потрапить до цього застосунку, як і тека з такими файлами.
+	Not matched to an app: {files}	Не віднесено до застосунку: {files}
+	Files added for: {apps}	Файли додано для: {apps}
+	Icon pack	Набір значків
+	New pack	Новий набір
+	Pack name	Назва набору
+	{name} file	Файл для {name}
+	Drop to use for {name}	Відпустіть, щоб використати для {name}
+	Ready: {file}	Готово: {file}
+	Not a PNG file	Це не файл PNG
+	Keeps the picture from this pack	Залишить зображення з цього набору
+	Keeps the app's own icon	Залишить власний значок застосунку
+	Saving the icon pack…	Збереження набору значків…
+	Import	Імпортувати
+	Keep pack	Залишити набір
+	Remove pack	Видалити набір
+	Remove {name}? Apps that use it go back to the default icon.	Видалити набір {name}? Застосунки, які його використовують, повернуться до типового значка.
+	Add at least one file.	Додайте принаймні один файл.
+	The pack needs a name.	Набору потрібна назва.
+	The pack name is longer than 60 characters.	Назва набору довша за 60 символів.
+	The pack name holds a control character.	Назва набору містить керівний символ.
+	Icon pack saved.	Набір значків збережено.
+	Icon pack removed.	Набір значків видалено.

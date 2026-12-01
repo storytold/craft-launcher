@@ -580,3 +580,29 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Nightly only	仅限每日构建版
 	Available in Developer Builds	可在 Developer Builds 中获取
 stencilcraft	Vinyl, stencil and laser cut studio	贴纸、镂空模板与激光切割工作室
+	Import icon pack…	导入图标包…
+	Import icon pack	导入图标包
+	Your own pictures for the app icons	用你自己的图片作为应用图标
+	Drop PNG files on an app, or type a file path in its field. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	把 PNG 文件拖到某个应用上，或在它的字段中输入文件路径。以应用命名的文件（例如 photocraft.png）会归入该应用，装有这类文件的文件夹也一样。
+	Not matched to an app: {files}	未匹配到应用：{files}
+	Files added for: {apps}	已为以下应用添加文件：{apps}
+	Icon pack	图标包
+	New pack	新建图标包
+	Pack name	图标包名称
+	{name} file	{name}的文件
+	Drop to use for {name}	松开以用于{name}
+	Ready: {file}	就绪：{file}
+	Not a PNG file	不是 PNG 文件
+	Keeps the picture from this pack	保留此图标包中的图片
+	Keeps the app's own icon	保留应用自带的图标
+	Saving the icon pack…	正在保存图标包…
+	Import	导入
+	Keep pack	保留图标包
+	Remove pack	移除图标包
+	Remove {name}? Apps that use it go back to the default icon.	移除{name}？使用它的应用会恢复为默认图标。
+	Add at least one file.	请至少添加一个文件。
+	The pack needs a name.	图标包需要一个名称。
+	The pack name is longer than 60 characters.	图标包名称超过 60 个字符。
+	The pack name holds a control character.	图标包名称包含控制字符。
+	Icon pack saved.	图标包已保存。
+	Icon pack removed.	图标包已移除。

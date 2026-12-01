@@ -593,3 +593,29 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Nightly only	Solo nocturna
 	Available in Developer Builds	Disponible en Developer Builds
 stencilcraft	Vinyl, stencil and laser cut studio	Estudio de vinilo, plantillas y corte láser
+	Import icon pack…	Importar paquete de iconos…
+	Import icon pack	Importar paquete de iconos
+	Your own pictures for the app icons	Tus propias imágenes para los iconos de las aplicaciones
+	Drop PNG files on an app, or type a file path in its field. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	Suelta archivos PNG sobre una aplicación o escribe la ruta de un archivo en su campo. Un archivo con el nombre de una aplicación, como photocraft.png, va a esa aplicación, y también una carpeta con archivos así.
+	Not matched to an app: {files}	Sin aplicación asignada: {files}
+	Files added for: {apps}	Archivos añadidos para: {apps}
+	Icon pack	Paquete de iconos
+	New pack	Paquete nuevo
+	Pack name	Nombre del paquete
+	{name} file	Archivo de {name}
+	Drop to use for {name}	Suelta para usarlo en {name}
+	Ready: {file}	Listo: {file}
+	Not a PNG file	No es un archivo PNG
+	Keeps the picture from this pack	Conserva la imagen de este paquete
+	Keeps the app's own icon	Conserva el icono propio de la aplicación
+	Saving the icon pack…	Guardando el paquete de iconos…
+	Import	Importar
+	Keep pack	Conservar el paquete
+	Remove pack	Quitar el paquete
+	Remove {name}? Apps that use it go back to the default icon.	¿Quitar {name}? Las aplicaciones que lo usan vuelven al icono predeterminado.
+	Add at least one file.	Añade al menos un archivo.
+	The pack needs a name.	El paquete necesita un nombre.
+	The pack name is longer than 60 characters.	El nombre del paquete tiene más de 60 caracteres.
+	The pack name holds a control character.	El nombre del paquete contiene un carácter de control.
+	Icon pack saved.	Paquete de iconos guardado.
+	Icon pack removed.	Paquete de iconos quitado.

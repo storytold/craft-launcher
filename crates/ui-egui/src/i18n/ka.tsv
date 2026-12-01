@@ -612,3 +612,29 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Nightly only	მხოლოდ ღამის ვერსია
 	Available in Developer Builds	ხელმისაწვდომია Developer Builds-ში
 stencilcraft	Vinyl, stencil and laser cut studio	ვინილის, ტრაფარეტებისა და ლაზერული ჭრის სტუდია
+	Import icon pack…	ხატულების პაკეტის იმპორტი…
+	Import icon pack	ხატულების პაკეტის იმპორტი
+	Your own pictures for the app icons	შენი საკუთარი სურათები აპების ხატულებისთვის
+	Drop PNG files on an app, or type a file path in its field. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	გადაათრიე PNG ფაილები აპზე ან ჩაწერე ფაილის მისამართი მის ველში. აპის სახელის მქონე ფაილი, მაგალითად photocraft.png, ამ აპს მიეკუთვნება, ასევე ასეთი ფაილების საქაღალდეც.
+	Not matched to an app: {files}	აპს ვერ დაუკავშირდა: {files}
+	Files added for: {apps}	ფაილები დაემატა აპებს: {apps}
+	Icon pack	ხატულების პაკეტი
+	New pack	ახალი პაკეტი
+	Pack name	პაკეტის სახელი
+	{name} file	{name}-ის ფაილი
+	Drop to use for {name}	გაუშვი, რომ გამოიყენო {name}-ისთვის
+	Ready: {file}	მზადაა: {file}
+	Not a PNG file	ეს არ არის PNG ფაილი
+	Keeps the picture from this pack	ინარჩუნებს ამ პაკეტის სურათს
+	Keeps the app's own icon	ინარჩუნებს აპის საკუთარ ხატულას
+	Saving the icon pack…	ხატულების პაკეტი ინახება…
+	Import	იმპორტი
+	Keep pack	პაკეტის დატოვება
+	Remove pack	პაკეტის წაშლა
+	Remove {name}? Apps that use it go back to the default icon.	წაიშალოს {name}? მისი მომხმარებელი აპები ნაგულისხმევ ხატულას დაუბრუნდება.
+	Add at least one file.	დაამატე სულ მცირე ერთი ფაილი.
+	The pack needs a name.	პაკეტს სახელი სჭირდება.
+	The pack name is longer than 60 characters.	პაკეტის სახელი 60 სიმბოლოზე გრძელია.
+	The pack name holds a control character.	პაკეტის სახელი შეიცავს მართვის სიმბოლოს.
+	Icon pack saved.	ხატულების პაკეტი შენახულია.
+	Icon pack removed.	ხატულების პაკეტი წაშლილია.

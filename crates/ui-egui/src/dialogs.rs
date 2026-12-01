@@ -30,7 +30,7 @@ impl LauncherUi {
         // An area is laid out in the size it had last frame, so dialogs can't share one id: the
         // uninstall prompt would open as tall as Settings and never shrink (#88).
         // The large dialogs run their header to the card's edges; the small prompts keep a margin.
-        let large = matches!(dialog, Dialog::Settings | Dialog::Notes(_));
+        let large = matches!(dialog, Dialog::Settings | Dialog::Notes(_) | Dialog::IconPackImport);
         let modal = egui::Modal::new(egui::Id::unique("dialog").with(dialog.key())).frame(if large {
             crate::sheet::frame(&t)
         } else {
@@ -50,6 +50,7 @@ impl LauncherUi {
             Dialog::LauncherUpdate(r) => modal.show(ctx, |ui| close = self.launcher_update_dialog(ui, r)),
             Dialog::Versions(id) => modal.show(ctx, |ui| close = self.version_dialog(ui, id)),
             Dialog::LaunchFlags { app, flags } => modal.show(ctx, |ui| close = self.launch_flags_dialog(ui, app, flags)),
+            Dialog::IconPackImport => modal.show(ctx, |ui| close = self.icon_import_dialog(ui)),
         };
         if self.dialog.as_ref().is_some_and(|active| active.key() != dialog.key()) {
             // A control inside a dialog opened a different one; don't restore the old dialog.
@@ -57,6 +58,10 @@ impl LauncherUi {
         }
         if close || response.should_close() || self.nightly.consent_open {
             self.dialog = if matches!(&dialog, Dialog::UnlockVersion { app, .. } if app == artcraft_launcher_core::catalog::LAUNCHER_ID) {
+                Some(Dialog::Settings)
+            } else if matches!(dialog, Dialog::IconPackImport) {
+                // Back to Settings, with focus on the button that opened this window.
+                self.focus_import_button = true;
                 Some(Dialog::Settings)
             } else {
                 None
@@ -287,6 +292,29 @@ impl LauncherUi {
             });
         });
         close
+    }
+
+    /// The icon pack import window: sends what [`crate::icon_import::IconImport`] asks for and
+    /// returns `true` when the window should close.
+    fn icon_import_dialog(&mut self, ui: &mut egui::Ui) -> bool {
+        let act = self.icon_import.show(ui);
+        for (text, error) in self.icon_import.take_announcements() {
+            self.toast_from_ui(text, error);
+        }
+        match act {
+            crate::icon_import::Act::None => false,
+            crate::icon_import::Act::Close => true,
+            crate::icon_import::Act::Send(command) => {
+                self.act_command(command);
+                false
+            }
+        }
+    }
+
+    /// Leaves the import window for Settings, with focus back on its button.
+    pub(crate) fn close_icon_import(&mut self) {
+        self.dialog = Some(Dialog::Settings);
+        self.focus_import_button = true;
     }
 
     /// Warns that `path` already exists and asks whether to replace it, returning `true` when the
