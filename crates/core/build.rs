@@ -239,8 +239,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let catalog_text = std::str::from_utf8(&catalog_bytes)?;
     let mut manifest: Manifest = toml::from_str(catalog_text)?;
     let local: Manifest = toml::from_str(include_str!("catalog.toml"))?;
-    // Keep the fork's install identities and approved community entries in the compiled suite.
-    // Leave the verified upstream bytes intact for the signed feed and runtime verification.
+    // The checked-in catalog defines which community apps the fork approves.
+    manifest.apps.retain(|app| app.kind != "community" || local.apps.iter().any(|entry| entry.id == app.id && entry.kind == "community"));
+    // Keep the fork's install identities in the compiled suite. Leave the verified upstream
+    // bytes intact for the signed feed and runtime verification.
     for app in local.apps.into_iter().filter(|app| app.channel.as_deref() == Some("mirai") || app.kind == "community") {
         if let Some(index) = manifest.apps.iter().position(|remote| remote.id == app.id) {
             manifest.apps[index] = app;

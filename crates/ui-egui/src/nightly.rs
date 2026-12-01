@@ -2484,9 +2484,9 @@ mod status_tests {
         // catalog offer, CheckFinished suppresses the toast because the signed catalog loaded.
         fake.events.borrow_mut().extend([
             Event::CheckStarted,
-            Event::Latest { app: "gridcraft".into(), latest: LatestRelease::Failed(NO_CANDIDATE.into()), from: Origin::ArtCraftApi },
+            Event::Latest { app: "cadcraft".into(), latest: LatestRelease::Failed(NO_CANDIDATE.into()), from: Origin::ArtCraftApi },
             Event::NightlyStatus {
-                app: "gridcraft".into(),
+                app: "cadcraft".into(),
                 status: NightlyStatus { attempted_at: Some(1000), stale: true, message: Some(NO_CANDIDATE.into()), ..Default::default() },
             },
             found(),
@@ -2495,17 +2495,17 @@ mod status_tests {
         ]);
         let toasts = state.logic(&settings);
         assert!(toasts.is_empty(), "unreleased uncatalogued app must not toast when the catalog loaded: {toasts:?}");
-        let grid = state.entries.iter().find(|entry| entry.app.id == "gridcraft").unwrap();
+        let cad = state.entries.iter().find(|entry| entry.app.id == "cadcraft").unwrap();
         let photo = state.entries.iter().find(|entry| entry.app.id == "photocraft").unwrap();
-        assert!(!NightlyState::entry_visible(grid, true));
+        assert!(!NightlyState::entry_visible(cad, true));
         assert!(NightlyState::entry_visible(photo, true));
 
         // If the app already has an installed nightly copy on disk, it stays visible and errors
         // are not suppressed.
-        state.entries.iter_mut().find(|entry| entry.app.id == "gridcraft").unwrap().installed = Some(artcraft_launcher_core::Installed {
+        state.entries.iter_mut().find(|entry| entry.app.id == "cadcraft").unwrap().installed = Some(artcraft_launcher_core::Installed {
             version: artcraft_launcher_core::version::parse("0.23.1-nightly.20261120.1.1.gace4bfc68195"),
             source: artcraft_launcher_core::InstallSource::Launcher,
-            location: "/apps/GridCraft Nightly".into(),
+            location: "/apps/CADCraft Nightly".into(),
             package: None,
             externally_managed: false,
             origin: None,
@@ -2513,14 +2513,14 @@ mod status_tests {
         });
         fake.events.borrow_mut().extend([
             Event::CheckStarted,
-            Event::Latest { app: "gridcraft".into(), latest: LatestRelease::Failed(NO_CANDIDATE.into()), from: Origin::ArtCraftApi },
+            Event::Latest { app: "cadcraft".into(), latest: LatestRelease::Failed(NO_CANDIDATE.into()), from: Origin::ArtCraftApi },
             finished(1000),
         ]);
         let toasts = state.logic(&settings);
         assert_eq!(toasts.len(), 1);
-        assert!(toasts[0].contains("GridCraft"));
-        let grid = state.entries.iter().find(|entry| entry.app.id == "gridcraft").unwrap();
-        assert!(NightlyState::entry_visible(grid, true));
+        assert!(toasts[0].contains("CADCraft"));
+        let cad = state.entries.iter().find(|entry| entry.app.id == "cadcraft").unwrap();
+        assert!(NightlyState::entry_visible(cad, true));
 
         // When the entire catalog is offline (no app has a fresh result), the offline failure still toasts.
         let offline_fake = FakeBackend::default();
@@ -2529,7 +2529,7 @@ mod status_tests {
         offline_fake.events.borrow_mut().extend([
             Event::CheckStarted,
             Event::Latest { app: "photocraft".into(), latest: LatestRelease::Failed(NO_CANDIDATE.into()), from: Origin::ArtCraftApi },
-            Event::Latest { app: "gridcraft".into(), latest: LatestRelease::Failed(NO_CANDIDATE.into()), from: Origin::ArtCraftApi },
+            Event::Latest { app: "cadcraft".into(), latest: LatestRelease::Failed(NO_CANDIDATE.into()), from: Origin::ArtCraftApi },
             finished(1000),
         ]);
         let toasts = offline_state.logic(&settings);
@@ -2818,10 +2818,10 @@ mod polish_tests {
         let card = Card { installed: None, installable: Some(true), ..current() };
         let mut harness = page(1120.0, ThemeChoice::Dark, card, Rc::default());
         let state = &mut harness.state_mut().as_mut().unwrap().nightly;
-        let grid = state.entries.iter_mut().find(|entry| entry.app.id == "gridcraft").unwrap();
-        grid.latest = Some(LatestRelease::Failed("Offline fixture".into()));
+        let cad = state.entries.iter_mut().find(|entry| entry.app.id == "cadcraft").unwrap();
+        cad.latest = Some(LatestRelease::Failed("Offline fixture".into()));
         state.statuses.insert(
-            "gridcraft".into(),
+            "cadcraft".into(),
             NightlyStatus {
                 attempted_at: Some(975),
                 retry_at: Some(1300),
@@ -2835,7 +2835,7 @@ mod polish_tests {
         let check = harness.get_by_label("Check for updates");
         assert!(check.accesskit_node().is_disabled());
         assert!(check.rect().bottom() < summary.rect().top());
-        assert!(summary.rect().right() <= harness.get_by_label("Website").rect().left(), "footer status leaves room for links");
+        assert!(summary.rect().right() <= harness.get_by_label("GitHub").rect().left(), "footer status leaves room for links");
         assert!(!harness.get_by_label("Install").accesskit_node().is_disabled());
         assert!(harness.query_by_label("Offline fixture").is_none());
         harness.get_by_role_and_label(egui::accesskit::Role::DisclosureTriangle, "Check details").focus();
@@ -2861,16 +2861,16 @@ mod polish_tests {
         let mut harness = page(1120.0, ThemeChoice::Dark, current(), Rc::default());
         let why = "The profile folder contains an alias.";
         let photo_notice = nightly_failure("photocraft", why, tl!("{app} developer build: {reason}"));
-        let grid_notice = nightly_failure("gridcraft", why, tl!("{app} developer build: {reason}"));
+        let cad_notice = nightly_failure("cadcraft", why, tl!("{app} developer build: {reason}"));
         let state = &mut harness.state_mut().as_mut().unwrap().nightly;
-        state.storage_notices = vec![("photocraft".into(), why.into()), ("gridcraft".into(), why.into())];
-        state.statuses.insert("gridcraft".into(), NightlyStatus { stale: true, message: Some(why.into()), ..Default::default() });
+        state.storage_notices = vec![("photocraft".into(), why.into()), ("cadcraft".into(), why.into())];
+        state.statuses.insert("cadcraft".into(), NightlyStatus { stale: true, message: Some(why.into()), ..Default::default() });
         harness.run_steps(4);
         harness.get_by_role_and_label(egui::accesskit::Role::DisclosureTriangle, "Check details").focus();
         harness.key_press(egui::Key::Enter);
         harness.run_steps(10);
-        harness.get_by_label(&photo_notice); // GridCraft's matching check reason cannot hide PhotoCraft's refusal.
-        assert!(harness.query_by_label(&grid_notice).is_none(), "GridCraft already shows this reason in its own check details");
+        harness.get_by_label(&photo_notice); // CADCraft's matching check reason cannot hide PhotoCraft's refusal.
+        assert!(harness.query_by_label(&cad_notice).is_none(), "CADCraft already shows this reason in its own check details");
         harness.get_by_label(why);
         assert!(harness.get_by_role_and_label(egui::accesskit::Role::DisclosureTriangle, "Check details").is_focused());
     }
@@ -2931,7 +2931,7 @@ mod polish_tests {
         let card = harness.get_by_label("Open").rect();
         let trigger = harness.get_by_role_and_label(Role::DisclosureTriangle, "Check details");
         let anchor = trigger.rect();
-        assert!(anchor.right() < harness.get_by_label("Website").rect().left());
+        assert!(anchor.right() < harness.get_by_label("GitHub").rect().left());
         assert!(anchor.top() > card.bottom());
         assert_eq!(trigger.accesskit_node().data().is_expanded(), Some(false));
         trigger.focus();
@@ -3013,7 +3013,7 @@ mod polish_tests {
         harness.run_steps(4);
         assert!(harness.query_by_label(&diagnostic).is_none());
         assert!(harness.query_by_label("Check details").is_none());
-        harness.get_by_label("Website");
+        harness.get_by_label("GitHub");
         harness.state_mut().as_mut().unwrap().nightly.active = true;
         harness.run_steps(4);
         assert!(harness.query_by_label(&diagnostic).is_none());
@@ -3120,7 +3120,7 @@ mod polish_tests {
                 if entry.app.id == "photocraft" {
                     continue;
                 }
-                if entry.app.id == "gridcraft" {
+                if entry.app.id == "cadcraft" {
                     entry.latest = Some(LatestRelease::Failed(NO_CANDIDATE.into()));
                     state.statuses.insert(
                         entry.app.id.into(),
@@ -3165,10 +3165,10 @@ mod polish_tests {
         let mut harness = page(1120.0, ThemeChoice::Dark, indeterminate, Rc::default());
         {
             let state = &mut harness.state_mut().as_mut().unwrap().nightly;
-            let grid = state.entries.iter_mut().find(|entry| entry.app.id == "gridcraft").unwrap();
-            grid.latest = Some(release(CURRENT));
-            grid.installable = Some(true);
-            state.statuses.insert("gridcraft".into(), NightlyStatus { attempted_at: Some(1000), verified_at: Some(1000), ..Default::default() });
+            let cad = state.entries.iter_mut().find(|entry| entry.app.id == "cadcraft").unwrap();
+            cad.latest = Some(release(CURRENT));
+            cad.installable = Some(true);
+            state.statuses.insert("cadcraft".into(), NightlyStatus { attempted_at: Some(1000), verified_at: Some(1000), ..Default::default() });
         }
         harness.run_steps(4);
         harness.get_by_label("PhotoCraft");
