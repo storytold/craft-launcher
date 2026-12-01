@@ -128,6 +128,12 @@ fn master(app: &str, path: &Path) -> Result<Vec<u8>, String> {
     if suite_app(app).is_none() {
         return Err("not an app of the Craft suite".to_string());
     }
+    // Opening a pipe or a device can wait for ever, and with it every later pack change.
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.is_file() => {}
+        Ok(_) => return Err("this path is not a file".to_string()),
+        Err(e) => return Err(format!("can't read the file ({e})")),
+    }
     let bytes = read_capped(path, MAX_FILE).map_err(|e| format!("can't read the file ({e})"))?.ok_or("the file is larger than 8 MiB")?;
     let (width, height) = png_dimensions(&bytes).ok_or("not a PNG file")?;
     if width != height {
@@ -454,6 +460,16 @@ mod tests {
         let files = vec![("photocraft".to_string(), file(src.path(), "huge.png", &bytes))];
         let text = import(root.path(), None, "Neon", &files).unwrap_err();
         assert!(text.contains("PhotoCraft"), "{text}");
+        assert!(load(root.path()).is_empty());
+    }
+
+    #[test]
+    fn a_path_that_is_not_a_file_is_refused_before_it_is_opened() {
+        let (src, root) = fixture();
+        let files = vec![("photocraft".to_string(), src.path().to_path_buf())];
+        let text = import(root.path(), None, "Neon", &files).unwrap_err();
+        assert!(text.contains("PhotoCraft"), "{text}");
+        assert!(text.contains("not a file"), "{text}");
         assert!(load(root.path()).is_empty());
     }
 
