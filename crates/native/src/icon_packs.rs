@@ -93,6 +93,29 @@ pub fn load(root: &Path) -> Vec<ImportedPack> {
     packs
 }
 
+/// The name of an app as the user knows it; an id the suite does not list stays as it is.
+fn name_of(app: &str) -> &str {
+    SUITE.iter().find(|known| known.id == app).map_or(app, |known| known.name)
+}
+
+/// `image` as a [`MASTER`] px square. Colour is scaled premultiplied by alpha: with straight alpha
+/// the invisible black of a transparent corner bleeds into the edge as a dark fringe.
+fn resize_premultiplied(image: &image::RgbaImage) -> image::RgbaImage {
+    let mut premultiplied = image::Rgba32FImage::new(image.width(), image.height());
+    for (from, to) in image.pixels().zip(premultiplied.pixels_mut()) {
+        let alpha = f32::from(from[3]) / 255.0;
+        *to = image::Rgba([f32::from(from[0]) / 255.0 * alpha, f32::from(from[1]) / 255.0 * alpha, f32::from(from[2]) / 255.0 * alpha, alpha]);
+    }
+    let small = image::imageops::resize(&premultiplied, MASTER, MASTER, image::imageops::FilterType::Lanczos3);
+    let mut out = image::RgbaImage::new(MASTER, MASTER);
+    for (from, to) in small.pixels().zip(out.pixels_mut()) {
+        let alpha = from[3].clamp(0.0, 1.0);
+        let straight = |value: f32| if alpha > 0.0 { ((value / alpha).clamp(0.0, 1.0) * 255.0).round() as u8 } else { 0 };
+        *to = image::Rgba([straight(from[0]), straight(from[1]), straight(from[2]), (alpha * 255.0).round() as u8]);
+    }
+    out
+}
+
 /// One input file as a 512 x 512 PNG, or why it can't be one.
 fn master(app: &str, path: &Path) -> Result<Vec<u8>, String> {
     if !SUITE.iter().any(|known| known.id == app) {
@@ -111,24 +134,75 @@ fn master(app: &str, path: &Path) -> Result<Vec<u8>, String> {
         return Err(format!("the picture is {width} x {height} px; its sides must be {MIN_SIDE} to {MAX_SIDE} px"));
     }
     let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).map_err(|e| format!("not a readable PNG ({e})"))?;
-    let small = image::imageops::resize(&image.to_rgba8(), MASTER, MASTER, image::imageops::FilterType::Lanczos3);
+    let small = resize_premultiplied(&image.to_rgba8());
     let mut out = Vec::new();
     small.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).map_err(|e| format!("couldn't encode the icon ({e})"))?;
     Ok(out)
 }
 
-/// Writes the masters into `folder`. A failure leaves nothing behind: a `fresh` pack's folder is
-/// deleted, an existing pack's files are put back as they were.
-fn store(folder: &Path, masters: &[(&String, Vec<u8>)], fresh: bool) -> Result<(), String> {
+/// What a failed import puts back: a `fresh` pack's folder is deleted, an existing pack's files
+/// return as they were.
+struct Undo {
+    folder: PathBuf,
+    fresh: bool,
+    before: Vec<(PathBuf, Option<Vec<u8>>)>,
+}
+
+impl Undo {
+    /// Puts everything back and returns what it could not.
+    fn run(&self) -> Vec<String> {
+        let mut problems = Vec::new();
+        if self.fresh {
+            match std::fs::remove_dir_all(&self.folder) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => problems.push(format!("couldn't delete {} ({e})", self.folder.display())),
+                _ => {}
+            }
+        }
+        for (path, old) in &self.before {
+            let done = match old {
+                Some(bytes) => crate::paths::write_atomic(path, bytes),
+                None => match std::fs::remove_file(path) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+                    _ => Ok(()),
+                },
+            };
+            if let Err(e) = done {
+                problems.push(format!("couldn't restore {} ({e})", path.display()));
+            }
+        }
+        problems
+    }
+
+    /// `why` with what the undo could not put back.
+    fn fail(&self, why: String) -> String {
+        let problems = self.run();
+        if problems.is_empty() {
+            why
+        } else {
+            format!(
+                "{why}
+{}",
+                problems.join(
+                    "
+"
+                )
+            )
+        }
+    }
+}
+
+/// Writes the masters into `folder` and returns the way back. A failure undoes itself first.
+fn store(folder: &Path, masters: &[(&String, Vec<u8>)], fresh: bool) -> Result<Undo, String> {
     let mut before: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
     if !fresh {
         for (app, _) in masters {
             let path = folder.join(format!("{app}.png"));
+            let name = name_of(app);
             let old = if path.is_file() {
                 match read_capped(&path, MAX_FILE) {
                     Ok(Some(bytes)) => Some(bytes),
-                    Ok(None) => return Err(format!("{app}: the stored file is too large to replace safely")),
-                    Err(e) => return Err(format!("{app}: can't read the stored file ({e})")),
+                    Ok(None) => return Err(format!("{name}: the stored file is too large to replace safely")),
+                    Err(e) => return Err(format!("{name}: can't read the stored file ({e})")),
                 }
             } else {
                 None
@@ -136,30 +210,33 @@ fn store(folder: &Path, masters: &[(&String, Vec<u8>)], fresh: bool) -> Result<(
             before.push((path, old));
         }
     }
+    let undo = Undo { folder: folder.to_path_buf(), fresh, before };
     for (app, png) in masters {
         if let Err(e) = crate::paths::write_atomic(&folder.join(format!("{app}.png")), png) {
-            if fresh {
-                let _ = std::fs::remove_dir_all(folder);
-            }
-            for (path, old) in &before {
-                let _ = match old {
-                    Some(bytes) => crate::paths::write_atomic(path, bytes),
-                    None => std::fs::remove_file(path).map_err(|e| e.to_string()),
-                };
-            }
-            return Err(e);
+            return Err(undo.fail(e));
         }
     }
-    Ok(())
+    Ok(undo)
 }
 
 /// Stores `files` (`(app id, PNG path)`) in a pack and returns its id: a new pack named `label`
 /// when `pack` is `None`, else that existing pack, renamed to `label`. All or nothing: every file
 /// is checked before anything is written, and the error names each failed file on its own line.
 pub fn import(root: &Path, pack: Option<&str>, label: &str, files: &[(String, PathBuf)]) -> Result<String, String> {
+    import_with(root, pack, label, files, &write_rows)
+}
+
+/// Writes the registry rows; a test swaps it for one that fails.
+type WriteRows = dyn Fn(&Path, &[(String, String)]) -> Result<(), String>;
+
+/// [`import`] with the registry writer a test can make fail.
+fn import_with(root: &Path, pack: Option<&str>, label: &str, files: &[(String, PathBuf)], write: &WriteRows) -> Result<String, String> {
     let label = check_label(label)?;
     if pack.is_none() && files.is_empty() {
         return Err("Pick at least one picture for the new pack.".to_string());
+    }
+    if let Some((app, _)) = files.iter().enumerate().find_map(|(i, f)| files[..i].iter().find(|earlier| earlier.0 == f.0)) {
+        return Err(format!("{}: two files were given for this app", name_of(app)));
     }
     let mut rows = read_rows(root)?;
     let id = match pack {
@@ -180,7 +257,7 @@ pub fn import(root: &Path, pack: Option<&str>, label: &str, files: &[(String, Pa
     for (app, path) in files {
         match master(app, path) {
             Ok(png) => masters.push((app, png)),
-            Err(reason) => failures.push(format!("{app}: {reason}")),
+            Err(reason) => failures.push(format!("{}: {reason}", name_of(app))),
         }
     }
     if !failures.is_empty() {
@@ -196,16 +273,13 @@ pub fn import(root: &Path, pack: Option<&str>, label: &str, files: &[(String, Pa
             _ => {}
         }
     }
-    store(&folder, &masters, fresh)?;
+    let undo = store(&folder, &masters, fresh)?;
     match rows.iter_mut().find(|(known, _)| *known == id) {
         Some(row) => row.1 = label,
         None => rows.push((id.clone(), label)),
     }
-    if let Err(e) = write_rows(root, &rows) {
-        if fresh {
-            let _ = std::fs::remove_dir_all(&folder);
-        }
-        return Err(e);
+    if let Err(e) = write(root, &rows) {
+        return Err(undo.fail(e));
     }
     Ok(id)
 }
@@ -280,13 +354,83 @@ mod tests {
             ("notanapp".to_string(), file(src.path(), "e.png", &png(1024, 1024))),
         ];
         let text = import(&root, None, "Neon", &files).unwrap_err();
-        for app in ["vectorcraft", "filmcraft", "pdfcraft", "lightcraft", "notanapp"] {
+        for app in ["VectorCraft", "FilmCraft", "PdfCraft", "LightCraft", "notanapp"] {
             assert!(text.contains(app), "{app} missing from {text}");
         }
-        assert!(!text.contains("photocraft"), "{text}");
+        assert!(!text.contains("PhotoCraft") && !text.contains("photocraft"), "{text}");
+        assert!(!text.contains("vectorcraft"), "an app is named, not its id: {text}");
         assert!(load(&root).is_empty());
         assert!(pack_folders(&root).is_empty());
         assert!(!root.join(REGISTRY).exists());
+    }
+
+    #[test]
+    fn naming_an_app_twice_is_refused_and_writes_nothing() {
+        let (src, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let mut files = one(src.path(), "photocraft", 128);
+        files.push(("photocraft".to_string(), file(src.path(), "other.png", &png(256, 256))));
+        let text = import(root.path(), None, "Neon", &files).unwrap_err();
+        assert!(text.contains("PhotoCraft"), "{text}");
+        assert!(load(root.path()).is_empty());
+        assert!(pack_folders(root.path()).is_empty());
+    }
+
+    #[test]
+    fn a_failed_registry_write_puts_an_existing_packs_files_back() {
+        let (src, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let id = import(root.path(), None, "Neon", &one(src.path(), "photocraft", 256)).unwrap();
+        let before = load(root.path());
+        let mut other = Vec::new();
+        image::RgbaImage::from_pixel(256, 256, image::Rgba([1, 2, 3, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut other), image::ImageFormat::Png)
+            .unwrap();
+        let files = vec![
+            ("photocraft".to_string(), file(src.path(), "new.png", &other)),
+            ("vectorcraft".to_string(), file(src.path(), "v.png", &png(256, 256))),
+        ];
+        let failing = |_: &Path, _: &[(String, String)]| Err("the registry is locked".to_string());
+        let text = import_with(root.path(), Some(&id), "Renamed", &files, &failing).unwrap_err();
+        assert_eq!(text, "the registry is locked");
+        let after = load(root.path());
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].label, "Neon");
+        assert_eq!(after[0].art.len(), 1, "the file the import added is gone again");
+        assert_eq!(after[0].art[0].1, before[0].art[0].1, "the replaced file is back");
+    }
+
+    #[test]
+    fn a_restore_that_fails_is_part_of_the_error() {
+        let (src, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let id = import(root.path(), None, "Neon", &one(src.path(), "photocraft", 256)).unwrap();
+        let stored = root.path().join("neon").join("photocraft.png");
+        let files = one(src.path(), "photocraft", 128);
+        // The registry write fails, and by then a folder sits where the old file must return to.
+        let failing = |_: &Path, _: &[(String, String)]| {
+            std::fs::remove_file(&stored).unwrap();
+            std::fs::create_dir(&stored).unwrap();
+            Err("the registry is locked".to_string())
+        };
+        let text = import_with(root.path(), Some(&id), "Neon", &files, &failing).unwrap_err();
+        assert!(text.starts_with("the registry is locked"), "{text}");
+        assert!(text.contains("couldn't restore") && text.contains("photocraft.png"), "{text}");
+    }
+
+    #[test]
+    fn a_resize_leaves_no_dark_fringe_along_transparent_corners() {
+        // A white body with fully transparent black corners, as a rounded app icon is saved.
+        let side = 256;
+        let mut image = image::RgbaImage::from_pixel(side, side, image::Rgba([255, 255, 255, 255]));
+        for (x, y, pixel) in image.enumerate_pixels_mut() {
+            let (dx, dy) = (x.min(side - 1 - x), y.min(side - 1 - y));
+            if dx + dy < 60 {
+                *pixel = image::Rgba([0, 0, 0, 0]);
+            }
+        }
+        let small = resize_premultiplied(&image);
+        let edge: Vec<_> = small.pixels().filter(|p| p[3] > 0).collect();
+        assert!(edge.iter().any(|p| p[3] < 255), "the corner has an anti-aliased edge");
+        let darkest = edge.iter().map(|p| p[0].min(p[1]).min(p[2])).min().unwrap();
+        assert!(darkest >= 250, "a visible pixel has colour {darkest}, a dark fringe");
     }
 
     #[test]
@@ -298,7 +442,7 @@ mod tests {
         bytes.extend_from_slice(&30000u32.to_be_bytes());
         let files = vec![("photocraft".to_string(), file(src.path(), "huge.png", &bytes))];
         let text = import(root.path(), None, "Neon", &files).unwrap_err();
-        assert!(text.contains("photocraft"), "{text}");
+        assert!(text.contains("PhotoCraft"), "{text}");
         assert!(load(root.path()).is_empty());
     }
 
@@ -308,7 +452,7 @@ mod tests {
         let big = vec![0u8; 8 * 1024 * 1024 + 1];
         let files = vec![("photocraft".to_string(), file(src.path(), "big.png", &big))];
         let text = import(root.path(), None, "Neon", &files).unwrap_err();
-        assert!(text.contains("photocraft"), "{text}");
+        assert!(text.contains("PhotoCraft"), "{text}");
     }
 
     #[test]
