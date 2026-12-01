@@ -3812,7 +3812,10 @@ impl Backend for NativeBackend {
                         }
                         let paused = {
                             let mut paused = self.shared.paused_named.lock().unwrap_or_else(PoisonError::into_inner);
-                            if paused.get(&app).is_some_and(|record| shown.as_ref().is_some_and(|(file, _)| *file == record.file)) {
+                            if paused
+                                .get(&app)
+                                .is_some_and(|record| shown.as_ref().is_some_and(|(file, size)| *file == record.file && *size == record.size))
+                            {
                                 paused.remove(&app)
                             } else {
                                 None
@@ -3828,8 +3831,17 @@ impl Backend for NativeBackend {
                                 (self.spawn)(Box::new(move || report_partial(def, &shared, &paths, platform)));
                             }
                         } else {
+                            // A report already queued for the deleted file must not show it again; a
+                            // fresh one puts back the planned download's size.
+                            self.shared.invalidate_download_size(&app);
                             self.shared.emit(Event::Paused { app: app.clone(), download: None, chosen: None });
-                            self.shared.emit(Event::ReadyToInstall { app, ready: false });
+                            self.shared.emit(Event::ReadyToInstall { app: app.clone(), ready: false });
+                            if let Some(def) = CraftApp::by_id(&app) {
+                                let shared = self.shared.clone();
+                                let paths = self.paths.clone();
+                                let platform = self.platform;
+                                (self.spawn)(Box::new(move || report_partial(def, &shared, &paths, platform)));
+                            }
                         }
                     }
                 }
@@ -6396,6 +6408,32 @@ prerelease = true
                 assert!(http::part_path(&other, 64).exists());
             }
         }
+    }
+
+    #[test]
+    fn discarding_a_download_of_another_size_keeps_the_named_download() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        backend.spawn = Arc::new(|work| work());
+        let named = pause_named(&backend);
+        std::fs::write(http::part_path(&named, 32), b"shown").unwrap();
+        backend.shared.download_sizes.lock().unwrap().entry(APP.to_string()).or_default().target = Some((named.clone(), 32));
+        let revision = backend.shared.download_revision(APP);
+
+        backend.send(Command::Cancel { app: APP.into() });
+
+        assert!(backend.shared.paused_named.lock().unwrap().contains_key(APP), "a file of another size forgot the named install");
+        assert!(http::part_path(&named, 64).exists());
+        assert!(!http::part_path(&named, 32).exists(), "the download on display was kept");
+        assert_ne!(backend.shared.download_revision(APP), revision, "a queued report for the deleted file still shows it");
+        assert!(!backend.shared.report_download(APP, revision, DownloadReport::default()), "a report from before the discard was accepted");
+        let cached = backend.shared.download_sizes.lock().unwrap();
+        let cached = cached.get(APP).unwrap();
+        assert!(cached.plan.is_some(), "no fresh report put the download size back");
+        assert_eq!(cached.target, Some((named.clone(), 64)), "the fresh report does not show the named install's partial");
     }
 
     #[test]
