@@ -20,7 +20,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 
-use crate::{CraftApp, IconStyle};
+use crate::{CraftApp, IconStyle, SUITE};
 
 include!(concat!(env!("OUT_DIR"), "/icon_packs.rs"));
 
@@ -332,13 +332,19 @@ pub fn is_png(path: impl AsRef<Path>) -> bool {
     path.as_ref().extension().is_some_and(|e| e.eq_ignore_ascii_case("png"))
 }
 
-/// The app a file named `<app id>.png` is meant for, whatever the case.
+/// The app of the built-in suite with this id. The hosted catalog may list more apps, but an icon
+/// pack covers the suite's apps only, so every part of the importer asks here.
+pub fn suite_app(id: &str) -> Option<&'static CraftApp> {
+    SUITE.iter().find(|app| app.id == id)
+}
+
+/// The suite app a file named `<app id>.png` is meant for, whatever the case.
 pub fn app_for_file_name(name: &str) -> Option<&'static CraftApp> {
     let path = Path::new(name);
     if !is_png(path) {
         return None;
     }
-    CraftApp::by_id(&path.file_stem()?.to_str()?.to_ascii_lowercase())
+    suite_app(&path.file_stem()?.to_str()?.to_ascii_lowercase())
 }
 
 /// The ids of the apps whose style is the pack `pack`.

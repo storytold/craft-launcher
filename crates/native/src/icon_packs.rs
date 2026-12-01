@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use artcraft_launcher_core::icons::{IMPORTED_PREFIX, check_label, is_valid_slug, png_dimensions, slug_for};
+use artcraft_launcher_core::icons::{IMPORTED_PREFIX, check_label, is_valid_slug, png_dimensions, slug_for, suite_app};
 use artcraft_launcher_core::{CraftApp, ImportedPack, SUITE};
 
 use crate::paths::{read_capped, write_atomic};
@@ -125,8 +125,8 @@ fn resize_premultiplied(image: &image::RgbaImage) -> image::RgbaImage {
 
 /// One input file as a 512 x 512 PNG, or why it can't be one.
 fn master(app: &str, path: &Path) -> Result<Vec<u8>, String> {
-    if CraftApp::by_id(app).is_none() {
-        return Err("not a Craft app".to_string());
+    if suite_app(app).is_none() {
+        return Err("not an app of the Craft suite".to_string());
     }
     let bytes = read_capped(path, MAX_FILE).map_err(|e| format!("can't read the file ({e})"))?.ok_or("the file is larger than 8 MiB")?;
     let (width, height) = png_dimensions(&bytes).ok_or("not a PNG file")?;

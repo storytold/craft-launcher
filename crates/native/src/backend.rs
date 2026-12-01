@@ -592,7 +592,7 @@ fn change_on_disk(root: &std::path::Path, change: PackChange) -> Result<(String,
             let mut named = Vec::new();
             let mut unknown = Vec::new();
             for (id, path) in files {
-                match CraftApp::by_id(&id) {
+                match artcraft_launcher_core::icons::suite_app(&id) {
                     Some(app) => named.push((app.id.to_string(), std::path::PathBuf::from(path))),
                     None => unknown.push(format!("{id}: not an app of the Craft suite")),
                 }

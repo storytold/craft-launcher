@@ -457,6 +457,16 @@ mod tests {
         r
     }
 
+    /// Only this test publishes a catalog in this test binary, so its extra app stays unique.
+    #[test]
+    fn a_file_named_after_a_catalog_app_outside_the_suite_matches_no_icon_pack_app() {
+        VerifiedCatalog { records: vec![first_record(), future_app()], rejected_entries: 0 }.activate(HashMap::new());
+        assert!(CraftApp::by_id("examplecraft").is_some(), "the hosted catalog lists the app");
+        assert!(!SUITE.iter().any(|app| app.id == "examplecraft"));
+        assert!(crate::icons::app_for_file_name("examplecraft.png").is_none(), "an icon pack covers the suite's apps only");
+        assert!(crate::icons::app_for_file_name(&format!("{}.png", SUITE[0].id)).is_some());
+    }
+
     #[test]
     fn future_official_app_needs_no_launcher_release_but_stays_within_policy() {
         let mut r = future_app();
