@@ -489,6 +489,8 @@ mod tests {
         r.mac_bundle_name = Some(r.name.clone());
         r.startup_wm_class = "ai.storyteller.examplecraft".into();
         r.icon_url = format!("https://getartcraft.com/launcher-app-icons/{}-{}.png", r.id, r.icon_sha256);
+        r.nightly_icon_url = None;
+        r.nightly_icon_sha256 = None;
         r.details = None;
         r
     }
@@ -506,6 +508,16 @@ mod tests {
         assert!(!valid_record(&r));
         r = future_app();
         r.icon_url = "https://other.example/icon.png".into();
+        assert!(!valid_record(&r));
+        r = future_app();
+        let sha = "a".repeat(64);
+        r.nightly_icon_url = Some(format!("https://getartcraft.com/launcher-nightly-icons/examplecraft-{sha}.png"));
+        assert!(!valid_record(&r));
+        r.nightly_icon_sha256 = Some(sha.to_ascii_uppercase());
+        assert!(!valid_record(&r));
+        r.nightly_icon_sha256 = Some(sha.clone());
+        assert!(valid_record(&r));
+        r.nightly_icon_url = Some(format!("https://getartcraft.com/launcher-nightly-icons/other-{sha}.png"));
         assert!(!valid_record(&r));
         r = future_app();
         r.startup_wm_class = "example\nExec=other".into();
@@ -541,11 +553,15 @@ mod tests {
         });
         let icon = crate::catalog::app_icon_png("photocraft").unwrap().to_vec();
         let nightly_digest = format!("{:x}", Sha256::digest(&icon));
-        record.nightly_icon_url = Some(format!("https://getartcraft.com/launcher-nightly-icons/examplecraft-{nightly_digest}.png"));
+        let expected_url = format!("https://getartcraft.com/launcher-nightly-icons/examplecraft-{nightly_digest}.png");
+        record.nightly_icon_url = Some(expected_url.clone());
         record.nightly_icon_sha256 = Some(nightly_digest.clone());
         assert!(valid_record(&record));
-        let snapshot = VerifiedCatalog { records: vec![record], rejected_entries: 0 }
-            .into_snapshot(HashMap::from([("examplecraft".into(), icon.clone())]), HashMap::from([("examplecraft".into(), icon.clone())]));
+        let verified = VerifiedCatalog { records: vec![record], rejected_entries: 0 };
+        let nightly_entries: Vec<_> = verified.nightly_icons().collect();
+        assert_eq!(nightly_entries, vec![("examplecraft", expected_url.as_str(), nightly_digest.as_str())]);
+        let snapshot =
+            verified.into_snapshot(HashMap::from([("examplecraft".into(), icon.clone())]), HashMap::from([("examplecraft".into(), icon.clone())]));
         assert_eq!(snapshot.apps.len(), SUITE.len() + 1);
         assert_eq!(snapshot.apps[0].id, "examplecraft");
         assert_eq!(snapshot.apps[0].repo, "storytold/examplecraft");

@@ -137,7 +137,14 @@ pub(crate) fn nightly_icon(ui: &mut egui::Ui, id: &str, name: &str, size: f32) {
 
 #[cfg(test)]
 mod tests {
-    use super::desaturate;
+    use super::{desaturate, nightly_app, nightly_icon_revision};
+
+    #[test]
+    fn nightly_icon_falls_back_to_bundled_or_app_icon_when_unactivated() {
+        assert_eq!(nightly_icon_revision("photocraft"), "bundled");
+        assert!(nightly_app("photocraft").is_some());
+        assert!(nightly_app("nonexistent-app-id").is_none());
+    }
 
     #[test]
     fn grey_pixels_have_no_colour_and_keep_their_alpha() {
