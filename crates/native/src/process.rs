@@ -838,7 +838,12 @@ fn runs_from(command: &str, path: &str) -> bool {
     if !(rest.is_empty() || rest.starts_with(['/', ' '])) {
         return false;
     }
-    let program = format!("{path}{}", rest.split(' ').next().unwrap_or_default());
+    // `ps` joins the program and its arguments with spaces, so the program is the longest cut at a
+    // space that names a file; a path with no such file ends at the first space.
+    let mut cuts = rest.match_indices(' ').map(|(at, _)| &rest[..at]).chain([rest]);
+    let first = rest.split(' ').next().unwrap_or_default();
+    let program = cuts.rfind(|cut| Path::new(&format!("{path}{cut}")).is_file()).unwrap_or(first);
+    let program = format!("{path}{program}");
     let program = Path::new(&program);
     let extension = program.components().any(|c| c.as_os_str().to_str().is_some_and(|name| name.ends_with(".appex")));
     !extension && !program.file_stem().and_then(OsStr::to_str).is_some_and(|stem| stem.ends_with("-cli"))
@@ -964,6 +969,22 @@ mod tests {
         let thumbnailer = format!("{app}/Contents/PlugIns/SolidCraftThumbnail.appex/Contents/MacOS/solidcraft-thumbnail-extension");
         assert!(!runs_from(&thumbnailer, &app));
         assert!(runs_from(&format!("{app}/Contents/MacOS/SolidCraft"), &app), "the app itself runs");
+    }
+
+    /// A folder name with a space doesn't cut the program's path short: the CLI there is still the CLI.
+    #[test]
+    fn a_cli_in_a_folder_with_a_space_is_not_the_app_running() {
+        let root = std::env::temp_dir().join(format!("artcraft-launcher-space-{}", std::process::id()));
+        let app = root.join("SolidCraft.app");
+        let cli = app.join("Contents/Command Line/solidcraft-cli");
+        std::fs::create_dir_all(cli.parent().unwrap()).unwrap();
+        std::fs::write(&cli, "").unwrap();
+        let (app, cli) = (app.to_str().unwrap(), cli.to_str().unwrap());
+        let cli_runs = runs_from(&format!("{cli} mcp --automation-read-root /tmp"), app);
+        let app_runs = runs_from(&format!("{app}/Contents/MacOS/SolidCraft --open a b"), app);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(!cli_runs, "the CLI under a folder with a space");
+        assert!(app_runs, "the app itself runs");
     }
 }
 
