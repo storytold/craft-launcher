@@ -3013,7 +3013,7 @@ mod polish_tests {
         harness.run_steps(4);
         assert!(harness.query_by_label(&diagnostic).is_none());
         assert!(harness.query_by_label("Check details").is_none());
-        harness.get_by_label("GitHub");
+        harness.get_by_label("Upstream project");
         harness.state_mut().as_mut().unwrap().nightly.active = true;
         harness.run_steps(4);
         assert!(harness.query_by_label(&diagnostic).is_none());

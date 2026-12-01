@@ -380,12 +380,15 @@ mod tests {
     #[test]
     fn website_fixture_verifies_with_the_actual_pinned_public_key() {
         let catalog = VerifiedCatalog::verify(WEBSITE, SIGNATURE).unwrap();
-        // The ArtCraft website still lists PdfCraft/WordCraft/DeckCraft/GridCraft under
-        // storytold/; this fork pins Mirai repos for those ids, so those four rows are rejected
-        // and the bundled Mirai entries stay in force after activate().
-        let mirai = SUITE.iter().filter(|a| a.channel == Some("mirai")).count();
-        assert_eq!(catalog.rejected_entries, mirai);
-        assert_eq!(catalog.records.len(), SUITE.len() - mirai);
+        // Upstream rows for Mirai apps and unapproved community apps cannot become active.
+        let document: Document = toml::from_str(std::str::from_utf8(WEBSITE).unwrap()).unwrap();
+        for value in document.apps {
+            let record: Record = value.try_into().unwrap();
+            let bundled = SUITE.iter().find(|app| app.id == record.id);
+            if bundled.is_some_and(|app| app.channel == Some("mirai")) || (record.kind == "community" && bundled.is_none()) {
+                assert!(!catalog.records.iter().any(|accepted| accepted.id == record.id), "{}", record.id);
+            }
+        }
         for record in &catalog.records {
             let bundled = SUITE.iter().find(|app| app.id == record.id).unwrap();
             assert!(record.repo == bundled.repo || Some(record.repo.as_str()) == bundled.former_repo, "{}", record.id);
