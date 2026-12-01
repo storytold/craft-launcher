@@ -369,6 +369,31 @@ fn a_reopened_window_starts_at_the_top() {
     assert_eq!(h.get_by_role_and_label(Role::TextInput, "Pack name").rect().min.y, top, "the window opens at its top, not where it was left");
 }
 
+#[test]
+fn the_pictures_of_an_old_registry_generation_are_freed() {
+    let _turn = serial();
+    let mut png = Vec::new();
+    image::RgbaImage::from_pixel(16, 16, image::Rgba([200, 40, 60, 255]))
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    let pack = || ImportedPack { id: "imported/neon".into(), label: "Neon".into(), art: vec![("photocraft".into(), Arc::from(png.clone()))] };
+    let ctx = egui::Context::default();
+    let style = artcraft_launcher_core::IconStyle::Pack("imported/neon".into());
+    let textures = || ctx.tex_manager().read().num_allocated();
+    let none = textures();
+    icons::set_imported(vec![pack()]);
+    let _ = artcraft_launcher_ui_egui::icons::app_image(&ctx, "photocraft", &style, false);
+    let one = textures();
+    assert!(one > none, "the grey copy is a texture");
+    // An import replaces the pack: the registry has a new generation, and the picture a new copy.
+    icons::set_imported(vec![pack()]);
+    let _ = artcraft_launcher_ui_egui::icons::app_image(&ctx, "photocraft", &style, false);
+    assert!(textures() > one, "the new generation draws its own copy");
+    artcraft_launcher_ui_egui::icons::forget_stale_imported(&ctx);
+    assert_eq!(textures(), one, "only the current generation's copy is kept");
+    icons::set_imported(Vec::new());
+}
+
 /// A solid-colour square PNG at `path`.
 fn write_png(path: &std::path::Path, side: u32, rgb: [u8; 3]) {
     image::RgbaImage::from_pixel(side, side, image::Rgba([rgb[0], rgb[1], rgb[2], 255])).save(path).unwrap();

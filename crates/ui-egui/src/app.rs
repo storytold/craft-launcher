@@ -728,6 +728,9 @@ impl LauncherUi {
         }
         let mut changed = false;
         for event in self.backend.poll() {
+            if matches!(event, Event::IconPacksChanged { .. }) {
+                crate::icons::forget_stale_imported(ctx);
+            }
             changed |= self.handle(event);
         }
         if changed {

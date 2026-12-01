@@ -1,6 +1,8 @@
 //! Bundled images: each Craft App's icon (in the style the user picked) and the launcher's own.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
+use std::sync::{Mutex, PoisonError};
 
 use artcraft_launcher_core::icons::PngBytes;
 use artcraft_launcher_core::{IconStyle, icons};
@@ -17,7 +19,49 @@ pub fn app(id: &str, style: &IconStyle) -> Option<ImageSource<'static>> {
         PngBytes::Static(png) => egui::load::Bytes::Static(png),
         PngBytes::Shared(png) => egui::load::Bytes::Shared(png),
     };
-    Some(ImageSource::Bytes { uri: pack_uri(pack, id, icons::generation()).into(), bytes })
+    let generation = icons::generation();
+    let uri = pack_uri(pack, id, generation);
+    if icons::is_imported(pack) {
+        note_shown(generation, Shown::Image(uri.clone()));
+    }
+    Some(ImageSource::Bytes { uri: uri.into(), bytes })
+}
+
+/// What the UI keeps in the egui context for an imported pack's pictures, by the registry
+/// generation that made it.
+#[derive(PartialEq, Eq, Hash)]
+enum Shown {
+    /// An image address, its decoded texture cached by the image loaders.
+    Image(String),
+    /// The key of a grey copy in the context's data.
+    Grey(egui::Id),
+}
+
+static SHOWN: Mutex<Option<HashSet<(u64, Shown)>>> = Mutex::new(None);
+
+fn note_shown(generation: u64, what: Shown) {
+    SHOWN.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert_with(HashSet::new).insert((generation, what));
+}
+
+/// Frees the pictures of imported packs that an earlier registry generation made. Each change of
+/// the registry gives new addresses and keys, so the old ones are never asked for again.
+pub fn forget_stale_imported(ctx: &egui::Context) {
+    let current = icons::generation();
+    let stale: Vec<_> = {
+        let mut shown = SHOWN.lock().unwrap_or_else(PoisonError::into_inner);
+        let (stale, kept): (HashSet<_>, HashSet<_>) =
+            shown.take().unwrap_or_default().into_iter().partition(|(generation, _)| *generation != current);
+        *shown = Some(kept);
+        stale.into_iter().collect()
+    };
+    for (_, what) in stale {
+        match what {
+            Shown::Image(uri) => ctx.forget_image(&uri),
+            Shown::Grey(key) => ctx.data_mut(|d| {
+                d.remove::<egui::TextureHandle>(key);
+            }),
+        }
+    }
 }
 
 /// The image URI of an app's picture in a pack. Only an imported pack's pictures can change under
@@ -64,6 +108,9 @@ pub fn app_image(ctx: &egui::Context, id: &str, style: &IconStyle, in_colour: bo
     // an import does not decode the bundled packs' grey textures again.
     let generation = style.pack().filter(|pack| icons::is_imported(pack)).map(|_| icons::generation());
     let key = egui::Id::unique(("grey-app-icon", id, style.pack(), generation, icon_revision(id)));
+    if let Some(generation) = generation {
+        note_shown(generation, Shown::Grey(key));
+    }
     if let Some(texture) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(key)) {
         return Some(egui::Image::new(&texture));
     }
