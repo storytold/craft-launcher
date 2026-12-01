@@ -43,40 +43,47 @@ pub(crate) struct IconImport {
     rects: Vec<(&'static str, Rect)>,
     /// Dropped names that matched no app.
     unmatched: Vec<String>,
+    /// The apps the last drop filled, as a sentence.
+    added: Option<String>,
     error: Option<String>,
     /// A command is on its way: the answer decides what happens next.
     busy: bool,
-    /// What `busy` is waiting for is a removal.
-    removing: bool,
+    /// What `busy` is waiting for is the removal of this pack.
+    removing: Option<String>,
+    /// Counts the windows opened: an answer belongs to the window that asked.
+    epoch: u64,
     confirm_remove: bool,
     /// The question just opened: its safe answer takes focus.
     confirm_focus: bool,
     focus_first: bool,
-    /// Messages for the live region (the toasts), drained by the caller.
-    announce: Vec<(String, bool)>,
 }
 
 impl IconImport {
     /// A fresh window for a new pack, focus on its first field.
     pub(crate) fn open(&mut self) {
-        *self = Self { focus_first: true, ..Self::default() };
+        *self = Self { focus_first: true, epoch: self.epoch + 1, ..Self::default() };
+    }
+
+    /// Which opening of the window this is.
+    pub(crate) fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    /// Whether the window sent a command and waits for its answer.
+    pub(crate) fn is_waiting(&self) -> bool {
+        self.busy
     }
 
     /// Whether the window waits for the answer to a removal.
     pub(crate) fn is_removing(&self) -> bool {
-        self.removing
+        self.removing.is_some()
     }
 
     /// The backend refused: keep the window and show why.
     pub(crate) fn fail(&mut self, why: String) {
         self.busy = false;
-        self.removing = false;
+        self.removing = None;
         self.error = Some(why);
-    }
-
-    /// The messages to announce since the last call.
-    pub(crate) fn take_announcements(&mut self) -> Vec<(String, bool)> {
-        std::mem::take(&mut self.announce)
     }
 
     fn choose(&mut self, pack: Option<String>) {
@@ -84,6 +91,7 @@ impl IconImport {
         self.pack = pack;
         self.files.clear();
         self.unmatched.clear();
+        self.added = None;
         self.error = None;
         self.confirm_remove = false;
     }
@@ -112,12 +120,7 @@ impl IconImport {
             }
         }
         self.error = None;
-        if !apps.is_empty() {
-            self.announce.push((fmt(tl!("Files added for: {apps}"), &[("apps", &apps.join(", "))]), false));
-        }
-        if !unmatched.is_empty() {
-            self.announce.push((fmt(tl!("Not matched to an app: {files}"), &[("files", &unmatched.join(", "))]), true));
-        }
+        self.added = (!apps.is_empty()).then(|| fmt(tl!("Files added for: {apps}"), &[("apps", &apps.join(", "))]));
         self.unmatched = unmatched;
     }
 
@@ -141,7 +144,6 @@ impl IconImport {
     }
 
     fn refuse(&mut self, why: String) -> Option<Command> {
-        self.announce.push((why.clone(), true));
         self.error = Some(why);
         None
     }
@@ -174,11 +176,6 @@ impl IconImport {
                 self.choice_fields(ui);
                 ui.add_space(10.0);
                 ui.add(egui::Label::new(RichText::new(tl!("Drop PNG files on an app, or type a file path in its field. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.")).size(12.0).color(t.muted)).wrap());
-                if !self.unmatched.is_empty() {
-                    ui.add_space(6.0);
-                    let text = fmt(tl!("Not matched to an app: {files}"), &[("files", &self.unmatched.join(", "))]);
-                    ui.add(egui::Label::new(RichText::new(text).size(12.0).color(t.bad)).wrap());
-                }
                 ui.add_space(12.0);
                 self.tiles(ui, hover_tile, &mut next_rects);
             });
@@ -190,16 +187,35 @@ impl IconImport {
         let mut act = Act::None;
         egui::Frame::new().inner_margin(egui::Margin::symmetric(theme::PAD as i8, 16)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            // Reserve the line's height so the footer does not jump when a message appears.
-            let message =
-                if self.busy { Some((tl!("Saving the icon pack…").to_string(), t.muted)) } else { self.error.clone().map(|e| (e, t.bad)) };
-            if let Some((text, colour)) = message {
-                ui.add(egui::Label::new(RichText::new(text).color(colour)).wrap());
+            // The window's own messages: a toast would cover its buttons and a click on one would
+            // close the window. Each is a live region, so a screen reader hears it.
+            for (text, colour) in self.messages(&t) {
+                let line = ui.add(egui::Label::new(RichText::new(text).color(colour)).wrap());
+                ui.ctx().accesskit_node_builder(line.id, |node| node.set_live(egui::accesskit::Live::Polite));
             }
             ui.add_space(6.0);
             act = self.footer(ui, &t);
         });
         act
+    }
+
+    /// The lines above the buttons: what is going on, why it failed, what the last drop did.
+    fn messages(&self, t: &Tokens) -> Vec<(String, egui::Color32)> {
+        let mut lines = Vec::new();
+        if self.busy {
+            lines.push((tl!("Saving the icon pack…").to_string(), t.muted));
+            return lines;
+        }
+        if let Some(error) = &self.error {
+            lines.push((crate::i18n::msg(error), t.bad));
+        }
+        if let Some(added) = &self.added {
+            lines.push((added.clone(), t.muted));
+        }
+        if !self.unmatched.is_empty() {
+            lines.push((fmt(tl!("Not matched to an app: {files}"), &[("files", &self.unmatched.join(", "))]), t.bad));
+        }
+        lines
     }
 
     /// The pack choice (when there are packs to edit) and the pack name.
@@ -310,7 +326,8 @@ impl IconImport {
                 }
             });
         });
-        shown.response.rect
+        // Only what is on screen takes a drop: a tile scrolled out of view is not under the pointer.
+        shown.response.rect.intersect(ui.clip_rect())
     }
 
     /// What this tile will do on Import, in words (colour is not the only signal).
@@ -321,7 +338,7 @@ impl IconImport {
         match self.files.get(app.id).map(|p| p.trim()).filter(|p| !p.is_empty()) {
             Some(path) if is_png(path) => {
                 let name = Path::new(path).file_name().map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned());
-                (fmt(tl!("Ready: {file}"), &[("file", &name)]), t.good)
+                (fmt(tl!("Chosen: {file}"), &[("file", &name)]), t.good)
             }
             Some(_) => (tl!("Not a PNG file").to_string(), t.bad),
             None if self.pack.as_deref().is_some_and(|p| icons::has_artwork(app.id, p)) => {
@@ -356,7 +373,7 @@ impl IconImport {
                 let remove = ui.add_enabled_ui(!self.busy, |ui| widgets::button(ui, tl!("Remove pack"), Kind::Danger, 110.0)).inner;
                 if remove.clicked() {
                     self.busy = true;
-                    self.removing = true;
+                    self.removing = Some(pack.clone());
                     self.confirm_remove = false;
                     act = Act::Send(Command::RemoveIconPack { pack });
                 }
@@ -425,7 +442,8 @@ fn list_dir(_dir: &Path) -> Option<Vec<PathBuf>> {
 /// Sorts dropped paths onto apps. With a `target` tile the first file goes to that app; every
 /// other file, and every file when nothing was hit, goes to the app its name says
 /// (`PhotoCraft.PNG`), and the names that say none come back as the second list. A folder
-/// (`list_dir` knows its entries) adds its `<app>.png` files; its other entries are ignored.
+/// (`list_dir` knows its entries) adds its `<app>.png` files; its other `.png` files come back
+/// as unmatched and its entries of other kinds (a README, `.DS_Store`) are ignored.
 pub(crate) fn assign_dropped(
     paths: &[PathBuf],
     target: Option<&str>,
@@ -438,8 +456,11 @@ pub(crate) fn assign_dropped(
     for path in paths {
         if let Some(entries) = list_dir(path) {
             for entry in entries {
-                if let Some(app) = icons::app_for_file_name(&name_of(&entry)) {
+                let name = name_of(&entry);
+                if let Some(app) = icons::app_for_file_name(&name) {
                     assigned.push((app.id.to_string(), entry));
+                } else if is_png(&name) {
+                    unmatched.push(name);
                 }
             }
         } else if let Some(app) = target.take() {
@@ -473,5 +494,12 @@ mod tests {
         let (put, unmatched) = assign_dropped(std::slice::from_ref(&folder), None, &listing);
         assert_eq!(put, vec![("filmcraft".to_string(), folder.join("filmcraft.png"))]);
         assert!(unmatched.is_empty(), "{unmatched:?}");
+
+        let listing = |dir: &Path| {
+            (dir == Path::new("C:/x/set")).then(|| vec![dir.join("filmcraft.png"), dir.join("Wide.PNG"), dir.join("README"), dir.join(".DS_Store")])
+        };
+        let (put, unmatched) = assign_dropped(std::slice::from_ref(&folder), None, &listing);
+        assert_eq!(put.len(), 1);
+        assert_eq!(unmatched, vec!["Wide.PNG".to_string()], "a PNG that fits no app is named, other files are ignored");
     }
 }

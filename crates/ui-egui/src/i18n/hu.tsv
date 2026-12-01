@@ -624,7 +624,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Vinil-, sablon- és lézervág�
 	Pack name	Csomag neve
 	{name} file	{name} fájlja
 	Drop to use for {name}	Engedd el, hogy ezt használja: {name}
-	Ready: {file}	Kész: {file}
+	Chosen: {file}	Kiválasztva: {file}
 	Not a PNG file	Nem PNG-fájl
 	Keeps the picture from this pack	Megtartja a csomag képét
 	Keeps the app's own icon	Megtartja az alkalmazás saját ikonját

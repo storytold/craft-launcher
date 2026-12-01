@@ -297,11 +297,7 @@ impl LauncherUi {
     /// The icon pack import window: sends what [`crate::icon_import::IconImport`] asks for and
     /// returns `true` when the window should close.
     fn icon_import_dialog(&mut self, ui: &mut egui::Ui) -> bool {
-        let act = self.icon_import.show(ui);
-        for (text, error) in self.icon_import.take_announcements() {
-            self.toast_from_ui(text, error);
-        }
-        match act {
+        match self.icon_import.show(ui) {
             crate::icon_import::Act::None => false,
             crate::icon_import::Act::Close => true,
             crate::icon_import::Act::Send(command) => {

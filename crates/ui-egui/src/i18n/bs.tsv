@@ -597,7 +597,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio za vinil, šablone i las
 	Pack name	Naziv paketa
 	{name} file	Datoteka za {name}
 	Drop to use for {name}	Pustite da se koristi za {name}
-	Ready: {file}	Spremno: {file}
+	Chosen: {file}	Odabrano: {file}
 	Not a PNG file	Nije PNG datoteka
 	Keeps the picture from this pack	Zadržava sliku iz ovog paketa
 	Keeps the app's own icon	Zadržava vlastitu ikonu aplikacije

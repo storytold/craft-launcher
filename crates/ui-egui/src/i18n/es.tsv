@@ -604,7 +604,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Estudio de vinilo, plantillas y
 	Pack name	Nombre del paquete
 	{name} file	Archivo de {name}
 	Drop to use for {name}	Suelta para usarlo en {name}
-	Ready: {file}	Listo: {file}
+	Chosen: {file}	Elegido: {file}
 	Not a PNG file	No es un archivo PNG
 	Keeps the picture from this pack	Conserva la imagen de este paquete
 	Keeps the app's own icon	Conserva el icono propio de la aplicación

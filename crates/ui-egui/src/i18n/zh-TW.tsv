@@ -583,7 +583,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	卡典西德、模板與雷射�
 	Pack name	圖示包名稱
 	{name} file	{name}的檔案
 	Drop to use for {name}	放開以用於{name}
-	Ready: {file}	就緒：{file}
+	Chosen: {file}	已選擇：{file}
 	Not a PNG file	不是 PNG 檔
 	Keeps the picture from this pack	保留此圖示包中的圖片
 	Keeps the app's own icon	保留應用程式內建的圖示

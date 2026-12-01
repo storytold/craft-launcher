@@ -621,7 +621,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio de vinyle, pochoirs et d
 	Pack name	Nom du pack
 	{name} file	Fichier pour {name}
 	Drop to use for {name}	Déposer pour l'utiliser pour {name}
-	Ready: {file}	Prêt : {file}
+	Chosen: {file}	Choisi : {file}
 	Not a PNG file	Ce n'est pas un fichier PNG
 	Keeps the picture from this pack	Garde l'image de ce pack
 	Keeps the app's own icon	Garde l'icône propre à l'application

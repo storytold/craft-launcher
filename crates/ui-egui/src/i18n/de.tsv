@@ -623,7 +623,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio für Vinyl, Schablonen u
 	Pack name	Paketname
 	{name} file	Datei für {name}
 	Drop to use for {name}	Loslassen, um es für {name} zu verwenden
-	Ready: {file}	Bereit: {file}
+	Chosen: {file}	Gewählt: {file}
 	Not a PNG file	Keine PNG-Datei
 	Keeps the picture from this pack	Behält das Bild aus diesem Paket
 	Keeps the app's own icon	Behält das eigene Symbol der App

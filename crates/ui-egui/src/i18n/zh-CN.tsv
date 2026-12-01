@@ -591,7 +591,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	贴纸、镂空模板与激光�
 	Pack name	图标包名称
 	{name} file	{name}的文件
 	Drop to use for {name}	松开以用于{name}
-	Ready: {file}	就绪：{file}
+	Chosen: {file}	已选择：{file}
 	Not a PNG file	不是 PNG 文件
 	Keeps the picture from this pack	保留此图标包中的图片
 	Keeps the app's own icon	保留应用自带的图标

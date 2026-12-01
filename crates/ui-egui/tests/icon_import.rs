@@ -16,6 +16,8 @@ use egui_kittest::kittest::Queryable;
 
 struct Fake {
     sent: Rc<RefCell<Vec<Command>>>,
+    /// What the backend tells the window on the next frame.
+    events: Rc<RefCell<Vec<Event>>>,
 }
 
 impl Backend for Fake {
@@ -23,7 +25,7 @@ impl Backend for Fake {
         self.sent.borrow_mut().push(command);
     }
     fn poll(&mut self) -> Vec<Event> {
-        Vec::new()
+        std::mem::take(&mut *self.events.borrow_mut())
     }
     fn capabilities(&self) -> Capabilities {
         Capabilities { manage_apps: true, reveal_label: "Show in Finder", self_update: true, desktop_shortcuts: false, import_icon_packs: true }
@@ -45,7 +47,16 @@ fn serial() -> MutexGuard<'static, ()> {
     TURN.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn harness() -> (Harness<'static, Option<LauncherUi>>, Rc<RefCell<Vec<Command>>>) {
+type H = Harness<'static, Option<LauncherUi>>;
+type Sent = Rc<RefCell<Vec<Command>>>;
+type Told = Rc<RefCell<Vec<Event>>>;
+
+fn harness() -> (H, Sent) {
+    let (h, sent, _) = harness_with(Settings { notify: false, ..Default::default() });
+    (h, sent)
+}
+
+fn harness_with(settings: Settings) -> (H, Sent, Told) {
     artcraft_launcher_ui_egui::i18n::set_test_lang(artcraft_launcher_ui_egui::i18n::Lang::EN);
     icons::set_imported(vec![ImportedPack {
         id: "imported/neon".into(),
@@ -53,7 +64,9 @@ fn harness() -> (Harness<'static, Option<LauncherUi>>, Rc<RefCell<Vec<Command>>>
         art: vec![("photocraft".into(), Arc::from(&[][..]))],
     }]);
     let sent = Rc::new(RefCell::new(Vec::new()));
-    let mut backend = Some(Fake { sent: sent.clone() });
+    let told: Told = Rc::new(RefCell::new(Vec::new()));
+    let mut backend = Some(Fake { sent: sent.clone(), events: told.clone() });
+    let mut settings = Some(settings);
     let mut h = egui_kittest::HarnessBuilder::default()
         .with_accessibility_check(true)
         .with_render_cursor(false)
@@ -66,8 +79,8 @@ fn harness() -> (Harness<'static, Option<LauncherUi>>, Rc<RefCell<Vec<Command>>>
         .with_size(egui::vec2(1180.0, 1200.0))
         .build_ui_state(
             move |ui, state: &mut Option<LauncherUi>| {
-                if let Some(backend) = backend.take() {
-                    *state = Some(LauncherUi::new(ui.ctx(), Box::new(backend), Settings { notify: false, ..Default::default() }));
+                if let (Some(backend), Some(settings)) = (backend.take(), settings.take()) {
+                    *state = Some(LauncherUi::new(ui.ctx(), Box::new(backend), settings));
                 }
                 if let Some(launcher) = state {
                     launcher.logic(ui.ctx(), &mut NoHost);
@@ -79,11 +92,43 @@ fn harness() -> (Harness<'static, Option<LauncherUi>>, Rc<RefCell<Vec<Command>>>
     h.run_steps(6);
     h.get_by_label("Settings").click();
     h.run_steps(4);
+    open_import(&mut h);
+    (h, sent, told)
+}
+
+/// Opens the import window from Settings.
+fn open_import(h: &mut H) {
     h.get_by_label("Import icon pack…").scroll_to_me();
     h.run_steps(3);
     h.get_by_label("Import icon pack…").click();
     h.run_steps(4);
-    (h, sent)
+}
+
+/// Types `text` into a field, again when the first try does not stick.
+fn type_into(h: &mut H, label: &str, text: &str) {
+    for _ in 0..5 {
+        h.get_by_role_and_label(Role::TextInput, label).scroll_to_me();
+        h.run_steps(2);
+        h.get_by_role_and_label(Role::TextInput, label).click();
+        h.run_steps(2);
+        h.get_by_role_and_label(Role::TextInput, label).type_text(text);
+        h.run_steps(2);
+        if h.get_by_role_and_label(Role::TextInput, label).value().as_deref() == Some(text) {
+            return;
+        }
+    }
+}
+
+fn import_is_open(h: &H) -> bool {
+    h.query_by_role_and_label(Role::TextInput, "Pack name").is_some()
+}
+
+/// Fills a name and a path for VectorCraft and clicks Import.
+fn start_import(h: &mut H, name: &str) {
+    type_into(h, "Pack name", name);
+    type_into(h, "VectorCraft file", "C:/icons/v.png");
+    h.get_by_label("Import").click();
+    h.run_steps(3);
 }
 
 #[test]
@@ -141,13 +186,112 @@ fn saving_changes_to_an_imported_pack_names_the_pack() {
     }));
 }
 
+fn saved(id: &str) -> Event {
+    Event::IconPacksChanged { result: Ok(Some(id.into())) }
+}
+
+#[test]
+fn an_answer_to_an_earlier_window_does_not_close_a_new_one() {
+    let _turn = serial();
+    let (mut h, sent, told) = harness_with(Settings { notify: false, ..Default::default() });
+    start_import(&mut h, "First");
+    // The user gives up waiting, and opens the window again.
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    assert!(!import_is_open(&h));
+    open_import(&mut h);
+    start_import(&mut h, "Second");
+    assert_eq!(sent.borrow().iter().filter(|c| matches!(c, Command::ImportIconPack { .. })).count(), 2);
+    // The first request finishes now: it is not the new window's answer.
+    told.borrow_mut().push(saved("imported/first"));
+    h.run_steps(4);
+    assert!(import_is_open(&h), "the answer to the first window's request left the second window open");
+    h.get_by_label("Saving the icon pack…");
+    told.borrow_mut().push(saved("imported/second"));
+    h.run_steps(4);
+    assert!(!import_is_open(&h), "the window's own answer closes it");
+}
+
+#[test]
+fn an_answer_with_no_request_of_the_window_leaves_it_alone() {
+    let _turn = serial();
+    let (mut h, _sent, told) = harness_with(Settings { notify: false, ..Default::default() });
+    told.borrow_mut().push(saved("imported/other"));
+    h.run_steps(4);
+    assert!(import_is_open(&h));
+}
+
+#[test]
+fn a_refused_import_is_told_in_the_window_and_in_no_toast() {
+    let _turn = serial();
+    let (mut h, _sent, told) = harness_with(Settings { notify: false, ..Default::default() });
+    start_import(&mut h, "Probe");
+    told.borrow_mut().push(Event::IconPacksChanged { result: Err("VectorCraft: the picture is 300 × 200 px, not square".into()) });
+    h.run_steps(4);
+    assert!(import_is_open(&h), "the window stays open with what was typed");
+    assert_eq!(h.query_all_by_label_contains("not square").count(), 1, "the reason shows once, in the window");
+    assert!(h.query_by_role(Role::Alert).is_none(), "no toast covers the window's buttons");
+    assert_eq!(h.get_by_role_and_label(Role::TextInput, "VectorCraft file").value().as_deref(), Some("C:/icons/v.png"));
+}
+
+#[test]
+fn a_removed_pack_stops_being_the_chosen_style() {
+    let _turn = serial();
+    let neon = artcraft_launcher_core::IconStyle::Pack("imported/neon".into());
+    let mut settings = Settings { notify: false, icon_style: neon.clone(), ..Default::default() };
+    settings.app_icons.insert("vectorcraft".into(), neon.clone());
+    let (mut h, sent, told) = harness_with(settings);
+    h.get_by_role_and_label(Role::ComboBox, "Icon pack").click();
+    h.run_steps(3);
+    h.get_by_label("Neon").click();
+    h.run_steps(3);
+    h.get_by_label("Remove pack").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, "Remove pack").click();
+    h.run_steps(3);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::RemoveIconPack { .. })));
+    // Nothing changes before the backend says the pack is gone.
+    assert_eq!(h.state().as_ref().unwrap().settings.icon_style, neon);
+    told.borrow_mut().push(Event::IconPacksChanged { result: Ok(None) });
+    h.run_steps(4);
+    let settings = &h.state().as_ref().unwrap().settings;
+    assert_eq!(settings.icon_style, artcraft_launcher_core::IconStyle::Default);
+    assert!(settings.app_icons.values().all(|style| *style != neon), "{:?}", settings.app_icons);
+}
+
+#[test]
+fn a_tile_scrolled_out_of_view_takes_no_drop() {
+    let _turn = serial();
+    #[derive(Debug)]
+    struct Dropped;
+    impl egui::DroppedFile for Dropped {
+        fn path(&self) -> &std::path::Path {
+            std::path::Path::new("C:/x/art.png")
+        }
+        fn bytes(&self) -> Result<Vec<u8>, String> {
+            Err("never read".into())
+        }
+    }
+    let (mut h, _sent, _told) = harness_with(Settings { notify: false, ..Default::default() });
+    // The last tile in view pushes the first one out of the scrolled body.
+    h.get_by_role_and_label(Role::TextInput, "SoundCraft file").scroll_to_me();
+    h.run_steps(4);
+    let first = h.get_by_role_and_label(Role::TextInput, "PhotoCraft file").rect();
+    let body = h.get_by_role_and_label(Role::TextInput, "SoundCraft file").rect();
+    assert!(first.max.y < body.min.y, "the first tile is above the last one");
+    h.event(egui::Event::PointerMoved(first.center()));
+    h.input_mut().dropped_files.push(Arc::new(Dropped));
+    h.run_steps(3);
+    assert_eq!(h.get_by_role_and_label(Role::TextInput, "PhotoCraft file").value().unwrap_or_default(), "");
+}
+
 /// The window against a real backend, not a fake that records commands: what the window sends
 /// is what the backend must accept.
 mod real_backend {
     use super::*;
     use artcraft_launcher_native::backend::test_support::icon_pack_backend;
 
-    fn rig(root: &std::path::Path) -> Harness<'static, Option<LauncherUi>> {
+    fn rig(root: &std::path::Path) -> H {
         artcraft_launcher_ui_egui::i18n::set_test_lang(artcraft_launcher_ui_egui::i18n::Lang::EN);
         icons::set_imported(Vec::new());
         let mut backend = Some(icon_pack_backend(root));
@@ -173,21 +317,6 @@ mod real_backend {
                 },
                 None,
             )
-    }
-
-    /// Types `text` into a field, again when the first try does not stick.
-    fn type_into(h: &mut Harness<'static, Option<LauncherUi>>, label: &str, text: &str) {
-        for _ in 0..5 {
-            h.get_by_role_and_label(Role::TextInput, label).scroll_to_me();
-            h.run_steps(2);
-            h.get_by_role_and_label(Role::TextInput, label).click();
-            h.run_steps(2);
-            h.get_by_role_and_label(Role::TextInput, label).type_text(text);
-            h.run_steps(2);
-            if h.get_by_role_and_label(Role::TextInput, label).value().as_deref() == Some(text) {
-                return;
-            }
-        }
     }
 
     fn has_file(dir: &std::path::Path, name: &str) -> bool {

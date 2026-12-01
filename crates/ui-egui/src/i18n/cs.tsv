@@ -591,7 +591,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio pro vinyl, šablony a la
 	Pack name	Název sady
 	{name} file	Soubor pro {name}
 	Drop to use for {name}	Pusťte pro použití u aplikace {name}
-	Ready: {file}	Připraveno: {file}
+	Chosen: {file}	Vybráno: {file}
 	Not a PNG file	Není to soubor PNG
 	Keeps the picture from this pack	Ponechá obrázek z této sady
 	Keeps the app's own icon	Ponechá vlastní ikonu aplikace

@@ -619,7 +619,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студия винила, тр
 	Pack name	Название набора
 	{name} file	Файл для {name}
 	Drop to use for {name}	Отпустите, чтобы использовать для {name}
-	Ready: {file}	Готово: {file}
+	Chosen: {file}	Выбрано: {file}
 	Not a PNG file	Это не файл PNG
 	Keeps the picture from this pack	Оставит изображение из этого набора
 	Keeps the app's own icon	Оставит собственный значок приложения

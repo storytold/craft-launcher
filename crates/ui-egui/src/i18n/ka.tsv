@@ -623,7 +623,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	ვინილის, ტრ�
 	Pack name	პაკეტის სახელი
 	{name} file	{name}-ის ფაილი
 	Drop to use for {name}	გაუშვი, რომ გამოიყენო {name}-ისთვის
-	Ready: {file}	მზადაა: {file}
+	Chosen: {file}	არჩეულია: {file}
 	Not a PNG file	ეს არ არის PNG ფაილი
 	Keeps the picture from this pack	ინარჩუნებს ამ პაკეტის სურათს
 	Keeps the app's own icon	ინარჩუნებს აპის საკუთარ ხატულას

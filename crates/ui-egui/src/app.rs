@@ -218,6 +218,8 @@ pub struct LauncherUi {
     pub(crate) dialog: Option<Dialog>,
     /// The icon pack import window's state.
     pub(crate) icon_import: crate::icon_import::IconImport,
+    /// The icon pack changes sent and not yet answered, oldest first: each answer is the first one's.
+    pack_requests: std::collections::VecDeque<PackRequest>,
     /// The import window just closed: Settings puts focus back on the button that opened it.
     pub(crate) focus_import_button: bool,
     /// Release-note text scale for this session, independent of the main UI zoom.
@@ -275,6 +277,14 @@ pub struct LauncherUi {
     /// While the user drags a pin handle: dragged catalog id and the pinned order at drag start
     /// (so Escape can restore it after live mid-drag reorders).
     pub(crate) pin_dragging: Option<(String, Vec<String>)>,
+}
+
+/// An icon pack change the import window sent.
+struct PackRequest {
+    /// The [`IconImport::epoch`](crate::icon_import::IconImport::epoch) of the window that sent it.
+    window: u64,
+    /// The pack a removal deletes.
+    removes: Option<String>,
 }
 
 /// The language to draw in: the preference, or English where it needs a CJK font the system
@@ -354,6 +364,7 @@ impl LauncherUi {
             search: String::new(),
             toasts: Vec::new(),
             icon_import: Default::default(),
+            pack_requests: std::collections::VecDeque::new(),
             focus_import_button: false,
             dialog: None,
             notes_zoom: 1.0,
@@ -508,7 +519,18 @@ impl LauncherUi {
                 continue;
             }
             match action {
-                UiAction::Command(command) => self.backend.send(command.clone()),
+                UiAction::Command(command) => {
+                    match command {
+                        Command::ImportIconPack { .. } => {
+                            self.pack_requests.push_back(PackRequest { window: self.icon_import.epoch(), removes: None });
+                        }
+                        Command::RemoveIconPack { pack } => {
+                            self.pack_requests.push_back(PackRequest { window: self.icon_import.epoch(), removes: Some(pack.clone()) });
+                        }
+                        _ => {}
+                    }
+                    self.backend.send(command.clone());
+                }
                 UiAction::NightlyCommand(command) => {
                     if matches!(command, Command::CheckForUpdates { force: true }) {
                         self.auto_update_attempted.retain(|(id, _)| !id.ends_with(":nightly"));
@@ -812,25 +834,31 @@ impl LauncherUi {
                 self.on_notice(result);
                 true
             }
-            // The import window answers its own question; an answer with no window open is an
-            // earlier request finishing, and only a failure is worth saying.
+            // The import window answers its own question: the answer to the request it sent, while
+            // it is open and waiting. Any other answer is an earlier request finishing, and only a
+            // failure is worth saying (the window shows its own failures itself, a toast would
+            // cover its buttons).
             Event::IconPacksChanged { result } => {
-                let open = matches!(self.dialog, Some(Dialog::IconPackImport));
+                let request = self.pack_requests.pop_front();
+                let own = matches!(self.dialog, Some(Dialog::IconPackImport))
+                    && self.icon_import.is_waiting()
+                    && request.as_ref().is_some_and(|r| r.window == self.icon_import.epoch());
                 match result {
-                    Ok(Some(_)) if open => {
+                    Ok(Some(_)) if own => {
                         self.toast(tl!("Icon pack saved."), false);
                         self.close_icon_import();
                     }
-                    Ok(None) if open && self.icon_import.is_removing() => {
-                        self.toast(tl!("Icon pack removed."), false);
-                        self.close_icon_import();
+                    Ok(None) => {
+                        if let Some(pack) = request.and_then(|r| r.removes) {
+                            self.forget_pack(&pack);
+                        }
+                        if own && self.icon_import.is_removing() {
+                            self.toast(tl!("Icon pack removed."), false);
+                            self.close_icon_import();
+                        }
                     }
                     Ok(_) => {}
-                    // The window shows the text itself; the toast is its live-region announcement.
-                    Err(why) if open => {
-                        self.icon_import.fail(why.clone());
-                        self.toast(why, true);
-                    }
+                    Err(why) if own => self.icon_import.fail(why),
                     Err(why) => self.toast(why, true),
                 }
                 true
@@ -872,6 +900,24 @@ impl LauncherUi {
                 // user knows their toggle did not take effect.
                 self.toast(message, true);
                 false
+            }
+        }
+    }
+
+    /// A removed pack is no choice any more: every style that named it goes back to the default,
+    /// so the picker highlights something. (Not done for a pack that merely fails to load at
+    /// start-up: it may come back.)
+    fn forget_pack(&mut self, pack: &str) {
+        if self.settings.icon_style.pack() == Some(pack) {
+            self.settings.icon_style = artcraft_launcher_core::IconStyle::Default;
+        }
+        let named: Vec<String> = self.settings.app_icons.iter().filter(|(_, style)| style.pack() == Some(pack)).map(|(id, _)| id.clone()).collect();
+        for id in named {
+            match CraftApp::by_id(&id) {
+                Some(app) => self.settings.set_app_icon(app, artcraft_launcher_core::IconStyle::Default),
+                None => {
+                    self.settings.app_icons.remove(&id);
+                }
             }
         }
     }

@@ -626,7 +626,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	ビニール・ステンシル�
 	Pack name	パック名
 	{name} file	{name}のファイル
 	Drop to use for {name}	ドロップして{name}に使う
-	Ready: {file}	準備完了: {file}
+	Chosen: {file}	選択済み: {file}
 	Not a PNG file	PNGファイルではありません
 	Keeps the picture from this pack	このパックの画像を使う
 	Keeps the app's own icon	アプリ本来のアイコンを使う
