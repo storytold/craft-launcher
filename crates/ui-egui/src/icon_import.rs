@@ -169,7 +169,7 @@ impl IconImport {
         let body_h = (size.y - hero_h - footer_h - 2.0).max(0.0);
         let saved = sheet::accent_scroll(ui, &t, t.accent);
         let mut next_rects = Vec::with_capacity(SUITE.len());
-        egui::ScrollArea::vertical().id_salt("icon-import-body").max_height(body_h).auto_shrink([false, true]).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt(("icon-import-body", self.epoch)).max_height(body_h).auto_shrink([false, true]).show(ui, |ui| {
             *ui.visuals_mut() = saved;
             egui::Frame::new().inner_margin(egui::Margin::same(theme::PAD as i8)).show(ui, |ui| {
                 ui.set_width(ui.available_width());

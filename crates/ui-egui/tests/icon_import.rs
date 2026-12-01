@@ -285,6 +285,20 @@ fn a_tile_scrolled_out_of_view_takes_no_drop() {
     assert_eq!(h.get_by_role_and_label(Role::TextInput, "PhotoCraft file").value().unwrap_or_default(), "");
 }
 
+#[test]
+fn a_reopened_window_starts_at_the_top() {
+    let _turn = serial();
+    let (mut h, _sent, _told) = harness_with(Settings { notify: false, ..Default::default() });
+    let top = h.get_by_role_and_label(Role::TextInput, "Pack name").rect().min.y;
+    h.get_by_role_and_label(Role::TextInput, "SoundCraft file").scroll_to_me();
+    h.run_steps(4);
+    assert!(h.get_by_role_and_label(Role::TextInput, "Pack name").rect().min.y < top, "the body scrolled");
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    open_import(&mut h);
+    assert_eq!(h.get_by_role_and_label(Role::TextInput, "Pack name").rect().min.y, top, "the window opens at its top, not where it was left");
+}
+
 /// The window against a real backend, not a fake that records commands: what the window sends
 /// is what the backend must accept.
 mod real_backend {
