@@ -4336,7 +4336,7 @@ fn install_and_update_actions_preview_download_sizes() {
             let (mut h, _) = harness(view, egui::Theme::Dark, true);
             h.run_steps(4);
             if view == ViewMode::Grid {
-                assert!(h.query_all_by_label("Download size: 150 MB").count() >= 2);
+                assert!(h.query_all_by_label("150 MB").count() >= 2);
             }
             // Keep the action visible as the suite gains more cards.
             h.get_by_role(egui::accesskit::Role::TextInput).click();
@@ -4369,6 +4369,8 @@ fn unknown_download_sizes_are_not_presented_as_one_kilobyte() {
     h.hover_at(h.get_by_label("Update to 0.5.0").rect().center());
     h.run_steps(40);
     assert!(h.query_by_label_contains("Download size:").is_none());
+    assert!(h.query_by_label("0 B").is_none());
+    assert!(h.query_by_label("1 KB").is_none());
     assert!(h.query_by_label_contains("Disk image (.dmg) ·").is_none());
 }
 
@@ -4446,12 +4448,14 @@ fn download_size_preview_uses_the_managed_plan_or_manual_platform_formats() {
         h.get_by_role(egui::accesskit::Role::TextInput).type_text("PhotoCraft");
         h.run_steps(4);
         if manage && has_plan && installer_size > 0 {
-            h.get_by_label("Download size: 100 MB");
+            h.get_by_label("100 MB");
         } else if !manage && installer_size > 0 {
-            h.get_by_label("Download size: 100 MB – 2.0 GB");
+            h.get_by_label("100 MB – 2.0 GB");
         } else {
             assert!(
-                h.query_by_label_contains("Download size:").is_none(),
+                h.query_by_label_contains("Download size:").is_none()
+                    && h.query_by_label("100 MB").is_none()
+                    && h.query_by_label("100 MB – 2.0 GB").is_none(),
                 "an unknown managed plan or partial manual range must not imply a known size"
             );
         }
