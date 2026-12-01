@@ -5682,6 +5682,7 @@ prerelease = true
 
     #[test]
     fn importing_then_removing_a_pack_reports_both() {
+        let _turn = crate::icon_packs::registry_turn();
         let Some(platform) = native_platform() else {
             return;
         };

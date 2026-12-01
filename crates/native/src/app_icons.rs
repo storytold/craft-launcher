@@ -326,10 +326,23 @@ mod tests {
     /// A pack the catalog offers for an app is one this crate can actually draw and install.
     #[test]
     fn every_style_the_catalog_offers_has_artwork_behind_it() {
+        let _turn = crate::icon_packs::registry_turn();
+        // An imported pack is on offer too, with a PNG and no SVG: only bundled packs have one.
+        let png: std::sync::Arc<[u8]> = crate::icon_packs::test_png(512, 512, [1, 2, 3]).into();
+        let art = artcraft_launcher_core::SUITE.iter().map(|app| (app.id.to_string(), png.clone())).collect();
+        artcraft_launcher_core::icons::set_imported(vec![artcraft_launcher_core::icons::ImportedPack {
+            id: "imported/probe".into(),
+            label: "Probe".into(),
+            art,
+        }]);
         for app in &artcraft_launcher_core::SUITE {
             for style in app.icon_styles() {
                 let art = artwork(app, &style).unwrap_or_else(|| panic!("{} has no {style:?} artwork", app.id));
-                assert!(art.svg.is_some_and(|svg| svg.contains("<svg")), "{} {style:?}: the SVG isn't one", app.id);
+                if style.pack().is_some_and(artcraft_launcher_core::icons::is_imported) {
+                    assert!(art.svg.is_none(), "{} {style:?}", app.id);
+                } else {
+                    assert!(art.svg.is_some_and(|svg| svg.contains("<svg")), "{} {style:?}: the SVG isn't one", app.id);
+                }
                 assert_eq!(image::guess_format(art.png.as_ref()).ok(), Some(image::ImageFormat::Png), "{} {style:?}", app.id);
             }
             // An app with no artwork of its own is drawn with its own icon, never a pack's.

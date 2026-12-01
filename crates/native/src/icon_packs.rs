@@ -293,6 +293,30 @@ pub fn remove(root: &Path, pack: &str) -> Result<(), String> {
     remove_dir_quiet(&folder).map_err(|e| format!("couldn't delete {} ({e})", folder.display()))
 }
 
+/// Holds the turn for the process-wide pack registry; see [`registry_turn`].
+#[cfg(test)]
+pub(crate) struct RegistryTurn {
+    _turn: std::sync::MutexGuard<'static, ()>,
+}
+
+#[cfg(test)]
+impl Drop for RegistryTurn {
+    fn drop(&mut self) {
+        artcraft_launcher_core::icons::set_imported(Vec::new());
+    }
+}
+
+/// Every test of this crate that sets or reads the process-wide pack registry takes its turn
+/// here first: tests run in parallel in one process, and the registry is shared. The registry
+/// starts empty and is emptied again when the turn ends.
+#[cfg(test)]
+pub(crate) fn registry_turn() -> RegistryTurn {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let guard = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    artcraft_launcher_core::icons::set_imported(Vec::new());
+    RegistryTurn { _turn: guard }
+}
+
 /// A solid-colour PNG of `width` x `height` px, for tests.
 #[cfg(test)]
 pub(crate) fn test_png(width: u32, height: u32, rgb: [u8; 3]) -> Vec<u8> {
