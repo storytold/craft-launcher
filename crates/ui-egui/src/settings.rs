@@ -423,6 +423,17 @@ mod tests {
     }
 
     #[test]
+    fn a_style_naming_a_missing_pack_draws_the_apps_own_icon() {
+        let photo = CraftApp::by_id("photocraft").unwrap();
+        let gone = IconStyle::Pack("imported/removed-pack".into());
+        let mut settings = Settings { icon_style: gone.clone(), ..Default::default() };
+        assert_eq!(settings.icon_for(photo), IconStyle::Default, "the suite-wide choice");
+        settings.icon_style = IconStyle::Default;
+        settings.app_icons.insert("photocraft".into(), gone);
+        assert_eq!(settings.icon_for(photo), IconStyle::Default, "an app's own choice");
+    }
+
+    #[test]
     fn legacy_inferred_and_explicit_linux_preferences_are_distinguished() {
         let mut s = Settings { preferred_kinds: vec![PackageKind::AppImage], preferred_kinds_explicit: None, ..Default::default() };
         assert!(!s.preferred_kinds_is_explicit(&[PackageKind::AppImage]));
