@@ -524,6 +524,79 @@ impl Backend for RefusedNightlyBackend {
     }
 }
 
+/// What the user asked of the imported icon packs.
+enum PackChange {
+    Import { pack: Option<String>, label: String, files: Vec<(String, String)> },
+    Remove { pack: String },
+}
+
+/// Gives each of `wanted` the icon of its style on the desktop and returns the first failure.
+fn apply_icons_to(shared: &Shared, paths: &Paths, options: &BackendOptions, wanted: Vec<&CraftApp>) -> Option<String> {
+    let mut failed: Option<String> = None;
+    // Only built if detection hasn't reached an app yet, so the usual pass costs nothing.
+    let mut snapshot: Option<crate::detect::Snapshot> = None;
+    for app in wanted {
+        let installed = {
+            let known = shared.installed.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
+            match known {
+                Some(inst) => Some(inst),
+                None => {
+                    let snapshot = snapshot.get_or_insert_with(|| shared.host.snapshot());
+                    let manifest = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                    shared.host.detect(app, &manifest, snapshot)
+                }
+            }
+        };
+        // Nothing on the desktop to change for an app that isn't there. The icon theme is
+        // the exception: writing it now means the app looks right the moment it lands.
+        if installed.is_none() && !cfg!(any(target_os = "linux", target_os = "freebsd")) {
+            continue;
+        }
+        let style = options.icon_styles.get(app.id).cloned().unwrap_or_default();
+        if let Err(e) = shared.host.apply_icon(app, &style, installed.as_ref(), paths) {
+            log::warn!("{}: couldn't change the icon: {e}", app.name);
+            failed.get_or_insert(e);
+        }
+    }
+    failed
+}
+
+/// Does `change` on disk, then makes the new state the process's (registry first, desktop second).
+fn run_pack_change(shared: &Shared, paths: &Paths, options: &BackendOptions, change: PackChange) -> Result<Option<String>, String> {
+    let root = paths.icon_packs();
+    let (pack, answer) = match change {
+        PackChange::Import { pack, label, files } => {
+            let mut named = Vec::new();
+            let mut unknown = Vec::new();
+            for (name, path) in files {
+                match artcraft_launcher_core::icons::app_for_file_name(&name) {
+                    Some(app) => named.push((app.id.to_string(), std::path::PathBuf::from(path))),
+                    None => unknown.push(format!("{name}: the file name must be an app id and .png")),
+                }
+            }
+            if !unknown.is_empty() {
+                return Err(unknown.join("\n"));
+            }
+            let id = crate::icon_packs::import(&root, pack.as_deref(), &label, &named)?;
+            (id.clone(), Some(id))
+        }
+        PackChange::Remove { pack } => {
+            crate::icon_packs::remove(&root, &pack)?;
+            (pack, None)
+        }
+    };
+    artcraft_launcher_core::icons::set_imported(crate::icon_packs::load(&root));
+    if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable {
+        let apps = artcraft_launcher_core::icons::apps_using(&pack, &options.icon_styles);
+        let wanted = apps.iter().filter_map(|id| CraftApp::by_id(id)).collect();
+        if let Some(e) = apply_icons_to(shared, paths, options, wanted) {
+            // The pack itself is stored; only the desktop icons failed, and the user must hear it.
+            return Err(format!("The pack is saved, but an app's icon couldn't change: {e}"));
+        }
+    }
+    Ok(answer)
+}
+
 impl NativeBackend {
     /// `waker` is called (from any thread) whenever events are waiting; it should repaint the UI.
     pub fn new(waker: impl Fn() + Send + Sync + 'static) -> Self {
@@ -619,6 +692,8 @@ impl NativeBackend {
             std::thread::spawn(work);
         });
         let backend = Self { shared, paths, http, source, platform: native_platform(), pins, spawn };
+        artcraft_launcher_core::icons::set_imported(crate::icon_packs::load(&backend.paths.icon_packs()));
+        backend.shared.emit(Event::IconPacksChanged { result: Ok(None) });
         backend.replay_cache();
         if channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
             backend.replay_nightly_status(crate::now);
@@ -1531,33 +1606,22 @@ impl NativeBackend {
             } else {
                 apps.iter().filter_map(|id| CraftApp::by_id(id)).collect()
             };
-            let mut failed: Option<String> = None;
-            // Only built if detection hasn't reached an app yet, so the usual pass costs nothing.
-            let mut snapshot: Option<crate::detect::Snapshot> = None;
-            for app in wanted {
-                let installed = {
-                    let known = shared.installed.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
-                    match known {
-                        Some(inst) => Some(inst),
-                        None => {
-                            let snapshot = snapshot.get_or_insert_with(|| shared.host.snapshot());
-                            let manifest = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).clone();
-                            shared.host.detect(app, &manifest, snapshot)
-                        }
-                    }
-                };
-                // Nothing on the desktop to change for an app that isn't there. The icon theme is
-                // the exception: writing it now means the app looks right the moment it lands.
-                if installed.is_none() && !cfg!(any(target_os = "linux", target_os = "freebsd")) {
-                    continue;
-                }
-                let style = options.icon_styles.get(app.id).cloned().unwrap_or_default();
-                if let Err(e) = shared.host.apply_icon(app, &style, installed.as_ref(), &paths) {
-                    log::warn!("{}: couldn't change the icon: {e}", app.name);
-                    failed.get_or_insert(e);
-                }
-            }
+            let failed = apply_icons_to(&shared, &paths, &options, wanted);
             shared.emit(Event::IconsApplied { app: single, result: failed.map_or(Ok(()), Err) });
+        });
+    }
+
+    /// Imports into a pack or removes one, on its own thread. It then reloads the packs, tells
+    /// the registry, gives the apps that use the pack their desktop icon again and answers with
+    /// [`Event::IconPacksChanged`]: the pack's id after an import, `None` after a removal, the
+    /// reason when it failed.
+    fn change_icon_packs(&self, change: PackChange) {
+        let shared = self.shared.clone();
+        let paths = self.paths.clone();
+        let options = self.options();
+        std::thread::spawn(move || {
+            let result = run_pack_change(&shared, &paths, &options, change);
+            shared.emit(Event::IconPacksChanged { result });
         });
     }
 
@@ -3720,7 +3784,8 @@ impl Backend for NativeBackend {
             Command::FetchScreenshots { app } => self.fetch_screenshots(&app),
             Command::ApplyIcons { apps } => self.apply_icons(apps),
             // Task 3 replaces this: the import itself is not written yet and nothing sends it.
-            Command::ImportIconPack { .. } | Command::RemoveIconPack { .. } => log::warn!("icon pack import is not available in this build"),
+            Command::ImportIconPack { pack, label, files } => self.change_icon_packs(PackChange::Import { pack, label, files }),
+            Command::RemoveIconPack { pack } => self.change_icon_packs(PackChange::Remove { pack }),
             Command::DownloadOrder(order) => {
                 if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable {
                     install::DOWNLOADS.set_order(order);
@@ -3810,7 +3875,7 @@ impl Backend for NativeBackend {
             self_update: self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable && self.launcher_update_job().is_some(),
             desktop_shortcuts: self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable
                 && matches!(self.platform.map(|p| p.os), Some(Os::Windows)),
-            import_icon_packs: false,
+            import_icon_packs: true,
         }
     }
 
@@ -5537,6 +5602,53 @@ prerelease = true
         let ours = copy_of("0.4.0", InstallSource::Launcher, &format!("/usr/local/bin/{APP}"));
         publish_detected(app, Some(ours), &backend.shared, Some(platform));
         assert_eq!(told(backend.poll()), ["installable true", "detected"], "the launcher's own copy takes the tarball");
+    }
+
+    /// Waits (at most 10 s) for the next `IconPacksChanged` and returns its answer.
+    fn next_pack_answer(backend: &mut NativeBackend) -> Result<Option<String>, String> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let answer = backend.poll().into_iter().find_map(|e| match e {
+                Event::IconPacksChanged { result } => Some(result),
+                _ => None,
+            });
+            if let Some(answer) = answer {
+                return answer;
+            }
+            assert!(Instant::now() < deadline, "no IconPacksChanged arrived");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn importing_then_removing_a_pack_reports_both() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        let picture = dir.path().join("photocraft.png");
+        let mut bytes = Vec::new();
+        image::RgbaImage::from_pixel(256, 256, image::Rgba([10, 120, 200, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
+            .unwrap();
+        std::fs::write(&picture, &bytes).unwrap();
+
+        backend.send(Command::ImportIconPack {
+            pack: None,
+            label: "Backend wiring probe".into(),
+            files: vec![("photocraft.png".into(), picture.to_string_lossy().into_owned())],
+        });
+        let id = next_pack_answer(&mut backend).unwrap().expect("an import names its pack");
+        assert!(id.starts_with(artcraft_launcher_core::IMPORTED_PREFIX), "{id} is an imported pack");
+        assert!(crate::icon_packs::load(&backend.paths.icon_packs()).iter().any(|p| p.id == id), "the pack is on disk");
+
+        backend.send(Command::RemoveIconPack { pack: id.clone() });
+        assert_eq!(next_pack_answer(&mut backend), Ok(None));
+        assert!(crate::icon_packs::load(&backend.paths.icon_packs()).iter().all(|p| p.id != id), "the pack is gone");
+
+        backend.send(Command::RemoveIconPack { pack: id });
+        assert!(next_pack_answer(&mut backend).is_err(), "a missing pack is an error, not silence");
     }
 
     /// Reports again, and returns what the UI was last told about a kept download.
