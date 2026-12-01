@@ -49,4 +49,4 @@ A CJK language is drawn with the system's own CJK font (`crates/ui-egui/src/cjk_
 
 ## Offline builds
 
-`crates/core/build.rs` fetches and verifies the signed catalog and app icons from getartcraft.com, and caches them under the Cargo target directory. For an offline or reproducible Mirai build, set `ARTCRAFT_CATALOG_DIR` to a pinned snapshot (for example `crates/core/catalog.toml` and its companion `.sig` and `launcher-app-icons/`); see [releasing.md](releasing.md#signed-catalog-at-build-and-runtime).
+`crates/core/build.rs` fetches and verifies the signed catalog and app icons from getartcraft.com, and caches them under the Cargo target directory. The compiled suite retains the Mirai entries from `crates/core/catalog.toml` and uses their checked-in icons. For a reproducible build from a pinned signed snapshot, see [releasing.md](releasing.md#signed-catalog-at-build-and-runtime).

@@ -219,6 +219,8 @@ fn load_verified_icon(agent: &ureq::Agent, cache: &Path, app: &App) -> Result<Ve
 
 fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=assets/launcher-catalog-public-key.pem");
+    println!("cargo:rerun-if-changed=catalog.toml");
+    println!("cargo:rerun-if-changed=../../assets/app-icons");
     println!("cargo:rerun-if-env-changed=ARTCRAFT_CATALOG_DIR");
     println!("cargo:rerun-if-env-changed=ARTCRAFT_CATALOG_CACHE_DIR");
     // The override directory's catalog, signature and icons can change under an unchanged value.
@@ -235,7 +237,17 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let (catalog_bytes, sig_bytes) = load_verified_catalog(&agent, &cache, &key)?;
     let catalog_text = std::str::from_utf8(&catalog_bytes)?;
-    let manifest: Manifest = toml::from_str(catalog_text)?;
+    let mut manifest: Manifest = toml::from_str(catalog_text)?;
+    let local: Manifest = toml::from_str(include_str!("catalog.toml"))?;
+    // Keep the fork's install identities and approved community entries in the compiled suite.
+    // Leave the verified upstream bytes intact for the signed feed and runtime verification.
+    for app in local.apps.into_iter().filter(|app| app.channel.as_deref() == Some("mirai") || app.kind == "community") {
+        if let Some(index) = manifest.apps.iter().position(|remote| remote.id == app.id) {
+            manifest.apps[index] = app;
+        } else {
+            manifest.apps.push(app);
+        }
+    }
 
     fs::write(out.join("catalog.toml"), &catalog_bytes)?;
     fs::write(out.join("catalog.toml.sig"), &sig_bytes)?;
@@ -257,8 +269,12 @@ fn main() -> Result<(), Box<dyn Error>> {
             "community" => "Community",
             _ => return Err(format!("unknown app kind for {}", app.id).into()),
         };
-        let icon_bytes = load_verified_icon(&agent, &cache, app)?;
         let icon_file = format!("{}.png", app.id);
+        let icon_bytes = if app.channel.as_deref() == Some("mirai") {
+            fs::read(Path::new("../../assets/app-icons").join(&icon_file))?
+        } else {
+            load_verified_icon(&agent, &cache, app)?
+        };
         fs::write(out_icons.join(&icon_file), &icon_bytes)?;
         writeln!(icons, "        {:?} => include_bytes!(concat!(env!(\"OUT_DIR\"), \"/app-icons/{icon_file}\")),", app.id)?;
 

@@ -917,15 +917,15 @@ repo = "storytold/photocraft"
 
 [launcher]
 id = "artcraft-launcher"
-repo = "storytold/craft-launcher"
+repo = "{launcher_repo}"
 [launcher.releases.stable]
 tag = "v0.20.4"
 version = "0.20.4"
-html_url = "https://github.com/storytold/craft-launcher/releases/tag/v0.20.4"
+html_url = "https://github.com/{launcher_repo}/releases/tag/v0.20.4"
 prerelease = false
 [[launcher.releases.stable.assets]]
 name = "artcraft-launcher-0.20.4-macos-universal.dmg"
-download_url = "https://github.com/storytold/craft-launcher/releases/download/v0.20.4/artcraft-launcher-0.20.4-macos-universal.dmg"
+download_url = "https://github.com/{launcher_repo}/releases/download/v0.20.4/artcraft-launcher-0.20.4-macos-universal.dmg"
 sha256 = "{HASH}"
 
 [[apps]]
@@ -954,7 +954,8 @@ prerelease = true
 name = "photocraft-0.24.0-nightly.20261009.1.1-linux-x86_64.AppImage"
 download_url = "https://github.com/storytold/photocraft/releases/download/v0.24.0-nightly.20261009.1.1/photocraft-0.24.0-nightly.20261009.1.1-linux-x86_64.AppImage"
 sha256 = "{HASH}"
-"#
+"#,
+            launcher_repo = LAUNCHER.repo,
         );
         let key = SigningKey::from_bytes(&[7; 32]);
         let sig = STANDARD.encode(key.sign(toml.as_bytes()).to_bytes());
