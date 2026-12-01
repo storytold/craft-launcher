@@ -163,7 +163,7 @@ pub(crate) fn app_grid_columns(width: f32) -> (usize, f32) {
     (columns, (width + columns as f32 - 1.0) / columns as f32)
 }
 
-const CARD_H: f32 = 314.0;
+const CARD_H: f32 = 338.0;
 /// The app column's name and tagline sizes, to centre them on the icon.
 const TITLE_SIZE: f32 = 16.0;
 const TAGLINE_SIZE: f32 = 12.0;
@@ -707,6 +707,7 @@ impl LauncherUi {
                 ui.add_space(8.0);
             }
         }
+        let mut has_download_size = false;
         if entry.job.is_none()
             && entry.paused.is_none()
             && matches!(self.primary_action(&entry, &status), Primary::Install | Primary::Update(_) | Primary::Download(_))
@@ -720,10 +721,11 @@ impl LauncherUi {
                     if min == max { widgets::human_bytes(min) } else { format!("{} – {}", widgets::human_bytes(min), widgets::human_bytes(max)) };
                 ui.add(egui::Label::new(RichText::new(fmt(tl!("Download size: {size}"), &[("size", &size)])).size(12.5).color(t.muted)).truncate())
                     .on_hover_text(Self::sizes_text(&sizes));
+                has_download_size = true;
             }
         }
         if let Some(details) = AppDetails::by_id(id) {
-            crate::card_parts::blurb(ui, details.headline, t.muted, 4);
+            crate::card_parts::blurb(ui, details.headline, t.muted, if has_download_size { 2 } else { 3 });
         }
         if let Some(line) = crate::card_parts::last_updated(&entry) {
             ui.add_space(6.0);
