@@ -571,9 +571,11 @@ fn run_pack_change(shared: &Shared, paths: &Paths, options: &BackendOptions, cha
     let root = paths.icon_packs();
     let (pack, answer) = {
         let _one_at_a_time = PACK_CHANGE.lock().unwrap_or_else(PoisonError::into_inner);
-        let done = change_on_disk(&root, change)?;
+        let done = change_on_disk(&root, change);
+        // The registry follows the disk, a failed change too: a removal can write its row and then
+        // fail to delete the folder.
         artcraft_launcher_core::icons::set_imported(crate::icon_packs::load(&root));
-        done
+        done?
     };
     if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable {
         let apps = artcraft_launcher_core::icons::apps_using(&pack, &options.icon_styles);
@@ -5800,6 +5802,59 @@ prerelease = true
         }
         assert_eq!(crate::icon_packs::load(&backend.paths.icon_packs()).len(), THREADS, "every import kept its row");
         assert_eq!(artcraft_launcher_core::icons::imported_packs().len(), THREADS, "the registry shows what is on disk");
+    }
+
+    /// Makes the folder of a pack impossible to delete until the returned guard is dropped, or
+    /// `None` where the platform does not enforce it (a process that may delete anything).
+    #[cfg(windows)]
+    fn block_deletion(folder: &std::path::Path) -> Option<std::fs::File> {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Sharing mode 0: nobody may open, rename or delete the file while this handle lives.
+        std::fs::OpenOptions::new().read(true).share_mode(0).open(folder.join("photocraft.png")).ok()
+    }
+
+    #[cfg(unix)]
+    fn block_deletion(folder: &std::path::Path) -> Option<ReadOnlyDir> {
+        use std::os::unix::fs::PermissionsExt;
+        let inner = folder.join("inner");
+        std::fs::create_dir_all(&inner).unwrap();
+        std::fs::write(inner.join("keep"), b"x").unwrap();
+        std::fs::set_permissions(&inner, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let enforced = std::fs::write(inner.join("probe"), b"x").is_err();
+        let guard = ReadOnlyDir(inner);
+        enforced.then_some(guard)
+    }
+
+    /// Gives a folder its write permission back, so the test's temporary folder can go.
+    #[cfg(unix)]
+    struct ReadOnlyDir(std::path::PathBuf);
+
+    #[cfg(unix)]
+    impl Drop for ReadOnlyDir {
+        fn drop(&mut self) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o700));
+        }
+    }
+
+    #[test]
+    fn a_removal_that_cannot_delete_the_folder_still_updates_the_registry() {
+        let _turn = crate::icon_packs::registry_turn();
+        let platform = Platform { os: artcraft_launcher_core::Os::Linux, arch: artcraft_launcher_core::Arch::X64 };
+        let dir = tempfile::tempdir().unwrap();
+        let backend = backend(dir.path(), platform, None);
+        let id = store_pack(&backend.paths, "Stuck");
+        backend.load_icon_packs();
+        let listed = |id: &str| artcraft_launcher_core::icons::imported_packs().iter().any(|p| *p.id == *id);
+        assert!(listed(&id));
+        let folder = backend.paths.icon_packs().join(id.trim_start_matches(artcraft_launcher_core::IMPORTED_PREFIX));
+        let Some(_blocked) = block_deletion(&folder) else { return };
+        let change = PackChange::Remove { pack: id.clone() };
+        let failure = run_pack_change(&backend.shared, &backend.paths, &BackendOptions::default(), change);
+        assert!(failure.is_err(), "the folder could not be deleted");
+        let on_disk = crate::icon_packs::load(&backend.paths.icon_packs());
+        assert!(on_disk.iter().all(|p| p.id != id), "the registry file no longer lists the pack");
+        assert!(!listed(&id), "the registry no longer offers the pack");
     }
 
     /// Reports again, and returns what the UI was last told about a kept download.
