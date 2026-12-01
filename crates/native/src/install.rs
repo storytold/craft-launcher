@@ -52,6 +52,10 @@ pub struct Job<'a> {
     /// The job's place in the download line, taken when it started (none: it takes one when it
     /// gets to its download).
     pub place: Option<crate::downloads::Place<'static>>,
+    /// Set by the install itself, only when a failed Windows Installer downgrade reports that it
+    /// put the previous package back: the product code of the registration that package is in now
+    /// ([`PutBack`]). The backend records the release for exactly that registration.
+    pub put_back: Option<PutBack>,
 }
 
 /// A job's place in its batch (see [`Job::batch`]): the installer queue takes it where the batch
@@ -84,6 +88,27 @@ pub enum Downgrade<'a> {
     /// The installed copy stays until the older one is in place (see [`keeps_old_copy`]). No
     /// older package is needed.
     KeepOldCopy,
+}
+
+/// A failed Windows Installer downgrade that put the previous package back: the product code of
+/// the registration that package is in now, worked out from the ones Windows Installer listed
+/// after it (see `msi_downgrade::put_back_registration`). The same package always installs under
+/// the same product code, so once the removal step removed every registration it covers this is the
+/// one registration carrying the previous release's numbers, even when the machine listed that code
+/// before. A removal that stopped partway records nothing: what it left behind cannot be told apart
+/// from the restore. The backend records the release from this report rather than by comparing rows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PutBack {
+    pub product_code: String,
+}
+
+/// A failed install: what to tell the person, and whether a Windows Installer downgrade put the
+/// previous package back ([`PutBack`]), reported by the install itself.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Debug, PartialEq, Eq)]
+struct Failure {
+    error: String,
+    put_back: Option<PutBack>,
 }
 
 /// Whether going back over `existing` keeps the old copy until the new one is in place, the same
@@ -143,27 +168,36 @@ pub fn install_at(
     job: &mut Job<'_>,
     commit: RecordCommit<'_>,
 ) -> Result<Option<Record>, String> {
-    install_at_with_profile(InstallRequest { app, release, asset, kind, existing, previous, signature: None }, job, commit, None, None)
+    install_at_with_profile(
+        InstallRequest { app, release, asset, kind, existing, previous, signature: None, still_selected: None },
+        job,
+        commit,
+        None,
+        None,
+    )
 }
 
+/// `still_selected` is asked once the job has its download turn, before any package request: a
+/// selection that changed while the job waited in line is refused, never downloaded.
 pub(crate) fn install_nightly_at(
-    verified: &crate::nightly::VerifiedRelease,
-    existing: Option<&Installed>,
-    previous: Option<&Record>,
+    (verified, artifact): (&crate::nightly::VerifiedRelease, &crate::nightly::VerifiedArtifact),
+    (existing, previous): (Option<&Installed>, Option<&Record>),
     job: &mut Job<'_>,
     commit: RecordCommit<'_>,
     lease: &crate::nightly_transaction::Lease,
+    still_selected: &dyn Fn() -> Result<(), String>,
 ) -> Result<Option<Record>, String> {
     let profile = verified.adapter();
     let app = CraftApp::by_id(profile.app()).ok_or("The nightly profile has no known app.")?;
     let request = InstallRequest {
         app,
         release: verified.release(),
-        asset: verified.asset(),
-        kind: profile.kind(),
+        asset: &artifact.asset,
+        kind: artifact.kind,
         existing,
         previous,
-        signature: verified.signature(),
+        signature: artifact.signature.as_ref(),
+        still_selected: Some(still_selected),
     };
     install_at_with_profile(request, job, commit, Some(profile), Some(lease))
 }
@@ -176,6 +210,8 @@ struct InstallRequest<'a> {
     existing: Option<&'a Installed>,
     previous: Option<&'a Record>,
     signature: Option<&'a artcraft_launcher_core::nightly::Download>,
+    /// Asked after the download turn, before any package request (Nightly only).
+    still_selected: Option<&'a dyn Fn() -> Result<(), String>>,
 }
 
 fn install_at_with_profile(
@@ -185,17 +221,18 @@ fn install_at_with_profile(
     profile: Option<crate::nightly_profile::Adapter>,
     #[allow(unused_variables)] lease: Option<&crate::nightly_transaction::Lease>,
 ) -> Result<Option<Record>, String> {
-    let InstallRequest { app, release, asset, kind, existing, previous, signature } = request;
+    let InstallRequest { app, release, asset, kind, existing, previous, signature, still_selected } = request;
     if let Some(profile) = profile {
         // A typed caller cannot accidentally inherit stable destinations, package batches or
         // unrecorded-file replacement permission. Refuse before download or filesystem writes.
         if profile.app() != app.id
-            || kind != profile.kind()
+            || !profile.supports_kind(kind)
             || job.replace
             || job.downgrade.is_some()
             || job.batch.is_some()
             || job.install_locations.folder(app.id).is_some()
-            || existing.is_some_and(|installed| installed.source != InstallSource::Launcher || previous.is_none())
+            || existing.is_some_and(|installed| installed.externally_managed || previous.is_none())
+            || previous.is_some_and(|record| record.kind != kind)
         {
             return Err("The nightly install has no private portable context. No installed copy or data was changed.".into());
         }
@@ -227,7 +264,7 @@ fn install_at_with_profile(
     }
     match profile {
         Some(profile) => {
-            profile.admit_new()?.bind_release(release, asset)?;
+            profile.admit_new()?.bind_release_for_kind(kind, release, asset)?;
         }
         None => bind_artifact_version(app, release, asset)?,
     }
@@ -262,6 +299,11 @@ fn install_at_with_profile(
     #[cfg_attr(not(windows), allow(unused_variables))]
     let (rollback, file, sha256) = {
         let _turn = download_turn(app, asset, job)?;
+        #[cfg(test)]
+        review_after_download_turn();
+        if let Some(still_selected) = still_selected {
+            still_selected()?;
+        }
         // The package to put back comes first: without it, nothing is removed.
         let rollback = match job.downgrade {
             Some(Downgrade::Reinstall { previous, asset }) => {
@@ -303,23 +345,63 @@ fn install_at_with_profile(
     let version = release.version_label();
     #[cfg(unix)]
     if let Some(profile) = profile {
-        return complete_nightly_install(&file, authenticated_file, |file| {
-            crate::nightly_unix::install(
-                crate::nightly_unix::Package {
-                    adapter: profile,
-                    file,
-                    version: &version,
-                    previous,
-                    paths: job.paths,
-                    archive_sha256: sha256.clone(),
-                    lease,
-                },
-                &mut |record| match commit.as_deref_mut() {
-                    Some(commit) => commit(record),
-                    None => Ok(()),
-                },
-            )
-        });
+        return complete_nightly_install(&file, authenticated_file, |verified_file| {
+            #[cfg_attr(not(target_os = "linux"), allow(clippy::match_single_binding))]
+            match kind {
+                #[cfg(target_os = "linux")]
+                PackageKind::Flatpak | PackageKind::Deb | PackageKind::Rpm | PackageKind::ArchPkg => {
+                    if kind == PackageKind::ArchPkg && !can_pacman() {
+                        return Err("The current host package policy does not permit this Nightly Arch update.".into());
+                    }
+                    let installation = (kind == PackageKind::Flatpak).then_some("user");
+                    install_linux_nightly_package_with(
+                        profile,
+                        kind,
+                        &version,
+                        previous,
+                        job.paths,
+                        &mut || linux::install_package(kind, verified_file, installation, None, job.stop, &mut *job.phase),
+                        &mut |record| match commit.as_deref_mut() {
+                            Some(commit) => commit(record),
+                            None => Ok(()),
+                        },
+                        &mut |record| crate::nightly::probe_host_package(profile, record),
+                    )
+                }
+                #[cfg(target_os = "linux")]
+                PackageKind::AppImage => crate::nightly_unix::install_appimage(
+                    crate::nightly_unix::Package {
+                        adapter: profile,
+                        file: verified_file,
+                        version: &version,
+                        previous,
+                        paths: job.paths,
+                        archive_sha256: sha256.clone(),
+                        lease,
+                    },
+                    &mut |record| match commit.as_deref_mut() {
+                        Some(commit) => commit(record),
+                        None => Ok(()),
+                    },
+                ),
+                _ => crate::nightly_unix::install(
+                    crate::nightly_unix::Package {
+                        adapter: profile,
+                        file: verified_file,
+                        version: &version,
+                        previous,
+                        paths: job.paths,
+                        archive_sha256: sha256.clone(),
+                        lease,
+                    },
+                    &mut |record| match commit.as_deref_mut() {
+                        Some(commit) => commit(record),
+                        None => Ok(()),
+                    },
+                ),
+            }
+        })
+        .map_err(|e| if e == CANCELLED { INSTALL_CANCELLED.to_string() } else { e });
     }
     let result = match kind {
         // No team to check the signature against: refuse rather than install it unchecked.
@@ -343,7 +425,7 @@ fn install_at_with_profile(
             // An update lands in the same Windows Installer context as the copy being replaced:
             // per-machine needs elevation, per-user must not duplicate itself per-machine. A
             // fresh install passes no context and takes the package's own default.
-            match &rollback {
+            let failure = match &rollback {
                 Some((previous, previous_sha256, previous_version)) => windows::downgrade_msi(
                     app,
                     windows::Package { file: &file, sha256: &sha256, version: &version },
@@ -361,9 +443,15 @@ fn install_at_with_profile(
                     batch.take(),
                     job.stop,
                     &mut *job.phase,
-                ),
+                )
+                .map_err(|error| Failure { error, put_back: None }),
+            };
+            // A failed downgrade that put the previous package back says which registration that
+            // install made; nothing else may record it (see `Job::put_back`).
+            if let Err(failed) = &failure {
+                job.put_back = failed.put_back.clone();
             }
-            .map(|_| None)
+            failure.map(|()| None).map_err(|failure| failure.error)
         }
         #[cfg(windows)]
         PackageKind::PortableZip => {
@@ -769,10 +857,42 @@ pub(crate) fn choose_kinds_with(
     kinds
 }
 
-/// Whether this system has a working pacman installation and pacman database.
+/// The resolved local signature policy must be understood before offering a Nightly
+/// Arch package. Unknown or signature-required hosts retain their existing installation.
+#[cfg(target_os = "linux")]
+fn pacman_policy_requires_local_sig(policy: &str) -> bool {
+    let mut recognized = false;
+    let mut required = true;
+    for token in policy.split_whitespace() {
+        match token {
+            "Required" | "PackageRequired" => {
+                recognized = true;
+                required = true;
+            }
+            "Optional" | "PackageOptional" | "Never" | "PackageNever" => {
+                recognized = true;
+                required = false;
+            }
+            _ => {}
+        }
+    }
+    !recognized || required
+}
+
+#[cfg(target_os = "linux")]
+fn pacman_requires_local_sig() -> bool {
+    crate::process::run("pacman-conf", &["LocalFileSigLevel"], std::time::Duration::from_secs(5))
+        .map_or(true, |policy| pacman_policy_requires_local_sig(&policy))
+}
+
+/// Whether this system has a working pacman installation, pacman database, polkit (`pkexec`), and
+/// local-package signature policy compatible with launcher-verified local packages.
 fn can_pacman() -> bool {
     #[cfg(target_os = "linux")]
-    return find_in(&SYSTEM_BIN_DIRS, std::ffi::OsStr::new("pacman")).is_some() && crate::detect::linux::has_pacman_db();
+    return find_in(&SYSTEM_BIN_DIRS, std::ffi::OsStr::new("pacman")).is_some()
+        && crate::detect::linux::has_pacman_db()
+        && pkexec().is_some()
+        && !pacman_requires_local_sig();
     #[cfg(not(target_os = "linux"))]
     return false;
 }
@@ -1261,6 +1381,20 @@ pub fn failed_in_shared_call(error: &str) -> bool {
 /// Apps download one at a time, in the order they are on screen; the others wait their turn here.
 pub static DOWNLOADS: crate::downloads::Downloads = crate::downloads::Downloads::new();
 
+#[cfg(test)]
+thread_local! {
+    /// Runs once on the job's thread after it gets its download turn, before any package request.
+    pub(crate) static REVIEW_AFTER_DOWNLOAD_TURN: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = std::cell::RefCell::new(None);
+}
+#[cfg(test)]
+fn review_after_download_turn() {
+    REVIEW_AFTER_DOWNLOAD_TURN.with(|hook| {
+        if let Some(hook) = hook.borrow_mut().take() {
+            hook();
+        }
+    });
+}
+
 /// The system's installer runs one job at a time; the others wait their turn here. The backend
 /// starts each batch of installs (an "update all") with [`Queue::gather`] on it.
 #[cfg(any(target_os = "linux", windows))]
@@ -1379,7 +1513,11 @@ pub(crate) mod linux {
         let root = root && !immutable_ostree();
         let can_deb = root && native == Some(PackageKind::Deb) && system_tool("apt-get").is_some() && system_tool("dpkg").is_some();
         let can_rpm = root && native == Some(PackageKind::Rpm) && system_tool("rpm").is_some();
-        let can_arch = root && native == Some(PackageKind::ArchPkg) && system_tool("pacman").is_some() && crate::detect::linux::has_pacman_db();
+        let can_arch = root
+            && native == Some(PackageKind::ArchPkg)
+            && system_tool("pacman").is_some()
+            && crate::detect::linux::has_pacman_db()
+            && !super::pacman_requires_local_sig();
         order_available_kinds(is_flatpak, is_appimage, flatpak, can_deb, can_rpm, can_arch)
     }
 
@@ -2521,44 +2659,81 @@ pub mod windows {
         scope: Option<MsiScope>,
         stop: &Stop,
         phase: &mut dyn FnMut(JobPhase),
-    ) -> Result<(), String> {
+    ) -> Result<(), super::Failure> {
+        // The registrations the downgrade works on, listed once: that same listing is what the
+        // removal step removes, so a registration that appears afterwards is never removed behind
+        // the listing's back.
+        let installs = crate::detect::windows::msi_installs(app);
+        let previous_numbers = super::version::parse(previous.version);
         if scope == Some(MsiScope::PerMachine) {
             let mut elevated = None;
-            in_turn(stop, phase, JobPhase::Installing, || {
-                elevated = downgrade_elevated(app, &chosen, &previous, destination, scope)?;
+            let started = in_turn(stop, phase, JobPhase::Installing, || {
+                elevated = downgrade_elevated(app, &chosen, &previous, destination, scope, &installs)?;
                 Ok(())
-            })?;
+            });
+            if let Err(error) = started {
+                return Err(super::Failure { error, put_back: None });
+            }
             // Separate prompts are no fallback: refusing a later one would leave no app at all.
             return match elevated {
-                Some(ended) => msi_downgrade::report(ended, app.name, chosen.version, previous.version),
-                None => Err(msi_downgrade::no_session(app.name, chosen.version)),
+                Some(ended) => msi_downgrade::report(ended, app.name, chosen.version, previous.version)
+                    .map_err(|failed| reported(app, failed, previous_numbers.as_ref())),
+                None => Err(super::Failure { error: msi_downgrade::no_session(app.name, chosen.version), put_back: None }),
             };
         }
         // One turn for all three steps: once the copy is removed, nothing waiting in the queue
-        // (another install, or a cancel while waiting) can stop the put-back.
-        in_turn(stop, phase, JobPhase::Installing, || {
+        // (another install, or a cancel while waiting) can stop the put-back. The queue's turn
+        // carries a message out, so what the installer reported is kept beside it.
+        let mut failed = None;
+        let started = in_turn(stop, phase, JobPhase::Installing, || {
             msi_downgrade::run(msi_downgrade::Steps {
                 app: app.name,
                 chosen: chosen.version,
                 previous: previous.version,
-                remove: &mut || remove_registrations(app),
+                remove: &mut || remove_listed(app, &installs),
                 install_chosen: &mut || run_direct(chosen.file, destination, scope),
                 reinstall_previous: &mut || run_direct(previous.file, destination, scope),
             })
-        })
+            .map_err(|stopped| {
+                let message = stopped.error.clone();
+                failed = Some(stopped);
+                message
+            })
+        });
+        if let Some(failed) = failed {
+            return Err(reported(app, failed, previous_numbers.as_ref()));
+        }
+        started.map_err(|error| super::Failure { error, put_back: None })
+    }
+
+    /// What a failed downgrade reports: its message, and — only when the installer says it removed
+    /// every registration the removal step covers and then put the previous package back — the
+    /// registration that package is in now, by product code
+    /// ([`msi_downgrade::put_back_registration`]). That is the single registration carrying
+    /// `previous`'s numbers, even when Windows Installer reused a code the machine already had (the
+    /// same package installs under the same code); several such registrations or none record
+    /// nothing, and so does a put-back after a removal that stopped partway.
+    fn reported(app: &CraftApp, failed: msi_downgrade::Failed, previous: Option<&super::version::Version>) -> super::Failure {
+        let mut put_back = None;
+        if failed.put_back == msi_downgrade::PutBack::AfterRemoval {
+            let after: Vec<_> = crate::detect::windows::msi_installs(app).into_iter().map(|m| (m.product_code, m.version)).collect();
+            put_back = msi_downgrade::put_back_registration(failed.put_back, &after, previous).map(|product_code| super::PutBack { product_code });
+        }
+        super::Failure { error: failed.error, put_back }
     }
 
     /// The one-prompt route: both packages held unchanged and checked again, then one elevated
-    /// session removes, installs and if needed puts back. `None` when that session can't start.
+    /// session removes, installs and if needed puts back. `installs` is the downgrade's one listing,
+    /// which is what the session removes. `None` when that session can't start.
     fn downgrade_elevated(
         app: &CraftApp,
         chosen: &Package<'_>,
         previous: &Package<'_>,
         destination: Option<&Path>,
         scope: Option<MsiScope>,
+        installs: &[crate::detect::windows::MsiInstall],
     ) -> Result<Option<msi_downgrade::Ended>, String> {
         let _held = (msi_batch::hold(chosen.file, chosen.sha256)?, msi_batch::hold(previous.file, previous.sha256)?);
-        let installs = crate::detect::windows::msi_installs(app);
         if installs.is_empty() {
             return Err(format!("{} isn't registered with the Windows Installer", app.name));
         }
@@ -2592,10 +2767,17 @@ pub mod windows {
     }
 
     /// Removes every Windows Installer registration of `app` in turn, within the caller's queue
-    /// turn. A failure says whether an earlier registration was already removed, so a downgrade
-    /// knows the app is partly gone.
+    /// turn: an uninstall, where no put-back follows that a later listing could misjudge.
     fn remove_registrations(app: &CraftApp) -> Result<(), msi_downgrade::Removal> {
         let installs = crate::detect::windows::msi_installs(app);
+        remove_listed(app, &installs)
+    }
+
+    /// Removes exactly the registrations in `installs`, in turn, within the caller's queue turn. A
+    /// downgrade passes the one listing it works from, so what the step removes is exactly what was
+    /// listed — never a registration that appeared afterwards. A failure says whether an earlier
+    /// registration was already removed, so a downgrade knows the app is partly gone.
+    fn remove_listed(app: &CraftApp, installs: &[crate::detect::windows::MsiInstall]) -> Result<(), msi_downgrade::Removal> {
         if installs.is_empty() {
             return Err(msi_downgrade::Removal { error: format!("{} isn't registered with the Windows Installer", app.name), partly: false });
         }
@@ -2610,6 +2792,66 @@ pub mod windows {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[allow(clippy::too_many_arguments)]
+fn install_linux_nightly_package_with(
+    profile: crate::nightly_profile::Adapter,
+    kind: PackageKind,
+    version: &str,
+    previous: Option<&Record>,
+    paths: &Paths,
+    install: &mut dyn FnMut() -> Result<(), String>,
+    commit: &mut dyn FnMut(&Record) -> Result<(), String>,
+    probe: &mut dyn FnMut(&Record) -> crate::nightly::HostPackagePresence,
+) -> Result<Record, String> {
+    let record = nightly_package_record(profile, kind, version).ok_or("The nightly package format is unsupported.")?;
+    match (previous, probe(previous.unwrap_or(&record))) {
+        (None, crate::nightly::HostPackagePresence::Absent) | (Some(_), crate::nightly::HostPackagePresence::Present) => {}
+        (None, crate::nightly::HostPackagePresence::Present) => {
+            return Err("A Nightly package already exists without a launcher record; it was left unchanged.".into());
+        }
+        (Some(_), crate::nightly::HostPackagePresence::Absent) => return Err("The recorded Nightly package is no longer installed.".into()),
+        (_, crate::nightly::HostPackagePresence::ProbeFailed(error)) => return Err(error),
+    }
+    crate::nightly::save_pending_package_op(
+        paths,
+        profile,
+        &crate::nightly::PendingPackageOp::Install { previous: previous.cloned(), next: record.clone() },
+    )?;
+    if let Err(error) = install() {
+        if previous.is_none() && probe(&record) == crate::nightly::HostPackagePresence::Absent {
+            crate::nightly::clear_pending_package_op(paths, profile);
+        }
+        return Err(error);
+    }
+    commit(&record)?;
+    crate::nightly::clear_pending_package_op(paths, profile);
+    Ok(record)
+}
+
+#[cfg(target_os = "linux")]
+fn nightly_package_record(profile: crate::nightly_profile::Adapter, kind: PackageKind, version: &str) -> Option<Record> {
+    match kind {
+        PackageKind::Flatpak => Some(Record {
+            version: version.to_string(),
+            kind: PackageKind::Flatpak,
+            path: PathBuf::from(profile.flatpak_id()),
+            installed_at: crate::now(),
+            files: Vec::new(),
+            needs_root: false,
+        }),
+        PackageKind::Deb | PackageKind::Rpm | PackageKind::ArchPkg => Some(Record {
+            version: version.to_string(),
+            kind,
+            path: profile.linux_system_binary(),
+            installed_at: crate::now(),
+            files: Vec::new(),
+            needs_root: true,
+        }),
+        _ => None,
     }
 }
 
@@ -3079,6 +3321,7 @@ mod tests {
                 downgrade: Some(Downgrade::Reinstall { previous: &newer, asset: &newer_msi }),
                 batch: None,
                 place: None,
+                put_back: None,
             };
             install(app, &older, &older_msi, PackageKind::Msi, Some(&portable), None, &mut job).unwrap_err()
         };
@@ -3203,6 +3446,7 @@ mod tests {
                     downgrade,
                     batch: None,
                     place: None,
+                    put_back: None,
                 };
                 install(app, &release, &asset, kind, Some(&installed), previous, &mut job).unwrap_err()
             };
@@ -3244,6 +3488,7 @@ mod tests {
                 downgrade: None,
                 batch: None,
                 place: None,
+                put_back: None,
             };
             let err = install(app, &release, &asset, kind, None, None, &mut job).unwrap_err();
             assert!(err.contains("isn't supported"), "{err}");
@@ -3279,6 +3524,7 @@ mod tests {
             downgrade: None,
             batch: None,
             place: None,
+            put_back: None,
         };
         let error = install(app, &release, &asset, PackageKind::AppImage, None, None, &mut job).unwrap_err();
         assert!(error.contains("folder is unavailable") || (process::in_sandbox() && error.contains("aren't supported")), "{error}");
@@ -3313,6 +3559,7 @@ mod tests {
             downgrade: None,
             batch: None,
             place: None,
+            put_back: None,
         };
         let err = install(app, &release, &asset, kind, None, None, &mut job).unwrap_err();
         assert!(err.contains("publishes no checksum"), "{err}");
@@ -3990,6 +4237,7 @@ mod tests {
             downgrade: Some(Downgrade::Reinstall { previous: &previous, asset: &installed }),
             batch: None,
             place: None,
+            put_back: None,
         };
         let have = |asset: &Asset| {
             let dest = download_path(&paths, asset);
@@ -4038,6 +4286,7 @@ mod tests {
             downgrade: None,
             batch: None,
             place: None,
+            put_back: None,
         };
         let result = install_at(app, &release, &asset, PackageKind::AppImage, Some(&installed), None, &mut job, None);
         assert!(result.is_err());
@@ -4072,6 +4321,7 @@ mod tests {
             downgrade: None,
             batch: None,
             place: None,
+            put_back: None,
         };
         let result = install_at(app, &release, &asset, PackageKind::AppImage, None, None, &mut job, None);
         assert!(result.is_err(), "mismatched artifact version must be rejected");
@@ -4401,5 +4651,99 @@ mod shared_selection_cleanup_tests {
         std::fs::write(&download, b"keep failed download").unwrap();
         assert!(complete_nightly_install(&download, Some(&snapshot), |_| Err("cancelled or failed".into())).is_err());
         assert_eq!(std::fs::read(&download).unwrap(), b"keep failed download");
+    }
+
+    #[test]
+    fn nightly_package_record_builds_expected_records_for_flatpak_and_system_packages() {
+        let adapter = crate::nightly_profile::Adapter::PhotoCraftLinuxV1;
+        let version = "1.0.0-nightly.20261120.1.1.gabcdefabcdef";
+        let fp = nightly_package_record(adapter, PackageKind::Flatpak, version).unwrap();
+        assert_eq!(fp.kind, PackageKind::Flatpak);
+        assert_eq!(fp.path, PathBuf::from("ai.storyteller.photocraft.nightly"));
+        assert!(!fp.needs_root);
+        assert!(fp.files.is_empty());
+        for kind in [PackageKind::Deb, PackageKind::Rpm, PackageKind::ArchPkg] {
+            let rec = nightly_package_record(adapter, kind, version).unwrap();
+            assert_eq!(rec.kind, kind);
+            assert_eq!(rec.path, PathBuf::from("/usr/bin/photocraft-nightly"));
+            assert!(rec.needs_root);
+            assert!(rec.files.is_empty());
+        }
+        assert!(nightly_package_record(adapter, PackageKind::TarGz, version).is_none());
+        assert!(nightly_package_record(adapter, PackageKind::AppImage, version).is_none());
+    }
+
+    #[test]
+    fn pacman_effective_policy_is_fail_closed() {
+        assert!(pacman_policy_requires_local_sig(""));
+        assert!(pacman_policy_requires_local_sig("Required DatabaseOptional"));
+        assert!(pacman_policy_requires_local_sig("PackageRequired"));
+        assert!(!pacman_policy_requires_local_sig("Optional"));
+        assert!(!pacman_policy_requires_local_sig("Required PackageOptional"));
+        assert!(pacman_policy_requires_local_sig("unknown"));
+    }
+
+    #[test]
+    fn install_linux_nightly_package_persists_pending_op_on_commit_failure_and_clears_on_success() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = Paths::under(&temp.path().canonicalize().unwrap()).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+        let adapter = crate::nightly_profile::Adapter::PhotoCraftLinuxV1;
+        let version = "1.0.0-nightly.20261120.1.1.gabcdefabcdef";
+
+        let err = install_linux_nightly_package_with(
+            adapter,
+            PackageKind::Flatpak,
+            version,
+            None,
+            &paths,
+            &mut || panic!("unowned package must not be replaced"),
+            &mut |_| Ok(()),
+            &mut |_| crate::nightly::HostPackagePresence::Present,
+        )
+        .unwrap_err();
+        assert!(err.contains("without a launcher record"));
+        assert!(crate::nightly::load_pending_package_op(&paths, adapter).unwrap().is_none());
+
+        // Failed fresh install with confirmed Absent clears the pending op.
+        let err = install_linux_nightly_package_with(
+            adapter,
+            PackageKind::Flatpak,
+            version,
+            None,
+            &paths,
+            &mut || Err("cancelled".into()),
+            &mut |_| Ok(()),
+            &mut |_| crate::nightly::HostPackagePresence::Absent,
+        )
+        .unwrap_err();
+        assert_eq!(err, "cancelled");
+        assert!(crate::nightly::load_pending_package_op(&paths, adapter).unwrap().is_none());
+
+        // Succeeded host install followed by failed commit retains the pending op for reconciliation.
+        let err = install_linux_nightly_package_with(
+            adapter,
+            PackageKind::Flatpak,
+            version,
+            None,
+            &paths,
+            &mut || Ok(()),
+            &mut |_| Err("consent turned off".into()),
+            &mut |_| crate::nightly::HostPackagePresence::Absent,
+        )
+        .unwrap_err();
+        assert_eq!(err, "consent turned off");
+        assert!(matches!(
+            crate::nightly::load_pending_package_op(&paths, adapter).unwrap(),
+            Some(crate::nightly::PendingPackageOp::Install { previous: None, .. })
+        ));
+
+        // Successful install + commit clears the pending op.
+        let rec =
+            install_linux_nightly_package_with(adapter, PackageKind::Flatpak, version, None, &paths, &mut || Ok(()), &mut |_| Ok(()), &mut |_| {
+                crate::nightly::HostPackagePresence::Absent
+            })
+            .unwrap();
+        assert_eq!(rec.kind, PackageKind::Flatpak);
+        assert!(crate::nightly::load_pending_package_op(&paths, adapter).unwrap().is_none());
     }
 }

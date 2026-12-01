@@ -29,6 +29,7 @@ The product name in user-facing text is Mirai Launcher in this fork (`artcraft_l
 
 - Errors use each crate's error type and `?`. Production crate roots (`lib.rs`, each binary's `main.rs`, `xtask`) carry `#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]`.
 - Release parsing and asset picking in `core` are tested with real GitHub release JSON fixtures, small and committed under `crates/core/tests/fixtures/`.
+- `artcraft-launcher-native`'s `test-support` feature (off by default) exposes `backend::test_support`, a real Developer Builds backend with an in-memory transport, so `ui-egui` tests (its only user, a non-wasm dev-dependency) are driven by events Native produces. Production, desktop and wasm builds never enable it.
 
 ## Look and feel
 
@@ -44,4 +45,8 @@ A CJK language is drawn with the system's own CJK font (`crates/ui-egui/src/cjk_
 
 ## Icons and brand assets
 
-`ATTRIBUTION.md` has a row per bundled asset: path, title, author, source, licence. The ArtCraft name, logo and "A" mark in `docs/brand/` are trademarks, not MIT/Apache (`docs/brand/LICENSE-brand.txt`), and the Mirai fork does not ship them: the header, app icon and tray show the Mirai Launcher icon, rendered from its masters in `assets/app-icon/` by `packaging/icons.sh` (needs Python 3 with Pillow; runs on any OS). `assets/app-icons/` is copied from each app's repo (`assets/app-icon/hicolor/128x128/apps/ai.storyteller.<app>.png`); the four Mirai apps' icons come from the fork owner's Mirai icon set, scaled to 128 px.
+`ATTRIBUTION.md` has a row per bundled asset: path, title, author, source, licence. The ArtCraft name, logo and "A" mark in `docs/brand/` are trademarks, not MIT/Apache (`docs/brand/LICENSE-brand.txt`), and the Mirai fork does not ship them: the header, app icon and tray show the Mirai Launcher icon, rendered from its masters in `assets/app-icon/` by `packaging/icons.sh` (needs Python 3 with Pillow; runs on any OS). App icons are verified at build time from the signed catalog (see below); the four Mirai apps' source icons are documented in `ATTRIBUTION.md`.
+
+## Offline builds
+
+`crates/core/build.rs` fetches and verifies the signed catalog and app icons from getartcraft.com, and caches them under the Cargo target directory. The compiled suite retains the Mirai entries from `crates/core/catalog.toml` and uses their checked-in icons. For a reproducible build from a pinned signed snapshot, see [releasing.md](releasing.md#signed-catalog-at-build-and-runtime).

@@ -18,6 +18,10 @@ use crate::details::{AppDetails, Feature, Shot};
 pub const CATALOG_URL: &str = "https://getartcraft.com/launcher-catalog.toml";
 pub const SIGNATURE_URL: &str = "https://getartcraft.com/launcher-catalog.toml.sig";
 pub const PUBLIC_KEY_PEM: &str = include_str!("../assets/launcher-catalog-public-key.pem");
+/// Signed catalog bytes fetched and verified at build time from [`CATALOG_URL`].
+pub const BUILD_CATALOG_TOML: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/catalog.toml"));
+/// Detached Ed25519 signature fetched and verified at build time from [`SIGNATURE_URL`].
+pub const BUILD_CATALOG_SIG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/catalog.toml.sig"));
 pub const MAX_CATALOG_BYTES: usize = 1 << 20;
 pub const MAX_SIGNATURE_BYTES: usize = 128;
 pub const MAX_ICON_BYTES: usize = 256 << 10;
@@ -336,7 +340,9 @@ fn valid_record(r: &Record) -> bool {
             && p.shots.len() <= 16
             && p.shots.iter().all(|s| {
                 identifier(&s.key)
-                    && s.url == format!("{}/{}/{}/{}.jpg", crate::details::SCREENSHOTS_BASE, crate::details::SCREENSHOTS_REV, r.id, s.key)
+                    && (s.url == format!("{}/{}/{}/{}.jpg", crate::details::SCREENSHOTS_BASE, crate::details::SCREENSHOTS_REV, r.id, s.key)
+                        || s.url
+                            == format!("{}/{}/{}/{}.jpg", crate::details::SCREENSHOTS_FALLBACK_BASE, crate::details::SCREENSHOTS_REV, r.id, s.key))
             })
     })
 }
@@ -356,9 +362,9 @@ mod tests {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
 
-    const BUNDLED: &[u8] = include_bytes!("../catalog.toml");
-    const WEBSITE: &[u8] = include_bytes!("../tests/fixtures/hosted-catalog.toml");
-    const SIGNATURE: &[u8] = include_bytes!("../tests/fixtures/hosted-catalog.toml.sig");
+    const BUNDLED: &[u8] = BUILD_CATALOG_TOML;
+    const WEBSITE: &[u8] = BUILD_CATALOG_TOML;
+    const SIGNATURE: &[u8] = BUILD_CATALOG_SIG;
 
     fn signed(bytes: &[u8]) -> Result<VerifiedCatalog, String> {
         let key = SigningKey::from_bytes(&[7; 32]);
@@ -374,12 +380,15 @@ mod tests {
     #[test]
     fn website_fixture_verifies_with_the_actual_pinned_public_key() {
         let catalog = VerifiedCatalog::verify(WEBSITE, SIGNATURE).unwrap();
-        // The ArtCraft website still lists PdfCraft/WordCraft/DeckCraft/GridCraft under
-        // storytold/; this fork pins Mirai repos for those ids, so those four rows are rejected
-        // and the bundled Mirai entries stay in force after activate().
-        let mirai = SUITE.iter().filter(|a| a.channel == Some("mirai")).count();
-        assert_eq!(catalog.rejected_entries, mirai);
-        assert_eq!(catalog.records.len(), SUITE.len() - mirai);
+        // Upstream rows for Mirai apps and unapproved community apps cannot become active.
+        let document: Document = toml::from_str(std::str::from_utf8(WEBSITE).unwrap()).unwrap();
+        for value in document.apps {
+            let record: Record = value.try_into().unwrap();
+            let bundled = SUITE.iter().find(|app| app.id == record.id);
+            if bundled.is_some_and(|app| app.channel == Some("mirai")) || (record.kind == "community" && bundled.is_none()) {
+                assert!(!catalog.records.iter().any(|accepted| accepted.id == record.id), "{}", record.id);
+            }
+        }
         for record in &catalog.records {
             let bundled = SUITE.iter().find(|app| app.id == record.id).unwrap();
             assert!(record.repo == bundled.repo || Some(record.repo.as_str()) == bundled.former_repo, "{}", record.id);
@@ -410,11 +419,12 @@ mod tests {
 
     #[test]
     fn malformed_entries_and_unknown_fields_do_not_spoil_valid_apps() {
+        let baseline = VerifiedCatalog::verify(BUNDLED, SIGNATURE).unwrap();
         let text = std::str::from_utf8(BUNDLED).unwrap();
         let text = format!("unknown_top_level = true\n{text}\n[[apps]]\nid = 42\n");
         let verified = signed(text.as_bytes()).unwrap();
-        assert_eq!(verified.records.len(), SUITE.len());
-        assert_eq!(verified.rejected_entries, 1);
+        assert!(verified.records.iter().map(|r| &r.id).eq(baseline.records.iter().map(|r| &r.id)));
+        assert_eq!(verified.rejected_entries, baseline.rejected_entries + 1);
         assert!(signed(b"not = [valid").is_err());
         assert!(signed(b"apps = []").is_err());
     }
