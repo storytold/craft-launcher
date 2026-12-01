@@ -121,6 +121,7 @@ pub fn icon_pack_backend(root: &std::path::Path) -> NativeBackend {
             Err(FeedError { why: "No network in this test.".into(), throttled: false, retry_after: None })
         })
     });
+    backend.load_icon_packs();
     backend
 }
 

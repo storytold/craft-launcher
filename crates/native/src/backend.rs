@@ -639,7 +639,18 @@ impl NativeBackend {
             log::error!("{e}; keeping files in the temporary folder");
             Paths::under(&std::env::temp_dir().join("artcraft-launcher"))
         });
-        Self::with_paths(artcraft_launcher_core::nightly::InstallChannel::Stable, waker, paths)
+        let backend = Self::with_paths(artcraft_launcher_core::nightly::InstallChannel::Stable, waker, paths);
+        backend.load_icon_packs();
+        backend
+    }
+
+    /// Loads the imported icon packs of this backend's own folder into the process's registry and
+    /// tells the UI. Only the main backend does it: the Developer Builds backend that
+    /// [`Backend::nightly_context`] builds keeps its files in another folder, and its (empty)
+    /// folder would replace the packs of the main one.
+    pub(crate) fn load_icon_packs(&self) {
+        artcraft_launcher_core::icons::set_imported(crate::icon_packs::load(&self.paths.icon_packs()));
+        self.shared.emit(Event::IconPacksChanged { request: None, result: Ok(None) });
     }
 
     fn with_paths(channel: artcraft_launcher_core::nightly::InstallChannel, waker: impl Fn() + Send + Sync + 'static, paths: Paths) -> Self {
@@ -727,8 +738,6 @@ impl NativeBackend {
             std::thread::spawn(work);
         });
         let backend = Self { shared, paths, http, source, platform: native_platform(), pins, spawn };
-        artcraft_launcher_core::icons::set_imported(crate::icon_packs::load(&backend.paths.icon_packs()));
-        backend.shared.emit(Event::IconPacksChanged { request: None, result: Ok(None) });
         backend.replay_cache();
         if channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
             backend.replay_nightly_status(crate::now);
@@ -5724,6 +5733,30 @@ prerelease = true
         let (request, result) = pack_answer(&mut backend);
         assert_eq!(request, Some(14));
         assert!(result.is_err(), "a missing pack is an error, not silence");
+    }
+
+    /// A pack stored under `paths`, imported through the module's own import.
+    fn store_pack(paths: &Paths, label: &str) -> String {
+        let picture = paths.icon_packs().join("source.png");
+        std::fs::create_dir_all(paths.icon_packs()).unwrap();
+        std::fs::write(&picture, crate::icon_packs::test_png(256, 256, [10, 120, 200])).unwrap();
+        crate::icon_packs::import(&paths.icon_packs(), None, label, &[("photocraft".to_string(), picture)]).unwrap()
+    }
+
+    #[test]
+    fn building_the_developer_builds_backend_keeps_the_imported_packs() {
+        let _turn = crate::icon_packs::registry_turn();
+        let platform = Platform { os: artcraft_launcher_core::Os::Linux, arch: artcraft_launcher_core::Arch::X64 };
+        let dir = tempfile::tempdir().unwrap();
+        let id = store_pack(&Paths::under(dir.path()), "Kept");
+        let stable = backend(dir.path(), platform, None);
+        stable.load_icon_packs();
+        let listed = || artcraft_launcher_core::icons::imported_packs().iter().any(|p| *p.id == *id);
+        assert!(listed(), "the main backend loads its packs");
+        // The context the UI asks for at start-up keeps its files in another, empty folder.
+        let nightly_paths = Paths::under(&dir.path().join("pre-release")).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+        let _context = stable.nightly_with_paths(nightly_paths);
+        assert!(listed(), "building the Developer Builds backend left the packs as they were");
     }
 
     /// Reports again, and returns what the UI was last told about a kept download.
