@@ -847,8 +847,8 @@ impl LauncherUi {
                 }
                 match self.icon_import.on_pack_answer(request, &result) {
                     Some(Outcome::Saved) => {
+                        self.toast(tl!("Icon pack saved."), false);
                         if open {
-                            self.toast(tl!("Icon pack saved."), false);
                             self.close_dialog(&Dialog::IconPackImport);
                         }
                     }
@@ -860,11 +860,12 @@ impl LauncherUi {
                     }
                     // An open window shows its own failure.
                     Some(Outcome::Failed) if open => {}
-                    Some(Outcome::Failed) | None => {
-                        if let Err(why) = result {
-                            self.toast(why, true);
-                        }
-                    }
+                    Some(Outcome::Failed) | None => match result {
+                        Err(why) => self.toast(why, true),
+                        // A save that no open window shows: the window was closed or opened again.
+                        Ok(Some(_)) if request.is_some() => self.toast(tl!("Icon pack saved."), false),
+                        Ok(_) => {}
+                    },
                 }
                 true
             }

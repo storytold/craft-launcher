@@ -236,6 +236,20 @@ fn a_failure_after_the_window_closed_is_a_toast() {
 }
 
 #[test]
+fn a_save_answered_after_the_window_closed_is_a_toast() {
+    let _turn = serial();
+    let (mut h, sent, told) = harness_with(Settings { notify: false, ..Default::default() });
+    start_import(&mut h, "Probe");
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    assert!(!import_is_open(&h));
+    assert!(h.query_by_label("Icon pack saved.").is_none());
+    told.borrow_mut().push(saved(last_request(&sent), "imported/probe"));
+    h.run_steps(4);
+    h.get_by_label("Icon pack saved.");
+}
+
+#[test]
 fn an_answer_with_no_request_of_the_window_leaves_it_alone() {
     let _turn = serial();
     let (mut h, _sent, told) = harness_with(Settings { notify: false, ..Default::default() });
