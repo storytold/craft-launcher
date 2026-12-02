@@ -3469,8 +3469,6 @@ fn load_feed(paths: &Paths) -> Option<Feed> {
     Feed::parse(&body)
 }
 
-/// The machine's real architecture: an x64 launcher on Windows on ARM should still pick ARM64
-/// builds.
 /// Held while the desktop's icon of an app changes, so changes land one at a time and the last
 /// one to run reads the settings as they are then. Lock order: never taken while `PACK_CHANGE`
 /// (the icon-pack registry change lock) is held.
@@ -3523,6 +3521,8 @@ fn apply_icons_now(shared: &Shared, paths: &Paths, apps: &[String]) {
     shared.emit(Event::IconsApplied { app: single, result: failed.map_or(Ok(()), Err) });
 }
 
+/// The machine's real architecture: an x64 launcher on Windows on ARM should still pick ARM64
+/// builds.
 fn native_platform() -> Option<Platform> {
     let mut p = Platform::current()?;
     if p.os == Os::Windows {
@@ -5778,6 +5778,30 @@ prerelease = true
             drop(held);
             earlier.join().unwrap();
             assert_eq!(icon_calls(&backend).last(), Some(&IconStyle::Default), "{:?}", icon_calls(&backend));
+        }
+
+        /// Two requests in a row, the settings changed between them: the app ends with the later
+        /// style, whichever request reaches the lock first.
+        #[test]
+        fn two_requests_in_a_row_end_with_the_later_style() {
+            let dir = tempfile::tempdir().unwrap();
+            let backend = icon_backend(dir.path(), PACK_A);
+            let held = ICON_APPLY.lock().unwrap();
+            let request = |backend: &NativeBackend| {
+                let (shared, paths) = (backend.shared.clone(), backend.paths.clone());
+                std::thread::spawn(move || apply_icons_now(&shared, &paths, &[APP.to_string()]))
+            };
+            let first = request(&backend);
+            std::thread::sleep(Duration::from_millis(300));
+            backend.shared.options.lock().unwrap().icon_styles.insert(APP.into(), IconStyle::Default);
+            let second = request(&backend);
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+            first.join().unwrap();
+            second.join().unwrap();
+            let calls = icon_calls(&backend);
+            assert_eq!(calls.len(), 2, "{calls:?}");
+            assert_eq!(calls.last(), Some(&IconStyle::Default), "{calls:?}");
         }
 
         /// Stops `backend`'s jobs at the door, so a test can change things while one is admitted.
