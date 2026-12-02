@@ -1619,11 +1619,8 @@ impl LauncherUi {
                     }
                     // An unlocked app lists only the packs with a picture for it: another one would
                     // change nothing. A locked app shows every style, off.
-                    let styles: Vec<IconStyle> = if locked {
-                        IconStyle::all()
-                    } else {
-                        std::iter::once(IconStyle::Default).chain(entry.app.icon_styles()).collect()
-                    };
+                    let styles: Vec<IconStyle> =
+                        if locked { IconStyle::all() } else { std::iter::once(IconStyle::Default).chain(entry.app.icon_styles()).collect() };
                     for style in styles {
                         let selected = !locked && current == style;
                         let item = ui.selectable_label(selected, crate::icons::icon_style_label(&style));

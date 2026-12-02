@@ -119,7 +119,7 @@ pub fn load(root: &Path) -> Vec<ImportedPack> {
 const FOLDER_IS_A_LINK: &str = "the pack folder is a link";
 
 /// Whether `path` is a symbolic link itself (not what it points to).
-fn is_link(path: &Path) -> bool {
+pub(crate) fn is_link(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
 }
 

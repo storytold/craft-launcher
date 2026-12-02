@@ -527,6 +527,13 @@ mod tests {
     }
 
     #[test]
+    fn no_bundled_pack_takes_the_id_of_the_locked_pictures() {
+        for pack in PACKS {
+            assert_ne!(pack.id, LOCKED_PACK);
+        }
+    }
+
+    #[test]
     fn a_png_without_its_end_chunk_is_not_whole() {
         let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, b'I', b'H', b'D', b'R'];
         png.extend_from_slice(&[7u8; 40]);

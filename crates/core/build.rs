@@ -367,6 +367,11 @@ fn read_packs(assets: &Path) -> Result<Vec<Pack>, String> {
         if *folder == "default" {
             return Err(format!("{} line {}: the icon pack folder \"default\" is reserved", registry.display(), i + 1));
         }
+        // `locked` is the id the snapshot of a locked app icon is served under (`icons::LOCKED_PACK`);
+        // a build script cannot read that constant, so the two must match.
+        if *folder == "locked" {
+            return Err(format!("{} line {}: the icon pack folder \"locked\" is reserved", registry.display(), i + 1));
+        }
         // Imported packs live under `imported/`; a bundled folder there could collide with one.
         if folder.starts_with("imported/") {
             return Err(format!("{} line {}: the icon pack folder \"imported/…\" is reserved for imported packs", registry.display(), i + 1));

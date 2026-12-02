@@ -6260,7 +6260,8 @@ prerelease = true
         assert_eq!(lock_answer(&mut backend).1, Ok(()));
         backend.shared.installed.lock().unwrap().insert("photocraft".to_string(), copy_of("1.0.0", InstallSource::Binary, "/opt/photocraft"));
         let locked = IconStyle::Pack(artcraft_launcher_core::icons::LOCKED_PACK.into());
-        *backend.shared.options.lock().unwrap() = BackendOptions { icon_styles: [("photocraft".to_string(), locked.clone())].into(), ..Default::default() };
+        *backend.shared.options.lock().unwrap() =
+            BackendOptions { icon_styles: [("photocraft".to_string(), locked.clone())].into(), ..Default::default() };
         let photocraft = CraftApp::by_id("photocraft").unwrap();
         assert!(apply_icons_to(&backend.shared, &backend.paths, vec![photocraft]).is_none());
         assert_eq!(applied(&backend.paths, "photocraft"), [locked], "the machine is told the snapshot style");
