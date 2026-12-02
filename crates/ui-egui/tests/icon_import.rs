@@ -761,3 +761,13 @@ fn a_drop_during_an_import_changes_nothing() {
     assert!(h.query_by_label("Chosen: photocraft.png").is_none(), "the window shows a tile that the import did not save");
     h.get_by_label("Chosen: v.png");
 }
+
+#[test]
+fn the_pack_chooser_waits_for_the_answer() {
+    let _turn = serial();
+    let (mut h, _sent, _told) = harness_with(Settings { notify: false, ..Default::default() });
+    assert!(!h.get_by_role_and_label(Role::ComboBox, "Icon pack").accesskit_node().is_disabled());
+    start_import(&mut h, "Probe");
+    h.get_by_label("Saving the icon pack…");
+    assert!(h.get_by_role_and_label(Role::ComboBox, "Icon pack").accesskit_node().is_disabled(), "the pack can change while its import waits");
+}

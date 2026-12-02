@@ -294,12 +294,17 @@ impl IconImport {
             let label = ui.label(tl!("Icon pack"));
             let mut choice = self.pack.clone();
             let selected = choice.as_deref().and_then(icons::label).map_or_else(|| tl!("New pack").to_string(), Cow::into_owned);
-            let combo = egui::ComboBox::from_id_salt("icon-import-pack").selected_text(selected).width(ui.available_width()).show_ui(ui, |ui| {
-                ui.selectable_value(&mut choice, None, tl!("New pack"));
-                for pack in &imported {
-                    ui.selectable_value(&mut choice, Some(pack.id.to_string()), pack.label.to_string());
-                }
-            });
+            // The answer for the pack that was sent would land on the pack shown next.
+            let combo = ui
+                .add_enabled_ui(!self.is_waiting(), |ui| {
+                    egui::ComboBox::from_id_salt("icon-import-pack").selected_text(selected).width(ui.available_width()).show_ui(ui, |ui| {
+                        ui.selectable_value(&mut choice, None, tl!("New pack"));
+                        for pack in &imported {
+                            ui.selectable_value(&mut choice, Some(pack.id.to_string()), pack.label.to_string());
+                        }
+                    })
+                })
+                .inner;
             if focus {
                 combo.response.request_focus();
             }
