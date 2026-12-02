@@ -3495,29 +3495,31 @@ fn apply_icons_now(shared: &Shared, paths: &Paths, apps: &[String]) {
     let mut failed: Option<String> = None;
     // Only built if detection hasn't reached an app yet, so the usual pass costs nothing.
     let mut snapshot: Option<crate::detect::Snapshot> = None;
-    for app in wanted {
-        let installed = {
-            let known = shared.installed.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
-            match known {
-                Some(inst) => Some(inst),
-                None => {
-                    let snapshot = snapshot.get_or_insert_with(|| shared.host.snapshot());
-                    let manifest = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).clone();
-                    shared.host.detect(app, &manifest, snapshot)
+    crate::app_icons::batch(|| {
+        for app in wanted {
+            let installed = {
+                let known = shared.installed.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
+                match known {
+                    Some(inst) => Some(inst),
+                    None => {
+                        let snapshot = snapshot.get_or_insert_with(|| shared.host.snapshot());
+                        let manifest = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                        shared.host.detect(app, &manifest, snapshot)
+                    }
                 }
+            };
+            // Nothing on the desktop to change for an app that isn't there. The icon theme is
+            // the exception: writing it now means the app looks right the moment it lands.
+            if installed.is_none() && !cfg!(any(target_os = "linux", target_os = "freebsd")) {
+                continue;
             }
-        };
-        // Nothing on the desktop to change for an app that isn't there. The icon theme is
-        // the exception: writing it now means the app looks right the moment it lands.
-        if installed.is_none() && !cfg!(any(target_os = "linux", target_os = "freebsd")) {
-            continue;
+            let style = options.icon_styles.get(app.id).copied().unwrap_or_default();
+            if let Err(e) = shared.apply_icon(app, style, installed.as_ref(), paths) {
+                log::warn!("{}: couldn't change the icon: {e}", app.name);
+                failed.get_or_insert(e);
+            }
         }
-        let style = options.icon_styles.get(app.id).copied().unwrap_or_default();
-        if let Err(e) = shared.apply_icon(app, style, installed.as_ref(), paths) {
-            log::warn!("{}: couldn't change the icon: {e}", app.name);
-            failed.get_or_insert(e);
-        }
-    }
+    });
     shared.emit(Event::IconsApplied { app: single, result: failed.map_or(Ok(()), Err) });
 }
 

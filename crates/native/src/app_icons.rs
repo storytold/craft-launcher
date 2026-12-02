@@ -50,6 +50,20 @@ pub fn apply(app: &CraftApp, style: IconStyle, installed: Option<&Installed>, pa
     }
 }
 
+/// Runs `run`, which gives several apps an icon through [`apply`], and lets the system look at what
+/// changed once at the end instead of after every app. Only the Linux and FreeBSD icon theme has
+/// such a step (its cache refresh); elsewhere this only runs `run`.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+pub fn batch<T>(run: impl FnOnce() -> T) -> T {
+    theme::batch(run)
+}
+
+/// Runs `run`: on this system a batch has nothing to defer.
+#[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+pub fn batch<T>(run: impl FnOnce() -> T) -> T {
+    run()
+}
+
 /// The master render, decoded. Resizing it to each size an OS asks for reads it once.
 #[cfg(any(target_os = "linux", target_os = "freebsd", windows))]
 fn decoded(png: &[u8]) -> Result<image::RgbaImage, String> {
@@ -77,8 +91,8 @@ fn png_of(source: &image::RgbaImage, size: u32) -> Result<Vec<u8>, String> {
 /// [`IconStyle::Default`] puts the app's own icon back there rather than leaving a hole.
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 mod theme {
+    use std::cell::RefCell;
     use std::path::{Path, PathBuf};
-    use std::time::Duration;
 
     use artcraft_launcher_core::catalog::app_icon_png;
     use artcraft_launcher_core::{CraftApp, IconStyle};
@@ -109,6 +123,27 @@ mod theme {
     /// The `scalable` folder's entry, which every theme reads at any size.
     fn scalable_file(data: &Path, app: &CraftApp) -> PathBuf {
         data.join("icons/hicolor/scalable/apps").join(format!("{}.svg", app.bundle_id()))
+    }
+
+    std::thread_local! {
+        /// The data folders to refresh once the running [`batch`] ends; `None` outside a batch.
+        static DEFERRED: RefCell<Option<Vec<PathBuf>>> = const { RefCell::new(None) };
+        /// How many times [`refresh_now`] ran on this thread.
+        #[cfg(test)]
+        pub(super) static REFRESHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// Runs `run` with every [`refresh`] held back, then refreshes each data folder once.
+    pub fn batch<T>(run: impl FnOnce() -> T) -> T {
+        if DEFERRED.with_borrow(Option::is_some) {
+            return run();
+        }
+        DEFERRED.set(Some(Vec::new()));
+        let out = run();
+        for data in DEFERRED.take().unwrap_or_default() {
+            refresh_now(&data);
+        }
+        out
     }
 
     pub fn apply(app: &CraftApp, style: IconStyle) -> Result<(), String> {
@@ -149,12 +184,33 @@ mod theme {
     /// after the next sign-in. Best effort: the icons on disk are already right, and most desktops
     /// watch the folders themselves.
     fn refresh(data: &Path) {
+        let deferred = DEFERRED.with_borrow_mut(|folders| match folders {
+            Some(folders) => {
+                if !folders.iter().any(|folder| folder == data) {
+                    folders.push(data.to_path_buf());
+                }
+                true
+            }
+            None => false,
+        });
+        if !deferred {
+            refresh_now(data);
+        }
+    }
+
+    fn refresh_now(data: &Path) {
         let hicolor = data.join("icons/hicolor");
         if !hicolor.is_dir() {
             return;
         }
-        let Some(dir) = hicolor.to_str() else { return };
-        let _ = crate::process::capture("gtk-update-icon-cache", &["-f", "-t", dir], Duration::from_secs(20));
+        // A test counts the refreshes and starts nothing.
+        #[cfg(test)]
+        REFRESHES.with(|count| count.set(count.get() + 1));
+        #[cfg(not(test))]
+        {
+            let Some(dir) = hicolor.to_str() else { return };
+            let _ = crate::process::capture("gtk-update-icon-cache", &["-f", "-t", dir], std::time::Duration::from_secs(20));
+        }
     }
 }
 
@@ -340,6 +396,30 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Giving several apps an icon inside a batch refreshes the icon theme's cache once, not once
+    /// per app. Not compiled locally: Linux and FreeBSD only.
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    #[test]
+    fn a_batch_refreshes_the_icon_cache_once() {
+        let apps: Vec<&CraftApp> = ["photocraft", "wordcraft"].iter().filter_map(|id| CraftApp::by_id(id)).collect();
+        assert!(apps.len() >= 2);
+        let dir = tempfile::tempdir().unwrap();
+        let refreshes = || theme::REFRESHES.with(std::cell::Cell::get);
+        let before = refreshes();
+        for app in &apps {
+            theme::apply_into(dir.path(), app, IconStyle::Default).unwrap();
+        }
+        assert_eq!(refreshes() - before, apps.len(), "each call alone refreshes");
+        let before = refreshes();
+        batch(|| {
+            for app in &apps {
+                theme::apply_into(dir.path(), app, IconStyle::Default).unwrap();
+            }
+            assert_eq!(refreshes() - before, 0, "nothing refreshes while the batch runs");
+        });
+        assert_eq!(refreshes() - before, 1, "one refresh when it ends");
     }
 
     /// A pack a build doesn't have (a saved setting from elsewhere) falls back to the app's own
