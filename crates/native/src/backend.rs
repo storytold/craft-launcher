@@ -9,7 +9,7 @@ use artcraft_launcher_core::catalog::{LAUNCHER, LAUNCHER_ID};
 use artcraft_launcher_core::feed::{Feed, FeedAnswer};
 use artcraft_launcher_core::platform::{Arch, Os, Platform, pick_asset};
 use artcraft_launcher_core::protocol::{
-    Backend, BackendOptions, CANCELLED, Capabilities, Command, Event, INSTALL_CANCELLED, JobPhase, LatestRelease, NightlyOperation, Origin,
+    Backend, BackendOptions, CANCELLED, Capabilities, Command, Event, INSTALL_CANCELLED, JobPhase, LatestRelease, NightlyOperation, Origin, PAUSED,
     PAUSED_BY_CONNECTION, PausedDownload, Source, VersionTrack, is_paused,
 };
 use artcraft_launcher_core::release::{Asset, Priority, Release, ReleaseQuery};
@@ -126,6 +126,7 @@ impl HostDetection {
 enum Admission {
     Reserved,
     AlreadyActive,
+    NetworkDeferred,
     Restarting,
 }
 
@@ -155,7 +156,8 @@ struct Shared {
     nightly_catalog_fixture: Mutex<Option<Feed>>,
     download_sizes: Mutex<HashMap<String, DownloadSize>>,
     installed: Mutex<HashMap<String, Installed>>,
-    jobs: Mutex<HashMap<String, Arc<Stop>>>,
+    jobs: Mutex<HashMap<String, RunningJob>>,
+    automatic_updates_allowed: AtomicBool,
     /// Process lifetime is shared; per-channel installed state and job views are not.
     lifecycle: Arc<ProcessLifecycle>,
     manifest: Mutex<Manifest>,
@@ -227,10 +229,47 @@ impl Drop for NightlyCheckLease {
 struct JobGuard {
     shared: Arc<Shared>,
     app_id: String,
+    finished: bool,
     completion: Option<Event>,
 }
 
+#[derive(Clone)]
+struct RunningJob {
+    stop: Arc<Stop>,
+    automatic: bool,
+    deferred: bool,
+}
+
 impl JobGuard {
+    /// Remove the job before its terminal events are published. Returning the deferred flag lets
+    /// callers publish completion and deferral together after the old slot is released.
+    fn finish(&mut self) -> bool {
+        if self.finished {
+            return false;
+        }
+        self.finished = true;
+        let _reporting = self.shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut process = self.shared.lifecycle.jobs.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut jobs = self.shared.jobs.lock().unwrap_or_else(PoisonError::into_inner);
+        // Queue Nightly completion while polling and admission are excluded.
+        let mut events = self.shared.events.lock().unwrap_or_else(PoisonError::into_inner);
+        process.remove(&self.shared.job_key(&self.app_id));
+        let deferred = jobs.remove(&self.app_id).is_some_and(|job| job.deferred && job.stop.check().is_err_and(|e| e == PAUSED));
+        if let Some(completion) = self.completion.take() {
+            events.push(completion);
+            if deferred {
+                events.push(Event::AutomaticUpdateDeferred { app: self.app_id.clone() });
+            }
+            #[cfg(test)]
+            REVIEW_AFTER_JOB_COMPLETION.with(|hook| {
+                if let Some(hook) = hook.borrow_mut().take() {
+                    hook();
+                }
+            });
+            return false;
+        }
+        deferred
+    }
     fn finish_nightly(mut self, operation: NightlyOperation, result: Result<String, String>) {
         let shared = self.shared.clone();
         self.completion = Some(Event::NightlyJobFinished { app: self.app_id.clone(), operation, result });
@@ -241,22 +280,8 @@ impl JobGuard {
 
 impl Drop for JobGuard {
     fn drop(&mut self) {
-        let _reporting = self.shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut process = self.shared.lifecycle.jobs.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut jobs = self.shared.jobs.lock().unwrap_or_else(PoisonError::into_inner);
-        // Polling and admission must both see either the active job or its completion.
-        // Keep admission excluded until completion precedes any next job's progress.
-        let mut events = self.shared.events.lock().unwrap_or_else(PoisonError::into_inner);
-        jobs.remove(&self.app_id);
-        process.remove(&self.shared.job_key(&self.app_id));
-        if let Some(completion) = self.completion.take() {
-            events.push(completion);
-            #[cfg(test)]
-            REVIEW_AFTER_JOB_COMPLETION.with(|hook| {
-                if let Some(hook) = hook.borrow_mut().take() {
-                    hook();
-                }
-            });
+        if self.finish() {
+            self.shared.emit(Event::AutomaticUpdateDeferred { app: self.app_id.clone() });
         }
     }
 }
@@ -268,13 +293,24 @@ impl Shared {
     fn job_key(&self, app: &str) -> String {
         if self.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly { format!("nightly:{app}") } else { app.to_owned() }
     }
-    fn reserve_job(&self, app: &str, stop: Arc<Stop>) -> Admission {
-        let _reporting = self.reporting.lock().unwrap_or_else(PoisonError::into_inner);
+    fn reserve_job(&self, app: &str, stop: Arc<Stop>, automatic: bool) -> Admission {
+        let reporting = self.reporting.lock().unwrap_or_else(PoisonError::into_inner);
         let mut process = self.lifecycle.jobs.lock().unwrap_or_else(PoisonError::into_inner);
         let mut jobs = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
         let key = self.job_key(app);
         if jobs.contains_key(app) || process.contains_key(&key) {
+            if automatic {
+                // Queue the waiting event before the active job can retire and report completion.
+                self.events.lock().unwrap_or_else(PoisonError::into_inner).push(Event::AutomaticUpdateWaiting { app: app.to_owned() });
+                drop(jobs);
+                drop(process);
+                drop(reporting);
+                (self.waker)();
+            }
             return Admission::AlreadyActive;
+        }
+        if automatic && !self.automatic_updates_allowed.load(Ordering::SeqCst) {
+            return Admission::NetworkDeferred;
         }
         if self.lifecycle.restarting.load(Ordering::SeqCst) {
             return Admission::Restarting;
@@ -284,7 +320,7 @@ impl Shared {
             let revision = revisions.entry(key.clone()).or_default();
             *revision = revision.wrapping_add(1);
         }
-        jobs.insert(app.to_owned(), stop.clone());
+        jobs.insert(app.to_owned(), RunningJob { stop: stop.clone(), automatic, deferred: false });
         process.insert(key, stop);
         Admission::Reserved
     }
@@ -400,6 +436,19 @@ impl Shared {
         self.installed.lock().unwrap_or_else(PoisonError::into_inner).contains_key(app.id)
     }
 
+    fn network_changed(&self, allowed: bool) {
+        let mut jobs = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
+        self.automatic_updates_allowed.store(allowed, Ordering::SeqCst);
+        if !allowed {
+            for job in jobs.values_mut().filter(|job| job.automatic && job.stop.check().is_ok()) {
+                job.deferred = true;
+                job.stop.pause();
+            }
+        }
+        drop(jobs);
+        (self.waker)();
+    }
+
     fn emit(&self, event: Event) {
         self.emit_all([event]);
     }
@@ -423,6 +472,8 @@ pub struct NativeBackend {
     /// Runs a job's worker. Each worker gets its own thread; a test swaps this to see what is in
     /// the download line at the moment each one would start.
     spawn: Spawn,
+    #[cfg(target_os = "macos")]
+    _network: Option<crate::network::Monitor>,
 }
 
 /// Runs a job's worker (see [`NativeBackend::spawn`]).
@@ -574,6 +625,7 @@ impl NativeBackend {
             download_sizes: Mutex::new(HashMap::new()),
             installed: Mutex::new(HashMap::new()),
             jobs: Mutex::new(HashMap::new()),
+            automatic_updates_allowed: AtomicBool::new(false),
             lifecycle,
             manifest: Mutex::new(Manifest::load(&paths.manifest())),
             options: Mutex::new(BackendOptions::default()),
@@ -601,10 +653,27 @@ impl NativeBackend {
         if let Some(path) = &pins {
             crate::pins::prepare_folder(path);
         }
+        #[cfg(not(target_os = "macos"))]
+        shared.network_changed(true);
+        #[cfg(target_os = "macos")]
+        let network = {
+            let shared = shared.clone();
+            crate::network::Monitor::new(move |allowed| shared.network_changed(allowed))
+        };
         let spawn: Spawn = Arc::new(|work| {
             std::thread::spawn(work);
         });
-        let backend = Self { shared, paths, http, source, platform: native_platform(), pins, spawn };
+        let backend = Self {
+            shared,
+            paths,
+            http,
+            source,
+            platform: native_platform(),
+            pins,
+            spawn,
+            #[cfg(target_os = "macos")]
+            _network: Some(network),
+        };
         backend.replay_cache();
         if channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
             backend.replay_nightly_status(crate::now);
@@ -1200,7 +1269,7 @@ impl NativeBackend {
             let platform = self.platform.ok_or("This nightly platform is not supported.")?;
             crate::nightly_profile::for_app(app, platform)?;
             match work {
-                Work::Install(None) => {
+                Work::Install(None) | Work::AutoUpdate(None) => {
                     if !self.options().nightly_enabled {
                         return Err("Developer build installs and updates are off. Retained copies and data are kept.".into());
                     }
@@ -1215,7 +1284,7 @@ impl NativeBackend {
                     }
                     Ok(())
                 }
-                Work::Replace(_) | Work::Install(Some(_)) | Work::Chosen(_) => {
+                Work::Replace(_) | Work::Install(Some(_)) | Work::AutoUpdate(Some(_)) | Work::Chosen(_) => {
                     Err("Nightly cannot replace a Stable/custom path or join a shared installer batch.".into())
                 }
             }
@@ -1255,24 +1324,26 @@ impl NativeBackend {
         if self.refuse_unavailable_nightly_job(app_id, &work) {
             return None;
         }
-        let nightly_candidate =
-            if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly && matches!(work, Work::Install(None)) {
-                match selected_nightly(CraftApp::by_id(app_id)?, &self.shared, self.platform?) {
-                    Ok(selected) if offer.is_some_and(|offer| *offer != selected.release) => {
-                        let error = "The Developer Build changed after it was shown. Review the updated build, then install it.".into();
-                        self.shared.emit(Event::NightlyJobRefused { app: app_id.into(), operation: work.nightly_operation(), error });
-                        return None;
-                    }
-                    Ok(selected) => Some(selected),
-                    Err(error) => {
-                        self.shared.emit(Event::NightlyJobRefused { app: app_id.into(), operation: work.nightly_operation(), error });
-                        return None;
-                    }
+        let nightly_candidate = if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly
+            && matches!(work, Work::Install(None) | Work::AutoUpdate(None))
+        {
+            match selected_nightly(CraftApp::by_id(app_id)?, &self.shared, self.platform?) {
+                Ok(selected) if offer.is_some_and(|offer| *offer != selected.release) => {
+                    let error = "The Developer Build changed after it was shown. Review the updated build, then install it.".into();
+                    self.shared.emit(Event::NightlyJobRefused { app: app_id.into(), operation: work.nightly_operation(), error });
+                    return None;
                 }
-            } else {
-                None
-            };
+                Ok(selected) => Some(selected),
+                Err(error) => {
+                    self.shared.emit(Event::NightlyJobRefused { app: app_id.into(), operation: work.nightly_operation(), error });
+                    return None;
+                }
+            }
+        } else {
+            None
+        };
         let uninstall = matches!(work, Work::Uninstall);
+        let automatic = matches!(work, Work::AutoUpdate(_));
         let launching = matches!(work, Work::Launch(_));
         let app = CraftApp::by_id(app_id)?;
         if self.platform.is_some_and(|p| !app.runs_on(p.os)) {
@@ -1292,8 +1363,12 @@ impl NativeBackend {
         #[cfg(test)]
         tests::note_job_preparation("job reservation");
         let stop = Arc::new(Stop::default());
-        match self.shared.reserve_job(app.id, stop.clone()) {
+        match self.shared.reserve_job(app.id, stop.clone(), automatic) {
             Admission::AlreadyActive => return None,
+            Admission::NetworkDeferred => {
+                self.shared.emit(Event::AutomaticUpdateDeferred { app: app.id.to_string() });
+                return None;
+            }
             Admission::Restarting => {
                 let error = "ArtCraft Launcher is restarting to finish its update. Try again once it's back.".into();
                 if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
@@ -1306,7 +1381,7 @@ impl NativeBackend {
             Admission::Reserved => {}
         }
         let shared = self.shared.clone();
-        let job = JobGuard { shared: shared.clone(), app_id: app.id.to_string(), completion: None };
+        let job = JobGuard { shared: shared.clone(), app_id: app.id.to_string(), finished: false, completion: None };
         let paths = self.paths.clone();
         let http = self.http.clone();
         let platform = self.platform;
@@ -1322,7 +1397,7 @@ impl NativeBackend {
         let spawn = self.spawn.clone();
         Some(Box::new(move || {
             spawn(Box::new(move || {
-                let job = job;
+                let mut job = job;
                 let existing = shared.installed.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
                 let record = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).apps.get(app.id).cloned();
                 let result = if let Work::Launch(args) = &work {
@@ -1347,7 +1422,7 @@ impl NativeBackend {
                 } else {
                     let (approved, batch) = match &work {
                         Work::Replace(path) => (Some(path.as_str()), None),
-                        Work::Install(batch) => (None, batch.clone()),
+                        Work::Install(batch) | Work::AutoUpdate(batch) => (None, batch.clone()),
                         Work::Uninstall | Work::Launch(_) | Work::Chosen(_) => (None, None),
                     };
                     let by_name = match &work {
@@ -1405,8 +1480,10 @@ impl NativeBackend {
                 if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
                     job.finish_nightly(work.nightly_operation(), result);
                 } else {
-                    drop(job);
-                    shared.emit(Event::JobFinished { app: app.id.to_string(), result });
+                    let deferred = job.finish();
+                    let id = app.id.to_string();
+                    let event = Event::JobFinished { app: id.clone(), result };
+                    shared.emit_all(std::iter::once(event).chain(deferred.then_some(Event::AutomaticUpdateDeferred { app: id })));
                 }
             }));
         }))
@@ -1416,13 +1493,14 @@ impl NativeBackend {
     /// needs a permission prompt, the batch shares one — each member waits for the others'
     /// downloads before the system installer is asked once. Apps unknown or already running a
     /// job are left out; a batch of one installs the same as a single [`Command::Install`].
-    fn install_all(&self, apps: &[String]) {
+    fn install_all(&self, apps: &[String], automatic: bool) {
+        let install = if automatic { Work::AutoUpdate } else { Work::Install };
         if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
             let mut seen = std::collections::HashSet::new();
             let prepared: Vec<_> = apps
                 .iter()
                 .filter(|id| CraftApp::by_id(id).is_some() && seen.insert(id.as_str()))
-                .filter_map(|id| self.prepare_job(id, Work::Install(None)))
+                .filter_map(|id| self.prepare_job(id, install(None)))
                 .collect();
             for start in prepared {
                 start();
@@ -1432,10 +1510,8 @@ impl NativeBackend {
         let running = self.shared.jobs.lock().unwrap_or_else(PoisonError::into_inner);
         let mut ids: Vec<&str> = Vec::new();
         for id in apps {
-            let Some(app) = CraftApp::by_id(id) else {
-                continue;
-            };
-            if running.contains_key(app.id) || ids.contains(&app.id) {
+            let Some(app) = CraftApp::by_id(id) else { continue };
+            if ids.contains(&app.id) || (!automatic && running.contains_key(app.id)) {
                 continue;
             }
             ids.push(app.id);
@@ -1450,13 +1526,12 @@ impl NativeBackend {
         #[cfg(not(any(target_os = "linux", windows)))]
         let batch = None;
         // Every member takes its place in the download line before any worker starts.
-        let ready: Vec<_> = ids.iter().filter_map(|id| self.prepare_job(id, Work::Install(batch.clone()))).collect();
+        let ready: Vec<_> = ids.iter().filter_map(|id| self.prepare_job(id, install(batch.clone()))).collect();
         let started = ready.len();
         for spawn in ready {
             spawn();
         }
-        // Members that could not start after all (another job raced in for them) are not coming:
-        // their places in the batch are given back, so the rest don't wait for them.
+        // Give back the places of members that could not start so the rest do not wait for them.
         for _ in started..ids.len() {
             if let Some(batch) = &batch {
                 batch.leave();
@@ -1478,7 +1553,7 @@ impl NativeBackend {
     }
 
     /// Downloads the newer launcher, puts it in place and asks the UI to quit so it can start.
-    fn update_launcher(&self) {
+    fn update_launcher(&self, automatic: bool) {
         let id = LAUNCHER_ID.to_string();
         let refuse = || {
             self.shared.emit(Event::JobFinished {
@@ -1496,13 +1571,17 @@ impl NativeBackend {
             return refuse();
         };
         let stop = Arc::new(Stop::default());
-        if self.shared.reserve_job(&id, stop.clone()) != Admission::Reserved {
-            return;
+        match self.shared.reserve_job(&id, stop.clone(), automatic) {
+            Admission::AlreadyActive | Admission::Restarting => return,
+            Admission::NetworkDeferred => {
+                self.shared.emit(Event::AutomaticUpdateDeferred { app: id });
+                return;
+            }
+            Admission::Reserved => {}
         }
-        let job = JobGuard { shared: self.shared.clone(), app_id: id.clone(), completion: None };
+        let job = JobGuard { shared: self.shared.clone(), app_id: id.clone(), finished: false, completion: None };
         let (shared, paths, http) = (self.shared.clone(), self.paths.clone(), self.http.clone());
         std::thread::spawn(move || {
-            let job = job;
             let mut last_emit = Instant::now() - Duration::from_secs(1);
             let mut phase = |p: JobPhase| {
                 if matches!(p, JobPhase::Downloading { done, total } if done != total && done != 0) && last_emit.elapsed() < Duration::from_millis(50)
@@ -1552,6 +1631,7 @@ enum Work {
     /// Install or update. Carries the batch this job is part of, if any (see
     /// [`Command::InstallAll`]): where the platform needs a permission prompt, the batch shares one.
     Install(Option<crate::queue::Gather>),
+    AutoUpdate(Option<crate::queue::Gather>),
     /// Install over the path the user agreed to overwrite (see [`Command::Replace`]).
     Replace(String),
     Uninstall,
@@ -1565,7 +1645,7 @@ impl Work {
         match self {
             Self::Launch(_) => NightlyOperation::Open,
             Self::Uninstall => NightlyOperation::Uninstall,
-            Self::Install(_) | Self::Replace(_) | Self::Chosen(_) => NightlyOperation::Install,
+            Self::Install(_) | Self::AutoUpdate(_) | Self::Replace(_) | Self::Chosen(_) => NightlyOperation::Install,
         }
     }
 }
@@ -1943,6 +2023,7 @@ fn run_nightly_install(
     let platform = platform.ok_or("This nightly platform is not supported.")?;
     let enabled = || job.stop.check().is_ok() && selected_nightly(app, shared, platform).is_ok_and(|current| current == candidate);
     if !enabled() {
+        job.stop.check()?;
         return Err("The selected Developer Build changed or is no longer current. Refresh before installing.".into());
     }
     adapter.validate_profile(paths)?;
@@ -1988,6 +2069,7 @@ fn run_nightly_install(
         }
     };
     if !enabled() {
+        job.stop.check()?;
         return Err("The selected Developer Build changed during verification; nothing was downloaded.".into());
     }
     let NightlyInstallPlan { verified, artifact, existing, previous } = nightly_verified_install_plan(app, shared, paths, platform, verified)?;
@@ -2403,21 +2485,20 @@ fn landed(before: Option<&Installed>, after: Option<&Installed>, latest: &versio
     has_latest(after) && !has_latest(before)
 }
 
-fn finish_launcher_update(shared: &Shared, job: JobGuard, result: Result<(), String>) {
+fn finish_launcher_update(shared: &Shared, mut job: JobGuard, result: Result<(), String>) {
     // A failed update still owns the launcher reservation here. Clear its claim before
     // retirement can admit a new updater; success deliberately keeps restart held.
     if result.is_err() {
         shared.lifecycle.restarting.store(false, Ordering::SeqCst);
     }
-    drop(job);
+    let deferred = job.finish();
     #[cfg(test)]
     nightly_lifecycle_review_tests::after_update_retirement();
-    match result {
-        Ok(()) => shared.emit(Event::LauncherRestarting),
-        Err(e) => {
-            shared.emit(Event::JobFinished { app: LAUNCHER_ID.to_string(), result: Err(e) });
-        }
-    }
+    let event = match result {
+        Ok(()) => Event::LauncherRestarting,
+        Err(e) => Event::JobFinished { app: LAUNCHER_ID.to_string(), result: Err(e) },
+    };
+    shared.emit_all(std::iter::once(event).chain(deferred.then_some(Event::AutomaticUpdateDeferred { app: LAUNCHER_ID.to_string() })));
 }
 
 /// For the launcher's own update, before it replaces itself: waits (saying so through `waiting`)
@@ -3453,6 +3534,10 @@ impl NativeBackend {
 }
 
 impl Backend for NativeBackend {
+    fn automatic_updates_allowed(&self) -> bool {
+        self.shared.automatic_updates_allowed.load(Ordering::SeqCst)
+    }
+
     fn has_active_jobs(&self) -> bool {
         !self.shared.jobs.lock().unwrap_or_else(PoisonError::into_inner).is_empty()
     }
@@ -3506,6 +3591,7 @@ impl Backend for NativeBackend {
                 _ => {}
             }
         }
+        let auto_offer = matches!(&command, Command::AutoUpdateOffer { .. });
         match command {
             Command::CheckForUpdates { force } => self.check(force),
             Command::Detect => self.detect_all(),
@@ -3528,9 +3614,16 @@ impl Backend for NativeBackend {
             Command::Install { app } => {
                 self.start_job(&app, Work::Install(None));
             }
-            Command::InstallOffer { app, offer } => {
+            Command::InstallAll { apps } => self.install_all(&apps, false),
+            Command::AutoUpdateAll { apps } => self.install_all(&apps, true),
+            Command::AutoUpdate { app } if app == LAUNCHER_ID => self.update_launcher(true),
+            Command::AutoUpdate { app } => {
+                self.start_job(&app, Work::AutoUpdate(None));
+            }
+            Command::InstallOffer { app, offer } | Command::AutoUpdateOffer { app, offer } => {
                 if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
-                    if let Some(spawn) = self.prepare_job_expecting(&app, Work::Install(None), Some(&offer)) {
+                    let work = if auto_offer { Work::AutoUpdate(None) } else { Work::Install(None) };
+                    if let Some(spawn) = self.prepare_job_expecting(&app, work, Some(&offer)) {
                         spawn();
                     }
                 } else {
@@ -3540,7 +3633,6 @@ impl Backend for NativeBackend {
                     });
                 }
             }
-            Command::InstallAll { apps } => self.install_all(&apps),
             Command::Replace { app, path } => {
                 self.start_job(&app, Work::Replace(path));
             }
@@ -3551,8 +3643,9 @@ impl Backend for NativeBackend {
                 self.start_job(&app, Work::Uninstall);
             }
             Command::Pause { app } => {
-                if let Some(stop) = self.shared.jobs.lock().unwrap_or_else(PoisonError::into_inner).get(&app) {
-                    stop.pause();
+                if let Some(job) = self.shared.jobs.lock().unwrap_or_else(PoisonError::into_inner).get_mut(&app) {
+                    job.deferred = false;
+                    job.stop.pause();
                 }
             }
             Command::Cancel { app } => {
@@ -3561,16 +3654,16 @@ impl Backend for NativeBackend {
                     let _publication = self.shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
                     let process = self.shared.lifecycle.jobs.lock().unwrap_or_else(PoisonError::into_inner);
                     let jobs = self.shared.jobs.lock().unwrap_or_else(PoisonError::into_inner);
-                    let running = jobs.get(&app).or_else(|| process.get(&self.shared.job_key(&app))).cloned();
+                    let running = jobs.get(&app).map(|job| &job.stop).or_else(|| process.get(&self.shared.job_key(&app)));
                     if let Some(stop) = &running {
                         stop.cancel();
                     }
-                    (running, self.shared.job_revision(&app))
+                    (running.is_some(), self.shared.job_revision(&app))
                 };
                 match running {
-                    Some(_) => {}
+                    true => {}
                     // A paused download, or one kept after a failed install: throw the file away.
-                    None if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly => {
+                    false if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly => {
                         let shared = self.shared.clone();
                         let target =
                             shared.download_sizes.lock().unwrap_or_else(PoisonError::into_inner).get(&app).and_then(|cached| cached.target.clone());
@@ -3578,7 +3671,7 @@ impl Backend for NativeBackend {
                             (self.spawn)(Box::new(move || shared.cancel_reported_download(&app, target, generation)));
                         }
                     }
-                    None => {
+                    false => {
                         if let Some(def) = CraftApp::by_id(&app)
                             && let Some((dest, _, size)) = planned_download(def, &self.shared, &self.paths, self.platform, &self.options())
                         {
@@ -3634,7 +3727,7 @@ impl Backend for NativeBackend {
                     shared.emit(Event::Notice { app: app_id, result });
                 });
             }
-            Command::UpdateLauncher => self.update_launcher(),
+            Command::UpdateLauncher => self.update_launcher(false),
             Command::FetchScreenshots { app } => self.fetch_screenshots(&app),
             Command::DownloadOrder(order) => {
                 if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable {
@@ -4245,6 +4338,7 @@ mod tests {
             download_sizes: Mutex::new(HashMap::new()),
             installed: Mutex::new(HashMap::new()),
             jobs: Mutex::new(HashMap::new()),
+            automatic_updates_allowed: AtomicBool::new(true),
             lifecycle: Arc::new(ProcessLifecycle::default()),
             manifest: Mutex::new(Manifest::default()),
             options: Mutex::new(BackendOptions::default()),
@@ -4264,6 +4358,167 @@ mod tests {
             feed_throttle: Mutex::new(FeedThrottle::new()),
             pictures_busy: Mutex::new(std::collections::HashSet::new()),
         }
+    }
+
+    #[test]
+    fn low_data_mode_pauses_automatic_app_and_launcher_downloads_only() {
+        let shared = Arc::new(shared());
+        let ids = ["photocraft", LAUNCHER_ID, "wordcraft", "filmcraft", "deckcraft"];
+        for id in ids {
+            shared
+                .jobs
+                .lock()
+                .unwrap()
+                .insert(id.into(), RunningJob { stop: Arc::new(Stop::default()), automatic: id != "wordcraft", deferred: false });
+        }
+        // User pauses and cancellations must not become automatic retries.
+        {
+            let jobs = shared.jobs.lock().unwrap();
+            jobs.get("filmcraft").unwrap().stop.pause();
+            jobs.get("deckcraft").unwrap().stop.cancel();
+        }
+        shared.network_changed(false);
+        assert!(!shared.automatic_updates_allowed.load(Ordering::SeqCst));
+        {
+            let jobs = shared.jobs.lock().unwrap();
+            for id in ["photocraft", LAUNCHER_ID] {
+                let job = jobs.get(id).unwrap();
+                assert_eq!(job.stop.check(), Err(PAUSED.into()));
+                assert!(job.deferred);
+            }
+            assert!(jobs.get("wordcraft").unwrap().stop.check().is_ok());
+            assert!(!jobs.get("filmcraft").unwrap().deferred);
+            assert!(!jobs.get("deckcraft").unwrap().deferred);
+        }
+        // A quick off/on change must still remember which jobs need to resume.
+        shared.network_changed(true);
+        for id in ids {
+            drop(JobGuard { shared: shared.clone(), app_id: id.into(), finished: false, completion: None });
+        }
+        assert_eq!(
+            *shared.events.lock().unwrap(),
+            vec![Event::AutomaticUpdateDeferred { app: "photocraft".into() }, Event::AutomaticUpdateDeferred { app: LAUNCHER_ID.into() },]
+        );
+    }
+
+    #[test]
+    fn terminal_events_are_queued_in_order_as_one_batch() {
+        let shared = shared();
+        shared.emit_all([Event::JobFinished { app: APP.into(), result: Err(PAUSED.into()) }, Event::AutomaticUpdateDeferred { app: APP.into() }]);
+        assert_eq!(
+            std::mem::take(&mut *shared.events.lock().unwrap()),
+            vec![Event::JobFinished { app: APP.into(), result: Err(PAUSED.into()) }, Event::AutomaticUpdateDeferred { app: APP.into() }]
+        );
+    }
+
+    #[test]
+    fn a_finished_guard_cannot_remove_a_replacement_job() {
+        let shared = Arc::new(shared());
+        assert!(shared.reserve_job(APP, Arc::new(Stop::default()), false) == Admission::Reserved);
+        let mut guard = JobGuard { shared: shared.clone(), app_id: APP.into(), finished: false, completion: None };
+        assert!(!guard.finish());
+        assert!(shared.reserve_job(APP, Arc::new(Stop::default()), true) == Admission::Reserved);
+        drop(guard);
+        assert!(shared.jobs.lock().unwrap().contains_key(APP));
+        assert!(shared.lifecycle.jobs.lock().unwrap().contains_key(APP));
+    }
+
+    #[test]
+    fn low_data_mode_defers_automatic_work_but_manual_updates_still_start() {
+        let Some(platform) = native_platform() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        backend.shared.network_changed(false);
+        backend.send(Command::AutoUpdate { app: APP.into() });
+        assert!(backend.shared.jobs.lock().unwrap().is_empty());
+        assert_eq!(backend.poll(), vec![Event::AutomaticUpdateDeferred { app: APP.into() }]);
+        backend.send(Command::AutoUpdateAll { apps: vec![APP.into()] });
+        assert!(backend.shared.jobs.lock().unwrap().is_empty());
+        assert_eq!(backend.poll(), vec![Event::AutomaticUpdateDeferred { app: APP.into() }]);
+
+        // This test backend has no HTTP client, so a manual job ends with an actionable error.
+        backend.send(Command::Install { app: APP.into() });
+        wait_until(|| backend.shared.events.lock().unwrap().iter().any(|event| matches!(event, Event::JobFinished { app, .. } if app == APP)));
+        let events = backend.poll();
+        assert!(events.iter().any(|event| matches!(event, Event::JobFinished { app, .. } if app == APP)));
+        assert!(!events.iter().any(|event| matches!(event, Event::AutomaticUpdateDeferred { .. })));
+    }
+
+    #[test]
+    fn an_automatic_update_waits_for_an_active_job() {
+        let Some(platform) = native_platform() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        backend.shared.jobs.lock().unwrap().insert(APP.into(), RunningJob { stop: Arc::new(Stop::default()), automatic: false, deferred: false });
+        backend.send(Command::AutoUpdate { app: APP.into() });
+        assert_eq!(backend.poll(), vec![Event::AutomaticUpdateWaiting { app: APP.into() }]);
+    }
+
+    #[test]
+    fn a_busy_automatic_reservation_queues_waiting_before_the_job_can_finish() {
+        let shared = Arc::new(shared());
+        for app in [APP, LAUNCHER_ID] {
+            assert!(shared.reserve_job(app, Arc::new(Stop::default()), false) == Admission::Reserved);
+            let mut job = JobGuard { shared: shared.clone(), app_id: app.into(), finished: false, completion: None };
+            assert!(shared.reserve_job(app, Arc::new(Stop::default()), true) == Admission::AlreadyActive);
+
+            // The worker may retire as soon as reservation returns, before its caller does anything else.
+            assert!(!job.finish());
+            let finished = Event::JobFinished { app: app.into(), result: Err(PAUSED.into()) };
+            shared.emit(finished.clone());
+            assert_eq!(std::mem::take(&mut *shared.events.lock().unwrap()), vec![Event::AutomaticUpdateWaiting { app: app.into() }, finished]);
+        }
+    }
+
+    /// Start on an unrestricted connection, then turn Low Data Mode on and off in System Settings.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires toggling macOS Low Data Mode on the active network"]
+    fn live_macos_low_data_mode_cycle() {
+        let shared = Arc::new(shared());
+        shared.automatic_updates_allowed.store(false, Ordering::SeqCst);
+        let (sent, received) = mpsc::channel();
+        let watched = shared.clone();
+        let _monitor = crate::network::Monitor::new(move |allowed| {
+            watched.network_changed(allowed);
+            let _ = sent.send(allowed);
+        });
+        let wait_for = |expected| {
+            let deadline = Instant::now() + Duration::from_secs(180);
+            loop {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                let allowed = received.recv_timeout(remaining).expect("toggle Low Data Mode before the timeout");
+                eprintln!("Network.framework: automatic updates allowed = {allowed}");
+                if allowed == expected {
+                    break;
+                }
+            }
+        };
+        wait_for(true);
+        let app_stop = Arc::new(Stop::default());
+        let launcher_stop = Arc::new(Stop::default());
+        let manual_stop = Arc::new(Stop::default());
+        for (id, stop, automatic) in
+            [("photocraft", app_stop.clone(), true), (LAUNCHER_ID, launcher_stop.clone(), true), ("wordcraft", manual_stop.clone(), false)]
+        {
+            shared.jobs.lock().unwrap().insert(id.into(), RunningJob { stop, automatic, deferred: false });
+        }
+        eprintln!("READY: turn Low Data Mode ON");
+        wait_for(false);
+        assert!(!shared.automatic_updates_allowed.load(Ordering::SeqCst));
+        assert_eq!(app_stop.check(), Err(PAUSED.into()));
+        assert_eq!(launcher_stop.check(), Err(PAUSED.into()));
+        assert!(manual_stop.check().is_ok());
+        for id in ["photocraft", LAUNCHER_ID] {
+            drop(JobGuard { shared: shared.clone(), app_id: id.into(), finished: false, completion: None });
+        }
+        assert_eq!(shared.events.lock().unwrap().len(), 2, "both automatic updates must be eligible for retry");
+        eprintln!("PASS: automatic app and launcher jobs paused; manual job unaffected");
+        eprintln!("READY: turn Low Data Mode OFF");
+        wait_for(true);
+        assert!(shared.automatic_updates_allowed.load(Ordering::SeqCst));
+        assert!(manual_stop.check().is_ok());
+        eprintln!("PASS: automatic updates allowed again after Low Data Mode was turned off");
     }
 
     /// A local server answering every request with `status` (and `Retry-After: 120` on a 429),
@@ -5191,6 +5446,8 @@ prerelease = true
             spawn: Arc::new(|work| {
                 std::thread::spawn(work);
             }),
+            #[cfg(target_os = "macos")]
+            _network: None,
         }
     }
 
@@ -5282,7 +5539,7 @@ prerelease = true
             *backend.shared.launcher_release.lock().unwrap() = Some((release, String::new()));
             let offered = backend.capabilities().self_update;
             if !offered {
-                backend.update_launcher();
+                backend.update_launcher(false);
                 let events = backend.poll();
                 assert!(
                     matches!(&events[..], [Event::JobFinished { app, result: Err(_) }] if app == LAUNCHER_ID),
@@ -5556,7 +5813,7 @@ prerelease = true
             })
         };
 
-        backend.install_all(&ids.iter().map(|id| id.to_string()).collect::<Vec<_>>());
+        backend.install_all(&ids.iter().map(|id| id.to_string()).collect::<Vec<_>>(), false);
 
         let seen = in_line_at_each_start.lock().unwrap().clone();
         assert_eq!(seen.len(), 3, "one worker per app");
@@ -5856,8 +6113,8 @@ prerelease = true
         let revision = shared.download_revision(APP);
         assert!(shared.report_download(APP, revision, None, Some(target.clone()), None, true));
         let generation = shared.job_revision(APP);
-        assert!(shared.reserve_job(APP, Arc::new(Stop::default())) == Admission::Reserved);
-        let guard = JobGuard { shared: shared.clone(), app_id: APP.to_string(), completion: None };
+        assert!(shared.reserve_job(APP, Arc::new(Stop::default()), false) == Admission::Reserved);
+        let guard = JobGuard { shared: shared.clone(), app_id: APP.to_string(), finished: false, completion: None };
         std::fs::write(&target.0, b"new").unwrap();
         assert!(shared.report_download(APP, revision, None, Some(target.clone()), None, true));
         drop(guard);
@@ -6161,7 +6418,7 @@ prerelease = true
             *backend.shared.launcher_release.lock().unwrap() = Some((release.clone(), String::new()));
             assert_eq!(backend.capabilities().self_update, updates, "{install:?}");
             if !updates {
-                backend.update_launcher();
+                backend.send(Command::UpdateLauncher);
                 let events = backend.poll();
                 assert!(
                     matches!(&events[..], [Event::JobFinished { app, result: Err(_) }] if app == LAUNCHER_ID),

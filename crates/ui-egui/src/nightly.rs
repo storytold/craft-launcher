@@ -1,11 +1,11 @@
 //! Pre-release discovery and consent. The same backend contract owns all side effects.
 
 use artcraft_launcher_core::Platform;
-use artcraft_launcher_core::protocol::{Backend, BackendOptions, Command, Event, JobPhase, LatestRelease, NightlyOperation, NightlyStatus};
+use artcraft_launcher_core::protocol::{Backend, BackendOptions, Command, Event, JobPhase, LatestRelease, NightlyOperation, NightlyStatus, PAUSED};
 use egui::{RichText, Ui};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use crate::app::{LauncherUi, UiAction};
+use crate::app::{LauncherUi, UiAction, UpdateAttempt};
 use crate::model::AppEntry;
 use crate::settings::Settings;
 use crate::theme::Tokens;
@@ -255,6 +255,8 @@ pub(crate) struct NightlyState {
     scheduling_error: Option<(String, String)>,
     uninstall: Option<String>,
     uninstall_focus: bool,
+    auto_update_attempted: BTreeMap<(String, String), UpdateAttempt>,
+    auto_update_waiting: BTreeSet<String>,
 }
 
 impl NightlyState {
@@ -287,6 +289,8 @@ impl NightlyState {
             scheduling_error: None,
             uninstall: None,
             uninstall_focus: false,
+            auto_update_attempted: BTreeMap::new(),
+            auto_update_waiting: BTreeSet::new(),
         }
     }
 
@@ -372,10 +376,10 @@ impl NightlyState {
     }
 
     /// Installed developer builds that are currently eligible to update automatically.
-    pub(crate) fn auto_update_candidates(&self, settings: &Settings) -> Vec<(String, artcraft_launcher_core::Release)> {
+    fn auto_update_candidates(&self, settings: &Settings) -> Vec<(String, artcraft_launcher_core::Release)> {
         let Some(backend) = self.backend.as_ref() else { return Vec::new() };
         let enabled = self.discovering(settings.nightly_enabled);
-        if !enabled {
+        if !enabled || !backend.automatic_updates_allowed() {
             return Vec::new();
         }
         let now = backend.now();
@@ -392,6 +396,32 @@ impl NightlyState {
                 Some((entry.app.id.to_string(), offer.clone()))
             })
             .collect()
+    }
+
+    pub(crate) fn trigger_auto_updates(&mut self, settings: &Settings) {
+        let waiting = &self.auto_update_waiting;
+        self.auto_update_attempted.retain(|(id, _), attempt| *attempt != UpdateAttempt::Deferred || waiting.contains(id));
+        for (id, offer) in self.auto_update_candidates(settings) {
+            let key = (id.clone(), offer.tag.clone());
+            if let std::collections::btree_map::Entry::Vacant(entry) = self.auto_update_attempted.entry(key) {
+                entry.insert(UpdateAttempt::Automatic);
+                log::info!("auto-update: queuing nightly update for {id} to {}", offer.tag);
+                self.send(Command::AutoUpdateOffer { app: id, offer: Box::new(offer) }, settings.nightly_enabled);
+            }
+        }
+    }
+
+    pub(crate) fn clear_update_attempts(&mut self) {
+        self.auto_update_attempted.clear();
+        self.auto_update_waiting.clear();
+    }
+
+    fn defer_auto_update(&mut self, app: &str) {
+        for ((id, _), attempt) in &mut self.auto_update_attempted {
+            if id == app && *attempt == UpdateAttempt::Automatic {
+                *attempt = UpdateAttempt::Deferred;
+            }
+        }
     }
 
     pub fn configure(&mut self, settings: &Settings) {
@@ -415,6 +445,7 @@ impl NightlyState {
                 &command,
                 Command::Install { .. }
                     | Command::InstallOffer { .. }
+                    | Command::AutoUpdateOffer { .. }
                     | Command::InstallChosen { .. }
                     | Command::InstallAll { .. }
                     | Command::Replace { .. }
@@ -422,6 +453,23 @@ impl NightlyState {
             )
         {
             return; // Consent is not inferred from installed copies or from an old pending click.
+        }
+        match &command {
+            Command::CheckForUpdates { force: true } => self.clear_update_attempts(),
+            Command::Install { app } | Command::InstallOffer { app, .. } | Command::Pause { app } | Command::Cancel { app } => {
+                self.auto_update_waiting.remove(app);
+                if let Some(LatestRelease::Found(offer)) =
+                    self.entries.iter().find(|entry| entry.app.id == app).and_then(|entry| entry.latest.as_ref())
+                {
+                    self.auto_update_attempted.insert((app.clone(), offer.tag.clone()), UpdateAttempt::Manual);
+                }
+                for ((id, _), attempt) in &mut self.auto_update_attempted {
+                    if id == app {
+                        *attempt = UpdateAttempt::Manual;
+                    }
+                }
+            }
+            _ => {}
         }
         if let Some(backend) = &mut self.backend {
             if matches!(&command, Command::CheckForUpdates { .. }) {
@@ -437,6 +485,11 @@ impl NightlyState {
         let events = self.backend.as_mut().map_or_else(Vec::new, |backend| backend.poll());
         for event in events {
             match event {
+                Event::AutomaticUpdateDeferred { app } => self.defer_auto_update(&app),
+                Event::AutomaticUpdateWaiting { app } => {
+                    self.defer_auto_update(&app);
+                    self.auto_update_waiting.insert(app);
+                }
                 Event::CheckStarted => {
                     self.checking = true;
                     self.check_failures.clear();
@@ -499,6 +552,7 @@ impl NightlyState {
                     }
                 }
                 Event::NightlyJobFinished { app, operation, result } => {
+                    self.auto_update_waiting.remove(&app);
                     // Reserved completions are queued before the next job can report progress.
                     // Open never reports a phase of its own.
                     if operation != NightlyOperation::Open
@@ -506,7 +560,9 @@ impl NightlyState {
                     {
                         entry.job = None;
                     }
-                    if let Err(why) = result {
+                    if let Err(why) = result
+                        && why != PAUSED
+                    {
                         failure_toasts.push(nightly_job_failure(&app, operation, &why));
                     }
                 }
@@ -3409,8 +3465,12 @@ mod auto_update_tests {
         sent: Rc<RefCell<Vec<Command>>>,
         events: Rc<RefCell<Vec<Event>>>,
         clock: Rc<Cell<i64>>,
+        automatic_allowed: Rc<Cell<bool>>,
     }
     impl Backend for NightlyFake {
+        fn automatic_updates_allowed(&self) -> bool {
+            self.automatic_allowed.get()
+        }
         fn send(&mut self, command: Command) {
             self.sent.borrow_mut().push(command);
         }
@@ -3433,6 +3493,7 @@ mod auto_update_tests {
         nightly_sent: Rc<RefCell<Vec<Command>>>,
         nightly_events: Rc<RefCell<Vec<Event>>>,
         clock: Rc<Cell<i64>>,
+        automatic_allowed: Rc<Cell<bool>>,
     }
     impl Backend for StableFake {
         fn nightly_context(&self) -> Option<Box<dyn Backend>> {
@@ -3440,6 +3501,7 @@ mod auto_update_tests {
                 sent: Rc::clone(&self.nightly_sent),
                 events: Rc::clone(&self.nightly_events),
                 clock: Rc::clone(&self.clock),
+                automatic_allowed: Rc::clone(&self.automatic_allowed),
             }))
         }
         fn send(&mut self, _: Command) {}
@@ -3490,7 +3552,7 @@ mod auto_update_tests {
         sent.borrow()
             .iter()
             .filter_map(|command| match command {
-                Command::InstallOffer { app, offer } => Some((app.clone(), offer.tag.clone())),
+                Command::AutoUpdateOffer { app, offer } => Some((app.clone(), offer.tag.clone())),
                 _ => None,
             })
             .collect()
@@ -3505,17 +3567,51 @@ mod auto_update_tests {
         sent: Sent,
         events: Pending,
         clock: Rc<Cell<i64>>,
+        automatic_allowed: Rc<Cell<bool>>,
     }
 
     fn setup(auto_update: bool, manage_apps: bool) -> Fixture {
         let sent = Rc::new(RefCell::new(Vec::new()));
         let events = Rc::new(RefCell::new(Vec::new()));
         let clock = Rc::new(Cell::new(NOW));
-        let stable = StableFake { manage_apps, nightly_sent: Rc::clone(&sent), nightly_events: Rc::clone(&events), clock: Rc::clone(&clock) };
+        let automatic_allowed = Rc::new(Cell::new(true));
+        let stable = StableFake {
+            manage_apps,
+            nightly_sent: Rc::clone(&sent),
+            nightly_events: Rc::clone(&events),
+            clock: Rc::clone(&clock),
+            automatic_allowed: Rc::clone(&automatic_allowed),
+        };
         let ctx = egui::Context::default();
         let settings = Settings { auto_update, nightly_enabled: true, notify: false, ..Default::default() };
         let launcher = LauncherUi::new(&ctx, Box::new(stable), settings);
-        Fixture { ctx, launcher, sent, events, clock }
+        Fixture { ctx, launcher, sent, events, clock, automatic_allowed }
+    }
+
+    #[test]
+    fn nightly_auto_update_can_resume_after_low_data_mode() {
+        let mut f = setup(true, true);
+        let app = "photocraft".to_string();
+        f.automatic_allowed.set(false);
+        f.events.borrow_mut().extend(offer_events(Some(OLD_TAG), NEW_TAG));
+        f.launcher.logic(&f.ctx, &mut Host);
+        assert!(install_offers(&f.sent).is_empty());
+
+        f.automatic_allowed.set(true);
+        f.launcher.logic(&f.ctx, &mut Host);
+        assert_eq!(install_offers(&f.sent), [(app.clone(), NEW_TAG.to_string())]);
+
+        f.automatic_allowed.set(false);
+        f.events.borrow_mut().extend([
+            Event::NightlyJobFinished { app: app.clone(), operation: NightlyOperation::Install, result: Err(PAUSED.into()) },
+            Event::AutomaticUpdateDeferred { app: app.clone() },
+        ]);
+        f.launcher.logic(&f.ctx, &mut Host);
+        assert_eq!(install_offers(&f.sent).len(), 1);
+
+        f.automatic_allowed.set(true);
+        f.launcher.logic(&f.ctx, &mut Host);
+        assert_eq!(install_offers(&f.sent), [(app.clone(), NEW_TAG.to_string()), (app, NEW_TAG.to_string())]);
     }
 
     #[test]

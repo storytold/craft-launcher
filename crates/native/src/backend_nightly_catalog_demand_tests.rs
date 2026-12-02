@@ -22,6 +22,8 @@ fn setup() -> (tempfile::TempDir, NativeBackend, Requests) {
         source: None,
         platform: Some(Platform { os: Os::Linux, arch: artcraft_launcher_core::Arch::X64 }),
         pins: None,
+        #[cfg(target_os = "macos")]
+        _network: None,
         spawn: Arc::new(|task| task()),
     };
     (temp, backend, requests)
@@ -445,6 +447,8 @@ fn review_inflight_delayed_descriptor_for_a_cannot_invalidate_newly_published_b_
             source: None,
             platform: backend.platform,
             pins: None,
+            #[cfg(target_os = "macos")]
+            _network: None,
             spawn: Arc::new(|_| panic!("publication fixture does not spawn")),
         };
         backend.http = Some(Http::new().unwrap().with_test_transport(requests.clone(), move |_, _| {
@@ -489,6 +493,8 @@ fn review_inflight_cancel_during_descriptor_response_is_job_local_and_keeps_the_
                 source: None,
                 platform: None,
                 pins: None,
+                #[cfg(target_os = "macos")]
+                _network: None,
                 spawn: Arc::new(|_| panic!("active cancellation must not spawn")),
             };
             canceller.send(Command::Cancel { app: app().id.into() });

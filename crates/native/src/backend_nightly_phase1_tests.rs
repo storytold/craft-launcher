@@ -94,6 +94,8 @@ fn actual_backend_fresh_off_schedules_nothing_and_later_off_cancels_queued_sweep
         source: None,
         platform: Some(platform),
         pins: None,
+        #[cfg(target_os = "macos")]
+        _network: None,
         spawn: Arc::new(move |task| target.lock().unwrap().push(task)),
     };
     backend.check(false);
@@ -150,6 +152,8 @@ fn failed_attempt_metadata_write_refreshes_stale_ui_state_without_spawning_or_ch
         source: None,
         platform: Some(platform),
         pins: None,
+        #[cfg(target_os = "macos")]
+        _network: None,
         spawn: Arc::new(move |_| {
             counted.fetch_add(1, Ordering::SeqCst);
         }),
@@ -216,6 +220,8 @@ fn failed_result_save_retains_maximum_known_retry_and_flushes_it_before_admissio
         source: None,
         platform: Some(platform),
         pins: None,
+        #[cfg(target_os = "macos")]
+        _network: None,
         spawn: Arc::new(move |_| {
             counted.fetch_add(1, Ordering::SeqCst);
         }),
@@ -268,6 +274,8 @@ fn unreadable_existing_metadata_blocks_restart_without_replacement_until_valid_r
         source: None,
         platform: Some(platform),
         pins: None,
+        #[cfg(target_os = "macos")]
+        _network: None,
         spawn: Arc::new(move |_| {
             counted.fetch_add(1, Ordering::SeqCst);
         }),
@@ -378,6 +386,8 @@ fn real_sweep_lists_catalog_even_when_the_github_budget_is_spent() {
         source: None,
         platform: Some(platform),
         pins: None,
+        #[cfg(target_os = "macos")]
+        _network: None,
         spawn: Arc::new(|task| task()),
     };
     backend.check(false);
@@ -401,6 +411,8 @@ fn unavailable_https_keeps_unstarted_apps_due() {
         source: None,
         platform: Some(platform),
         pins: None,
+        #[cfg(target_os = "macos")]
+        _network: None,
         spawn: Arc::new(|task| task()),
     };
     backend.check(false);
@@ -424,6 +436,8 @@ fn replay_fixture(paths: &Paths, shared: Arc<Shared>, platform: Platform, now: i
         source: None,
         platform: Some(platform),
         pins: None,
+        #[cfg(target_os = "macos")]
+        _network: None,
         spawn: Arc::new(|_| {}), // Never make a live lookup; the replay and scheduling events are observable before any worker.
     };
     let keys = backend.nightly_apps().iter().map(|app| nightly_lookup::key(app, platform)).collect::<Vec<_>>();
@@ -594,6 +608,8 @@ fn failed_open_completion_is_queued_before_same_app_uninstall_can_start() {
         source: None,
         platform: Some(platform),
         pins: None,
+        #[cfg(target_os = "macos")]
+        _network: None,
         spawn: Arc::new(|work| work()),
     };
     let open = backend.prepare_job("photocraft", Work::Launch(Vec::new())).unwrap();
@@ -704,6 +720,8 @@ fn deferred_sweep_restores_installability_without_bypassing_signed_source_or_for
             source: None,
             platform: Some(platform),
             pins: None,
+            #[cfg(target_os = "macos")]
+            _network: None,
             spawn: Arc::new(move |task| target.lock().unwrap().push(task)),
         };
         let attempted_at = shared.nightly_state.lock().unwrap().record(&key).attempted_at.unwrap();
@@ -842,6 +860,8 @@ fn nightly_cancel_without_active_job_discards_off_ui_thread_while_active_job_can
         source: None,
         platform: Some(platform),
         pins: None,
+        #[cfg(target_os = "macos")]
+        _network: None,
         spawn: Arc::new(move |task| target.lock().unwrap().push(task)),
     };
     // Publish the exact download shown by the UI before Cancel.
@@ -862,7 +882,7 @@ fn nightly_cancel_without_active_job_discards_off_ui_thread_while_active_job_can
 
     // Active job: Cancel signals Stop immediately without spawning a discard worker.
     let stop = Arc::new(Stop::default());
-    shared.jobs.lock().unwrap().insert("photocraft".into(), stop.clone());
+    shared.jobs.lock().unwrap().insert("photocraft".into(), RunningJob { stop: stop.clone(), automatic: false, deferred: false });
     backend.send(Command::Cancel { app: "photocraft".into() });
     assert!(stop.check().is_err(), "active job must be cancelled immediately");
     assert!(queued.lock().unwrap().is_empty());
