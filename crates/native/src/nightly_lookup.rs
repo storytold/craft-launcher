@@ -180,11 +180,11 @@ pub(crate) struct Listing {
 
 impl Listing {
     pub(crate) fn valid_until(&self) -> i64 {
-        self.reconciled_at.saturating_add(2 * 60 * 60)
+        self.reconciled_at.saturating_add(NightlyStatus::LISTING_FRESH_FOR)
     }
 
     pub(crate) fn fresh(&self, now: i64) -> bool {
-        (0..=2 * 60 * 60).contains(&now.saturating_sub(self.reconciled_at))
+        (0..=NightlyStatus::LISTING_FRESH_FOR).contains(&now.saturating_sub(self.reconciled_at))
     }
 }
 

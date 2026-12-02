@@ -982,12 +982,14 @@ impl LauncherUi {
                 build_identity(ui, Some(candidate), tl!("Last seen · {date}"), tl!("Last seen"), tokens);
             }
         }
-        // The signed list's own freshness has ended: checking again can't help until the
-        // service republishes it, so say why Install is missing and how old the list is.
-        let list_expired = status.and_then(|status| status.valid_until.zip(status.valid_from)).filter(|(until, _)| now > *until);
+        // The signed list itself has expired (not this launcher's own check record): say why
+        // Install is missing and how old the list is, since a retry only helps once it's republished.
+        let list_expired = status
+            .and_then(|status| status.valid_from)
+            .filter(|reconciled| now > reconciled.saturating_add(NightlyStatus::LISTING_FRESH_FOR) && entry.installable == Some(true));
         if !installed && !can_install && !needs_verification && !verification_held && candidate.is_some() {
             ui.add(egui::Label::new(tl!("This build can’t be installed.")).wrap());
-        } else if let Some((_, reconciled)) = list_expired.filter(|_| !installed && !verification_held && candidate.is_some()) {
+        } else if let Some(reconciled) = list_expired.filter(|_| !installed && candidate.is_some()) {
             let text = crate::fmt(
                 tl!("Install is unavailable until the developer build list is refreshed. Last refreshed {ago}."),
                 &[("ago", &nightly_ago(reconciled, now))],
@@ -2779,11 +2781,22 @@ mod polish_tests {
         harness.get_by_label("Last seen · 11/21/2026");
         assert!(harness.query_by_label("Install").is_none());
         harness.get_by_label_contains("3 h ago");
-        // A listing still inside its signed window is stale for another reason: the card says nothing new.
-        let state = &mut harness.state_mut().as_mut().unwrap().nightly;
-        state.statuses.insert("photocraft".into(), NightlyStatus { valid_until: Some(2000), ..expired });
+        // A descriptor retry wait can't bring an expired list back, so it doesn't hide the reason.
+        harness.state_mut().as_mut().unwrap().nightly.statuses.get_mut("photocraft").unwrap().verification_retry_at = Some(5000);
+        harness.run_steps(4);
+        harness.get_by_label_contains("3 h ago");
+        harness.state_mut().as_mut().unwrap().nightly.statuses.get_mut("photocraft").unwrap().verification_retry_at = None;
+        // A build with no package for this system won't install after a refresh either.
+        harness.state_mut().as_mut().unwrap().nightly.entries.iter_mut().for_each(|entry| entry.installable = Some(false));
         harness.run_steps(4);
         assert!(harness.query_by_label_contains("3 h ago").is_none());
+        harness.state_mut().as_mut().unwrap().nightly.entries.iter_mut().for_each(|entry| entry.installable = Some(true));
+        // A list reconciled a minute ago is current even when this launcher's own check record has
+        // run out first: the card must not blame the list.
+        let state = &mut harness.state_mut().as_mut().unwrap().nightly;
+        state.statuses.insert("photocraft".into(), NightlyStatus { valid_from: Some(1000 - 60), valid_until: Some(999), ..expired });
+        harness.run_steps(4);
+        assert!(harness.query_by_label_contains("refreshed").is_none());
     }
 
     #[test]
