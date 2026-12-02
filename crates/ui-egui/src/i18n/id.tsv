@@ -198,6 +198,7 @@ gridcraft	Spreadsheets and data	Spreadsheet dan data
 craft-anything	Find out how any software works, then craft your own	Pelajari cara kerja perangkat lunak apa pun, lalu buat milik Anda sendiri
 solidcraft	Parametric 3D CAD	CAD 3D parametrik
 mailcraft	Mail, calendar and contacts	Email, kalender, dan kontak
+notecraft	Notes, notebooks and canvas pages	Catatan, notebook, dan halaman kanvas
 cadcraft	Computer-aided design and drafting	Desain dan drafting berbantuan komputer
 soundcraft	Recording, editing and mixing audio	Merekam, mengedit, dan mix audio
 figcraft	Interface design and prototyping	Desain antarmuka dan prototipe
@@ -355,6 +356,7 @@ filter	Installed	Terpasang
 	Close (Esc)	Tutup (Esc)
 	Features	Fitur
 	Latest release	Rilis terbaru
+	What's Changed	Yang berubah
 	Version	Versi
 	Platforms	Platform
 	Releases	Rilis
@@ -497,6 +499,8 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Could not check for developer builds.	Tidak dapat memeriksa build pengembang.
 	No developer builds are available yet.	Belum ada build pengembang yang tersedia.
 	The developer channel is updated automatically every night with the latest code. It may have bugs, performance and stability issues, and unfinished work. Please use the stable channel for important work.	Saluran pengembang diperbarui otomatis setiap malam dengan kode terbaru. Dapat memiliki bug, masalah performa dan stabilitas, serta pekerjaan yang belum selesai. Gunakan saluran stabil untuk pekerjaan penting.
+	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.
+	It may have bugs, performance and stability issues, and unfinished work.	Dapat memiliki bug, masalah performa dan stabilitas, serta pekerjaan yang belum selesai.
 	Developer builds let you try new work early, but they will have bugs and may lose unsaved work.	Build pengembang memungkinkan Anda mencoba pekerjaan baru lebih awal, tetapi akan ada bug dan dapat kehilangan pekerjaan yang belum disimpan.
 	They install alongside your stable apps with their own settings and data, leaving your stable setup untouched. Always back up important files before opening them in a developer build, as newer saves may not open in stable versions.	Mereka dipasang di samping aplikasi stabil Anda dengan pengaturan dan data sendiri, tanpa mengubah setup stabil. Selalu cadangkan file penting sebelum membukanya di build pengembang, karena simpanan yang lebih baru mungkin tidak terbuka di versi stabil.
 	You can turn this off at any time without deleting your installed developer builds or their data.	Anda dapat menonaktifkan ini kapan saja tanpa menghapus build pengembang terpasang atau datanya.
@@ -518,3 +522,38 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Go back	Kembali
 	{app} {version} isn't published any more, so it couldn't be put back if going back fails.	{app} {version} tidak lagi dipublikasikan, jadi tidak dapat dikembalikan jika kembali gagal.
 	Going back to an older version of {app} isn't available for this kind of install yet.	Kembali ke versi lama {app} belum tersedia untuk jenis instalasi ini.
+@msg	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.	Verifikasi Build Pengembang ini menunggu batas waktu coba lagi dari server. Menyegarkan katalog tidak melewati masa tunggu itu.
+	Available · {date}	Tersedia · {date}
+	Available: {version}	Tersedia: {version}
+	Build details	Detail build
+	Build info is outdated.	Info build sudah usang.
+	Check for updates.	Periksa pembaruan.
+	Couldn’t check {app} for updates: {reason}	Tidak dapat memeriksa pembaruan {app}: {reason}
+	Couldn’t finish installing the {app} developer build: {reason}	Tidak dapat menyelesaikan pemasangan build pengembang {app}: {reason}
+	Couldn’t finish uninstalling the {app} developer build: {reason}	Tidak dapat menyelesaikan pencopotan build pengembang {app}: {reason}
+	Couldn’t open the {app} developer build: {reason}	Tidak dapat membuka build pengembang {app}: {reason}
+	Couldn’t show the {app} developer build: {reason}	Tidak dapat menampilkan build pengembang {app}: {reason}
+	Couldn’t verify the latest build.	Tidak dapat memverifikasi build terbaru.
+	Installed · {date}	Terpasang · {date}
+	Installed: {version}	Terpasang: {version}
+	Last seen	Terakhir terlihat
+	Last seen · {date}	Terakhir terlihat · {date}
+	Last seen: {version}	Terakhir terlihat: {version}
+	No verified build information.	Tidak ada informasi build terverifikasi.
+	Not checked yet.	Belum diperiksa.
+	This build can’t be installed.	Build ini tidak dapat dipasang.
+	Update available · {date}	Pembaruan tersedia · {date}
+	Wait for the next check.	Tunggu pemeriksaan berikutnya.
+	{app} developer build: {reason}	Build pengembang {app}: {reason}
+	Check for updates to install.	Periksa pembaruan untuk memasang.
+	Show in folder	Tampilkan di folder
+	Check details	Periksa detail
+	Couldn’t check for developer builds.	Tidak dapat memeriksa build pengembang.
+	Developer builds need attention.	Build pengembang perlu perhatian.
+	No developer builds available · checked {ago}	Tidak ada build pengembang · diperiksa {ago}
+	Some apps couldn’t be checked.	Beberapa aplikasi tidak dapat diperiksa.
+	Some apps still need to be checked.	Beberapa aplikasi masih perlu diperiksa.
+	Try checking again.	Coba periksa lagi.
+	Nightly only	Hanya nightly
+	Available in Developer Builds	Tersedia di Build Pengembang
+stencilcraft	Vinyl, stencil and laser cut studio	Studio vinyl, stencil, dan laser cut
