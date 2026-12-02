@@ -258,6 +258,7 @@ filter	Installed	Instalirano
 	Close (Esc)	Zatvori (Esc)
 	Features	Mogućnosti
 	Latest release	Najnovije izdanje
+	What's Changed	Šta se promijenilo
 	Version	Verzija
 	Platforms	Platforme
 	Releases	Izdanja
@@ -434,6 +435,7 @@ anicraft	Stage, tools, timeline, layers, keyframes, Properties and Library sit w
 anicraft	Tweens that ease	Tweenovi s ublažavanjem
 anicraft	Vector animation on a timeline you know.	Vektorska animacija na vremenskoj liniji koju poznajete.
 mailcraft	Mail, calendar and contacts	Pošta, kalendar i kontakti
+notecraft	Notes, notebooks and canvas pages	Bilješke, bilježnice i stranice platna
 
 # Version pinning, desktop shortcuts and the MCP setting.
 	ArtCraft Launcher can't install version {version} over this copy.	ArtCraft Launcher ne može instalirati verziju {version} preko ove kopije.

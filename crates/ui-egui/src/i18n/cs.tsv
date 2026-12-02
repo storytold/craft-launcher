@@ -187,6 +187,7 @@ gridcraft	Spreadsheets and data	Tabulky a data
 craft-anything	Find out how any software works, then craft your own	Zjistěte, jak funguje jakýkoli software, a vytvořte si vlastní
 solidcraft	Parametric 3D CAD	Parametrické 3D CAD
 mailcraft	Mail, calendar and contacts	Pošta, kalendář a kontakty
+notecraft	Notes, notebooks and canvas pages	Poznámky, poznámkové bloky a plátna
 cadcraft	Computer-aided design and drafting	Počítačem podporované navrhování a kreslení
 soundcraft	Recording, editing and mixing audio	Nahrávání, úpravy a mixování zvuku
 figcraft	Interface design and prototyping	Návrh rozhraní a prototypování
@@ -280,6 +281,7 @@ filter	Installed	Nainstalováno
 	Close (Esc)	Zavřít (Esc)
 	Features	Funkce
 	Latest release	Nejnovější verze
+	What's Changed	Co se změnilo
 	Version	Verze
 	Platforms	Platformy
 	Releases	Vydání

@@ -212,6 +212,7 @@ soundcraft	Recording, editing and mixing audio	აუდიოს ჩაწე�
 figcraft	Interface design and prototyping	ინტერფეისის დიზაინი და პროტოტიპირება
 solidcraft	Parametric 3D CAD	პარამეტრული 3D დაპროექტება
 mailcraft	Mail, calendar and contacts	ფოსტა, კალენდარი და კონტაქტები
+notecraft	Notes, notebooks and canvas pages	შენიშვნები, ბლოკნოტები და ტილოს გვერდები
 
 # Contextual: month abbreviations for date rendering
 month	Jan	იან
@@ -307,6 +308,7 @@ filter	Installed	დაინსტალირებული
 	Close (Esc)	დახურვა (Esc)
 	Features	შესაძლებლობები
 	Latest release	უახლესი გამოშვება
+	What's Changed	რა შეიცვალა
 	Version	ვერსია
 	Platforms	პლატფორმები
 	Releases	გამოშვებები

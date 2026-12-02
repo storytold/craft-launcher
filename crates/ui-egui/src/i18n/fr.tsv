@@ -203,6 +203,7 @@ gridcraft	Spreadsheets and data	Tableurs et données
 craft-anything	Find out how any software works, then craft your own	Découvrez comment fonctionne n'importe quel logiciel, puis créez le vôtre
 solidcraft	Parametric 3D CAD	CAO paramétrique 3D
 mailcraft	Mail, calendar and contacts	Courrier, calendrier et contacts
+notecraft	Notes, notebooks and canvas pages	Notes, carnets et pages de canevas
 cadcraft	Computer-aided design and drafting	Conception et dessin assistés par ordinateur
 soundcraft	Recording, editing and mixing audio	Enregistrement, édition et mixage audio
 figcraft	Interface design and prototyping	Design d'interfaces et prototypage
@@ -375,6 +376,7 @@ filter	Installed	Installées
 	Close (Esc)	Fermer (Esc)
 	Features	Fonctionnalités
 	Latest release	Dernière version
+	What's Changed	Nouveautés
 	Version	Version
 	Platforms	Plateformes
 	Releases	Versions

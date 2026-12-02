@@ -205,6 +205,7 @@ gridcraft	Spreadsheets and data	Tabellenkalkulation und Daten
 craft-anything	Find out how any software works, then craft your own	Verstehen, wie jede Software funktioniert, und die eigene bauen
 solidcraft	Parametric 3D CAD	Parametrisches 3D-CAD
 mailcraft	Mail, calendar and contacts	E-Mail, Kalender und Kontakte
+notecraft	Notes, notebooks and canvas pages	Notizen, Notizbücher und Canvas-Seiten
 cadcraft	Computer-aided design and drafting	Computergestütztes Konstruieren und Zeichnen
 soundcraft	Recording, editing and mixing audio	Audio aufnehmen, bearbeiten und mischen
 figcraft	Interface design and prototyping	Interface-Design und Prototyping
@@ -377,6 +378,7 @@ filter	Installed	Installiert
 	Close (Esc)	Schließen (Esc)
 	Features	Funktionen
 	Latest release	Neueste Version
+	What's Changed	Was sich geändert hat
 	Version	Version
 	Platforms	Plattformen
 	Releases	Versionen

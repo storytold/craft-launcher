@@ -199,6 +199,7 @@ gridcraft	Spreadsheets and data	Електронні таблиці та дан�
 craft-anything	Find out how any software works, then craft your own	Дізнайтеся, як працює будь-яка програма, і створіть свою
 solidcraft	Parametric 3D CAD	Параметричний 3D CAD
 mailcraft	Mail, calendar and contacts	Пошта, календар і контакти
+notecraft	Notes, notebooks and canvas pages	Нотатки, записники та сторінки-полотна
 cadcraft	Computer-aided design and drafting	Комп’ютерне проєктування та креслення
 soundcraft	Recording, editing and mixing audio	Запис, редагування та зведення звуку
 figcraft	Interface design and prototyping	Дизайн інтерфейсів та прототипування
@@ -370,6 +371,7 @@ filter	Installed	Встановлені
 	Close (Esc)	Закрити (Esc)
 	Features	Можливості
 	Latest release	Останній випуск
+	What's Changed	Що змінилося
 	Version	Версія
 	Platforms	Платформи
 	Releases	Випуски
