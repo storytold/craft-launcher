@@ -611,6 +611,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студія вінілу, тр
 	Your own pictures for the app icons	Ваші власні зображення для значків застосунків
 	Click an app to choose its PNG file, or drop PNG files on it. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	Натисніть на застосунок, щоб вибрати його файл PNG, або перетягніть на нього файли PNG. Файл з назвою застосунку, наприклад photocraft.png, потрапить до цього застосунку, як і тека з такими файлами.
 	Not matched to an app: {files}	Не віднесено до застосунку: {files}
+	Some files in this folder could not be read.	Не вдалося прочитати деякі файли в цій теці.
 	Files added for: {apps}	Файли додано для: {apps}
 	Icon pack	Набір значків
 	New pack	Новий набір

@@ -593,6 +593,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	贴纸、镂空模板与激光�
 	Your own pictures for the app icons	用你自己的图片作为应用图标
 	Click an app to choose its PNG file, or drop PNG files on it. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	点击某个应用来选择它的 PNG 文件，或把 PNG 文件拖到它上面。以应用命名的文件（例如 photocraft.png）会归入该应用，装有这类文件的文件夹也一样。
 	Not matched to an app: {files}	未匹配到应用：{files}
+	Some files in this folder could not be read.	无法读取此文件夹中的某些文件。
 	Files added for: {apps}	已为以下应用添加文件：{apps}
 	Icon pack	图标包
 	New pack	新建图标包

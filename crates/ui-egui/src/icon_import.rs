@@ -74,6 +74,8 @@ pub(crate) struct IconImport {
     rects: Vec<(&'static CraftApp, Rect)>,
     /// Dropped names that matched no app.
     unmatched: Vec<String>,
+    /// A dropped folder had entries that could not be read.
+    unreadable: bool,
     /// The apps the last drop filled, as a sentence.
     added: Option<String>,
     error: Option<String>,
@@ -133,6 +135,7 @@ impl IconImport {
         self.pack = pack;
         self.files.clear();
         self.unmatched.clear();
+        self.unreadable = false;
         self.added = None;
         self.error = None;
         self.confirm_remove = false;
@@ -150,7 +153,7 @@ impl IconImport {
             return;
         }
         let target = pos.and_then(|p| self.tile_at(p));
-        let (assigned, mut unmatched) = assign_dropped(&dropped, target, &list_dir);
+        let (assigned, mut unmatched, unreadable) = assign_dropped(&dropped, target, &list_dir);
         let mut taken = Vec::new();
         for (app, path) in assigned {
             match path.into_os_string().into_string() {
@@ -158,7 +161,7 @@ impl IconImport {
                 Err(path) => unmatched.push(Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
             }
         }
-        self.put(taken, unmatched);
+        self.put(taken, unmatched, unreadable);
     }
 
     /// Where the file browser for `app` starts: at the tile's own file, else at any chosen one.
@@ -168,16 +171,17 @@ impl IconImport {
 
     /// Puts the file chosen in the file browser on `app`'s tile.
     pub(crate) fn picked(&mut self, app: &'static CraftApp, path: String) {
-        self.put(vec![(app, path)], Vec::new());
+        self.put(vec![(app, path)], Vec::new(), false);
     }
 
     /// Puts files on their tiles and says so in the footer, with the names that fit no app.
-    fn put(&mut self, files: Vec<(&'static CraftApp, String)>, unmatched: Vec<String>) {
+    fn put(&mut self, files: Vec<(&'static CraftApp, String)>, unmatched: Vec<String>, unreadable: bool) {
         let apps: Vec<&str> = files.iter().map(|(app, _)| app.name).collect();
         self.added = (!apps.is_empty()).then(|| fmt(tl!("Files added for: {apps}"), &[("apps", &apps.join(", "))]));
         self.files.extend(files.into_iter().map(|(app, path)| (app.id, path)));
         self.error = None;
         self.unmatched = unmatched;
+        self.unreadable = unreadable;
     }
 
     /// The Import click: the command, or why there is none.
@@ -209,9 +213,13 @@ impl IconImport {
         if self.pack.as_deref().is_some_and(|p| icons::pack(p).is_none()) {
             self.choose(None);
         }
-        let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
+        let hovering = !self.is_waiting() && ctx.input(|i| !i.raw.hovered_files.is_empty());
         let hover_tile = if hovering { ctx.input(|i| i.pointer.latest_pos()).and_then(|p| self.tile_at(p)) } else { None };
-        self.take_drop(&ctx);
+        // The command that waits for its answer holds the files it was sent with: a drop now would
+        // show a tile the import does not save.
+        if !self.is_waiting() {
+            self.take_drop(&ctx);
+        }
 
         let size = sheet::size(&ctx, vec2(900.0, 760.0));
         ui.set_width(size.x);
@@ -272,6 +280,9 @@ impl IconImport {
         if !self.unmatched.is_empty() {
             lines.push((fmt(tl!("Not matched to an app: {files}"), &[("files", &self.unmatched.join(", "))]), t.bad));
         }
+        if self.unreadable {
+            lines.push((tl!("Some files in this folder could not be read.").to_string(), t.bad));
+        }
         lines
     }
 
@@ -283,12 +294,17 @@ impl IconImport {
             let label = ui.label(tl!("Icon pack"));
             let mut choice = self.pack.clone();
             let selected = choice.as_deref().and_then(icons::label).map_or_else(|| tl!("New pack").to_string(), Cow::into_owned);
-            let combo = egui::ComboBox::from_id_salt("icon-import-pack").selected_text(selected).width(ui.available_width()).show_ui(ui, |ui| {
-                ui.selectable_value(&mut choice, None, tl!("New pack"));
-                for pack in &imported {
-                    ui.selectable_value(&mut choice, Some(pack.id.to_string()), pack.label.to_string());
-                }
-            });
+            // The answer for the pack that was sent would land on the pack shown next.
+            let combo = ui
+                .add_enabled_ui(!self.is_waiting(), |ui| {
+                    egui::ComboBox::from_id_salt("icon-import-pack").selected_text(selected).width(ui.available_width()).show_ui(ui, |ui| {
+                        ui.selectable_value(&mut choice, None, tl!("New pack"));
+                        for pack in &imported {
+                            ui.selectable_value(&mut choice, Some(pack.id.to_string()), pack.label.to_string());
+                        }
+                    })
+                })
+                .inner;
             if focus {
                 combo.response.request_focus();
             }
@@ -489,16 +505,44 @@ fn label_problem(problem: icons::LabelError) -> &'static str {
     }
 }
 
+/// What a folder holds: the entries that could be read, and whether any entry could not.
+pub(crate) struct Listing {
+    entries: Vec<PathBuf>,
+    /// An entry failed, so the folder may hold files this listing does not name.
+    incomplete: bool,
+}
+
+impl Listing {
+    /// A listing in which every entry was read.
+    #[cfg(test)]
+    fn whole(entries: Vec<PathBuf>) -> Self {
+        Self { entries, incomplete: false }
+    }
+
+    /// The entries of a directory iterator; a failed one makes the listing incomplete.
+    #[cfg(any(test, not(target_arch = "wasm32")))]
+    fn from_entries(entries: impl IntoIterator<Item = std::io::Result<PathBuf>>) -> Self {
+        let mut listing = Self { entries: Vec::new(), incomplete: false };
+        for entry in entries {
+            match entry {
+                Ok(path) => listing.entries.push(path),
+                Err(_) => listing.incomplete = true,
+            }
+        }
+        listing
+    }
+}
+
 /// The entries of a folder, or `None` when `dir` is not a folder (or the browser has no folders).
 #[cfg(not(target_arch = "wasm32"))]
-fn list_dir(dir: &Path) -> Option<Vec<PathBuf>> {
+fn list_dir(dir: &Path) -> Option<Listing> {
     /// A folder dropped here lists no more than this many entries.
     const MAX_LISTED: usize = 1000;
-    Some(std::fs::read_dir(dir).ok()?.filter_map(|entry| entry.ok().map(|e| e.path())).take(MAX_LISTED).collect())
+    Some(Listing::from_entries(std::fs::read_dir(dir).ok()?.take(MAX_LISTED).map(|entry| entry.map(|e| e.path()))))
 }
 
 #[cfg(target_arch = "wasm32")]
-fn list_dir(_dir: &Path) -> Option<Vec<PathBuf>> {
+fn list_dir(_dir: &Path) -> Option<Listing> {
     None
 }
 
@@ -506,19 +550,22 @@ fn list_dir(_dir: &Path) -> Option<Vec<PathBuf>> {
 /// other file, and every file when nothing was hit, goes to the app its name says
 /// (`PhotoCraft.PNG`), and the names that say none come back as the second list. A folder
 /// (`list_dir` knows its entries) adds its `<app>.png` files; its other `.png` files come back
-/// as unmatched and its entries of other kinds (a README, `.DS_Store`) are ignored.
+/// as unmatched and its entries of other kinds (a README, `.DS_Store`) are ignored. The last
+/// value says whether a folder's listing was incomplete.
 pub(crate) fn assign_dropped(
     paths: &[PathBuf],
     target: Option<&'static CraftApp>,
-    list_dir: &dyn Fn(&Path) -> Option<Vec<PathBuf>>,
-) -> (Vec<(&'static CraftApp, PathBuf)>, Vec<String>) {
+    list_dir: &dyn Fn(&Path) -> Option<Listing>,
+) -> (Vec<(&'static CraftApp, PathBuf)>, Vec<String>, bool) {
     let mut assigned = Vec::new();
     let mut unmatched = Vec::new();
+    let mut incomplete = false;
     let mut target = target;
     let name_of = |path: &Path| path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     for path in paths {
-        if let Some(entries) = list_dir(path) {
-            for entry in entries {
+        if let Some(listing) = list_dir(path) {
+            incomplete |= listing.incomplete;
+            for entry in listing.entries {
                 let name = name_of(&entry);
                 if let Some(app) = icons::app_for_file_name(&name) {
                     assigned.push((app, entry));
@@ -534,7 +581,7 @@ pub(crate) fn assign_dropped(
             unmatched.push(name_of(path));
         }
     }
-    (assigned, unmatched)
+    (assigned, unmatched, incomplete)
 }
 
 #[cfg(test)]
@@ -546,26 +593,48 @@ mod tests {
     }
 
     #[test]
+    fn a_listing_with_a_failed_entry_is_incomplete_and_keeps_the_good_ones() {
+        let entries = vec![Ok(PathBuf::from("a.png")), Err(std::io::Error::other("unreadable")), Ok(PathBuf::from("b.png"))];
+        let listing = Listing::from_entries(entries);
+        assert!(listing.incomplete);
+        assert_eq!(listing.entries, vec![PathBuf::from("a.png"), PathBuf::from("b.png")]);
+        let whole = Listing::from_entries(vec![Ok(PathBuf::from("a.png"))]);
+        assert!(!whole.incomplete);
+    }
+
+    #[test]
+    fn a_dropped_folder_with_a_failed_entry_says_so() {
+        let folder = PathBuf::from("C:/x/set");
+        let listing = |dir: &Path| Some(Listing { entries: vec![dir.join("filmcraft.png")], incomplete: true });
+        let (put, _, incomplete) = assign_dropped(std::slice::from_ref(&folder), None, &listing);
+        assert_eq!(put.len(), 1, "the entries that were read are used");
+        assert!(incomplete);
+        let (_, _, incomplete) = assign_dropped(&[PathBuf::from("C:/x/a.png")], None, &|_: &Path| None);
+        assert!(!incomplete, "a file is no folder listing");
+    }
+
+    #[test]
     fn dropped_files_go_to_the_tile_or_by_name() {
         let no_dirs = |_: &Path| None;
-        let (put, unmatched) = assign_dropped(&[PathBuf::from("C:/x/a.png")], CraftApp::by_id("vectorcraft"), &no_dirs);
+        let (put, unmatched, _) = assign_dropped(&[PathBuf::from("C:/x/a.png")], CraftApp::by_id("vectorcraft"), &no_dirs);
         assert_eq!(ids(&put), vec![("vectorcraft", PathBuf::from("C:/x/a.png"))]);
         assert!(unmatched.is_empty());
 
-        let (put, unmatched) = assign_dropped(&[PathBuf::from("C:/x/PhotoCraft.PNG"), PathBuf::from("C:/x/notes.png")], None, &no_dirs);
+        let (put, unmatched, _) = assign_dropped(&[PathBuf::from("C:/x/PhotoCraft.PNG"), PathBuf::from("C:/x/notes.png")], None, &no_dirs);
         assert_eq!(ids(&put), vec![("photocraft", PathBuf::from("C:/x/PhotoCraft.PNG"))]);
         assert_eq!(unmatched, vec!["notes.png".to_string()]);
 
         let folder = PathBuf::from("C:/x/set");
-        let listing = |dir: &Path| (dir == Path::new("C:/x/set")).then(|| vec![dir.join("filmcraft.png"), dir.join("readme.txt")]);
-        let (put, unmatched) = assign_dropped(std::slice::from_ref(&folder), None, &listing);
+        let listing = |dir: &Path| (dir == Path::new("C:/x/set")).then(|| Listing::whole(vec![dir.join("filmcraft.png"), dir.join("readme.txt")]));
+        let (put, unmatched, _) = assign_dropped(std::slice::from_ref(&folder), None, &listing);
         assert_eq!(ids(&put), vec![("filmcraft", folder.join("filmcraft.png"))]);
         assert!(unmatched.is_empty(), "{unmatched:?}");
 
         let listing = |dir: &Path| {
-            (dir == Path::new("C:/x/set")).then(|| vec![dir.join("filmcraft.png"), dir.join("Wide.PNG"), dir.join("README"), dir.join(".DS_Store")])
+            (dir == Path::new("C:/x/set"))
+                .then(|| Listing::whole(vec![dir.join("filmcraft.png"), dir.join("Wide.PNG"), dir.join("README"), dir.join(".DS_Store")]))
         };
-        let (put, unmatched) = assign_dropped(std::slice::from_ref(&folder), None, &listing);
+        let (put, unmatched, _) = assign_dropped(std::slice::from_ref(&folder), None, &listing);
         assert_eq!(put.len(), 1);
         assert_eq!(unmatched, vec!["Wide.PNG".to_string()], "a PNG that fits no app is named, other files are ignored");
     }

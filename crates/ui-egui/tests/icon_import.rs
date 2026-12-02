@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use artcraft_launcher_core::icons::{self, ImportedPack};
 use artcraft_launcher_core::protocol::{Backend, Capabilities, Command, Event};
-use artcraft_launcher_core::{Arch, Os, Platform};
+use artcraft_launcher_core::status::InstallSource;
+use artcraft_launcher_core::{Arch, Installed, Os, Platform, version};
 use artcraft_launcher_ui_egui::{Host, LauncherUi, Settings};
 use egui::accesskit::Role;
 use egui_kittest::Harness;
@@ -629,4 +630,144 @@ mod real_backend {
         drop(h);
         let _ = std::fs::remove_dir_all(&base);
     }
+}
+
+/// 32 imported packs, each with a 60-character label.
+fn long_packs() {
+    let packs = (0..32)
+        .map(|i| ImportedPack {
+            id: format!("imported/p{i:02}"),
+            label: format!("Pack {i:02} {}", "w".repeat(52)),
+            art: vec![("photocraft".into(), Arc::from(&[][..]))],
+        })
+        .collect();
+    icons::set_imported(packs);
+}
+
+/// Every pack cell of the App icons panel lies between the panel's left edge (its Import button)
+/// and the dialog's right edge (the Done button), which is where the right column ends.
+fn assert_cells_inside_the_panel(h: &mut H, screen_width: f32) {
+    h.get_by_label("Import icon pack…").scroll_to_me();
+    h.run_steps(4);
+    let left = h.get_by_label("Import icon pack…").rect().min.x;
+    let right = h.get_by_role_and_label(Role::Button, "Done").rect().max.x;
+    let cells: Vec<_> =
+        h.query_all_by_role(Role::Button).filter(|n| n.accesskit_node().label().is_some_and(|l| l.starts_with("Pack "))).map(|n| n.rect()).collect();
+    assert!(right <= screen_width, "the dialog grew past the window: its Done button ends at {right} of {screen_width}");
+    assert_eq!(cells.len(), 32, "every pack has a cell");
+    for cell in cells {
+        assert!(cell.min.x >= left - 0.5 && cell.max.x <= right + 0.5, "the cell {cell:?} leaves the panel [{left}, {right}]");
+    }
+}
+
+#[test]
+fn thirty_two_packs_stay_inside_the_settings_panel() {
+    let _turn = serial();
+    let (mut h, _sent) = harness();
+    long_packs();
+    h.get_by_label("Cancel").click();
+    h.run_steps(4);
+    assert_cells_inside_the_panel(&mut h, 1180.0);
+    // A narrow window: a label wider than the panel is cut by its cell.
+    h.set_size(egui::vec2(420.0, 1200.0));
+    h.run_steps(6);
+    assert_cells_inside_the_panel(&mut h, 420.0);
+    h.set_size(egui::vec2(1180.0, 1200.0));
+    h.run_steps(6);
+    let last = format!("Pack 31 {}", "w".repeat(52));
+    h.get_by_role_and_label(Role::Button, &last).scroll_to_me();
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::Button, &last).click();
+    h.run_steps(3);
+    assert_eq!(h.state().as_ref().unwrap().settings.icon_style, artcraft_launcher_core::IconStyle::Pack("imported/p31".into()));
+    icons::set_imported(Vec::new());
+}
+
+fn installed(app: &str) -> Event {
+    let name = artcraft_launcher_core::CraftApp::by_id(app).map_or(app, |a| a.name);
+    Event::Detected {
+        app: app.into(),
+        installed: Some(Installed {
+            version: version::parse("0.4.0"),
+            source: InstallSource::MacApp,
+            location: format!("/Applications/{name}.app"),
+            package: None,
+            externally_managed: false,
+            origin: None,
+            installation: None,
+        }),
+    }
+}
+
+/// Opens the "App icon" submenu of `app`'s menu.
+fn open_app_icon_menu(h: &mut H, app: &str) {
+    let more = format!("More actions for {app}");
+    h.get_by_label(&more).scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label(&more).click();
+    h.run_steps(3);
+    h.get_by_label("App icon").click();
+    h.run_steps(3);
+}
+
+#[test]
+fn an_apps_menu_lists_only_packs_with_its_picture() {
+    let _turn = serial();
+    let (mut h, _sent, told) = harness_with(Settings { notify: false, ..Default::default() });
+    let pack = |id: &str, label: &str, app: &str| ImportedPack { id: id.into(), label: label.into(), art: vec![(app.into(), Arc::from(&[][..]))] };
+    icons::set_imported(vec![pack("imported/photo", "Photo only", "photocraft"), pack("imported/light", "Light only", "lightcraft")]);
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    told.borrow_mut().extend([installed("photocraft"), installed("lightcraft")]);
+    h.run_steps(4);
+    open_app_icon_menu(&mut h, "LightCraft");
+    assert!(h.query_by_label("Light only").is_some(), "LightCraft's menu lists the pack that has its picture");
+    assert!(h.query_by_label("Photo only").is_none(), "LightCraft's menu lists a pack with no picture for it");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    open_app_icon_menu(&mut h, "PhotoCraft");
+    assert!(h.query_by_label("Photo only").is_some(), "PhotoCraft's menu lists the pack that has its picture");
+    assert!(h.query_by_label("Light only").is_none(), "PhotoCraft's menu lists a pack with no picture for it");
+    icons::set_imported(Vec::new());
+}
+
+/// A file the window system hands over, never read.
+#[derive(Debug)]
+struct Dropped(&'static str);
+impl egui::DroppedFile for Dropped {
+    fn path(&self) -> &std::path::Path {
+        std::path::Path::new(self.0)
+    }
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        Err("never read".into())
+    }
+}
+
+#[test]
+fn a_drop_during_an_import_changes_nothing() {
+    let _turn = serial();
+    let (mut h, sent, told) = harness_with(Settings { notify: false, ..Default::default() });
+    start_import(&mut h, "Probe");
+    h.get_by_label("Saving the icon pack…");
+    h.input_mut().dropped_files.push(Arc::new(Dropped("C:/x/photocraft.png")));
+    h.run_steps(3);
+    // The backend refuses: the window stays open and shows what it holds.
+    told.borrow_mut().push(Event::IconPacksChanged { request: Some(last_request(&sent)), result: Err("VectorCraft: not a PNG file".into()) });
+    h.run_steps(4);
+    assert!(import_is_open(&h));
+    assert!(h.query_by_label("Files added for: PhotoCraft").is_none(), "the drop was announced, but the import did not save it");
+    assert!(h.query_by_label("Chosen: photocraft.png").is_none(), "the window shows a tile that the import did not save");
+    h.get_by_label("Chosen: v.png");
+}
+
+#[test]
+fn the_pack_chooser_waits_for_the_answer() {
+    let _turn = serial();
+    let (mut h, _sent, _told) = harness_with(Settings { notify: false, ..Default::default() });
+    assert!(!h.get_by_role_and_label(Role::ComboBox, "Icon pack").accesskit_node().is_disabled());
+    start_import(&mut h, "Probe");
+    h.get_by_label("Saving the icon pack…");
+    assert!(h.get_by_role_and_label(Role::ComboBox, "Icon pack").accesskit_node().is_disabled(), "the pack can change while its import waits");
 }

@@ -372,6 +372,13 @@ pub fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     Some((field(16)?, field(20)?))
 }
 
+/// Whether the bytes end with a PNG's `IEND` chunk: a file cut off by a full disk or a bad copy
+/// does not. Only the trailer is checked; nothing is decoded.
+pub fn png_is_whole(bytes: &[u8]) -> bool {
+    const IEND: [u8; 12] = [0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xAE, 0x42, 0x60, 0x82];
+    bytes.ends_with(&IEND)
+}
+
 /// Whether `path` names a `.png` file, whatever the case of the extension.
 pub fn is_png(path: impl AsRef<Path>) -> bool {
     path.as_ref().extension().is_some_and(|e| e.eq_ignore_ascii_case("png"))
@@ -411,7 +418,7 @@ mod tests {
             assert!(ids.insert(pack.id), "{} is listed twice", pack.id);
             assert!(labels.insert(pack.label), "{} is used by two packs", pack.label);
             assert!(!pack.label.is_empty(), "{} has no label", pack.id);
-            assert!(packs_for("photocraft").iter().any(|p| &*p.id == pack.id), "{} holds no artwork for PhotoCraft", pack.id);
+            assert!(SUITE.iter().any(|app| artwork(app.id, pack.id).is_some()), "{} holds no artwork for any app", pack.id);
             for app in &SUITE {
                 let Some(art) = artwork(app.id, pack.id) else { continue };
                 assert!(art.svg.is_some_and(|svg| svg.contains("<svg")), "{} {}: the SVG isn't one", pack.id, app.id);
@@ -419,6 +426,15 @@ mod tests {
             }
         }
         assert!(pack("no-such-pack").is_none());
+    }
+
+    /// `default` is what a saved choice reads back as `IconStyle::Default`, so a bundled pack with
+    /// that id could never be chosen again after a restart. `build.rs` refuses such a folder.
+    #[test]
+    fn no_bundled_pack_is_called_default() {
+        for pack in PACKS {
+            assert_ne!(pack.id, crate::catalog::ICON_STYLE_DEFAULT, "a bundled pack may not be called `default`");
+        }
     }
 
     /// A file named after something that isn't an app would be bundled for nothing, while the app
@@ -501,6 +517,24 @@ mod tests {
         fake.extend_from_slice(&30000u32.to_be_bytes());
         assert_eq!(png_dimensions(&fake), Some((30000, 30000)));
         assert_eq!(png_dimensions(b"GIF89a not a png at all"), None);
+    }
+
+    #[test]
+    fn no_bundled_pack_sits_in_the_imported_namespace() {
+        for pack in PACKS {
+            assert!(!is_imported(pack.id), "{}", pack.id);
+        }
+    }
+
+    #[test]
+    fn a_png_without_its_end_chunk_is_not_whole() {
+        let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, b'I', b'H', b'D', b'R'];
+        png.extend_from_slice(&[7u8; 40]);
+        assert!(!png_is_whole(&png));
+        png.extend_from_slice(&[0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xAE, 0x42, 0x60, 0x82]);
+        assert!(png_is_whole(&png));
+        assert!(!png_is_whole(&png[..png.len() - 20]));
+        assert!(!png_is_whole(&[]));
     }
 
     #[test]

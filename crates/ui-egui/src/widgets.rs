@@ -59,6 +59,19 @@ pub fn hud_galley(ui: &Ui, text: &str, color: Color32) -> Arc<Galley> {
     caps(ui, text, theme::HUD_SIZE, theme::mono(), theme::HUD_SPACING, color)
 }
 
+/// [`hud_galley`] cut to `max_width` with an ellipsis, on one row.
+fn hud_galley_fit(ui: &Ui, text: &str, color: Color32, max_width: f32) -> Arc<Galley> {
+    let format = egui::TextFormat {
+        font_id: egui::FontId::new(theme::HUD_SIZE, theme::mono()),
+        color,
+        extra_letter_spacing: theme::HUD_SPACING,
+        ..Default::default()
+    };
+    let mut job = egui::text::LayoutJob::single_section(upper(text), format);
+    job.wrap = egui::text::TextWrapping { max_width, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+    ui.painter().layout_job(job)
+}
+
 /// Paints `galley` at the left of `rect`, centred vertically.
 fn paint_left(ui: &Ui, rect: Rect, galley: Arc<Galley>, color: Color32) {
     let pos = egui::pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
@@ -621,6 +634,35 @@ pub struct Cell<'a> {
     pub count: Option<(usize, Option<Color32>)>,
 }
 
+/// The width a [`cells`] option takes: its label (and count) plus the cell's own padding.
+pub fn cell_width(ui: &Ui, cell: &Cell<'_>) -> f32 {
+    let t = Tokens::get(ui.ctx());
+    let label = hud_galley(ui, cell.label, t.ink).size().x;
+    let count = cell.count.map_or(0.0, |(n, _)| hud_galley(ui, &n.to_string(), t.ink).size().x + 8.0);
+    label + count + CELL_PAD
+}
+
+/// Splits cells of the given `widths` into rows that each fit `room`, greedily and in order. A row
+/// holds at least one cell: one wider than `room` stands alone, and the cell cuts its label.
+pub fn cell_rows(room: f32, widths: &[f32]) -> Vec<std::ops::Range<usize>> {
+    let mut rows = Vec::new();
+    let (mut start, mut used) = (0, 0.0);
+    for (i, w) in widths.iter().enumerate() {
+        if i > start && used + w > room {
+            rows.push(start..i);
+            (start, used) = (i, 0.0);
+        }
+        used += w;
+    }
+    if start < widths.len() {
+        rows.push(start..widths.len());
+    }
+    rows
+}
+
+/// The padding of a cell: 12 points on each side of its text.
+const CELL_PAD: f32 = 24.0;
+
 /// Mutually exclusive options in a row of hairline cells (the site's share bar); the chosen one
 /// is inverted. Returns whether the choice changed.
 pub fn cells<T: PartialEq + Clone>(ui: &mut Ui, value: &mut T, options: &[(T, Cell<'_>)]) -> bool {
@@ -666,12 +708,18 @@ pub fn cells_apart<T: PartialEq + Clone>(ui: &mut Ui, value: &mut T, options: &[
 fn paint_cell<T: PartialEq + Clone>(ui: &mut Ui, value: &mut T, opt: &T, cell: &Cell<'_>, t: &Tokens) -> (Rect, bool) {
     let mut changed = false;
     let on = *value == *opt;
-    let label = hud_galley(ui, cell.label, t.ink);
+    let mut label = hud_galley(ui, cell.label, t.ink);
     let count = cell.count.map(|(n, highlight)| {
         let c = if on { t.invert_fg.gamma_multiply(0.6) } else { highlight.filter(|_| n > 0).unwrap_or(t.faint) };
         (hud_galley(ui, &n.to_string(), c), c)
     });
-    let w = label.size().x + count.as_ref().map_or(0.0, |(g, _)| g.size().x + 8.0) + 24.0;
+    let extra = count.as_ref().map_or(0.0, |(g, _)| g.size().x + 8.0);
+    // A cell never passes the width it was given: a label that is too long is cut.
+    let room = ui.max_rect().width() - CELL_PAD - extra;
+    if label.size().x > room && room.is_finite() {
+        label = hud_galley_fit(ui, cell.label, t.ink, room.max(1.0));
+    }
+    let w = label.size().x + extra + CELL_PAD;
     let (rect, resp) = ui.allocate_exact_size(vec2(w, theme::CONTROL_H), Sense::click());
     let hovered = resp.hovered();
     let (fill, ink) = match (on, hovered) {

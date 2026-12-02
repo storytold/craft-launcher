@@ -599,6 +599,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio za vinil, šablone i las
 	Your own pictures for the app icons	Vaše vlastite slike za ikone aplikacija
 	Click an app to choose its PNG file, or drop PNG files on it. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	Kliknite aplikaciju da odaberete njenu PNG datoteku ili prevucite PNG datoteke na nju. Datoteka nazvana po aplikaciji, na primjer photocraft.png, ide toj aplikaciji, kao i folder s takvim datotekama.
 	Not matched to an app: {files}	Nije povezano s aplikacijom: {files}
+	Some files in this folder could not be read.	Neke datoteke u ovoj mapi nisu mogle biti pročitane.
 	Files added for: {apps}	Datoteke dodane za: {apps}
 	Icon pack	Paket ikona
 	New pack	Novi paket

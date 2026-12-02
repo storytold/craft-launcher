@@ -363,6 +363,14 @@ fn read_packs(assets: &Path) -> Result<Vec<Pack>, String> {
         if folder.contains(['"', '\\']) || label.contains(['"', '\\']) {
             return Err(format!("{} line {}: a folder or label may not hold a quote or backslash", registry.display(), i + 1));
         }
+        // `default` is what a saved choice of `IconStyle::Default` reads back as.
+        if *folder == "default" {
+            return Err(format!("{} line {}: the icon pack folder \"default\" is reserved", registry.display(), i + 1));
+        }
+        // Imported packs live under `imported/`; a bundled folder there could collide with one.
+        if folder.starts_with("imported/") {
+            return Err(format!("{} line {}: the icon pack folder \"imported/…\" is reserved for imported packs", registry.display(), i + 1));
+        }
         if !labels.insert(*label) {
             return Err(format!("{} line {}: {label:?} is used by two packs", registry.display(), i + 1));
         }
