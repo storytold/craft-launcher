@@ -157,6 +157,12 @@ pub(crate) const HEADER_H: f32 = 48.0;
 pub(crate) const FOOTER_H: f32 = 34.0;
 
 pub(crate) const CARD_MIN_W: f32 = 320.0;
+/// Column count and width for the app grids. Adjacent cards share a one-point border.
+pub(crate) fn app_grid_columns(width: f32) -> (usize, f32) {
+    let columns = ((width / CARD_MIN_W).floor() as usize).max(1);
+    (columns, (width + columns as f32 - 1.0) / columns as f32)
+}
+
 const CARD_H: f32 = 314.0;
 /// The app column's name and tagline sizes, to centre them on the icon.
 const TITLE_SIZE: f32 = 16.0;
@@ -441,7 +447,47 @@ impl LauncherUi {
         }
     }
 
-    pub(crate) fn footer(&mut self, ui: &mut Ui) {
+    pub(crate) fn footer(&mut self, ui: &mut Ui) -> Option<egui::Response> {
+        use artcraft_launcher_core::catalog::{GITHUB_URL, SOCIAL, WEBSITE_URL};
+        // Every link is an icon, reading Website, GitHub, Discord, then the social accounts.
+        let named =
+            |name: &'static str, label: &str, url: &'static str| widgets::IconLink { name, label: label.to_string(), tip: label.to_string(), url };
+        let mut links = vec![
+            named("Website", tl!("Website"), WEBSITE_URL),
+            named("GitHub", tl!("GitHub"), GITHUB_URL),
+            widgets::IconLink {
+                name: "Discord",
+                label: tl!("Discord").to_string(),
+                tip: tl!("Join the ArtCraft community on Discord").to_string(),
+                url: self.discord_url,
+            },
+        ];
+        links.extend(SOCIAL.iter().map(|(name, url)| widgets::IconLink {
+            name,
+            label: (*name).to_string(),
+            tip: fmt(tl!("ArtCraft on {name}"), &[("name", name)]),
+            url,
+        }));
+        let icon = 13.0;
+        let spacing = ui.spacing().item_spacing.x;
+        if self.nightly.active {
+            return ui
+                .horizontal(|ui| {
+                    // Reserve the icons' full target widths, but give the left control first focus order.
+                    let details_w = (ui.available_width() - widgets::icon_links_width(links.len(), icon) - spacing).max(0.0);
+                    let trigger = ui
+                        .allocate_ui_with_layout(vec2(details_w, ui.available_height()), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.set_min_width(details_w);
+                            let trigger = self.nightly_check_details_trigger(ui);
+                            self.nightly_check_summary(ui);
+                            trigger
+                        })
+                        .inner;
+                    widgets::icon_links(ui, icon, &links);
+                    trigger
+                })
+                .inner;
+        }
         let t = Tokens::get(ui.ctx());
         let now = self.backend.now();
         let status = if self.checking {
@@ -465,28 +511,6 @@ impl LauncherUi {
             let short = fmt(tl!("Next check at {time}"), &[("time", &time)]);
             (format!("· {full}"), format!("· {short}"))
         });
-        use artcraft_launcher_core::catalog::{GITHUB_URL, SOCIAL, WEBSITE_URL};
-        // Every link is an icon, reading Website, GitHub, Discord, then the social accounts.
-        let named =
-            |name: &'static str, label: &str, url: &'static str| widgets::IconLink { name, label: label.to_string(), tip: label.to_string(), url };
-        let mut links = vec![
-            named("Website", tl!("Website"), WEBSITE_URL),
-            named("GitHub", tl!("GitHub"), GITHUB_URL),
-            widgets::IconLink {
-                name: "Discord",
-                label: tl!("Discord").to_string(),
-                tip: tl!("Join the ArtCraft community on Discord").to_string(),
-                url: self.discord_url,
-            },
-        ];
-        links.extend(SOCIAL.iter().map(|(name, url)| widgets::IconLink {
-            name,
-            label: (*name).to_string(),
-            tip: fmt(tl!("ArtCraft on {name}"), &[("name", name)]),
-            url,
-        }));
-        let icon = 13.0;
-        let spacing = ui.spacing().item_spacing.x;
         // The icons on the right keep their size; the status on the left gets what is left and
         // is cut short with "…", never drawn under them.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -515,6 +539,7 @@ impl LauncherUi {
                 }
             });
         });
+        None
     }
 
     // ---- grid ----------------------------------------------------------------------------
@@ -551,8 +576,7 @@ impl LauncherUi {
         }
         let width = ui.available_width();
         // Neighbouring cards share their 1 px hairline, like the site's `gap-px` grid.
-        let cols = ((width / CARD_MIN_W).floor() as usize).max(1);
-        let card_w = (width + (cols as f32 - 1.0)) / cols as f32;
+        let (cols, card_w) = app_grid_columns(width);
         let rows = ids.len().div_ceil(cols);
         let height = rows as f32 * (CARD_H - 1.0) + 1.0;
         let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
@@ -683,27 +707,49 @@ impl LauncherUi {
                 ui.add_space(8.0);
             }
         }
-        if entry.job.is_none()
+        let download_size = (entry.job.is_none()
             && entry.paused.is_none()
-            && matches!(self.primary_action(&entry, &status), Primary::Install | Primary::Update(_) | Primary::Download(_))
-        {
+            && matches!(self.primary_action(&entry, &status), Primary::Install | Primary::Update(_) | Primary::Download(_)))
+        .then(|| {
             let sizes = self.download_sizes(&entry);
-            if !sizes.iter().any(|(_, size)| *size == 0)
-                && let Some((_, bytes)) = sizes.first()
-            {
-                let (min, max) = sizes.iter().fold((*bytes, *bytes), |(min, max), (_, size)| (min.min(*size), max.max(*size)));
-                let size =
-                    if min == max { widgets::human_bytes(min) } else { format!("{} – {}", widgets::human_bytes(min), widgets::human_bytes(max)) };
-                ui.add(egui::Label::new(RichText::new(fmt(tl!("Download size: {size}"), &[("size", &size)])).size(12.5).color(t.muted)).truncate())
-                    .on_hover_text(Self::sizes_text(&sizes));
+            if sizes.iter().any(|(_, size)| *size == 0) {
+                return None;
             }
-        }
+            let (_, bytes) = sizes.first()?;
+            let (min, max) = sizes.iter().fold((*bytes, *bytes), |(min, max), (_, size)| (min.min(*size), max.max(*size)));
+            let size =
+                if min == max { widgets::human_bytes(min) } else { format!("{} – {}", widgets::human_bytes(min), widgets::human_bytes(max)) };
+            Some((size, Self::sizes_text(&sizes)))
+        })
+        .flatten();
         if let Some(details) = AppDetails::by_id(id) {
-            crate::card_parts::blurb(ui, details.headline, t.muted, 4);
+            crate::card_parts::blurb(ui, details.headline, t.muted, 3);
         }
-        if let Some(line) = crate::card_parts::last_updated(&entry) {
-            ui.add_space(6.0);
-            ui.add(egui::Label::new(RichText::new(line).size(12.5).color(t.faint)).selectable(false));
+        let last_updated = crate::card_parts::last_updated(&entry);
+        match (download_size, last_updated) {
+            (Some((size, hover)), Some(updated)) => {
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.add(egui::Label::new(RichText::new(size).size(12.5).color(t.muted)).selectable(false)).on_hover_text(hover);
+                    ui.add(egui::Label::new(RichText::new("·").size(12.5).color(t.faint)).selectable(false));
+                    ui.add(egui::Label::new(RichText::new(updated).size(12.5).color(t.faint)).truncate().selectable(false));
+                });
+            }
+            (Some((size, hover)), None) => {
+                ui.add_space(6.0);
+                ui.add(
+                    egui::Label::new(RichText::new(fmt(tl!("Download size: {size}"), &[("size", &size)])).size(12.5).color(t.muted))
+                        .truncate()
+                        .selectable(false),
+                )
+                .on_hover_text(hover);
+            }
+            (None, Some(updated)) => {
+                ui.add_space(6.0);
+                ui.add(egui::Label::new(RichText::new(updated).size(12.5).color(t.faint)).truncate().selectable(false));
+            }
+            (None, None) => {}
         }
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
             ui.horizontal(|ui| self.actions_in(ui, &entry, &status, inner.width(), Place::Card));
@@ -1013,6 +1059,9 @@ impl LauncherUi {
     }
 
     fn primary_action(&self, entry: &AppEntry, status: &AppStatus) -> Primary {
+        if self.is_nightly_only(entry) {
+            return Primary::Unavailable(tl!("Nightly only"));
+        }
         if !self.caps.manage_apps {
             let platform = self.platform;
             let url = entry.release().zip(platform).and_then(|(r, p)| {
@@ -1622,6 +1671,7 @@ pub(crate) fn version_line(e: &AppEntry, status: &AppStatus) -> String {
         (_, Some(i), None) => fmt(tl!("Version {version} installed"), &[("version", i)]),
         (_, None, None) if e.installed.is_some() => tl!("Installed").to_string(),
         (_, None, Some(l)) => format!("{}{released}", fmt(tl!("Version {latest}"), &[("latest", l)])),
+        (AppStatus::NoRelease, None, None) if e.app.has_separate_nightly_channel() => tl!("Available in Developer Builds").to_string(),
         (AppStatus::NoRelease, None, None) => tl!("No release published yet").to_string(),
         _ => " ".to_string(),
     }
