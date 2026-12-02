@@ -637,7 +637,7 @@ impl LauncherUi {
             );
             if !version.is_empty() {
                 let github_w = widgets::hud_galley(&strip_ui, &format!("{} ↗", tl!("GitHub")), t.muted).size().x;
-                let lock_w = if self.pinned_version(id).is_some() { 20.0 + strip_ui.spacing().item_spacing.x } else { 0.0 };
+                let lock_w = if self.pinned_version(id).is_some() { widgets::INLINE_GLYPH + strip_ui.spacing().item_spacing.x } else { 0.0 };
                 let room = (strip_ui.available_width() - github_w - 16.0 - lock_w).max(0.0);
                 let highlight = if in_colour { t.app_ink(app) } else { t.muted };
                 let spans: Vec<(&str, egui::Color32)> =
@@ -962,7 +962,7 @@ impl LauncherUi {
             let block = title_h + GAP + tagline_h;
             let locked = self.settings.locked.contains(id);
             // The mark is taller than the name: the block grows with it, so it stays centred.
-            let block = if locked { block.max(20.0 + GAP + tagline_h) } else { block };
+            let block = if locked { block.max(widgets::INLINE_GLYPH + GAP + tagline_h) } else { block };
             ui.add_space(((ui.available_height() - block) / 2.0).max(0.0));
             if locked {
                 ui.horizontal(|ui| {
@@ -1026,7 +1026,8 @@ impl LauncherUi {
             part.append_to(&mut job, &style, egui::FontSelection::Default, egui::Align::Center);
         }
         if self.pinned_version(entry.app.id).is_some() {
-            job.wrap = egui::text::TextWrapping::truncate_at_width((ui.available_width() - 20.0 - ui.spacing().item_spacing.x).max(0.0));
+            job.wrap =
+                egui::text::TextWrapping::truncate_at_width((ui.available_width() - widgets::INLINE_GLYPH - ui.spacing().item_spacing.x).max(0.0));
         }
         let r = ui
             .horizontal(|ui| {

@@ -957,10 +957,13 @@ pub fn pin_button(ui: &mut Ui, pinned: bool, tip: &str) -> Response {
     resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// The side of a small glyph beside inline text: [`inline_glyph_button`] and the [`lock_mark`].
+pub(crate) const INLINE_GLYPH: f32 = 20.0;
+
 /// A small glyph beside inline text, with the same accessible name and hover help as a tool button.
 pub fn inline_glyph_button(ui: &mut Ui, glyph: Glyph, tip: &str) -> Response {
     let t = Tokens::get(ui.ctx());
-    let (rect, resp) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(INLINE_GLYPH, INLINE_GLYPH), Sense::click());
     if resp.hovered() || resp.has_focus() {
         ui.painter().rect_filled(rect, CornerRadius::ZERO, t.sunken);
     }
@@ -974,7 +977,7 @@ pub fn inline_glyph_button(ui: &mut Ui, glyph: Glyph, tip: &str) -> Response {
 /// its own icon: the mark takes the warning colour and its text says so (also as its description).
 pub fn lock_mark(ui: &mut Ui, broken: bool) -> Response {
     let t = Tokens::get(ui.ctx());
-    let (rect, resp) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(vec2(INLINE_GLYPH, INLINE_GLYPH), Sense::hover());
     paint_glyph(ui.painter(), rect, Glyph::Lock, if broken { t.warn } else { t.muted });
     let name = tl!("Icon locked");
     let tip = if broken { tl!("Icon locked. Its saved picture can't be read, so the app shows its own icon.") } else { name };

@@ -5738,6 +5738,23 @@ fn a_refused_lock_leaves_the_settings_and_tells_why() {
 }
 
 #[test]
+fn a_refused_unlock_leaves_the_lock_and_tells_why() {
+    let (mut h, sent, queue, _) = import_harness(true);
+    h.run_steps(4);
+    lock_in_settings(&mut h, "photocraft", IconStyle::Default);
+    open_app_icon_menu(&mut h);
+    h.get_by_label("Unlock icon").click();
+    h.run_steps(3);
+    assert_eq!(lock_commands(&sent).last(), Some(&Command::UnlockIcon { app: "photocraft".into() }));
+    queue.borrow_mut().push(Event::IconLocksChanged { app: "photocraft".into(), result: Err("disk full".into()) });
+    h.run_steps(3);
+    h.get_by_label_contains("Couldn't unlock the icon of PhotoCraft: disk full");
+    assert!(h.state().as_ref().unwrap().settings.locked.contains("photocraft"), "a refused unlock changes nothing");
+    open_app_icon_menu(&mut h);
+    assert!(!h.get_by_label("Unlock icon").accesskit_node().is_disabled(), "the app can be unlocked again");
+}
+
+#[test]
 fn an_answer_nothing_waits_for_changes_nothing() {
     let (mut h, _, queue, _) = import_harness(true);
     h.run_steps(4);
@@ -5794,6 +5811,19 @@ fn a_locked_apps_menu_offers_only_unlock() {
         assert!(h.get_by_label(&label).accesskit_node().is_disabled(), "{label} is off while locked");
     }
     h.get_by_label("Default").hover();
+    h.run_steps(5);
+    h.get_by_label("Unlock to change");
+}
+
+#[test]
+fn a_locked_pack_entry_says_how_to_change_it() {
+    let (mut h, _, _, _) = import_harness(true);
+    h.run_steps(4);
+    lock_in_settings(&mut h, "photocraft", IconStyle::Default);
+    open_app_icon_menu(&mut h);
+    let pack = IconStyle::all().into_iter().find(|s| s.pack().is_some()).unwrap();
+    let label = artcraft_launcher_ui_egui::icons::icon_style_label(&pack);
+    h.get_by_label(&label).hover();
     h.run_steps(5);
     h.get_by_label("Unlock to change");
 }

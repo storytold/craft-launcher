@@ -184,7 +184,8 @@ impl Settings {
 
     /// The icon style to draw and install for `app`: the app's own entry if it has one, else the
     /// suite-wide choice — falling back to the app's own icon for a style no pack was drawn for
-    /// that app in.
+    /// that app in. A locked app never takes the suite-wide choice: it keeps its own entry, or its
+    /// own icon where it has none.
     pub fn icon_for(&self, app: &CraftApp) -> IconStyle {
         let own = self.app_icons.get(app.id);
         let style = if self.locked.contains(app.id) { own.unwrap_or(&IconStyle::Default) } else { own.unwrap_or(&self.icon_style) };
@@ -452,6 +453,22 @@ mod tests {
         assert!(settings.locked.contains("photocraft"));
         assert!(!settings.has_icon_overrides());
         assert!(!settings.app_icons.contains_key("vectorcraft"));
+    }
+
+    #[test]
+    fn settings_saved_before_locks_load_with_none_and_keep_their_styles() {
+        let photo = CraftApp::by_id("photocraft").unwrap();
+        let vector = CraftApp::by_id("vectorcraft").unwrap();
+        let mut before = Settings { icon_style: a_pack_for(photo.id), ..Default::default() };
+        before.app_icons.insert(vector.id.to_string(), a_pack_for(vector.id));
+        let mut json = serde_json::to_value(&before).unwrap();
+        assert!(json.as_object_mut().unwrap().remove("locked").is_some(), "the saved form has the key; an old file does not");
+        let loaded: Settings = serde_json::from_value(json).unwrap();
+        assert!(loaded.locked.is_empty());
+        assert_eq!(loaded.icon_style, before.icon_style);
+        assert_eq!(loaded.app_icons, before.app_icons);
+        assert_eq!(loaded.icon_for(photo), before.icon_for(photo));
+        assert_eq!(loaded.icon_for(vector), before.icon_for(vector));
     }
 
     #[test]

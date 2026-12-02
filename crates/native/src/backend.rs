@@ -130,6 +130,11 @@ impl HostDetection {
             #[cfg(test)]
             Self::Stub(_) => {
                 let _ = installed;
+                if matches!(style, IconStyle::Pack(pack) if &**pack == artcraft_launcher_core::icons::LOCKED_PACK)
+                    && artcraft_launcher_core::icons::artwork(app.id, artcraft_launcher_core::icons::LOCKED_PACK).is_none()
+                {
+                    return Err(format!("{}: no snapshot is stored", app.name));
+                }
                 APPLIED.lock().unwrap_or_else(PoisonError::into_inner).push((paths.icon_packs(), app.id.to_string(), style.clone()));
                 Ok(())
             }
@@ -6131,6 +6136,23 @@ prerelease = true
         names
     }
 
+    /// Unlocks "photocraft" when it drops, so a failed assertion leaves no lock in the registry
+    /// the other tests read.
+    struct Unlocked(std::path::PathBuf);
+
+    impl Unlocked {
+        fn of(paths: &Paths) -> Self {
+            Self(paths.icon_locks())
+        }
+    }
+
+    impl Drop for Unlocked {
+        fn drop(&mut self) {
+            let _ = crate::icon_locks::unlock(&self.0, "photocraft");
+            artcraft_launcher_core::icons::set_locked(crate::icon_locks::load(&self.0));
+        }
+    }
+
     fn locked_png(app: &str) -> Option<Vec<u8>> {
         artcraft_launcher_core::icons::artwork(app, artcraft_launcher_core::icons::LOCKED_PACK).map(|art| art.png.as_ref().to_vec())
     }
@@ -6144,6 +6166,7 @@ prerelease = true
         backend.spawn = Arc::new(|work| work());
         let id = store_pack(&backend.paths, "Locked");
         backend.load_icon_packs();
+        let _unlock = Unlocked::of(&backend.paths);
         let former = artcraft_launcher_core::icons::artwork("photocraft", &id).unwrap().png.as_ref().to_vec();
 
         backend.send(Command::LockIcon { app: "photocraft".into(), style: IconStyle::Pack(id.as_str().into()) });
@@ -6173,6 +6196,7 @@ prerelease = true
         std::fs::write(&second_picture, crate::icon_packs::test_png(256, 256, [200, 20, 20])).unwrap();
         let second = crate::icon_packs::import(&backend.paths.icon_packs(), None, "Second", &[("photocraft".to_string(), second_picture)]).unwrap();
         backend.load_icon_packs();
+        let _unlock = Unlocked::of(&backend.paths);
         let generation = artcraft_launcher_core::icons::generation();
 
         let mut served = Vec::new();
@@ -6187,7 +6211,6 @@ prerelease = true
         assert!(served[0].is_some() && served[1].is_none() && served[2].is_some());
         assert_ne!(served[0], served[2], "the second lock shows the second pack's picture");
         assert!(artcraft_launcher_core::icons::generation() > generation, "a cache of decoded pictures sees every change");
-        backend.send(Command::UnlockIcon { app: "photocraft".into() });
     }
 
     #[test]
@@ -6216,6 +6239,7 @@ prerelease = true
         let dir = tempfile::tempdir().unwrap();
         let mut backend = backend(dir.path(), platform, None);
         backend.spawn = Arc::new(|work| work());
+        let _unlock = Unlocked::of(&backend.paths);
         backend.send(Command::LockIcon { app: "photocraft".into(), style: IconStyle::Default });
         assert_eq!(lock_answer(&mut backend).1, Ok(()));
         assert!(file_names(&backend.paths.icon_locks()).is_empty(), "the app's own icon needs no file");
@@ -6228,7 +6252,6 @@ prerelease = true
         backend.send(Command::LockIcon { app: "photocraft".into(), style: IconStyle::Pack(artcraft_launcher_core::icons::LOCKED_PACK.into()) });
         assert_eq!(lock_answer(&mut backend).1, Ok(()));
         assert_eq!(std::fs::read(backend.paths.icon_locks().join("photocraft.png")).unwrap(), kept);
-        backend.send(Command::UnlockIcon { app: "photocraft".into() });
     }
 
     #[test]
@@ -6248,27 +6271,6 @@ prerelease = true
     }
 
     #[test]
-    fn an_install_applies_the_locked_icon() {
-        let _turn = crate::icon_packs::registry_turn();
-        let platform = Platform { os: artcraft_launcher_core::Os::Linux, arch: artcraft_launcher_core::Arch::X64 };
-        let dir = tempfile::tempdir().unwrap();
-        let mut backend = backend(dir.path(), platform, None);
-        backend.spawn = Arc::new(|work| work());
-        let id = store_pack(&backend.paths, "Locked");
-        backend.load_icon_packs();
-        backend.send(Command::LockIcon { app: "photocraft".into(), style: IconStyle::Pack(id.as_str().into()) });
-        assert_eq!(lock_answer(&mut backend).1, Ok(()));
-        backend.shared.installed.lock().unwrap().insert("photocraft".to_string(), copy_of("1.0.0", InstallSource::Binary, "/opt/photocraft"));
-        let locked = IconStyle::Pack(artcraft_launcher_core::icons::LOCKED_PACK.into());
-        *backend.shared.options.lock().unwrap() =
-            BackendOptions { icon_styles: [("photocraft".to_string(), locked.clone())].into(), ..Default::default() };
-        let photocraft = CraftApp::by_id("photocraft").unwrap();
-        assert!(apply_icons_to(&backend.shared, &backend.paths, vec![photocraft]).is_none());
-        assert_eq!(applied(&backend.paths, "photocraft"), [locked], "the machine is told the snapshot style");
-        backend.send(Command::UnlockIcon { app: "photocraft".into() });
-    }
-
-    #[test]
     fn the_developer_builds_backend_leaves_the_locks_alone() {
         let _turn = crate::icon_packs::registry_turn();
         let platform = Platform { os: artcraft_launcher_core::Os::Linux, arch: artcraft_launcher_core::Arch::X64 };
@@ -6277,6 +6279,7 @@ prerelease = true
         stable.spawn = Arc::new(|work| work());
         let id = store_pack(&stable.paths, "Locked");
         stable.load_icon_packs();
+        let _unlock = Unlocked::of(&stable.paths);
         stable.send(Command::LockIcon { app: "photocraft".into(), style: IconStyle::Pack(id.as_str().into()) });
         assert_eq!(lock_answer(&mut stable).1, Ok(()));
         let served = locked_png("photocraft");
@@ -6299,7 +6302,6 @@ prerelease = true
         assert_eq!(file_names(&stable.paths.icon_locks()), before, "the main folder is unchanged");
         assert_eq!(locked_png("photocraft"), served, "the registry is unchanged");
         assert!(!nightly.paths.icon_locks().exists(), "the Developer Builds folder got nothing");
-        stable.send(Command::UnlockIcon { app: "photocraft".into() });
     }
 
     /// Reports again, and returns what the UI was last told about a kept download.
@@ -6610,6 +6612,51 @@ prerelease = true
             let calls = icon_calls(&backend);
             assert_eq!(calls.first(), Some(&IconStyle::Default), "{calls:?}");
             assert_eq!(calls.last(), Some(&pack_a()), "{calls:?}");
+        }
+
+        /// Runs the install job of [`APP`] on this thread and returns what the stub machine was told
+        /// to show for it while the job ran.
+        fn install_and_read_applied(backend: &mut NativeBackend) -> Vec<IconStyle> {
+            let before = applied(&backend.paths, APP).len();
+            let held = hold_jobs(backend);
+            backend.send(Command::Install { app: APP.into() });
+            let work: Vec<_> = held.lock().unwrap().drain(..).collect();
+            assert_eq!(work.len(), 1);
+            for w in work {
+                w();
+            }
+            applied(&backend.paths, APP).split_off(before)
+        }
+
+        /// A locked app is given its snapshot when an install or update ends: the job's own apply
+        /// reads the locked style from the settings, and the machine finds the picture.
+        #[test]
+        fn an_install_applies_the_locked_icon() {
+            let _turn = crate::icon_packs::registry_turn();
+            let locked = IconStyle::Pack(artcraft_launcher_core::icons::LOCKED_PACK.into());
+            let dir = tempfile::tempdir().unwrap();
+            let mut backend = icon_backend(dir.path(), locked.clone());
+            backend.spawn = Arc::new(|work| work());
+            let id = store_pack(&backend.paths, "Locked");
+            backend.load_icon_packs();
+            backend.send(Command::LockIcon { app: APP.into(), style: IconStyle::Pack(id.as_str().into()) });
+            assert_eq!(lock_answer(&mut backend).1, Ok(()));
+            let _unlock = Unlocked::of(&backend.paths);
+            let told = install_and_read_applied(&mut backend);
+            assert_eq!(told.last(), Some(&locked), "{told:?}");
+        }
+
+        /// The same install with no snapshot stored: the machine has nothing to show, so the
+        /// locked style never counts as applied.
+        #[test]
+        fn an_install_does_not_apply_a_locked_icon_that_is_not_stored() {
+            let _turn = crate::icon_packs::registry_turn();
+            let locked = IconStyle::Pack(artcraft_launcher_core::icons::LOCKED_PACK.into());
+            let dir = tempfile::tempdir().unwrap();
+            let mut backend = icon_backend(dir.path(), locked.clone());
+            artcraft_launcher_core::icons::set_locked(Vec::new());
+            let told = install_and_read_applied(&mut backend);
+            assert!(!told.contains(&locked), "{told:?}");
         }
     }
 
