@@ -164,20 +164,25 @@ mod theme {
                     }
                 }
                 // Only ever ours: the app's own icon doesn't live in these folders.
-                None => {
-                    let _ = std::fs::remove_file(&path);
-                }
+                None => remove_if_present(&path)?,
             }
         }
         let scalable = scalable_file(data, app);
         match &art {
             Some(art) => crate::paths::write_atomic(&scalable, art.svg.as_bytes())?,
-            None => {
-                let _ = std::fs::remove_file(&scalable);
-            }
+            None => remove_if_present(&scalable)?,
         }
         refresh(data);
         Ok(())
+    }
+
+    /// Removes `path`. A file that is not there is the goal already; any other error is reported,
+    /// because a stale icon the theme still reads would hide the change.
+    fn remove_if_present(path: &Path) -> Result<(), String> {
+        match std::fs::remove_file(path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("couldn't remove {} ({e})", path.display())),
+            _ => Ok(()),
+        }
     }
 
     /// Ask the desktop to look at the icon theme again, so the change shows at once instead of
@@ -499,6 +504,21 @@ mod tests {
             assert!(!icon(size).exists(), "{}", icon(size).display());
         }
         assert!(!scalable.exists());
+    }
+
+    /// An icon file that cannot be removed fails the change instead of leaving a stale icon behind.
+    /// Not compiled locally: Linux and FreeBSD only.
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    #[test]
+    fn a_file_that_cannot_be_removed_fails_the_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = CraftApp::by_id("photocraft").unwrap();
+        // A non-empty folder where the scalable file belongs: `remove_file` fails on it, and not
+        // with `NotFound`.
+        let scalable = dir.path().join(format!("icons/hicolor/scalable/apps/{}.svg", app.bundle_id()));
+        std::fs::create_dir_all(scalable.join("inner")).unwrap();
+        let err = theme::apply_into(dir.path(), app, IconStyle::Default).unwrap_err();
+        assert!(err.contains("couldn't remove"), "{err}");
     }
 
     #[cfg(windows)]
