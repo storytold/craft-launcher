@@ -122,6 +122,9 @@
 	Follow the default	ნაგულისხმევის მიყოლა
 	Lock icon	ხატულის ჩაკეტვა
 	Unlock icon	ხატულის განბლოკვა
+	Icon locked	ხატულა ჩაკეტილია
+	Icon locked. Its saved picture can't be read, so the app shows its own icon.	ხატულა ჩაკეტილია. მისი შენახული სურათი არ იკითხება, ამიტომ აპი საკუთარ ხატულას აჩვენებს.
+	Unlock to change	შესაცვლელად განბლოკე
 	App icons	აპლიკაციების ხატულები
 	Use for every app	ყველა აპლიკაციისთვის გამოყენება
 	Apps without an ArtCraft alternate keep their own icon.	აპლიკაციები, რომლებსაც ArtCraft-ის ალტერნატივა არ აქვს, საკუთარ ხატულას ინარჩუნებენ.

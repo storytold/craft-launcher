@@ -683,6 +683,7 @@ impl LauncherUi {
                 ui.horizontal(|ui| {
                     widgets::wordmark_in(ui, app, 22.0, in_colour);
                     kind_badge(ui, app, &t);
+                    self.lock_mark_for(ui, app);
                 });
                 ui.add(egui::Label::new(RichText::new(tr_ctx(current(), app.id, app.tagline)).font(tagline.clone()).color(t.muted)).truncate());
             });
@@ -959,10 +960,32 @@ impl LauncherUi {
             ui.spacing_mut().item_spacing.y = GAP;
             // Name and tagline as one block, centred on the icon.
             let block = title_h + GAP + tagline_h;
+            let locked = self.settings.locked.contains(id);
+            // The mark is taller than the name: the block grows with it, so it stays centred.
+            let block = if locked { block.max(20.0 + GAP + tagline_h) } else { block };
             ui.add_space(((ui.available_height() - block) / 2.0).max(0.0));
-            widgets::wordmark_in(ui, entry.app, TITLE_SIZE, installed);
+            if locked {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().interact_size.y = 0.0;
+                    widgets::wordmark_in(ui, entry.app, TITLE_SIZE, installed);
+                    self.lock_mark_for(ui, entry.app);
+                });
+            } else {
+                widgets::wordmark_in(ui, entry.app, TITLE_SIZE, installed);
+            }
             ui.add(egui::Label::new(RichText::new(tr_ctx(current(), entry.app.id, entry.app.tagline)).size(TAGLINE_SIZE).color(t.muted)).truncate());
         });
+    }
+
+    /// The lock mark of `app`, when its icon is locked. The mark is the warning one while the
+    /// lock holds a saved picture that was not loaded (the app then shows its own icon).
+    fn lock_mark_for(&self, ui: &mut Ui, app: &artcraft_launcher_core::CraftApp) {
+        if !self.settings.locked.contains(app.id) {
+            return;
+        }
+        let held = IconStyle::Pack(artcraft_launcher_core::icons::LOCKED_PACK.into());
+        let broken = self.settings.app_icons.get(app.id) == Some(&held) && !app.supports_icon_style(&held);
+        widgets::lock_mark(ui, broken);
     }
 
     /// The status column: one badge, with the check failure (if any) in its tooltip.
@@ -1584,7 +1607,8 @@ impl LauncherUi {
                     }
                     ui.separator();
                 }
-                ui.add_enabled_ui(!waiting, |ui| {
+                // A locked app keeps its icon: its styles stay in view, off, until it is unlocked.
+                ui.add_enabled_ui(!waiting && !locked, |ui| {
                     // Only means something while the app is set apart from the rest.
                     if self.settings.app_icons.contains_key(entry.app.id) && !locked {
                         if ui.selectable_label(false, tl!("Follow the default")).clicked() {
@@ -1594,7 +1618,10 @@ impl LauncherUi {
                         ui.separator();
                     }
                     for style in IconStyle::all() {
-                        if ui.selectable_label(current == style, crate::icons::icon_style_label(&style)).clicked() && current != style {
+                        let selected = !locked && current == style;
+                        let item = ui.selectable_label(selected, crate::icons::icon_style_label(&style));
+                        let item = if locked { item.on_disabled_hover_text(tl!("Unlock to change")) } else { item };
+                        if item.clicked() && current != style {
                             self.settings.set_app_icon(entry.app, style);
                             ui.close();
                         }

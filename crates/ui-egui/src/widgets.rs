@@ -921,6 +921,22 @@ pub fn inline_glyph_button(ui: &mut Ui, glyph: Glyph, tip: &str) -> Response {
     resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// The mark of an app whose icon is locked: a lock in the size of [`inline_glyph_button`], with
+/// no action of its own. `broken` is a lock whose saved picture cannot be read, so the app shows
+/// its own icon: the mark takes the warning colour and its text says so (also as its description).
+pub fn lock_mark(ui: &mut Ui, broken: bool) -> Response {
+    let t = Tokens::get(ui.ctx());
+    let (rect, resp) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
+    paint_glyph(ui.painter(), rect, Glyph::Lock, if broken { t.warn } else { t.muted });
+    let name = tl!("Icon locked");
+    let tip = if broken { tl!("Icon locked. Its saved picture can't be read, so the app shows its own icon.") } else { name };
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, name));
+    if broken {
+        ui.ctx().accesskit_node_builder(resp.id, |node| node.set_description(tip));
+    }
+    resp.on_hover_text(tip)
+}
+
 /// The "…" button that opens an app's menu: an outlined square like [`glyph_button`]. The visible
 /// dots are not a name a screen reader can use, so the button is named after the app.
 pub fn more_menu<R>(ui: &mut Ui, app_name: &str, add_contents: impl FnOnce(&mut Ui) -> R) {

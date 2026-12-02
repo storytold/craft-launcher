@@ -114,6 +114,9 @@
 	Follow the default	Seguir o padrão
 	Lock icon	Bloquear ícone
 	Unlock icon	Desbloquear ícone
+	Icon locked	Ícone bloqueado
+	Icon locked. Its saved picture can't be read, so the app shows its own icon.	Ícone bloqueado. A imagem salva não pode ser lida, então o app mostra o próprio ícone.
+	Unlock to change	Desbloqueie para alterar
 	App icons	Ícones dos apps
 	Use for every app	Usar em todos os apps
 	Apps without an ArtCraft alternate keep their own icon.	Apps sem uma alternativa da ArtCraft mantêm o próprio ícone.

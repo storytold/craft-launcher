@@ -5711,7 +5711,7 @@ fn lock_icon_in_the_menu_sends_the_shown_style_and_locks_on_ok() {
     open_app_icon_menu(&mut h);
     assert!(h.query_by_label("Lock icon").is_none());
     assert!(!h.get_by_label("Unlock icon").accesskit_node().is_disabled());
-    assert!(!h.get_by_label("Default").accesskit_node().is_disabled(), "the entries are free again");
+    assert!(h.get_by_label("Default").accesskit_node().is_disabled(), "a locked app keeps its icon: the styles are off");
     h.get_by_label("Unlock icon").click();
     h.run_steps(3);
     assert_eq!(lock_commands(&sent).last(), Some(&Command::UnlockIcon { app: "photocraft".into() }));
@@ -5752,4 +5752,83 @@ fn the_lock_entries_need_the_capability() {
     open_app_icon_menu(&mut h);
     assert!(h.query_by_label("Lock icon").is_none() && h.query_by_label("Unlock icon").is_none());
     h.get_by_label("Default");
+}
+
+/// Locks `app` (as the backend's answer would) with the icon it shows.
+fn lock_in_settings(h: &mut Harness<'static, Option<LauncherUi>>, app: &str, style: IconStyle) {
+    let settings = &mut h.state_mut().as_mut().unwrap().settings;
+    settings.locked.insert(app.to_string());
+    settings.app_icons.insert(app.to_string(), style);
+}
+
+fn lock_marks(h: &Harness<'static, Option<LauncherUi>>) -> usize {
+    h.query_all_by_role_and_label(egui::accesskit::Role::Image, "Icon locked").count()
+}
+
+#[test]
+fn a_locked_app_shows_the_lock_mark_in_grid_and_table() {
+    let (mut h, _, _, _) = import_harness(true);
+    h.run_steps(6);
+    assert_eq!(lock_marks(&h), 0, "no lock, no mark");
+    lock_in_settings(&mut h, "photocraft", IconStyle::Default);
+    h.run_steps(3);
+    assert_eq!(lock_marks(&h), 1, "the card of the locked app carries one mark");
+    h.get_by_label("Show apps as a table").click();
+    h.run_steps(4);
+    assert_eq!(h.state().as_ref().unwrap().settings.view, ViewMode::Table);
+    assert_eq!(lock_marks(&h), 1, "the row of the locked app carries one mark");
+}
+
+#[test]
+fn a_locked_apps_menu_offers_only_unlock() {
+    let (mut h, _, _, _) = import_harness(true);
+    h.run_steps(4);
+    lock_in_settings(&mut h, "photocraft", IconStyle::Default);
+    open_app_icon_menu(&mut h);
+    assert!(!h.get_by_label("Unlock icon").accesskit_node().is_disabled());
+    assert!(h.query_by_label("Lock icon").is_none());
+    assert!(h.query_by_label("Follow the default").is_none());
+    assert!(h.get_by_label("Default").accesskit_node().is_disabled());
+    for style in IconStyle::all().into_iter().filter(|s| s.pack().is_some()) {
+        let label = artcraft_launcher_ui_egui::icons::icon_style_label(&style);
+        assert!(h.get_by_label(&label).accesskit_node().is_disabled(), "{label} is off while locked");
+    }
+    h.get_by_label("Default").hover();
+    h.run_steps(5);
+    h.get_by_label("Unlock to change");
+}
+
+#[test]
+fn a_lock_without_a_readable_picture_says_so() {
+    let (mut h, _, _, _) = import_harness(true);
+    h.run_steps(4);
+    lock_in_settings(&mut h, "photocraft", IconStyle::Pack(artcraft_launcher_core::icons::LOCKED_PACK.into()));
+    h.run_steps(3);
+    let mark = h.get_by_role_and_label(egui::accesskit::Role::Image, "Icon locked");
+    assert!(mark.accesskit_node().description().is_some_and(|d| d.contains("can't be read")));
+}
+
+#[test]
+fn a_readable_lock_has_no_broken_note() {
+    let (mut h, _, _, _) = import_harness(true);
+    h.run_steps(4);
+    lock_in_settings(&mut h, "photocraft", IconStyle::Default);
+    h.run_steps(3);
+    let mark = h.get_by_role_and_label(egui::accesskit::Role::Image, "Icon locked");
+    assert!(mark.accesskit_node().description().is_none_or(|d| !d.contains("can't be read")));
+}
+
+#[test]
+fn a_locked_app_without_packs_keeps_its_unlock_entry() {
+    let (mut h, _, _, _) = import_harness(true);
+    h.run_steps(4);
+    lock_in_settings(&mut h, "wordcraft", IconStyle::Default);
+    h.run_steps(6);
+    h.get_by_label("More actions for WordCraft").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("More actions for WordCraft").click();
+    h.run_steps(3);
+    h.get_by_label("App icon").click();
+    h.run_steps(3);
+    assert!(!h.get_by_label("Unlock icon").accesskit_node().is_disabled());
 }

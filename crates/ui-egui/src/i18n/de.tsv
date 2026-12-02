@@ -126,6 +126,9 @@
 	Follow the default	Dem Standard folgen
 	Lock icon	Symbol sperren
 	Unlock icon	Symbol entsperren
+	Icon locked	Symbol gesperrt
+	Icon locked. Its saved picture can't be read, so the app shows its own icon.	Symbol gesperrt. Das gespeicherte Bild lässt sich nicht lesen, deshalb zeigt die App ihr eigenes Symbol.
+	Unlock to change	Zum Ändern entsperren
 	App icons	App-Symbole
 	Use for every app	Für alle Apps verwenden
 	Apps without an ArtCraft alternate keep their own icon.	Apps ohne eine ArtCraft-Alternative behalten ihr eigenes Symbol.

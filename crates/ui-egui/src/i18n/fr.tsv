@@ -124,6 +124,9 @@
 	Follow the default	Suivre la valeur par défaut
 	Lock icon	Verrouiller l'icône
 	Unlock icon	Déverrouiller l'icône
+	Icon locked	Icône verrouillée
+	Icon locked. Its saved picture can't be read, so the app shows its own icon.	Icône verrouillée. Son image enregistrée est illisible, donc l’app affiche sa propre icône.
+	Unlock to change	Déverrouillez pour modifier
 	App icons	Icônes des applications
 	Use for every app	Appliquer à toutes les applications
 	Apps without an ArtCraft alternate keep their own icon.	Les applications sans variante ArtCraft gardent leur propre icône.

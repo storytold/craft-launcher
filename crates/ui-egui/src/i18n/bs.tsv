@@ -99,6 +99,9 @@
 	Follow the default	Prati zadano
 	Lock icon	Zaključaj ikonu
 	Unlock icon	Otključaj ikonu
+	Icon locked	Ikona zaključana
+	Icon locked. Its saved picture can't be read, so the app shows its own icon.	Ikona zaključana. Njena sačuvana slika se ne može pročitati, pa aplikacija prikazuje svoju ikonu.
+	Unlock to change	Otključaj da promijeniš
 	App icons	Ikone aplikacija
 	Use for every app	Koristi za sve aplikacije
 	Apps without an ArtCraft alternate keep their own icon.	Aplikacije bez ArtCraft alternative zadržavaju svoju ikonu.

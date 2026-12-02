@@ -126,6 +126,9 @@
 	Follow the default	Az alapértelmezett követése
 	Lock icon	Ikon zárolása
 	Unlock icon	Ikon feloldása
+	Icon locked	Ikon zárolva
+	Icon locked. Its saved picture can't be read, so the app shows its own icon.	Ikon zárolva. A mentett képe nem olvasható, ezért az alkalmazás a saját ikonját mutatja.
+	Unlock to change	Oldd fel a módosításhoz
 	App icons	Alkalmazásikonok
 	Use for every app	Használat minden alkalmazásnál
 	Apps without an ArtCraft alternate keep their own icon.	Az ArtCraft alternatívával nem rendelkező alkalmazások megtartják saját ikonjukat.

@@ -127,6 +127,9 @@
 	Follow the default	Zgodnie z domyślną
 	Lock icon	Zablokuj ikonę
 	Unlock icon	Odblokuj ikonę
+	Icon locked	Ikona zablokowana
+	Icon locked. Its saved picture can't be read, so the app shows its own icon.	Ikona zablokowana. Jej zapisanego obrazu nie można odczytać, więc aplikacja pokazuje własną ikonę.
+	Unlock to change	Odblokuj, aby zmienić
 	App icons	Ikony aplikacji
 	Use for every app	Użyj dla wszystkich aplikacji
 	Apps without an ArtCraft alternate keep their own icon.	Aplikacje bez alternatywy ArtCraft zachowają własną ikonę.

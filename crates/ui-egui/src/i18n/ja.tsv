@@ -128,6 +128,9 @@
 	Follow the default	既定に従う
 	Lock icon	アイコンをロック
 	Unlock icon	アイコンのロックを解除
+	Icon locked	アイコンはロック中
+	Icon locked. Its saved picture can't be read, so the app shows its own icon.	アイコンはロック中です。保存した画像を読み込めないため、アプリ自身のアイコンを表示しています。
+	Unlock to change	変更するにはロックを解除
 	App icons	アプリのアイコン
 	Use for every app	すべてのアプリに適用
 	Apps without an ArtCraft alternate keep their own icon.	ArtCraft の代替アイコンがないアプリは、元のアイコンのままです。

@@ -113,6 +113,9 @@
 	Follow the default	Podle výchozího
 	Lock icon	Zamknout ikonu
 	Unlock icon	Odemknout ikonu
+	Icon locked	Ikona zamčena
+	Icon locked. Its saved picture can't be read, so the app shows its own icon.	Ikona zamčena. Její uložený obrázek nejde přečíst, proto aplikace zobrazuje svou vlastní ikonu.
+	Unlock to change	Odemkněte pro změnu
 	App icons	Ikony aplikací
 	Use for every app	Použít pro všechny aplikace
 	Apps without an ArtCraft alternate keep their own icon.	Aplikace bez alternativy ArtCraft si ponechají vlastní ikonu.

@@ -173,6 +173,11 @@ and the application menu all show it:
 An installed app picks up the choice at once, an app installed later gets it as it lands, and
 removing an app takes the launcher's icon away with it. **Default** puts each app's own icon back.
 
+**Lock icon** in an app's `App icon` menu keeps the icon the app shows now, whatever you later pick
+for the other apps, switch for every app, or change in or remove from an icon pack, and across the
+app's own updates. The launcher keeps a picture of that icon as `<app id>.png` in the `icon-locks`
+folder of its data folder; **Unlock icon** deletes the picture and lets the app follow the others again.
+
 ## Downloads
 
 Download the build for your computer from the [latest release](https://github.com/storytold/craft-launcher/releases/latest), or browse [all releases](https://github.com/storytold/craft-launcher/releases). Every release has a `SHA256SUMS.txt` to check the files against. `<ver>` is the version number, for example `0.1.0`.

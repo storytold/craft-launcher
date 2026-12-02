@@ -102,6 +102,9 @@
 	Follow the default	跟隨預設
 	Lock icon	鎖定圖示
 	Unlock icon	解除鎖定圖示
+	Icon locked	圖示已鎖定
+	Icon locked. Its saved picture can't be read, so the app shows its own icon.	圖示已鎖定。無法讀取其儲存的圖片，因此應用程式顯示自己的圖示。
+	Unlock to change	解除鎖定後才能變更
 	App icons	應用程式圖示
 	Use for every app	套用到所有應用程式
 	Apps without an ArtCraft alternate keep their own icon.	沒有 ArtCraft 替代圖示的應用程式會保留原本的圖示。

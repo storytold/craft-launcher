@@ -124,6 +124,9 @@
 	Follow the default	Как по умолчанию
 	Lock icon	Заблокировать значок
 	Unlock icon	Разблокировать значок
+	Icon locked	Значок заблокирован
+	Icon locked. Its saved picture can't be read, so the app shows its own icon.	Значок заблокирован. Его сохранённое изображение не читается, поэтому приложение показывает свой значок.
+	Unlock to change	Разблокируйте, чтобы изменить
 	App icons	Значки приложений
 	Use for every app	Применить ко всем приложениям
 	Apps without an ArtCraft alternate keep their own icon.	Приложения без альтернативы ArtCraft сохраняют свой значок.
