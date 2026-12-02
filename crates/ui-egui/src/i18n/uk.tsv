@@ -165,6 +165,7 @@
 	Stop waiting; the update can be started again later	Припинити чекати; оновлення можна буде запустити знову пізніше
 	Download again	Завантажити ще раз
 	Install cancelled	Встановлення скасовано
+	The download couldn't be discarded. Try again.	Не вдалося видалити завантажений файл. Спробуйте ще раз.
 	Install cancelled. The download is kept for the next try.	Встановлення скасовано. Завантажений файл збережено для наступної спроби.
 	Update cancelled	Оновлення скасовано
 	Uninstall cancelled	Видалення скасовано

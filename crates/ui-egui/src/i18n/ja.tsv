@@ -168,6 +168,7 @@
 	Stop waiting; the update can be started again later	待機を中止します。更新は後で再開できます
 	Download again	再ダウンロード
 	Install cancelled	インストールをキャンセルしました
+	The download couldn't be discarded. Try again.	ダウンロードしたファイルを破棄できませんでした。もう一度お試しください。
 	Install cancelled. The download is kept for the next try.	インストールをキャンセルしました。ダウンロードしたファイルは次回のために保持されます。
 	Update cancelled	更新をキャンセルしました
 	Uninstall cancelled	アンインストールをキャンセルしました

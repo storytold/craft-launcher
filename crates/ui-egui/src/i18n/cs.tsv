@@ -152,6 +152,7 @@
 	Stop waiting; the update can be started again later	Přestat čekat; aktualizaci lze spustit znovu později
 	Download again	Stáhnout znovu
 	Install cancelled	Instalace zrušena
+	The download couldn't be discarded. Try again.	Stažený soubor se nepodařilo zahodit. Zkuste to znovu.
 	Install cancelled. The download is kept for the next try.	Instalace zrušena. Stažený soubor zůstane připravený pro další pokus.
 	Update cancelled	Aktualizace zrušena
 	Uninstall cancelled	Odinstalace zrušena

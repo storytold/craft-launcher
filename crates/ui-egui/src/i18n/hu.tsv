@@ -166,6 +166,7 @@
 	Stop waiting; the update can be started again later	Megszakítja a várakozást. A frissítést később újra elindíthatod.
 	Download again	Újbóli letöltés
 	Install cancelled	Telepítés megszakítva
+	The download couldn't be discarded. Try again.	A letöltött fájlt nem sikerült elvetni. Próbáld újra.
 	Install cancelled. The download is kept for the next try.	Telepítés megszakítva. A letöltött fájl megmarad a következő próbálkozáshoz.
 	Update cancelled	Frissítés megszakítva
 	Uninstall cancelled	Eltávolítás megszakítva

@@ -848,10 +848,16 @@ impl LauncherUi {
                 }
                 false
             }
-            Event::DownloadDiscarded { app, download } => {
+            // A discard that left the download in place ends the wait without installing and says
+            // so; the card shows what is there now, and "Download again" can be clicked again.
+            Event::DownloadDiscarded { app, download, deleted } => {
                 if self.download_again.get(&app) == Some(&download) {
                     self.download_again.remove(&app);
-                    self.install_app(&app);
+                    if deleted {
+                        self.install_app(&app);
+                    } else {
+                        self.toast(tl!("The download couldn't be discarded. Try again."), true);
+                    }
                 }
                 false
             }
@@ -1701,16 +1707,38 @@ mod tests {
         ui.flush_actions();
         assert_eq!(sent.borrow().as_slice(), &[Command::Discard { app: app.into(), download: 73 }]);
         ui.handle(Event::ReadyToInstall { app: app.into(), ready: true, id: 74 });
-        ui.handle(Event::DownloadDiscarded { app: "cadcraft".into(), download: 73 });
-        ui.handle(Event::DownloadDiscarded { app: app.into(), download: 72 });
+        ui.handle(Event::DownloadDiscarded { app: "cadcraft".into(), download: 73, deleted: true });
+        ui.handle(Event::DownloadDiscarded { app: app.into(), download: 72, deleted: true });
         ui.flush_actions();
         assert_eq!(sent.borrow().len(), 1);
         assert!(ui.dialog.is_none());
 
-        ui.handle(Event::DownloadDiscarded { app: app.into(), download: 73 });
+        ui.handle(Event::DownloadDiscarded { app: app.into(), download: 73, deleted: true });
         ui.flush_actions();
         assert_eq!(sent.borrow().as_slice(), &[Command::Discard { app: app.into(), download: 73 }, Command::Install { app: app.into() }]);
-        ui.handle(Event::DownloadDiscarded { app: app.into(), download: 73 });
+        ui.handle(Event::DownloadDiscarded { app: app.into(), download: 73, deleted: true });
+        ui.flush_actions();
+        assert_eq!(installs(&sent), 1);
+    }
+
+    #[test]
+    fn a_discard_that_deleted_nothing_ends_the_wait_without_installing() {
+        let (mut ui, sent, _) = launcher();
+        let app = "photocraft";
+        ui.download_again(app, 73);
+        ui.handle(Event::DownloadDiscarded { app: app.into(), download: 73, deleted: false });
+        ui.flush_actions();
+        assert_eq!(installs(&sent), 0, "a kept download was installed over");
+        assert!(!ui.download_again.contains_key(app), "the click still waits for a confirmation");
+        assert_eq!(ui.pending_toasts, [("The download couldn't be discarded. Try again.".to_string(), true)]);
+
+        // A later confirmation of the same number belongs to no click.
+        ui.handle(Event::DownloadDiscarded { app: app.into(), download: 73, deleted: true });
+        ui.flush_actions();
+        assert_eq!(installs(&sent), 0);
+
+        ui.download_again(app, 74);
+        ui.handle(Event::DownloadDiscarded { app: app.into(), download: 74, deleted: true });
         ui.flush_actions();
         assert_eq!(installs(&sent), 1);
     }

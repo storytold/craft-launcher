@@ -3751,7 +3751,14 @@ impl NativeBackend {
             }
             (running.is_some(), self.shared.job_revision(&app))
         };
+        // Every `Discard` gets one answer, so the card's "Download again" never waits on nothing.
+        let answer = |shared: &Shared, app: String, deleted: bool| {
+            if let Some(download) = discard {
+                shared.emit(Event::DownloadDiscarded { app, download, deleted });
+            }
+        };
         if running {
+            answer(&self.shared, app, false);
             return;
         }
         // The download on display: the one `Discard` names, else the one last reported. Settings
@@ -3778,12 +3785,13 @@ impl NativeBackend {
             if let Some(target) = reported {
                 let exact = discard.is_some();
                 (self.spawn)(Box::new(move || {
-                    if shared.cancel_reported_download(&app, target, generation, exact)
-                        && let Some(download) = discard
-                    {
-                        shared.emit(Event::DownloadDiscarded { app, download });
+                    let deleted = shared.cancel_reported_download(&app, target, generation, exact);
+                    if let Some(download) = discard {
+                        shared.emit(Event::DownloadDiscarded { app, download, deleted });
                     }
                 }));
+            } else {
+                answer(&self.shared, app, false);
             }
             return;
         }
@@ -3791,12 +3799,17 @@ impl NativeBackend {
         // is there now. Without a report, `Cancel` uses the current plan.
         if discard.is_some() && reported.is_none() {
             report_again(&app);
+            answer(&self.shared, app, false);
             return;
         }
         let planning = self.shared.planning.lock().unwrap_or_else(PoisonError::into_inner);
         let process = self.shared.lifecycle.jobs.lock().unwrap_or_else(PoisonError::into_inner);
         let jobs = self.shared.jobs.lock().unwrap_or_else(PoisonError::into_inner);
         if jobs.contains_key(&app) || process.contains_key(&self.shared.job_key(&app)) || self.shared.job_revision(&app) != generation {
+            drop(jobs);
+            drop(process);
+            drop(planning);
+            answer(&self.shared, app, false);
             return;
         }
         let shown = reported.or_else(|| {
@@ -3832,13 +3845,10 @@ impl NativeBackend {
             self.shared.emit(Event::Paused { app: app.clone(), download: None, chosen: None });
             self.shared.emit(Event::ReadyToInstall { app: app.clone(), ready: false, id: 0 });
         }
-        if discard.is_some()
-            && shown
-                .as_ref()
-                .is_some_and(|(file, size)| matches!(file.try_exists(), Ok(false)) && matches!(http::part_path(file, *size).try_exists(), Ok(false)))
-        {
-            self.shared.emit(Event::DownloadDiscarded { app: app.clone(), download: discard.unwrap_or_default() });
-        }
+        let deleted = shown
+            .as_ref()
+            .is_some_and(|(file, size)| matches!(file.try_exists(), Ok(false)) && matches!(http::part_path(file, *size).try_exists(), Ok(false)));
+        answer(&self.shared, app.clone(), deleted);
         drop(jobs);
         drop(process);
         drop(planning);
@@ -6592,7 +6602,8 @@ prerelease = true
         backend.send(Command::Discard { app: APP.into(), download: old });
         assert!(!http::part_path(&newer, 32).exists(), "the download on display was kept");
         assert!(newer.exists(), "the finished download of the newer size was deleted");
-        assert!(!backend.poll().iter().any(|event| matches!(event, Event::DownloadDiscarded { .. })));
+        let answers: Vec<_> = backend.poll().into_iter().filter(|event| matches!(event, Event::DownloadDiscarded { .. })).collect();
+        assert_eq!(answers, [Event::DownloadDiscarded { app: APP.into(), download: old, deleted: false }]);
         assert!(backend.shared.download_sizes.lock().unwrap()[APP].shown.iter().any(|(id, _)| *id == newer_id));
         backend.send(Command::Discard { app: APP.into(), download: newer_id });
         assert!(!newer.exists(), "the newer installer's report ID was invalidated by discarding the older partial");
@@ -6658,18 +6669,59 @@ prerelease = true
         assert!(backend.shared.report_download(APP, revision, DownloadReport { target: Some((file.clone(), 4)), ready: true, ..Default::default() }));
         let id = backend.shared.download_sizes.lock().unwrap()[APP].shown.back().unwrap().0;
         backend.poll();
-        backend.send(Command::Discard { app: APP.into(), download: id.wrapping_add(1) });
+        let answers = |backend: &mut NativeBackend| -> Vec<(String, u64, bool)> {
+            backend
+                .poll()
+                .into_iter()
+                .filter_map(|event| match event {
+                    Event::DownloadDiscarded { app, download, deleted } => Some((app, download, deleted)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let unknown = id.wrapping_add(1);
+        backend.send(Command::Discard { app: APP.into(), download: unknown });
         assert!(file.exists());
-        assert!(!backend.poll().iter().any(|event| matches!(event, Event::DownloadDiscarded { .. })));
+        assert_eq!(answers(&mut backend), [(APP.to_string(), unknown, false)], "an unknown download is answered as kept");
 
         backend.send(Command::Discard { app: APP.into(), download: id });
         assert!(!file.exists());
-        assert!(backend.poll().iter().any(|event| matches!(event, Event::DownloadDiscarded { app, download } if app == APP && *download == id)));
+        assert_eq!(answers(&mut backend), [(APP.to_string(), id, true)]);
 
         std::fs::write(&file, b"kept").unwrap();
         backend.send(Command::Discard { app: APP.into(), download: id });
         assert!(file.exists());
-        assert!(!backend.poll().iter().any(|event| matches!(event, Event::DownloadDiscarded { .. })));
+        assert_eq!(answers(&mut backend), [(APP.to_string(), id, false)], "a stale number is answered as kept");
+    }
+
+    #[test]
+    fn a_discard_while_a_job_runs_is_answered_as_kept() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        backend.spawn = Arc::new(|work| work());
+        let file = dir.path().join("kept.msi");
+        std::fs::write(&file, b"kept").unwrap();
+        let revision = backend.shared.download_revision(APP);
+        assert!(backend.shared.report_download(APP, revision, DownloadReport { target: Some((file.clone(), 4)), ready: true, ..Default::default() }));
+        let id = backend.shared.download_sizes.lock().unwrap()[APP].shown.back().unwrap().0;
+        backend.poll();
+        assert!(backend.shared.reserve_job(APP, Arc::new(Stop::default())) == Admission::Reserved);
+
+        backend.send(Command::Discard { app: APP.into(), download: id });
+
+        assert!(file.exists(), "a discard deleted a file while a job ran");
+        let answers: Vec<_> = backend
+            .poll()
+            .into_iter()
+            .filter_map(|event| match event {
+                Event::DownloadDiscarded { app, download, deleted } => Some((app, download, deleted)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(answers, [(APP.to_string(), id, false)]);
     }
 
     #[test]

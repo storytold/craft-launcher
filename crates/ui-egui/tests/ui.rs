@@ -66,7 +66,7 @@ impl Backend for Fake {
             self.asked.push(app.clone());
         }
         if let Command::Discard { app, download } = &command {
-            self.events.push(Event::DownloadDiscarded { app: app.clone(), download: *download });
+            self.events.push(Event::DownloadDiscarded { app: app.clone(), download: *download, deleted: true });
         }
         self.sent.borrow_mut().push(command);
     }

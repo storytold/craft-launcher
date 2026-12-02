@@ -166,6 +166,7 @@
 	Stop waiting; the update can be started again later	Nicht mehr warten; das Update kann später erneut gestartet werden
 	Download again	Erneut herunterladen
 	Install cancelled	Installation abgebrochen
+	The download couldn't be discarded. Try again.	Der Download konnte nicht verworfen werden. Versuch es noch einmal.
 	Install cancelled. The download is kept for the next try.	Installation abgebrochen. Der Download bleibt für den nächsten Versuch erhalten.
 	Update cancelled	Update abgebrochen
 	Uninstall cancelled	Deinstallation abgebrochen

@@ -162,6 +162,7 @@
 	Stop waiting; the update can be started again later	ლოდინის შეწყვეტა; განახლების დაწყება მოგვიანებითაც შეიძლება
 	Download again	ხელახლა ჩამოტვირთვა
 	Install cancelled	ინსტალაცია გაუქმდა
+	The download couldn't be discarded. Try again.	ჩამოტვირთული ფაილის წაშლა ვერ მოხერხდა. სცადეთ ხელახლა.
 	Install cancelled. The download is kept for the next try.	ინსტალაცია გაუქმდა. ჩამოტვირთული ფაილი შემდეგი ცდისთვის შენახულია.
 	Update cancelled	განახლება გაუქმდა
 	Uninstall cancelled	დეინსტალაცია გაუქმდა

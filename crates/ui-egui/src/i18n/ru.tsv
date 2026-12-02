@@ -164,6 +164,7 @@
 	Stop waiting; the update can be started again later	Не ждать; обновление можно будет запустить позже
 	Download again	Скачать заново
 	Install cancelled	Установка отменена
+	The download couldn't be discarded. Try again.	Не удалось удалить скачанный файл. Попробуйте ещё раз.
 	Install cancelled. The download is kept for the next try.	Установка отменена. Скачанный файл сохранён для следующей попытки.
 	Update cancelled	Обновление отменено
 	Uninstall cancelled	Удаление отменено

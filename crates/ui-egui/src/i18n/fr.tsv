@@ -164,6 +164,7 @@
 	Stop waiting; the update can be started again later	Ne plus attendre ; la mise à jour pourra être relancée plus tard
 	Download again	Télécharger à nouveau
 	Install cancelled	Installation annulée
+	The download couldn't be discarded. Try again.	Le téléchargement n'a pas pu être supprimé. Réessayez.
 	Install cancelled. The download is kept for the next try.	Installation annulée. Le téléchargement est conservé pour la prochaine tentative.
 	Update cancelled	Mise à jour annulée
 	Uninstall cancelled	Désinstallation annulée
