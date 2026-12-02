@@ -16,12 +16,14 @@ macro_rules! tl {
     };
 }
 
+mod about_dialog;
 mod app;
 mod bar;
 mod bell;
 mod card_parts;
 #[cfg(not(target_arch = "wasm32"))]
 mod cjk_font;
+mod credits;
 mod details;
 mod dialogs;
 #[cfg(not(target_arch = "wasm32"))]

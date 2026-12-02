@@ -52,13 +52,22 @@ impl LauncherUi {
         let size = sheet::size(ui.ctx(), vec2(1000.0, 820.0));
         ui.set_width(size.x);
         ui.set_max_height(size.y);
+        let mut open_about = false;
         let hero_h = sheet::hero(
             ui,
             Some(crate::icons::artcraft_mark()),
             tl!("Settings"),
             &format!("ArtCraft Launcher {}", env!("CARGO_PKG_VERSION")),
-            |_| {},
+            |ui| {
+                if widgets::button(ui, crate::i18n::tr(crate::i18n::current(), "About"), Kind::Secondary, 0.0).clicked() {
+                    open_about = true;
+                }
+            },
         );
+        if open_about {
+            self.dialog = Some(crate::app::Dialog::About);
+            return false;
+        }
 
         let quit_width = widgets::button_width(ui, tl!("Quit ArtCraft Launcher"), 0.0);
         let done_width = widgets::button_width(ui, tl!("Done"), 90.0);
