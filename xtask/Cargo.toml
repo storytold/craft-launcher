@@ -9,8 +9,8 @@ publish = false
 workspace = true
 
 [dependencies]
+chrono = { workspace = true }
 image = { version = "0.25", default-features = false, features = ["png"] }
-jiff = { workspace = true }
 semver = { workspace = true }
 
 [dev-dependencies]

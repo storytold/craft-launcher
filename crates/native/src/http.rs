@@ -937,7 +937,7 @@ fn nightly_redirect(current: &str, target: &str) -> Result<String, String> {
 }
 
 /// Retry-After accepts seconds or the current HTTP-date format. Calendar conversion stays in
-/// core's existing jiff-backed UTC parser; no new native dependency or calendar arithmetic.
+/// core's existing chrono-backed UTC parser; no new native dependency or calendar arithmetic.
 fn nightly_retry_after(value: &str, now: i64) -> Option<i64> {
     let value = value.trim();
     if value.bytes().all(|b| b.is_ascii_digit())
