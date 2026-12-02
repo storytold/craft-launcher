@@ -38,8 +38,7 @@ pub fn apply(app: &CraftApp, style: IconStyle, installed: Option<&Installed>, pa
     }
     #[cfg(target_os = "macos")]
     {
-        let _ = paths;
-        return macos::apply(app, style, installed);
+        return macos::apply(app, style, installed, paths);
     }
     #[cfg(windows)]
     return windows::apply(app, style, installed, paths);
@@ -227,7 +226,7 @@ mod theme {
 /// bundle, not part of it. A `None` image clears it again, putting the bundle's own icon back.
 #[cfg(target_os = "macos")]
 mod macos {
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     use artcraft_launcher_core::{CraftApp, IconStyle, Installed};
     use objc2::AllocAnyThread;
@@ -237,15 +236,26 @@ mod macos {
 
     use super::artwork;
 
+    /// The empty file that says the launcher set `app`'s icon. Without it, [`IconStyle::Default`]
+    /// leaves the icon alone: it may be one the user set in Finder.
+    pub(super) fn marker(paths: &crate::paths::Paths, app: &CraftApp) -> PathBuf {
+        paths.data.join("icons").join(format!("{}.custom", app.id))
+    }
+
     /// The largest icon macOS shows is a 256 pt Dock icon at 2x, so the master render is passed
     /// through as it is.
-    pub fn apply(app: &CraftApp, style: IconStyle, installed: Option<&Installed>) -> Result<(), String> {
+    pub fn apply(app: &CraftApp, style: IconStyle, installed: Option<&Installed>, paths: &crate::paths::Paths) -> Result<(), String> {
         let Some(bundle) = installed.map(|i| Path::new(&i.location)) else { return Ok(()) };
         if !bundle.exists() {
             return Ok(());
         }
-        let path = bundle.to_str().ok_or("unusual characters in the app's path")?;
+        let marker = marker(paths, app);
         let png = artwork(app, style).map(|art| art.png);
+        // Back to the app's own icon, and the launcher never set one: nothing of ours to clear.
+        if png.is_none() && !marker.is_file() {
+            return Ok(());
+        }
+        let path = bundle.to_str().ok_or("unusual characters in the app's path")?;
         let changed = autoreleasepool(|_| {
             let image = match png {
                 // A picture macOS cannot read must not clear the icon that is there.
@@ -261,7 +271,16 @@ mod macos {
                 NSWorkspaceIconCreationOptions::empty(),
             ))
         })?;
-        if changed { Ok(()) } else { Err(format!("macOS wouldn't change the icon of {}", bundle.display())) }
+        if !changed {
+            return Err(format!("macOS wouldn't change the icon of {}", bundle.display()));
+        }
+        if png.is_some() {
+            return crate::paths::write_atomic(&marker, b"");
+        }
+        match std::fs::remove_file(&marker) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("couldn't remove {} ({e})", marker.display())),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -526,6 +545,41 @@ mod tests {
         std::fs::create_dir_all(scalable.join("inner")).unwrap();
         let err = theme::apply_into(dir.path(), app, IconStyle::Default).unwrap_err();
         assert!(err.contains("couldn't remove"), "{err}");
+    }
+
+    /// The launcher clears only an icon it set: with no marker, going back to the app's own icon
+    /// leaves a Finder icon of the user's alone. Not compiled locally: macOS only.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn default_leaves_an_icon_the_launcher_did_not_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let paths = crate::paths::Paths { data: data.clone(), cache: dir.path().join("cache") };
+        let bundle = dir.path().join("PhotoCraft.app");
+        std::fs::create_dir_all(&bundle).unwrap();
+        let installed = Installed {
+            version: None,
+            source: artcraft_launcher_core::InstallSource::MacApp,
+            location: bundle.to_string_lossy().into_owned(),
+            package: None,
+            externally_managed: false,
+            origin: None,
+            installation: None,
+        };
+        let app = CraftApp::by_id("photocraft").unwrap();
+        assert_eq!(apply(app, IconStyle::Default, Some(&installed), &paths), Ok(()));
+        assert_eq!(std::fs::read_dir(&data).unwrap().count(), 0, "nothing is written");
+    }
+
+    /// The marker sits beside the other icon files the launcher keeps, one per app.
+    /// Not compiled locally: macOS only.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_marker_follows_the_pack_icon() {
+        let paths = crate::paths::Paths { data: std::path::PathBuf::from("/data"), cache: std::path::PathBuf::from("/cache") };
+        let app = CraftApp::by_id("photocraft").unwrap();
+        assert_eq!(macos::marker(&paths, app), std::path::Path::new("/data/icons/photocraft.custom"));
     }
 
     #[cfg(windows)]
