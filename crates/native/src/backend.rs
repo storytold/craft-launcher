@@ -3825,19 +3825,25 @@ impl NativeBackend {
                 self.shared.forget_shown(&app, &file.0);
             }
         }
+        let deleted = shown
+            .as_ref()
+            .is_some_and(|(file, size)| matches!(file.try_exists(), Ok(false)) && matches!(http::part_path(file, *size).try_exists(), Ok(false)));
         // A paused install of a release chosen by name is forgotten only when its file is that
-        // download.
-        let paused = {
+        // download and the file and its partial file are both gone. When deleting failed, the
+        // record stays and the next report shows that download again.
+        let named = {
             let mut paused = self.shared.paused_named.lock().unwrap_or_else(PoisonError::into_inner);
-            if paused.get(&app).is_some_and(|record| shown.as_ref().is_some_and(|(file, size)| *file == record.file && *size == record.size)) {
-                paused.remove(&app)
-            } else {
-                None
+            let matched =
+                paused.get(&app).is_some_and(|record| shown.as_ref().is_some_and(|(file, size)| *file == record.file && *size == record.size));
+            if matched && deleted {
+                paused.remove(&app);
             }
+            matched
         };
-        // `discard_shown` has already deleted its file.
-        if paused.is_some() {
-            self.shared.invalidate_download_size(&app);
+        if named {
+            if deleted {
+                self.shared.invalidate_download_size(&app);
+            }
         } else {
             // A report already queued for the deleted file must not show it again; a fresh one
             // puts back the planned download's size.
@@ -3845,9 +3851,6 @@ impl NativeBackend {
             self.shared.emit(Event::Paused { app: app.clone(), download: None, chosen: None });
             self.shared.emit(Event::ReadyToInstall { app: app.clone(), ready: false, id: 0 });
         }
-        let deleted = shown
-            .as_ref()
-            .is_some_and(|(file, size)| matches!(file.try_exists(), Ok(false)) && matches!(http::part_path(file, *size).try_exists(), Ok(false)));
         answer(&self.shared, app.clone(), deleted);
         drop(jobs);
         drop(process);
@@ -6405,6 +6408,42 @@ prerelease = true
 
         assert_eq!(last_ready(backend.poll()), Some(true));
         assert_eq!(backend.shared.download_sizes.lock().unwrap()[APP].target.as_ref().map(|(file, _)| file), Some(&latest));
+    }
+
+    #[test]
+    fn canceling_a_paused_named_install_keeps_its_record_when_deleting_fails() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        keep_file(&backend);
+        let named = pause_named(&backend);
+        let partial = http::part_path(&named, 64);
+        let (sent, received) = mpsc::channel();
+        backend.spawn = Arc::new(move |work| sent.send(work).unwrap());
+        // A directory in place of the partial file makes its removal fail; the partial file is
+        // put back afterwards, as a removal that failed leaves it.
+        let aside = dir.path().join("partial-aside");
+        let (blocking, moving) = (partial.clone(), aside.clone());
+        BEFORE_DISCARD.with(|observer| {
+            *observer.borrow_mut() = Some(Box::new(move || {
+                std::fs::rename(&blocking, &moving).unwrap();
+                std::fs::create_dir(&blocking).unwrap();
+            }));
+        });
+
+        backend.send(Command::Cancel { app: APP.into() });
+
+        assert!(partial.is_dir());
+        std::fs::remove_dir(&partial).unwrap();
+        std::fs::rename(&aside, &partial).unwrap();
+        assert_eq!(backend.shared.paused_named.lock().unwrap().get(APP).map(|record| record.file.clone()), Some(named));
+        let events = backend.poll();
+        assert!(!events.iter().any(|event| matches!(event, Event::Paused { download: None, .. })), "{events:?}");
+        received.try_recv().unwrap()();
+        let events = backend.poll();
+        assert!(events.iter().any(|event| matches!(event, Event::Paused { app, download: Some(_), .. } if app == APP)), "{events:?}");
     }
 
     #[test]
