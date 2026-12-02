@@ -621,6 +621,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	ビニール・ステンシル�
 	Your own pictures for the app icons	アプリのアイコンに使う自分の画像
 	Click an app to choose its PNG file, or drop PNG files on it. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	アプリをクリックして PNG ファイルを選ぶか、PNG ファイルをアプリの上にドロップします。photocraft.png のようにアプリ名を付けたファイルはそのアプリに、そうしたファイルが入ったフォルダーも同様に割り当てられます。
 	Not matched to an app: {files}	どのアプリにも割り当てられません: {files}
+	Some files in this folder could not be read.	このフォルダー内の一部のファイルを読み込めませんでした。
 	Files added for: {apps}	ファイルを追加したアプリ: {apps}
 	Icon pack	アイコンパック
 	New pack	新しいパック

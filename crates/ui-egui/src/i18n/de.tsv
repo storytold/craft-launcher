@@ -618,6 +618,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio für Vinyl, Schablonen u
 	Your own pictures for the app icons	Deine eigenen Bilder für die App-Symbole
 	Click an app to choose its PNG file, or drop PNG files on it. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	Klicke auf eine App, um ihre PNG-Datei zu wählen, oder ziehe PNG-Dateien auf sie. Dateien, die nach einer App benannt sind, etwa photocraft.png, gehen an diese App, ebenso ein Ordner mit solchen Dateien.
 	Not matched to an app: {files}	Keiner App zugeordnet: {files}
+	Some files in this folder could not be read.	Einige Dateien in diesem Ordner konnten nicht gelesen werden.
 	Files added for: {apps}	Dateien hinzugefügt für: {apps}
 	Icon pack	Symbolpaket
 	New pack	Neues Paket
