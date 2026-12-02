@@ -482,7 +482,7 @@ impl LauncherUi {
             if self.settings.has_icon_overrides() {
                 ui.add_space(6.0);
                 if widgets::button(ui, tl!("Use for every app"), Kind::Secondary, 0.0).clicked() {
-                    self.settings.app_icons.clear();
+                    self.settings.use_for_every_app();
                 }
             }
             note(ui, tl!("Apps without an ArtCraft alternate keep their own icon."));

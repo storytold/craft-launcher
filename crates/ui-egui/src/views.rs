@@ -1564,11 +1564,11 @@ impl LauncherUi {
         }
         // The icon the app wears outside the launcher too. Only the apps a pack was drawn for
         // have a choice.
-        if entry.app.has_alternate_icons() {
+        if self.settings.offers_icon_choice(entry.app) {
             let current = self.settings.icon_for(entry.app);
             ui.menu_button(tl!("App icon"), |ui| {
                 // Only means something while the app is set apart from the rest.
-                if self.settings.app_icons.contains_key(entry.app.id) {
+                if self.settings.app_icons.contains_key(entry.app.id) && !self.settings.locked.contains(entry.app.id) {
                     if ui.selectable_label(false, tl!("Follow the default")).clicked() {
                         self.settings.app_icons.remove(entry.app.id);
                         ui.close();

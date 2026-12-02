@@ -154,6 +154,9 @@ pub struct Settings {
     pub icon_style: IconStyle,
     /// The apps the user gave an icon style of their own, by app id.
     pub app_icons: BTreeMap<String, IconStyle>,
+    /// The apps whose icon is locked, by app id: no style change reaches them.
+    #[serde(default)]
+    pub locked: std::collections::BTreeSet<String>,
 }
 
 /// What the Fonts page keeps between runs.
@@ -183,7 +186,8 @@ impl Settings {
     /// suite-wide choice — falling back to the app's own icon for a style no pack was drawn for
     /// that app in.
     pub fn icon_for(&self, app: &CraftApp) -> IconStyle {
-        let style = self.app_icons.get(app.id).unwrap_or(&self.icon_style);
+        let own = self.app_icons.get(app.id);
+        let style = if self.locked.contains(app.id) { own.unwrap_or(&IconStyle::Default) } else { own.unwrap_or(&self.icon_style) };
         if app.supports_icon_style(style) { style.clone() } else { IconStyle::Default }
     }
 
@@ -194,16 +198,50 @@ impl Settings {
 
     /// Whether any app is drawn differently from the suite-wide choice.
     pub fn has_icon_overrides(&self) -> bool {
-        artcraft_launcher_core::hosted_catalog::apps().iter().any(|app| self.app_icons.get(app.id).is_some_and(|s| *s != self.icon_style))
+        artcraft_launcher_core::hosted_catalog::apps()
+            .iter()
+            .any(|app| !self.locked.contains(app.id) && self.app_icons.get(app.id).is_some_and(|s| *s != self.icon_style))
     }
 
     /// Set `app`'s icon style: the suite-wide one (dropping any entry of its own) or a choice.
+    /// A locked app keeps its icon: this does nothing for it.
     pub fn set_app_icon(&mut self, app: &CraftApp, style: IconStyle) {
+        if self.locked.contains(app.id) {
+            return;
+        }
         if style == self.icon_style {
             self.app_icons.remove(app.id);
         } else {
             self.app_icons.insert(app.id.to_string(), style);
         }
+    }
+
+    /// Give every unlocked app the suite-wide style: drop all entries except the locked apps'.
+    pub fn use_for_every_app(&mut self) {
+        let locked = &self.locked;
+        self.app_icons.retain(|id, _| locked.contains(id));
+    }
+
+    /// Lock `app` to `style`: `Default` stays the app's own icon, any pack style becomes the
+    /// snapshot pack. The entry is kept even when it equals the suite-wide style.
+    pub fn lock_icon(&mut self, app: &CraftApp, style: &IconStyle) {
+        let held = match style {
+            IconStyle::Default => IconStyle::Default,
+            IconStyle::Pack(_) => IconStyle::Pack(artcraft_launcher_core::icons::LOCKED_PACK.into()),
+        };
+        self.locked.insert(app.id.to_string());
+        self.app_icons.insert(app.id.to_string(), held);
+    }
+
+    /// Let `app` follow the suite-wide style again.
+    pub fn unlock_icon(&mut self, app: &CraftApp) {
+        self.locked.remove(app.id);
+        self.app_icons.remove(app.id);
+    }
+
+    /// Whether `app` gets an icon menu: it has bundled packs, or it is locked.
+    pub fn offers_icon_choice(&self, app: &CraftApp) -> bool {
+        app.has_alternate_icons() || self.locked.contains(app.id)
     }
 
     pub(crate) fn preferred_kinds_is_explicit(&self, inferred: &[PackageKind]) -> bool {
@@ -381,6 +419,7 @@ impl Default for Settings {
             fonts: FontSettings::default(),
             icon_style: IconStyle::Default,
             app_icons: BTreeMap::new(),
+            locked: std::collections::BTreeSet::new(),
         }
     }
 }
@@ -393,6 +432,78 @@ mod tests {
     /// The first pack that was drawn for `app`, so the test never names one that may be renamed.
     fn a_pack_for(app: &str) -> IconStyle {
         IconStyle::Pack(artcraft_launcher_core::icons::packs_for(app).into_iter().next().unwrap().id)
+    }
+
+    fn other_pack_for(app: &str) -> IconStyle {
+        IconStyle::Pack(artcraft_launcher_core::icons::packs_for(app).into_iter().last().unwrap().id)
+    }
+
+    #[test]
+    fn a_locked_icon_survives_a_global_change_and_use_for_every_app() {
+        let photo = CraftApp::by_id("photocraft").unwrap();
+        let vector = CraftApp::by_id("vectorcraft").unwrap();
+        let locked = IconStyle::Pack(artcraft_launcher_core::icons::LOCKED_PACK.into());
+        let mut settings = Settings::default();
+        settings.lock_icon(photo, &a_pack_for(photo.id));
+        settings.icon_style = other_pack_for(photo.id);
+        settings.app_icons.insert(vector.id.to_string(), a_pack_for(vector.id));
+        settings.use_for_every_app();
+        assert_eq!(settings.app_icons.get("photocraft"), Some(&locked));
+        assert!(settings.locked.contains("photocraft"));
+        assert!(!settings.has_icon_overrides());
+        assert!(!settings.app_icons.contains_key("vectorcraft"));
+    }
+
+    #[test]
+    fn a_locked_app_ignores_set_app_icon() {
+        let photo = CraftApp::by_id("photocraft").unwrap();
+        let mut settings = Settings::default();
+        settings.lock_icon(photo, &IconStyle::Default);
+        let before = settings.app_icons.clone();
+        settings.set_app_icon(photo, a_pack_for(photo.id));
+        assert_eq!(settings.app_icons, before);
+        settings.icon_style = a_pack_for(photo.id);
+        settings.set_app_icon(photo, settings.icon_style.clone());
+        assert_eq!(settings.app_icons, before);
+    }
+
+    #[test]
+    fn a_locked_app_without_an_entry_shows_its_own_icon() {
+        let photo = CraftApp::by_id("photocraft").unwrap();
+        let mut settings = Settings { icon_style: a_pack_for(photo.id), ..Default::default() };
+        settings.locked.insert("photocraft".into());
+        assert_eq!(settings.icon_for(photo), IconStyle::Default);
+    }
+
+    #[test]
+    fn locking_the_own_icon_keeps_it_when_the_global_style_matches() {
+        let photo = CraftApp::by_id("photocraft").unwrap();
+        let mut settings = Settings::default();
+        settings.lock_icon(photo, &IconStyle::Default);
+        assert_eq!(settings.app_icons.get("photocraft"), Some(&IconStyle::Default));
+        settings.icon_style = a_pack_for(photo.id);
+        assert_eq!(settings.icon_for(photo), IconStyle::Default);
+    }
+
+    #[test]
+    fn unlocking_follows_the_global_style_again() {
+        let photo = CraftApp::by_id("photocraft").unwrap();
+        let mut settings = Settings::default();
+        settings.lock_icon(photo, &IconStyle::Default);
+        settings.icon_style = a_pack_for(photo.id);
+        settings.unlock_icon(photo);
+        assert!(!settings.locked.contains("photocraft"));
+        assert!(!settings.app_icons.contains_key("photocraft"));
+        assert_eq!(settings.icon_for(photo), a_pack_for(photo.id));
+    }
+
+    #[test]
+    fn a_locked_app_without_packs_still_offers_the_icon_menu() {
+        let word = CraftApp::by_id("wordcraft").unwrap();
+        let mut settings = Settings::default();
+        assert!(!settings.offers_icon_choice(word));
+        settings.lock_icon(word, &IconStyle::Default);
+        assert!(settings.offers_icon_choice(word));
     }
 
     #[test]
