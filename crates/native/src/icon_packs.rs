@@ -264,15 +264,39 @@ impl Undo {
         problems
     }
 
-    /// `why` with what the undo could not put back.
-    fn fail(&self, why: String) -> String {
+    /// `why` with what the undo could not put back; the disk changed when it could not.
+    fn fail(&self, why: String) -> ImportFailure {
         let problems = self.run();
-        if problems.is_empty() { why } else { format!("{why}\n{}", problems.join("\n")) }
+        if problems.is_empty() {
+            ImportFailure { why, disk_changed: false }
+        } else {
+            ImportFailure { why: format!("{why}\n{}", problems.join("\n")), disk_changed: true }
+        }
+    }
+}
+
+/// Why an import failed, and whether it left the disk different from before: only a restore that
+/// itself failed does, so the caller knows to read the packs from disk again.
+#[derive(Debug)]
+pub struct ImportFailure {
+    pub why: String,
+    pub disk_changed: bool,
+}
+
+impl From<String> for ImportFailure {
+    fn from(why: String) -> Self {
+        Self { why, disk_changed: false }
+    }
+}
+
+impl From<&str> for ImportFailure {
+    fn from(why: &str) -> Self {
+        why.to_string().into()
     }
 }
 
 /// Writes the masters into `folder` and returns the way back. A failure undoes itself first.
-fn store(folder: &Path, masters: &[(&String, Vec<u8>)], fresh: bool) -> Result<Undo, String> {
+fn store(folder: &Path, masters: &[(&String, Vec<u8>)], fresh: bool) -> Result<Undo, ImportFailure> {
     let mut before: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
     if !fresh {
         for (app, _) in masters {
@@ -281,8 +305,8 @@ fn store(folder: &Path, masters: &[(&String, Vec<u8>)], fresh: bool) -> Result<U
             let old = if path.is_file() {
                 match read_capped(&path, MAX_FILE) {
                     Ok(Some(bytes)) => Some(bytes),
-                    Ok(None) => return Err(format!("{name}: the stored file is too large to replace safely")),
-                    Err(e) => return Err(format!("{name}: can't read the stored file ({e})")),
+                    Ok(None) => return Err(format!("{name}: the stored file is too large to replace safely").into()),
+                    Err(e) => return Err(format!("{name}: can't read the stored file ({e})").into()),
                 }
             } else {
                 None
@@ -302,7 +326,7 @@ fn store(folder: &Path, masters: &[(&String, Vec<u8>)], fresh: bool) -> Result<U
 /// Stores `files` (`(app id, PNG path)`) in a pack and returns its id: a new pack named `label`
 /// when `pack` is `None`, else that existing pack, renamed to `label`. All or nothing: every file
 /// is checked before anything is written, and the error names each failed file on its own line.
-pub fn import(root: &Path, pack: Option<&str>, label: &str, files: &[(String, PathBuf)]) -> Result<String, String> {
+pub fn import(root: &Path, pack: Option<&str>, label: &str, files: &[(String, PathBuf)]) -> Result<String, ImportFailure> {
     import_with(root, pack, label, files, &write_rows)
 }
 
@@ -310,13 +334,13 @@ pub fn import(root: &Path, pack: Option<&str>, label: &str, files: &[(String, Pa
 type WriteRows<'a> = dyn Fn(&Path, &[(String, String)]) -> Result<(), String> + 'a;
 
 /// [`import`] with the registry writer a test can make fail.
-fn import_with(root: &Path, pack: Option<&str>, label: &str, files: &[(String, PathBuf)], write: &WriteRows) -> Result<String, String> {
+fn import_with(root: &Path, pack: Option<&str>, label: &str, files: &[(String, PathBuf)], write: &WriteRows) -> Result<String, ImportFailure> {
     let label = check_label(label).map_err(|e| e.to_string())?;
     if pack.is_none() && files.is_empty() {
-        return Err("Pick at least one picture for the new pack.".to_string());
+        return Err("Pick at least one picture for the new pack.".into());
     }
     if let Some((app, _)) = files.iter().enumerate().find_map(|(i, f)| files[..i].iter().find(|earlier| earlier.0 == f.0)) {
-        return Err(format!("{}: two files were given for this app", name_of(app)));
+        return Err(format!("{}: two files were given for this app", name_of(app)).into());
     }
     let mut rows = read_rows(root)?;
     let (id, slug) = match pack {
@@ -326,7 +350,7 @@ fn import_with(root: &Path, pack: Option<&str>, label: &str, files: &[(String, P
         }
         None => {
             if rows.len() >= MAX_PACKS {
-                return Err(format!("There can be at most {MAX_PACKS} imported icon packs."));
+                return Err(format!("There can be at most {MAX_PACKS} imported icon packs.").into());
             }
             let taken: Vec<&str> = rows.iter().filter_map(|(id, _)| slug_of(id)).collect();
             let slug = slug_for(&label, &taken);
@@ -342,16 +366,16 @@ fn import_with(root: &Path, pack: Option<&str>, label: &str, files: &[(String, P
         }
     }
     if !failures.is_empty() {
-        return Err(failures.join("\n"));
+        return Err(failures.join("\n").into());
     }
     let folder = root.join(slug);
     if is_link(&folder) {
-        return Err(FOLDER_IS_A_LINK.to_string());
+        return Err(FOLDER_IS_A_LINK.into());
     }
     let fresh = pack.is_none();
     // A folder with no row is left over from a failed write or a hand edit; none of it belongs here.
     if fresh && let Err(e) = remove_dir_quiet(&folder) {
-        return Err(format!("couldn't clear {} ({e})", folder.display()));
+        return Err(format!("couldn't clear {} ({e})", folder.display()).into());
     }
     let undo = store(&folder, &masters, fresh)?;
     match rows.iter_mut().find(|(known, _)| *known == id) {
@@ -463,7 +487,7 @@ mod tests {
             ("lightcraft".to_string(), src.path().join("missing.png")),
             ("notanapp".to_string(), file(src.path(), "e.png", &test_png(1024, 1024, PINK))),
         ];
-        let text = import(&root, None, "Neon", &files).unwrap_err();
+        let text = import(&root, None, "Neon", &files).unwrap_err().why;
         for app in ["VectorCraft", "FilmCraft", "PdfCraft", "LightCraft", "notanapp"] {
             assert!(text.contains(app), "{app} missing from {text}");
         }
@@ -479,7 +503,7 @@ mod tests {
         let (src, root) = fixture();
         let mut files = one(src.path(), "photocraft", 128);
         files.push(("photocraft".to_string(), file(src.path(), "other.png", &test_png(256, 256, PINK))));
-        let text = import(root.path(), None, "Neon", &files).unwrap_err();
+        let text = import(root.path(), None, "Neon", &files).unwrap_err().why;
         assert!(text.contains("PhotoCraft"), "{text}");
         assert!(load(root.path()).is_empty());
         assert!(pack_folders(root.path()).is_empty());
@@ -495,7 +519,7 @@ mod tests {
             ("vectorcraft".to_string(), file(src.path(), "v.png", &test_png(256, 256, PINK))),
         ];
         let failing = |_: &Path, _: &[(String, String)]| Err("the registry is locked".to_string());
-        let text = import_with(root.path(), Some(&id), "Renamed", &files, &failing).unwrap_err();
+        let text = import_with(root.path(), Some(&id), "Renamed", &files, &failing).unwrap_err().why;
         assert_eq!(text, "the registry is locked");
         let after = load(root.path());
         assert_eq!(after.len(), 1);
@@ -516,8 +540,10 @@ mod tests {
             std::fs::create_dir(&stored).unwrap();
             Err("the registry is locked".to_string())
         };
-        let text = import_with(root.path(), Some(&id), "Neon", &files, &failing).unwrap_err();
-        assert!(text.starts_with("the registry is locked"), "{text}");
+        let failure = import_with(root.path(), Some(&id), "Neon", &files, &failing).unwrap_err();
+        assert!(failure.why.starts_with("the registry is locked"), "{}", failure.why);
+        assert!(failure.disk_changed, "a restore that failed leaves the disk changed");
+        let text = &failure.why;
         assert!(text.contains("couldn't restore") && text.contains("photocraft.png"), "{text}");
     }
 
@@ -547,7 +573,7 @@ mod tests {
         bytes.extend_from_slice(&30000u32.to_be_bytes());
         bytes.extend_from_slice(&30000u32.to_be_bytes());
         let files = vec![("photocraft".to_string(), file(src.path(), "huge.png", &bytes))];
-        let text = import(root.path(), None, "Neon", &files).unwrap_err();
+        let text = import(root.path(), None, "Neon", &files).unwrap_err().why;
         assert!(text.contains("PhotoCraft"), "{text}");
         assert!(load(root.path()).is_empty());
     }
@@ -556,7 +582,7 @@ mod tests {
     fn a_path_that_is_not_a_file_is_refused_before_it_is_opened() {
         let (src, root) = fixture();
         let files = vec![("photocraft".to_string(), src.path().to_path_buf())];
-        let text = import(root.path(), None, "Neon", &files).unwrap_err();
+        let text = import(root.path(), None, "Neon", &files).unwrap_err().why;
         assert!(text.contains("PhotoCraft"), "{text}");
         assert!(text.contains("not a file"), "{text}");
         assert!(load(root.path()).is_empty());
@@ -571,7 +597,7 @@ mod tests {
         let folder = root.path().join("neon");
         std::fs::rename(&folder, outside.path().join("moved")).unwrap();
         std::os::unix::fs::symlink(outside.path().join("moved"), &folder).unwrap();
-        let text = import(root.path(), Some(&id), "Neon", &one(src.path(), "vectorcraft", 256)).unwrap_err();
+        let text = import(root.path(), Some(&id), "Neon", &one(src.path(), "vectorcraft", 256)).unwrap_err().why;
         assert!(text.contains("the pack folder is a link"), "{text}");
         assert!(!outside.path().join("moved").join("vectorcraft.png").exists());
         assert!(load(root.path()).is_empty());
@@ -596,7 +622,7 @@ mod tests {
             [r"\\.\pipe\artcraft-test", r"\\.\COM1", "//./pipe/artcraft-test", r"\\?\GLOBALROOT\Device\Null", r"C:\Users\nobody\con.png", "NUL"]
         {
             let files = vec![("photocraft".to_string(), PathBuf::from(device))];
-            let text = import(root.path(), None, "Neon", &files).unwrap_err();
+            let text = import(root.path(), None, "Neon", &files).unwrap_err().why;
             assert!(text.contains("PhotoCraft") && text.contains("not a file"), "{device}: {text}");
         }
         assert!(!is_device_path(Path::new(r"C:\Users\me\icon.png")));
@@ -617,7 +643,7 @@ mod tests {
             let _ = sent.send(import(&packs, None, "Neon", &[("photocraft".to_string(), fifo)]));
         });
         let answer = received.recv_timeout(std::time::Duration::from_secs(10)).expect("the import waited for a pipe");
-        let text = answer.unwrap_err();
+        let text = answer.unwrap_err().why;
         assert!(text.contains("PhotoCraft") && text.contains("not a file"), "{text}");
         assert!(load(root.path()).is_empty());
     }
@@ -627,7 +653,7 @@ mod tests {
         let (src, root) = fixture();
         let big = vec![0u8; 8 * 1024 * 1024 + 1];
         let files = vec![("photocraft".to_string(), file(src.path(), "big.png", &big))];
-        let text = import(root.path(), None, "Neon", &files).unwrap_err();
+        let text = import(root.path(), None, "Neon", &files).unwrap_err().why;
         assert!(text.contains("PhotoCraft"), "{text}");
     }
 

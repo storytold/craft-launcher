@@ -600,14 +600,16 @@ fn run_pack_change(shared: &Shared, paths: &Paths, options: &BackendOptions, cha
         let done = change_on_disk(&root, change);
         // The registry follows the disk when the disk may have changed: after a change that
         // worked, and after any removal, which can write its row and then fail to delete the
-        // folder. A refused import wrote nothing, so the pictures stay as they are.
-        if done.is_ok() || removing.is_some() {
+        // folder. A refused import wrote nothing, so the pictures stay as they are, unless its
+        // undo failed too: then the disk differs from the registry.
+        if done.as_ref().map_or_else(|failure| failure.disk_changed, |_| true) || removing.is_some() {
             artcraft_launcher_core::icons::set_imported(crate::icon_packs::load(&root));
         }
         let gone = removing.filter(|pack| artcraft_launcher_core::icons::label(pack).is_none());
         (done, gone)
     };
     let (done, gone) = done;
+    let done = done.map_err(|failure| failure.why);
     // A removal that failed but took the pack out of the registry still frees the apps that
     // showed it: they go back to their own icon.
     let (pack, result) = match (done, gone) {
@@ -631,7 +633,7 @@ fn run_pack_change(shared: &Shared, paths: &Paths, options: &BackendOptions, cha
 }
 
 /// The pack's id and the answer of a change that is stored on disk.
-fn change_on_disk(root: &std::path::Path, change: PackChange) -> Result<(String, Option<String>), String> {
+fn change_on_disk(root: &std::path::Path, change: PackChange) -> Result<(String, Option<String>), crate::icon_packs::ImportFailure> {
     Ok(match change {
         PackChange::Import { pack, label, files } => {
             let mut named = Vec::new();
@@ -643,7 +645,7 @@ fn change_on_disk(root: &std::path::Path, change: PackChange) -> Result<(String,
                 }
             }
             if !unknown.is_empty() {
-                return Err(unknown.join("\n"));
+                return Err(unknown.join("\n").into());
             }
             let id = crate::icon_packs::import(root, pack.as_deref(), &label, &named)?;
             (id.clone(), Some(id))
@@ -5947,6 +5949,34 @@ prerelease = true
         // pack, so the real machine falls back to the app's own icon. What matters here: the app
         // is asked again at all.
         assert_eq!(applied(&backend.paths, "photocraft").len(), 1, "the app that used the pack was given its icon again");
+    }
+
+    #[test]
+    fn an_import_whose_rollback_failed_reloads_the_registry() {
+        let _turn = crate::icon_packs::registry_turn();
+        let platform = Platform { os: artcraft_launcher_core::Os::Linux, arch: artcraft_launcher_core::Arch::X64 };
+        let dir = tempfile::tempdir().unwrap();
+        let backend = backend(dir.path(), platform, None);
+        let id = store_pack(&backend.paths, "Kept");
+        backend.load_icon_packs();
+        // A folder where `vectorcraft.png` must go makes its write fail, and the undo cannot
+        // delete a folder as a file: the import fails and the disk is not as it was.
+        let slug = id.trim_start_matches(artcraft_launcher_core::IMPORTED_PREFIX);
+        std::fs::create_dir_all(backend.paths.icon_packs().join(slug).join("vectorcraft.png")).unwrap();
+        let before = artcraft_launcher_core::icons::generation();
+        let source = |name: &str, shade: u8| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, crate::icon_packs::test_png(256, 256, [shade, 2, 3])).unwrap();
+            path.to_string_lossy().into_owned()
+        };
+        let files = vec![("photocraft".to_string(), source("new.png", 1)), ("vectorcraft".to_string(), source("v.png", 9))];
+        let change = PackChange::Import { pack: Some(id), label: "Renamed".into(), files };
+        let failure = run_pack_change(&backend.shared, &backend.paths, &BackendOptions::default(), change).unwrap_err();
+        assert!(failure.contains("couldn't restore"), "the rollback really failed: {failure}");
+        assert_ne!(artcraft_launcher_core::icons::generation(), before, "the registry was read from disk again");
+        let on_disk = crate::icon_packs::load(&backend.paths.icon_packs());
+        let listed: Vec<_> = artcraft_launcher_core::icons::imported_packs().iter().map(|p| (p.id.to_string(), p.label.to_string())).collect();
+        assert_eq!(listed, on_disk.iter().map(|p| (p.id.to_string(), p.label.to_string())).collect::<Vec<_>>());
     }
 
     #[test]
