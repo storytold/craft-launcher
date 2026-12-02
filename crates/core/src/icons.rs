@@ -11,8 +11,11 @@
 //!
 //! Packs a user imports at run time sit beside the bundled ones in one [`Registry`]. An imported
 //! pack's id starts with [`IMPORTED_PREFIX`], so it can never collide with a bundled folder name.
-//! The process-wide registry is replaced as a whole by [`set_imported`]; [`generation`] changes
-//! each time, so a cache keyed by it never serves stale artwork.
+//! The process-wide registry is replaced part by part by [`set_imported`] and [`set_locked`];
+//! [`generation`] changes each time, so a cache keyed by it never serves stale artwork.
+//!
+//! The reserved pack [`LOCKED_PACK`] is no pack the user can pick: it serves the snapshot picture
+//! of each app whose icon is locked, and no listing shows it.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -26,6 +29,10 @@ include!(concat!(env!("OUT_DIR"), "/icon_packs.rs"));
 
 /// The id prefix every imported pack carries.
 pub const IMPORTED_PREFIX: &str = "imported/";
+
+/// The reserved id under which a locked app's snapshot picture is served. It is hidden: no listing
+/// and no picker shows it, and `artwork` and `has_artwork` answer it from the lock snapshots.
+pub const LOCKED_PACK: &str = "locked";
 
 /// The longest slug [`slug_for`] returns.
 const MAX_SLUG: usize = 40;
@@ -114,11 +121,29 @@ pub struct ImportedPack {
 #[derive(Clone, Debug, Default)]
 pub struct Registry {
     imported: Vec<ImportedPack>,
+    /// `(app id, PNG bytes)` of each locked app's snapshot, served as [`LOCKED_PACK`].
+    locked: Vec<(String, Arc<[u8]>)>,
 }
 
 impl Registry {
     pub fn new(imported: Vec<ImportedPack>) -> Self {
-        Self { imported }
+        Self { imported, locked: Vec::new() }
+    }
+
+    /// The registry with these lock snapshots, `(app id, PNG bytes)`.
+    pub fn with_locked(mut self, locked: Vec<(String, Arc<[u8]>)>) -> Self {
+        self.locked = locked;
+        self
+    }
+
+    /// Replace the imported packs and keep the lock snapshots.
+    pub fn replace_imported(&mut self, imported: Vec<ImportedPack>) {
+        self.imported = imported;
+    }
+
+    /// Replace the lock snapshots and keep the imported packs.
+    pub fn replace_locked(&mut self, locked: Vec<(String, Arc<[u8]>)>) {
+        self.locked = locked;
     }
 
     /// Every pack: bundled in `packs.tsv` order, then imported in their order.
@@ -146,6 +171,10 @@ impl Registry {
         if let Some((_, _, png, svg)) = ARTWORK.iter().find(|(pack, drawn_for, _, _)| *pack == id && *drawn_for == app) {
             return Some(Artwork { png: PngBytes::Static(png), svg: Some(svg) });
         }
+        if id == LOCKED_PACK {
+            let (_, png) = self.locked.iter().find(|(locked_for, _)| locked_for == app)?;
+            return Some(Artwork { png: PngBytes::Shared(Arc::clone(png)), svg: None });
+        }
         let pack = self.imported.iter().find(|p| p.id == id)?;
         let (_, png) = pack.art.iter().find(|(drawn_for, _)| drawn_for == app)?;
         Some(Artwork { png: PngBytes::Shared(Arc::clone(png)), svg: None })
@@ -159,7 +188,9 @@ impl Registry {
 
     /// Whether the pack `id` holds artwork for `app`.
     pub fn has_artwork(&self, app: &str, id: &str) -> bool {
-        bundled_holds(app, id) || self.imported.iter().any(|p| p.id == id && imported_holds(p, app))
+        bundled_holds(app, id)
+            || (id == LOCKED_PACK && self.locked.iter().any(|(locked_for, _)| locked_for == app))
+            || self.imported.iter().any(|p| p.id == id && imported_holds(p, app))
     }
 
     /// Whether any pack holds artwork for `app`.
@@ -176,20 +207,28 @@ fn imported_holds(pack: &ImportedPack, app: &str) -> bool {
     pack.art.iter().any(|(drawn_for, _)| drawn_for == app)
 }
 
-static REGISTRY: RwLock<Registry> = RwLock::new(Registry { imported: Vec::new() });
+static REGISTRY: RwLock<Registry> = RwLock::new(Registry { imported: Vec::new(), locked: Vec::new() });
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 fn current<T>(read: impl FnOnce(&Registry) -> T) -> T {
     read(&REGISTRY.read().unwrap_or_else(PoisonError::into_inner))
 }
 
-/// Replace the imported packs of the process-wide registry. Changes [`generation`].
+/// Replace the imported packs of the process-wide registry and keep the locks. Changes
+/// [`generation`].
 pub fn set_imported(packs: Vec<ImportedPack>) {
-    *REGISTRY.write().unwrap_or_else(PoisonError::into_inner) = Registry::new(packs);
+    REGISTRY.write().unwrap_or_else(PoisonError::into_inner).replace_imported(packs);
     GENERATION.fetch_add(1, Ordering::SeqCst);
 }
 
-/// How many times [`set_imported`] ran. A cache of decoded artwork keys on it.
+/// Replace the lock snapshots of the process-wide registry, `(app id, PNG bytes)`, and keep the
+/// imported packs. Changes [`generation`].
+pub fn set_locked(locked: Vec<(String, Arc<[u8]>)>) {
+    REGISTRY.write().unwrap_or_else(PoisonError::into_inner).replace_locked(locked);
+    GENERATION.fetch_add(1, Ordering::SeqCst);
+}
+
+/// How many times [`set_imported`] or [`set_locked`] ran. A cache of decoded artwork keys on it.
 pub fn generation() -> u64 {
     GENERATION.load(Ordering::SeqCst)
 }
@@ -236,6 +275,12 @@ pub fn has_artwork(app: &str, id: &str) -> bool {
 /// Whether any pack holds artwork for `app`.
 pub fn has_packs(app: &str) -> bool {
     current(|r| r.has_packs(app))
+}
+
+/// Whether the artwork under the pack `id` can change while the launcher runs: an imported pack,
+/// or the locked pictures. A cache of decoded artwork keys such an id on [`generation`].
+pub fn changes_at_run_time(id: &str) -> bool {
+    is_imported(id) || id == LOCKED_PACK
 }
 
 /// Whether `slug` is a name Windows reserves for a device (`con`, `prn`, `aux`, `nul`, `com1` to
@@ -474,6 +519,44 @@ mod tests {
         assert!(registry.artwork("wordcraft", "imported/neon").is_none());
         // Bundled packs stay first and stay offered.
         assert!(!registry.packs()[0].is_imported());
+    }
+
+    #[test]
+    fn a_locked_picture_is_served_as_its_own_hidden_pack() {
+        let png: Arc<[u8]> = vec![1, 2, 3].into();
+        let registry = Registry::new(Vec::new()).with_locked(vec![("photocraft".into(), Arc::clone(&png))]);
+        let art = registry.artwork("photocraft", LOCKED_PACK).expect("the snapshot");
+        assert_eq!(art.png.as_ref(), &*png);
+        assert!(art.svg.is_none());
+        assert!(registry.has_artwork("photocraft", LOCKED_PACK));
+        assert!(!registry.has_artwork("vectorcraft", LOCKED_PACK));
+        assert!(registry.packs().iter().all(|p| &*p.id != LOCKED_PACK));
+        assert!(registry.imported_packs().iter().all(|p| &*p.id != LOCKED_PACK));
+        assert!(registry.packs_for("photocraft").iter().all(|p| &*p.id != LOCKED_PACK));
+        assert!(registry.pack(LOCKED_PACK).is_none() && registry.label(LOCKED_PACK).is_none());
+        // An app that only a lock holds a picture for has no packs to choose from.
+        let only_lock = Registry::new(Vec::new()).with_locked(vec![("wordcraft".into(), png)]);
+        assert!(!only_lock.has_packs("wordcraft"));
+    }
+
+    #[test]
+    fn replacing_one_part_of_the_registry_keeps_the_other() {
+        let png: Arc<[u8]> = vec![1, 2, 3].into();
+        let imported = ImportedPack { id: "imported/neon".into(), label: "Neon".into(), art: vec![("photocraft".into(), Arc::clone(&png))] };
+        let mut registry = Registry::new(vec![imported]).with_locked(vec![("photocraft".into(), png)]);
+        registry.replace_imported(Vec::new());
+        assert!(registry.has_artwork("photocraft", LOCKED_PACK));
+        assert!(registry.imported_packs().is_empty());
+        let mut registry = Registry::new(vec![ImportedPack { id: "imported/neon".into(), label: "Neon".into(), art: Vec::new() }])
+            .with_locked(vec![("photocraft".into(), vec![1].into())]);
+        registry.replace_locked(Vec::new());
+        assert!(!registry.has_artwork("photocraft", LOCKED_PACK));
+        assert_eq!(registry.imported_packs().len(), 1);
+    }
+
+    #[test]
+    fn no_bundled_pack_takes_a_reserved_id() {
+        assert!(PACKS.iter().all(|p| p.id != LOCKED_PACK && !is_imported(p.id)));
     }
 
     #[test]

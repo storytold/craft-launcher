@@ -67,10 +67,14 @@ pub fn forget_stale_imported(ctx: &egui::Context) {
 }
 
 /// The image URI of an app's picture in a pack. Only an imported pack's pictures can change under
-/// one id, so only its URI carries the registry's generation; the bundled packs' textures stay
-/// loaded when an import bumps it.
+/// one id (see `icons::changes_at_run_time`), so only its URI carries the registry's generation;
+/// the bundled packs' textures stay loaded when an import or a lock bumps it.
 fn pack_uri(pack: &str, id: &str, generation: u64) -> String {
-    if icons::is_imported(pack) { format!("bytes://app-icons/{pack}/{id}.png?v={generation}") } else { format!("bytes://app-icons/{pack}/{id}.png") }
+    if icons::changes_at_run_time(pack) {
+        format!("bytes://app-icons/{pack}/{id}.png?v={generation}")
+    } else {
+        format!("bytes://app-icons/{pack}/{id}.png")
+    }
 }
 
 /// The app's own icon, as its release ships it.
@@ -237,6 +241,7 @@ pub(crate) fn nightly_icon(ui: &mut egui::Ui, id: &str, name: &str, size: f32) {
 #[cfg(test)]
 mod tests {
     use super::{desaturate, nightly_app, nightly_icon_revision, pack_uri};
+    use artcraft_launcher_core::LOCKED_PACK;
 
     #[test]
     fn nightly_icon_falls_back_to_bundled_or_app_icon_when_unactivated() {
@@ -261,5 +266,9 @@ mod tests {
     fn only_an_imported_packs_picture_changes_its_address_with_the_generation() {
         assert_eq!(pack_uri("initial-icons/dark", "photocraft", 1), pack_uri("initial-icons/dark", "photocraft", 2));
         assert_ne!(pack_uri("imported/neon", "photocraft", 1), pack_uri("imported/neon", "photocraft", 2));
+    }
+    #[test]
+    fn a_locked_picture_gets_a_new_uri_after_a_change() {
+        assert_ne!(pack_uri(LOCKED_PACK, "photocraft", 1), pack_uri(LOCKED_PACK, "photocraft", 2));
     }
 }
