@@ -46,10 +46,13 @@ fn remove_file_quiet(path: &Path) -> std::io::Result<()> {
 /// caller rewrites it from nothing.
 fn read_rows(root: &Path) -> Result<Vec<(String, String)>, String> {
     let path = root.join(REGISTRY);
-    let text = match read_capped(&path, MAX_REGISTRY) {
+    // Only a registry that is not there is empty; whatever else sits at the path is an error.
+    if matches!(std::fs::symlink_metadata(&path), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+        return Ok(Vec::new());
+    }
+    let text = match read_regular(&path, MAX_REGISTRY) {
         Ok(Some(bytes)) => String::from_utf8_lossy(&bytes).into_owned(),
         Ok(None) => return Err(format!("{} is longer than {MAX_REGISTRY} bytes", path.display())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(format!("couldn't read {} ({e})", path.display())),
     };
     let mut rows: Vec<(String, String)> = Vec::new();
@@ -708,6 +711,32 @@ mod tests {
         assert!(load(root.path()).is_empty());
         assert_eq!(std::fs::read(&registry).unwrap(), big);
         assert!(pack_folders(root.path()).is_empty());
+    }
+
+    #[test]
+    fn a_registry_that_is_a_folder_is_an_error_not_an_empty_list() {
+        let (src, root) = fixture();
+        let registry = root.path().join(REGISTRY);
+        std::fs::create_dir(&registry).unwrap();
+        assert!(read_rows(root.path()).is_err());
+        assert!(import(root.path(), None, "Neon", &one(src.path(), "photocraft", 128)).is_err());
+        assert!(registry.is_dir());
+        assert!(pack_folders(root.path()).iter().all(|name| name == REGISTRY));
+    }
+
+    #[cfg(all(unix, not(target_vendor = "apple")))]
+    #[test]
+    fn a_registry_that_is_a_fifo_does_not_block() {
+        let root = tempfile::tempdir().unwrap();
+        let fifo = root.path().join(REGISTRY);
+        rustix::fs::mknodat(rustix::fs::CWD, fifo.as_path(), rustix::fs::FileType::Fifo, rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR, 0).unwrap();
+        let (sent, received) = std::sync::mpsc::channel();
+        let packs = root.path().to_path_buf();
+        std::thread::spawn(move || {
+            let _ = sent.send(read_rows(&packs));
+        });
+        let answer = received.recv_timeout(std::time::Duration::from_secs(10)).expect("the registry read waited for a pipe");
+        assert!(answer.is_err());
     }
 
     #[test]
