@@ -366,7 +366,7 @@ mod tests {
             assert!(ids.insert(pack.id), "{} is listed twice", pack.id);
             assert!(labels.insert(pack.label), "{} is used by two packs", pack.label);
             assert!(!pack.label.is_empty(), "{} has no label", pack.id);
-            assert!(packs_for("photocraft").iter().any(|p| &*p.id == pack.id), "{} holds no artwork for PhotoCraft", pack.id);
+            assert!(SUITE.iter().any(|app| artwork(app.id, pack.id).is_some()), "{} holds no artwork for any app", pack.id);
             for app in &SUITE {
                 let Some(art) = artwork(app.id, pack.id) else { continue };
                 assert!(art.svg.is_some_and(|svg| svg.contains("<svg")), "{} {}: the SVG isn't one", pack.id, app.id);
@@ -374,6 +374,15 @@ mod tests {
             }
         }
         assert!(pack("no-such-pack").is_none());
+    }
+
+    /// `default` is what a saved choice reads back as `IconStyle::Default`, so a bundled pack with
+    /// that id could never be chosen again after a restart. `build.rs` refuses such a folder.
+    #[test]
+    fn no_bundled_pack_is_called_default() {
+        for pack in PACKS {
+            assert_ne!(pack.id, crate::catalog::ICON_STYLE_DEFAULT, "a bundled pack may not be called `default`");
+        }
     }
 
     /// A file named after something that isn't an app would be bundled for nothing, while the app

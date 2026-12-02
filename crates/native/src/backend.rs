@@ -173,6 +173,9 @@ struct Shared {
     nightly_detection_observer: Mutex<Option<ReviewDetectionHook>>,
     #[cfg(test)]
     nightly_catalog_fixture: Mutex<Option<Feed>>,
+    /// Every icon a test's stub machine was asked to apply, in order (app id, style).
+    #[cfg(test)]
+    icon_log: Mutex<Vec<(String, IconStyle)>>,
     download_sizes: Mutex<HashMap<String, DownloadSize>>,
     installed: Mutex<HashMap<String, Installed>>,
     jobs: Mutex<HashMap<String, Arc<Stop>>>,
@@ -285,6 +288,13 @@ impl Drop for JobGuard {
 const SYSTEM_KINDS_FOR: Duration = Duration::from_secs(60);
 
 impl Shared {
+    /// [`HostDetection::apply_icon`], with a test's calls kept in `icon_log`.
+    fn apply_icon(&self, app: &CraftApp, style: &IconStyle, installed: Option<&Installed>, paths: &Paths) -> Result<(), String> {
+        #[cfg(test)]
+        self.icon_log.lock().unwrap_or_else(PoisonError::into_inner).push((app.id.to_owned(), style.clone()));
+        self.host.apply_icon(app, style, installed, paths)
+    }
+
     fn job_key(&self, app: &str) -> String {
         if self.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly { format!("nightly:{app}") } else { app.to_owned() }
     }
@@ -537,33 +547,39 @@ enum PackChange {
 }
 
 /// Gives each of `wanted` the icon of its style on the desktop and returns the first failure.
-fn apply_icons_to(shared: &Shared, paths: &Paths, options: &BackendOptions, wanted: Vec<&CraftApp>) -> Option<String> {
+/// Takes [`ICON_APPLY`] and reads the settings once it holds it, so the last request to run
+/// applies the style the settings hold then. Callers must not hold `PACK_CHANGE`.
+fn apply_icons_to(shared: &Shared, paths: &Paths, wanted: Vec<&CraftApp>) -> Option<String> {
+    let _apply = ICON_APPLY.lock().unwrap_or_else(PoisonError::into_inner);
+    let options = shared.options.lock().unwrap_or_else(PoisonError::into_inner).clone();
     let mut failed: Option<String> = None;
     // Only built if detection hasn't reached an app yet, so the usual pass costs nothing.
     let mut snapshot: Option<crate::detect::Snapshot> = None;
-    for app in wanted {
-        let installed = {
-            let known = shared.installed.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
-            match known {
-                Some(inst) => Some(inst),
-                None => {
-                    let snapshot = snapshot.get_or_insert_with(|| shared.host.snapshot());
-                    let manifest = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).clone();
-                    shared.host.detect(app, &manifest, snapshot)
+    crate::app_icons::batch(|| {
+        for app in wanted {
+            let installed = {
+                let known = shared.installed.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
+                match known {
+                    Some(inst) => Some(inst),
+                    None => {
+                        let snapshot = snapshot.get_or_insert_with(|| shared.host.snapshot());
+                        let manifest = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                        shared.host.detect(app, &manifest, snapshot)
+                    }
                 }
+            };
+            // Nothing on the desktop to change for an app that isn't there. The icon theme is
+            // the exception: writing it now means the app looks right the moment it lands.
+            if installed.is_none() && !cfg!(any(target_os = "linux", target_os = "freebsd")) {
+                continue;
             }
-        };
-        // Nothing on the desktop to change for an app that isn't there. The icon theme is
-        // the exception: writing it now means the app looks right the moment it lands.
-        if installed.is_none() && !cfg!(any(target_os = "linux", target_os = "freebsd")) {
-            continue;
+            let style = options.icon_styles.get(app.id).cloned().unwrap_or_default();
+            if let Err(e) = shared.apply_icon(app, &style, installed.as_ref(), paths) {
+                log::warn!("{}: couldn't change the icon: {e}", app.name);
+                failed.get_or_insert(e);
+            }
         }
-        let style = options.icon_styles.get(app.id).cloned().unwrap_or_default();
-        if let Err(e) = shared.host.apply_icon(app, &style, installed.as_ref(), paths) {
-            log::warn!("{}: couldn't change the icon: {e}", app.name);
-            failed.get_or_insert(e);
-        }
-    }
+    });
     failed
 }
 
@@ -602,7 +618,7 @@ fn run_pack_change(shared: &Shared, paths: &Paths, options: &BackendOptions, cha
     if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable {
         let apps = artcraft_launcher_core::icons::apps_using(&pack, &options.icon_styles);
         let wanted = apps.iter().filter_map(|id| CraftApp::by_id(id)).collect();
-        let failure = apply_icons_to(shared, paths, options, wanted);
+        let failure = apply_icons_to(shared, paths, wanted);
         return match result {
             Ok(answer) => Ok(finish_pack_change(shared, answer, failure)),
             Err(why) => {
@@ -739,6 +755,8 @@ impl NativeBackend {
             nightly_detection_observer: Mutex::new(None),
             #[cfg(test)]
             nightly_catalog_fixture: Mutex::new(None),
+            #[cfg(test)]
+            icon_log: Mutex::new(Vec::new()),
             events: Mutex::new(Vec::new()),
             reporting: Mutex::new(()),
             system: Mutex::new(None),
@@ -1517,8 +1535,11 @@ impl NativeBackend {
                     match &existing {
                         Some(inst) => {
                             // Our icon goes away with the app: nothing of ours is left behind.
-                            if let Err(e) = shared.host.apply_icon(app, &IconStyle::Default, Some(inst), &paths) {
-                                log::warn!("{}: couldn't take the icon away: {e}", app.name);
+                            {
+                                let _apply = ICON_APPLY.lock().unwrap_or_else(PoisonError::into_inner);
+                                if let Err(e) = shared.apply_icon(app, &IconStyle::Default, Some(inst), &paths) {
+                                    log::warn!("{}: couldn't take the icon away: {e}", app.name);
+                                }
                             }
                             install::uninstall(app, inst, record.as_ref(), &paths, &stop, &mut phase).map(|()| {
                                 let mut m = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1587,14 +1608,17 @@ impl NativeBackend {
                 };
                 // Give the app the icon the user picked for it, on the desktop as well as in the
                 // launcher. This never fails the job: a machine that won't take the icon still has
-                // the app. Developer Builds keep their own artwork.
+                // the app. Developer Builds keep their own artwork. An uninstall that left the app
+                // in place (it failed or was cancelled) gets its icon back too.
                 if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable
-                    && !uninstall
                     && !launching
                     && let Some(found) = &found
                 {
-                    let style = options.icon_styles.get(app.id).cloned().unwrap_or_default();
-                    if let Err(e) = shared.host.apply_icon(app, &style, Some(found), &paths) {
+                    // The settings as they are now, not as they were when the job started: a job
+                    // can run for minutes, and a style chosen meanwhile has already been applied.
+                    let _apply = ICON_APPLY.lock().unwrap_or_else(PoisonError::into_inner);
+                    let style = shared.options.lock().unwrap_or_else(PoisonError::into_inner).icon_styles.get(app.id).cloned().unwrap_or_default();
+                    if let Err(e) = shared.apply_icon(app, &style, Some(found), &paths) {
                         log::warn!("{}: couldn't change the icon: {e}", app.name);
                     }
                 }
@@ -1687,20 +1711,7 @@ impl NativeBackend {
         }
         let shared = self.shared.clone();
         let paths = self.paths.clone();
-        let options = self.options();
-        let single = match apps.as_slice() {
-            [one] => Some(one.clone()),
-            _ => None,
-        };
-        std::thread::spawn(move || {
-            let wanted: Vec<&CraftApp> = if apps.is_empty() {
-                artcraft_launcher_core::hosted_catalog::apps().iter().collect()
-            } else {
-                apps.iter().filter_map(|id| CraftApp::by_id(id)).collect()
-            };
-            let failed = apply_icons_to(&shared, &paths, &options, wanted);
-            shared.emit(Event::IconsApplied { app: single, result: failed.map_or(Ok(()), Err) });
-        });
+        std::thread::spawn(move || apply_icons_now(&shared, &paths, &apps));
     }
 
     /// Imports into a pack or removes one, on its own thread. It then reloads the packs, tells
@@ -3646,6 +3657,27 @@ fn load_feed(paths: &Paths) -> Option<Feed> {
     Feed::parse(&body)
 }
 
+/// Held while the desktop's icon of an app changes, so changes land one at a time and the last
+/// one to run reads the settings as they are then. Lock order: never taken while `PACK_CHANGE`
+/// (the icon-pack registry change lock) is held.
+static ICON_APPLY: Mutex<()> = Mutex::new(());
+
+/// The work of [`NativeBackend::apply_icons`], on the calling thread. `apps` is empty for every
+/// app the user chose a style for.
+fn apply_icons_now(shared: &Shared, paths: &Paths, apps: &[String]) {
+    let single = match apps {
+        [one] => Some(one.clone()),
+        _ => None,
+    };
+    let wanted: Vec<&CraftApp> = if apps.is_empty() {
+        artcraft_launcher_core::hosted_catalog::apps().iter().collect()
+    } else {
+        apps.iter().filter_map(|id| CraftApp::by_id(id)).collect()
+    };
+    let failed = apply_icons_to(shared, paths, wanted);
+    shared.emit(Event::IconsApplied { app: single, result: failed.map_or(Ok(()), Err) });
+}
+
 /// The machine's real architecture: an x64 launcher on Windows on ARM should still pick ARM64
 /// builds.
 fn native_platform() -> Option<Platform> {
@@ -4478,6 +4510,7 @@ mod tests {
             nightly_detection_observer: Mutex::new(None),
             #[cfg(test)]
             nightly_catalog_fixture: Mutex::new(None),
+            icon_log: Mutex::new(Vec::new()),
             events: Mutex::new(Vec::new()),
             reporting: Mutex::new(()),
             system: Mutex::new(None),
@@ -6101,6 +6134,122 @@ prerelease = true
                 assert!(matches!(plan, Some((_, 3))), "{plan:?}");
             }
             assert_eq!(backend.download_size(APP), plan);
+        }
+    }
+
+    mod icons {
+        use super::*;
+
+        fn pack_a() -> IconStyle {
+            IconStyle::Pack("pack-a".into())
+        }
+
+        /// A backend whose stub machine has [`APP`] installed and whose settings give it `style`.
+        fn icon_backend(root: &std::path::Path, style: IconStyle) -> NativeBackend {
+            let mut backend = backend(root, native_platform().unwrap_or(Platform { os: Os::Linux, arch: Arch::X64 }), None);
+            let shared = Arc::get_mut(&mut backend.shared).unwrap();
+            shared.host =
+                HostDetection::Stub(Arc::new(|app: &CraftApp| (app.id == APP).then(|| copy_of("0.4.0", InstallSource::Launcher, "/opt/photocraft"))));
+            shared.options.lock().unwrap().icon_styles.insert(APP.into(), style);
+            backend
+        }
+
+        fn icon_calls(backend: &NativeBackend) -> Vec<IconStyle> {
+            backend.shared.icon_log.lock().unwrap().iter().filter(|(app, _)| app == APP).map(|(_, style)| style.clone()).collect()
+        }
+
+        /// An apply that started while the settings held a style, and runs after they changed, gives
+        /// the app the style the settings hold now.
+        #[test]
+        fn a_later_style_wins_over_a_request_that_started_earlier() {
+            let dir = tempfile::tempdir().unwrap();
+            let backend = icon_backend(dir.path(), pack_a());
+            let held = ICON_APPLY.lock().unwrap();
+            let (shared, paths) = (backend.shared.clone(), backend.paths.clone());
+            let earlier = std::thread::spawn(move || apply_icons_now(&shared, &paths, &[APP.to_string()]));
+            // Let the earlier request start and reach the lock.
+            std::thread::sleep(Duration::from_millis(300));
+            backend.shared.options.lock().unwrap().icon_styles.insert(APP.into(), IconStyle::Default);
+            drop(held);
+            earlier.join().unwrap();
+            assert_eq!(icon_calls(&backend).last(), Some(&IconStyle::Default), "{:?}", icon_calls(&backend));
+        }
+
+        /// Two requests in a row, the settings changed between them: the app ends with the later
+        /// style, whichever request reaches the lock first.
+        #[test]
+        fn two_requests_in_a_row_end_with_the_later_style() {
+            let dir = tempfile::tempdir().unwrap();
+            let backend = icon_backend(dir.path(), pack_a());
+            let held = ICON_APPLY.lock().unwrap();
+            let request = |backend: &NativeBackend| {
+                let (shared, paths) = (backend.shared.clone(), backend.paths.clone());
+                std::thread::spawn(move || apply_icons_now(&shared, &paths, &[APP.to_string()]))
+            };
+            let first = request(&backend);
+            std::thread::sleep(Duration::from_millis(300));
+            backend.shared.options.lock().unwrap().icon_styles.insert(APP.into(), IconStyle::Default);
+            let second = request(&backend);
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+            first.join().unwrap();
+            second.join().unwrap();
+            let calls = icon_calls(&backend);
+            assert_eq!(calls.len(), 2, "{calls:?}");
+            assert_eq!(calls.last(), Some(&IconStyle::Default), "{calls:?}");
+        }
+
+        /// Stops `backend`'s jobs at the door, so a test can change things while one is admitted.
+        type Held = Arc<Mutex<Vec<Box<dyn FnOnce() + Send>>>>;
+
+        fn hold_jobs(backend: &mut NativeBackend) -> Held {
+            let held = Held::default();
+            backend.spawn = Arc::new({
+                let held = held.clone();
+                move |work| held.lock().unwrap().push(work)
+            });
+            held
+        }
+
+        /// An install or update that ends gives the app the style the settings hold then, not the one
+        /// they held when it started.
+        #[test]
+        fn an_update_that_ends_applies_the_style_chosen_meanwhile() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut backend = icon_backend(dir.path(), pack_a());
+            let held = hold_jobs(&mut backend);
+            backend.send(Command::Install { app: APP.into() });
+            backend.shared.options.lock().unwrap().icon_styles.insert(APP.into(), IconStyle::Default);
+            let work: Vec<_> = held.lock().unwrap().drain(..).collect();
+            assert_eq!(work.len(), 1);
+            for w in work {
+                w();
+            }
+            assert_eq!(icon_calls(&backend).last(), Some(&IconStyle::Default), "{:?}", icon_calls(&backend));
+        }
+
+        /// An uninstall that fails leaves the app in place, so it gets the style the settings hold
+        /// back after the uninstall took it away.
+        #[test]
+        fn a_failed_uninstall_gives_the_chosen_icon_back() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut backend = icon_backend(dir.path(), pack_a());
+            let held = hold_jobs(&mut backend);
+            backend.shared.installed.lock().unwrap().insert(APP.into(), copy_of("0.4.0", InstallSource::Launcher, "/nonexistent/photocraft"));
+            backend.send(Command::Uninstall { app: APP.into() });
+            let work: Vec<_> = held.lock().unwrap().drain(..).collect();
+            assert_eq!(work.len(), 1);
+            for w in work {
+                w();
+            }
+            let finished = backend.poll().into_iter().find_map(|e| match e {
+                Event::JobFinished { app, result } if app == APP => Some(result),
+                _ => None,
+            });
+            assert!(matches!(finished, Some(Err(_))), "the uninstall must fail for this test: {finished:?}");
+            let calls = icon_calls(&backend);
+            assert_eq!(calls.first(), Some(&IconStyle::Default), "{calls:?}");
+            assert_eq!(calls.last(), Some(&pack_a()), "{calls:?}");
         }
     }
 
