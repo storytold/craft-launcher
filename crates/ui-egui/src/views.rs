@@ -1575,7 +1575,8 @@ impl LauncherUi {
                     }
                     ui.separator();
                 }
-                for style in IconStyle::all() {
+                // Only the packs with a picture for this app: another one would change nothing.
+                for style in std::iter::once(IconStyle::Default).chain(entry.app.icon_styles()) {
                     if ui.selectable_label(current == style, crate::icons::icon_style_label(&style)).clicked() && current != style {
                         self.settings.set_app_icon(entry.app, style);
                         ui.close();

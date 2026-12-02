@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use artcraft_launcher_core::icons::{self, ImportedPack};
 use artcraft_launcher_core::protocol::{Backend, Capabilities, Command, Event};
-use artcraft_launcher_core::{Arch, Os, Platform};
+use artcraft_launcher_core::status::InstallSource;
+use artcraft_launcher_core::{Arch, Installed, Os, Platform, version};
 use artcraft_launcher_ui_egui::{Host, LauncherUi, Settings};
 use egui::accesskit::Role;
 use egui_kittest::Harness;
@@ -679,5 +680,55 @@ fn thirty_two_packs_stay_inside_the_settings_panel() {
     h.get_by_role_and_label(Role::Button, &last).click();
     h.run_steps(3);
     assert_eq!(h.state().as_ref().unwrap().settings.icon_style, artcraft_launcher_core::IconStyle::Pack("imported/p31".into()));
+    icons::set_imported(Vec::new());
+}
+
+fn installed(app: &str) -> Event {
+    let name = artcraft_launcher_core::CraftApp::by_id(app).map_or(app, |a| a.name);
+    Event::Detected {
+        app: app.into(),
+        installed: Some(Installed {
+            version: version::parse("0.4.0"),
+            source: InstallSource::MacApp,
+            location: format!("/Applications/{name}.app"),
+            package: None,
+            externally_managed: false,
+            origin: None,
+            installation: None,
+        }),
+    }
+}
+
+/// Opens the "App icon" submenu of `app`'s menu.
+fn open_app_icon_menu(h: &mut H, app: &str) {
+    let more = format!("More actions for {app}");
+    h.get_by_label(&more).scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label(&more).click();
+    h.run_steps(3);
+    h.get_by_label("App icon").click();
+    h.run_steps(3);
+}
+
+#[test]
+fn an_apps_menu_lists_only_packs_with_its_picture() {
+    let _turn = serial();
+    let (mut h, _sent, told) = harness_with(Settings { notify: false, ..Default::default() });
+    let pack = |id: &str, label: &str, app: &str| ImportedPack { id: id.into(), label: label.into(), art: vec![(app.into(), Arc::from(&[][..]))] };
+    icons::set_imported(vec![pack("imported/photo", "Photo only", "photocraft"), pack("imported/light", "Light only", "lightcraft")]);
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    told.borrow_mut().extend([installed("photocraft"), installed("lightcraft")]);
+    h.run_steps(4);
+    open_app_icon_menu(&mut h, "LightCraft");
+    assert!(h.query_by_label("Light only").is_some(), "LightCraft's menu lists the pack that has its picture");
+    assert!(h.query_by_label("Photo only").is_none(), "LightCraft's menu lists a pack with no picture for it");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    open_app_icon_menu(&mut h, "PhotoCraft");
+    assert!(h.query_by_label("Photo only").is_some(), "PhotoCraft's menu lists the pack that has its picture");
+    assert!(h.query_by_label("Light only").is_none(), "PhotoCraft's menu lists a pack with no picture for it");
     icons::set_imported(Vec::new());
 }
