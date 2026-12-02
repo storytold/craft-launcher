@@ -152,6 +152,9 @@ enum Admission {
 struct Shared {
     /// Immutable: Configure cannot turn the stable backend into a nightly installer.
     channel: artcraft_launcher_core::nightly::InstallChannel,
+    /// Lets a Developer Builds backend of a UI test change packs; see [`Shared::packs_changeable`].
+    #[cfg(any(test, feature = "test-support"))]
+    offline_pack_changes: std::sync::atomic::AtomicBool,
     host: HostDetection,
     events: Mutex<Vec<Event>>,
     /// Held while an app's latest release or installed copy changes and its [`Event::Installable`]
@@ -428,6 +431,17 @@ impl Shared {
     /// Whether some copy of `app` is installed (as last detected).
     fn has_copy(&self, app: &CraftApp) -> bool {
         self.installed.lock().unwrap_or_else(PoisonError::into_inner).contains_key(app.id)
+    }
+
+    /// Whether this backend may change the process's icon packs: only the Stable one, which owns
+    /// the registry. A UI test's offline backend (it is a Developer Builds one, so no desktop icon
+    /// is touched) opts in through [`test_support::icon_pack_backend`].
+    fn packs_changeable(&self) -> bool {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.offline_pack_changes.load(std::sync::atomic::Ordering::Relaxed) {
+            return true;
+        }
+        self.channel == artcraft_launcher_core::nightly::InstallChannel::Stable
     }
 
     fn emit(&self, event: Event) {
@@ -752,6 +766,8 @@ impl NativeBackend {
 
         let shared = Arc::new(Shared {
             channel,
+            #[cfg(any(test, feature = "test-support"))]
+            offline_pack_changes: std::sync::atomic::AtomicBool::new(false),
             host: HostDetection::System,
             #[cfg(test)]
             nightly_detection_observer: Mutex::new(None),
@@ -1721,6 +1737,12 @@ impl NativeBackend {
     /// [`Event::IconPacksChanged`] with the command's `request`: the pack's id after an import,
     /// `None` after a removal, the reason when it failed.
     fn change_icon_packs(&self, request: u64, change: PackChange) {
+        // The pack registry is the process's, kept for the Stable window; a Developer Builds
+        // backend must not replace it, so it answers before it takes a lock or reads the disk.
+        if !self.shared.packs_changeable() {
+            self.shared.emit(Event::IconPacksChanged { request: Some(request), result: Err("Developer Builds keep their own icons.".into()) });
+            return;
+        }
         let shared = self.shared.clone();
         let paths = self.paths.clone();
         let options = self.options();
@@ -4003,7 +4025,7 @@ impl Backend for NativeBackend {
             self_update: self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable && self.launcher_update_job().is_some(),
             desktop_shortcuts: self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable
                 && matches!(self.platform.map(|p| p.os), Some(Os::Windows)),
-            import_icon_packs: true,
+            import_icon_packs: self.shared.packs_changeable(),
         }
     }
 
@@ -4508,6 +4530,7 @@ mod tests {
     pub(super) fn shared() -> Shared {
         Shared {
             channel: artcraft_launcher_core::nightly::InstallChannel::Stable,
+            offline_pack_changes: std::sync::atomic::AtomicBool::new(false),
             host: HostDetection::Stub(Arc::new(|_| None)),
             nightly_detection_observer: Mutex::new(None),
             #[cfg(test)]
@@ -5977,6 +6000,33 @@ prerelease = true
         let on_disk = crate::icon_packs::load(&backend.paths.icon_packs());
         let listed: Vec<_> = artcraft_launcher_core::icons::imported_packs().iter().map(|p| (p.id.to_string(), p.label.to_string())).collect();
         assert_eq!(listed, on_disk.iter().map(|p| (p.id.to_string(), p.label.to_string())).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn the_developer_builds_backend_refuses_pack_changes() {
+        let _turn = crate::icon_packs::registry_turn();
+        let platform = Platform { os: artcraft_launcher_core::Os::Linux, arch: artcraft_launcher_core::Arch::X64 };
+        let dir = tempfile::tempdir().unwrap();
+        let stable = backend(dir.path(), platform, None);
+        store_pack(&stable.paths, "Kept");
+        stable.load_icon_packs();
+        let packs = || artcraft_launcher_core::icons::imported_packs().iter().map(|p| p.id.to_string()).collect::<Vec<_>>();
+        let (before, generation) = (packs(), artcraft_launcher_core::icons::generation());
+        let nightly_paths = Paths::under(&dir.path().join("pre-release")).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+        let mut nightly = stable.nightly_with_paths(nightly_paths);
+        assert!(!nightly.capabilities().import_icon_packs, "the Developer Builds window offers no import");
+        let picture = dir.path().join("photocraft.png");
+        std::fs::write(&picture, crate::icon_packs::test_png(256, 256, [10, 120, 200])).unwrap();
+        let files = vec![("photocraft".into(), picture.to_string_lossy().into_owned())];
+        nightly.send(Command::ImportIconPack { request: 21, pack: None, label: "Nope".into(), files });
+        let (request, result) = pack_answer(&mut nightly);
+        assert_eq!(request, Some(21));
+        assert_eq!(result, Err("Developer Builds keep their own icons.".to_string()));
+        nightly.send(Command::RemoveIconPack { request: 22, pack: before[0].clone() });
+        assert_eq!(pack_answer(&mut nightly), (Some(22), Err("Developer Builds keep their own icons.".to_string())));
+        assert!(!nightly.paths.icon_packs().exists(), "the Developer Builds folder was not touched");
+        assert_eq!((packs(), artcraft_launcher_core::icons::generation()), (before, generation), "the Stable registry was not touched");
+        assert_eq!(crate::icon_packs::load(&stable.paths.icon_packs()).len(), 1, "the Stable packs are still on disk");
     }
 
     #[test]
