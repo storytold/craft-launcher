@@ -312,7 +312,7 @@ mod windows {
 
     /// The folders Windows keeps an app's shortcuts in: the Start menu (this user's, and the
     /// machine's), the desktop (this user's, and the shared one) and the taskbar's pins.
-    fn shortcut_roots() -> Vec<PathBuf> {
+    pub(super) fn shortcut_roots() -> Vec<PathBuf> {
         let mut roots = Vec::new();
         if let Some(appdata) = std::env::var_os("APPDATA").map(PathBuf::from) {
             roots.push(appdata.join("Microsoft/Windows/Start Menu/Programs"));
@@ -321,13 +321,17 @@ mod windows {
         if let Some(program_data) = std::env::var_os("ProgramData").map(PathBuf::from) {
             roots.push(program_data.join("Microsoft/Windows/Start Menu/Programs"));
         }
-        if let Some(home) = dirs::home_dir() {
-            roots.push(home.join("Desktop"));
-        }
+        roots.extend(user_desktop(dirs::desktop_dir(), dirs::home_dir()));
         if let Some(public) = std::env::var_os("PUBLIC").map(PathBuf::from) {
             roots.push(public.join("Desktop"));
         }
         roots
+    }
+
+    /// This user's Desktop: where the shell says it is (it may be redirected, to OneDrive for
+    /// one), and `<home>/Desktop` only when the shell doesn't say.
+    pub(super) fn user_desktop(shell: Option<PathBuf>, home: Option<PathBuf>) -> Vec<PathBuf> {
+        shell.or_else(|| home.map(|h| h.join("Desktop"))).into_iter().collect()
     }
 
     /// A `.ico` holding every size Windows might ask for.
@@ -467,5 +471,29 @@ mod tests {
             assert!(!icon(size).exists(), "{}", icon(size).display());
         }
         assert!(!scalable.exists());
+    }
+
+    #[cfg(windows)]
+    mod windows_shortcuts {
+        use super::super::windows;
+
+        /// A Desktop the user moved (OneDrive, a folder redirection) is where the shell says, not
+        /// `<home>/Desktop`.
+        #[test]
+        fn the_users_desktop_comes_from_the_shell() {
+            let Some(desktop) = dirs::desktop_dir() else { return };
+            let roots = windows::shortcut_roots();
+            assert_eq!(roots.iter().filter(|r| **r == desktop).count(), 1, "{roots:?}");
+        }
+
+        /// A redirected Desktop replaces `<home>/Desktop`; the home folder's is only the fallback.
+        #[test]
+        fn a_redirected_desktop_replaces_the_home_folders() {
+            use std::path::PathBuf;
+            let (moved, home) = (PathBuf::from("D:/Moved/Desktop"), PathBuf::from("C:/Users/Alice"));
+            assert_eq!(windows::user_desktop(Some(moved.clone()), Some(home.clone())), vec![moved]);
+            assert_eq!(windows::user_desktop(None, Some(home.clone())), vec![home.join("Desktop")]);
+            assert!(windows::user_desktop(None, None).is_empty());
+        }
     }
 }
