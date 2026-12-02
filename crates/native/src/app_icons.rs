@@ -366,7 +366,7 @@ mod windows {
 
     /// The PowerShell run that points every shortcut of the app at `icon`. A shortcut counts as the
     /// app's when it starts the app's exe or anything else inside its install folder.
-    fn script(exe: &Path, folder: &Path, icon: &Path, roots: &[PathBuf]) -> String {
+    pub(super) fn script(exe: &Path, folder: &Path, icon: &Path, roots: &[PathBuf]) -> String {
         let roots: Vec<String> = roots.iter().map(|p| quote(p)).collect();
         format!(
             "$ErrorActionPreference = 'SilentlyContinue'\n\
@@ -386,7 +386,8 @@ mod windows {
              \x20 }}\n\
              }}\n",
             exe = quote(exe),
-            dir = quote(folder),
+            // The trailing separator keeps `C:\Apps\Photo` from claiming `C:\Apps\Photo2`.
+            dir = quote(&folder.join("")),
             icon = quote(icon),
             roots = roots.join(", "),
         )
@@ -508,6 +509,22 @@ mod tests {
                 assert!(quoted.starts_with('\'') && quoted.ends_with('\''), "{quoted}");
                 assert!(quoted.contains(&format!("{c}{c}s Apps")), "{quoted}");
             }
+        }
+
+        /// A folder `C:\Apps\PhotoCraft` must not claim a shortcut into `C:\Apps\PhotoCraft2`: the
+        /// folder test ends at a separator.
+        #[test]
+        fn the_script_matches_targets_at_a_folder_boundary() {
+            use std::path::{Path, PathBuf};
+            let script = windows::script(
+                Path::new("C:\\Apps\\PhotoCraft\\photocraft.exe"),
+                Path::new("C:\\Apps\\PhotoCraft"),
+                Path::new("C:\\icons\\photocraft.ico"),
+                &[PathBuf::from("C:\\Roots")],
+            );
+            assert!(script.contains("$dir = 'C:\\Apps\\PhotoCraft\\'\n"), "{script}");
+            assert!(script.contains("StartsWith($dir"), "{script}");
+            assert!(!script.contains("PhotoCraft'\n"), "{script}");
         }
 
         /// A redirected Desktop replaces `<home>/Desktop`; the home folder's is only the fallback.
