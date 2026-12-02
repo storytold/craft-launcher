@@ -476,9 +476,13 @@ impl LauncherUi {
             .collect();
         let styles: Vec<(IconStyle, Cell)> = labels.iter().map(|(style, label)| (style.clone(), Cell { label, tip: label, count: None })).collect();
         sheet::panel(ui, tl!("App icons"), |ui| {
-            ui.horizontal(|ui| {
-                widgets::cells(ui, &mut icon_choice, &styles);
-            });
+            // Rows of whole cells: with up to 32 imported packs one row would pass the panel.
+            let room = ui.available_width();
+            for row in widgets::cell_rows(room, &styles.iter().map(|(_, cell)| widgets::cell_width(ui, cell)).collect::<Vec<_>>()) {
+                ui.horizontal(|ui| {
+                    widgets::cells(ui, &mut icon_choice, &styles[row]);
+                });
+            }
             if self.settings.has_icon_overrides() {
                 ui.add_space(6.0);
                 if widgets::button(ui, tl!("Use for every app"), Kind::Secondary, 0.0).clicked() {
