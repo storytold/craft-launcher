@@ -299,15 +299,25 @@ mod windows {
             None => exe.clone(),
         };
         let script = script(&exe, &folder, &icon, &shortcut_roots());
-        crate::process::run("powershell", &["-NoProfile", "-NonInteractive", "-Command", &script], Duration::from_secs(180))?;
-        if icon == exe {
-            // Every shortcut shows the exe's icon again: ours is no longer pointed at.
+        let output = crate::process::run("powershell", &["-NoProfile", "-NonInteractive", "-Command", &script], Duration::from_secs(180))?;
+        let failed = failed_count(&output);
+        if icon == exe && failed == 0 {
+            // Every shortcut shows the exe's icon again: ours is no longer pointed at. When one
+            // could not be reset it still points at ours, so the file stays.
             let _ = std::fs::remove_file(&ours);
         }
         // The shell holds shortcut icons in memory; this makes it read them again now rather than
         // at the next sign-in. Best effort.
         let _ = crate::process::capture("ie4uinit.exe", &["-show"], Duration::from_secs(30));
+        if failed > 0 {
+            return Err(format!("{failed} shortcuts could not be changed"));
+        }
         Ok(())
+    }
+
+    /// The count the script prints as its last `failed=<n>` line; 0 when the line is missing.
+    pub(super) fn failed_count(output: &str) -> usize {
+        output.lines().rev().find_map(|l| l.trim().strip_prefix("failed=")?.trim().parse().ok()).unwrap_or(0)
     }
 
     /// The folders Windows keeps an app's shortcuts in: the Start menu (this user's, and the
@@ -374,17 +384,21 @@ mod windows {
              $exe = {exe}\n\
              $dir = {dir}\n\
              $icon = {icon}\n\
+             $failed = 0\n\
              foreach ($root in @({roots})) {{\n\
              \x20 if (-not (Test-Path -LiteralPath $root)) {{ continue }}\n\
              \x20 foreach ($file in Get-ChildItem -LiteralPath $root -Filter *.lnk -Recurse) {{\n\
-             \x20   $shortcut = $shell.CreateShortcut($file.FullName)\n\
-             \x20   $target = $shortcut.TargetPath\n\
-             \x20   if ($target -and ($target -ieq $exe -or $target.StartsWith($dir, [StringComparison]::OrdinalIgnoreCase))) {{\n\
-             \x20     $shortcut.IconLocation = $icon + ',0'\n\
-             \x20     $shortcut.Save()\n\
-             \x20   }}\n\
+             \x20   try {{\n\
+             \x20     $shortcut = $shell.CreateShortcut($file.FullName)\n\
+             \x20     $target = $shortcut.TargetPath\n\
+             \x20     if ($target -and ($target -ieq $exe -or $target.StartsWith($dir, [StringComparison]::OrdinalIgnoreCase))) {{\n\
+             \x20       $shortcut.IconLocation = $icon + ',0'\n\
+             \x20       $shortcut.Save()\n\
+             \x20     }}\n\
+             \x20   }} catch {{ $failed++ }}\n\
              \x20 }}\n\
-             }}\n",
+             }}\n\
+             Write-Output \"failed=$failed\"\n",
             exe = quote(exe),
             // The trailing separator keeps `C:\Apps\Photo` from claiming `C:\Apps\Photo2`.
             dir = quote(&folder.join("")),
@@ -525,6 +539,18 @@ mod tests {
             assert!(script.contains("$dir = 'C:\\Apps\\PhotoCraft\\'\n"), "{script}");
             assert!(script.contains("StartsWith($dir"), "{script}");
             assert!(!script.contains("PhotoCraft'\n"), "{script}");
+        }
+
+        /// A shortcut that can't be saved (read-only, locked) is counted and reported, not hidden.
+        #[test]
+        fn the_script_reports_the_shortcuts_it_could_not_change() {
+            use std::path::{Path, PathBuf};
+            let script = windows::script(Path::new("C:\\A\\a.exe"), Path::new("C:\\A"), Path::new("C:\\i.ico"), &[PathBuf::from("C:\\R")]);
+            assert!(script.contains("catch"), "{script}");
+            assert!(script.trim_end().lines().last().is_some_and(|l| l.contains("failed=")), "{script}");
+            assert_eq!(windows::failed_count("noise\nfailed=2\n"), 2);
+            assert_eq!(windows::failed_count("failed=0\r\n"), 0);
+            assert_eq!(windows::failed_count(""), 0);
         }
 
         /// A redirected Desktop replaces `<home>/Desktop`; the home folder's is only the fallback.
