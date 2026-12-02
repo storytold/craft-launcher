@@ -201,6 +201,13 @@ pub(super) fn no_session(app: &str, chosen: &str) -> String {
     format!("couldn't ask Windows for permission to go back to {app} {chosen}, so nothing was changed.")
 }
 
+/// A downgrade whose installed registrations changed while it waited for its turn: nothing was
+/// removed.
+#[cfg(windows)]
+pub(super) fn changed_while_waiting(app: &str, chosen: &str) -> String {
+    format!("{app} was changed by another installation while going back to {chosen} waited, so nothing was changed. Try again.")
+}
+
 /// A refused permission prompt reads as what happened, not as the cancel code.
 fn reason(error: &str) -> String {
     if error == CANCELLED { "permission wasn't given".to_string() } else { error.to_string() }

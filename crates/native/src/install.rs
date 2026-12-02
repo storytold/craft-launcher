@@ -609,7 +609,7 @@ fn install_at_with_profile(
                 // A prompt dismissed before the downgrade removed anything changed nothing.
                 (None, Some((1602, _))) if nothing_removed => None,
                 (None, Some((code, log))) => {
-                    msi_failure(app, running_copy, *code, log.as_deref(), rollback.as_ref().map(|_| error.as_str()), running)
+                    msi_failure_after(app, running_copy, *code, log.as_deref(), rollback.as_ref().map(|_| error.as_str()), !nothing_removed, running)
                 }
                 (None, None) => None,
             };
@@ -743,14 +743,31 @@ fn closed_before_removals(
 /// when `running`, checked after the installer stopped, finds the copy at `location` or its
 /// command-line tool, that program goes in the details after the code. `downgrade` is the error of a downgrade that one of its
 /// steps stopped with `code`: it says what is installed now, so it stays the message and ends
-/// the details. `None` for success and for a dismissed prompt.
-#[cfg(any(windows, test))]
+/// the details. `None` for success and for a dismissed prompt. This is the case where the
+/// downgrade removed nothing; [`msi_failure_after`] takes whether it did.
+#[cfg(test)]
 fn msi_failure(
     app: &CraftApp,
     location: Option<&Path>,
     code: i32,
     log: Option<&Path>,
     downgrade: Option<&str>,
+    running: impl FnOnce() -> process::Running,
+) -> Option<(Option<String>, InstallFailure)> {
+    msi_failure_after(app, location, code, log, downgrade, false, running)
+}
+
+/// [`msi_failure`], with `removed` set when the downgrade had already removed the installed
+/// version before the step that stopped. Another installation (1618) stopping a step after that
+/// removal is an installer failure rather than a wait-and-retry: the app is no longer as it was.
+#[cfg(any(windows, test))]
+fn msi_failure_after(
+    app: &CraftApp,
+    location: Option<&Path>,
+    code: i32,
+    log: Option<&Path>,
+    downgrade: Option<&str>,
+    removed: bool,
     running: impl FnOnce() -> process::Running,
 ) -> Option<(Option<String>, InstallFailure)> {
     let raw = format!("MSI {code}");
@@ -763,6 +780,7 @@ fn msi_failure(
     match (code, cause) {
         (0 | 3010 | 1641, _) => None,
         (1602, _) if downgrade.is_none() => None,
+        (1618, _) if downgrade.is_some() && removed => Some((None, failure(Blocker::InstallerFailed))),
         (1618, _) => Some((None, failure(Blocker::InstallerBusy))),
         (1603, Some(msi_log::Cause::LaunchCondition(condition))) => {
             let error = condition.as_ref().map(|text| format!("{}'s installer stopped at one of its own checks: {text}", app.name));
@@ -3024,23 +3042,39 @@ pub mod windows {
         ready: &mut dyn FnMut(&[PathBuf]) -> Result<(), String>,
         exit: &mut msi_downgrade::Exit,
     ) -> Result<(), super::Failure> {
-        // The registrations the downgrade works on, listed once: that same listing is what the
-        // removal step removes, so a registration that appears afterwards is never removed behind
-        // the listing's back.
-        let installs = crate::detect::windows::msi_installs(app);
-        // The copies that must be closed are the ones the removal step removes: an all-users
-        // downgrade removes only the per-machine registrations.
-        let locations: Vec<PathBuf> = installs
-            .iter()
-            .filter(|install| scope != Some(MsiScope::PerMachine) || install.scope == MsiScope::PerMachine)
-            .filter_map(|install| install.exe.clone())
-            .collect();
-        let mut ready = || ready(&locations);
+        // The registrations the downgrade works on, listed once inside the installer turn: that
+        // same listing gives the copies `ready` checks and is what the removal step removes, so a
+        // registration that appears while the job waits for the turn, or afterwards, is never
+        // removed behind the listing's back. The copies that must be closed are the ones the
+        // removal step removes: an all-users downgrade removes only the per-machine registrations.
+        //
+        // `planned` is the listing before the wait, which `previous` puts back. When the listing
+        // in the turn differs (another installer added, removed, replaced or updated one while the
+        // job waited), putting `previous` back could restore the wrong version, so the downgrade
+        // stops before removing anything.
+        // A listing that no longer carries `previous` at all changed before the wait, while the
+        // packages downloaded.
+        let planned = registrations(&crate::detect::windows::msi_installs(app), scope);
         let previous_numbers = super::version::parse(previous.version);
+        let wanted = previous_numbers.as_ref().map(|v| (v.major, v.minor, v.patch));
+        let carries_previous = wanted.is_none() || planned.iter().any(|(_, _, numbers)| *numbers == wanted);
+        let listed = || {
+            let installs = crate::detect::windows::msi_installs(app);
+            if !carries_previous || registrations(&installs, scope) != planned {
+                return Err(msi_downgrade::changed_while_waiting(app.name, chosen.version));
+            }
+            let locations: Vec<PathBuf> = installs
+                .iter()
+                .filter(|install| scope != Some(MsiScope::PerMachine) || install.scope == MsiScope::PerMachine)
+                .filter_map(|install| install.exe.clone())
+                .collect();
+            Ok((installs, locations))
+        };
         if scope == Some(MsiScope::PerMachine) {
             let mut elevated = None;
             let started = in_turn(stop, phase, JobPhase::Installing, || {
-                ready()?;
+                let (installs, locations) = listed()?;
+                ready(&locations)?;
                 elevated = downgrade_elevated(app, &chosen, &previous, destination, scope, &installs)?;
                 Ok(())
             });
@@ -3062,11 +3096,12 @@ pub mod windows {
         // carries a message out, so what the installer reported is kept beside it.
         let mut failed = None;
         let started = in_turn(stop, phase, JobPhase::Installing, || {
+            let (installs, locations) = listed()?;
             msi_downgrade::run_packages(
                 app.name,
                 (chosen.file, chosen.version),
                 (previous.file, previous.version),
-                &mut ready,
+                &mut || ready(&locations),
                 &mut || remove_listed(app, &installs),
                 &|msi, exit| run_direct(msi, destination, scope, exit),
                 exit,
@@ -3081,6 +3116,26 @@ pub mod windows {
             return Err(reported(app, failed, previous_numbers.as_ref()));
         }
         started.map_err(|error| super::Failure { error, put_back: None, nothing_removed: false })
+    }
+
+    /// A registration's product code (in capitals), whether it is per-machine, and its version
+    /// numbers.
+    type Registration = (String, bool, Option<(u64, u64, u64)>);
+
+    /// The product codes, contexts and versions of the registrations in `installs` that a
+    /// downgrade in `scope` removes (an all-users one removes only the per-machine ones), in a
+    /// fixed order, to compare two listings.
+    fn registrations(installs: &[crate::detect::windows::MsiInstall], scope: Option<MsiScope>) -> Vec<Registration> {
+        let mut listed: Vec<_> = installs
+            .iter()
+            .filter(|install| scope != Some(MsiScope::PerMachine) || install.scope == MsiScope::PerMachine)
+            .map(|install| {
+                let numbers = install.version.as_ref().map(|v| (v.major, v.minor, v.patch));
+                (install.product_code.to_ascii_uppercase(), install.scope == MsiScope::PerMachine, numbers)
+            })
+            .collect();
+        listed.sort();
+        listed
     }
 
     /// What a failed downgrade reports: its message, and — only when the installer says it removed
@@ -3589,6 +3644,20 @@ mod tests {
         let (message, open) = msi_failure(app, Some(&exe), 1603, None, Some(error), || process::Running::Confirmed(exe.clone())).unwrap();
         assert_eq!(message, None, "the downgrade's error stays the message");
         assert_eq!(open, InstallFailure { blocker: Blocker::InstallerFailed, details: format!("MSI 1603 · {} · {error}", exe.display()) });
+    }
+
+    /// Once the downgrade has removed the installed version, another installation stopping the
+    /// chosen package is no wait-and-retry: the app is no longer as it was, so it is an installer
+    /// failure, with 1618 and the downgrade's own error in the details.
+    #[test]
+    fn another_installation_after_the_downgrade_removed_the_app_is_a_failure() {
+        let app = CraftApp::by_id("photocraft").unwrap();
+        let (exe, _) = photocraft_copy();
+        let error = "PhotoCraft 0.4.0 couldn't be installed and 0.6.0 couldn't be put back.";
+        let failed = msi_failure_after(app, Some(&exe), 1618, None, Some(error), true, || panic!("1618 needs no process check")).unwrap();
+        assert_eq!(failed, (None, InstallFailure { blocker: Blocker::InstallerFailed, details: format!("MSI 1618 · {error}") }));
+        let busy = msi_failure_after(app, Some(&exe), 1618, None, None, true, || panic!("1618 needs no process check")).unwrap();
+        assert_eq!(busy.1.blocker, Blocker::InstallerBusy, "an ordinary install stopped by another installation can be retried");
     }
 
     /// A downgrade whose chosen package stopped with 1603 while the app is running keeps its own
