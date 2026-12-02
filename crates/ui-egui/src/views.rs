@@ -1444,7 +1444,7 @@ impl LauncherUi {
                 };
                 let resp = if checked { self.size_hint(resp, entry) } else { resp };
                 if resp.clicked() {
-                    self.resume_app(id);
+                    self.retry_chosen(id, &tag);
                 }
             }
             Primary::Open => {
@@ -1494,12 +1494,12 @@ impl LauncherUi {
             }
             let installed = explain(installed);
             if checked && self.size_hint(installed, entry).clicked() {
-                self.resume_app(id);
+                self.retry_chosen(id, tag);
             }
         } else if checked {
             let resp = widgets::labelled_button(ui, fitted(ui, &install, &[short], main_w), &install, Kind::Primary, main_w);
             if self.size_hint(resp, entry).clicked() {
-                self.resume_app(id);
+                self.retry_chosen(id, tag);
             }
         } else if widgets::labelled_button(ui, fitted(ui, &open, &[tl!("Open")], main_w), &open, Kind::Secondary, main_w).clicked() {
             self.launch_app(id);
@@ -1546,7 +1546,7 @@ impl LauncherUi {
 
     /// The card's "…" menu. Backend commands are queued at the action boundary; dialog, settings and
     /// external-link actions happen inline. "Download again" appears
-    /// only for a kept download in a ready available/update state and cancels before installing;
+    /// only for a kept download in a ready available/update state and waits for deletion before installing;
     /// `links` adds the website/repository/releases rows, which the details drawer omits because it
     /// shows them as buttons.
     fn menu(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, links: bool, allow_reorder: bool) {
@@ -1566,13 +1566,7 @@ impl LauncherUi {
             let can_download_again =
                 manage && entry.ready && entry.paused.is_none() && matches!(status, AppStatus::Available | AppStatus::UpdateAvailable);
             if can_download_again && ui.button(tl!("Download again")).clicked() {
-                let command = if entry.ready_id != 0 {
-                    Command::Discard { app: id.clone(), download: entry.ready_id }
-                } else {
-                    Command::Cancel { app: id.clone() }
-                };
-                self.act_command(command);
-                self.install_app(&id);
+                self.download_again(&id, entry.ready_id);
                 ui.close();
             }
             if manage && status.is_installed() {

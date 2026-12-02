@@ -1070,7 +1070,20 @@ pub fn app_running(targets: &[PathBuf]) -> Running {
     #[cfg(target_os = "linux")]
     {
         let Some(target) = targets.first() else { return Running::No };
-        let Some(pattern) = target.to_str().map(pgrep_pattern) else { return Running::No };
+        let Some(pattern) = target.to_str().map(pgrep_pattern) else {
+            if in_sandbox() {
+                return Running::Possible(program_name(target));
+            }
+            let Ok(entries) = std::fs::read_dir("/proc") else {
+                return Running::Possible(program_name(target));
+            };
+            let processes: Vec<_> = entries
+                .filter_map(Result::ok)
+                .filter(|entry| entry.file_name().as_encoded_bytes().iter().all(u8::is_ascii_digit))
+                .map(|entry| entry.path())
+                .collect();
+            return match_process_images(target, &processes);
+        };
         // pgrep -f also matches a program that only names the path in its arguments, such as
         // `tail -f <path>`, so each process it finds is checked by the executable it runs. Inside
         // the Flatpak sandbox the host's processes can't be read, so a match is only possible.
@@ -1106,6 +1119,8 @@ fn program_name(target: &Path) -> String {
 /// other arguments, such as `tail -f <target>`.
 #[cfg(any(target_os = "linux", all(unix, test)))]
 fn match_process_images(target: &Path, processes: &[PathBuf]) -> Running {
+    use std::os::unix::ffi::OsStrExt;
+
     let identity = file_identity(target);
     let is_target = |path: &Path| path.starts_with(target) || identity.is_some() && file_identity(path) == identity;
     let mut possible = false;
@@ -1126,7 +1141,7 @@ fn match_process_images(target: &Path, processes: &[PathBuf]) -> Running {
         let cwd = std::fs::read_link(process.join("cwd")).ok();
         // The script follows the interpreter and any argument retained from its `#!` line.
         let runs_script = cmdline.split(|b| *b == 0).enumerate().skip(1).any(|(index, arg)| {
-            let script = PathBuf::from(String::from_utf8_lossy(arg).into_owned());
+            let script = PathBuf::from(std::ffi::OsStr::from_bytes(arg));
             let script = match &cwd {
                 Some(cwd) if script.is_relative() => cwd.join(script),
                 _ => script,
@@ -1174,6 +1189,18 @@ fn shebang_script_index(script: &Path, image: &Path) -> Option<std::ops::RangeIn
             arguments.insert(0, first);
             false
         };
+        let raw = line.trim_ascii_start().strip_prefix(interpreter.as_os_str().as_bytes())?.trim_ascii_start();
+        let split_string = if first == b"-S" || first == b"--split-string" {
+            raw.strip_prefix(first)?.trim_ascii_start()
+        } else {
+            raw.strip_prefix(b"--split-string=").or_else(|| raw.strip_prefix(b"-S")).unwrap_or_default()
+        };
+        if split
+            && let Some(arguments) = split_env_arguments(split_string)
+            && let Some(program) = arguments.first().filter(|program| !program.starts_with(b"-"))
+        {
+            return matches_program(program).then_some(arguments.len()..=arguments.len());
+        }
         let simple = arguments.iter().all(|word| !word.iter().any(|byte| matches!(byte, b'\'' | b'"' | b'\\' | b'$' | b'#')));
         if let Some(program) = arguments.first().filter(|program| !program.starts_with(b"-"))
             && simple
@@ -1185,6 +1212,41 @@ fn shebang_script_index(script: &Path, image: &Path) -> Option<std::ops::RangeIn
     }
     let index = if argument.is_some() { 2 } else { 1 };
     matches_image(interpreter).then_some(index..=index)
+}
+
+#[cfg(any(target_os = "linux", all(unix, test)))]
+fn split_env_arguments(line: &[u8]) -> Option<Vec<Vec<u8>>> {
+    let mut arguments = Vec::new();
+    let mut word = Vec::new();
+    let mut quote = None;
+    let mut started = false;
+    for &byte in line {
+        match byte {
+            b'\\' | b'$' | b'#' => return None,
+            b'\'' | b'"' if quote == Some(byte) => quote = None,
+            b'\'' | b'"' if quote.is_none() => {
+                quote = Some(byte);
+                started = true;
+            }
+            b' ' | b'\t' | b'\r' if quote.is_none() => {
+                if started {
+                    arguments.push(std::mem::take(&mut word));
+                    started = false;
+                }
+            }
+            _ => {
+                word.push(byte);
+                started = true;
+            }
+        }
+    }
+    if quote.is_some() {
+        return None;
+    }
+    if started {
+        arguments.push(word);
+    }
+    Some(arguments)
 }
 
 #[cfg(any(windows, test))]
@@ -1283,6 +1345,8 @@ mod tests {
     /// stop an update; one that runs the copy, a program inside it or a hard link to it does.
     #[test]
     fn a_process_counts_only_when_it_runs_the_copy() {
+        use std::os::unix::ffi::OsStrExt;
+
         let dir = tempfile::tempdir().unwrap();
         let copy = dir.path().join("PhotoCraft.AppImage");
         std::fs::write(&copy, b"app").unwrap();
@@ -1348,6 +1412,10 @@ mod tests {
             ("split-equals", "#!/usr/bin/env --split-string=python3 -u", vec!["-u"]),
             ("split-attached", "#!/usr/bin/env -Spython3 -u", vec!["-u"]),
             ("split-many", "#!/usr/bin/env -S python3 -u -B", vec!["-u", "-B"]),
+            ("split-quoted", "#!/usr/bin/env -S python3 \"-u\" \"-B\"", vec!["-u", "-B"]),
+            ("split-single-quotes", "#!/usr/bin/env -S 'python3' '-u' '-B'", vec!["-u", "-B"]),
+            ("split-quoted-space", "#!/usr/bin/env -S python3 \"two words\" -B", vec!["two words", "-B"]),
+            ("split-quoted-empty", "#!/usr/bin/env -S python3 '' -B", vec!["", "-B"]),
             ("split-no-flags", "#!/usr/bin/env -S python3", vec![]),
             ("env-option", "#!/usr/bin/env -i python3", vec![]),
             ("env-options", "#!/usr/bin/env -i -S python3 -u", vec!["-u"]),
@@ -1366,6 +1434,12 @@ mod tests {
                 assert_eq!(match_process_images(&script, &[wrong_index]), Running::No, "{case}");
             }
         }
+        let raw_script = dir.path().join(std::ffi::OsStr::from_bytes(b"photo\xff.sh"));
+        std::fs::write(&raw_script, b"#!/bin/sh\n").unwrap();
+        let runs_raw = process("pid-raw", Path::new("/bin/sh"), &[&raw_script]);
+        assert_eq!(match_process_images(&raw_script, &[runs_raw]), Running::Confirmed(raw_script.clone()));
+        let reads_raw = process("pid-tail-raw", &tail, &[&raw_script]);
+        assert_eq!(match_process_images(&raw_script, &[reads_raw]), Running::No);
         assert_eq!(match_process_images(&copy, &[unreadable]), Running::Possible("PhotoCraft.AppImage".into()));
     }
 
@@ -1374,6 +1448,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_running_script_copy_is_found_and_a_reader_of_it_is_not() {
+        use std::os::unix::ffi::OsStrExt;
         use std::os::unix::fs::PermissionsExt;
 
         let dir = tempfile::tempdir().unwrap();
@@ -1393,6 +1468,12 @@ mod tests {
         }
         let _script = start(&mut command(&copy));
         assert_eq!(app_running(std::slice::from_ref(&copy)), Running::Confirmed(copy.clone()));
+
+        let raw_copy = dir.path().join(std::ffi::OsStr::from_bytes(b"photo\xffcraft"));
+        std::fs::write(&raw_copy, b"#!/bin/sh\nprintf 'ready\\n'\nread line\n").unwrap();
+        std::fs::set_permissions(&raw_copy, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let _raw_script = start(&mut command(&raw_copy));
+        assert_eq!(app_running(std::slice::from_ref(&raw_copy)), Running::Confirmed(raw_copy.clone()));
     }
 
     struct RunningProbe(Child);

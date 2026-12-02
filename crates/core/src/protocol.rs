@@ -87,7 +87,8 @@ pub enum Command {
     },
     /// Throw away the paused or kept download that the report numbered `download`
     /// ([`PausedDownload::id`]) showed, and not a file reported after it. Does nothing while a job
-    /// runs for the app.
+    /// runs for the app. Emits [`Event::DownloadDiscarded`] only after the installer and its
+    /// selected partial file are absent.
     Discard {
         app: String,
         download: u64,
@@ -394,6 +395,11 @@ pub enum Event {
         ready: bool,
         /// The report ID for `Command::Discard`; 0 names no file.
         id: u64,
+    },
+    /// The selected download was deleted. `download` is the report ID that `Command::Discard` named.
+    DownloadDiscarded {
+        app: String,
+        download: u64,
     },
     /// Whether installing `app`'s latest release over the installed copy would go ahead: the copy
     /// isn't one the launcher leaves to whatever installed it (a system binary, a repository

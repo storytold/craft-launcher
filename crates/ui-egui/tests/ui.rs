@@ -65,6 +65,9 @@ impl Backend for Fake {
         if let Command::FetchScreenshots { app } = &command {
             self.asked.push(app.clone());
         }
+        if let Command::Discard { app, download } = &command {
+            self.events.push(Event::DownloadDiscarded { app: app.clone(), download: *download });
+        }
         self.sent.borrow_mut().push(command);
     }
     fn poll(&mut self) -> Vec<Event> {
@@ -993,6 +996,13 @@ fn retrying_a_failed_named_install_keeps_its_release_after_a_refresh() {
     ]);
     h.run_steps(6);
     assert!(h.query_by_label("Details: MSI 1603").is_some(), "the selected release keeps its failure details after a refresh");
+    let partial = Some(PausedDownload { done: 7, total: 64, id: 1 });
+    queue.borrow_mut().extend([
+        Event::Paused { app: "photocraft".into(), download: partial, chosen: Some("v0.23.1".into()) },
+        Event::Paused { app: "photocraft".into(), download: partial, chosen: None },
+        Event::Paused { app: "photocraft".into(), download: None, chosen: None },
+    ]);
+    h.run_steps(4);
     sent.borrow_mut().clear();
     h.get_by_label("Retry install of version v0.23.1").click();
     h.run_steps(4);

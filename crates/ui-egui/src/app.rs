@@ -206,6 +206,7 @@ pub struct LauncherUi {
     paused_named: std::collections::HashSet<String>,
     pub(crate) chosen_retry_allowed: std::collections::HashMap<String, Option<bool>>,
     install_results: std::collections::HashSet<String>,
+    download_again: std::collections::HashMap<String, u64>,
     /// The launcher's own update, while it downloads and installs.
     pub(crate) launcher_job: Option<artcraft_launcher_core::protocol::JobPhase>,
     /// The new launcher is in place: quit so it can start.
@@ -350,6 +351,7 @@ impl LauncherUi {
             paused_named: std::collections::HashSet::new(),
             chosen_retry_allowed: std::collections::HashMap::new(),
             install_results: std::collections::HashSet::new(),
+            download_again: std::collections::HashMap::new(),
             launcher_job: None,
             restart_requested: false,
             announcements: Vec::new(),
@@ -663,6 +665,26 @@ impl LauncherUi {
         }
     }
 
+    /// Retries the install of `tag`: a release chosen by name is installed by name again, and a
+    /// version the track keeps resumes the ordinary install.
+    pub(crate) fn retry_chosen(&mut self, id: &str, tag: &str) {
+        let fallback = match self.chosen_installs.get(id) {
+            Some(Command::InstallChosen { tag: held, fallback, .. }) if held == tag => fallback.clone(),
+            _ => return self.resume_app(id),
+        };
+        self.install_chosen(id, tag.to_string(), fallback);
+    }
+
+    pub(crate) fn download_again(&mut self, id: &str, download: u64) {
+        if download == 0 {
+            self.act_command(Command::Cancel { app: id.to_string() });
+            self.install_app(id);
+            return;
+        }
+        self.download_again.insert(id.to_string(), download);
+        self.act_command(Command::Discard { app: id.to_string(), download });
+    }
+
     /// Non-drawing work: runs every frame and also while the window is hidden in the tray.
     pub fn logic(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
         // Messages made here (toasts, alerts) are drawn later, so use the language the UI can
@@ -823,6 +845,13 @@ impl LauncherUi {
                 if let Some(e) = self.entry_mut(&app) {
                     e.ready = ready;
                     e.ready_id = if ready { id } else { 0 };
+                }
+                false
+            }
+            Event::DownloadDiscarded { app, download } => {
+                if self.download_again.get(&app) == Some(&download) {
+                    self.download_again.remove(&app);
+                    self.install_app(&app);
                 }
                 false
             }
@@ -1636,6 +1665,54 @@ mod tests {
         ui.resume_app(app);
         ui.flush_actions();
         assert!(!sent.borrow().iter().any(|command| matches!(command, Command::InstallChosen { .. })), "{:?}", sent.borrow());
+    }
+
+    #[test]
+    fn a_named_retry_after_track_changes_keeps_its_version_and_fallback() {
+        use artcraft_launcher_core::protocol::{PausedDownload, VersionTrack};
+
+        let (mut ui, sent, ctx) = launcher();
+        let app = "photocraft";
+        let tag = "v0.4.0";
+        let fallback = Some("v0.5.0".into());
+        ui.install_chosen(app, tag.into(), fallback.clone());
+        ui.flush_actions();
+        frame(&mut ui, &ctx, 1.0);
+        sent.borrow_mut().clear();
+        let paused = Some(PausedDownload { done: 7, total: 64, id: 1 });
+        ui.handle(Event::Paused { app: app.into(), download: paused, chosen: Some(tag.into()) });
+        ui.chosen_retry_allowed.insert(app.into(), Some(true));
+        ui.settings.versions.insert(app.into(), VersionTrack::Nightly);
+        ui.handle(Event::Paused { app: app.into(), download: paused, chosen: None });
+        ui.settings.versions.insert(app.into(), VersionTrack::Stable);
+        ui.handle(Event::Paused { app: app.into(), download: None, chosen: None });
+
+        ui.retry_chosen(app, tag);
+        ui.flush_actions();
+
+        assert_eq!(sent.borrow().as_slice(), &[Command::InstallChosen { app: app.into(), tag: tag.into(), fallback }]);
+    }
+
+    #[test]
+    fn downloading_again_waits_for_the_selected_discard_confirmation() {
+        let (mut ui, sent, _) = launcher();
+        let app = "photocraft";
+        ui.download_again(app, 73);
+        ui.flush_actions();
+        assert_eq!(sent.borrow().as_slice(), &[Command::Discard { app: app.into(), download: 73 }]);
+        ui.handle(Event::ReadyToInstall { app: app.into(), ready: true, id: 74 });
+        ui.handle(Event::DownloadDiscarded { app: "cadcraft".into(), download: 73 });
+        ui.handle(Event::DownloadDiscarded { app: app.into(), download: 72 });
+        ui.flush_actions();
+        assert_eq!(sent.borrow().len(), 1);
+        assert!(ui.dialog.is_none());
+
+        ui.handle(Event::DownloadDiscarded { app: app.into(), download: 73 });
+        ui.flush_actions();
+        assert_eq!(sent.borrow().as_slice(), &[Command::Discard { app: app.into(), download: 73 }, Command::Install { app: app.into() }]);
+        ui.handle(Event::DownloadDiscarded { app: app.into(), download: 73 });
+        ui.flush_actions();
+        assert_eq!(installs(&sent), 1);
     }
 
     #[test]
