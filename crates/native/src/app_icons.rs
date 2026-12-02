@@ -37,7 +37,10 @@ pub fn apply(app: &CraftApp, style: IconStyle, installed: Option<&Installed>, pa
         return theme::apply(app, style);
     }
     #[cfg(target_os = "macos")]
-    return macos::apply(app, style, installed);
+    {
+        let _ = paths;
+        return macos::apply(app, style, installed);
+    }
     #[cfg(windows)]
     return windows::apply(app, style, installed, paths);
     #[allow(unreachable_code)]
