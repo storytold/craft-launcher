@@ -505,10 +505,11 @@ fn label_problem(problem: icons::LabelError) -> &'static str {
     }
 }
 
-/// What a folder holds: the entries that could be read, and whether any entry could not.
+/// What a folder holds: the entries that were read, and whether the folder may hold more.
 pub(crate) struct Listing {
     entries: Vec<PathBuf>,
-    /// An entry failed, so the folder may hold files this listing does not name.
+    /// An entry failed or the folder holds more than the cap, so the folder may hold files this
+    /// listing does not name.
     incomplete: bool,
 }
 
@@ -519,11 +520,16 @@ impl Listing {
         Self { entries, incomplete: false }
     }
 
-    /// The entries of a directory iterator; a failed one makes the listing incomplete.
+    /// The first `most` entries of a directory iterator. A failed entry, and an entry past
+    /// `most`, make the listing incomplete.
     #[cfg(any(test, not(target_arch = "wasm32")))]
-    fn from_entries(entries: impl IntoIterator<Item = std::io::Result<PathBuf>>) -> Self {
+    fn from_entries(entries: impl IntoIterator<Item = std::io::Result<PathBuf>>, most: usize) -> Self {
         let mut listing = Self { entries: Vec::new(), incomplete: false };
-        for entry in entries {
+        for (seen, entry) in entries.into_iter().enumerate() {
+            if seen == most {
+                listing.incomplete = true;
+                break;
+            }
             match entry {
                 Ok(path) => listing.entries.push(path),
                 Err(_) => listing.incomplete = true,
@@ -538,7 +544,7 @@ impl Listing {
 fn list_dir(dir: &Path) -> Option<Listing> {
     /// A folder dropped here lists no more than this many entries.
     const MAX_LISTED: usize = 1000;
-    Some(Listing::from_entries(std::fs::read_dir(dir).ok()?.take(MAX_LISTED).map(|entry| entry.map(|e| e.path()))))
+    Some(Listing::from_entries(std::fs::read_dir(dir).ok()?.map(|entry| entry.map(|e| e.path())), MAX_LISTED))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -595,11 +601,20 @@ mod tests {
     #[test]
     fn a_listing_with_a_failed_entry_is_incomplete_and_keeps_the_good_ones() {
         let entries = vec![Ok(PathBuf::from("a.png")), Err(std::io::Error::other("unreadable")), Ok(PathBuf::from("b.png"))];
-        let listing = Listing::from_entries(entries);
+        let listing = Listing::from_entries(entries, 10);
         assert!(listing.incomplete);
         assert_eq!(listing.entries, vec![PathBuf::from("a.png"), PathBuf::from("b.png")]);
-        let whole = Listing::from_entries(vec![Ok(PathBuf::from("a.png"))]);
+        let whole = Listing::from_entries(vec![Ok(PathBuf::from("a.png"))], 10);
         assert!(!whole.incomplete);
+    }
+
+    #[test]
+    fn a_listing_cut_at_its_cap_is_incomplete() {
+        let names = || ["a.png", "b.png", "c.png"].map(|name| Ok(PathBuf::from(name)));
+        let cut = Listing::from_entries(names(), 2);
+        assert!(cut.incomplete, "the folder holds a third file");
+        assert_eq!(cut.entries, vec![PathBuf::from("a.png"), PathBuf::from("b.png")]);
+        assert!(!Listing::from_entries(names(), 3).incomplete, "a folder of exactly the cap is whole");
     }
 
     #[test]
