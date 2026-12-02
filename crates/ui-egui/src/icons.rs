@@ -23,9 +23,7 @@ pub fn app(id: &str, style: &IconStyle) -> Option<ImageSource<'static>> {
         PngBytes::Shared(png) => egui::load::Bytes::Shared(png),
     };
     let uri = pack_uri(pack, id, generation);
-    if icons::is_imported(pack) {
-        note_shown(generation, Shown::Image(uri.clone()));
-    }
+    note_image(pack, generation, &uri);
     Some(ImageSource::Bytes { uri: uri.into(), bytes })
 }
 
@@ -40,6 +38,18 @@ enum Shown {
 }
 
 static SHOWN: Mutex<Option<HashSet<(u64, Shown)>>> = Mutex::new(None);
+
+/// Records the address of a picture that changes at run time, so the next generation forgets it.
+fn note_image(pack: &str, generation: u64, uri: &str) {
+    if icons::changes_at_run_time(pack) {
+        note_shown(generation, Shown::Image(uri.to_string()));
+    }
+}
+
+/// The generation a grey copy's key carries: only for a pack whose pictures change at run time.
+fn grey_generation(pack: Option<&str>, generation: u64) -> Option<u64> {
+    pack.filter(|pack| icons::changes_at_run_time(pack)).map(|_| generation)
+}
 
 fn note_shown(generation: u64, what: Shown) {
     SHOWN.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert_with(HashSet::new).insert((generation, what));
@@ -110,9 +120,9 @@ pub fn app_image(ctx: &egui::Context, id: &str, style: &IconStyle, in_colour: bo
     if let Some(colour) = &colour {
         let _ = colour.load_for_size(ctx, egui::Vec2::splat(64.0));
     }
-    // Only an imported pack's pictures change under one id, so only its key carries the generation:
-    // an import does not decode the bundled packs' grey textures again.
-    let generation = style.pack().filter(|pack| icons::is_imported(pack)).map(|_| icons::generation());
+    // Only an imported pack's or a lock's pictures change under one id, so only its key carries the
+    // generation: an import does not decode the bundled packs' grey textures again.
+    let generation = grey_generation(style.pack(), icons::generation());
     let key = egui::Id::unique(("grey-app-icon", id, style.pack(), generation, icon_revision(id)));
     if let Some(generation) = generation {
         note_shown(generation, Shown::Grey(key));
@@ -240,7 +250,7 @@ pub(crate) fn nightly_icon(ui: &mut egui::Ui, id: &str, name: &str, size: f32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{desaturate, nightly_app, nightly_icon_revision, pack_uri};
+    use super::{SHOWN, Shown, desaturate, forget_stale_imported, grey_generation, nightly_app, nightly_icon_revision, note_image, pack_uri};
     use artcraft_launcher_core::LOCKED_PACK;
 
     #[test]
@@ -270,5 +280,27 @@ mod tests {
     #[test]
     fn a_locked_picture_gets_a_new_uri_after_a_change() {
         assert_ne!(pack_uri(LOCKED_PACK, "photocraft", 1), pack_uri(LOCKED_PACK, "photocraft", 2));
+    }
+    #[test]
+    fn a_locked_picture_is_noted_and_forgotten_with_its_generation() {
+        // A generation the process-wide registry never reaches, so it is always stale.
+        let stale = u64::MAX;
+        let uri = pack_uri(LOCKED_PACK, "photocraft", stale);
+        note_image(LOCKED_PACK, stale, &uri);
+        let noted = |uri: &str| SHOWN.lock().unwrap().as_ref().is_some_and(|set| set.contains(&(stale, Shown::Image(uri.to_string()))));
+        assert!(noted(&uri));
+        forget_stale_imported(&egui::Context::default());
+        assert!(!noted(&uri));
+        // A bundled pack's picture never changes, so nothing is noted for it.
+        let bundled = pack_uri("initial-icons/dark", "photocraft", stale);
+        note_image("initial-icons/dark", stale, &bundled);
+        assert!(!noted(&bundled));
+    }
+
+    #[test]
+    fn a_locked_grey_copy_gets_a_new_key_after_a_change() {
+        assert_ne!(grey_generation(Some(LOCKED_PACK), 1), grey_generation(Some(LOCKED_PACK), 2));
+        assert_eq!(grey_generation(Some("initial-icons/dark"), 1), grey_generation(Some("initial-icons/dark"), 2));
+        assert_eq!(grey_generation(None, 1), None);
     }
 }
