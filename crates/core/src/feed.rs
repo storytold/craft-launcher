@@ -11,7 +11,7 @@
 //! [`Feed::parse`] and [`Feed::with_mirror`]): then links under the mirror are accepted too, and
 //! entries never go stale.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ed25519_dalek::VerifyingKey;
 use serde::Deserialize;
@@ -38,6 +38,9 @@ pub struct Feed {
     pub apps: BTreeMap<String, FeedApp>,
     /// Catalog TOML explicitly describes release channels; legacy JSON only describes stable.
     pub channel_aware: bool,
+    /// Explicitly omitted Nightly channels in a catalog publication, keyed by app ID to repository.
+    /// Kept separate so empty release rows retain Stable’s existing fallback behavior.
+    pub nightly_absences: BTreeMap<String, String>,
     /// When the least recently fetched app was fetched (Unix seconds).
     pub last_fetched: Option<i64>,
     pub app_renames: Vec<AppRename>,
@@ -67,6 +70,8 @@ pub struct FeedRelease {
     pub tag: String,
     pub name: String,
     pub published_at: Option<i64>,
+    /// Actual release reconciliation time, independent of the website rebuild time.
+    pub reconciled_at: Option<i64>,
     pub html_url: String,
     pub prerelease: bool,
     pub notes: String,
@@ -121,19 +126,39 @@ impl Feed {
         let doc: CatalogDocument = toml::from_str(toml_text).map_err(|e| format!("invalid catalog TOML: {e}"))?;
         let generated_at = doc.generated_at.as_deref().and_then(parse_rfc3339);
         let mut apps = BTreeMap::new();
+        let mut nightly_absences = BTreeMap::new();
+        let mut seen = BTreeSet::new();
         if let Some(launcher) = doc.launcher {
             let id = launcher.id.unwrap_or_else(|| "artcraft-launcher".into()).to_lowercase();
+            seen.insert(id.clone());
             if let Some(entry) = launcher.releases.and_then(|r| r.into_feed_app(launcher.repo, generated_at)) {
                 apps.insert(id, entry);
             }
         }
         for app in doc.apps {
             let Some(id) = app.id.filter(|s| !s.is_empty()) else { continue };
+            let id = id.to_lowercase();
+            if !seen.insert(id.clone()) {
+                return Err(format!("duplicate normalized catalog app ID: {id}"));
+            }
+            if app.releases.as_ref().is_some_and(|channels| channels.nightly.is_none())
+                && let Some(repo) = &app.repo
+            {
+                nightly_absences.insert(id.clone(), repo.clone());
+            }
             if let Some(entry) = app.releases.and_then(|r| r.into_feed_app(app.repo, generated_at)) {
-                apps.insert(id.to_lowercase(), entry);
+                apps.insert(id, entry);
             }
         }
-        Ok(Self { apps, channel_aware: true, last_fetched: generated_at, app_renames: Vec::new(), repo_renames: Vec::new(), mirror: None })
+        Ok(Self {
+            apps,
+            channel_aware: true,
+            nightly_absences,
+            last_fetched: generated_at,
+            app_renames: Vec::new(),
+            repo_renames: Vec::new(),
+            mirror: None,
+        })
     }
 
     /// Reads the legacy/local-mirror JSON feed. `None` only when the answer isn't JSON (or isn't an object) at all.
@@ -142,6 +167,7 @@ impl Feed {
         let feed = Feed {
             apps: raw.release_info.apps.into_iter().map(|(k, v)| (k.to_lowercase(), v.into_app())).collect(),
             channel_aware: false,
+            nightly_absences: BTreeMap::new(),
             last_fetched: raw.release_info.last_fetched.as_deref().and_then(parse_rfc3339),
             app_renames: raw.app_renames.into_iter().filter_map(RawAppRename::into_rename).collect(),
             repo_renames: raw.repo_renames.into_iter().filter_map(RawRepoRename::into_rename).collect(),
@@ -345,6 +371,8 @@ struct CatalogRelease {
     #[serde(default)]
     published_at: Option<String>,
     #[serde(default)]
+    reconciled_at: Option<String>,
+    #[serde(default)]
     html_url: Option<String>,
     #[serde(default)]
     prerelease: bool,
@@ -373,6 +401,7 @@ impl CatalogRelease {
             tag,
             name: self.name.unwrap_or_default(),
             published_at: self.published_at.as_deref().and_then(parse_rfc3339),
+            reconciled_at: self.reconciled_at.as_deref().and_then(parse_rfc3339),
             html_url: self.html_url.unwrap_or_default(),
             prerelease: self.prerelease,
             notes: self.notes_markdown.unwrap_or_default(),
@@ -490,6 +519,7 @@ impl RawRelease {
             tag,
             name: self.name.unwrap_or_default(),
             published_at: self.published_at.as_deref().and_then(parse_rfc3339),
+            reconciled_at: None,
             html_url: self.html_url.unwrap_or_default(),
             prerelease: self.prerelease,
             notes: self.notes_markdown.unwrap_or_default(),
@@ -573,6 +603,55 @@ mod tests {
 
     const NOW: i64 = 1_791_500_000; // 2026-10-09T…
     const HASH: &str = "8a5edab282632443219e051e4ade2d1d5bbc671c781051bf1437897cbdfea0f1";
+
+    #[test]
+    fn omitted_catalog_channel_is_distinct_from_a_malformed_or_legacy_channel() {
+        let base = r#"generated_at = "2026-11-20T00:00:00Z"
+[[apps]]
+id = "photocraft"
+repo = "storytold/photocraft"
+[apps.releases.stable]
+tag = "v1.0.0"
+"#;
+        let omitted = Feed::parse_catalog_toml(base).unwrap();
+        assert!(omitted.nightly_absences.contains_key("photocraft"));
+        let malformed = Feed::parse_catalog_toml(&format!("{base}\n[apps.releases.nightly]\nname = \"no valid tag\"\n")).unwrap();
+        assert!(!malformed.nightly_absences.contains_key("photocraft"));
+        assert!(malformed.apps["photocraft"].nightly.is_none());
+        let legacy = Feed::parse(&sample()).unwrap();
+        assert!(legacy.nightly_absences.is_empty());
+        let empty = Feed::parse_catalog_toml(
+            r#"generated_at = "2026-11-20T00:00:00Z"
+[[apps]]
+id = "photocraft"
+repo = "storytold/photocraft"
+[apps.releases]
+"#,
+        )
+        .unwrap();
+        assert!(empty.apps.is_empty());
+        assert!(empty.nightly_absences.contains_key("photocraft"));
+        let now = empty.last_fetched.unwrap();
+        assert_eq!(empty.answer(CraftApp::by_id("photocraft").unwrap(), now), FeedAnswer::AskGitHub);
+    }
+
+    #[test]
+    fn duplicate_normalized_catalog_app_ids_are_rejected_in_either_order() {
+        let listed = r#"[[apps]]
+id = "PhotoCraft"
+repo = "storytold/photocraft"
+[apps.releases.nightly]
+tag = "v1.0.0-nightly.20261120.20.1.gabcdefabcdef"
+"#;
+        let omitted = r#"[[apps]]
+id = "photocraft"
+repo = "storytold/photocraft"
+[apps.releases]
+"#;
+        for (first, second) in [(listed, omitted), (omitted, listed)] {
+            assert!(Feed::parse_catalog_toml(&format!("{first}\n{second}")).is_err());
+        }
+    }
 
     /// What storyteller-web serves (its `GetCraftAppsReleaseInfoResponse`), abridged.
     fn sample() -> String {
@@ -883,5 +962,34 @@ sha256 = "{HASH}"
         let wrong_key = SigningKey::from_bytes(&[9; 32]);
         assert!(Feed::parse_signed_catalog_with_key(toml.as_bytes(), sig.as_bytes(), &wrong_key.verifying_key()).is_err());
         assert!(Feed::parse_signed_catalog_with_key(format!("{toml}\n").as_bytes(), sig.as_bytes(), &key.verifying_key()).is_err());
+    }
+
+    #[test]
+    fn nightly_only_catalog_entry_reports_no_stable_release_and_fresh_nightly() {
+        const HASH: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let toml = format!(
+            r#"generated_at = "2026-10-09T13:00:00Z"
+
+[[apps]]
+id = "soundcraft"
+repo = "storytold/soundcraft"
+[apps.releases.nightly]
+tag = "v0.1.0-nightly.20261009.1.1"
+version = "0.1.0-nightly.20261009.1.1"
+html_url = "https://github.com/storytold/soundcraft/releases/tag/v0.1.0-nightly.20261009.1.1"
+prerelease = true
+[[apps.releases.nightly.assets]]
+name = "soundcraft-0.1.0-nightly.20261009.1.1-linux-x86_64.AppImage"
+download_url = "https://github.com/storytold/soundcraft/releases/download/v0.1.0-nightly.20261009.1.1/soundcraft-0.1.0-nightly.20261009.1.1-linux-x86_64.AppImage"
+sha256 = "{HASH}"
+"#
+        );
+        let feed = Feed::parse_catalog_toml(&toml).unwrap();
+        let sound = app("soundcraft");
+        assert_eq!(feed.answer(sound, NOW), FeedAnswer::Fresh(None));
+        let FeedAnswer::Fresh(Some(nightly)) = feed.answer_nightly(sound, NOW) else {
+            panic!("expected fresh nightly release");
+        };
+        assert_eq!(nightly.tag, "v0.1.0-nightly.20261009.1.1");
     }
 }
