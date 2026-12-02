@@ -138,9 +138,68 @@
     },
     "craft-anything": {
       "default_branch": "main",
-      "note": "No source-vetted isolated package/profile adapter yet; build artifacts are not Launcher-installable.",
+      "display_name": "CraftAnything",
+      "entrypoints": {
+        "linux-x86_64": {
+          "binary": "craft-anything-bin",
+          "entrypoint": "craft-anything"
+        },
+        "macos-aarch64": {
+          "binary": "CraftAnything Nightly.app/Contents/MacOS/CraftAnything",
+          "entrypoint": "CraftAnything Nightly.app/Contents/MacOS/CraftAnything"
+        },
+        "windows-x86_64": {
+          "binary": "craft-anything.exe",
+          "entrypoint": "craft-anything.exe"
+        }
+      },
+      "env_prefix": "CRAFT_ANYTHING",
+      "note": "CraftAnything nightly-v1 Windows x86_64 GUI ZIP (craft-anything.exe at the archive root), Linux x86_64 GUI tar.gz started through the canonical launcher (craft-anything) with craft-anything-bin beside it, and macOS aarch64 notarized app ZIP (CraftAnything Nightly.app), published together in one release.",
       "repository": "storytold/craft-anything",
-      "targets": []
+      "targets": [
+        {
+          "asset_pattern": "craft-anything-{version}-windows-x86_64-nightly.zip",
+          "isolation": {
+            "associations": "none",
+            "package_identity": "ai.storyteller.craft-anything.nightly",
+            "profile_contract": "nightly",
+            "profile_version": 1
+          },
+          "target": {
+            "arch": "x86_64",
+            "format": "portable_zip",
+            "os": "windows"
+          }
+        },
+        {
+          "asset_pattern": "craft-anything-{version}-linux-x86_64-nightly.tar.gz",
+          "isolation": {
+            "associations": "none",
+            "package_identity": "ai.storyteller.craft-anything.nightly",
+            "profile_contract": "nightly",
+            "profile_version": 1
+          },
+          "target": {
+            "arch": "x86_64",
+            "format": "tar_gz",
+            "os": "linux"
+          }
+        },
+        {
+          "asset_pattern": "craft-anything-{version}-macos-aarch64-nightly.zip",
+          "isolation": {
+            "associations": "none",
+            "package_identity": "ai.storyteller.craft-anything.nightly",
+            "profile_contract": "nightly",
+            "profile_version": 1
+          },
+          "target": {
+            "arch": "aarch64",
+            "format": "portable_zip",
+            "os": "macos"
+          }
+        }
+      ]
     },
     "craft-launcher": {
       "default_branch": "main",
@@ -670,9 +729,68 @@
     },
     "pdfcraft": {
       "default_branch": "main",
-      "note": "No source-vetted isolated package/profile adapter yet; build artifacts are not Launcher-installable.",
+      "display_name": "PdfCraft",
+      "entrypoints": {
+        "linux-x86_64": {
+          "binary": "pdfcraft-bin",
+          "entrypoint": "pdfcraft"
+        },
+        "macos-aarch64": {
+          "binary": "PdfCraft Nightly.app/Contents/MacOS/PdfCraft",
+          "entrypoint": "PdfCraft Nightly.app/Contents/MacOS/PdfCraft"
+        },
+        "windows-x86_64": {
+          "binary": "pdfcraft.exe",
+          "entrypoint": "pdfcraft.exe"
+        }
+      },
+      "env_prefix": "PDFCRAFT",
+      "note": "PdfCraft nightly-v1 Windows x86_64 GUI ZIP (pdfcraft.exe at the archive root), Linux x86_64 GUI tar.gz started through the canonical launcher (pdfcraft) with pdfcraft-bin beside it, and macOS aarch64 notarized app ZIP (PdfCraft Nightly.app), published together in one release.",
       "repository": "storytold/pdfcraft",
-      "targets": []
+      "targets": [
+        {
+          "asset_pattern": "pdfcraft-{version}-windows-x86_64-nightly.zip",
+          "isolation": {
+            "associations": "none",
+            "package_identity": "ai.storyteller.pdfcraft.nightly",
+            "profile_contract": "nightly",
+            "profile_version": 1
+          },
+          "target": {
+            "arch": "x86_64",
+            "format": "portable_zip",
+            "os": "windows"
+          }
+        },
+        {
+          "asset_pattern": "pdfcraft-{version}-linux-x86_64-nightly.tar.gz",
+          "isolation": {
+            "associations": "none",
+            "package_identity": "ai.storyteller.pdfcraft.nightly",
+            "profile_contract": "nightly",
+            "profile_version": 1
+          },
+          "target": {
+            "arch": "x86_64",
+            "format": "tar_gz",
+            "os": "linux"
+          }
+        },
+        {
+          "asset_pattern": "pdfcraft-{version}-macos-aarch64-nightly.zip",
+          "isolation": {
+            "associations": "none",
+            "package_identity": "ai.storyteller.pdfcraft.nightly",
+            "profile_contract": "nightly",
+            "profile_version": 1
+          },
+          "target": {
+            "arch": "aarch64",
+            "format": "portable_zip",
+            "os": "macos"
+          }
+        }
+      ]
     },
     "photocraft": {
       "default_branch": "main",
@@ -793,6 +911,72 @@
           "isolation": {
             "associations": "none",
             "package_identity": "ai.storyteller.soundcraft.nightly",
+            "profile_contract": "nightly",
+            "profile_version": 1
+          },
+          "target": {
+            "arch": "aarch64",
+            "format": "portable_zip",
+            "os": "macos"
+          }
+        }
+      ]
+    },
+    "stencilcraft": {
+      "default_branch": "main",
+      "initial_nightly_version": "0.1.0",
+      "display_name": "StencilCraft",
+      "entrypoints": {
+        "linux-x86_64": {
+          "binary": "stencilcraft-bin",
+          "entrypoint": "stencilcraft"
+        },
+        "macos-aarch64": {
+          "binary": "StencilCraft Nightly.app/Contents/MacOS/StencilCraft",
+          "entrypoint": "StencilCraft Nightly.app/Contents/MacOS/StencilCraft"
+        },
+        "windows-x86_64": {
+          "binary": "stencilcraft.exe",
+          "entrypoint": "stencilcraft.exe"
+        }
+      },
+      "env_prefix": "STENCILCRAFT",
+      "note": "StencilCraft nightly-v1 Windows x86_64 GUI ZIP (stencilcraft.exe at the archive root), Linux x86_64 GUI tar.gz started through the canonical launcher (stencilcraft) with stencilcraft-bin beside it, and macOS aarch64 notarized app ZIP (StencilCraft Nightly.app), published together in one release.",
+      "repository": "storytold/stencilcraft",
+      "targets": [
+        {
+          "asset_pattern": "stencilcraft-{version}-windows-x86_64-nightly.zip",
+          "isolation": {
+            "associations": "none",
+            "package_identity": "ai.storyteller.stencilcraft.nightly",
+            "profile_contract": "nightly",
+            "profile_version": 1
+          },
+          "target": {
+            "arch": "x86_64",
+            "format": "portable_zip",
+            "os": "windows"
+          }
+        },
+        {
+          "asset_pattern": "stencilcraft-{version}-linux-x86_64-nightly.tar.gz",
+          "isolation": {
+            "associations": "none",
+            "package_identity": "ai.storyteller.stencilcraft.nightly",
+            "profile_contract": "nightly",
+            "profile_version": 1
+          },
+          "target": {
+            "arch": "x86_64",
+            "format": "tar_gz",
+            "os": "linux"
+          }
+        },
+        {
+          "asset_pattern": "stencilcraft-{version}-macos-aarch64-nightly.zip",
+          "isolation": {
+            "associations": "none",
+            "package_identity": "ai.storyteller.stencilcraft.nightly",
             "profile_contract": "nightly",
             "profile_version": 1
           },

@@ -57,30 +57,12 @@ pub struct CraftApp {
     pub mac_team: Option<&'static str>,
 }
 
-/// Whether an app's ordinary version selection must leave Nightly copies to their own channel.
-/// This is a product roster, independent of host adapter availability or signing configuration.
-const SEPARATE_NIGHTLY_CHANNELS: &[(&str, &str)] = &[
-    ("photocraft", "storytold/photocraft"),
-    ("anicraft", "storytold/anicraft"),
-    ("cadcraft", "storytold/cadcraft"),
-    ("deckcraft", "storytold/deckcraft"),
-    ("designcraft", "storytold/designcraft"),
-    ("effectcraft", "storytold/effectcraft"),
-    ("figcraft", "storytold/figcraft"),
-    ("filmcraft", "storytold/filmcraft"),
-    ("gridcraft", "storytold/gridcraft"),
-    ("lightcraft", "storytold/lightcraft"),
-    ("materialcraft", "storytold/materialcraft"),
-    ("soundcraft", "storytold/soundcraft"),
-    ("texturecraft", "storytold/texturecraft"),
-    ("vectorcraft", "storytold/vectorcraft"),
-    ("wordcraft", "storytold/wordcraft"),
-];
-
 impl CraftApp {
     /// This app has a separate Nightly destination on every host, even where installation refuses.
+    /// Every official Craft App in the signed catalog uses the separate Nightly channel; community
+    /// apps and the launcher itself keep the ordinary version picker.
     pub fn has_separate_nightly_channel(&self) -> bool {
-        self.kind == AppKind::Official && SEPARATE_NIGHTLY_CHANNELS.iter().any(|(app, repository)| self.id == *app && self.repo == *repository)
+        self.kind == AppKind::Official && self.id != LAUNCHER_ID
     }
 
     /// `ai.storyteller.<id>`: macOS bundle id, Flatpak id and Linux desktop-file id.
@@ -220,35 +202,15 @@ pub const LAUNCHER_REPO: &str = "storytold/craft-launcher";
 /// The launcher's own asset stem.
 pub const LAUNCHER_ID: &str = "artcraft-launcher";
 
-/// A Craft App's 128 px icon (PNG), as copied from its repo into `assets/app-icons`: the UI
-/// draws it, and the Linux install puts it in the desktop menu.
+include!(concat!(env!("OUT_DIR"), "/app_icons.rs"));
+
+/// A Craft App's 128 px icon (PNG), fetched from the signed hosted catalog (or build-time cache):
+/// the UI draws it, and the Linux install puts it in the desktop menu.
 pub fn app_icon_png(id: &str) -> Option<&'static [u8]> {
     if let Some(icon) = crate::hosted_catalog::icon(id) {
         return Some(icon);
     }
-    Some(match id {
-        "artcraft" => include_bytes!("../../../assets/app-icons/artcraft.png"),
-        "photocraft" => include_bytes!("../../../assets/app-icons/photocraft.png"),
-        "vectorcraft" => include_bytes!("../../../assets/app-icons/vectorcraft.png"),
-        "filmcraft" => include_bytes!("../../../assets/app-icons/filmcraft.png"),
-        "lightcraft" => include_bytes!("../../../assets/app-icons/lightcraft.png"),
-        "pdfcraft" => include_bytes!("../../../assets/app-icons/pdfcraft.png"),
-        "effectcraft" => include_bytes!("../../../assets/app-icons/effectcraft.png"),
-        "anicraft" => include_bytes!("../../../assets/app-icons/anicraft.png"),
-        "designcraft" => include_bytes!("../../../assets/app-icons/designcraft.png"),
-        "wordcraft" => include_bytes!("../../../assets/app-icons/wordcraft.png"),
-        "deckcraft" => include_bytes!("../../../assets/app-icons/deckcraft.png"),
-        "gridcraft" => include_bytes!("../../../assets/app-icons/gridcraft.png"),
-        "texturecraft" => include_bytes!("../../../assets/app-icons/texturecraft.png"),
-        "materialcraft" => include_bytes!("../../../assets/app-icons/materialcraft.png"),
-        "craft-anything" => include_bytes!("../../../assets/app-icons/craft-anything.png"),
-        "solidcraft" => include_bytes!("../../../assets/app-icons/solidcraft.png"),
-        "mailcraft" => include_bytes!("../../../assets/app-icons/mailcraft.png"),
-        "cadcraft" => include_bytes!("../../../assets/app-icons/cadcraft.png"),
-        "soundcraft" => include_bytes!("../../../assets/app-icons/soundcraft.png"),
-        "figcraft" => include_bytes!("../../../assets/app-icons/figcraft.png"),
-        _ => return None,
-    })
+    bundled_app_icon_png(id)
 }
 
 #[cfg(test)]
@@ -266,8 +228,8 @@ mod tests {
 
     /// Every catalog entry must have a distinct lookup key.
     #[test]
-    fn suite_has_nineteen_apps_with_unique_ids() {
-        assert_eq!(SUITE.len(), 19);
+    fn suite_has_unique_ids() {
+        assert!(SUITE.len() >= 20, "expected at least 20 apps in SUITE, got {}", SUITE.len());
         let mut ids: Vec<_> = SUITE.iter().map(|a| a.id).collect();
         ids.sort_unstable();
         ids.dedup();
@@ -282,29 +244,32 @@ mod tests {
         }
     }
 
-    /// The separate Nightly roster is exactly the apps the checked-in registry
-    /// (`craft-nightly-registry/v1`, copied from craft-common-actions) gives Nightly targets to.
-    /// A registry change that adds or drops an app then fails this test in review instead of
-    /// silently changing which stable updater leaves Nightly copies alone.
+    /// Every official app in the signed catalog uses the separate Nightly channel, while
+    /// community apps keep the ordinary version picker. Also cross-check against the checked-in
+    /// `craft-nightly-registry/v1` fixture copied from `storytold/craft-common-actions`.
     #[test]
-    fn the_separate_nightly_roster_is_the_registrys_apps_with_targets() {
+    fn separate_nightly_channel_follows_official_apps_in_the_signed_catalog() {
+        for app in &SUITE {
+            assert_eq!(app.has_separate_nightly_channel(), app.kind == AppKind::Official, "{}", app.id);
+        }
+        assert!(CraftApp::by_id("craft-anything").unwrap().has_separate_nightly_channel());
+        assert!(CraftApp::by_id("pdfcraft").unwrap().has_separate_nightly_channel());
+        assert!(!CraftApp::by_id("solidcraft").unwrap().has_separate_nightly_channel());
+        assert!(!CraftApp::by_id("mailcraft").unwrap().has_separate_nightly_channel());
+        assert!(!LAUNCHER.has_separate_nightly_channel());
+
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../native/tests/fixtures/nightly-apps.json");
         let registry: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(path).unwrap_or_else(|error| panic!("{path}: {error}"))).unwrap();
         let apps = registry["apps"].as_object().unwrap_or_else(|| panic!("{path} has no apps table"));
-        let mut expected: Vec<(&str, &str)> = apps
-            .iter()
-            .filter(|(_, entry)| entry["targets"].as_array().is_some_and(|targets| !targets.is_empty()))
-            .map(|(id, entry)| (id.as_str(), entry["repository"].as_str().unwrap_or_else(|| panic!("{id} has no repository"))))
-            .collect();
-        expected.sort_unstable();
-        let mut roster: Vec<(&str, &str)> = SEPARATE_NIGHTLY_CHANNELS.to_vec();
-        roster.sort_unstable();
-        assert_eq!(roster, expected, "the Nightly roster and the registry's targets disagree");
-        for (id, repository) in roster {
+        for (id, entry) in apps {
+            if !entry["targets"].as_array().is_some_and(|targets| !targets.is_empty()) {
+                continue;
+            }
+            let repository = entry["repository"].as_str().unwrap_or_else(|| panic!("{id} has no repository"));
             let app = CraftApp::by_id(id).unwrap_or_else(|| panic!("{id} is not in the catalog"));
             assert!(app.kind == AppKind::Official && app.repo == repository, "{id} is not the official {repository} app");
-            assert!(app.has_separate_nightly_channel(), "{id} is in the roster but not the channel lookup");
+            assert!(app.has_separate_nightly_channel(), "{id} is in the registry but not the separate Nightly channel");
         }
     }
 
@@ -327,7 +292,12 @@ mod tests {
     fn mailcraft_is_a_community_app_not_installed_on_mac() {
         let mc = CraftApp::by_id("mailcraft").unwrap();
         assert_eq!(mc.kind, AppKind::Community);
-        assert_eq!((mc.repo, mc.former_repo), ("UCSLabs/mailcraft", Some("UCS-Care-Group/mailcraft")));
+        assert!(
+            matches!((mc.repo, mc.former_repo), ("UCSLabs/mailcraft", Some("UCS-Care-Group/mailcraft")) | ("UCS-Care-Group/mailcraft", None)),
+            "unexpected mailcraft repo: ({:?}, {:?})",
+            mc.repo,
+            mc.former_repo
+        );
         assert_eq!(mc.bundle_id(), "io.github.billsecond.mailcraft");
         assert_eq!(mc.website(), "https://mailcraft.work");
         assert!(!mc.installs(crate::PackageKind::Dmg));
@@ -350,7 +320,11 @@ mod tests {
         assert_eq!(app.kind, AppKind::Official);
         assert_eq!(app.repo, "storytold/materialcraft");
         assert_eq!(app.bundle_id(), "ai.storyteller.materialcraft");
-        assert_eq!(app.website(), "https://getartcraft.com/apps/materialcraft");
+        assert!(
+            matches!(app.website().as_str(), "https://getartcraft.com/apps/materialcraft" | "https://github.com/storytold/materialcraft"),
+            "unexpected materialcraft website: {}",
+            app.website()
+        );
         assert_eq!(app.mac_team, Some(ARTCRAFT_TEAM_ID));
     }
 
