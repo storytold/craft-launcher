@@ -23,6 +23,7 @@ Platform icons (assets/ui-icons/apple.svg, windows.svg, linux.svg, freebsd.svg) 
 Inter font (assets/fonts/Inter-Variable.ttf) — SIL Open Font License 1.1. See assets/fonts/OFL-Inter.txt.
 Archivo font (assets/fonts/Archivo-Variable.ttf) — SIL Open Font License 1.1. See assets/fonts/OFL-Archivo.txt.
 Geist Mono font (assets/fonts/GeistMono-Variable.ttf) — SIL Open Font License 1.1. See assets/fonts/OFL-GeistMono.txt.
+Noto Sans Thai font (assets/fonts/NotoSansThai-Variable.ttf) — SIL Open Font License 1.1. See assets/fonts/OFL-NotoSansThai.txt.
 Craft App Suite app icons (assets/app-icons/*.png) — from each app's repository
 (github.com/storytold/<app>), MIT OR Apache-2.0, Copyright (c) 2026 ArtCraft Team and the <App>
 contributors.

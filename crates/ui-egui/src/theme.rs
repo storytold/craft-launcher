@@ -316,13 +316,18 @@ pub fn install_fonts(ctx: &egui::Context, cjk: Option<Lang>) {
 /// It starts from egui's `default_fonts` and enables `monochrome_emoji_fonts` at the workspace
 /// level, so arbitrary release-note, feed and alert text keeps the monochrome emoji coverage 0.36
 /// provided on every target, web included. The fixed gear and refresh controls stay painter-drawn
-/// [`crate::widgets::Glyph`]s rather than font glyphs. The one optional extra is a system CJK face,
+/// [`crate::widgets::Glyph`]s rather than font glyphs. Thai comes from the bundled Noto Sans Thai,
+/// right behind each family's own face. The one optional extra is a system CJK face,
 /// added only when the desktop selected a CJK language; neither a CJK face nor a system-font
 /// provider is bundled.
 fn font_definitions(cjk: Option<Lang>) -> FontDefinitions {
     const INTER: &[u8] = include_bytes!("../../../assets/fonts/Inter-Variable.ttf");
     const ARCHIVO: &[u8] = include_bytes!("../../../assets/fonts/Archivo-Variable.ttf");
     const GEIST_MONO: &[u8] = include_bytes!("../../../assets/fonts/GeistMono-Variable.ttf");
+    // Thai, which none of the faces above draws, turns up whatever the interface language: in
+    // language names and samples on the Fonts page, feed text and file paths (#1636). Its face
+    // is small enough to bundle, so it never depends on a system font.
+    const NOTO_SANS_THAI: &[u8] = include_bytes!("../../../assets/fonts/NotoSansThai-Variable.ttf");
     let mut fonts = FontDefinitions::default();
     // egui's own Latin faces and the small monochrome icon face stay behind ours.
     let fallback: Vec<String> = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
@@ -336,12 +341,24 @@ fn font_definitions(cjk: Option<Lang>) -> FontDefinitions {
         ("GeistMono-Medium", GEIST_MONO, &[(*b"wght", 500.0)], mono()),
         ("GeistMono-Bold", GEIST_MONO, &[(*b"wght", 700.0)], mono_bold()),
     ];
+    // No subpixel binning: these fonts carry no hinting instructions, so a glyph drawn at a
+    // fractional x smears each stem across two pixels, leaving small text blurry at 100 %.
+    let tweak = |coords: &[([u8; 4], f32)]| FontTweak {
+        coords: VariationCoords::new(coords.iter().copied()),
+        subpixel_binning: Some(false),
+        ..Default::default()
+    };
+    // The Thai face at the weights the faces above use; each family takes the one nearest its own.
+    let thai_weights: [(&str, f32); 4] =
+        [("NotoSansThai", 400.0), ("NotoSansThai-Medium", 500.0), ("NotoSansThai-SemiBold", 600.0), ("NotoSansThai-Bold", 700.0)];
+    for (name, weight) in thai_weights {
+        fonts.font_data.insert(name.to_owned(), Arc::new(FontData::from_static(NOTO_SANS_THAI).tweak(tweak(&[(*b"wght", weight)]))));
+    }
     for (name, bytes, coords, family) in faces {
-        // No subpixel binning: these fonts carry no hinting instructions, so a glyph drawn at a
-        // fractional x smears each stem across two pixels, leaving small text blurry at 100 %.
-        let tweak = FontTweak { coords: VariationCoords::new(coords.iter().copied()), subpixel_binning: Some(false), ..Default::default() };
-        fonts.font_data.insert(name.to_owned(), Arc::new(FontData::from_static(bytes).tweak(tweak)));
-        let mut stack = vec![name.to_owned()];
+        fonts.font_data.insert(name.to_owned(), Arc::new(FontData::from_static(bytes).tweak(tweak(coords))));
+        let weight = coords.iter().find(|(axis, _)| axis == b"wght").map_or(400.0, |(_, w)| *w);
+        let thai = thai_weights.iter().min_by(|a, b| (a.1 - weight).abs().total_cmp(&(b.1 - weight).abs())).map_or("NotoSansThai", |t| t.0);
+        let mut stack = vec![name.to_owned(), thai.to_owned()];
         stack.extend(fallback.iter().cloned());
         fonts.families.insert(family, stack);
     }
@@ -460,21 +477,33 @@ pub fn cjk_font_available(lang: Lang) -> bool {
 mod tests {
     use super::*;
 
-    /// The app's bundled font set is deliberate and bounded: our three families, egui's Latin
-    /// fallbacks, its small monochrome icon face and the two attributed monochrome emoji faces.
+    /// The app's bundled font set is deliberate and bounded: our three families, the Thai face at
+    /// four weights, egui's Latin fallbacks, its small monochrome icon face and the two attributed
+    /// monochrome emoji faces.
     /// The same function is used by the desktop and web builds, so this upper bound holds for both.
     #[test]
     fn production_fonts_are_latin_plus_attributed_monochrome_fallbacks() {
         let fonts = font_definitions(None);
-        for expected in
-            ["Inter", "Inter-Medium", "Inter-SemiBold", "Inter-Bold", "Archivo-Display", "GeistMono", "GeistMono-Medium", "GeistMono-Bold"]
-        {
+        for expected in [
+            "Inter",
+            "Inter-Medium",
+            "Inter-SemiBold",
+            "Inter-Bold",
+            "Archivo-Display",
+            "GeistMono",
+            "GeistMono-Medium",
+            "GeistMono-Bold",
+            "NotoSansThai",
+            "NotoSansThai-Medium",
+            "NotoSansThai-SemiBold",
+            "NotoSansThai-Bold",
+        ] {
             assert!(fonts.font_data.contains_key(expected), "missing bundled face {expected}: {:?}", fonts.font_data.keys().collect::<Vec<_>>());
         }
         for fallback in ["Ubuntu-Light", "Hack", "egui-icons", "NotoEmoji-Regular", "emoji-icon-font"] {
             assert!(fonts.font_data.contains_key(fallback), "missing egui fallback {fallback}");
         }
-        assert_eq!(fonts.font_data.len(), 13, "unexpected extra faces: {:?}", fonts.font_data.keys().collect::<Vec<_>>());
+        assert_eq!(fonts.font_data.len(), 17, "unexpected extra faces: {:?}", fonts.font_data.keys().collect::<Vec<_>>());
         for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace, medium(), semibold(), bold(), display(), mono(), mono_bold()] {
             let stack = fonts.families.get(&family).unwrap_or_else(|| panic!("family {family:?} missing"));
             assert_eq!(
@@ -499,7 +528,7 @@ mod tests {
         let fonts = font_definitions(None);
         assert_eq!(
             fonts.font_data.len(),
-            13,
+            17,
             "the coverage test is only meaningful for the bundled stack: {:?}",
             fonts.font_data.keys().collect::<Vec<_>>()
         );
@@ -513,6 +542,36 @@ mod tests {
                     fonts.has_glyphs(&FontId::new(14.0, family.clone()), DYNAMIC_TEXT),
                     "{family:?} lacks a glyph in the representative dynamic notes/feed fixture"
                 );
+            });
+        }
+    }
+    /// Thai draws in every family from the bundled Noto Sans Thai, at the weight of the family's
+    /// own face and right behind it, so no system font is needed (#1636).
+    #[test]
+    fn thai_is_drawn_from_the_bundled_thai_face_at_each_familys_weight() {
+        use egui::{FontFamily, FontId};
+        let families = [
+            (FontFamily::Proportional, "NotoSansThai"),
+            (FontFamily::Monospace, "NotoSansThai"),
+            (medium(), "NotoSansThai-Medium"),
+            (semibold(), "NotoSansThai-SemiBold"),
+            (bold(), "NotoSansThai-Bold"),
+            (display(), "NotoSansThai-SemiBold"),
+            (mono(), "NotoSansThai-Medium"),
+            (mono_bold(), "NotoSansThai-Bold"),
+        ];
+        let fonts = font_definitions(None);
+        for (family, thai) in &families {
+            let stack = fonts.families.get(family).unwrap_or_else(|| panic!("family {family:?} missing"));
+            assert_eq!(stack.get(1).map(String::as_str), Some(*thai), "{family:?}: {stack:?}");
+        }
+        let ctx = egui::Context::default();
+        install_fonts(&ctx, None);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |_| {});
+        output.textures_delta.clear();
+        for (family, _) in families {
+            ctx.fonts_mut(|fonts| {
+                assert!(fonts.has_glyphs(&FontId::new(14.0, family.clone()), "ไทย · ภาษาไทย น้ำ กี่ ปั้น ฿๑๒๓"), "{family:?} lacks a Thai glyph");
             });
         }
     }
