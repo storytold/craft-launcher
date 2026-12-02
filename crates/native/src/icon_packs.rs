@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use artcraft_launcher_core::icons::{IMPORTED_PREFIX, check_label, is_valid_slug, png_dimensions, slug_for, suite_app};
+use artcraft_launcher_core::icons::{IMPORTED_PREFIX, check_label, is_valid_slug, png_dimensions, png_is_whole, slug_for, suite_app};
 use artcraft_launcher_core::{CraftApp, ImportedPack, SUITE};
 
 use crate::paths::{read_capped, read_capped_from, write_atomic};
@@ -93,8 +93,12 @@ pub fn load(root: &Path) -> Vec<ImportedPack> {
                 continue;
             }
             match read_capped(&path, MAX_FILE) {
-                Ok(Some(bytes)) if png_dimensions(&bytes) == Some((MASTER, MASTER)) => art.push((app.id.to_string(), Arc::<[u8]>::from(bytes))),
-                Ok(_) => log::warn!("skipped {}: not a {MASTER} px PNG", path.display()),
+                Ok(Some(bytes)) if png_dimensions(&bytes) != Some((MASTER, MASTER)) => {
+                    log::warn!("skipped {}: not a {MASTER} px PNG", path.display())
+                }
+                Ok(Some(bytes)) if !png_is_whole(&bytes) => log::warn!("skipped {}: the PNG is cut off", path.display()),
+                Ok(Some(bytes)) => art.push((app.id.to_string(), Arc::<[u8]>::from(bytes))),
+                Ok(None) => log::warn!("skipped {}: not a {MASTER} px PNG", path.display()),
                 Err(e) => log::warn!("skipped {}: {e}", path.display()),
             }
         }
@@ -711,6 +715,23 @@ mod tests {
         assert!(load(root.path()).is_empty());
         assert_eq!(std::fs::read(&registry).unwrap(), big);
         assert!(pack_folders(root.path()).is_empty());
+    }
+
+    #[test]
+    fn a_cut_off_master_is_not_offered() {
+        let (src, root) = fixture();
+        let files = vec![
+            ("photocraft".to_string(), file(src.path(), "a.png", &test_png(512, 512, PINK))),
+            ("vectorcraft".to_string(), file(src.path(), "b.png", &test_png(512, 512, PINK))),
+        ];
+        import(root.path(), None, "Neon", &files).unwrap();
+        let stored = root.path().join("neon").join("photocraft.png");
+        let bytes = std::fs::read(&stored).unwrap();
+        std::fs::write(&stored, &bytes[..bytes.len() - 20]).unwrap();
+        let packs = load(root.path());
+        assert_eq!(packs.len(), 1);
+        let apps: Vec<&str> = packs[0].art.iter().map(|(app, _)| app.as_str()).collect();
+        assert_eq!(apps, ["vectorcraft"]);
     }
 
     #[test]
