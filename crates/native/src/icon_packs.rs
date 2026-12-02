@@ -13,10 +13,10 @@ use artcraft_launcher_core::{CraftApp, ImportedPack, SUITE};
 use crate::paths::{read_capped, read_capped_from, write_atomic};
 
 const MAX_PACKS: usize = 32;
-const MAX_FILE: u64 = 8 * 1024 * 1024;
+pub(crate) const MAX_FILE: u64 = 8 * 1024 * 1024;
 const MAX_REGISTRY: u64 = 64 * 1024;
-const MIN_SIDE: u32 = 128;
-const MAX_SIDE: u32 = 2048;
+pub(crate) const MIN_SIDE: u32 = 128;
+pub(crate) const MAX_SIDE: u32 = 2048;
 const MASTER: u32 = 512;
 const REGISTRY: &str = "packs.tsv";
 
@@ -34,7 +34,7 @@ fn remove_dir_quiet(path: &Path) -> std::io::Result<()> {
 }
 
 /// Deletes a file; one that is not there is no failure.
-fn remove_file_quiet(path: &Path) -> std::io::Result<()> {
+pub(crate) fn remove_file_quiet(path: &Path) -> std::io::Result<()> {
     match std::fs::remove_file(path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
@@ -181,7 +181,7 @@ fn is_device_path(path: &Path) -> bool {
 
 /// At most `cap` bytes of the file at `path` (`None` when it is longer). The check that it is a
 /// file runs on the open handle, so a path swapped for a pipe after a check cannot slip through.
-fn read_regular(path: &Path, cap: u64) -> Result<Option<Vec<u8>>, String> {
+pub(crate) fn read_regular(path: &Path, cap: u64) -> Result<Option<Vec<u8>>, String> {
     let file = open_for_check(path)?;
     match file.metadata() {
         Ok(meta) if meta.is_file() => {}

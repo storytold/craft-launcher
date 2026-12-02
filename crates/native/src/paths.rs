@@ -59,6 +59,11 @@ impl Paths {
         self.cache.join("downloads")
     }
 
+    /// The pictures of locked app icons: one `<app id>.png` per locked app.
+    pub fn icon_locks(&self) -> PathBuf {
+        self.data.join("icon-locks")
+    }
+
     /// The icon packs the user imported: one folder per pack and the `packs.tsv` registry.
     pub fn icon_packs(&self) -> PathBuf {
         self.data.join("icon-packs")
