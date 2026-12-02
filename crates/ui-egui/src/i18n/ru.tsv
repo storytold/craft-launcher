@@ -122,11 +122,15 @@
 	Initial light	Initial светлая
 	App icon	Значок приложения
 	Follow the default	Как по умолчанию
+	Lock icon	Заблокировать значок
+	Unlock icon	Разблокировать значок
 	App icons	Значки приложений
 	Use for every app	Применить ко всем приложениям
 	Apps without an ArtCraft alternate keep their own icon.	Приложения без альтернативы ArtCraft сохраняют свой значок.
 	Couldn't change the icon of {name}: {e}	Не удалось изменить значок {name}: {e}
 	Couldn't change some app icons: {e}	Не удалось изменить некоторые значки приложений: {e}
+	Couldn't lock the icon of {name}: {e}	Не удалось заблокировать значок {name}: {e}
+	Couldn't unlock the icon of {name}: {e}	Не удалось разблокировать значок {name}: {e}
 	Quit ArtCraft Launcher	Выйти из ArtCraft Launcher
 	Done	Готово
 	Uninstall {name}?	Удалить {name}?

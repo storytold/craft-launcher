@@ -120,11 +120,15 @@
 	Initial light	Initial ღია
 	App icon	აპლიკაციის ხატულა
 	Follow the default	ნაგულისხმევის მიყოლა
+	Lock icon	ხატულის ჩაკეტვა
+	Unlock icon	ხატულის განბლოკვა
 	App icons	აპლიკაციების ხატულები
 	Use for every app	ყველა აპლიკაციისთვის გამოყენება
 	Apps without an ArtCraft alternate keep their own icon.	აპლიკაციები, რომლებსაც ArtCraft-ის ალტერნატივა არ აქვს, საკუთარ ხატულას ინარჩუნებენ.
 	Couldn't change the icon of {name}: {e}	{name}-ის ხატულის შეცვლა ვერ მოხერხდა: {e}
 	Couldn't change some app icons: {e}	ზოგიერთი აპლიკაციის ხატულის შეცვლა ვერ მოხერხდა: {e}
+	Couldn't lock the icon of {name}: {e}	{name}-ის ხატულის ჩაკეტვა ვერ მოხერხდა: {e}
+	Couldn't unlock the icon of {name}: {e}	{name}-ის ხატულის განბლოკვა ვერ მოხერხდა: {e}
 	Quit ArtCraft Launcher	ArtCraft Launcher-იდან გასვლა
 	Done	მზადაა
 	Uninstall {name}?	{name}-ის დეინსტალაცია?

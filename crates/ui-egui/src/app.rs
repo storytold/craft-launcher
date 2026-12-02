@@ -237,6 +237,10 @@ pub struct LauncherUi {
     /// Pack removals sent and not answered yet, by request number. Kept here, not in the window:
     /// the answer resets the styles that named the pack even if the window closed meanwhile.
     pub(crate) pack_removals: Vec<(u64, String)>,
+    /// Icon lock changes sent and not answered yet, by app id: `Some(style)` for a lock to the
+    /// style that was shown, `None` for an unlock. The settings change only when the backend
+    /// answers `Ok`, with what is kept here.
+    pub(crate) icon_lock_pending: std::collections::BTreeMap<String, Option<artcraft_launcher_core::IconStyle>>,
     /// A dialog just closed into its parent: the control there that takes focus back.
     pub(crate) focus_return: Option<FocusTarget>,
     /// Release-note text scale for this session, independent of the main UI zoom.
@@ -381,6 +385,7 @@ impl LauncherUi {
             toasts: Vec::new(),
             icon_import: Default::default(),
             pack_removals: Vec::new(),
+            icon_lock_pending: Default::default(),
             focus_return: None,
             dialog: None,
             notes_zoom: 1.0,
@@ -733,7 +738,7 @@ impl LauncherUi {
         }
         let mut changed = false;
         for event in self.backend.poll() {
-            if matches!(event, Event::IconPacksChanged { .. }) {
+            if matches!(event, Event::IconPacksChanged { .. } | Event::IconLocksChanged { .. }) {
                 crate::icons::forget_stale_imported(ctx);
             }
             changed |= self.handle(event);
@@ -882,6 +887,25 @@ impl LauncherUi {
                         Ok(Some(_)) => self.toast(tl!("Icon pack saved."), false),
                         Ok(None) => {}
                     },
+                }
+                true
+            }
+            // The change that waits for this answer happens now, or not at all. An answer nothing
+            // waits for (a change of another window of the launcher) changes nothing.
+            Event::IconLocksChanged { app, result } => {
+                let Some(change) = self.icon_lock_pending.remove(&app) else { return false };
+                let Some(def) = CraftApp::by_id(&app) else { return false };
+                match (result, change) {
+                    (Ok(()), Some(style)) => self.settings.lock_icon(def, &style),
+                    (Ok(()), None) => self.settings.unlock_icon(def),
+                    (Err(why), change) => {
+                        let text = if change.is_some() {
+                            tl!("Couldn't lock the icon of {name}: {e}")
+                        } else {
+                            tl!("Couldn't unlock the icon of {name}: {e}")
+                        };
+                        self.toast(crate::i18n::fmt(text, &[("name", def.name), ("e", &why)]), true);
+                    }
                 }
                 true
             }

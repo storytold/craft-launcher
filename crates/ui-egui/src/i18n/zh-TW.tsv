@@ -100,11 +100,15 @@
 	Initial light	Initial 淺色
 	App icon	應用程式圖示
 	Follow the default	跟隨預設
+	Lock icon	鎖定圖示
+	Unlock icon	解除鎖定圖示
 	App icons	應用程式圖示
 	Use for every app	套用到所有應用程式
 	Apps without an ArtCraft alternate keep their own icon.	沒有 ArtCraft 替代圖示的應用程式會保留原本的圖示。
 	Couldn't change the icon of {name}: {e}	無法變更 {name} 的圖示：{e}
 	Couldn't change some app icons: {e}	無法變更部分應用程式的圖示：{e}
+	Couldn't lock the icon of {name}: {e}	無法鎖定 {name} 的圖示：{e}
+	Couldn't unlock the icon of {name}: {e}	無法解除鎖定 {name} 的圖示：{e}
 	Quit ArtCraft Launcher	結束 ArtCraft Launcher
 	Done	完成
 	Uninstall {name}?	要解除安裝 {name} 嗎？

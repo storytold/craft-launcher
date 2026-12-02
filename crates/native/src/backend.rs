@@ -677,6 +677,54 @@ impl Drop for PackAnswer<'_> {
     }
 }
 
+/// Does a lock change under the pack-change mutex and sets the process's locks from the disk.
+/// `Some(style)` locks `app` to the picture `style` shows, `None` unlocks it. The pictures come
+/// from the registry, so a lock of the snapshot pack (what a locked app already shows) keeps the
+/// file it has.
+fn run_lock_change(paths: &Paths, app: &str, lock: Option<IconStyle>) -> Result<(), String> {
+    let root = paths.icon_locks();
+    let _one_at_a_time = PACK_CHANGE.lock().unwrap_or_else(PoisonError::into_inner);
+    let done = match lock {
+        Some(IconStyle::Default) => crate::icon_locks::lock(&root, app, None),
+        Some(IconStyle::Pack(pack)) if &*pack == artcraft_launcher_core::icons::LOCKED_PACK => return Ok(()),
+        Some(IconStyle::Pack(pack)) => match artcraft_launcher_core::icons::artwork(app, &pack) {
+            Some(art) => crate::icon_locks::lock(&root, app, Some(art.png.as_ref())),
+            None => return Err(format!("{app}: the pack {pack} has no picture for this app")),
+        },
+        None => crate::icon_locks::unlock(&root, app),
+    };
+    // The registry follows the disk after any write that was tried, also a failed one.
+    artcraft_launcher_core::icons::set_locked(crate::icon_locks::load(&root));
+    done
+}
+
+/// Answers a lock change when its thread ends, with an error if it ended without answering (a
+/// panic), so the window never waits for an answer that cannot come.
+struct LockAnswer<'a> {
+    shared: &'a Shared,
+    app: String,
+    answered: bool,
+}
+
+impl<'a> LockAnswer<'a> {
+    fn new(shared: &'a Shared, app: String) -> Self {
+        Self { shared, app, answered: false }
+    }
+
+    fn send(mut self, result: Result<(), String>) {
+        self.answered = true;
+        self.shared.emit(Event::IconLocksChanged { app: self.app.clone(), result });
+    }
+}
+
+impl Drop for LockAnswer<'_> {
+    fn drop(&mut self) {
+        if !self.answered {
+            self.shared.emit(Event::IconLocksChanged { app: self.app.clone(), result: Err("The icon lock change stopped unexpectedly.".into()) });
+        }
+    }
+}
+
 impl NativeBackend {
     /// `waker` is called (from any thread) whenever events are waiting; it should repaint the UI.
     pub fn new(waker: impl Fn() + Send + Sync + 'static) -> Self {
@@ -689,14 +737,16 @@ impl NativeBackend {
         backend
     }
 
-    /// Loads the imported icon packs of this backend's own folder into the process's registry and
-    /// tells the UI. Only the main backend does it: the Developer Builds backend that
+    /// Loads the imported icon packs and the icon locks of this backend's own folders into the
+    /// process's registry, under the same mutex as every pack and lock change, and tells the UI.
+    /// Only the main backend does it: the Developer Builds backend that
     /// [`Backend::nightly_context`] builds keeps its files in another folder, and its (empty)
-    /// folder would replace the packs of the main one.
+    /// folders would replace the packs and locks of the main one.
     pub(crate) fn load_icon_packs(&self) {
         {
             let _one_at_a_time = PACK_CHANGE.lock().unwrap_or_else(PoisonError::into_inner);
             artcraft_launcher_core::icons::set_imported(crate::icon_packs::load(&self.paths.icon_packs()));
+            artcraft_launcher_core::icons::set_locked(crate::icon_locks::load(&self.paths.icon_locks()));
         }
         self.shared.emit(Event::IconPacksChanged { request: None, result: Ok(None) });
     }
@@ -1714,6 +1764,23 @@ impl NativeBackend {
         (self.spawn)(Box::new(move || {
             let answer = PackAnswer::new(&shared, request);
             let result = run_pack_change(&shared, &paths, &options, change);
+            answer.send(result);
+        }));
+    }
+
+    /// Locks `app`'s icon (`Some(style)`) or unlocks it (`None`), on its own thread, and answers
+    /// with [`Event::IconLocksChanged`]. Developer Builds keep their own icons: that backend
+    /// refuses at once and touches nothing, so the main backend's locks stay as they are.
+    fn change_icon_lock(&self, app: String, lock: Option<IconStyle>) {
+        if self.shared.channel != artcraft_launcher_core::nightly::InstallChannel::Stable {
+            self.shared.emit(Event::IconLocksChanged { app, result: Err("Developer Builds keep their own icons.".into()) });
+            return;
+        }
+        let shared = self.shared.clone();
+        let paths = self.paths.clone();
+        (self.spawn)(Box::new(move || {
+            let answer = LockAnswer::new(&shared, app.clone());
+            let result = run_lock_change(&paths, &app, lock);
             answer.send(result);
         }));
     }
@@ -3880,6 +3947,8 @@ impl Backend for NativeBackend {
             Command::ApplyIcons { apps } => self.apply_icons(apps),
             Command::ImportIconPack { request, pack, label, files } => self.change_icon_packs(request, PackChange::Import { pack, label, files }),
             Command::RemoveIconPack { request, pack } => self.change_icon_packs(request, PackChange::Remove { pack }),
+            Command::LockIcon { app, style } => self.change_icon_lock(app, Some(style)),
+            Command::UnlockIcon { app } => self.change_icon_lock(app, None),
             Command::DownloadOrder(order) => {
                 if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable {
                     install::DOWNLOADS.set_order(order);
@@ -5929,6 +5998,194 @@ prerelease = true
         let change = PackChange::Import { pack: None, label: "Nope".into(), files };
         assert!(run_pack_change(&backend.shared, &backend.paths, &BackendOptions::default(), change).is_err());
         assert_eq!(artcraft_launcher_core::icons::generation(), before, "nothing changed on disk, so no picture is decoded again");
+    }
+
+    /// The `IconLocksChanged` that is waiting: its app and its answer. The test backend runs its
+    /// jobs on the caller's thread, so the answer is there when `send` returns.
+    fn lock_answer(backend: &mut NativeBackend) -> (String, Result<(), String>) {
+        let answer = backend.poll().into_iter().find_map(|e| match e {
+            Event::IconLocksChanged { app, result } => Some((app, result)),
+            _ => None,
+        });
+        answer.expect("no IconLocksChanged arrived")
+    }
+
+    /// The names in `folder`, sorted; none when it does not exist.
+    fn file_names(folder: &std::path::Path) -> Vec<String> {
+        let mut names: Vec<String> =
+            std::fs::read_dir(folder).map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+        names.sort();
+        names
+    }
+
+    fn locked_png(app: &str) -> Option<Vec<u8>> {
+        artcraft_launcher_core::icons::artwork(app, artcraft_launcher_core::icons::LOCKED_PACK).map(|art| art.png.as_ref().to_vec())
+    }
+
+    #[test]
+    fn a_locked_imported_icon_survives_the_removal_of_its_pack() {
+        let _turn = crate::icon_packs::registry_turn();
+        let platform = Platform { os: artcraft_launcher_core::Os::Linux, arch: artcraft_launcher_core::Arch::X64 };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        backend.spawn = Arc::new(|work| work());
+        let id = store_pack(&backend.paths, "Locked");
+        backend.load_icon_packs();
+        let former = artcraft_launcher_core::icons::artwork("photocraft", &id).unwrap().png.as_ref().to_vec();
+
+        backend.send(Command::LockIcon { app: "photocraft".into(), style: IconStyle::Pack(id.as_str().into()) });
+        assert_eq!(lock_answer(&mut backend), ("photocraft".to_string(), Ok(())));
+        assert!(backend.paths.icon_locks().join("photocraft.png").is_file(), "the picture is kept on disk");
+        assert_eq!(locked_png("photocraft"), Some(former.clone()), "the lock serves the pack's picture at once");
+
+        backend.send(Command::RemoveIconPack { request: 1, pack: id });
+        assert_eq!(pack_answer(&mut backend), (Some(1), Ok(None)));
+        assert_eq!(locked_png("photocraft"), Some(former), "the pack is gone, the picture stays");
+
+        backend.send(Command::UnlockIcon { app: "photocraft".into() });
+        assert_eq!(lock_answer(&mut backend), ("photocraft".to_string(), Ok(())));
+        assert!(!backend.paths.icon_locks().join("photocraft.png").exists(), "the file is gone");
+        assert_eq!(locked_png("photocraft"), None, "nothing is served any more");
+    }
+
+    #[test]
+    fn a_lock_from_one_pack_then_another_shows_the_second_picture() {
+        let _turn = crate::icon_packs::registry_turn();
+        let platform = Platform { os: artcraft_launcher_core::Os::Linux, arch: artcraft_launcher_core::Arch::X64 };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        backend.spawn = Arc::new(|work| work());
+        let first = store_pack(&backend.paths, "First");
+        let second_picture = dir.path().join("second.png");
+        std::fs::write(&second_picture, crate::icon_packs::test_png(256, 256, [200, 20, 20])).unwrap();
+        let second = crate::icon_packs::import(&backend.paths.icon_packs(), None, "Second", &[("photocraft".to_string(), second_picture)]).unwrap();
+        backend.load_icon_packs();
+        let generation = artcraft_launcher_core::icons::generation();
+
+        let mut served = Vec::new();
+        for style in [Some(first), None, Some(second)] {
+            match style {
+                Some(id) => backend.send(Command::LockIcon { app: "photocraft".into(), style: IconStyle::Pack(id.as_str().into()) }),
+                None => backend.send(Command::UnlockIcon { app: "photocraft".into() }),
+            }
+            assert_eq!(lock_answer(&mut backend).1, Ok(()));
+            served.push(locked_png("photocraft"));
+        }
+        assert!(served[0].is_some() && served[1].is_none() && served[2].is_some());
+        assert_ne!(served[0], served[2], "the second lock shows the second pack's picture");
+        assert!(artcraft_launcher_core::icons::generation() > generation, "a cache of decoded pictures sees every change");
+        backend.send(Command::UnlockIcon { app: "photocraft".into() });
+    }
+
+    #[test]
+    fn a_lock_for_a_style_without_a_picture_is_refused() {
+        let _turn = crate::icon_packs::registry_turn();
+        let platform = Platform { os: artcraft_launcher_core::Os::Linux, arch: artcraft_launcher_core::Arch::X64 };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        backend.spawn = Arc::new(|work| work());
+        backend.send(Command::LockIcon { app: "photocraft".into(), style: IconStyle::Pack("imported/gone".into()) });
+        let (app, result) = lock_answer(&mut backend);
+        assert_eq!(app, "photocraft");
+        assert_eq!(result, Err("photocraft: the pack imported/gone has no picture for this app".to_string()));
+        assert!(!backend.paths.icon_locks().exists(), "nothing was written");
+        // An app outside the suite is refused too, and nothing is written for it.
+        backend.send(Command::LockIcon { app: "../x".into(), style: IconStyle::Default });
+        assert!(lock_answer(&mut backend).1.is_err());
+        backend.send(Command::UnlockIcon { app: "../x".into() });
+        assert!(lock_answer(&mut backend).1.is_err());
+    }
+
+    #[test]
+    fn locking_the_own_icon_writes_no_picture_and_keeps_an_already_locked_picture() {
+        let _turn = crate::icon_packs::registry_turn();
+        let platform = Platform { os: artcraft_launcher_core::Os::Linux, arch: artcraft_launcher_core::Arch::X64 };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        backend.spawn = Arc::new(|work| work());
+        backend.send(Command::LockIcon { app: "photocraft".into(), style: IconStyle::Default });
+        assert_eq!(lock_answer(&mut backend).1, Ok(()));
+        assert!(file_names(&backend.paths.icon_locks()).is_empty(), "the app's own icon needs no file");
+        // The style a locked app shows is the snapshot pack: locking that keeps what is there.
+        let id = store_pack(&backend.paths, "Kept");
+        backend.load_icon_packs();
+        backend.send(Command::LockIcon { app: "photocraft".into(), style: IconStyle::Pack(id.as_str().into()) });
+        assert_eq!(lock_answer(&mut backend).1, Ok(()));
+        let kept = std::fs::read(backend.paths.icon_locks().join("photocraft.png")).unwrap();
+        backend.send(Command::LockIcon { app: "photocraft".into(), style: IconStyle::Pack(artcraft_launcher_core::icons::LOCKED_PACK.into()) });
+        assert_eq!(lock_answer(&mut backend).1, Ok(()));
+        assert_eq!(std::fs::read(backend.paths.icon_locks().join("photocraft.png")).unwrap(), kept);
+        backend.send(Command::UnlockIcon { app: "photocraft".into() });
+    }
+
+    #[test]
+    fn a_lock_thread_that_panics_still_answers() {
+        let platform = Platform { os: artcraft_launcher_core::Os::Linux, arch: artcraft_launcher_core::Arch::X64 };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        let shared = backend.shared.clone();
+        let thread = std::thread::spawn(move || {
+            let _answer = LockAnswer::new(&shared, "photocraft".into());
+            panic!("the job broke");
+        });
+        assert!(thread.join().is_err());
+        let (app, result) = lock_answer(&mut backend);
+        assert_eq!(app, "photocraft");
+        assert!(result.is_err(), "the window is told, not left waiting");
+    }
+
+    #[test]
+    fn an_install_applies_the_locked_icon() {
+        let _turn = crate::icon_packs::registry_turn();
+        let platform = Platform { os: artcraft_launcher_core::Os::Linux, arch: artcraft_launcher_core::Arch::X64 };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        backend.spawn = Arc::new(|work| work());
+        let id = store_pack(&backend.paths, "Locked");
+        backend.load_icon_packs();
+        backend.send(Command::LockIcon { app: "photocraft".into(), style: IconStyle::Pack(id.as_str().into()) });
+        assert_eq!(lock_answer(&mut backend).1, Ok(()));
+        backend.shared.installed.lock().unwrap().insert("photocraft".to_string(), copy_of("1.0.0", InstallSource::Binary, "/opt/photocraft"));
+        let locked = IconStyle::Pack(artcraft_launcher_core::icons::LOCKED_PACK.into());
+        let options = BackendOptions { icon_styles: [("photocraft".to_string(), locked.clone())].into(), ..Default::default() };
+        let photocraft = CraftApp::by_id("photocraft").unwrap();
+        assert!(apply_icons_to(&backend.shared, &backend.paths, &options, vec![photocraft]).is_none());
+        assert_eq!(applied(&backend.paths, "photocraft"), [locked], "the machine is told the snapshot style");
+        backend.send(Command::UnlockIcon { app: "photocraft".into() });
+    }
+
+    #[test]
+    fn the_developer_builds_backend_leaves_the_locks_alone() {
+        let _turn = crate::icon_packs::registry_turn();
+        let platform = Platform { os: artcraft_launcher_core::Os::Linux, arch: artcraft_launcher_core::Arch::X64 };
+        let dir = tempfile::tempdir().unwrap();
+        let mut stable = backend(dir.path(), platform, None);
+        stable.spawn = Arc::new(|work| work());
+        let id = store_pack(&stable.paths, "Locked");
+        stable.load_icon_packs();
+        stable.send(Command::LockIcon { app: "photocraft".into(), style: IconStyle::Pack(id.as_str().into()) });
+        assert_eq!(lock_answer(&mut stable).1, Ok(()));
+        let served = locked_png("photocraft");
+        assert!(served.is_some());
+        let before = file_names(&stable.paths.icon_locks());
+
+        // A start-up load reads the locks of the folder, too.
+        artcraft_launcher_core::icons::set_locked(Vec::new());
+        stable.load_icon_packs();
+        assert_eq!(locked_png("photocraft"), served, "the start-up load serves the kept pictures");
+
+        let nightly_paths = Paths::under(&dir.path().join("pre-release")).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+        let mut nightly = stable.nightly_with_paths(nightly_paths);
+        assert_eq!(locked_png("photocraft"), served, "building the Developer Builds backend left the locks as they were");
+
+        nightly.send(Command::LockIcon { app: "photocraft".into(), style: IconStyle::Default });
+        assert_eq!(lock_answer(&mut nightly), ("photocraft".to_string(), Err("Developer Builds keep their own icons.".to_string())));
+        nightly.send(Command::UnlockIcon { app: "photocraft".into() });
+        assert_eq!(lock_answer(&mut nightly).1, Err("Developer Builds keep their own icons.".to_string()));
+        assert_eq!(file_names(&stable.paths.icon_locks()), before, "the main folder is unchanged");
+        assert_eq!(locked_png("photocraft"), served, "the registry is unchanged");
+        assert!(!nightly.paths.icon_locks().exists(), "the Developer Builds folder got nothing");
+        stable.send(Command::UnlockIcon { app: "photocraft".into() });
     }
 
     /// Reports again, and returns what the UI was last told about a kept download.

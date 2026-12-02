@@ -97,11 +97,15 @@
 	Initial light	Initial svijetla
 	App icon	Ikona aplikacije
 	Follow the default	Prati zadano
+	Lock icon	Zaključaj ikonu
+	Unlock icon	Otključaj ikonu
 	App icons	Ikone aplikacija
 	Use for every app	Koristi za sve aplikacije
 	Apps without an ArtCraft alternate keep their own icon.	Aplikacije bez ArtCraft alternative zadržavaju svoju ikonu.
 	Couldn't change the icon of {name}: {e}	Nije moguće promijeniti ikonu za {name}: {e}
 	Couldn't change some app icons: {e}	Nije moguće promijeniti neke ikone aplikacija: {e}
+	Couldn't lock the icon of {name}: {e}	Nije moguće zaključati ikonu za {name}: {e}
+	Couldn't unlock the icon of {name}: {e}	Nije moguće otključati ikonu za {name}: {e}
 	Quit ArtCraft Launcher	Zatvori ArtCraft Launcher
 	Done	Gotovo
 	Uninstall {name}?	Deinstalirati {name}?

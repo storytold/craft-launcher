@@ -126,11 +126,15 @@
 	Initial light	Initial ライト
 	App icon	アプリのアイコン
 	Follow the default	既定に従う
+	Lock icon	アイコンをロック
+	Unlock icon	アイコンのロックを解除
 	App icons	アプリのアイコン
 	Use for every app	すべてのアプリに適用
 	Apps without an ArtCraft alternate keep their own icon.	ArtCraft の代替アイコンがないアプリは、元のアイコンのままです。
 	Couldn't change the icon of {name}: {e}	{name} のアイコンを変更できませんでした: {e}
 	Couldn't change some app icons: {e}	一部のアプリのアイコンを変更できませんでした: {e}
+	Couldn't lock the icon of {name}: {e}	{name} のアイコンをロックできませんでした: {e}
+	Couldn't unlock the icon of {name}: {e}	{name} のアイコンのロックを解除できませんでした: {e}
 	Quit ArtCraft Launcher	ArtCraft Launcher を終了
 	Done	完了
 	Uninstall {name}?	{name} をアンインストールしますか？

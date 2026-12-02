@@ -1563,24 +1563,43 @@ impl LauncherUi {
             ui.close();
         }
         // The icon the app wears outside the launcher too. Only the apps a pack was drawn for
-        // have a choice.
+        // have a choice; the lock (the backend keeps a picture of the icon) is the desktop's.
         if self.settings.offers_icon_choice(entry.app) {
             let current = self.settings.icon_for(entry.app);
+            let locked = self.settings.locked.contains(entry.app.id);
+            // A lock change waits for the backend's answer: no second change meanwhile.
+            let waiting = self.icon_lock_pending.contains_key(entry.app.id);
             ui.menu_button(tl!("App icon"), |ui| {
-                // Only means something while the app is set apart from the rest.
-                if self.settings.app_icons.contains_key(entry.app.id) && !self.settings.locked.contains(entry.app.id) {
-                    if ui.selectable_label(false, tl!("Follow the default")).clicked() {
-                        self.settings.app_icons.remove(entry.app.id);
+                if self.caps.import_icon_packs {
+                    let label = if locked { tl!("Unlock icon") } else { tl!("Lock icon") };
+                    if ui.add_enabled(!waiting, egui::Button::new(label)).clicked() {
+                        let (change, command) = if locked {
+                            (None, Command::UnlockIcon { app: id.to_string() })
+                        } else {
+                            (Some(current.clone()), Command::LockIcon { app: id.to_string(), style: current.clone() })
+                        };
+                        self.icon_lock_pending.insert(id.to_string(), change);
+                        self.act_command(command);
                         ui.close();
                     }
                     ui.separator();
                 }
-                for style in IconStyle::all() {
-                    if ui.selectable_label(current == style, crate::icons::icon_style_label(&style)).clicked() && current != style {
-                        self.settings.set_app_icon(entry.app, style);
-                        ui.close();
+                ui.add_enabled_ui(!waiting, |ui| {
+                    // Only means something while the app is set apart from the rest.
+                    if self.settings.app_icons.contains_key(entry.app.id) && !locked {
+                        if ui.selectable_label(false, tl!("Follow the default")).clicked() {
+                            self.settings.app_icons.remove(entry.app.id);
+                            ui.close();
+                        }
+                        ui.separator();
                     }
-                }
+                    for style in IconStyle::all() {
+                        if ui.selectable_label(current == style, crate::icons::icon_style_label(&style)).clicked() && current != style {
+                            self.settings.set_app_icon(entry.app, style);
+                            ui.close();
+                        }
+                    }
+                });
             });
         }
         ui.separator();

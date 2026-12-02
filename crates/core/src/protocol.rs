@@ -116,6 +116,17 @@ pub enum Command {
         request: u64,
         pack: String,
     },
+    /// Lock `app`'s icon: the backend keeps a picture of `style` for it, so a later change or
+    /// removal of the pack it came from does not change the icon. `Default` locks the app's own
+    /// icon. The answer is [`Event::IconLocksChanged`].
+    LockIcon {
+        app: String,
+        style: IconStyle,
+    },
+    /// Delete the kept picture of `app`'s icon lock. The answer is [`Event::IconLocksChanged`].
+    UnlockIcon {
+        app: String,
+    },
     /// Change how the backend behaves.
     Configure(BackendOptions),
     /// The app ids in the order they are on screen. Downloads run one at a time, and those
@@ -340,6 +351,12 @@ pub enum Event {
         request: Option<u64>,
         result: Result<Option<String>, String>,
     },
+    /// A lock or unlock of `app`'s icon finished: `Ok` when the backend stored or deleted the
+    /// picture, `Err` with the reason when it didn't (nothing has changed then).
+    IconLocksChanged {
+        app: String,
+        result: Result<(), String>,
+    },
     /// A signed startup catalog has replaced the bundled app list.
     CatalogUpdated,
     Latest {
@@ -534,7 +551,8 @@ pub struct Capabilities {
     pub self_update: bool,
     /// Offer "Add desktop shortcut" for installed apps (Windows desktop only).
     pub desktop_shortcuts: bool,
-    /// The user can import icon packs from folders of PNG files (desktop).
+    /// The user can import icon packs from folders of PNG files and lock app icons (desktop): the
+    /// backend keeps icon files of its own.
     pub import_icon_packs: bool,
 }
 

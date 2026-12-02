@@ -124,11 +124,15 @@
 	Initial light	Initial hell
 	App icon	App-Symbol
 	Follow the default	Dem Standard folgen
+	Lock icon	Symbol sperren
+	Unlock icon	Symbol entsperren
 	App icons	App-Symbole
 	Use for every app	Für alle Apps verwenden
 	Apps without an ArtCraft alternate keep their own icon.	Apps ohne eine ArtCraft-Alternative behalten ihr eigenes Symbol.
 	Couldn't change the icon of {name}: {e}	Das Symbol von {name} konnte nicht geändert werden: {e}
 	Couldn't change some app icons: {e}	Einige App-Symbole konnten nicht geändert werden: {e}
+	Couldn't lock the icon of {name}: {e}	Das Symbol von {name} konnte nicht gesperrt werden: {e}
+	Couldn't unlock the icon of {name}: {e}	Das Symbol von {name} konnte nicht entsperrt werden: {e}
 	Quit ArtCraft Launcher	ArtCraft Launcher beenden
 	Done	Fertig
 	Uninstall {name}?	{name} deinstallieren?

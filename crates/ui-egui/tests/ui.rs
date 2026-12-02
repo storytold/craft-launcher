@@ -5663,3 +5663,93 @@ fn the_import_window_exposes_its_controls_as_editable_until_it_waits() {
     assert!(tiles_off(&h).iter().all(|off| *off), "no tile opens the file browser while the pack is saved");
     assert_eq!(buttons(&h), [true, false], "Import is off, Cancel stays in reach");
 }
+
+/// Opens the "App icon" submenu in PhotoCraft's More actions menu.
+fn open_app_icon_menu(h: &mut Harness<'static, Option<LauncherUi>>) {
+    h.run_steps(6);
+    h.get_by_label("More actions for PhotoCraft").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("More actions for PhotoCraft").click();
+    h.run_steps(3);
+    h.get_by_label("App icon").click();
+    h.run_steps(3);
+}
+
+/// Closes the menus the last [`open_app_icon_menu`] opened.
+fn close_menus(h: &mut Harness<'static, Option<LauncherUi>>) {
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+}
+
+fn lock_commands(sent: &Rc<RefCell<Vec<Command>>>) -> Vec<Command> {
+    sent.borrow().iter().filter(|c| matches!(c, Command::LockIcon { .. } | Command::UnlockIcon { .. })).cloned().collect()
+}
+
+#[test]
+fn lock_icon_in_the_menu_sends_the_shown_style_and_locks_on_ok() {
+    let (mut h, sent, queue, _) = import_harness(true);
+    let pack = IconStyle::Pack(artcraft_launcher_core::icons::packs_for("photocraft").into_iter().next().expect("PhotoCraft has a pack").id);
+    h.run_steps(4);
+    h.state_mut().as_mut().unwrap().settings.icon_style = pack.clone();
+    open_app_icon_menu(&mut h);
+    assert!(h.query_by_label("Unlock icon").is_none(), "an unlocked app can't be unlocked");
+    h.get_by_label("Lock icon").click();
+    h.run_steps(3);
+    assert_eq!(lock_commands(&sent), [Command::LockIcon { app: "photocraft".into(), style: pack }], "the lock holds the style that was shown");
+
+    // Until the backend answers, the menu offers no second change.
+    open_app_icon_menu(&mut h);
+    assert!(h.query_by_label("Unlock icon").is_none(), "nothing is locked before the answer");
+    assert!(h.get_by_label("Lock icon").accesskit_node().is_disabled(), "the lock entry waits");
+    assert!(h.get_by_label("Default").accesskit_node().is_disabled(), "a style change waits");
+    assert!(h.state().as_ref().unwrap().settings.locked.is_empty(), "the settings change only on the answer");
+    close_menus(&mut h);
+
+    queue.borrow_mut().push(Event::IconLocksChanged { app: "photocraft".into(), result: Ok(()) });
+    h.run_steps(3);
+    assert!(h.state().as_ref().unwrap().settings.locked.contains("photocraft"));
+    open_app_icon_menu(&mut h);
+    assert!(h.query_by_label("Lock icon").is_none());
+    assert!(!h.get_by_label("Unlock icon").accesskit_node().is_disabled());
+    assert!(!h.get_by_label("Default").accesskit_node().is_disabled(), "the entries are free again");
+    h.get_by_label("Unlock icon").click();
+    h.run_steps(3);
+    assert_eq!(lock_commands(&sent).last(), Some(&Command::UnlockIcon { app: "photocraft".into() }));
+    assert!(h.state().as_ref().unwrap().settings.locked.contains("photocraft"), "still locked until the answer");
+    queue.borrow_mut().push(Event::IconLocksChanged { app: "photocraft".into(), result: Ok(()) });
+    h.run_steps(3);
+    assert!(h.state().as_ref().unwrap().settings.locked.is_empty());
+}
+
+#[test]
+fn a_refused_lock_leaves_the_settings_and_tells_why() {
+    let (mut h, sent, queue, _) = import_harness(true);
+    open_app_icon_menu(&mut h);
+    h.get_by_label("Lock icon").click();
+    h.run_steps(3);
+    assert_eq!(lock_commands(&sent).len(), 1);
+    queue.borrow_mut().push(Event::IconLocksChanged { app: "photocraft".into(), result: Err("disk full".into()) });
+    h.run_steps(3);
+    h.get_by_label_contains("disk full");
+    assert!(h.state().as_ref().unwrap().settings.locked.is_empty(), "a refused lock changes nothing");
+    open_app_icon_menu(&mut h);
+    assert!(h.query_by_label("Unlock icon").is_none());
+    assert!(!h.get_by_label("Lock icon").accesskit_node().is_disabled(), "the app can be locked again");
+}
+
+#[test]
+fn an_answer_nothing_waits_for_changes_nothing() {
+    let (mut h, _, queue, _) = import_harness(true);
+    h.run_steps(4);
+    queue.borrow_mut().push(Event::IconLocksChanged { app: "photocraft".into(), result: Ok(()) });
+    h.run_steps(3);
+    assert!(h.state().as_ref().unwrap().settings.locked.is_empty());
+}
+
+#[test]
+fn the_lock_entries_need_the_capability() {
+    let (mut h, _, _, _) = import_harness(false);
+    open_app_icon_menu(&mut h);
+    assert!(h.query_by_label("Lock icon").is_none() && h.query_by_label("Unlock icon").is_none());
+    h.get_by_label("Default");
+}

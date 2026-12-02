@@ -112,11 +112,15 @@
 	Initial light	Initial claro
 	App icon	Ícone do app
 	Follow the default	Seguir o padrão
+	Lock icon	Bloquear ícone
+	Unlock icon	Desbloquear ícone
 	App icons	Ícones dos apps
 	Use for every app	Usar em todos os apps
 	Apps without an ArtCraft alternate keep their own icon.	Apps sem uma alternativa da ArtCraft mantêm o próprio ícone.
 	Couldn't change the icon of {name}: {e}	Não foi possível mudar o ícone de {name}: {e}
 	Couldn't change some app icons: {e}	Não foi possível mudar alguns ícones de apps: {e}
+	Couldn't lock the icon of {name}: {e}	Não foi possível bloquear o ícone de {name}: {e}
+	Couldn't unlock the icon of {name}: {e}	Não foi possível desbloquear o ícone de {name}: {e}
 	Quit ArtCraft Launcher	Sair do ArtCraft Launcher
 	Done	Concluído
 	Uninstall {name}?	Desinstalar {name}?

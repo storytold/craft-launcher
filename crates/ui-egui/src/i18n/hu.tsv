@@ -124,11 +124,15 @@
 	Initial light	Initial világos
 	App icon	Alkalmazás ikonja
 	Follow the default	Az alapértelmezett követése
+	Lock icon	Ikon zárolása
+	Unlock icon	Ikon feloldása
 	App icons	Alkalmazásikonok
 	Use for every app	Használat minden alkalmazásnál
 	Apps without an ArtCraft alternate keep their own icon.	Az ArtCraft alternatívával nem rendelkező alkalmazások megtartják saját ikonjukat.
 	Couldn't change the icon of {name}: {e}	Nem sikerült megváltoztatni a(z) {name} ikonját: {e}
 	Couldn't change some app icons: {e}	Néhány alkalmazásikon megváltoztatása nem sikerült: {e}
+	Couldn't lock the icon of {name}: {e}	Nem sikerült zárolni a(z) {name} ikonját: {e}
+	Couldn't unlock the icon of {name}: {e}	Nem sikerült feloldani a(z) {name} ikonját: {e}
 	Quit ArtCraft Launcher	Kilépés az ArtCraft Launcherből
 	Done	Kész
 	Uninstall {name}?	{name} eltávolítása?
