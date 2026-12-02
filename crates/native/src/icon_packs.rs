@@ -86,6 +86,10 @@ pub fn load(root: &Path) -> Vec<ImportedPack> {
         }
         let Some(slug) = slug_of(&id) else { continue };
         let folder = root.join(slug);
+        if is_link(&folder) {
+            log::warn!("skipped icon pack {id}: {FOLDER_IS_A_LINK}");
+            continue;
+        }
         let mut art = Vec::new();
         for app in SUITE.iter() {
             let path = folder.join(format!("{}.png", app.id));
@@ -109,6 +113,14 @@ pub fn load(root: &Path) -> Vec<ImportedPack> {
         }
     }
     packs
+}
+
+/// The refusal for a pack folder that is a symbolic link: a write would land in its target.
+const FOLDER_IS_A_LINK: &str = "the pack folder is a link";
+
+/// Whether `path` is a symbolic link itself (not what it points to).
+fn is_link(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
 }
 
 /// The name of an app as the user knows it; an id the suite does not list stays as it is.
@@ -333,6 +345,9 @@ fn import_with(root: &Path, pack: Option<&str>, label: &str, files: &[(String, P
         return Err(failures.join("\n"));
     }
     let folder = root.join(slug);
+    if is_link(&folder) {
+        return Err(FOLDER_IS_A_LINK.to_string());
+    }
     let fresh = pack.is_none();
     // A folder with no row is left over from a failed write or a hand edit; none of it belongs here.
     if fresh && let Err(e) = remove_dir_quiet(&folder) {
@@ -544,6 +559,21 @@ mod tests {
         let text = import(root.path(), None, "Neon", &files).unwrap_err();
         assert!(text.contains("PhotoCraft"), "{text}");
         assert!(text.contains("not a file"), "{text}");
+        assert!(load(root.path()).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_pack_folder_is_not_written_through() {
+        let (src, root) = fixture();
+        let id = import(root.path(), None, "Neon", &one(src.path(), "photocraft", 256)).unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let folder = root.path().join("neon");
+        std::fs::rename(&folder, outside.path().join("moved")).unwrap();
+        std::os::unix::fs::symlink(outside.path().join("moved"), &folder).unwrap();
+        let text = import(root.path(), Some(&id), "Neon", &one(src.path(), "vectorcraft", 256)).unwrap_err();
+        assert!(text.contains("the pack folder is a link"), "{text}");
+        assert!(!outside.path().join("moved").join("vectorcraft.png").exists());
         assert!(load(root.path()).is_empty());
     }
 
