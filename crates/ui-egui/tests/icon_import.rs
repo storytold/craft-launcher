@@ -732,3 +732,32 @@ fn an_apps_menu_lists_only_packs_with_its_picture() {
     assert!(h.query_by_label("Light only").is_none(), "PhotoCraft's menu lists a pack with no picture for it");
     icons::set_imported(Vec::new());
 }
+
+/// A file the window system hands over, never read.
+#[derive(Debug)]
+struct Dropped(&'static str);
+impl egui::DroppedFile for Dropped {
+    fn path(&self) -> &std::path::Path {
+        std::path::Path::new(self.0)
+    }
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        Err("never read".into())
+    }
+}
+
+#[test]
+fn a_drop_during_an_import_changes_nothing() {
+    let _turn = serial();
+    let (mut h, sent, told) = harness_with(Settings { notify: false, ..Default::default() });
+    start_import(&mut h, "Probe");
+    h.get_by_label("Saving the icon pack…");
+    h.input_mut().dropped_files.push(Arc::new(Dropped("C:/x/photocraft.png")));
+    h.run_steps(3);
+    // The backend refuses: the window stays open and shows what it holds.
+    told.borrow_mut().push(Event::IconPacksChanged { request: Some(last_request(&sent)), result: Err("VectorCraft: not a PNG file".into()) });
+    h.run_steps(4);
+    assert!(import_is_open(&h));
+    assert!(h.query_by_label("Files added for: PhotoCraft").is_none(), "the drop was announced, but the import did not save it");
+    assert!(h.query_by_label("Chosen: photocraft.png").is_none(), "the window shows a tile that the import did not save");
+    h.get_by_label("Chosen: v.png");
+}

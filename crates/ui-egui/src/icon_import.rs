@@ -213,9 +213,13 @@ impl IconImport {
         if self.pack.as_deref().is_some_and(|p| icons::pack(p).is_none()) {
             self.choose(None);
         }
-        let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
+        let hovering = !self.is_waiting() && ctx.input(|i| !i.raw.hovered_files.is_empty());
         let hover_tile = if hovering { ctx.input(|i| i.pointer.latest_pos()).and_then(|p| self.tile_at(p)) } else { None };
-        self.take_drop(&ctx);
+        // The command that waits for its answer holds the files it was sent with: a drop now would
+        // show a tile the import does not save.
+        if !self.is_waiting() {
+            self.take_drop(&ctx);
+        }
 
         let size = sheet::size(&ctx, vec2(900.0, 760.0));
         ui.set_width(size.x);
