@@ -1067,13 +1067,124 @@ pub fn app_running(targets: &[PathBuf]) -> Running {
                 .map_or(Running::No, |name| Running::Possible(name.to_string_lossy().into_owned())),
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        let Some(target) = targets.first() else { return Running::No };
+        let Some(pattern) = target.to_str().map(pgrep_pattern) else { return Running::No };
+        // pgrep -f also matches a program that only names the path in its arguments, such as
+        // `tail -f <path>`, so each process it finds is checked by the executable it runs. Inside
+        // the Flatpak sandbox the host's processes can't be read, so a match is only possible.
+        if in_sandbox() {
+            let found = capture("flatpak-spawn", &["--host", "pgrep", "-f", "--", &pattern], Duration::from_secs(5)).is_some();
+            return if found { Running::Possible(program_name(target)) } else { Running::No };
+        }
+        let Some(pids) = capture("pgrep", &["-f", "--", &pattern], Duration::from_secs(5)) else { return Running::No };
+        let processes: Vec<PathBuf> =
+            pids.split_whitespace().filter(|pid| pid.bytes().all(|b| b.is_ascii_digit())).map(|pid| Path::new("/proc").join(pid)).collect();
+        match_process_images(target, &processes)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         match targets.first() {
             Some(target) if is_running(target) => Running::Confirmed(target.clone()),
             _ => Running::No,
         }
     }
+}
+
+#[cfg(any(target_os = "linux", all(unix, test)))]
+fn program_name(target: &Path) -> String {
+    target.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// Whether the processes given by their `/proc/<pid>` folders run `target` or a program inside
+/// it: as their executable (`exe`), or as the script an interpreter runs, which the system puts
+/// after the interpreter and the `#!` line's own argument in `cmdline` when it starts a `#!`
+/// script ([`shebang_script_index`]). A process whose
+/// executable can't be read (another user's) counts as possible. A process that has exited does
+/// not count, and neither does one that runs another program and only names `target` among its
+/// other arguments, such as `tail -f <target>`.
+#[cfg(any(target_os = "linux", all(unix, test)))]
+fn match_process_images(target: &Path, processes: &[PathBuf]) -> Running {
+    let identity = file_identity(target);
+    let is_target = |path: &Path| path.starts_with(target) || identity.is_some() && file_identity(path) == identity;
+    let mut possible = false;
+    for process in processes {
+        let exe = process.join("exe");
+        let image = match std::fs::read_link(&exe) {
+            Ok(image) => image,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => {
+                possible = true;
+                continue;
+            }
+        };
+        if image.starts_with(target) || is_target(&exe) {
+            return Running::Confirmed(target.to_path_buf());
+        }
+        let Ok(cmdline) = std::fs::read(process.join("cmdline")) else { continue };
+        let cwd = std::fs::read_link(process.join("cwd")).ok();
+        // The script follows the interpreter and any argument retained from its `#!` line.
+        let runs_script = cmdline.split(|b| *b == 0).enumerate().skip(1).any(|(index, arg)| {
+            let script = PathBuf::from(String::from_utf8_lossy(arg).into_owned());
+            let script = match &cwd {
+                Some(cwd) if script.is_relative() => cwd.join(script),
+                _ => script,
+            };
+            !arg.is_empty() && is_target(&script) && shebang_script_index(&script, &image).is_some_and(|indices| indices.contains(&index))
+        });
+        if runs_script {
+            return Running::Confirmed(target.to_path_buf());
+        }
+    }
+    if possible { Running::Possible(program_name(target)) } else { Running::No }
+}
+
+/// Returns the script's possible argument indices when `image` matches its interpreter.
+#[cfg(any(target_os = "linux", all(unix, test)))]
+fn shebang_script_index(script: &Path, image: &Path) -> Option<std::ops::RangeInclusive<usize>> {
+    use std::os::unix::ffi::OsStrExt;
+
+    let mut start = [0; 256];
+    let read = std::io::Read::read(&mut std::fs::File::open(script).ok()?, &mut start).ok()?;
+    let line = start[..read].strip_prefix(b"#!")?;
+    let line = line.split(|b| *b == b'\n').next().unwrap_or_default();
+    let mut words = line.split(|b| *b == b' ' || *b == b'\t').filter(|word| !word.is_empty());
+    let interpreter = Path::new(std::ffi::OsStr::from_bytes(words.next()?));
+    let matches_image =
+        |program: &Path| image == program || file_identity(image).zip(file_identity(program)).is_some_and(|(image, program)| image == program);
+    let argument = words.next();
+    if interpreter.file_name().is_some_and(|name| name == "env") {
+        let matches_program = |word: &[u8]| {
+            let program = Path::new(std::ffi::OsStr::from_bytes(word));
+            if program.components().count() == 1 && !program.is_absolute() {
+                image.file_name() == Some(program.as_os_str()) || program.to_str().and_then(which).is_some_and(|resolved| matches_image(&resolved))
+            } else {
+                matches_image(program)
+            }
+        };
+        let first = argument?;
+        let mut arguments: Vec<&[u8]> = words.collect();
+        let split = if first == b"-S" || first == b"--split-string" {
+            true
+        } else if let Some(program) = first.strip_prefix(b"--split-string=").or_else(|| first.strip_prefix(b"-S")) {
+            arguments.insert(0, program);
+            true
+        } else {
+            arguments.insert(0, first);
+            false
+        };
+        let simple = arguments.iter().all(|word| !word.iter().any(|byte| matches!(byte, b'\'' | b'"' | b'\\' | b'$' | b'#')));
+        if let Some(program) = arguments.first().filter(|program| !program.starts_with(b"-"))
+            && simple
+            && (split || arguments.len() == 1)
+        {
+            return matches_program(program).then_some(arguments.len()..=arguments.len());
+        }
+        return arguments.iter().any(|word| !word.starts_with(b"-") && matches_program(word)).then_some(1..=2);
+    }
+    let index = if argument.is_some() { 2 } else { 1 };
+    matches_image(interpreter).then_some(index..=index)
 }
 
 #[cfg(any(windows, test))]
@@ -1166,6 +1277,122 @@ mod tests {
         assert_eq!(which_in(&abs, None, "wordcraft"), Some(dir.path().join("bin").join("wordcraft")));
         assert_eq!(which_in(&path, None, "wordcraft"), None);
         assert_eq!(which_in(&path, Some(dir.path()), "missing"), None);
+    }
+
+    /// A process that only names the copy in its arguments runs another program, so it does not
+    /// stop an update; one that runs the copy, a program inside it or a hard link to it does.
+    #[test]
+    fn a_process_counts_only_when_it_runs_the_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let copy = dir.path().join("PhotoCraft.AppImage");
+        std::fs::write(&copy, b"app").unwrap();
+        let tail = dir.path().join("tail");
+        std::fs::write(&tail, b"tail").unwrap();
+        let linked = dir.path().join("linked");
+        std::fs::hard_link(&copy, &linked).unwrap();
+        let bundle = dir.path().join("PhotoCraft");
+        std::fs::create_dir(&bundle).unwrap();
+        std::fs::write(bundle.join("photocraft"), b"app").unwrap();
+        let script = dir.path().join("photocraft.sh");
+        std::fs::write(&script, b"#!/bin/sh\nexec photocraft\n").unwrap();
+        // A stand-in for `/proc/<pid>`: `exe` links to the program, `cmdline` holds the arguments.
+        let process = |name: &str, exe: &Path, args: &[&Path]| {
+            let folder = dir.path().join(name);
+            std::fs::create_dir(&folder).unwrap();
+            std::os::unix::fs::symlink(exe, folder.join("exe")).unwrap();
+            let mut cmdline = Vec::new();
+            for arg in std::iter::once(exe).chain(args.iter().copied()) {
+                cmdline.extend_from_slice(arg.as_os_str().as_encoded_bytes());
+                cmdline.push(0);
+            }
+            std::fs::write(folder.join("cmdline"), cmdline).unwrap();
+            folder
+        };
+        let reads_the_copy = process("pid-tail", &tail, &[Path::new("-f"), &copy]);
+        let reads_the_script = process("pid-tail-script", &tail, &[Path::new("-f"), &script]);
+        let reads_script_operand = process("pid-tail-script-operand", &tail, &[&script]);
+        let runs_the_copy = process("pid-copy", &copy, &[]);
+        let runs_a_link = process("pid-linked", &linked, &[]);
+        let runs_inside = process("pid-inside", &bundle.join("photocraft"), &[]);
+        let runs_the_script = process("pid-script", Path::new("/bin/sh"), &[&script]);
+        let exited = dir.path().join("pid-exited");
+        let unreadable = dir.path().join("pid-unreadable");
+        std::fs::create_dir(&unreadable).unwrap();
+        // A regular file in place of the link stands for an executable that can't be read.
+        std::fs::write(unreadable.join("exe"), b"").unwrap();
+
+        assert_eq!(match_process_images(&copy, std::slice::from_ref(&reads_the_copy)), Running::No);
+        assert_eq!(match_process_images(&copy, &[exited, reads_the_copy.clone()]), Running::No);
+        assert_eq!(match_process_images(&copy, &[reads_the_copy.clone(), runs_the_copy]), Running::Confirmed(copy.clone()));
+        assert_eq!(match_process_images(&copy, &[runs_a_link]), Running::Confirmed(copy.clone()));
+        assert_eq!(match_process_images(&bundle, &[reads_the_copy, runs_inside]), Running::Confirmed(bundle.clone()));
+        assert_eq!(match_process_images(&script, &[reads_the_script]), Running::No);
+        assert_eq!(match_process_images(&script, &[reads_script_operand]), Running::No);
+        assert_eq!(match_process_images(&script, &[runs_the_script]), Running::Confirmed(script.clone()));
+        // `#!/bin/sh -e` puts `-e` between the interpreter and the script.
+        let strict = dir.path().join("strict.sh");
+        std::fs::write(&strict, b"#!/bin/sh -e\nexec photocraft\n").unwrap();
+        let runs_strict = process("pid-strict", Path::new("/bin/sh"), &[Path::new("-e"), &strict]);
+        assert_eq!(match_process_images(&strict, &[runs_strict]), Running::Confirmed(strict.clone()));
+        let reads_strict = process("pid-tail-strict", &tail, &[&strict]);
+        assert_eq!(match_process_images(&strict, &[reads_strict]), Running::No);
+        let env_script = dir.path().join("env.sh");
+        std::fs::write(&env_script, b"#!/usr/bin/env sh\nexec photocraft\n").unwrap();
+        let runs_env_script = process("pid-env-script", Path::new("/bin/sh"), &[&env_script]);
+        assert_eq!(match_process_images(&env_script, &[runs_env_script]), Running::Confirmed(env_script.clone()));
+        let reads_env_script = process("pid-tail-env-script", &tail, &[&env_script]);
+        assert_eq!(match_process_images(&env_script, &[reads_env_script]), Running::No);
+        for (case, shebang, flags) in [
+            ("split-short", "#!/usr/bin/env -S python3 -u", vec!["-u"]),
+            ("split-long", "#!/usr/bin/env --split-string python3 -u", vec!["-u"]),
+            ("split-equals", "#!/usr/bin/env --split-string=python3 -u", vec!["-u"]),
+            ("split-attached", "#!/usr/bin/env -Spython3 -u", vec!["-u"]),
+            ("split-many", "#!/usr/bin/env -S python3 -u -B", vec!["-u", "-B"]),
+            ("split-no-flags", "#!/usr/bin/env -S python3", vec![]),
+            ("env-option", "#!/usr/bin/env -i python3", vec![]),
+            ("env-options", "#!/usr/bin/env -i -S python3 -u", vec!["-u"]),
+            ("env-unset", "#!/usr/bin/env --unset=PYTHONPATH python3", vec![]),
+        ] {
+            let script = dir.path().join(format!("{case}.py"));
+            std::fs::write(&script, format!("{shebang}\nprint('app')\n")).unwrap();
+            let mut args: Vec<&Path> = flags.iter().map(Path::new).collect();
+            args.push(&script);
+            let runs_script = process(&format!("pid-{case}"), Path::new("/usr/bin/python3"), &args);
+            assert_eq!(match_process_images(&script, &[runs_script]), Running::Confirmed(script.clone()), "{case}");
+            let reads_script = process(&format!("pid-tail-{case}"), &tail, &[Path::new("-f"), &script]);
+            assert_eq!(match_process_images(&script, &[reads_script]), Running::No, "{case}");
+            if !flags.is_empty() && shebang.contains("env -S ") {
+                let wrong_index = process(&format!("pid-wrong-index-{case}"), Path::new("/usr/bin/python3"), &[&script]);
+                assert_eq!(match_process_images(&script, &[wrong_index]), Running::No, "{case}");
+            }
+        }
+        assert_eq!(match_process_images(&copy, &[unreadable]), Running::Possible("PhotoCraft.AppImage".into()));
+    }
+
+    /// A `#!` script started as the copy runs under its interpreter, and `tail -f` on the copy runs
+    /// another program: only the script stops an update.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_running_script_copy_is_found_and_a_reader_of_it_is_not() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let copy = dir.path().join("photocraft");
+        std::fs::write(&copy, b"#!/bin/sh\nprintf 'ready\\n'\nread line\n").unwrap();
+        std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let start = |cmd: &mut std::process::Command| {
+            let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+            let mut ready = String::new();
+            BufReader::new(child.stdout.take().unwrap()).read_line(&mut ready).unwrap();
+            assert_eq!(ready, "ready\n");
+            RunningProbe(child)
+        };
+        {
+            let _reader = start(command("/bin/sh").args(["-c", "printf 'ready\\n'; read line", "sh"]).arg(&copy));
+            assert_eq!(app_running(std::slice::from_ref(&copy)), Running::No);
+        }
+        let _script = start(&mut command(&copy));
+        assert_eq!(app_running(std::slice::from_ref(&copy)), Running::Confirmed(copy.clone()));
     }
 
     struct RunningProbe(Child);

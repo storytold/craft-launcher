@@ -22,6 +22,7 @@ pub struct AppEntry {
     pub paused: Option<PausedDownload>,
     /// A finished download waiting for another try at installing it.
     pub ready: bool,
+    pub ready_id: u64,
     /// The backend's word on whether an install of the latest release over the installed copy
     /// would go ahead ([`Event::Installable`](artcraft_launcher_core::protocol::Event::Installable));
     /// `None` where it gives none (the web build), and then [`Self::has_download`] decides. Only
@@ -43,6 +44,7 @@ impl AppEntry {
             origin: None,
             paused: None,
             ready: false,
+            ready_id: 0,
             installable: None,
             blocked: None,
         }

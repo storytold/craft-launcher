@@ -1404,7 +1404,12 @@ impl LauncherUi {
         }
         if widgets::glyph_button(ui, widgets::Glyph::Close, tl!("Discard download")).clicked() {
             self.chosen_installs.remove(id);
-            self.act_command(Command::Cancel { app: id.to_string() });
+            // The download this card shows, not one the backend reported after it.
+            self.act_command(if p.id == 0 {
+                Command::Cancel { app: id.to_string() }
+            } else {
+                Command::Discard { app: id.to_string(), download: p.id }
+            });
         }
         if show_pin {
             self.pin_toggle_button(ui, entry);
@@ -1561,7 +1566,12 @@ impl LauncherUi {
             let can_download_again =
                 manage && entry.ready && entry.paused.is_none() && matches!(status, AppStatus::Available | AppStatus::UpdateAvailable);
             if can_download_again && ui.button(tl!("Download again")).clicked() {
-                self.act_command(Command::Cancel { app: id.clone() });
+                let command = if entry.ready_id != 0 {
+                    Command::Discard { app: id.clone(), download: entry.ready_id }
+                } else {
+                    Command::Cancel { app: id.clone() }
+                };
+                self.act_command(command);
                 self.install_app(&id);
                 ui.close();
             }

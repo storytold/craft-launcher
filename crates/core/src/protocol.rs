@@ -85,6 +85,13 @@ pub enum Command {
     Cancel {
         app: String,
     },
+    /// Throw away the paused or kept download that the report numbered `download`
+    /// ([`PausedDownload::id`]) showed, and not a file reported after it. Does nothing while a job
+    /// runs for the app.
+    Discard {
+        app: String,
+        download: u64,
+    },
     /// Download the newer ArtCraft Launcher, put it in place and restart into it.
     UpdateLauncher,
     /// Fetch the pictures of an app's details page (`core::details`), one [`Event::Screenshot`]
@@ -239,6 +246,9 @@ pub struct PausedDownload {
     pub done: u64,
     /// 0 when unknown.
     pub total: u64,
+    /// The file this report shows, for [`Command::Discard`]. Each report of a file gets a new
+    /// number; 0 names no file.
+    pub id: u64,
 }
 
 /// The `JobFinished` error a paused job ends with (not a failure).
@@ -382,6 +392,8 @@ pub enum Event {
     ReadyToInstall {
         app: String,
         ready: bool,
+        /// The report ID for `Command::Discard`; 0 names no file.
+        id: u64,
     },
     /// Whether installing `app`'s latest release over the installed copy would go ahead: the copy
     /// isn't one the launcher leaves to whatever installed it (a system binary, a repository
@@ -408,10 +420,12 @@ pub enum Event {
         app: String,
         failure: Option<InstallFailure>,
     },
-    /// The result of an install attempt for one release.
+    /// The result of an install attempt for one release. `named` is true when the attempt was a
+    /// [`Command::InstallChosen`].
     BlockedForRelease {
         app: String,
         release: Release,
+        named: bool,
         retry_allowed: Option<bool>,
         failure: Option<InstallFailure>,
     },

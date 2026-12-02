@@ -198,10 +198,11 @@ pub struct LauncherUi {
     /// Resume asks for the same release by name again rather than the track's.
     pub(crate) chosen_installs: std::collections::HashMap<String, Command>,
     /// Apps whose paused download by name was replaced by an ordinary one: an [`Event::Paused`]
-    /// without a tag followed one with a tag. Resume installs these instead of repeating their
-    /// `chosen_installs` request.
+    /// without a tag followed one with a tag, with or without empty reports between them. Resume
+    /// installs these instead of repeating their `chosen_installs` request.
     named_pause_replaced: std::collections::HashSet<String>,
-    /// Apps whose last [`Event::Paused`] showed a download by name.
+    /// Apps whose last [`Event::Paused`] with a download showed a download by name. An empty
+    /// report keeps the mark; a new request by name clears it.
     paused_named: std::collections::HashSet<String>,
     pub(crate) chosen_retry_allowed: std::collections::HashMap<String, Option<bool>>,
     install_results: std::collections::HashSet<String>,
@@ -645,6 +646,8 @@ impl LauncherUi {
     pub(crate) fn install_chosen(&mut self, id: &str, tag: String, fallback: Option<String>) {
         let command = Command::InstallChosen { app: id.to_string(), tag, fallback };
         self.chosen_retry_allowed.remove(id);
+        self.paused_named.remove(id);
+        self.named_pause_replaced.remove(id);
         self.chosen_installs.insert(id.to_string(), command.clone());
         self.act_command(command);
     }
@@ -790,17 +793,20 @@ impl LauncherUi {
                 false
             }
             Event::Paused { app, download, chosen } => {
-                // A repeated untagged report keeps the replacement.
-                let was_named = self.paused_named.contains(&app) || self.named_pause_replaced.contains(&app);
-                if download.is_some() && chosen.is_none() && was_named {
-                    self.named_pause_replaced.insert(app.clone());
-                } else {
-                    self.named_pause_replaced.remove(&app);
-                }
-                if download.is_some() && chosen.is_some() {
-                    self.paused_named.insert(app.clone());
-                } else {
-                    self.paused_named.remove(&app);
+                // An empty report (another track with no partial) keeps both marks, so an ordinary
+                // download shown after it still replaces the download by name. A repeated untagged
+                // report keeps the replacement.
+                match (download.is_some(), chosen.is_some()) {
+                    (true, true) => {
+                        self.paused_named.insert(app.clone());
+                        self.named_pause_replaced.remove(&app);
+                    }
+                    (true, false) => {
+                        if self.paused_named.remove(&app) {
+                            self.named_pause_replaced.insert(app.clone());
+                        }
+                    }
+                    (false, _) => {}
                 }
                 if download.is_some()
                     && let Some(tag) = chosen
@@ -813,9 +819,10 @@ impl LauncherUi {
                 }
                 false
             }
-            Event::ReadyToInstall { app, ready } => {
+            Event::ReadyToInstall { app, ready, id } => {
                 if let Some(e) = self.entry_mut(&app) {
                     e.ready = ready;
+                    e.ready_id = if ready { id } else { 0 };
                 }
                 false
             }
@@ -839,9 +846,11 @@ impl LauncherUi {
                 }
                 false
             }
-            Event::BlockedForRelease { app, release, retry_allowed, failure } => {
+            Event::BlockedForRelease { app, release, named, retry_allowed, failure } => {
                 self.install_results.insert(app.clone());
-                let named_attempt = matches!(self.chosen_installs.get(&app), Some(Command::InstallChosen { tag, .. }) if *tag == release.tag);
+                // An ordinary install of the same release is not the named attempt.
+                let named_attempt =
+                    named && matches!(self.chosen_installs.get(&app), Some(Command::InstallChosen { tag, .. }) if *tag == release.tag);
                 if named_attempt {
                     self.chosen_retry_allowed.insert(app.clone(), retry_allowed);
                 } else {
@@ -1573,12 +1582,12 @@ mod tests {
             }
             ui.handle(Event::Paused { app: app.into(), download: None, chosen: Some("v0.4.0".into()) });
             assert!(!ui.chosen_installs.contains_key(app));
-            ui.handle(Event::Paused { app: app.into(), download: Some(PausedDownload { done: 7, total: 64 }), chosen: None });
+            ui.handle(Event::Paused { app: app.into(), download: Some(PausedDownload { done: 7, total: 64, id: 1 }), chosen: None });
             assert!(!ui.chosen_installs.contains_key(app));
-            ui.handle(Event::Paused { app: app.into(), download: Some(PausedDownload { done: 7, total: 64 }), chosen: Some("v0.4.0".into()) });
+            ui.handle(Event::Paused { app: app.into(), download: Some(PausedDownload { done: 7, total: 64, id: 1 }), chosen: Some("v0.4.0".into()) });
             assert_eq!(ui.chosen_installs.get(app), Some(&chosen));
             ui.chosen_installs.insert(app.into(), Command::InstallChosen { app: app.into(), tag: "v0.2.0".into(), fallback: Some("v0.3.0".into()) });
-            ui.handle(Event::Paused { app: app.into(), download: Some(PausedDownload { done: 7, total: 64 }), chosen: Some("v0.4.0".into()) });
+            ui.handle(Event::Paused { app: app.into(), download: Some(PausedDownload { done: 7, total: 64, id: 1 }), chosen: Some("v0.4.0".into()) });
             assert_eq!(ui.chosen_installs.get(app), Some(&chosen));
             assert!(sent.borrow().is_empty());
         }
@@ -1588,7 +1597,7 @@ mod tests {
 
         let agreed = Command::InstallChosen { app: app.into(), tag: "v0.4.0".into(), fallback: Some("v0.5.0".into()) };
         ui.chosen_installs.insert(app.into(), agreed.clone());
-        ui.handle(Event::Paused { app: app.into(), download: Some(PausedDownload { done: 7, total: 64 }), chosen: Some("v0.4.0".into()) });
+        ui.handle(Event::Paused { app: app.into(), download: Some(PausedDownload { done: 7, total: 64, id: 1 }), chosen: Some("v0.4.0".into()) });
         sent.borrow_mut().clear();
         ui.resume_app(app);
         ui.flush_actions();
@@ -1601,12 +1610,28 @@ mod tests {
 
         let (mut ui, sent, _) = launcher();
         let app = "photocraft";
-        let paused = Some(PausedDownload { done: 7, total: 64 });
+        let paused = Some(PausedDownload { done: 7, total: 64, id: 1 });
         ui.handle(Event::Paused { app: app.into(), download: paused, chosen: Some("v0.4.0".into()) });
         ui.chosen_retry_allowed.insert(app.into(), Some(true));
         // A track change hides the named partial; the backend now shows an ordinary one.
         ui.handle(Event::Paused { app: app.into(), download: paused, chosen: None });
         // A refresh repeats the report.
+        ui.handle(Event::Paused { app: app.into(), download: paused, chosen: None });
+        ui.resume_app(app);
+        ui.flush_actions();
+        assert!(!sent.borrow().iter().any(|command| matches!(command, Command::InstallChosen { .. })), "{:?}", sent.borrow());
+    }
+
+    #[test]
+    fn resume_installs_an_ordinary_download_shown_after_an_empty_report() {
+        use artcraft_launcher_core::protocol::PausedDownload;
+
+        let (mut ui, sent, _) = launcher();
+        let app = "photocraft";
+        let paused = Some(PausedDownload { done: 7, total: 64, id: 1 });
+        ui.handle(Event::Paused { app: app.into(), download: paused, chosen: Some("v0.4.0".into()) });
+        // A track with no partial, then a track with an ordinary partial.
+        ui.handle(Event::Paused { app: app.into(), download: None, chosen: None });
         ui.handle(Event::Paused { app: app.into(), download: paused, chosen: None });
         ui.resume_app(app);
         ui.flush_actions();

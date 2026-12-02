@@ -214,9 +214,9 @@ fn events() -> Vec<Event> {
         ev.push(Event::Detected { app: app.id.into(), installed: inst });
     }
     ev.push(Event::Progress { app: "filmcraft".into(), phase: JobPhase::Downloading { done: 48 << 20, total: 131 << 20 } });
-    ev.push(Event::Paused { app: "deckcraft".into(), download: Some(PausedDownload { done: 30 << 20, total: 120 << 20 }), chosen: None });
+    ev.push(Event::Paused { app: "deckcraft".into(), download: Some(PausedDownload { done: 30 << 20, total: 120 << 20, id: 1 }), chosen: None });
     ev.push(Event::Progress { app: "gridcraft".into(), phase: JobPhase::Reconnecting { done: 10 << 20, total: 90 << 20 } });
-    ev.push(Event::ReadyToInstall { app: "cadcraft".into(), ready: true });
+    ev.push(Event::ReadyToInstall { app: "cadcraft".into(), ready: true, id: 0 });
     ev.push(Event::CheckFinished { at: NOW - 180, source: Source::GitHubApi, rate_limited_until: None });
     ev
 }
@@ -983,6 +983,7 @@ fn retrying_a_failed_named_install_keeps_its_release_after_a_refresh() {
         Event::BlockedForRelease {
             app: "photocraft".into(),
             release: attempted,
+            named: true,
             retry_allowed: None,
             failure: Some(InstallFailure { blocker: Blocker::InstallerFailed, details: "MSI 1603".into() }),
         },
@@ -1024,7 +1025,7 @@ fn an_ordinary_install_failure_replaces_a_previous_named_retry() {
     h.run_steps(4);
     let failure = Some(InstallFailure { blocker: Blocker::InstallerFailed, details: "MSI 1603".into() });
     queue.borrow_mut().extend([
-        Event::BlockedForRelease { app: "photocraft".into(), release: attempted, retry_allowed: Some(true), failure: failure.clone() },
+        Event::BlockedForRelease { app: "photocraft".into(), release: attempted, named: true, retry_allowed: Some(true), failure: failure.clone() },
         Event::JobFinished { app: "photocraft".into(), result: Err("The installer failed.".into()) },
     ]);
     h.run_steps(4);
@@ -1032,12 +1033,43 @@ fn an_ordinary_install_failure_replaces_a_previous_named_retry() {
     let newer = windows_photocraft("0.25.0");
     queue.borrow_mut().extend([
         Event::Latest { app: "photocraft".into(), latest: LatestRelease::Found(newer.clone()), from: Origin::GitHub },
-        Event::BlockedForRelease { app: "photocraft".into(), release: newer, retry_allowed: Some(true), failure },
+        Event::BlockedForRelease { app: "photocraft".into(), release: newer, named: false, retry_allowed: Some(true), failure },
         Event::JobFinished { app: "photocraft".into(), result: Err("The newer installer failed.".into()) },
     ]);
     h.run_steps(4);
     assert!(h.query_by_label("Retry install of version v0.23.1").is_none());
     h.get_by_label("Retry update to 0.25.0");
+}
+
+#[test]
+fn an_ordinary_failure_of_the_same_release_replaces_a_named_retry() {
+    let (rc, latest) = rc_and_latest();
+    let attempted = latest.clone();
+    let (mut h, _, queue) = version_menu_on(windows_with_msi_photocraft("0.24.0-rc.1"), latest.clone(), vec![rc, latest]);
+    h.query_all_by_role_and_label(egui::accesskit::Role::Button, "v0.23.1 (latest release)").next().unwrap().click();
+    h.run_steps(4);
+    dialog_button(&h, "Install version v0.23.1").click();
+    h.run_steps(4);
+    let failure = Some(InstallFailure { blocker: Blocker::InstallerFailed, details: "MSI 1603".into() });
+    queue.borrow_mut().extend([
+        Event::BlockedForRelease {
+            app: "photocraft".into(),
+            release: attempted.clone(),
+            named: true,
+            retry_allowed: Some(true),
+            failure: failure.clone(),
+        },
+        Event::JobFinished { app: "photocraft".into(), result: Err("The installer failed.".into()) },
+    ]);
+    h.run_steps(4);
+    h.get_by_label("Retry install of version v0.23.1");
+    // An ordinary install of the same release fails too.
+    queue.borrow_mut().extend([
+        Event::BlockedForRelease { app: "photocraft".into(), release: attempted, named: false, retry_allowed: Some(true), failure },
+        Event::JobFinished { app: "photocraft".into(), result: Err("The installer failed again.".into()) },
+    ]);
+    h.run_steps(4);
+    assert!(h.query_by_label("Retry install of version v0.23.1").is_none());
 }
 
 #[test]
@@ -1050,6 +1082,7 @@ fn a_check_without_a_release_forgets_the_failed_release() {
         Event::BlockedForRelease {
             app: "photocraft".into(),
             release: failed,
+            named: false,
             retry_allowed: Some(true),
             failure: Some(InstallFailure { blocker: Blocker::InstallerFailed, details: "MSI 1603".into() }),
         },
@@ -1081,6 +1114,7 @@ fn a_named_retry_keeps_failure_details_without_a_latest_release() {
         Event::BlockedForRelease {
             app: "photocraft".into(),
             release: attempted,
+            named: true,
             retry_allowed: Some(true),
             failure: Some(InstallFailure { blocker: Blocker::InstallerFailed, details: "Named release MSI 1603".into() }),
         },
@@ -1121,7 +1155,7 @@ fn a_stuck_copy_goes_back_to_the_latest_release_after_a_warning() {
     assert_eq!(installs(&sent), std::slice::from_ref(&agreed), "{:?}", sent.borrow());
     // The connection drops mid-download: Resume asks for the same release by name, with the same answer.
     queue.borrow_mut().extend([
-        Event::Paused { app: "photocraft".into(), download: Some(PausedDownload { done: 10 << 20, total: 120 << 20 }), chosen: None },
+        Event::Paused { app: "photocraft".into(), download: Some(PausedDownload { done: 10 << 20, total: 120 << 20, id: 1 }), chosen: None },
         Event::JobFinished { app: "photocraft".into(), result: Err(artcraft_launcher_core::protocol::PAUSED.into()) },
     ]);
     h.run_steps(6);
@@ -1164,7 +1198,7 @@ fn a_connection_caused_pause_keeps_the_agreed_version() {
     assert_eq!(installs(&sent), std::slice::from_ref(&agreed), "{:?}", sent.borrow());
     // The connection keeps dropping: the download pauses, and the job ends as a pause that says so.
     queue.borrow_mut().extend([
-        Event::Paused { app: "photocraft".into(), download: Some(PausedDownload { done: 10 << 20, total: 120 << 20 }), chosen: None },
+        Event::Paused { app: "photocraft".into(), download: Some(PausedDownload { done: 10 << 20, total: 120 << 20, id: 1 }), chosen: None },
         Event::JobFinished { app: "photocraft".into(), result: Err(artcraft_launcher_core::protocol::PAUSED_BY_CONNECTION.into()) },
     ]);
     h.run_steps(6);
@@ -1785,7 +1819,7 @@ fn an_update_can_open_the_installed_copy_without_updating() {
 /// split too.
 fn only_a_waiting_update_splits_the_main_button() {
     let mut ev = events();
-    ev.push(Event::ReadyToInstall { app: "effectcraft".into(), ready: true });
+    ev.push(Event::ReadyToInstall { app: "effectcraft".into(), ready: true, id: 0 });
     let (mut h, sent) = harness_with(ev, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
     h.run_steps(8);
     let splits: Vec<String> = h.query_all_by_label_contains("without updating").filter_map(|n| n.accesskit_node().label()).collect();
@@ -1853,6 +1887,7 @@ fn an_older_release_failure_does_not_block_the_new_release() {
         ev.push(Event::BlockedForRelease {
             app: "photocraft".into(),
             release: release("photocraft", attempted, NOW),
+            named: false,
             retry_allowed: Some(true),
             failure: Some(InstallFailure { blocker: Blocker::InstallerFailed, details: "MSI 1603".into() }),
         });
@@ -1974,7 +2009,7 @@ fn a_stop_is_forgotten_when_a_newer_release_comes_out() {
 /// download, so Resume tries again: the card still says why, and says to press Resume.
 fn a_stop_with_a_paused_download_says_to_press_resume() {
     let mut ev = events();
-    ev.push(Event::Paused { app: "photocraft".into(), download: Some(PausedDownload { done: 20 << 20, total: 80 << 20 }), chosen: None });
+    ev.push(Event::Paused { app: "photocraft".into(), download: Some(PausedDownload { done: 20 << 20, total: 80 << 20, id: 1 }), chosen: None });
     ev.push(Event::Blocked {
         app: "photocraft".into(),
         failure: Some(InstallFailure { blocker: Blocker::AppOpen, details: r"C:\Apps\PhotoCraft\photocraft-cli.exe".into() }),
@@ -2494,7 +2529,7 @@ fn downloads_can_be_paused_resumed_and_discarded() {
     assert!(sent.borrow().contains(&Command::Install { app: "deckcraft".into() }));
     h.get_by_label("Discard download").click();
     h.run_steps(2);
-    assert!(sent.borrow().contains(&Command::Cancel { app: "deckcraft".into() }));
+    assert!(sent.borrow().contains(&Command::Discard { app: "deckcraft".into(), download: 1 }), "the card names the download it shows");
     h.get_all_by_label("Pause download").next().unwrap().click();
     h.run_steps(2);
     assert!(sent.borrow().iter().any(|c| matches!(c, Command::Pause { .. })));
@@ -2540,6 +2575,29 @@ fn a_kept_download_offers_retry_install_and_download_again() {
 }
 
 #[test]
+fn downloading_a_kept_installer_again_discards_its_report_id() {
+    let mut ev = events();
+    ev.push(Event::ReadyToInstall { app: "cadcraft".into(), ready: true, id: 73 });
+    let (mut h, sent) = harness_with(ev, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+    h.run_steps(4);
+    if let Some(l) = h.state_mut().as_mut() {
+        l.settings.filter = artcraft_launcher_ui_egui::settings::Filter::NotInstalled;
+    }
+    h.run_steps(6);
+    h.get_by_label("Retry install").scroll_to_me();
+    h.run_steps(4);
+    sent.borrow_mut().clear();
+    h.get_by_label("More actions for CADCraft").click();
+    h.run_steps(3);
+    h.get_by_label("Download again").click();
+    h.run_steps(3);
+    assert_eq!(*sent.borrow(), [Command::Discard { app: "cadcraft".into(), download: 73 }]);
+    h.get_all_by_role_and_label(egui::accesskit::Role::Button, "Install").last().unwrap().click();
+    h.run_steps(2);
+    assert_eq!(*sent.borrow(), [Command::Discard { app: "cadcraft".into(), download: 73 }, Command::Install { app: "cadcraft".into() }]);
+}
+
+#[test]
 fn a_dismissed_install_prompt_is_not_called_a_cancelled_download() {
     let finished = |app: &str, why: &str| Event::JobFinished { app: app.into(), result: Err(why.into()) };
     // The password prompt was dismissed with the download kept (cadcraft) and without (pdfcraft);
@@ -2563,7 +2621,7 @@ fn a_dismissed_install_prompt_is_not_called_a_cancelled_download() {
 fn a_kept_update_installs_on_retry_and_an_up_to_date_app_is_not_downloaded_again() {
     let mut ev = events();
     for app in ["effectcraft", "wordcraft"] {
-        ev.push(Event::ReadyToInstall { app: app.into(), ready: true });
+        ev.push(Event::ReadyToInstall { app: app.into(), ready: true, id: 0 });
     }
     let (mut h, sent) = harness_with(ev, ViewMode::Table, egui::Theme::Dark, true, 1.0);
     h.run_steps(8);
@@ -2595,7 +2653,7 @@ fn a_retry_update_button_keeps_to_its_slot_and_leaves_room_for_the_menu() {
             latest: LatestRelease::Found(release("effectcraft", "0.12.0", NOW)),
             from: Origin::ArtCraftApi,
         });
-        ev.push(Event::ReadyToInstall { app: "effectcraft".into(), ready: true });
+        ev.push(Event::ReadyToInstall { app: "effectcraft".into(), ready: true, id: 0 });
         let (mut h, _) = harness_with(ev, view, egui::Theme::Dark, true, 1.0);
         h.run_steps(8);
         let retry = h.get_by_label("Retry update to 0.12.0").rect();
