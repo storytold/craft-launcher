@@ -182,7 +182,12 @@ fn is_device_path(path: &Path) -> bool {
     }
     let name = text.rsplit('\\').next().unwrap_or_default();
     let stem = name.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
-    let numbered = |prefix: &str| stem.strip_prefix(prefix).is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']));
+    let numbered = |prefix: &str| {
+        stem.strip_prefix(prefix).is_some_and(|n| {
+            let mut chars = n.chars();
+            matches!((chars.next(), chars.next()), (Some('1'..='9' | '¹' | '²' | '³'), None))
+        })
+    };
     matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$") || numbered("COM") || numbered("LPT")
 }
 
@@ -540,6 +545,17 @@ mod tests {
         assert!(text.contains("PhotoCraft"), "{text}");
         assert!(text.contains("not a file"), "{text}");
         assert!(load(root.path()).is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn superscript_digits_name_devices_too() {
+        for name in ["COM¹", "com².png", "LPT³", r"C:\x\lpt¹.PNG", "COM1", "lpt9.png"] {
+            assert!(is_device_path(Path::new(name)), "{name}");
+        }
+        for name in ["COM10", "COMA", "COM¹²", "COM0", "LPT", "COM⁴"] {
+            assert!(!is_device_path(Path::new(name)), "{name}");
+        }
     }
 
     #[cfg(windows)]
