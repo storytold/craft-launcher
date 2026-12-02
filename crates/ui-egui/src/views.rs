@@ -723,7 +723,7 @@ impl LauncherUi {
         })
         .flatten();
         if let Some(details) = AppDetails::by_id(id) {
-            crate::card_parts::blurb(ui, details.headline, t.muted, 3);
+            crate::card_parts::blurb(ui, tr_ctx(current(), details.id, details.headline), t.muted, 3);
         }
         let last_updated = crate::card_parts::last_updated(&entry);
         match (download_size, last_updated) {

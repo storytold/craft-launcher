@@ -188,22 +188,38 @@
 	Tarball (.tar.gz)	Archivo tar (.tar.gz)
 artcraft	AI image and video creation	Creación de imágenes y vídeos con IA
 photocraft	Image editing	Edición de imágenes
+photocraft	The image editor you already know how to use.	El editor de imágenes que ya sabes usar.
 vectorcraft	Vector illustration	Ilustración vectorial
+vectorcraft	Vector illustration, with familiar tools and editable effects.	Ilustración vectorial con herramientas familiares y efectos editables.
 filmcraft	Video editing, color and sound	Edición de video, color y sonido
+filmcraft	Professional video editing, rebuilt from scratch.	Edición de video profesional, reconstruida desde cero.
 lightcraft	Photo library and raw development	Fototeca y revelado RAW
+lightcraft	Your photos. Your pixels. Your machine.	Tus fotos. Tus píxeles. Tu equipo.
 pdfcraft	Reading, organizing and protecting PDFs	Leer, organizar y proteger PDF
+pdfcraft	The open-source PDF workbench.	El taller de PDF de código abierto.
 effectcraft	Motion graphics and visual effects	Gráficos en movimiento y efectos visuales
+effectcraft	Motion graphics and visual effects.	Gráficos en movimiento y efectos visuales.
 designcraft	Page layout and publishing	Maquetación y publicación
+designcraft	Page layout and publishing.	Maquetación y publicación.
 wordcraft	Writing and document design	Escritura y diseño de documentos
+wordcraft	The familiar word processor, native and offline.	El procesador de textos de siempre, nativo y sin conexión.
 deckcraft	Presentations and slide shows	Presentaciones y diapositivas
+deckcraft	Create slides, tell stories and present.	Crea diapositivas, cuenta historias y preséntalas.
 gridcraft	Spreadsheets and data	Hojas de cálculo y datos
+gridcraft	Spreadsheets you already know how to use.	Hojas de cálculo que ya sabes usar.
 craft-anything	Find out how any software works, then craft your own	Descubre cómo funciona cualquier software y crea el tuyo
+craft-anything	See how any website, app or game works, then build your own.	Descubre cómo funciona cualquier web, app o juego y crea el tuyo.
 solidcraft	Parametric 3D CAD	CAD 3D paramétrico
+solidcraft	Parametric 3D CAD, with editable sketches and solids.	CAD 3D paramétrico con bocetos y sólidos editables.
 mailcraft	Mail, calendar and contacts	Correo, calendario y contactos
+mailcraft	Mail, calendar, contacts and tasks, in one native app.	Correo, calendario, contactos y tareas en una sola app nativa.
 notecraft	Notes, notebooks and canvas pages	Notas, cuadernos y páginas de lienzo
 cadcraft	Computer-aided design and drafting	CAD: diseño y dibujo técnico
+cadcraft	Computer-aided drafting, with a familiar workflow.	Dibujo técnico asistido, con un flujo de trabajo familiar.
 soundcraft	Recording, editing and mixing audio	Grabación, edición y mezcla de audio
+soundcraft	Record, edit and mix your audio.	Graba, edita y mezcla tu audio.
 figcraft	Interface design and prototyping	Diseño de interfaces y prototipos
+figcraft	Interface design and prototyping.	Diseño de interfaces y prototipos.
 month	Jan	ene.
 month	Feb	feb.
 month	Mar	mar.
