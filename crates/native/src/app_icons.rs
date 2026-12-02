@@ -660,3 +660,31 @@ mod tests {
         }
     }
 }
+
+#[cfg(all(test, any(target_os = "linux", target_os = "freebsd", windows)))]
+mod stored_master_tests {
+    use super::decoded;
+    use crate::icon_packs::{import, load, test_png};
+
+    /// `load` checks the size and the trailer only, so a master broken in the middle is offered;
+    /// applying it decodes first and fails before any icon file is written.
+    #[test]
+    fn a_master_with_a_broken_middle_is_offered_and_fails_on_apply() {
+        let (src, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let input = src.path().join("p.png");
+        std::fs::write(&input, test_png(512, 512, [200, 30, 90])).unwrap();
+        import(root.path(), None, "Neon", &[("photocraft".to_string(), input)]).unwrap();
+        let stored = root.path().join("neon").join("photocraft.png");
+        let mut bytes = std::fs::read(&stored).unwrap();
+        assert!(bytes.len() > 80, "the picture has a middle to break");
+        let (from, to) = (33, bytes.len() - 12);
+        for byte in &mut bytes[from..to] {
+            *byte = !*byte;
+        }
+        std::fs::write(&stored, &bytes).unwrap();
+        let packs = load(root.path());
+        assert_eq!(packs.len(), 1, "the broken master is offered");
+        assert_eq!(packs[0].art.len(), 1);
+        assert!(decoded(&packs[0].art[0].1).is_err(), "applying it fails at the decode");
+    }
+}
