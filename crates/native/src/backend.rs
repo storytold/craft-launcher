@@ -1362,8 +1362,11 @@ impl NativeBackend {
                     match &existing {
                         Some(inst) => {
                             // Our icon goes away with the app: nothing of ours is left behind.
-                            if let Err(e) = shared.apply_icon(app, IconStyle::Default, Some(inst), &paths) {
-                                log::warn!("{}: couldn't take the icon away: {e}", app.name);
+                            {
+                                let _apply = ICON_APPLY.lock().unwrap_or_else(PoisonError::into_inner);
+                                if let Err(e) = shared.apply_icon(app, IconStyle::Default, Some(inst), &paths) {
+                                    log::warn!("{}: couldn't take the icon away: {e}", app.name);
+                                }
                             }
                             install::uninstall(app, inst, record.as_ref(), &paths, &stop, &mut phase).map(|()| {
                                 let mut m = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1432,9 +1435,9 @@ impl NativeBackend {
                 };
                 // Give the app the icon the user picked for it, on the desktop as well as in the
                 // launcher. This never fails the job: a machine that won't take the icon still has
-                // the app. Developer Builds keep their own artwork.
+                // the app. Developer Builds keep their own artwork. An uninstall that left the app
+                // in place (it failed or was cancelled) gets its icon back too.
                 if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable
-                    && !uninstall
                     && !launching
                     && let Some(found) = &found
                 {
@@ -5770,6 +5773,40 @@ prerelease = true
             drop(held);
             earlier.join().unwrap();
             assert_eq!(icon_calls(&backend).last(), Some(&IconStyle::Default), "{:?}", icon_calls(&backend));
+        }
+
+        /// Stops `backend`'s jobs at the door, so a test can change things while one is admitted.
+        fn hold_jobs(backend: &mut NativeBackend) -> Arc<Mutex<Vec<Box<dyn FnOnce() + Send>>>> {
+            let held: Arc<Mutex<Vec<Box<dyn FnOnce() + Send>>>> = Arc::default();
+            backend.spawn = Arc::new({
+                let held = held.clone();
+                move |work| held.lock().unwrap().push(work)
+            });
+            held
+        }
+
+        /// An uninstall that fails leaves the app in place, so it gets the style the settings hold
+        /// back after the uninstall took it away.
+        #[test]
+        fn a_failed_uninstall_gives_the_chosen_icon_back() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut backend = icon_backend(dir.path(), PACK_A);
+            let held = hold_jobs(&mut backend);
+            backend.shared.installed.lock().unwrap().insert(APP.into(), copy_of("0.4.0", InstallSource::Launcher, "/nonexistent/photocraft"));
+            backend.send(Command::Uninstall { app: APP.into() });
+            let work: Vec<_> = held.lock().unwrap().drain(..).collect();
+            assert_eq!(work.len(), 1);
+            for w in work {
+                w();
+            }
+            let finished = backend.poll().into_iter().find_map(|e| match e {
+                Event::JobFinished { app, result } if app == APP => Some(result),
+                _ => None,
+            });
+            assert!(matches!(finished, Some(Err(_))), "the uninstall must fail for this test: {finished:?}");
+            let calls = icon_calls(&backend);
+            assert_eq!(calls.first(), Some(&IconStyle::Default), "{calls:?}");
+            assert_eq!(calls.last(), Some(&PACK_A), "{calls:?}");
         }
     }
 
