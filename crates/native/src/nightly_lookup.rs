@@ -1,11 +1,13 @@
-//! Separate bounded Nightly discovery and metadata-only scheduling. Ordinary versions(),
+//! Signed-catalog Nightly listings, bounded install verification and metadata-only scheduling. Ordinary versions(),
 //! Stable/beta/Pinned and disk release/descriptor caches do not participate.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::time::Duration;
 
-use artcraft_launcher_core::protocol::{NightlyStatus, Origin};
+use artcraft_launcher_core::protocol::NightlyStatus;
+#[cfg(test)]
+use artcraft_launcher_core::protocol::Origin;
 use artcraft_launcher_core::{CraftApp, Platform, Release, version};
 use serde::{Deserialize, Serialize};
 
@@ -13,16 +15,20 @@ use crate::http::NightlyHttpError;
 use crate::nightly::VerifiedRelease;
 use crate::paths::Paths;
 
-pub(crate) const EVERY: i64 = 6 * 60 * 60;
+pub(crate) const EVERY: i64 = NightlyStatus::FRESH_FOR;
 /// An installed app's Nightly is checked every hour: that is the copy its user is running.
 const INSTALLED_EVERY: i64 = 60 * 60;
 /// At most this many apps nobody has installed are looked up in one automatic sweep, so the whole
 /// roster stays inside its six-hour cadence without spending an hour's GitHub budget at once.
+#[cfg(test)]
 pub(crate) const DISCOVERY_PER_SWEEP: usize = 3;
 const MANUAL_COALESCE: i64 = 60;
+#[cfg(test)]
 const PER_PAGE: usize = 100;
+#[cfg(test)]
 const MAX_PAGES: usize = 5;
 const MAX_REQUESTS: usize = 32;
+#[cfg(test)]
 const MAX_PAGE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 pub(crate) const MAX_TIME: Duration = Duration::from_secs(30);
@@ -31,6 +37,7 @@ const MAX_METADATA: u64 = 64 * 1024;
 
 /// Only per-app GitHub enumeration spends the automatic discovery allowance. Installed apps
 /// and manual checks keep their existing priority; catalog answers need no allowance.
+#[cfg(test)]
 pub(crate) fn reserve_fallback(manual: bool, installed: bool, used: &mut usize) -> bool {
     if manual || installed {
         return true;
@@ -46,7 +53,18 @@ type Fetch<'a> = dyn FnMut(&str, usize, Duration, i64) -> Result<Option<Vec<u8>>
 
 #[derive(Debug)]
 pub(crate) enum Outcome {
+    Listed(Box<Listing>),
+    /// This fresh signed publication has no Nightly listing, not proof about all GitHub releases.
+    NotListed {
+        published_at: i64,
+    },
+    VerificationFailed {
+        tag: String,
+        error: NightlyHttpError,
+    },
+    #[cfg(test)]
     Verified(Box<VerifiedRelease>),
+    #[cfg(test)]
     NoCompatibleBuild,
     Indeterminate(NightlyHttpError),
 }
@@ -153,33 +171,48 @@ impl Budget<'_> {
     }
 }
 
-/// Complete bounded release-page coverage, then verify candidates in canonical preference
-/// order. Invalid potentially winning evidence is indeterminate; a compatible winner proves
-/// dominated descriptor bodies unnecessary. A full last page never proves complete coverage.
-#[cfg(test)]
-pub(crate) fn lookup<'a>(
-    app: &CraftApp,
-    platform: Platform,
-    now: i64,
-    fetch: &'a mut Fetch<'a>,
-    elapsed: &'a dyn Fn() -> Duration,
-    enabled: &'a dyn Fn() -> bool,
-) -> Outcome {
-    let mut budget = Budget { fetch, elapsed, enabled, now, requests: 0, bytes: 0 };
-    outcome(scan(app, platform, &mut budget))
+/// Signed catalog metadata is a display/selection record, never installation authority.
+#[derive(Clone, Debug)]
+pub(crate) struct Listing {
+    pub release: Release,
+    pub reconciled_at: i64,
 }
 
-fn outcome(result: Result<Option<VerifiedRelease>, NightlyHttpError>) -> Outcome {
-    match result {
-        Ok(Some(verified)) => Outcome::Verified(Box::new(verified)),
-        Ok(None) => Outcome::NoCompatibleBuild,
-        Err(error) => Outcome::Indeterminate(error),
+impl Listing {
+    pub(crate) fn valid_until(&self) -> i64 {
+        self.reconciled_at.saturating_add(2 * 60 * 60)
+    }
+
+    pub(crate) fn fresh(&self, now: i64) -> bool {
+        (0..=2 * 60 * 60).contains(&now.saturating_sub(self.reconciled_at))
     }
 }
 
+/// Validate even stale cached metadata for display, without refreshing its reconciliation time.
+pub(crate) fn catalog_listing(feed: &artcraft_launcher_core::feed::Feed, app: &CraftApp, previous: Option<&str>) -> Option<Listing> {
+    let reconciled_at = feed.apps.get(app.id)?.nightly.as_ref()?.reconciled_at?;
+    let release = catalog_candidate(feed, app, reconciled_at, previous)?;
+    Some(Listing { release, reconciled_at })
+}
+
+/// Only an explicitly omitted channel in a fresh signed publication removes a catalog offer.
+/// A missing app, malformed channel, old publication or failure is still unknown, never absence.
+pub(crate) fn catalog_not_listed(feed: &artcraft_launcher_core::feed::Feed, app: &CraftApp, now: i64) -> bool {
+    catalog_omission_time(feed, app, now).is_some()
+}
+
+/// The omission's window is the no-build record's: the sweep, cache replay, the recorded result
+/// and its status all stop accepting it at the same second.
+pub(crate) fn catalog_omission_time(feed: &artcraft_launcher_core::feed::Feed, app: &CraftApp, now: i64) -> Option<i64> {
+    let published_at = feed.last_fetched?;
+    (feed.channel_aware
+        && feed.nightly_absences.get(app.id).is_some_and(|repo| repo.eq_ignore_ascii_case(app.repo))
+        && (0..2 * 60 * 60).contains(&now.saturating_sub(published_at)))
+    .then_some(published_at)
+}
+
 /// The catalog is one signed publication snapshot, not a proof that every older target is absent.
-/// Only a fresh compatible entry can avoid the GitHub enumeration. Missing/incomplete entries,
-/// older selections and unsupported targets fall back to complete bounded GitHub discovery.
+/// Missing, stale or incomplete entries cannot authorize an install. They never trigger GitHub fallback.
 pub(crate) fn catalog_candidate(feed: &artcraft_launcher_core::feed::Feed, app: &CraftApp, now: i64, previous_tag: Option<&str>) -> Option<Release> {
     use artcraft_launcher_core::feed::FeedAnswer;
     // Re-signing an unchanged website must not refresh the release reconciliation timestamp.
@@ -197,6 +230,34 @@ pub(crate) fn catalog_candidate(feed: &artcraft_launcher_core::feed::Feed, app: 
         return None;
     }
     Some(release)
+}
+
+/// Reverify only the selected exact catalog release. Display metadata and old tokens cannot
+/// bypass this descriptor request; a checksum, adapter or deadline failure never falls back.
+pub(crate) fn verify_selected<'a>(
+    app: &CraftApp,
+    platform: Platform,
+    now: i64,
+    release: Release,
+    fetch: &'a mut Fetch<'a>,
+    elapsed: &'a dyn Fn() -> Duration,
+    enabled: &'a dyn Fn() -> bool,
+) -> Result<Option<VerifiedRelease>, NightlyHttpError> {
+    let mut budget = Budget { fetch, elapsed, enabled, now, requests: 0, bytes: 0 };
+    verify_selected_with_budget(app, platform, release, &mut budget)
+}
+
+fn verify_selected_with_budget(
+    app: &CraftApp,
+    platform: Platform,
+    release: Release,
+    budget: &mut Budget<'_>,
+) -> Result<Option<VerifiedRelease>, NightlyHttpError> {
+    crate::nightly_profile::admit_new(app, platform).map_err(failure)?;
+    budget.coverage_complete()?;
+    let selected = budget.verify(app, release, platform, false)?;
+    budget.coverage_complete()?;
+    Ok(selected)
 }
 
 /// Verify the catalog's exact immutable candidate with the same descriptor, adapter and size/hash
@@ -217,6 +278,7 @@ pub(crate) fn verify_catalog<'a>(
     verify_catalog_candidate(app, platform, candidate, &mut budget)
 }
 
+#[cfg(test)]
 fn verify_catalog_candidate(
     app: &CraftApp,
     platform: Platform,
@@ -232,127 +294,14 @@ fn verify_catalog_candidate(
     {
         return Ok(Some(previous.clone()));
     }
-    let selected = budget.verify(app, release, platform, false)?;
-    budget.coverage_complete()?;
-    Ok(selected)
+    verify_selected_with_budget(app, platform, release, budget)
 }
 
-/// Inputs to one app's lookup; the fallback allowance is shared by the entire sweep.
-pub(crate) struct LookupPolicy<'a> {
-    pub candidate: Option<Release>,
-    pub previous: Option<&'a VerifiedRelease>,
-    pub backoff: Option<i64>,
-    pub github_blocked: bool,
-    pub before_lookup: &'a mut dyn FnMut() -> Result<(), NightlyHttpError>,
-    pub manual: bool,
-    pub installed: bool,
-    pub fallback_used: &'a mut usize,
-}
-
-/// A compatible catalog result avoids release enumeration. Fallback uses the same cumulative
-/// request/byte/deadline budget, and `None` means the app retains its place in the next sweep.
-pub(crate) fn lookup_prefer_catalog<'a>(
-    app: &CraftApp,
-    platform: Platform,
-    now: i64,
-    policy: LookupPolicy<'_>,
-    fetch: &'a mut Fetch<'a>,
-    elapsed: &'a dyn Fn() -> Duration,
-    enabled: &'a dyn Fn() -> bool,
-) -> Option<(Outcome, Origin)> {
-    if policy.backoff.is_some() {
-        return None;
-    }
-    let mut budget = Budget { fetch, elapsed, enabled, now, requests: 0, bytes: 0 };
-    let mut started = false;
-    let mut catalog_failure = None;
-    if let Some(release) = policy.candidate {
-        if let Err(error) = (policy.before_lookup)() {
-            return Some((Outcome::Indeterminate(error), Origin::ArtCraftApi));
-        }
-        started = true;
-        match verify_catalog_candidate(app, platform, (release, policy.previous), &mut budget) {
-            Ok(Some(verified)) => return Some((Outcome::Verified(Box::new(verified)), Origin::ArtCraftApi)),
-            Ok(None) => {}
-            Err(error) if error.over_budget || error.retry_at.is_some() => return Some((Outcome::Indeterminate(error), Origin::ArtCraftApi)),
-            Err(error) => {
-                log::info!("{}: catalog Nightly could not be verified; falling back: {}", app.id, error.why);
-                if budget.requests > 0 {
-                    catalog_failure = Some(error);
-                }
-            }
-        }
-    }
-    if policy.github_blocked || !reserve_fallback(policy.manual, policy.installed, policy.fallback_used) {
-        // A failed descriptor request is a real attempt, even if enumeration is withheld.
-        return catalog_failure.map(|error| (Outcome::Indeterminate(error), Origin::ArtCraftApi));
-    }
-    if !started && let Err(error) = (policy.before_lookup)() {
-        return Some((Outcome::Indeterminate(error), Origin::GitHub));
-    }
-    Some((outcome(scan(app, platform, &mut budget)), Origin::GitHub))
-}
-
-fn scan(app: &CraftApp, platform: Platform, budget: &mut Budget<'_>) -> Result<Option<VerifiedRelease>, NightlyHttpError> {
-    crate::nightly_profile::admit_new(app, platform).map_err(failure)?;
-    let mut candidates = Vec::new();
-    let mut seen = BTreeSet::new();
-    let mut covered = false;
-    for page in 1..=MAX_PAGES {
-        let mut url = format!("https://api.github.com/repos/{}/releases?per_page={PER_PAGE}", app.repo);
-        if page > 1 {
-            url.push_str(&format!("&page={page}"));
-        }
-        let body = budget.get(&url, MAX_PAGE_BYTES)?;
-        let json: serde_json::Value = serde_json::from_slice(&body).map_err(|_| failure("Unreadable Nightly release page."))?;
-        let entries =
-            json.as_array().filter(|list| list.len() <= PER_PAGE).ok_or_else(|| failure("The Nightly page was not a bounded release array."))?;
-        for item in entries {
-            match item["draft"].as_bool() {
-                Some(true) => continue,
-                Some(false) => {}
-                None => return Err(failure("The Nightly page has indeterminate publication state.")),
-            }
-            if item["prerelease"].as_bool() == Some(false) {
-                continue; // Ordinary releases need not use the Nightly tag grammar.
-            }
-            if item["prerelease"].as_bool().is_none() {
-                return Err(failure("The Nightly page has indeterminate channel state."));
-            }
-            let release = artcraft_launcher_core::release::parse_github_release(&item.to_string(), app.repo).map_err(failure)?;
-            let declared_nightly = release.prerelease && release.tag.split(['.', '-']).any(|part| part.eq_ignore_ascii_case("nightly"));
-            if !declared_nightly && !artcraft_launcher_core::release::is_nightly(&release) {
-                continue;
-            }
-            artcraft_launcher_core::release::canonical_nightly_version(&release)
-                .ok_or_else(|| failure("A Nightly candidate has a noncanonical or mismatched SemVer identity."))?;
-            if !seen.insert(release.tag.clone()) {
-                return Err(failure("The Nightly pages repeated a release; coverage is indeterminate."));
-            }
-            candidates.push(release);
-        }
-        if entries.len() < PER_PAGE {
-            budget.coverage_complete()?;
-            covered = true;
-            break;
-        }
-    }
-    if !covered {
-        return Err(failure("The Nightly page budget ended before complete supported-target coverage, even if a candidate was seen."));
-    }
-    // Candidate identity errors above stay indeterminate; unlike ordinary selection, missing
-    // checksum/descriptor evidence must reach verification instead of silently disappearing.
-    for release in
-        artcraft_launcher_core::release::ranked_nightly_candidates(&candidates, artcraft_launcher_core::release::NightlySelection::Canonical)
-    {
-        if let Some(verified) = budget.verify(app, release.clone(), platform, true)? {
-            budget.coverage_complete()?;
-            return Ok(Some(verified));
-        }
-    }
-    budget.coverage_complete()?;
-    Ok(None)
-}
+#[cfg(test)]
+#[path = "nightly_lookup_legacy_tests.rs"]
+mod legacy_tests;
+#[cfg(test)]
+use legacy_tests::*;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -360,26 +309,54 @@ pub(crate) struct Record {
     pub attempted_at: Option<i64>,
     pub verified_at: Option<i64>,
     pub retry_at: Option<i64>,
+    /// Descriptor backoff is bound to one exact release, not the ArtCraft catalog scheduler.
+    pub verification: Option<VerificationRetry>,
     /// A bounded display identity only, never an install token or cached release.
     pub tag: Option<String>,
     pub message: Option<String>,
     pub complete: bool,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct VerificationRetry {
+    tag: String,
+    until: i64,
+}
+
 impl Record {
+    pub(crate) fn verification_retry(&self, tag: &str, now: i64) -> Option<i64> {
+        self.verification.as_ref().filter(|retry| retry.tag == tag && retry.until > now).map(|retry| retry.until)
+    }
+
+    pub(crate) fn no_compatible_build(&self) -> bool {
+        self.complete && self.tag.is_none() && self.message.is_none() && self.retry_at.is_none()
+    }
+
     pub(crate) fn status(&self, fresh: bool) -> NightlyStatus {
+        let lifetime = if self.tag.is_none() { 2 * 60 * 60 } else { EVERY };
         NightlyStatus {
             attempted_at: self.attempted_at,
             verified_at: self.verified_at,
             retry_at: self.retry_at,
+            verification_retry_at: self.verification.as_ref().filter(|retry| self.tag.as_ref() == Some(&retry.tag)).map(|retry| retry.until),
+            valid_from: None,
+            valid_until: self.verified_at.map(|at| at.saturating_add(lifetime - 1)),
             stale: !fresh,
             message: self.message.clone(),
         }
     }
 
-    fn due(&self, now: i64, manual: bool, installed: bool) -> bool {
+    /// `expires` is the last second the signed source behind this record is current (its
+    /// status's `valid_until`). An offer or omission that expired after the last attempt is
+    /// revalidated rather than waiting out the cadence; one attempt after expiry ends that. It
+    /// never shortens the manual coalescing window, so two sweeps are never a minute apart.
+    fn due(&self, now: i64, manual: bool, installed: bool, expires: Option<i64>) -> bool {
         if self.retry_at.is_some_and(|at| now < at) {
             return false;
+        }
+        if expires.is_some_and(|until| now > until && self.attempted_at.is_none_or(|at| at <= until && now.saturating_sub(at) >= MANUAL_COALESCE)) {
+            return true;
         }
         let wait = if manual {
             MANUAL_COALESCE
@@ -404,8 +381,13 @@ pub(crate) struct State {
     records: BTreeMap<String, Record>,
     pub generation: u64,
     in_flight: bool,
+    /// Revalidate the catalog once per process, even if per-app discovery was recently scheduled.
+    startup: bool,
     load_error: Option<String>,
     pending_save: bool,
+    /// Until when the ArtCraft throttle holds catalog requests, as the last held sweep saw it.
+    /// Automatic sweeps wait for it instead of re-queueing apps that cannot be asked yet.
+    held_until: Option<i64>,
     /// For each key this sweep chose, its `(attempted_at, complete)` before `begin` stamped it. A
     /// key the GitHub budget refused goes back to those values, so it keeps its place in the queue
     /// instead of waiting out a full cadence for a request that was never made.
@@ -433,7 +415,7 @@ impl State {
         if bytes.len() as u64 > MAX_METADATA {
             return Err("Nightly scheduling metadata exceeds its limit.".into());
         }
-        let data: Metadata = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        let mut data: Metadata = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
         if data.records.len() > MAX_RECORDS
             || data.records.iter().any(|(key, record)| {
                 key.len() > 256
@@ -448,28 +430,52 @@ impl State {
                             })
                             .is_none()
                     })
+                    || record
+                        .verification
+                        .as_ref()
+                        .is_some_and(|retry| retry.tag.len() > 64 || version::parse(&retry.tag).is_none() || retry.until < 0)
                     || [record.attempted_at, record.verified_at, record.retry_at].into_iter().flatten().any(|at| at < 0)
             })
         {
             return Err("Invalid Nightly scheduling metadata.".into());
+        }
+        // Current writers emit `verification` even when it is null. Older records lack it,
+        // and their generic Retry-After may belong to GitHub rather than the ArtCraft catalog.
+        // Inspect this existing discriminator only after typed and bounded validation; retain
+        // every other field, current catalog hold and exact-build hold. FeedThrottle is separate.
+        let wire: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        let records = wire.get("records").and_then(serde_json::Value::as_object).ok_or_else(|| "Invalid Nightly scheduling metadata.".to_owned())?;
+        for (key, record) in &mut data.records {
+            if records.get(key).is_none_or(|wire| wire.get("verification").is_none()) {
+                record.retry_at = None;
+                if record.no_compatible_build() {
+                    record.complete = false;
+                    record.verified_at = None;
+                }
+            }
         }
         Ok(Some(data))
     }
 
     pub(crate) fn load(paths: &Paths) -> Self {
         match Self::read_metadata(paths) {
-            Ok(data) => Self { records: data.unwrap_or_default().records, ..Default::default() },
-            Err(error) => Self { load_error: Some(error.chars().take(120).collect()), ..Default::default() },
+            Ok(data) => Self { records: data.unwrap_or_default().records, startup: true, ..Default::default() },
+            Err(error) => Self { load_error: Some(error.chars().take(120).collect()), startup: true, ..Default::default() },
         }
     }
 
     /// Only a valid existing file clears a previous read error; absence is not a reset policy.
-    pub(crate) fn prepare(&mut self, paths: &Paths) -> Result<(), String> {
+    pub(crate) fn prepare(&mut self, paths: &Paths) -> Result<bool, String> {
+        let recovering = self.load_error.is_some() || self.pending_save;
         if self.load_error.is_some() {
             match Self::read_metadata(paths) {
                 Ok(Some(data)) => {
                     self.records = data.records;
                     self.load_error = None;
+                    // Repairing a file must not restore answers from before consent changed.
+                    if self.generation != 0 {
+                        self.mark_stale();
+                    }
                 }
                 result => {
                     let error = result
@@ -481,10 +487,17 @@ impl State {
             }
         }
         if self.pending_save {
-            self.save(paths)?;
-            self.pending_save = false;
+            self.save_schedule(paths)?;
         }
-        Ok(())
+        Ok(recovering)
+    }
+
+    /// Returns whether this confirmed write recovered a previous save failure.
+    pub(crate) fn save_schedule(&mut self, paths: &Paths) -> Result<bool, String> {
+        let recovering = self.pending_save;
+        let result = self.save(paths);
+        self.pending_save = result.is_err();
+        result.map(|()| recovering)
     }
 
     pub(crate) fn save(&self, paths: &Paths) -> Result<(), String> {
@@ -509,18 +522,38 @@ impl State {
         record
     }
 
+    #[cfg(test)]
     pub(crate) fn begin(&mut self, keys: &[String], installed: &BTreeSet<String>, now: i64, manual: bool, enabled: bool) -> Vec<String> {
+        self.begin_at(keys, installed, &BTreeMap::new(), now, manual, enabled)
+    }
+
+    /// `expiries` maps a key to the last second its signed source is current ([`Record::due`]).
+    pub(crate) fn begin_at(
+        &mut self,
+        keys: &[String],
+        installed: &BTreeSet<String>,
+        expiries: &BTreeMap<String, i64>,
+        now: i64,
+        manual: bool,
+        enabled: bool,
+    ) -> Vec<String> {
         if !enabled || self.in_flight || self.load_error.is_some() || self.pending_save {
             return Vec::new();
         }
         // Retain only current source-owned row identities, not an unbounded history.
         self.records.retain(|key, _| keys.contains(key));
-        if self.backoff(now).is_some() {
+        if self.backoff(now).is_some() || (!manual && self.held_until.is_some_and(|until| now < until)) {
             return Vec::new();
         }
         // Installed copies first (their user is running the Nightly and expects it hourly), then apps
         // never looked up, then the longest-waiting, so every sweep keeps taking the front of the queue.
-        let mut due: Vec<&String> = keys.iter().filter(|key| self.record(key).due(now, manual, installed.contains(*key))).collect();
+        let mut due: Vec<&String> = keys
+            .iter()
+            .filter(|key| {
+                let record = self.record(key);
+                (self.startup && record.retry_at.is_none()) || record.due(now, manual, installed.contains(*key), expiries.get(*key).copied())
+            })
+            .collect();
         due.sort_by_key(|key| {
             let attempted_at = self.records.get(*key).and_then(|record| record.attempted_at);
             (!installed.contains(*key), attempted_at, (*key).clone())
@@ -540,6 +573,28 @@ impl State {
         }
         self.in_flight = true;
         chosen
+    }
+
+    /// The ArtCraft throttle held this sweep's catalog request until `until`. Nothing was asked,
+    /// so no app is charged a turn and activation revalidation stays pending.
+    pub(crate) fn hold_catalog(&mut self, until: i64) {
+        self.held_until = Some(until);
+    }
+
+    /// A subsequent catalog request succeeded, so any earlier throttle hold no longer applies.
+    pub(crate) fn clear_catalog_hold(&mut self) {
+        self.held_until = None;
+    }
+
+    /// The ArtCraft throttle's hold on catalog requests, while it lasts.
+    pub(crate) fn catalog_hold(&self, now: i64) -> Option<i64> {
+        self.held_until.filter(|until| *until > now)
+    }
+
+    pub(crate) fn catalog_started(&mut self) {
+        if self.in_flight {
+            self.startup = false;
+        }
     }
 
     /// Mark a lookup only when it actually starts, never when merely queued.
@@ -574,6 +629,10 @@ impl State {
         // A sweep that started in the old generation must not restore a record's `complete` through
         // `defer` after this: with no snapshot, its deferrals leave the record incomplete.
         self.deferred_from.clear();
+        self.mark_stale();
+    }
+
+    fn mark_stale(&mut self) {
         for record in self.records.values_mut() {
             record.complete = false;
         }
@@ -581,33 +640,50 @@ impl State {
 
     pub(crate) fn fresh(&self, key: &str, now: i64) -> bool {
         let record = self.record(key);
-        record.complete && record.verified_at.is_some_and(|at| now >= at && now.saturating_sub(at) < EVERY)
+        let lifetime = if record.tag.is_none() { 2 * 60 * 60 } else { EVERY };
+        record.complete && record.verified_at.is_some_and(|at| now >= at && now.saturating_sub(at) < lifetime)
     }
 
-    pub(crate) fn persist_outcome(&mut self, paths: &Paths, key: &str, now: i64, outcome: &Outcome) -> Result<Record, String> {
+    pub(crate) fn fresh_build(&self, key: &str, now: i64) -> bool {
+        self.fresh(key, now) && self.records.get(key).is_some_and(|record| record.tag.is_some())
+    }
+
+    pub(crate) fn persist_outcome(&mut self, paths: &Paths, key: &str, now: i64, outcome: &Outcome) -> Result<(Record, bool), String> {
         let previous = self.records.clone();
         let record = self.outcome(key, now, outcome);
-        if let Err(error) = self.save(paths) {
-            self.records = previous;
-            self.outcome(
-                key,
-                now,
-                &Outcome::Indeterminate(NightlyHttpError {
-                    over_budget: false,
-                    why: format!("Could not persist Nightly result metadata: {error}"),
-                    retry_at: record.retry_at,
-                }),
-            );
-            self.pending_save = true;
-            return Err(error);
-        }
-        self.pending_save = false;
-        Ok(record)
+        let recovering = match self.save_schedule(paths) {
+            Ok(recovering) => recovering,
+            Err(error) => {
+                self.records = previous;
+                if record.verification.is_some() {
+                    self.records.entry(key.into()).or_default().verification = record.verification.clone();
+                }
+                self.outcome(
+                    key,
+                    now,
+                    &Outcome::Indeterminate(NightlyHttpError {
+                        over_budget: false,
+                        why: format!("Could not persist Nightly result metadata: {error}"),
+                        retry_at: record.retry_at,
+                    }),
+                );
+                return Err(error);
+            }
+        };
+        Ok((record, recovering))
     }
 
     pub(crate) fn outcome(&mut self, key: &str, now: i64, outcome: &Outcome) -> Record {
         let record = self.records.entry(key.into()).or_default();
         match outcome {
+            Outcome::Listed(listing) => {
+                record.verified_at = Some(now);
+                record.tag = Some(listing.release.tag.clone());
+                record.retry_at = None;
+                record.message = None;
+                record.complete = listing.fresh(now);
+            }
+            #[cfg(test)]
             Outcome::Verified(verified) => {
                 record.verified_at = Some(now);
                 record.tag = Some(verified.release().tag.clone());
@@ -615,6 +691,29 @@ impl State {
                 record.message = None;
                 record.complete = true;
             }
+            Outcome::NotListed { published_at } => {
+                record.verified_at = Some(*published_at);
+                record.tag = None;
+                record.retry_at = None;
+                record.message = None;
+                record.complete = (0..2 * 60 * 60).contains(&now.saturating_sub(*published_at));
+            }
+            Outcome::VerificationFailed { tag, error } => {
+                let server_wait = error.retry_at.filter(|at| *at > now);
+                let until = record.verification_retry(tag, now).into_iter().chain(server_wait).max();
+                if let Some(until) = until {
+                    record.verification = Some(VerificationRetry { tag: tag.clone(), until });
+                }
+                // A server's Retry-After on this exact recorded build is a time hold, not evidence
+                // against its signed listing: the listing stays current and the hold is published
+                // by its deadline; the next admitted click verifies the descriptor again. Any other
+                // verification failure leaves the selection stale until a catalog check.
+                if server_wait.is_none() || record.tag.as_deref() != Some(tag.as_str()) {
+                    record.message = Some(error.why.chars().take(120).collect());
+                    record.complete = false;
+                }
+            }
+            #[cfg(test)]
             Outcome::NoCompatibleBuild => {
                 record.verified_at = Some(now);
                 record.tag = None;

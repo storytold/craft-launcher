@@ -276,6 +276,11 @@ pub fn semibold() -> FontFamily {
     FontFamily::Name("semibold".into())
 }
 
+/// Inter 700, for emphasis inside body prose.
+pub fn bold() -> FontFamily {
+    FontFamily::Name("bold".into())
+}
+
 /// Archivo 620 at 118 % width: the site's `.font-display` headings and app wordmarks.
 pub fn display() -> FontFamily {
     FontFamily::Name("display".into())
@@ -321,10 +326,11 @@ pub(crate) fn font_definitions(cjk: Option<Lang>) -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     // egui's own Latin faces and the small monochrome icon face stay behind ours.
     let fallback: Vec<String> = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
-    let faces: [Face<'_>; 7] = [
+    let faces: [Face<'_>; 8] = [
         ("Inter", INTER, &[(*b"wght", 400.0), (*b"opsz", 14.0)], FontFamily::Proportional),
         ("Inter-Medium", INTER, &[(*b"wght", 500.0), (*b"opsz", 14.0)], medium()),
         ("Inter-SemiBold", INTER, &[(*b"wght", 600.0), (*b"opsz", 14.0)], semibold()),
+        ("Inter-Bold", INTER, &[(*b"wght", 700.0), (*b"opsz", 14.0)], bold()),
         ("Archivo-Display", ARCHIVO, &[(*b"wght", 620.0), (*b"wdth", 118.0)], display()),
         ("GeistMono", GEIST_MONO, &[(*b"wght", 400.0)], FontFamily::Monospace),
         ("GeistMono-Medium", GEIST_MONO, &[(*b"wght", 500.0)], mono()),
@@ -460,14 +466,16 @@ mod tests {
     #[test]
     fn production_fonts_are_latin_plus_attributed_monochrome_fallbacks() {
         let fonts = font_definitions(None);
-        for expected in ["Inter", "Inter-Medium", "Inter-SemiBold", "Archivo-Display", "GeistMono", "GeistMono-Medium", "GeistMono-Bold"] {
+        for expected in
+            ["Inter", "Inter-Medium", "Inter-SemiBold", "Inter-Bold", "Archivo-Display", "GeistMono", "GeistMono-Medium", "GeistMono-Bold"]
+        {
             assert!(fonts.font_data.contains_key(expected), "missing bundled face {expected}: {:?}", fonts.font_data.keys().collect::<Vec<_>>());
         }
         for fallback in ["Ubuntu-Light", "Hack", "egui-icons", "NotoEmoji-Regular", "emoji-icon-font"] {
             assert!(fonts.font_data.contains_key(fallback), "missing egui fallback {fallback}");
         }
-        assert_eq!(fonts.font_data.len(), 12, "unexpected extra faces: {:?}", fonts.font_data.keys().collect::<Vec<_>>());
-        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace, medium(), semibold(), display(), mono(), mono_bold()] {
+        assert_eq!(fonts.font_data.len(), 13, "unexpected extra faces: {:?}", fonts.font_data.keys().collect::<Vec<_>>());
+        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace, medium(), semibold(), bold(), display(), mono(), mono_bold()] {
             let stack = fonts.families.get(&family).unwrap_or_else(|| panic!("family {family:?} missing"));
             assert_eq!(
                 stack.last().map(String::as_str),
@@ -491,7 +499,7 @@ mod tests {
         let fonts = font_definitions(None);
         assert_eq!(
             fonts.font_data.len(),
-            12,
+            13,
             "the coverage test is only meaningful for the bundled stack: {:?}",
             fonts.font_data.keys().collect::<Vec<_>>()
         );
@@ -499,7 +507,7 @@ mod tests {
         install_fonts(&ctx, None);
         let mut output = ctx.run_ui(egui::RawInput::default(), |_| {});
         output.textures_delta.clear();
-        for family in [FontFamily::Proportional, FontFamily::Monospace, medium(), semibold(), display(), mono(), mono_bold()] {
+        for family in [FontFamily::Proportional, FontFamily::Monospace, medium(), semibold(), bold(), display(), mono(), mono_bold()] {
             ctx.fonts_mut(|fonts| {
                 assert!(
                     fonts.has_glyphs(&FontId::new(14.0, family.clone()), DYNAMIC_TEXT),
