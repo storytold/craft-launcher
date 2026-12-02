@@ -982,8 +982,17 @@ impl LauncherUi {
                 build_identity(ui, Some(candidate), tl!("Last seen · {date}"), tl!("Last seen"), tokens);
             }
         }
+        // The signed list's own freshness has ended: checking again can't help until the
+        // service republishes it, so say why Install is missing and how old the list is.
+        let list_expired = status.and_then(|status| status.valid_until.zip(status.valid_from)).filter(|(until, _)| now > *until);
         if !installed && !can_install && !needs_verification && !verification_held && candidate.is_some() {
             ui.add(egui::Label::new(tl!("This build can’t be installed.")).wrap());
+        } else if let Some((_, reconciled)) = list_expired.filter(|_| !installed && !verification_held && candidate.is_some()) {
+            let text = crate::fmt(
+                tl!("Install is unavailable until the developer build list is refreshed. Last refreshed {ago}."),
+                &[("ago", &nightly_ago(reconciled, now))],
+            );
+            ui.add(egui::Label::new(RichText::new(text).color(tokens.warn)).wrap());
         }
         let stable_installed = self.is_installed(entry.app.id);
         let offer_install = entry.job.is_none() && can_install;
@@ -2757,6 +2766,24 @@ mod polish_tests {
             harness.run_steps(3);
             harness.get_by_label("Checking for updates…");
         }
+    }
+
+    #[test]
+    fn expired_signed_listing_says_why_install_is_missing() {
+        // The hosted list was reconciled three hours ago; it is only installable for two.
+        let reconciled = 1000 - 3 * 60 * 60;
+        let expired =
+            NightlyStatus { stale: true, valid_from: Some(reconciled), valid_until: Some(reconciled + 2 * 60 * 60), ..current().status.unwrap() };
+        let card = Card { installed: None, installable: Some(true), status: Some(expired.clone()), ..current() };
+        let mut harness = page(560.0, ThemeChoice::Dark, card, Rc::default());
+        harness.get_by_label("Last seen · 11/21/2026");
+        assert!(harness.query_by_label("Install").is_none());
+        harness.get_by_label_contains("3 h ago");
+        // A listing still inside its signed window is stale for another reason: the card says nothing new.
+        let state = &mut harness.state_mut().as_mut().unwrap().nightly;
+        state.statuses.insert("photocraft".into(), NightlyStatus { valid_until: Some(2000), ..expired });
+        harness.run_steps(4);
+        assert!(harness.query_by_label_contains("3 h ago").is_none());
     }
 
     #[test]
