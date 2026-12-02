@@ -247,13 +247,20 @@ mod macos {
         let path = bundle.to_str().ok_or("unusual characters in the app's path")?;
         let png = artwork(app, style).map(|art| art.png);
         let changed = autoreleasepool(|_| {
-            let image = png.map(NSData::with_bytes).and_then(|data| NSImage::initWithData(NSImage::alloc(), &data));
-            NSWorkspace::sharedWorkspace().setIcon_forFile_options(
+            let image = match png {
+                // A picture macOS cannot read must not clear the icon that is there.
+                Some(png) => Some(
+                    NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(png))
+                        .ok_or_else(|| format!("couldn't read the pack's picture for {}", app.id))?,
+                ),
+                None => None,
+            };
+            Ok::<bool, String>(NSWorkspace::sharedWorkspace().setIcon_forFile_options(
                 image.as_deref(),
                 &NSString::from_str(path),
                 NSWorkspaceIconCreationOptions::empty(),
-            )
-        });
+            ))
+        })?;
         if changed { Ok(()) } else { Err(format!("macOS wouldn't change the icon of {}", bundle.display())) }
     }
 }
