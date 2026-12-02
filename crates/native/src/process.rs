@@ -842,9 +842,12 @@ fn runs_from(command: &str, path: &str) -> bool {
     // space that names a file. When none does (the bundle was swapped since), any cut that is a CLI
     // or an extension counts.
     let cuts: Vec<String> = rest.match_indices(' ').map(|(at, _)| &rest[..at]).chain([rest]).map(|cut| format!("{path}{cut}")).collect();
+    // The app binary started as `… --cli` (what a `-cli` wrapper may exec) is the CLI too.
     let tool = |program: &String| {
+        let args = command[program.len().min(command.len())..].split_whitespace().next();
         let program = Path::new(program);
-        program.components().any(|c| c.as_os_str().to_str().is_some_and(|name| name.ends_with(".appex")))
+        args == Some("--cli")
+            || program.components().any(|c| c.as_os_str().to_str().is_some_and(|name| name.ends_with(".appex")))
             || program.file_stem().and_then(OsStr::to_str).is_some_and(|stem| stem.ends_with("-cli"))
     };
     match cuts.iter().rfind(|cut| Path::new(cut).is_file()) {
@@ -973,6 +976,23 @@ mod tests {
         let thumbnailer = format!("{app}/Contents/PlugIns/SolidCraftThumbnail.appex/Contents/MacOS/solidcraft-thumbnail-extension");
         assert!(!runs_from(&thumbnailer, &app));
         assert!(runs_from(&format!("{app}/Contents/MacOS/SolidCraft"), &app), "the app itself runs");
+    }
+
+    /// The app binary started in CLI mode (`SolidCraft --cli mcp`, what an AI app keeps open) is not the app.
+    #[test]
+    fn the_app_binary_in_cli_mode_is_not_the_app_running() {
+        let root = std::env::temp_dir().join(format!("artcraft-launcher-climode-{}", std::process::id()));
+        let app = root.join("SolidCraft.app");
+        let exe = app.join("Contents/MacOS/SolidCraft");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, "").unwrap();
+        let (app, exe) = (app.to_str().unwrap(), exe.to_str().unwrap());
+        let cli_mode = runs_from(&format!("{exe} --cli mcp"), app);
+        let app_runs = runs_from(&format!("{exe} --client-file a"), app);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(!runs_from(&format!("{exe} --cli mcp"), app), "swapped-out bundle, CLI mode");
+        assert!(!cli_mode, "the app binary in CLI mode");
+        assert!(app_runs, "a flag that only starts with --cli is still the app");
     }
 
     /// A folder name with a space doesn't cut the program's path short: the CLI there is still the CLI.
