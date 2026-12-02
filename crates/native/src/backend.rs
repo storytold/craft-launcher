@@ -291,11 +291,16 @@ impl Drop for JobGuard {
 const SYSTEM_KINDS_FOR: Duration = Duration::from_secs(60);
 
 impl Shared {
-    /// [`HostDetection::apply_icon`], with a test's calls kept in `icon_log`.
-    fn apply_icon(&self, app: &CraftApp, style: &IconStyle, installed: Option<&Installed>, paths: &Paths) -> Result<(), String> {
+    /// [`HostDetection::apply_icon`] under [`ICON_APPLY`], with a test's calls kept in `icon_log`.
+    /// `style` is `None` for the style the settings hold once the lock is held: a style chosen
+    /// while this call waited is the one that counts.
+    fn apply_icon(&self, app: &CraftApp, style: Option<IconStyle>, installed: Option<&Installed>, paths: &Paths) -> Result<(), String> {
+        let _apply = ICON_APPLY.lock().unwrap_or_else(PoisonError::into_inner);
+        let style =
+            style.unwrap_or_else(|| self.options.lock().unwrap_or_else(PoisonError::into_inner).icon_styles.get(app.id).cloned().unwrap_or_default());
         #[cfg(test)]
         self.icon_log.lock().unwrap_or_else(PoisonError::into_inner).push((app.id.to_owned(), style.clone()));
-        self.host.apply_icon(app, style, installed, paths)
+        self.host.apply_icon(app, &style, installed, paths)
     }
 
     fn job_key(&self, app: &str) -> String {
@@ -561,11 +566,9 @@ enum PackChange {
 }
 
 /// Gives each of `wanted` the icon of its style on the desktop and returns the first failure.
-/// Takes [`ICON_APPLY`] and reads the settings once it holds it, so the last request to run
-/// applies the style the settings hold then. Callers must not hold `PACK_CHANGE`.
+/// Each app goes through [`Shared::apply_icon`], so the last request to run applies the style the
+/// settings hold then. Callers must not hold `PACK_CHANGE`.
 fn apply_icons_to(shared: &Shared, paths: &Paths, wanted: Vec<&CraftApp>) -> Option<String> {
-    let _apply = ICON_APPLY.lock().unwrap_or_else(PoisonError::into_inner);
-    let options = shared.options.lock().unwrap_or_else(PoisonError::into_inner).clone();
     let mut failed: Option<String> = None;
     // Only built if detection hasn't reached an app yet, so the usual pass costs nothing.
     let mut snapshot: Option<crate::detect::Snapshot> = None;
@@ -587,8 +590,7 @@ fn apply_icons_to(shared: &Shared, paths: &Paths, wanted: Vec<&CraftApp>) -> Opt
             if installed.is_none() && !cfg!(any(target_os = "linux", target_os = "freebsd")) {
                 continue;
             }
-            let style = options.icon_styles.get(app.id).cloned().unwrap_or_default();
-            if let Err(e) = shared.apply_icon(app, &style, installed.as_ref(), paths) {
+            if let Err(e) = shared.apply_icon(app, None, installed.as_ref(), paths) {
                 log::warn!("{}: couldn't change the icon: {e}", app.name);
                 failed.get_or_insert(e);
             }
@@ -1553,11 +1555,8 @@ impl NativeBackend {
                     match &existing {
                         Some(inst) => {
                             // Our icon goes away with the app: nothing of ours is left behind.
-                            {
-                                let _apply = ICON_APPLY.lock().unwrap_or_else(PoisonError::into_inner);
-                                if let Err(e) = shared.apply_icon(app, &IconStyle::Default, Some(inst), &paths) {
-                                    log::warn!("{}: couldn't take the icon away: {e}", app.name);
-                                }
+                            if let Err(e) = shared.apply_icon(app, Some(IconStyle::Default), Some(inst), &paths) {
+                                log::warn!("{}: couldn't take the icon away: {e}", app.name);
                             }
                             install::uninstall(app, inst, record.as_ref(), &paths, &stop, &mut phase).map(|()| {
                                 let mut m = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1634,9 +1633,7 @@ impl NativeBackend {
                 {
                     // The settings as they are now, not as they were when the job started: a job
                     // can run for minutes, and a style chosen meanwhile has already been applied.
-                    let _apply = ICON_APPLY.lock().unwrap_or_else(PoisonError::into_inner);
-                    let style = shared.options.lock().unwrap_or_else(PoisonError::into_inner).icon_styles.get(app.id).cloned().unwrap_or_default();
-                    if let Err(e) = shared.apply_icon(app, &style, Some(found), &paths) {
+                    if let Err(e) = shared.apply_icon(app, None, Some(found), &paths) {
                         log::warn!("{}: couldn't change the icon: {e}", app.name);
                     }
                 }
@@ -3681,9 +3678,9 @@ fn load_feed(paths: &Paths) -> Option<Feed> {
     Feed::parse(&body)
 }
 
-/// Held while the desktop's icon of an app changes, so changes land one at a time and the last
-/// one to run reads the settings as they are then. Lock order: never taken while `PACK_CHANGE`
-/// (the icon-pack registry change lock) is held.
+/// Held while the desktop's icon of one app changes ([`Shared::apply_icon`]), so changes land one
+/// at a time and the last one to run reads the settings as they are then. Lock order: never taken
+/// while `PACK_CHANGE` (the icon-pack registry change lock) is held.
 static ICON_APPLY: Mutex<()> = Mutex::new(());
 
 /// The work of [`NativeBackend::apply_icons`], on the calling thread. `apps` is empty for every
