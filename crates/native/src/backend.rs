@@ -6175,6 +6175,28 @@ prerelease = true
             assert_eq!(icon_calls(&backend).last(), Some(&IconStyle::Default), "{:?}", icon_calls(&backend));
         }
 
+        /// A pack change applies the icons of the apps that use the pack while it waits for
+        /// [`ICON_APPLY`]; it must not hold [`PACK_CHANGE`] meanwhile, or a request that holds
+        /// `ICON_APPLY` and waits for the registry would deadlock with it.
+        #[test]
+        fn a_pack_change_does_not_hold_the_registry_lock_while_it_applies() {
+            let _turn = crate::icon_packs::registry_turn();
+            let dir = tempfile::tempdir().unwrap();
+            let backend = icon_backend(dir.path(), pack_a());
+            let id = store_pack(&backend.paths, "Waiting");
+            let held = ICON_APPLY.lock().unwrap();
+            let (shared, paths) = (backend.shared.clone(), backend.paths.clone());
+            let change = std::thread::spawn(move || run_pack_change(&shared, &paths, &BackendOptions::default(), PackChange::Remove { pack: id }));
+            // Let the change finish its disk work and reach the lock.
+            std::thread::sleep(Duration::from_millis(300));
+            let free = PACK_CHANGE.try_lock().is_ok();
+            drop(held);
+            let result = change.join();
+            assert!(free, "the pack change holds PACK_CHANGE while it waits to apply");
+            assert!(result.is_ok_and(|r| r.is_ok()));
+            assert!(PACK_CHANGE.try_lock().is_ok() && ICON_APPLY.try_lock().is_ok(), "a lock is still held");
+        }
+
         /// Two requests in a row, the settings changed between them: the app ends with the later
         /// style, whichever request reaches the lock first.
         #[test]
