@@ -1441,7 +1441,10 @@ impl NativeBackend {
                     && !launching
                     && let Some(found) = &found
                 {
-                    let style = options.icon_styles.get(app.id).copied().unwrap_or_default();
+                    // The settings as they are now, not as they were when the job started: a job
+                    // can run for minutes, and a style chosen meanwhile has already been applied.
+                    let _apply = ICON_APPLY.lock().unwrap_or_else(PoisonError::into_inner);
+                    let style = shared.options.lock().unwrap_or_else(PoisonError::into_inner).icon_styles.get(app.id).copied().unwrap_or_default();
                     if let Err(e) = shared.apply_icon(app, style, Some(found), &paths) {
                         log::warn!("{}: couldn't change the icon: {e}", app.name);
                     }
@@ -5776,13 +5779,32 @@ prerelease = true
         }
 
         /// Stops `backend`'s jobs at the door, so a test can change things while one is admitted.
-        fn hold_jobs(backend: &mut NativeBackend) -> Arc<Mutex<Vec<Box<dyn FnOnce() + Send>>>> {
-            let held: Arc<Mutex<Vec<Box<dyn FnOnce() + Send>>>> = Arc::default();
+        type Held = Arc<Mutex<Vec<Box<dyn FnOnce() + Send>>>>;
+
+        fn hold_jobs(backend: &mut NativeBackend) -> Held {
+            let held = Held::default();
             backend.spawn = Arc::new({
                 let held = held.clone();
                 move |work| held.lock().unwrap().push(work)
             });
             held
+        }
+
+        /// An install or update that ends gives the app the style the settings hold then, not the one
+        /// they held when it started.
+        #[test]
+        fn an_update_that_ends_applies_the_style_chosen_meanwhile() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut backend = icon_backend(dir.path(), PACK_A);
+            let held = hold_jobs(&mut backend);
+            backend.send(Command::Install { app: APP.into() });
+            backend.shared.options.lock().unwrap().icon_styles.insert(APP.into(), IconStyle::Default);
+            let work: Vec<_> = held.lock().unwrap().drain(..).collect();
+            assert_eq!(work.len(), 1);
+            for w in work {
+                w();
+            }
+            assert_eq!(icon_calls(&backend).last(), Some(&IconStyle::Default), "{:?}", icon_calls(&backend));
         }
 
         /// An uninstall that fails leaves the app in place, so it gets the style the settings hold
