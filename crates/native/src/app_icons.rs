@@ -350,10 +350,23 @@ mod windows {
         Ok(out)
     }
 
+    /// `path` as a PowerShell single-quoted string. PowerShell treats the typographic apostrophes
+    /// as quotes too, so each of them is doubled along with `'`.
+    pub(super) fn quote(path: &Path) -> String {
+        let mut out = String::from("'");
+        for c in path.display().to_string().chars() {
+            out.push(c);
+            if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+                out.push(c);
+            }
+        }
+        out.push('\'');
+        out
+    }
+
     /// The PowerShell run that points every shortcut of the app at `icon`. A shortcut counts as the
     /// app's when it starts the app's exe or anything else inside its install folder.
     fn script(exe: &Path, folder: &Path, icon: &Path, roots: &[PathBuf]) -> String {
-        let quote = |p: &Path| format!("'{}'", p.display().to_string().replace('\'', "''"));
         let roots: Vec<String> = roots.iter().map(|p| quote(p)).collect();
         format!(
             "$ErrorActionPreference = 'SilentlyContinue'\n\
@@ -484,6 +497,17 @@ mod tests {
             let Some(desktop) = dirs::desktop_dir() else { return };
             let roots = windows::shortcut_roots();
             assert_eq!(roots.iter().filter(|r| **r == desktop).count(), 1, "{roots:?}");
+        }
+
+        /// PowerShell ends a single-quoted string at any of five apostrophe-like characters; each
+        /// is doubled, so a path never leaves its string.
+        #[test]
+        fn every_quote_character_stays_inside_the_string() {
+            for c in ['\'', '\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}'] {
+                let quoted = windows::quote(std::path::Path::new(&format!("C:\\Users\\Alice{c}s Apps")));
+                assert!(quoted.starts_with('\'') && quoted.ends_with('\''), "{quoted}");
+                assert!(quoted.contains(&format!("{c}{c}s Apps")), "{quoted}");
+            }
         }
 
         /// A redirected Desktop replaces `<home>/Desktop`; the home folder's is only the fallback.
