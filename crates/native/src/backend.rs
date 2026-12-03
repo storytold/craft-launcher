@@ -380,11 +380,11 @@ impl Shared {
         }
     }
 
-    /// `planned` lists every file the canceled job could have resumed: its package and, for a
-    /// downgrade, the package it would put back.
-    fn discard_canceled_named_download(&self, app: &str, planned: &[&std::path::Path], transfer: Option<&(std::path::PathBuf, u64)>) {
+    /// `planned` lists every file and published size the canceled job could have resumed: its
+    /// package and, for a downgrade, the package it would put back.
+    fn discard_canceled_named_download(&self, app: &str, planned: &[(std::path::PathBuf, u64)], transfer: Option<&(std::path::PathBuf, u64)>) {
         let mut paused = self.paused_named.lock().unwrap_or_else(PoisonError::into_inner);
-        if paused.get(app).is_some_and(|record| planned.contains(&record.file.as_path()) || transfer.is_some_and(|(file, _)| *file == record.file))
+        if paused.get(app).is_some_and(|record| planned.iter().chain(transfer).any(|(file, size)| *file == record.file && *size == record.size))
             && let Some(record) = paused.remove(app)
         {
             http::discard(&record.file, record.size);
@@ -1740,6 +1740,10 @@ struct PausedNamed {
     file: std::path::PathBuf,
     kind: PackageKind,
     size: u64,
+    /// Where the release's own package was kept and its published size when the install paused.
+    /// `file` is this package, or the package a downgrade puts back, which is kept only while
+    /// the release still plans this package.
+    target: (std::path::PathBuf, u64),
 }
 
 fn requested_release(
@@ -2282,8 +2286,8 @@ fn install_plan(
 
 /// The downloads an install job may resume: its package and, for a downgrade, the package it
 /// puts back if the downgrade fails.
-fn planned_job_downloads(paths: &Paths, asset: &Asset, rollback: Option<&Asset>) -> Vec<std::path::PathBuf> {
-    std::iter::once(asset).chain(rollback).map(|asset| install::download_path(paths, asset)).collect()
+fn planned_job_downloads(paths: &Paths, asset: &Asset, rollback: Option<&Asset>) -> Vec<(std::path::PathBuf, u64)> {
+    std::iter::once(asset).chain(rollback).map(|asset| (install::download_path(paths, asset), asset.size)).collect()
 }
 
 /// Plans and runs an install or update of `app` from its latest known release, and returns the
@@ -2502,11 +2506,11 @@ fn run_install(
         Ok(())
     };
     let downloads = planned_job_downloads(paths, &asset, previous_asset.as_ref());
-    for file in &downloads {
+    for (file, _) in &downloads {
         shared.forget_shown(app.id, file);
     }
     let installed = install::install_at(app, &release, &asset, kind, existing, record, &mut job, Some(&mut commit_record));
-    for file in &downloads {
+    for (file, _) in &downloads {
         shared.forget_shown(app.id, file);
     }
     *failure = job.failure.take();
@@ -2516,11 +2520,17 @@ fn run_install(
     {
         shared.paused_named.lock().unwrap_or_else(PoisonError::into_inner).insert(
             app.id.to_string(),
-            PausedNamed { release: release.clone(), track: options.versions.get(app.id).cloned(), file: file.clone(), kind, size: *size },
+            PausedNamed {
+                release: release.clone(),
+                track: options.versions.get(app.id).cloned(),
+                file: file.clone(),
+                kind,
+                size: *size,
+                target: (install::download_path(paths, &asset), asset.size),
+            },
         );
     } else if installed.as_ref().is_err_and(|error| error == CANCELLED) {
-        let planned: Vec<&std::path::Path> = downloads.iter().map(std::path::PathBuf::as_path).collect();
-        shared.discard_canceled_named_download(app.id, &planned, job.paused.as_ref());
+        shared.discard_canceled_named_download(app.id, &downloads, job.paused.as_ref());
     } else {
         shared.forget_finished_named_download(app.id, installed.is_ok());
     }
@@ -3014,14 +3024,26 @@ fn planned_download_from(
         let record = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).apps.get(app.id).cloned();
         let chosen = Chosen { tag: paused.release.tag.clone(), fallback: None };
         let options = chosen_options(options, app, Some(&chosen));
+        // A check that has since fetched the same tag again knows its current assets.
+        let release = shared
+            .latest
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(app.id)
+            .filter(|latest| latest.tag == paused.release.tag)
+            .cloned()
+            .unwrap_or_else(|| paused.release.clone());
         let plan = platform
-            .and_then(|platform| planned_asset(app, &paused.release, platform, &options, existing.as_ref(), record.as_ref()))
+            .and_then(|platform| planned_asset(app, &release, platform, &options, existing.as_ref(), record.as_ref()))
             .filter(|(asset, _)| artcraft_launcher_core::release::valid_file_name(&asset.name));
         let tag = Some(paused.release.tag.clone());
-        if let Some((asset, kind)) = plan
-            && kind != paused.kind
-        {
-            return Some(((install::download_path(paths, &asset), kind, asset.size), tag));
+        if let Some((asset, kind)) = plan {
+            let planned = (install::download_path(paths, &asset), asset.size);
+            // A republished asset (another name or size) or another format starts its own
+            // download; the saved partial belongs to the package the release no longer plans.
+            if kind != paused.kind || planned != paused.target {
+                return Some(((planned.0, kind, planned.1), tag));
+            }
         }
         return Some(((paused.file, paused.kind, paused.size), tag));
     }
@@ -6227,14 +6249,19 @@ prerelease = true
     /// The file a paused install of a release chosen by name was downloading (the release itself,
     /// or a downgrade's package to put back).
     fn pause_named(backend: &NativeBackend) -> std::path::PathBuf {
-        let (_, kind, _) =
+        let (target, kind, target_size) =
             planned_download(CraftApp::by_id(APP).unwrap(), &backend.shared, &backend.paths, backend.platform, &BackendOptions::default()).unwrap();
         let file = backend.paths.downloads().join("photocraft-0.3.0-put-back.msi");
         std::fs::create_dir_all(backend.paths.downloads()).unwrap();
         std::fs::write(http::part_path(&file, 64), b"partial").unwrap();
         let release = backend.shared.latest.lock().unwrap().get(APP).unwrap().clone();
         let track = backend.options().versions.get(APP).cloned();
-        backend.shared.paused_named.lock().unwrap().insert(APP.to_string(), PausedNamed { release, track, file: file.clone(), kind, size: 64 });
+        backend
+            .shared
+            .paused_named
+            .lock()
+            .unwrap()
+            .insert(APP.to_string(), PausedNamed { release, track, file: file.clone(), kind, size: 64, target: (target, target_size) });
         file
     }
 
@@ -6580,7 +6607,7 @@ prerelease = true
                 let planned = if planned_match { &named } else { &other };
                 let transfer = recorded_transfer.then(|| (if transfer_match { named.clone() } else { other.clone() }, 64));
 
-                backend.shared.discard_canceled_named_download(APP, &[planned.as_path()], transfer.as_ref());
+                backend.shared.discard_canceled_named_download(APP, &[(planned.clone(), 64)], transfer.as_ref());
 
                 let discarded = planned_match || (recorded_transfer && transfer_match);
                 assert_eq!(backend.shared.paused_named.lock().unwrap().contains_key(APP), !discarded);
@@ -6588,6 +6615,51 @@ prerelease = true
                 assert!(http::part_path(&other, 64).exists());
             }
         }
+    }
+
+    /// A paused named install whose release now plans another package (here one republished at
+    /// another size) reports the new package, not the saved partial a retry cannot resume.
+    #[test]
+    fn a_paused_named_install_reports_a_republished_package() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let backend = backend(dir.path(), platform, None);
+        let named = pause_named(&backend);
+        let app = CraftApp::by_id(APP).unwrap();
+        let options = BackendOptions::default();
+        let (planned, kind, _) = planned_download(app, &backend.shared, &backend.paths, backend.platform, &options).unwrap();
+        assert_eq!(planned, named, "an unchanged release reports the saved partial");
+
+        let target = backend.shared.paused_named.lock().unwrap()[APP].target.0.clone();
+        {
+            let mut latest = backend.shared.latest.lock().unwrap();
+            let release = latest.get_mut(APP).unwrap();
+            let asset = release.assets.iter_mut().find(|asset| install::download_path(&backend.paths, asset) == target).unwrap();
+            asset.size += 1;
+        }
+
+        let (reported, reported_kind, _) = planned_download(app, &backend.shared, &backend.paths, backend.platform, &options).unwrap();
+        assert_ne!(reported, named);
+        assert_eq!(reported_kind, kind);
+    }
+
+    /// A republished asset with the paused file's name and another size has its own partial, so
+    /// canceling it leaves the paused download that a retry can still resume.
+    #[test]
+    fn canceling_a_same_name_download_of_another_size_keeps_the_named_download() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let backend = backend(dir.path(), platform, None);
+        let named = pause_named(&backend);
+
+        backend.shared.discard_canceled_named_download(APP, &[(named.clone(), 65)], Some(&(named.clone(), 65)));
+
+        assert!(backend.shared.paused_named.lock().unwrap().contains_key(APP));
+        assert!(http::part_path(&named, 64).exists());
     }
 
     #[test]
@@ -6818,12 +6890,11 @@ prerelease = true
         let backend = backend(dir.path(), platform, None);
         let named = pause_named(&backend);
         let file_name = named.file_name().unwrap().to_string_lossy().into_owned();
-        let asset = |name: &str| Asset { name: name.into(), size: 3, url: format!("https://example.invalid/{name}"), sha256: None };
-        let package = asset("photocraft-target.msi");
-        let rollback = asset(&file_name);
+        let asset = |name: &str, size| Asset { name: name.into(), size, url: format!("https://example.invalid/{name}"), sha256: None };
+        let package = asset("photocraft-target.msi", 3);
+        let rollback = asset(&file_name, 64);
 
         let planned = planned_job_downloads(&backend.paths, &package, Some(&rollback));
-        let planned: Vec<&std::path::Path> = planned.iter().map(std::path::PathBuf::as_path).collect();
         backend.shared.discard_canceled_named_download(APP, &planned, None);
 
         assert!(!backend.shared.paused_named.lock().unwrap().contains_key(APP), "the rollback partial stays paused");
@@ -6884,12 +6955,10 @@ prerelease = true
             std::fs::write(&saved_partial, b"original partial").unwrap();
         }
         backend.shared.latest.lock().unwrap().insert(APP.into(), release.clone());
-        backend
-            .shared
-            .paused_named
-            .lock()
-            .unwrap()
-            .insert(APP.into(), PausedNamed { release, track: None, file: saved.clone(), kind: saved_kind, size: asset.size });
+        backend.shared.paused_named.lock().unwrap().insert(
+            APP.into(),
+            PausedNamed { release, track: None, file: saved.clone(), kind: saved_kind, size: asset.size, target: (saved.clone(), asset.size) },
+        );
         let stop = Stop::default();
         stop.cancel();
         let http = Http::new().unwrap();
