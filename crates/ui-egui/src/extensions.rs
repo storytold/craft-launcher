@@ -100,16 +100,16 @@ impl Extensions {
             }
             ui.horizontal(|ui| {
                 let heading = ui.label(label);
-                egui::ComboBox::from_id_salt(label)
-                    .selected_text(if value.is_empty() { tl!("All") } else { value.as_str() })
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(value, String::new(), tl!("All"));
-                        for name in choices {
-                            ui.selectable_value(value, name.to_owned(), name);
-                        }
-                    })
-                    .response
-                    .labelled_by(heading.id);
+                let combo = egui::ComboBox::from_id_salt(label).selected_text(if value.is_empty() { tl!("All") } else { value.as_str() });
+                widgets::filter_dropdown(ui, combo, |ui| {
+                    let mut response = ui.selectable_value(value, String::new(), tl!("All"));
+                    for name in choices {
+                        response |= ui.selectable_value(value, name.to_owned(), name);
+                    }
+                    response
+                })
+                .response
+                .labelled_by(heading.id);
             });
         }
         ui.label(tl!("Publisher"));
@@ -142,7 +142,7 @@ impl Extensions {
                         self.list = !self.list;
                     }
                     let filters = widgets::button(ui, tl!("Filters"), widgets::Kind::Secondary, 88.0);
-                    egui::Popup::menu(&filters).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| self.filters(ui));
+                    widgets::filter_popover(&filters, |ui| self.filters(ui));
                     let kinds: std::collections::BTreeSet<_> = self
                         .page
                         .as_ref()

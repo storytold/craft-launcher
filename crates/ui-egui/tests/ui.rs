@@ -5420,3 +5420,102 @@ fn extension_host_tiles_work_without_an_editorial_feature() {
     h.run_steps(3);
     h.get_by_label("Layout");
 }
+
+#[test]
+fn extension_filter_dropdown_picks_a_host_inside_the_filters_popover() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1440.0, 900.0));
+    h.run_steps(4);
+    let ctx = h.ctx.clone();
+    let launcher = h.state_mut().as_mut().expect("launcher");
+    let item = |name: &str, host: &str| {
+        serde_json::json!({"name":name,"summary":"Example","path_slug":name,
+        "namespace":{"handle":"example","display_name":"Example"},"compatibility":[{"host":host}]})
+    };
+    launcher.preview_extensions(
+        serde_json::from_value(serde_json::json!({"items":[item("Proof","photocraft"),item("Layout","figcraft")]})).expect("catalog"),
+        vec![],
+    );
+    launcher.preview_route(&ctx, "/extensions/discover").expect("discovery");
+    h.run_steps(4);
+    h.get_by_label("Filters").click();
+    h.run_steps(3);
+    h.get_by_value("All").click();
+    h.run_steps(3);
+    h.get_by_label("Reset filters");
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "figcraft").click();
+    h.run_steps(3);
+    h.get_by_label("Reset filters");
+    h.get_by_label("figcraft ×");
+    assert!(h.query_by_label("Proof").is_none());
+    h.get(egui_kittest::kittest::By::new().role(egui::accesskit::Role::ComboBox).value("figcraft")).click();
+    h.run_steps(3);
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "photocraft");
+    let outside = egui::pos2(8.0, 892.0);
+    let button =
+        |pressed| egui::Event::PointerButton { pos: outside, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    h.event(egui::Event::PointerMoved(outside));
+    h.run_steps(1);
+    h.event(button(true));
+    h.run_steps(1);
+    h.event(button(false));
+    h.run_steps(3);
+    assert!(h.query_by_label("Reset filters").is_none(), "one click outside both menus closes the popover");
+    h.get_by_label("Filters").click();
+    h.run_steps(3);
+    h.get_by_label("Reset filters");
+    h.state_mut().as_mut().expect("launcher").set_page(artcraft_launcher_ui_egui::Page::Apps);
+    h.run_steps(3);
+    h.state_mut().as_mut().expect("launcher").set_page(artcraft_launcher_ui_egui::Page::Extensions);
+    h.run_steps(3);
+    assert!(h.query_by_label("Reset filters").is_none(), "the popover does not reopen after its page was hidden");
+    h.get(egui_kittest::kittest::By::new().role(egui::accesskit::Role::ComboBox).value("All types")).click();
+    h.run_steps(3);
+    h.get_by_label("Filters").click();
+    h.run_steps(3);
+    h.get_by_label("Reset filters");
+    h.get(egui_kittest::kittest::By::new().role(egui::accesskit::Role::ComboBox).value("figcraft")).click();
+    h.run_steps(3);
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "photocraft").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    h.get_by_label("Reset filters");
+    h.get_by_label("photocraft ×");
+    assert!(!egui::Popup::is_any_open(&h.ctx), "keyboard selection closes only the filter dropdown list");
+    h.get(egui_kittest::kittest::By::new().role(egui::accesskit::Role::ComboBox).value("All types")).focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert!(egui::Popup::is_any_open(&h.ctx), "the toolbar dropdown opens with the keyboard");
+    assert!(h.query_by_label("Reset filters").is_none(), "opening another popup with the keyboard closes Filters");
+}
+
+#[test]
+fn font_filter_dropdown_picks_a_source_inside_the_filters_popover() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1440.0, 900.0));
+    h.run_steps(4);
+    let ctx = h.ctx.clone();
+    let launcher = h.state_mut().as_mut().expect("launcher");
+    launcher.preview_font_library(
+        serde_json::from_value(serde_json::json!([
+            {"family":"Example Local","category":"Serif","stylesCount":1,"variable":false,"source":"Local","script":"Latin"},
+            {"family":"Example Remote","category":"Serif","stylesCount":1,"variable":false,"source":"Remote","script":"Latin"}
+        ]))
+        .expect("font fixture"),
+    );
+    launcher.preview_route(&ctx, "/fonts?view=grid").expect("font grid");
+    h.run_steps(4);
+    h.get_by_label("Filters").click();
+    h.run_steps(3);
+    h.get_by_value("All sources").click();
+    h.run_steps(3);
+    h.get_by_label("Done");
+    h.get_by_label("Remote").click();
+    h.run_steps(3);
+    h.get_by_label("Done").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Favourites · Example Local").is_none());
+    h.get_by_label("Favourites · Example Remote");
+}

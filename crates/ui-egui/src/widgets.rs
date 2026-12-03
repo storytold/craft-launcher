@@ -1005,6 +1005,63 @@ pub fn more_menu<R>(ui: &mut Ui, app_name: &str, size: f32, add_contents: impl F
     response.accessible_name(crate::i18n::fmt(tl!("More actions for {name}"), &[("name", app_name)]));
 }
 
+/// The filter popover under `button`, which opens and closes it. egui keeps one open popup per
+/// viewport, so the popover keeps its own open state: a dropdown inside it opens without closing it,
+/// and the click that picks a dropdown entry leaves it open. The dropdowns inside it are drawn with
+/// [`filter_dropdown`]. A click outside the popover and its open dropdown closes both, and the
+/// popover is closed when it comes back after a pass in which its button was not drawn.
+pub fn filter_popover(button: &Response, add_contents: impl FnOnce(&mut Ui)) {
+    let ctx = &button.ctx;
+    let id = button.id.with("filter-popover");
+    let pass = ctx.cumulative_pass_nr();
+    let (mut open, drawn) = ctx.data(|d| d.get_temp::<(bool, u64)>(id)).unwrap_or((false, 0));
+    if drawn + 1 < pass {
+        open = false;
+    }
+    let was_open = open;
+    if button.clicked() {
+        open = !open;
+    }
+    let dropdown_layer =
+        |ctx: &egui::Context| ctx.data(|d| d.get_temp::<(egui::LayerId, u64)>(filter_dropdown_key())).filter(|(_, at)| at + 1 >= pass);
+    let dropdown_open = was_open && dropdown_layer(ctx).is_some();
+    let close_behavior = if dropdown_open { egui::PopupCloseBehavior::IgnoreClicks } else { egui::PopupCloseBehavior::CloseOnClickOutside };
+    let shown = egui::Popup::menu(button).id(id).open_bool(&mut open).close_behavior(close_behavior).show(add_contents);
+    if was_open
+        && egui::Popup::is_any_open(ctx)
+        && !dropdown_layer(ctx).is_some_and(|(layer, at)| at == pass && egui::Popup::is_id_open(ctx, layer.id))
+    {
+        open = false;
+    }
+    if dropdown_open && open && ctx.input(|i| i.pointer.any_click()) {
+        let popover = shown.map(|shown| shown.response.layer_id);
+        let dropdown = dropdown_layer(ctx).map(|(layer, _)| layer);
+        let under = ctx.input(|i| i.pointer.interact_pos()).and_then(|pos| ctx.layer_id_at(pos));
+        if under.is_none() || (under != popover && under != dropdown) {
+            open = false;
+        }
+    }
+    ctx.data_mut(|d| d.insert_temp(id, (open, pass)));
+}
+
+fn filter_dropdown_key() -> egui::Id {
+    egui::Id::unique("filter-popover-dropdown")
+}
+
+/// A dropdown inside a [`filter_popover`]: while its list is open, clicks in the list do not close
+/// the popover.
+pub fn filter_dropdown(ui: &mut Ui, combo: egui::ComboBox, add_contents: impl FnOnce(&mut Ui) -> Response) -> egui::InnerResponse<Option<Response>> {
+    combo.show_ui(ui, |ui| {
+        let at = (ui.layer_id(), ui.ctx().cumulative_pass_nr());
+        ui.data_mut(|d| d.insert_temp(filter_dropdown_key(), at));
+        let response = add_contents(ui);
+        if response.clicked() {
+            ui.close();
+        }
+        response
+    })
+}
+
 /// ArtCraft's social accounts as a row of small monochrome icons (faint, brighter on hover).
 /// In a right-to-left layout they still read left to right.
 pub fn social_icons(ui: &mut Ui, size: f32) {
