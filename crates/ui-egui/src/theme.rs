@@ -262,7 +262,7 @@ pub fn apply(ctx: &egui::Context, choice: ThemeChoice) {
 }
 
 /// Height of buttons, inputs and filter cells (the site's medium button).
-pub const CONTROL_H: f32 = 36.0;
+pub const CONTROL_H: f32 = 34.0;
 
 /// Uppercase table and metadata labels.
 pub const HUD_SIZE: f32 = 11.0;

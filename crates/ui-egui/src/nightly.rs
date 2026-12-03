@@ -2896,9 +2896,7 @@ mod polish_tests {
                     .shapes
                     .iter()
                     .filter_map(|clipped| match &clipped.shape {
-                        egui::Shape::Rect(shape) if shape.stroke.color == Tokens::DARK.line_strong && shape.rect.contains_rect(title) => {
-                            Some(shape.rect)
-                        }
+                        egui::Shape::Rect(shape) if shape.stroke.color == Tokens::DARK.line && shape.rect.contains_rect(title) => Some(shape.rect),
                         _ => None,
                     })
                     .min_by(|a, b| a.area().total_cmp(&b.area()))
