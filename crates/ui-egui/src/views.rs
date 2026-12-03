@@ -304,7 +304,12 @@ impl LauncherUi {
     fn origin_tabs(&mut self, ui: &mut Ui) {
         if !self.settings.hide_community_apps {
             let options = [(None, tl!("All apps")), (Some(AppKind::Official), tl!("ArtCraft")), (Some(AppKind::Community), tl!("Community"))];
-            widgets::cells(ui, &mut self.origin_filter, &options.map(|(kind, label)| (kind, widgets::Cell { label, tip: label, count: None })));
+            let cells = options.map(|(kind, label)| (kind, widgets::Cell { label, tip: label, count: None }));
+            if wide_header(ui.ctx()) {
+                widgets::cells_with_focus(ui, &mut self.origin_filter, &cells, 0.0, false, &[vec2(96.0, 36.0), vec2(80.0, 36.0), vec2(136.0, 36.0)]);
+            } else {
+                widgets::cells(ui, &mut self.origin_filter, &cells);
+            }
         }
     }
 
@@ -699,7 +704,9 @@ impl LauncherUi {
             choices.insert(1, (None, widgets::Cell { label: tl!("Nightly"), tip: tl!("Developer Builds"), count: None }));
         }
         let mut active = (!self.nightly.active).then_some(self.page);
-        if widgets::cells_with_focus(ui, &mut active, &choices, 0.0, std::mem::take(&mut self.nightly.focus_tab)) {
+        let widths = if nightly_visible { &[78.0, 85.0, 76.0, 110.0][..] } else { &[106.0, 89.0, 154.0][..] };
+        let sizes: Vec<_> = widths.iter().map(|width| vec2(*width, 38.0)).collect();
+        if widgets::cells_with_focus(ui, &mut active, &choices, 0.0, std::mem::take(&mut self.nightly.focus_tab), &sizes) {
             self.dialog = None;
             self.detail = None;
             self.nightly.active = active.is_none();
@@ -774,7 +781,7 @@ impl LauncherUi {
         let response = if wide_header(ui.ctx()) {
             // The button shows "Update all", so its accessible name starts with that caption.
             let name = fmt(tl!("Update all ({count})"), &[("count", &updates.to_string())]);
-            widgets::labelled_button(ui, tl!("Update all"), &name, Kind::Primary, 104.0)
+            widgets::sized_button(ui, tl!("Update all"), &name, Kind::Primary, vec2(104.0, 36.0))
         } else {
             widgets::button(ui, &label, Kind::Primary, 0.0)
         };

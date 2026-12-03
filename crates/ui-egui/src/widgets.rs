@@ -659,20 +659,30 @@ pub fn cells<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, Cel
 /// Like [`cells`], but with `gap` between the options: with a gap each option has a hairline box
 /// of its own instead of sharing one.
 pub fn cells_apart<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, Cell<'_>)], gap: f32) -> bool {
-    cells_with_focus(ui, value, options, gap, false)
+    cells_with_focus(ui, value, options, gap, false, &[])
 }
 
-pub(crate) fn cells_with_focus<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, Cell<'_>)], gap: f32, focus_selected: bool) -> bool {
+pub(crate) fn cells_with_focus<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    value: &mut T,
+    options: &[(T, Cell<'_>)],
+    gap: f32,
+    focus_selected: bool,
+    sizes: &[egui::Vec2],
+) -> bool {
     let t = Tokens::get(ui.ctx());
     let mut changed = false;
     // In a right-to-left parent the row fills from the right: keep the options' order.
     let rtl = ui.layout().prefer_right_to_left();
-    let ordered: Vec<&(T, Cell<'_>)> = if rtl { options.iter().rev().collect() } else { options.iter().collect() };
+    let mut ordered: Vec<_> = options.iter().enumerate().collect();
+    if rtl {
+        ordered.reverse();
+    }
     let mut rects = Vec::with_capacity(options.len());
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
-        for (opt, cell) in ordered {
-            let (rect, chosen) = paint_cell(ui, value, opt, cell, &t, focus_selected);
+        for (index, (opt, cell)) in ordered {
+            let (rect, chosen) = paint_cell(ui, value, opt, cell, &t, focus_selected, sizes.get(index).copied());
             changed |= chosen;
             rects.push(rect);
         }
@@ -696,16 +706,33 @@ pub(crate) fn cells_with_focus<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, 
 
 /// Paints one cell: its label and count over a hairline box, and its hover/click behaviour.
 /// Returns the cell's rect (for the row's hairlines) and whether the click chose it.
-fn paint_cell<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, opt: &T, cell: &Cell<'_>, t: &Tokens, focus_selected: bool) -> (Rect, bool) {
+fn paint_cell<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    value: &mut T,
+    opt: &T,
+    cell: &Cell<'_>,
+    t: &Tokens,
+    focus_selected: bool,
+    minimum: Option<egui::Vec2>,
+) -> (Rect, bool) {
     let mut changed = false;
     let on = *value == *opt;
-    let label = button_label(ui, cell.label);
+    let label = if minimum.is_some() && !on {
+        ui.painter().layout_no_wrap(cell.label.to_owned(), egui::FontId::proportional(theme::BUTTON_SIZE), t.muted)
+    } else {
+        button_label(ui, cell.label)
+    };
     let count = cell.count.map(|(n, highlight)| {
         let c = if on { t.muted } else { highlight.filter(|_| n > 0).unwrap_or(t.faint) };
         (hud_galley(ui, &n.to_string(), c), c)
     });
-    let w = label.size().x + count.as_ref().map_or(0.0, |(g, _)| g.size().x + 8.0) + if crate::views::wide_header(ui.ctx()) { 54.0 } else { 24.0 };
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, theme::CONTROL_H), Sense::click());
+    let content = label.size().x + count.as_ref().map_or(0.0, |(g, _)| g.size().x + 8.0);
+    let size = if let Some(minimum) = minimum {
+        vec2((content + 24.0).max(minimum.x), minimum.y)
+    } else {
+        vec2(content + if crate::views::wide_header(ui.ctx()) { 54.0 } else { 24.0 }, theme::CONTROL_H)
+    };
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     if on && focus_selected {
         resp.request_focus();
     }
