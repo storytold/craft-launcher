@@ -3643,8 +3643,7 @@ fn a_press_on_the_window_edge_only_resizes() {
         h.run_steps(2);
         asked
     };
-    let settings_open =
-        |h: &Harness<'_, Option<LauncherUi>>| h.query_by_role_and_label(egui::accesskit::Role::ComboBox, "Launcher version").is_some();
+    let settings_open = |h: &Harness<'_, Option<LauncherUi>>| h.query_by_role_and_label(egui::accesskit::Role::Button, "Done").is_some();
     for label in ["Minimize", "Maximize", "Close", "Settings"] {
         let x = h.get_by_label(label).rect().center().x;
         let asked = press(&mut h, egui::pos2(x, 2.0));
