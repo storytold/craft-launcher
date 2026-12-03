@@ -248,7 +248,7 @@ impl LauncherUi {
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     if wide {
                         self.header_pages(ui, channel_width.is_some());
-                        ui.add_space(40.0);
+                        ui.add_space(((ui.available_width() - 480.0) * 0.5).clamp(12.0, 58.0));
                         self.apps_search(ui);
                     } else if ui.available_width() >= 17.0 + widgets::hud_galley(ui, tl!("Craft App Suite"), t.muted).size().x {
                         widgets::rule(ui, h);
@@ -472,8 +472,8 @@ impl LauncherUi {
                 egui::TextEdit::singleline(&mut self.search)
                     .id(field_id)
                     .hint_text(if global { tl!("Search apps, fonts, extensions") } else { tl!("Search apps") })
-                    .desired_width(if wide_header(ui.ctx()) { (ui.available_width().min(480.0) - 86.0).max(80.0) } else { 200.0 })
-                    .min_size(vec2(0.0, theme::CONTROL_H))
+                    .desired_width(if wide_header(ui.ctx()) { ui.available_width().min(480.0) } else { 200.0 })
+                    .min_size(vec2(0.0, if global { 38.0 } else { theme::CONTROL_H }))
                     .align(egui::Align2::LEFT_CENTER)
                     .margin(margin),
             )
@@ -946,7 +946,7 @@ impl LauncherUi {
         Self::transfer_edge(ui.painter(), rect, &entry, &t);
         let icon_rect = Rect::from_min_size(rect.min + vec2(24.0, 24.0), vec2(icon_size, icon_size));
         if let Some(icon) = crate::icons::app_image(ui.ctx(), id, true) {
-            icon.paint_at(ui, icon_rect);
+            icon.corner_radius((icon_size * 0.21).round() as u8).paint_at(ui, icon_rect);
         }
         let icon = ui.interact(icon_rect, ui.scope_id().with(("card-icon", id)), Sense::hover());
         icon.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, fmt(tl!("{name} icon"), &[("name", app.name)])));
