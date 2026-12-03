@@ -620,7 +620,24 @@ impl LauncherUi {
                 // The selected hit takes the keyboard focus only on the frame an arrow key moves the
                 // selection, so Tab can move the focus on afterward.
                 let mut focus_hit = false;
-                if field.has_focus() || focused_hit.is_some() {
+                // The hit an Enter in this frame opens: the selection after only the arrow keys
+                // pressed before that Enter.
+                let enter_index = ui.input(|i| {
+                    let pressed = |e: &egui::Event, k: egui::Key| {
+                        matches!(e, egui::Event::Key { key, pressed: true, modifiers, .. } if *key == k && modifiers.is_none())
+                    };
+                    let enter = i.events.iter().position(|e| matches!(e, egui::Event::Key { key: egui::Key::Enter, pressed: true, .. }))?;
+                    let before = &i.events[..enter];
+                    let mut index = self.search_index;
+                    if before.iter().any(|e| pressed(e, egui::Key::ArrowDown)) {
+                        index = if self.search_focused { index.saturating_add(1).min(hits.len().saturating_sub(1)) } else { 0 };
+                    }
+                    if before.iter().any(|e| pressed(e, egui::Key::ArrowUp)) {
+                        index = index.saturating_sub(1);
+                    }
+                    Some(index)
+                });
+                if field_had_focus || field.has_focus() || focused_hit.is_some() {
                     if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)) {
                         self.search_index =
                             if self.search_focused { self.search_index.saturating_add(1).min(hits.len().saturating_sub(1)) } else { 0 };
@@ -632,6 +649,14 @@ impl LauncherUi {
                         self.search_focused = true;
                         focus_hit = true;
                     }
+                }
+                // An Enter after an arrow key in the same frame opens the hit the arrow key selected,
+                // not the one the rows above were drawn with.
+                if focus_hit
+                    && selected.is_some()
+                    && let Some(index) = enter_index
+                {
+                    selected = hits.get(index).map(|hit| hit.2.clone());
                 }
                 if focus_hit && let Some(row) = rows.get(self.search_index) {
                     // egui read the arrow key as a focus move before it was consumed above.

@@ -2212,4 +2212,76 @@ mod tests {
         assert_ne!(focused, Some(last_hit), "Down outside the search must not refocus the selected hit");
         assert_eq!(h.state().as_ref().expect("harness state").search_index, 3, "Down outside the search must not change its selection");
     }
+
+    #[test]
+    /// Up and Enter in one frame on a focused search hit open the hit Up selected.
+    fn up_and_enter_in_one_frame_open_the_hit_up_selected() {
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let mut backend = Some(Recorder { sent });
+        let settings = Settings { language: "en".into(), notify: false, ..Settings::default() };
+        let mut h = Harness::builder()
+            .with_context_setup(crate::framework::install_headless)
+            .with_size(egui::vec2(1180.0, 900.0))
+            .allow_missing_glyphs()
+            .build_ui_state(
+                move |ui, state: &mut Option<LauncherUi>| {
+                    if state.is_none()
+                        && let Some(backend) = backend.take()
+                    {
+                        *state = Some(LauncherUi::new(ui.ctx(), Box::new(backend), settings.clone()));
+                    }
+                    if let Some(launcher) = state.as_mut() {
+                        launcher.logic(&ui.ctx().clone(), &mut NoHost);
+                        launcher.ui(ui, &mut NoHost);
+                    }
+                },
+                None,
+            );
+        h.run_steps(2);
+        use egui_kittest::kittest::Queryable;
+        let open_search = |h: &mut Harness<'_, Option<LauncherUi>>, downs: usize| {
+            {
+                let launcher = h.state_mut().as_mut().expect("harness state");
+                launcher.detail = None;
+                launcher.search = "craft".into();
+                launcher.search_open = true;
+            }
+            h.run_steps(2);
+            h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").focus();
+            h.run_steps(2);
+            for _ in 0..downs {
+                h.key_press(egui::Key::ArrowDown);
+                h.run_steps(2);
+            }
+        };
+        open_search(&mut h, 1);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+        let first = h.state().as_ref().expect("harness state").detail.clone();
+        assert!(first.is_some(), "Enter on the first hit opens it");
+        open_search(&mut h, 2);
+        assert_eq!(h.state().as_ref().expect("harness state").search_index, 1);
+        for key in [egui::Key::ArrowUp, egui::Key::Enter] {
+            h.input_mut().events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE });
+        }
+        h.step();
+        h.run_steps(2);
+        assert_eq!(h.state().as_ref().expect("harness state").detail, first, "Enter opens the hit Up selected in the same frame");
+        open_search(&mut h, 2);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+        let second = h.state().as_ref().expect("harness state").detail.clone();
+        assert!(second.is_some() && second != first, "Enter on the second hit opens it");
+        open_search(&mut h, 2);
+        for key in [egui::Key::Enter, egui::Key::ArrowUp] {
+            h.input_mut().events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE });
+        }
+        h.step();
+        h.run_steps(2);
+        assert_eq!(
+            h.state().as_ref().expect("harness state").detail,
+            second,
+            "an Up after Enter in the same frame does not change the hit Enter opens"
+        );
+    }
 }
