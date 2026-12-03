@@ -533,7 +533,7 @@ impl LauncherUi {
     }
 
     /// Sets the interface zoom: on the desktop the runtime writes it to the context as the next frame starts.
-    pub(crate) fn set_zoom(&mut self, ctx: &egui::Context, zoom: f32) {
+    pub fn set_zoom(&mut self, ctx: &egui::Context, zoom: f32) {
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.framework.zoom = Some(zoom);

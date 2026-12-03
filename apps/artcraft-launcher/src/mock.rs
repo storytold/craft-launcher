@@ -345,7 +345,7 @@ impl eframe::App for Preview {
         // scale even on a Retina display, leaving interactive previews at native scale.
         if self.capture.is_some() {
             if (ctx.pixels_per_point() - 1.0).abs() > 0.001 {
-                ctx.set_pixels_per_point(1.0);
+                self.ui.set_zoom(ctx, 1.0 / ctx.native_pixels_per_point().unwrap_or(1.0));
             } else if ctx.content_rect().size() != egui::vec2(1440.0, 900.0) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(1440.0, 900.0)));
             }
@@ -367,7 +367,11 @@ impl eframe::App for Preview {
         if self.capture.is_some() {
             let at_reference_size = (ui.ctx().pixels_per_point() - 1.0).abs() <= 0.001 && ui.ctx().content_rect().size() == egui::vec2(1440.0, 900.0);
             if !at_reference_size && self.started.elapsed() >= Duration::from_secs(10) {
-                let _ = self.result.send(Err("Display could not fit the 1440 × 900 reference viewport".into()));
+                let _ = self.result.send(Err(format!(
+                    "Display could not fit the 1440 × 900 reference viewport: {:?} at {} px/pt",
+                    ui.ctx().content_rect(),
+                    ui.ctx().pixels_per_point()
+                )));
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 return;
             }
