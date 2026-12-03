@@ -224,7 +224,7 @@ impl Extensions {
                             if let Some(image) = app.and_then(|app| crate::icons::app_image(ui.ctx(), app.id, true)) {
                                 button = egui::Button::image_and_text(image.fit_to_exact_size(egui::vec2(26.0, 26.0)), *host);
                             }
-                            if ui.add_sized([((ui.available_width() / 8.0).max(108.0)).min(154.0), 50.0], button).clicked() {
+                            if ui.add_sized([(ui.available_width() / 8.0).clamp(108.0, 154.0), 50.0], button).clicked() {
                                 self.filter = host.to_string();
                             }
                         }
