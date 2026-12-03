@@ -443,7 +443,7 @@ impl LauncherUi {
                     .margin(vec2(10.0, 0.0)),
             )
             .accessible_name(tl!("Search apps"));
-        if field.changed() || field.clicked() {
+        if wide_header(ui.ctx()) && (field.changed() || field.clicked()) {
             self.search_open = true;
         }
         if !can_search || self.search.trim().is_empty() {
