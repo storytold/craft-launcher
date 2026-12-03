@@ -808,8 +808,11 @@ impl LauncherUi {
             if !agents.gateway_found {
                 ui.label(RichText::new(tl!("The Craft gateway (craft-ai-mcp) is not installed beside the launcher.")).size(12.0).color(t.muted));
             }
+            if !agents.gateway_found && !agents.enabled {
+                return;
+            }
             let mut on = agents.enabled;
-            if ui.add_enabled(agents.gateway_found || on, egui::Checkbox::new(&mut on, tl!("Let AI agents use Craft apps"))).changed() {
+            if ui.checkbox(&mut on, tl!("Let AI agents use Craft apps")).changed() {
                 self.act_command(Command::McpSetAgents { enabled: on });
             }
             note(
