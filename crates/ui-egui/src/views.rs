@@ -1588,7 +1588,9 @@ impl LauncherUi {
         }
         // The icon the app wears outside the launcher too. Only the apps a pack was drawn for
         // have a choice; the lock (the backend keeps a picture of the icon) is the desktop's.
-        if self.settings.offers_icon_choice(entry.app) {
+        // A window that can't lock icons offers the style choice only, as before the locks.
+        let offered = if self.caps.import_icon_packs { self.settings.offers_icon_choice(entry.app) } else { entry.app.has_alternate_icons() };
+        if offered {
             let current = self.settings.icon_for(entry.app);
             let locked = self.settings.locked.contains(entry.app.id);
             // A lock change waits for the backend's answer: no second change meanwhile.

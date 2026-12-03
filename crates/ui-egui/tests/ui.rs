@@ -5862,3 +5862,27 @@ fn a_locked_app_without_packs_keeps_its_unlock_entry() {
     h.run_steps(3);
     assert!(!h.get_by_label("Unlock icon").accesskit_node().is_disabled());
 }
+
+/// A window that can't lock icons offers the "App icon" menu only to the apps a pack was drawn
+/// for, as before the locks: a saved lock of an app without packs adds no menu of dead entries.
+#[test]
+fn without_the_capability_a_locked_app_without_packs_has_no_icon_menu() {
+    let (mut h, _, _, _) = import_harness(false);
+    h.run_steps(4);
+    lock_in_settings(&mut h, "wordcraft", IconStyle::Default);
+    h.run_steps(6);
+    h.get_by_label("More actions for WordCraft").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("More actions for WordCraft").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("App icon").is_none(), "no menu without the capability");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    h.get_by_label("More actions for PhotoCraft").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("More actions for PhotoCraft").click();
+    h.run_steps(3);
+    h.get_by_label("App icon").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Lock icon").is_none() && h.query_by_label("Unlock icon").is_none());
+}

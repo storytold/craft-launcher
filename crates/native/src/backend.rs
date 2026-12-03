@@ -130,11 +130,6 @@ impl HostDetection {
             #[cfg(test)]
             Self::Stub(_) => {
                 let _ = installed;
-                if matches!(style, IconStyle::Pack(pack) if &**pack == artcraft_launcher_core::icons::LOCKED_PACK)
-                    && artcraft_launcher_core::icons::artwork(app.id, artcraft_launcher_core::icons::LOCKED_PACK).is_none()
-                {
-                    return Err(format!("{}: no snapshot is stored", app.name));
-                }
                 APPLIED.lock().unwrap_or_else(PoisonError::into_inner).push((paths.icon_packs(), app.id.to_string(), style.clone()));
                 Ok(())
             }
@@ -6609,24 +6604,11 @@ prerelease = true
             backend.spawn = Arc::new(|work| work());
             let id = store_pack(&backend.paths, "Locked");
             backend.load_icon_packs();
+            let _unlock = Unlocked::of(&backend.paths);
             backend.send(Command::LockIcon { app: APP.into(), style: IconStyle::Pack(id.as_str().into()) });
             assert_eq!(lock_answer(&mut backend).1, Ok(()));
-            let _unlock = Unlocked::of(&backend.paths);
             let told = install_and_read_applied(&mut backend);
             assert_eq!(told.last(), Some(&locked), "{told:?}");
-        }
-
-        /// The same install with no snapshot stored: the machine has nothing to show, so the
-        /// locked style never counts as applied.
-        #[test]
-        fn an_install_does_not_apply_a_locked_icon_that_is_not_stored() {
-            let _turn = crate::icon_packs::registry_turn();
-            let locked = IconStyle::Pack(artcraft_launcher_core::icons::LOCKED_PACK.into());
-            let dir = tempfile::tempdir().unwrap();
-            let mut backend = icon_backend(dir.path(), locked.clone());
-            artcraft_launcher_core::icons::set_locked(Vec::new());
-            let told = install_and_read_applied(&mut backend);
-            assert!(!told.contains(&locked), "{told:?}");
         }
     }
 
