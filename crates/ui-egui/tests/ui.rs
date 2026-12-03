@@ -4331,11 +4331,19 @@ fn assert_header_at_width(h: &mut Harness<'_, Option<LauncherUi>>, bar: artcraft
 #[test]
 fn mac_header_leaves_a_gutter_after_settings() {
     let (mut h, _) = harness_with_title_bar(events(), ViewMode::Grid, egui::Theme::Dark, true, 1.0, artcraft_launcher_ui_egui::TitleBar::MacOs);
-    h.set_size(egui::vec2(1280.0, 900.0));
-    h.run_steps(6);
-    let settings = h.get_by_label("Settings").rect();
-    let view = h.get_by_label("View").rect();
-    assert!((settings.right() - view.right()).abs() <= 2.0, "header and catalog toolbar should share a right edge: {settings:?} {view:?}");
+    for width in [1440.0, 1280.0, 1200.0, 1600.0] {
+        h.set_size(egui::vec2(width, 900.0));
+        h.run_steps(6);
+        let settings = h.get_by_label("Settings").rect();
+        let view = h.get_by_label("View").rect();
+        assert!((settings.right() - view.right()).abs() <= 2.0, "header and catalog toolbar should share a right edge: {settings:?} {view:?}");
+        let search = h.get_by_label("Search apps").rect();
+        let bell = h.get_by_label("Announcements").rect();
+        let tabs = h.get_by_label("Extensions").rect();
+        let before = search.left() - tabs.right();
+        let after = bell.left() - search.right();
+        assert!(before > 0.0 && (before - after).abs() < 2.0, "at {width} search gutters were {before} and {after}");
+    }
 }
 
 #[test]
