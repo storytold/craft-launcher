@@ -5483,6 +5483,10 @@ fn extension_filter_dropdown_picks_a_host_inside_the_filters_popover() {
     h.get_by_label("Reset filters");
     h.get_by_label("photocraft ×");
     assert!(!egui::Popup::is_any_open(&h.ctx), "keyboard selection closes only the filter dropdown list");
+    assert!(
+        h.get(egui_kittest::kittest::By::new().role(egui::accesskit::Role::ComboBox).value("photocraft")).is_focused(),
+        "keyboard selection gives the focus back to the filter dropdown"
+    );
     h.get(egui_kittest::kittest::By::new().role(egui::accesskit::Role::ComboBox).value("All types")).focus();
     h.run_steps(2);
     h.key_press(egui::Key::Enter);

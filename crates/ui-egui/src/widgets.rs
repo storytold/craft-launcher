@@ -1053,17 +1053,24 @@ fn filter_dropdown_key() -> egui::Id {
 }
 
 /// A dropdown inside a [`filter_popover`]: while its list is open, clicks in the list do not close
-/// the popover.
+/// the popover. An entry picked with the keyboard or an accessibility action gives the keyboard focus back to
+/// the dropdown.
 pub fn filter_dropdown(ui: &mut Ui, combo: egui::ComboBox, add_contents: impl FnOnce(&mut Ui) -> Response) -> egui::InnerResponse<Option<Response>> {
-    combo.show_ui(ui, |ui| {
+    let mut picked_without_pointer = false;
+    let shown = combo.show_ui(ui, |ui| {
         let at = (ui.layer_id(), ui.ctx().cumulative_pass_nr());
         ui.data_mut(|d| d.insert_temp(filter_dropdown_key(), at));
         let response = add_contents(ui);
         if response.clicked() {
+            picked_without_pointer = !response.clicked_by(egui::PointerButton::Primary);
             ui.close();
         }
         response
-    })
+    });
+    if picked_without_pointer {
+        shown.response.request_focus();
+    }
+    shown
 }
 
 /// ArtCraft's social accounts as a row of small monochrome icons (faint, brighter on hover).
