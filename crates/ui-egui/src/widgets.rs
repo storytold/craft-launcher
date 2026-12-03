@@ -1008,7 +1008,8 @@ pub fn more_menu<R>(ui: &mut Ui, app_name: &str, size: f32, add_contents: impl F
 /// The filter popover under `button`, which opens and closes it. egui keeps one open popup per
 /// viewport, so the popover keeps its own open state: a dropdown inside it opens without closing it,
 /// and the click that picks a dropdown entry leaves it open. The dropdowns inside it are drawn with
-/// [`filter_dropdown`]. A click outside the popover and its open dropdown closes both, and the
+/// [`filter_dropdown`]. Opening the popover closes any other open popup. A click outside the
+/// popover and its open dropdown closes both, and the
 /// popover is closed when it comes back after a pass in which its button was not drawn.
 pub fn filter_popover(button: &Response, add_contents: impl FnOnce(&mut Ui)) {
     let ctx = &button.ctx;
@@ -1021,6 +1022,9 @@ pub fn filter_popover(button: &Response, add_contents: impl FnOnce(&mut Ui)) {
     let was_open = open;
     if button.clicked() {
         open = !open;
+        if open {
+            egui::Popup::close_all(ctx);
+        }
     }
     let dropdown_layer =
         |ctx: &egui::Context| ctx.data(|d| d.get_temp::<(egui::LayerId, u64)>(filter_dropdown_key())).filter(|(_, at)| at + 1 >= pass);

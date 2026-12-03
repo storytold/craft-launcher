@@ -5489,6 +5489,12 @@ fn extension_filter_dropdown_picks_a_host_inside_the_filters_popover() {
     h.run_steps(3);
     assert!(egui::Popup::is_any_open(&h.ctx), "the toolbar dropdown opens with the keyboard");
     assert!(h.query_by_label("Reset filters").is_none(), "opening another popup with the keyboard closes Filters");
+    h.get_by_label("Filters").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    h.get_by_label("Reset filters");
+    assert!(!egui::Popup::is_any_open(&h.ctx), "opening Filters with the keyboard closes the toolbar dropdown");
 }
 
 #[test]
