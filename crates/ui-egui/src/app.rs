@@ -221,6 +221,7 @@ pub struct LauncherUi {
     pub(crate) detail_shown: Option<String>,
     /// Which screenshot the drawer shows.
     pub(crate) detail_shot: usize,
+    pub(crate) settings_category: crate::settings_dialog::Category,
     /// The screenshot is enlarged over the whole window.
     pub(crate) detail_zoom: bool,
     /// The details pictures the backend has sent (or been asked for), by app and picture key.
@@ -351,6 +352,7 @@ impl LauncherUi {
             detail: None,
             detail_shown: None,
             detail_shot: 0,
+            settings_category: Default::default(),
             detail_zoom: false,
             pictures: std::collections::HashMap::new(),
             started: false,
