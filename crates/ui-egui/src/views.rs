@@ -458,24 +458,25 @@ impl LauncherUi {
             ui.memory_mut(|m| m.request_focus(field_id));
             self.search_open = true;
         }
+        let global = wide_header(ui.ctx());
         let field = ui
             .add(
                 egui::TextEdit::singleline(&mut self.search)
                     .id(field_id)
-                    .hint_text(tl!("Search apps"))
+                    .hint_text(if global { tl!("Search apps, fonts, extensions") } else { tl!("Search apps") })
                     .desired_width(if wide_header(ui.ctx()) { ui.available_width().min(480.0) - 20.0 } else { 200.0 })
                     .min_size(vec2(0.0, theme::CONTROL_H))
                     .align(egui::Align2::LEFT_CENTER)
                     .margin(vec2(10.0, 0.0)),
             )
             .accessible_name(tl!("Search apps"));
-        if field.changed() || field.clicked() {
+        if global && (field.changed() || field.clicked()) {
             self.search_open = true;
         }
-        if !can_search || self.search.trim().is_empty() {
+        if !can_search {
             self.search_open = false;
         }
-        if !self.search_open {
+        if !self.search_open || self.search.trim().is_empty() {
             return;
         }
         let query = self.search.trim().to_lowercase();
@@ -490,13 +491,54 @@ impl LauncherUi {
             })
             .collect();
         matches.sort_unstable();
-        let mut open = self.search_open;
-        let mut selected = None;
-        let first = matches.first().map(|(_, _, id)| *id);
-        let focus_results = field.has_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown));
-        if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-            selected = first;
+        #[derive(Clone)]
+        enum Hit {
+            App(&'static str),
+            #[cfg(not(target_arch = "wasm32"))]
+            Font(String),
+            Extension(String),
         }
+        let mut groups = vec![(
+            tl!("Apps"),
+            matches
+                .into_iter()
+                .take(4)
+                .map(|(_, name, id)| {
+                    let description = self.entry(id).map(|e| tr_ctx(current(), id, e.app.tagline).to_string()).unwrap_or_default();
+                    (name.to_owned(), description, Hit::App(id))
+                })
+                .collect::<Vec<_>>(),
+        )];
+        if global {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let fonts = self.fonts.search(&query);
+                groups.push((tl!("Fonts"), fonts.into_iter().map(|(name, description)| (name.clone(), description, Hit::Font(name))).collect()));
+            }
+            if !cfg!(target_arch = "wasm32") {
+                self.extensions.load(ui.ctx(), self.backend.as_ref());
+            }
+            groups.push((
+                tl!("Extensions"),
+                self.extensions.search(&query).into_iter().map(|(name, description)| (name.clone(), description, Hit::Extension(name))).collect(),
+            ));
+        }
+        let mut open = self.search_open;
+        let hits: Vec<_> = groups.iter().flat_map(|(_, items)| items.iter()).collect();
+        if field.changed() {
+            self.search_index = 0;
+        }
+        self.search_index = self.search_index.min(hits.len().saturating_sub(1));
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)) {
+            self.search_index = if self.search_focused { self.search_index.saturating_add(1).min(hits.len().saturating_sub(1)) } else { 0 };
+            self.search_focused = true;
+        }
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)) {
+            self.search_index = self.search_index.saturating_sub(1);
+            self.search_focused = true;
+        }
+        let mut selected = if ui.input(|i| i.key_pressed(egui::Key::Enter)) { hits.get(self.search_index).map(|hit| hit.2.clone()) } else { None };
+        let mut ordinal = 0;
         egui::Popup::from_response(&field)
             .open_bool(&mut open)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
@@ -505,37 +547,66 @@ impl LauncherUi {
             .accessible_name(tl!("Search apps"))
             .show(|ui| {
                 ui.set_min_width((field.rect.width() - 16.0).max(80.0));
-                if matches.is_empty() {
+                if hits.is_empty() {
                     ui.label(tl!("No apps match"));
                 }
-                for (_, name, id) in matches.iter().take(8) {
-                    let response = ui
-                        .horizontal(|ui| {
-                            if let Some(icon) = crate::icons::app_image(ui.ctx(), id, true) {
-                                ui.add(icon.fit_to_exact_size(vec2(32.0, 32.0)));
-                            }
-                            ui.vertical(|ui| {
-                                let response = ui.selectable_label(false, *name);
-                                if let Some(entry) = self.entry(id) {
-                                    ui.small(tr_ctx(current(), id, entry.app.tagline));
-                                }
-                                response
-                            })
-                            .inner
-                        })
-                        .inner;
-                    if focus_results && Some(*id) == first {
-                        response.request_focus();
+                for (label, items) in &groups {
+                    if items.is_empty() {
+                        continue;
                     }
-                    if response.clicked() {
-                        selected = Some(*id);
+                    if global {
+                        ui.small(*label);
+                    }
+                    for (name, description, hit) in items {
+                        let r = ui
+                            .horizontal(|ui| {
+                                if let Hit::App(id) = hit
+                                    && let Some(image) = crate::icons::app_image(ui.ctx(), id, true)
+                                {
+                                    ui.add(image.fit_to_exact_size(vec2(32.0, 32.0)));
+                                }
+                                ui.vertical(|ui| {
+                                    let r = ui.selectable_label(self.search_focused && ordinal == self.search_index, name);
+                                    if global && !description.is_empty() {
+                                        ui.small(description);
+                                    }
+                                    r
+                                })
+                                .inner
+                            })
+                            .inner;
+                        if self.search_focused && ordinal == self.search_index {
+                            r.request_focus();
+                        }
+                        if r.clicked() {
+                            selected = Some(hit.clone());
+                        }
+                        ordinal += 1;
                     }
                 }
             });
         self.search_open = open && selected.is_none();
-        if let Some(id) = selected {
-            self.set_page(Page::Apps);
-            self.detail = Some(id.to_string());
+        if !self.search_open {
+            self.search_focused = false;
+            self.search_index = 0;
+        }
+        match selected {
+            Some(Hit::App(id)) => {
+                self.set_page(Page::Apps);
+                self.detail = Some(id.to_owned());
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Some(Hit::Font(name)) => {
+                self.set_page(Page::Fonts);
+                self.fonts.grid.query = name;
+                self.fonts.grid.full_library = false;
+            }
+            Some(Hit::Extension(name)) => {
+                self.set_page(Page::Extensions);
+                self.extensions.installed_only = false;
+                self.extensions.filter = name;
+            }
+            None => {}
         }
     }
 
@@ -728,7 +799,11 @@ impl LauncherUi {
             ui.label(widgets::heading(tl!("Installed"), 15.0, Tokens::get(ui.ctx()).ink));
             ui.add_space(12.0);
         }
-        self.grid_block(ui, top);
+        let mut installed = top.to_vec();
+        if wide_header(ui.ctx()) {
+            installed.sort_by_key(|id| self.entries.iter().position(|e| e.app.id == *id));
+        }
+        self.grid_block(ui, &installed);
         if !rest.is_empty() {
             let t = Tokens::get(ui.ctx());
             ui.add_space(28.0);
@@ -759,6 +834,8 @@ impl LauncherUi {
                 crate::settings::IconSize::Small => 160.0,
                 crate::settings::IconSize::Medium => 168.0,
             };
+            let height = if wide_header(ui.ctx()) { height } else { height + 32.0 };
+            let height = if self.settings.compact_density { height - 12.0 } else { height };
             let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
             for (column, id) in row.iter().enumerate() {
                 let min = area.min + vec2(column as f32 * (card_w + layout.gap), 0.0);
@@ -788,6 +865,18 @@ impl LauncherUi {
         let border =
             if focused { Stroke::new(2.0, t.accent_ink) } else { Stroke::new(1.0, t.hairline().color.lerp_to_gamma(t.card_hover_border, hover)) };
         ui.painter().rect(rect, CornerRadius::ZERO, t.surface, border, egui::StrokeKind::Inside);
+        use crate::model::TransferState;
+        let edge = match entry.transfer_state() {
+            TransferState::Downloading | TransferState::Installing => Some(t.transfer_active),
+            TransferState::Paused => Some(t.transfer_paused),
+            TransferState::Interrupted => Some(t.transfer_interrupted),
+            TransferState::Available | TransferState::Ready => None,
+        };
+        if let Some(color) = edge {
+            let fraction = entry.transfer_progress().unwrap_or(1.0);
+            let start = rect.left_bottom() - vec2(0.0, 2.0);
+            ui.painter().rect_filled(Rect::from_min_size(start, vec2(rect.width() * fraction, 2.0)), CornerRadius::ZERO, color);
+        }
         let icon_rect = Rect::from_min_size(rect.min + vec2(24.0, 24.0), vec2(icon_size, icon_size));
         if let Some(icon) = crate::icons::app_image(ui.ctx(), id, true) {
             icon.paint_at(ui, icon_rect);
@@ -796,7 +885,8 @@ impl LauncherUi {
         icon.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, fmt(tl!("{name} icon"), &[("name", app.name)])));
 
         let info = Rect::from_min_max(icon_rect.right_top() + vec2(16.0, 0.0), rect.right_bottom() - vec2(52.0, 54.0));
-        let mut identity = ui.new_child(egui::UiBuilder::new().max_rect(info).layout(egui::Layout::top_down(egui::Align::Min)));
+        let mut identity =
+            ui.new_child(egui::UiBuilder::new().id_salt(("identity", id)).max_rect(info).layout(egui::Layout::top_down(egui::Align::Min)));
         identity.spacing_mut().item_spacing.y = 3.0;
         identity.spacing_mut().interact_size.y = 0.0;
         widgets::wordmark(&mut identity, app, if icon_size > 76.0 { 17.0 } else { 16.0 });
@@ -815,16 +905,38 @@ impl LauncherUi {
             }
         });
 
+        let compact = !wide_header(ui.ctx());
+        if compact {
+            let top = Rect::from_min_size(rect.right_top() + vec2(-88.0, 8.0), vec2(78.0, theme::CONTROL_H));
+            let mut link = ui
+                .new_child(egui::UiBuilder::new().id_salt(("repository", id)).max_rect(top).layout(egui::Layout::right_to_left(egui::Align::Center)));
+            widgets::hud_link(&mut link, tl!("GitHub"), &app.repo_url());
+            let strip = Rect::from_min_size(rect.left_bottom() + vec2(20.0, -78.0), vec2(rect.width() - 40.0, 20.0));
+            let mut meta = ui
+                .new_child(egui::UiBuilder::new().id_salt(("metadata", id)).max_rect(strip).layout(egui::Layout::left_to_right(egui::Align::Center)));
+            if !matches!(status, AppStatus::UpToDate | AppStatus::Installed) {
+                let (label, _) = model::entry_status_text(&entry, &status, self.caps.manage_apps);
+                meta.small(label);
+            }
+            if let Some((size, tip)) = self.card_size(&entry, &status) {
+                meta.small(size).on_hover_text(tip);
+            }
+            if let Some(date) = crate::card_parts::last_updated(&entry) {
+                meta.add(egui::Label::new(RichText::new(date).small()).truncate().selectable(false));
+            }
+        }
         let transfer = entry.job.is_some() || entry.paused.is_some();
-        if !transfer {
+        if !transfer && !compact {
             let slot = Rect::from_min_size(rect.right_top() + vec2(-theme::CONTROL_H - 10.0, 10.0), vec2(theme::CONTROL_H, theme::CONTROL_H));
-            let mut menu = ui.new_child(egui::UiBuilder::new().max_rect(slot).layout(egui::Layout::left_to_right(egui::Align::Center)));
+            let mut menu =
+                ui.new_child(egui::UiBuilder::new().id_salt(("menu", id)).max_rect(slot).layout(egui::Layout::left_to_right(egui::Align::Center)));
             self.menu(&mut menu, &entry, &status, true, true);
         }
         let footer = Rect::from_min_size(rect.left_bottom() + vec2(20.0, -16.0 - theme::CONTROL_H), vec2(rect.width() - 40.0, theme::CONTROL_H));
-        let mut actions = ui.new_child(egui::UiBuilder::new().max_rect(footer).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        let mut actions =
+            ui.new_child(egui::UiBuilder::new().id_salt(("actions", id)).max_rect(footer).layout(egui::Layout::left_to_right(egui::Align::Center)));
         actions.spacing_mut().item_spacing.x = 8.0;
-        if transfer {
+        if transfer || compact {
             self.actions_in(&mut actions, &entry, &status, footer.width(), Place::Card);
         } else {
             if self.settings.is_pinned(id) {
@@ -868,6 +980,10 @@ impl LauncherUi {
     // ---- table ---------------------------------------------------------------------------
 
     pub(crate) fn table(&mut self, ui: &mut Ui, ids: &[&'static str]) {
+        if wide_header(ui.ctx()) {
+            self.catalog_table(ui, ids);
+            return;
+        }
         use egui_extras::{Column, TableBuilder};
         let t = Tokens::get(ui.ctx());
         let now = self.backend.now();
@@ -890,7 +1006,7 @@ impl LauncherUi {
                 .column(Column::remainder().at_least(220.0).clip(true))
                 .column(Column::exact(145.0))
                 .column(Column::exact(134.0))
-                .column(Column::exact(108.0))
+                .column(Column::exact(130.0))
                 .column(Column::exact(104.0))
                 .column(Column::exact(206.0 + grip_w + pin_w))
                 .header(42.0, |header| self.table_header(header, &mut sort_clicked, &t, span, clip))
@@ -903,6 +1019,92 @@ impl LauncherUi {
                 self.settings.sort = k;
                 self.settings.sort_descending = k.starts_descending();
             }
+        }
+    }
+
+    fn catalog_table(&mut self, ui: &mut Ui, ids: &[&'static str]) {
+        use egui_extras::{Column, TableBuilder};
+        let t = Tokens::get(ui.ctx());
+        for (installed, title) in [(true, tl!("Installed")), (false, tl!("Not installed"))] {
+            let mut group: Vec<_> = ids.iter().copied().filter(|id| self.is_installed(id) == installed).collect();
+            if group.is_empty() {
+                continue;
+            }
+            if installed {
+                group.sort_by_key(|id| {
+                    (self.settings.pinned.iter().position(|p| p == id).unwrap_or(usize::MAX), self.entries.iter().position(|e| e.app.id == *id))
+                });
+            }
+            ui.horizontal(|ui| {
+                ui.label(widgets::heading(title, 15.0, t.ink));
+                if !installed {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.sort_picker(ui));
+                }
+            });
+            ui.add_space(8.0);
+            ui.push_id(("table-section", installed), |ui| {
+                egui::Frame::new().fill(t.surface).stroke(t.hairline()).inner_margin(egui::Margin::symmetric(16, 0)).show(ui, |ui| {
+                    let w = ui.available_width();
+                    TableBuilder::new(ui)
+                        .vscroll(false)
+                        .striped(false)
+                        .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+                        .column(Column::exact(w * 0.18).clip(true))
+                        .column(Column::remainder().at_least(100.0).clip(true))
+                        .column(Column::exact(w * 0.16).clip(true))
+                        .column(Column::exact(w * 0.10).clip(true))
+                        .column(Column::exact(255.0))
+                        .header(36.0, |mut row| {
+                            for label in [
+                                tl!("App"),
+                                tl!("Description"),
+                                tl!("Publisher"),
+                                if installed { tl!("Version") } else { tl!("Download") },
+                                tl!("Actions"),
+                            ] {
+                                row.col(|ui| {
+                                    ui.small(label);
+                                });
+                            }
+                        })
+                        .body(|mut body| {
+                            for id in group {
+                                let Some(entry) = self.entry(id).cloned() else {
+                                    continue;
+                                };
+                                let status = entry.status(self.platform, self.caps.manage_apps);
+                                body.row(if self.settings.compact_density { 44.0 } else { TABLE_ROW_H }, |mut row| {
+                                    row.col(|ui| {
+                                        if let Some(icon) = crate::icons::app_image(ui.ctx(), id, true) {
+                                            ui.add(icon.fit_to_exact_size(vec2(30.0, 30.0)));
+                                        }
+                                        if ui.add(egui::Button::new(RichText::new(entry.app.name).color(t.app_ink(entry.app))).frame(false)).clicked()
+                                        {
+                                            self.detail = Some(id.into());
+                                        }
+                                    });
+                                    row.col(|ui| {
+                                        ui.add(egui::Label::new(tr_ctx(current(), id, entry.app.tagline)).truncate());
+                                    });
+                                    row.col(|ui| {
+                                        ui.label(fmt(tl!("by {name}"), &[("name", entry.app.publisher)]));
+                                    });
+                                    row.col(|ui| {
+                                        if installed {
+                                            self.table_version_cell(ui, &entry, &status, &t);
+                                        } else if let Some((size, tip)) = self.card_size(&entry, &status) {
+                                            ui.small(size).on_hover_text(tip);
+                                        }
+                                    });
+                                    row.col(|ui| {
+                                        self.actions_in(ui, &entry, &status, ui.available_width(), Place::Row);
+                                    });
+                                });
+                            }
+                        });
+                })
+            });
+            ui.add_space(20.0);
         }
     }
 
@@ -1415,6 +1617,7 @@ impl LauncherUi {
         let resume_w = (width - squares * (theme::CONTROL_H + gap) + gap).max(90.0);
         // Narrow (the table): just tl!("Resume"); the tooltip says how far it got.
         let label = match resume_w {
+            _ if entry.interrupted => tl!("Retry").to_owned(),
             w if w < 150.0 => tl!("Resume").to_string(),
             w if w < 220.0 => format!("{}{pct}", tl!("Resume")),
             _ => format!("{}{pct}", tl!("Resume download")),

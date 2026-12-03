@@ -1,5 +1,5 @@
 //! Local, deterministic UI preview driven by the design handoff fixture.
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::Path;
 
@@ -15,14 +15,22 @@ const PREVIEW_TIME: i64 = 1_796_256_000;
 #[derive(Deserialize)]
 struct Fixture {
     apps: Vec<Row>,
+    fonts: Vec<artcraft_launcher_ui_egui::font_grid::LibraryFamily>,
     announcements: Vec<Announcement>,
     extensions: Vec<Extension>,
     settings: Preferences,
+    #[serde(rename = "nightlyApps")]
+    nightly_apps: Vec<NightlyRow>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Extension {
+    kind: String,
+    official: bool,
+    version: String,
+    rating: f32,
+    review_count: u32,
     id: String,
     name: String,
     tagline: String,
@@ -32,13 +40,44 @@ struct Extension {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NightlyRow {
+    id: String,
+    build_hash: String,
+    size_mb: u64,
+    installed: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct General {
+    keep_in_tray: bool,
+    open_on_current_desktop: bool,
+    hide_community_apps: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdatePrefs {
+    check_frequency: String,
+    auto_install: bool,
+    notify_when_ready: bool,
+}
+
+#[derive(Deserialize)]
 struct Preferences {
+    general: General,
+    updates: UpdatePrefs,
     appearance: Appearance,
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Appearance {
     mode: ThemeChoice,
+    icon_size: artcraft_launcher_ui_egui::settings::IconSize,
+    density: String,
+    text_scale_pct: u16,
 }
 
 #[derive(Deserialize)]
@@ -71,7 +110,12 @@ enum Transfer {
     Ready,
 }
 
+#[derive(Default)]
 struct PreviewBackend {
+    releases: BTreeMap<String, Release>,
+    progress: BTreeMap<String, u64>,
+    running: BTreeMap<String, std::time::Instant>,
+    nightly: std::cell::RefCell<Option<Box<PreviewBackend>>>,
     events: Vec<Event>,
     sizes: BTreeMap<String, u64>,
 }
@@ -101,6 +145,7 @@ impl PreviewBackend {
                 assets: vec![Asset { name: format!("{}-{tag}-windows-x64.msi", app.id), size, ..Default::default() }],
                 ..Default::default()
             };
+            self.releases.insert(row.id.clone(), release.clone());
             self.events.push(Event::Latest { app: row.id.clone(), latest: LatestRelease::Found(release), from: Origin::ArtCraftApi });
         }
         let fraction = |percent: u8| -> Result<u64, String> {
@@ -112,28 +157,113 @@ impl PreviewBackend {
         let app = row.id;
         match row.transfer {
             Transfer::Downloading { percent } => {
+                self.progress.insert(app.clone(), fraction(percent)?);
                 self.events.push(Event::Progress { app, phase: JobPhase::Downloading { done: fraction(percent)?, total: size } })
             }
             Transfer::Paused { percent } => {
+                self.progress.insert(app.clone(), fraction(percent)?);
                 self.events.push(Event::Paused { app, download: Some(PausedDownload { done: fraction(percent)?, total: size }) })
             }
             Transfer::Installing => self.events.push(Event::Progress { app, phase: JobPhase::Installing }),
-            Transfer::Interrupted => self.events.push(Event::Paused { app, download: Some(PausedDownload { done: 0, total: size }) }),
+            Transfer::Interrupted => {
+                self.events.push(Event::Paused { app: app.clone(), download: Some(PausedDownload { done: 0, total: size }) });
+                self.events.push(Event::JobFinished { app, result: Err(artcraft_launcher_core::protocol::PAUSED_BY_CONNECTION.into()) });
+            }
             Transfer::Ready | Transfer::Available => {}
         }
         Ok(())
     }
 }
 
+impl PreviewBackend {
+    fn download(&mut self, app: String) {
+        if let Some(&total) = self.sizes.get(&app) {
+            let done = *self.progress.entry(app.clone()).or_default();
+            self.events.push(Event::Paused { app: app.clone(), download: None });
+            self.events.push(Event::Progress { app: app.clone(), phase: JobPhase::Downloading { done, total } });
+            self.running.insert(app, std::time::Instant::now());
+        }
+    }
+
+    fn advance(&mut self) {
+        let due: Vec<_> =
+            self.running.iter().filter(|(_, at)| at.elapsed() >= std::time::Duration::from_millis(400)).map(|(id, _)| id.clone()).collect();
+        for app in due {
+            let Some(&total) = self.sizes.get(&app) else {
+                continue;
+            };
+            let done = self.progress.entry(app.clone()).or_default();
+            if *done >= total {
+                let Some(release) = self.releases.get(&app) else {
+                    continue;
+                };
+                self.events.push(Event::Detected {
+                    app: app.clone(),
+                    installed: Some(Installed {
+                        version: release.version.clone(),
+                        source: InstallSource::Msi,
+                        location: format!(r"C:\Program Files\ArtCraft\{app}"),
+                        package: None,
+                        externally_managed: false,
+                        origin: None,
+                        installation: None,
+                    }),
+                });
+                self.events.push(Event::JobFinished { app: app.clone(), result: Ok(release.name.clone()) });
+                self.progress.remove(&app);
+                self.running.remove(&app);
+            } else {
+                *done = done.saturating_add(total.div_ceil(12)).min(total);
+                let phase = if *done == total { JobPhase::Installing } else { JobPhase::Downloading { done: *done, total } };
+                self.events.push(Event::Progress { app: app.clone(), phase });
+                self.running.insert(app, std::time::Instant::now());
+            }
+        }
+    }
+}
+
 impl Backend for PreviewBackend {
     fn send(&mut self, command: Command) {
-        if matches!(command, Command::CheckForUpdates { .. }) {
-            self.events.push(Event::CheckFinished { at: PREVIEW_TIME, source: Source::Cache, rate_limited_until: None });
+        match command {
+            Command::CheckForUpdates { .. } => {
+                self.events.push(Event::CheckFinished { at: PREVIEW_TIME, source: Source::Cache, rate_limited_until: None })
+            }
+            Command::Install { app } | Command::Replace { app, .. } | Command::InstallChosen { app, .. } | Command::InstallOffer { app, .. } => {
+                self.download(app)
+            }
+            Command::InstallAll { apps } => {
+                for app in apps {
+                    self.download(app);
+                }
+            }
+            Command::Pause { app } => {
+                self.running.remove(&app);
+                if let (Some(&done), Some(&total)) = (self.progress.get(&app), self.sizes.get(&app)) {
+                    self.events.push(Event::Paused { app: app.clone(), download: Some(PausedDownload { done, total }) });
+                    self.events.push(Event::JobFinished { app, result: Err(artcraft_launcher_core::protocol::PAUSED.into()) });
+                }
+            }
+            Command::Cancel { app } => {
+                self.running.remove(&app);
+                self.progress.remove(&app);
+                self.events.push(Event::Paused { app: app.clone(), download: None });
+                self.events.push(Event::JobFinished { app, result: Err(artcraft_launcher_core::protocol::CANCELLED.into()) });
+            }
+            Command::Uninstall { app } => self.events.push(Event::Detected { app, installed: None }),
+            Command::ListVersions { app } => {
+                self.events.push(Event::Versions { result: Ok(self.releases.get(&app).cloned().into_iter().collect()), app })
+            }
+            _ => {}
         }
     }
     fn poll(&mut self) -> Vec<Event> {
+        self.advance();
         std::mem::take(&mut self.events)
     }
+    fn nightly_context(&self) -> Option<Box<dyn Backend>> {
+        self.nightly.borrow_mut().take().map(|backend| backend as Box<dyn Backend>)
+    }
+
     fn capabilities(&self) -> Capabilities {
         Capabilities { manage_apps: true, reveal_label: "Show in folder", self_update: false, desktop_shortcuts: false }
     }
@@ -148,7 +278,7 @@ impl Backend for PreviewBackend {
     }
 }
 
-struct Preview(LauncherUi, Option<String>);
+struct Preview(LauncherUi, Option<String>, Option<bool>);
 struct PreviewHost;
 impl Host for PreviewHost {
     fn title_bar(&self) -> TitleBar {
@@ -164,6 +294,9 @@ impl eframe::App for Preview {
     }
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.0.logic(ctx, &mut PreviewHost);
+        if let Some(auto) = self.2.take() {
+            self.0.settings.auto_update = auto;
+        }
         if let Some(route) = self.1.take()
             && let Err(error) = self.0.preview_route(ctx, &route)
         {
@@ -186,12 +319,49 @@ pub fn run(path: &Path, route: Option<String>) -> Result<(), String> {
         return Err("Fixture exceeds 2 MiB".into());
     }
     let fixture: Fixture = serde_json::from_slice(&bytes).map_err(|error| format!("Invalid preview fixture: {error}"))?;
-    let mut backend = PreviewBackend { events: Vec::new(), sizes: BTreeMap::new() };
+    let mut backend = PreviewBackend::default();
+    let ids: Vec<_> = fixture.apps.iter().map(|row| row.id.clone()).collect();
     for row in fixture.apps {
         backend.add(row)?;
     }
-    let ids: BTreeSet<_> = backend.sizes.keys().cloned().collect();
-    let mut settings = Settings { language: "en".into(), theme: fixture.settings.appearance.mode, ..Settings::default() };
+    let mut nightly = PreviewBackend::default();
+    for row in fixture.nightly_apps {
+        let Some(id) = row.id.strip_suffix("-nightly") else {
+            return Err(format!("Invalid nightly fixture ID {}", row.id));
+        };
+        if row.build_hash.len() != 7 || !row.build_hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(format!("Invalid nightly revision {}", row.build_hash));
+        }
+        let version = format!("0.0.0-nightly.20261129.1.1.g{}00000", row.build_hash);
+        nightly.add(Row {
+            id: id.into(),
+            installed: row.installed,
+            installed_version: row.installed.then(|| version.clone()),
+            available_version: Some(version),
+            size_mb: row.size_mb,
+            transfer: if row.installed { Transfer::Ready } else { Transfer::Available },
+        })?;
+    }
+    backend.nightly.replace(Some(Box::new(nightly)));
+    let prefs = fixture.settings;
+    let auto_update = prefs.updates.auto_install;
+    let mut settings = Settings {
+        language: "en".into(),
+        theme: prefs.appearance.mode,
+        icon_size: prefs.appearance.icon_size,
+        compact_density: prefs.appearance.density == "Compact",
+        text_scale_pct: Some(prefs.appearance.text_scale_pct),
+        close_to_tray: prefs.general.keep_in_tray,
+        show_on_current_desktop: prefs.general.open_on_current_desktop,
+        hide_community_apps: prefs.general.hide_community_apps,
+        notify: prefs.updates.notify_when_ready,
+        check_every: match prefs.updates.check_frequency.as_str() {
+            "Daily" => artcraft_launcher_ui_egui::settings::CheckEvery::Day,
+            "Hourly" => artcraft_launcher_ui_egui::settings::CheckEvery::Hour,
+            _ => artcraft_launcher_ui_egui::settings::CheckEvery::Never,
+        },
+        ..Settings::default()
+    };
     let announcements = fixture
         .announcements
         .into_iter()
@@ -232,6 +402,13 @@ pub fn run(path: &Path, route: Option<String>) -> Result<(), String> {
             .extensions
             .into_iter()
             .map(|item| Listing {
+                details: artcraft_launcher_core::extensions::ListingDetails {
+                    kind: item.kind,
+                    official: item.official,
+                    version: Some(item.version),
+                    rating_average: Some(item.rating),
+                    review_count: item.review_count,
+                },
                 name: item.name,
                 summary: item.tagline,
                 path_slug: item.id,
@@ -252,8 +429,9 @@ pub fn run(path: &Path, route: Option<String>) -> Result<(), String> {
             framework::install(&cc.egui_ctx, "artcraft-launcher-preview")?;
             let mut ui = LauncherUi::new(&cc.egui_ctx, Box::new(backend), settings);
             ui.use_preview_catalog(&ids);
+            ui.preview_font_library(fixture.fonts);
             ui.preview_extensions(catalog, installed);
-            Ok(Box::new(Preview(ui, route)))
+            Ok(Box::new(Preview(ui, route, Some(auto_update))))
         }),
     )
     .map_err(|error| error.to_string())

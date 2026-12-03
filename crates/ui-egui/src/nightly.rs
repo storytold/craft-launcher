@@ -1040,7 +1040,7 @@ impl LauncherUi {
         }
         let tokens = Tokens::get(ctx);
         let frame = egui::Frame::new()
-            .fill(tokens.bg)
+            .fill(tokens.surface)
             .stroke(egui::Stroke::new(1.0, tokens.line_strong))
             .shadow(crate::theme::shadow(&tokens))
             .inner_margin(24);
@@ -1048,7 +1048,7 @@ impl LauncherUi {
             let mut remove = false;
             let mut cancel = false;
             let response = crate::sheet::modal(egui::Id::unique("nightly-uninstall-v1")).frame(frame).show(ctx, |ui| {
-                ui.set_width(440.0_f32.min(ctx.content_rect().width() - 80.0).max(100.0));
+                ui.set_width((ctx.content_rect().width() - 32.0).clamp(300.0, 600.0).min(ctx.content_rect().width()));
                 ui.label(crate::widgets::heading(tl!("Uninstall developer build?"), crate::theme::DIALOG_TITLE, tokens.ink_strong));
                 ui.add_space(8.0);
                 ui.add(egui::Label::new(tl!("Only this developer build will be removed. Stable copies and user data are kept.")).wrap());
@@ -1075,7 +1075,7 @@ impl LauncherUi {
         let mut enable = false;
         let mut cancel = false;
         let response = crate::sheet::modal(egui::Id::unique("nightly-consent-v1")).frame(frame).show(ctx, |ui| {
-            ui.set_width(440.0_f32.min(ctx.content_rect().width() - 80.0).max(100.0));
+            ui.set_width((ctx.content_rect().width() - 32.0).clamp(300.0,600.0).min(ctx.content_rect().width()));
             ui.label(crate::widgets::heading(tl!("Enable developer builds?"), crate::theme::DIALOG_TITLE, tokens.ink_strong));
             ui.add_space(8.0);
             ui.add(egui::Label::new(RichText::new(tl!("Developer builds let you try new work early, but they will have bugs and may lose unsaved work.")).strong()).wrap());

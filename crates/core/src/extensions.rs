@@ -12,12 +12,24 @@ pub struct CatalogPage {
 
 #[derive(Deserialize)]
 pub struct Listing {
+    #[serde(flatten)]
+    pub details: ListingDetails,
     pub name: String,
     pub summary: String,
     pub namespace: Publisher,
     pub path_slug: String,
     #[serde(default)]
     pub compatibility: Vec<Compatibility>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct ListingDetails {
+    pub kind: String,
+    pub official: bool,
+    pub version: Option<String>,
+    pub rating_average: Option<f32>,
+    pub review_count: u32,
 }
 
 #[derive(Deserialize)]
@@ -44,6 +56,7 @@ mod tests {
     #[test]
     fn project_links_stay_inside_the_publisher_namespace() {
         let mut listing = Listing {
+            details: Default::default(),
             name: String::new(),
             summary: String::new(),
             compatibility: Vec::new(),

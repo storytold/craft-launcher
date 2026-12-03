@@ -161,7 +161,14 @@ impl LauncherUi {
                         continue;
                     }
                     let active = self.settings_category == section;
-                    if ui.add_sized([sidebar, 42.0], egui::Button::selectable(active, section.label())).clicked() {
+                    let t = Tokens::get(ui.ctx());
+                    let button =
+                        egui::Button::selectable(active, section.label()).fill(if active { t.selected } else { t.control }).stroke(t.hairline());
+                    let response = ui.add_sized([sidebar, 42.0], button);
+                    if active {
+                        ui.painter().hline(response.rect.x_range(), response.rect.bottom() - 1.0, egui::Stroke::new(2.0, t.accent));
+                    }
+                    if response.clicked() {
                         self.settings_category = section;
                     }
                 }
@@ -174,6 +181,7 @@ impl LauncherUi {
                     match self.settings_category {
                         General => {
                             self.settings_language(ui);
+                            ui.checkbox(&mut self.settings.hide_community_apps, tl!("Hide community apps"));
                             self.settings_background(ui, host);
                             self.settings_community(ui);
                         }
@@ -196,10 +204,33 @@ impl LauncherUi {
             });
             ui.vertical(|ui| {
                 ui.set_width(aside);
+                if self.settings_category == Appearance {
+                    sheet::panel(ui, tl!("Preview"), |ui| {
+                        if let Some(app) = artcraft_launcher_core::CraftApp::by_id("photocraft") {
+                            let t = Tokens::get(ui.ctx());
+                            let layout = crate::catalog_layout::CatalogLayout::new(size.x, self.settings.icon_size);
+                            ui.horizontal(|ui| {
+                                if let Some(icon) = crate::icons::app_image(ui.ctx(), app.id, true) {
+                                    ui.add(icon.fit_to_exact_size(vec2(layout.icon.min(64.0), layout.icon.min(64.0))));
+                                }
+                                ui.vertical(|ui| {
+                                    widgets::wordmark(ui, app, 16.0);
+                                    ui.small(crate::i18n::tr_ctx(crate::i18n::current(), app.id, app.tagline));
+                                });
+                            });
+                            ui.add_space(if self.settings.compact_density { 6.0 } else { 14.0 });
+                            if widgets::button(ui, tl!("App details"), Kind::Secondary, ui.available_width()).clicked() {
+                                self.dialog = None;
+                                self.detail = Some(app.id.to_owned());
+                            }
+                            ui.label(RichText::new(self.settings.theme.label()).color(t.muted));
+                        }
+                    });
+                }
                 sheet::panel(ui, tl!("ArtCraft Launcher"), |ui| {
                     ui.label(format!("{} {}", tl!("Version"), env!("CARGO_PKG_VERSION")));
                     if let Some(platform) = self.platform {
-                        ui.label(format!("{:?} · {:?}", platform.os, platform.arch));
+                        ui.label(platform.label());
                     }
                     if self.caps.manage_apps && widgets::button(ui, tl!("Quit ArtCraft Launcher"), Kind::Secondary, 0.0).clicked() {
                         host.quit();
@@ -559,17 +590,54 @@ impl LauncherUi {
 
     fn settings_appearance(&mut self, ui: &mut Ui) {
         let mut theme_choice = self.settings.theme;
+        let desktop = crate::views::wide_header(ui.ctx());
         sheet::panel(ui, tl!("Appearance"), |ui| {
             ui.horizontal(|ui| {
                 widgets::cells(ui, &mut theme_choice, &ThemeChoice::ALL.map(|c| (c, Cell { label: c.label(), tip: c.label(), count: None })));
             });
+            if desktop {
+                ui.separator();
+                row(ui, tl!("Theme"), 180.0, &mut |ui, _| {
+                    ui.label("ArtCraft");
+                });
+                row(ui, tl!("Density"), 248.0, &mut |ui, _| {
+                    widgets::cells(
+                        ui,
+                        &mut self.settings.compact_density,
+                        &[
+                            (true, Cell { label: tl!("Compact"), tip: tl!("Compact"), count: None }),
+                            (false, Cell { label: tl!("Comfortable"), tip: tl!("Comfortable"), count: None }),
+                        ],
+                    );
+                });
+                row(ui, tl!("Text size"), 180.0, &mut |ui, label| {
+                    let mut pct = self.settings.text_scale_pct.unwrap_or_else(|| (self.zoom(ui.ctx()) * 100.0).round() as u16);
+                    let old = pct;
+                    egui::ComboBox::from_id_salt("appearance-text-scale")
+                        .selected_text(format!("{pct}%"))
+                        .show_ui(ui, |ui| {
+                            for scale in [90, 100, 110, 125] {
+                                ui.selectable_value(&mut pct, scale, format!("{scale}%"));
+                            }
+                        })
+                        .response
+                        .labelled_by(label);
+                    if pct != old {
+                        self.settings.text_scale_pct = Some(pct);
+                        self.set_zoom(ui.ctx(), f32::from(pct) / 100.0);
+                    }
+                });
+                ui.separator();
+            }
             ui.label(tl!("Icon size"));
             ui.horizontal_wrapped(|ui| {
                 use crate::settings::IconSize;
                 let sizes = [(IconSize::Small, tl!("Small")), (IconSize::Medium, tl!("Medium")), (IconSize::Large, tl!("Large"))];
                 widgets::cells(ui, &mut self.settings.icon_size, &sizes.map(|(size, label)| (size, Cell { label, tip: label, count: None })));
             });
-            ui.checkbox(&mut self.settings.hide_community_apps, tl!("Hide community apps"));
+            if !desktop {
+                ui.checkbox(&mut self.settings.hide_community_apps, tl!("Hide community apps"));
+            }
         });
         self.settings.theme = theme_choice;
     }

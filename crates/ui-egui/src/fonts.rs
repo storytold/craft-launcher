@@ -87,6 +87,10 @@ fn with_launcher_defaults(store: SuiteStore) -> SuiteStore {
 }
 
 impl FontsTab {
+    pub fn search(&mut self, query: &str) -> Vec<(String, String)> {
+        self.grid.search(&self.catalog, &self.installer, query)
+    }
+
     /// The process's font catalog and the user's font store.
     pub(crate) fn new() -> FontsTab {
         let catalog = Arc::clone(Catalog::global());

@@ -211,9 +211,11 @@ pub struct LauncherUi {
     pub(crate) bell_new: std::collections::BTreeSet<String>,
     /// Alerts from the signed notices file, shown as popups until acknowledged.
     pub(crate) alerts: Vec<artcraft_launcher_core::notices::Notice>,
-    extensions: crate::extensions::Extensions,
+    pub(crate) extensions: crate::extensions::Extensions,
     pub(crate) search: String,
     pub(crate) search_open: bool,
+    pub(crate) search_focused: bool,
+    pub(crate) search_index: usize,
     pub(crate) origin_filter: Option<artcraft_launcher_core::catalog::AppKind>,
     pub(crate) toasts: Vec<Toast>,
     pub(crate) dialog: Option<Dialog>,
@@ -353,6 +355,8 @@ impl LauncherUi {
             extensions: Default::default(),
             search: String::new(),
             search_open: false,
+            search_focused: false,
+            search_index: 0,
             origin_filter: None,
             toasts: Vec::new(),
             dialog: None,
@@ -392,10 +396,11 @@ impl LauncherUi {
 
     /// Limit a preview session to its fixture's app IDs and use a font catalogue without a system installer.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn use_preview_catalog(&mut self, ids: &std::collections::BTreeSet<String>) {
+    pub fn use_preview_catalog(&mut self, ids: &[String]) {
         use craft_font_manager::{Catalog, FontEnv, Options, craft_font_catalog::Os, store::NoStore};
         use std::sync::Arc;
-        self.entries.retain(|e| ids.contains(e.app.id));
+        self.entries.retain(|e| ids.iter().any(|id| id == e.app.id));
+        self.entries.sort_by_key(|e| ids.iter().position(|id| id == e.app.id));
         let catalog = Catalog::new(FontEnv { os: Os::None, ..Default::default() }).with_font_service(false);
         let index = craft_font_manager::index::bundled().map_err(|error| error.to_string());
         self.use_font_options(Options::new(Arc::new(catalog), Arc::new(NoStore), index));
@@ -485,7 +490,7 @@ impl LauncherUi {
     }
 
     /// The interface zoom.
-    fn zoom(&self, ctx: &egui::Context) -> f32 {
+    pub(crate) fn zoom(&self, ctx: &egui::Context) -> f32 {
         #[cfg(not(target_arch = "wasm32"))]
         let zoom = self.framework.zoom.unwrap_or_else(|| ctx.zoom_factor());
         #[cfg(target_arch = "wasm32")]
@@ -494,7 +499,7 @@ impl LauncherUi {
     }
 
     /// Sets the interface zoom: on the desktop the runtime writes it to the context as the next frame starts.
-    fn set_zoom(&mut self, ctx: &egui::Context, zoom: f32) {
+    pub(crate) fn set_zoom(&mut self, ctx: &egui::Context, zoom: f32) {
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.framework.zoom = Some(zoom);
@@ -827,6 +832,9 @@ impl LauncherUi {
             Event::Paused { app, download } => {
                 if let Some(e) = self.entry_mut(&app) {
                     e.paused = download;
+                    if download.is_none() {
+                        e.interrupted = false;
+                    }
                 }
                 false
             }
@@ -909,6 +917,7 @@ impl LauncherUi {
             }
         } else if let Some(e) = self.entry_mut(&app) {
             e.job = Some(phase);
+            e.interrupted = false;
         }
     }
 
@@ -919,6 +928,7 @@ impl LauncherUi {
         let last = if launcher { self.launcher_job.take() } else { self.entry(&app).and_then(|e| e.job) };
         if let Some(e) = self.entry_mut(&app) {
             e.job = None;
+            e.interrupted = matches!(&result, Err(reason) if reason == artcraft_launcher_core::protocol::PAUSED_BY_CONNECTION);
         }
         let kept = self.entry(&app).is_some_and(|e| e.ready);
         // A paused job is resumed by the same request, so the request is kept: every pause
@@ -1137,6 +1147,11 @@ impl LauncherUi {
         // becomes active next pass, so drawing with it in the pass that installed it would panic.
         set_current(drawable_lang(&self.settings.language, self.cjk_font));
         self.zoom_input(&ctx);
+        if self.applied_theme.is_none()
+            && let Some(pct) = self.settings.text_scale_pct
+        {
+            self.set_zoom(&ctx, (f32::from(pct) / 100.0).clamp(0.75, 2.0));
+        }
         if self.applied_theme != Some(self.settings.theme) {
             theme::apply(&ctx, self.settings.theme);
             self.applied_theme = Some(self.settings.theme);
@@ -1548,6 +1563,53 @@ mod tests {
         let ctx = egui::Context::default();
         crate::framework::install_headless(&ctx);
         (LauncherUi::new(&ctx, Box::new(backend), settings), sent, ctx)
+    }
+
+    #[test]
+    fn design_transfer_transitions_follow_backend_events() {
+        use crate::model::TransferState::*;
+        use artcraft_launcher_core::protocol::{PAUSED_BY_CONNECTION, PausedDownload};
+        let (mut launcher, _, _) = launcher();
+        let id = "photocraft";
+        let app = || id.to_owned();
+        let downloading = || Event::Progress { app: app(), phase: JobPhase::Downloading { done: 25, total: 100 } };
+        let paused = || Event::Paused { app: app(), download: Some(PausedDownload { done: 25, total: 100 }) };
+        let end = |reason: &str| Event::JobFinished { app: app(), result: Err(reason.into()) };
+        let state = |ui: &LauncherUi| ui.entry(id).unwrap().transfer_state();
+        assert_eq!(state(&launcher), Available);
+        launcher.handle(downloading());
+        assert_eq!(state(&launcher), Downloading);
+        launcher.handle(paused());
+        launcher.handle(end(PAUSED));
+        assert_eq!(state(&launcher), Paused);
+        launcher.handle(downloading());
+        assert_eq!(state(&launcher), Downloading);
+        launcher.handle(paused());
+        launcher.handle(end(PAUSED_BY_CONNECTION));
+        assert_eq!(state(&launcher), Interrupted);
+        launcher.handle(downloading());
+        assert_eq!(state(&launcher), Downloading);
+        launcher.handle(Event::Paused { app: app(), download: None });
+        launcher.handle(end(CANCELLED));
+        assert_eq!(state(&launcher), Available);
+        launcher.handle(downloading());
+        launcher.handle(Event::Progress { app: app(), phase: JobPhase::Installing });
+        assert_eq!(state(&launcher), Installing);
+        launcher.handle(Event::Detected {
+            app: app(),
+            installed: Some(artcraft_launcher_core::Installed {
+                version: None,
+                source: artcraft_launcher_core::InstallSource::Msi,
+                location: String::new(),
+                package: None,
+                externally_managed: false,
+                origin: None,
+                installation: None,
+            }),
+        });
+        launcher.handle(Event::JobFinished { app: app(), result: Ok(String::new()) });
+        assert_eq!(state(&launcher), Ready);
+        assert_eq!(launcher.entry(id).unwrap().transfer_progress(), None);
     }
 
     /// One `run_ui` pass at a chosen input time, exactly like the native shell's callback order.

@@ -1,7 +1,7 @@
 //! Read-only project discovery. All platform-specific transport belongs to the backend.
 use artcraft_launcher_core::extensions::{CatalogPage, CatalogReply, MARKETPLACE};
 use artcraft_launcher_core::protocol::Backend;
-use egui::{RichText, Ui};
+use egui::Ui;
 
 use crate::i18n::fmt;
 use crate::theme::Tokens;
@@ -12,12 +12,51 @@ pub(crate) struct Extensions {
     pending: Option<CatalogReply>,
     page: Option<Result<CatalogPage, String>>,
     offset: u32,
-    filter: String,
+    pub(crate) filter: String,
+    filters_open: bool,
+    official_only: bool,
+    kind: String,
     installed: Option<Vec<String>>,
     pub(crate) installed_only: bool,
 }
 
 impl Extensions {
+    pub fn load(&mut self, ctx: &egui::Context, backend: &dyn Backend) {
+        if self.page.is_none() && self.pending.is_none() {
+            match backend.extension_catalog(self.offset) {
+                Ok(rx) => self.pending = Some(rx),
+                Err(message) => self.page = Some(Err(message)),
+            }
+        }
+        if let Some(rx) = &self.pending {
+            match rx.try_recv() {
+                Ok(result) => self.page = Some(result),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                    return;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.page = Some(Err(tl!("Connection lost").to_owned())),
+            }
+            self.pending = None;
+        }
+    }
+
+    pub fn search(&self, query: &str) -> Vec<(String, String)> {
+        let Some(Ok(page)) = &self.page else {
+            return Vec::new();
+        };
+        let mut hits: Vec<_> = page
+            .items
+            .iter()
+            .filter_map(|r| {
+                let rank = crate::views::search_rank(&r.name, query)?;
+                Some((std::cmp::Reverse(rank), r.name.clone(), r.summary.clone()))
+            })
+            .collect();
+        hits.sort_unstable();
+        hits.into_iter().take(3).map(|(_, name, summary)| (name, summary)).collect()
+    }
+
     pub fn fixture(&mut self, catalog: CatalogPage, installed: Vec<String>) {
         self.page = Some(Ok(catalog));
         self.installed = Some(installed);
@@ -37,23 +76,10 @@ impl Extensions {
         if cfg!(target_arch = "wasm32") {
             return;
         }
-        if self.page.is_none() && self.pending.is_none() {
-            match backend.extension_catalog(self.offset) {
-                Ok(rx) => self.pending = Some(rx),
-                Err(message) => self.page = Some(Err(message)),
-            }
-        }
-        if let Some(rx) = &self.pending {
-            match rx.try_recv() {
-                Ok(result) => self.page = Some(result),
-                Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    ui.spinner();
-                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
-                    return;
-                }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.page = Some(Err(tl!("Connection lost").to_owned())),
-            }
-            self.pending = None;
+        self.load(ui.ctx(), backend);
+        if self.pending.is_some() {
+            ui.spinner();
+            return;
         }
         let Some(Ok(page)) = &self.page else {
             if let Some(Err(message)) = &self.page {
@@ -64,61 +90,121 @@ impl Extensions {
             }
             return;
         };
-        ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text(tl!("Filter extensions"))).accessible_name(tl!("Filter extensions"));
+        ui.horizontal_wrapped(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text(tl!("Filter extensions"))).accessible_name(tl!("Filter extensions"));
+            ui.toggle_value(&mut self.filters_open, tl!("Filters"));
+            if self.filters_open {
+                ui.checkbox(&mut self.official_only, tl!("ArtCraft"));
+                let kinds: std::collections::BTreeSet<_> = page.items.iter().map(|p| p.details.kind.as_str()).filter(|s| !s.is_empty()).collect();
+                egui::ComboBox::from_id_salt("extension-kind")
+                    .selected_text(if self.kind.is_empty() { tl!("All") } else { &self.kind })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.kind, String::new(), tl!("All"));
+                        for kind in kinds {
+                            ui.selectable_value(&mut self.kind, kind.to_string(), kind);
+                        }
+                    })
+                    .response
+                    .accessible_name(tl!("Filters"));
+            }
+        });
         let filter = self.filter.trim().to_lowercase();
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            let listings = page.items.iter().filter(|p| {
+        let visible: Vec<_> = page
+            .items
+            .iter()
+            .filter(|p| {
                 (!self.installed_only || self.installed.as_ref().is_some_and(|ids| ids.contains(&p.path_slug)))
+                    && (!self.official_only || p.details.official)
+                    && (self.kind.is_empty() || self.kind == p.details.kind)
                     && (p.name.to_lowercase().contains(&filter)
                         || p.namespace.display_name.to_lowercase().contains(&filter)
                         || p.compatibility.iter().any(|c| c.host.to_lowercase().contains(&filter)))
-            });
-            let mut visible = false;
+            })
+            .collect();
+        let h = ui.available_height();
+        egui::ScrollArea::vertical().max_height((h - 42.0).max(32.0)).id_salt("extension-list").show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            if visible.is_empty() {
+                ui.label(tl!("No matching extensions"));
+                return;
+            }
             if self.installed_only {
-                for listing in listings {
-                    visible = true;
-                    egui::Frame::new().stroke(t.hairline()).inner_margin(12).show(ui, |ui| {
+                for item in visible {
+                    egui::Frame::new().fill(t.surface).stroke(t.hairline()).inner_margin(16).show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.horizontal_wrapped(|ui| {
-                            ui.strong(&listing.name);
-                            ui.label(&listing.summary);
-                            ui.label(&listing.namespace.display_name);
-                            for host in &listing.compatibility {
-                                ui.label(&host.host);
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.set_width(ui.available_width() * 0.40);
+                                ui.strong(&item.name);
+                                ui.small(&item.summary);
+                            });
+                            ui.vertical(|ui| {
+                                ui.set_width(240.0_f32.min(ui.available_width() * 0.4));
+                                for host in &item.compatibility {
+                                    ui.small(&host.host);
+                                }
+                            });
+                            ui.label(item.details.version.as_deref().unwrap_or_default());
+                            if let Some(rating) = item.details.rating_average {
+                                ui.small(format!("{rating:.1} / 5"));
                             }
                         });
                     });
                 }
-                if !visible {
-                    ui.label(tl!("No matching extensions"));
-                }
                 return;
             }
-            let columns = ((ui.available_width() + 20.0) / 380.0).floor().clamp(1.0, 6.0) as usize;
-            let listings: Vec<_> = listings.collect();
-            for row in listings.chunks(columns) {
-                ui.columns(columns, |cells| {
-                    for (cell, listing) in cells.iter_mut().zip(row) {
-                        visible = true;
-                        egui::Frame::new().stroke(t.hairline()).inner_margin(16).show(cell, |ui| {
-                            ui.set_min_width(ui.available_width());
-                            ui.label(RichText::new(&listing.name).strong());
-                            ui.label(&listing.summary);
-                            for host in &listing.compatibility {
-                                ui.label(&host.host);
-                            }
-                            ui.label(fmt(tl!("by {name}"), &[("name", &listing.namespace.display_name)]));
-                            if let Some(url) = listing.project_page()
-                                && ui.link("craft.ing ↗").accessible_name(format!("{} · craft.ing", listing.name)).clicked()
-                            {
-                                widgets::open_external_link(ui.ctx(), &url);
+            let cols = ((ui.available_width() + 20.0) / 420.0).floor().clamp(1.0, 6.0) as usize;
+            if filter.is_empty()
+                && cols > 1
+                && let Some(spotlight) = visible.first()
+            {
+                ui.horizontal_top(|ui| {
+                    let width = ui.available_width();
+                    ui.vertical(|ui| {
+                        ui.set_width(width * 0.64 - 10.0);
+                        Self::card(ui, spotlight, 160.0, &t);
+                    });
+                    ui.vertical(|ui| {
+                        ui.set_width(width * 0.36 - 10.0);
+                        egui::Frame::new().fill(t.surface).stroke(t.hairline()).inner_margin(16).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.set_min_height(160.0);
+                            ui.strong(tl!("Top rated"));
+                            let mut ranked = visible.clone();
+                            ranked.sort_by(|a, b| {
+                                b.details.rating_average.unwrap_or_default().total_cmp(&a.details.rating_average.unwrap_or_default())
+                            });
+                            for item in ranked.into_iter().filter(|item| item.details.rating_average.is_some()).take(4) {
+                                ui.horizontal(|ui| {
+                                    ui.label(&item.name);
+                                    ui.small(format!("{:.1} / 5", item.details.rating_average.unwrap_or_default()));
+                                });
                             }
                         });
+                    });
+                });
+                ui.add_space(12.0);
+                let hosts: std::collections::BTreeSet<_> = visible.iter().flat_map(|p| p.compatibility.iter().map(|c| c.host.as_str())).collect();
+                if !hosts.is_empty() {
+                    ui.strong(tl!("Browse by Craft app"));
+                    ui.horizontal_wrapped(|ui| {
+                        for host in hosts.iter().take(8) {
+                            if ui.button(*host).clicked() {
+                                self.filter = host.to_string();
+                            }
+                        }
+                    });
+                }
+            }
+            ui.add_space(8.0);
+            ui.strong(tl!("New on craft.ing"));
+            for row in visible.chunks(cols) {
+                ui.columns(cols, |cells| {
+                    for (cell, item) in cells.iter_mut().zip(row) {
+                        Self::card(cell, item, 120.0, &t);
                     }
                 });
-            }
-            if !visible {
-                ui.label(tl!("No matching extensions"));
+                ui.add_space(10.0);
             }
         });
         let next = page.next_offset.filter(|n| *n > self.offset);
@@ -133,6 +219,31 @@ impl Extensions {
                 self.offset = next;
                 self.page = None;
             }
+        });
+    }
+    fn card(ui: &mut Ui, item: &artcraft_launcher_core::extensions::Listing, height: f32, t: &Tokens) {
+        egui::Frame::new().fill(t.surface).stroke(t.hairline()).inner_margin(16).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.set_min_height(height);
+            ui.strong(&item.name);
+            ui.label(&item.summary);
+            ui.small(fmt(tl!("by {name}"), &[("name", &item.namespace.display_name)]));
+            ui.horizontal_wrapped(|ui| {
+                for host in &item.compatibility {
+                    ui.small(&host.host);
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.small(&item.details.kind);
+                if let Some(version) = &item.details.version {
+                    ui.small(version);
+                }
+                if let Some(url) = item.project_page()
+                    && ui.link("craft.ing ↗").accessible_name(format!("{} · craft.ing", item.name)).clicked()
+                {
+                    widgets::open_external_link(ui.ctx(), &url);
+                }
+            });
         });
     }
 }
