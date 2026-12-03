@@ -58,6 +58,22 @@ enum Installed {
     Gone,
 }
 
+/// The notice an install from the grid leaves, in English; the grid translates it when it draws it.
+fn notice(result: Result<Installed, String>) -> Option<String> {
+    match result {
+        Ok(Installed::Done) => None,
+        Ok(Installed::CopyRefused) => Some("Installed for the Craft apps only: the copy into the system font folder was refused".to_owned()),
+        Ok(Installed::Gone) => Some("The font is no longer installed, so it was not shared".to_owned()),
+        Err(error) => Some(error),
+    }
+}
+
+/// Draws a notice from [`notice`] in the language the UI is drawn in.
+fn show_notice(ui: &mut Ui, message: &str) {
+    let response = ui.label(crate::i18n::t(message));
+    ui.ctx().accesskit_node_builder(response.id, |node| node.set_live(egui::accesskit::Live::Polite));
+}
+
 /// The folders among the store's installed `families` that hold the index family whose folder
 /// in the store is `dir`. A folder of another source can end in the same path (`<source>/abel`
 /// beside google/fonts' `abel`); the store root is the shallowest folder holding `dir`, so only
@@ -377,20 +393,13 @@ impl FontGrid {
         if let Some((_, rx)) = &self.job {
             match rx.try_recv() {
                 Ok(result) => {
-                    self.message = match result {
-                        Ok(Installed::Done) => None,
-                        Ok(Installed::CopyRefused) => {
-                            Some(tl!("Installed for the Craft apps only: the copy into the system font folder was refused").to_owned())
-                        }
-                        Ok(Installed::Gone) => Some(tl!("The font is no longer installed, so it was not shared").to_owned()),
-                        Err(error) => Some(error),
-                    };
+                    self.message = notice(result);
                     self.job = None;
                     catalog.scan_in_background();
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.job = None;
-                    self.message = Some(tl!("Connection lost").to_owned());
+                    self.message = Some("Connection lost".to_owned());
                 }
                 Err(mpsc::TryRecvError::Empty) => {}
             }
@@ -446,8 +455,7 @@ impl FontGrid {
             });
         });
         if let Some(message) = &self.message {
-            let response = ui.label(message);
-            ui.ctx().accesskit_node_builder(response.id, |node| node.set_live(egui::accesskit::Live::Polite));
+            show_notice(ui, message);
         }
         let needle = self.query.trim().to_lowercase();
         let mut shown: Vec<_> = self
@@ -649,6 +657,32 @@ mod tests {
         });
         assert_eq!(result, Ok(Installed::CopyRefused), "the refused copy was not reported");
         assert!(!fake.is_available_to_all("Abel", &[]));
+    }
+
+    #[test]
+    fn install_notices_are_kept_in_english() {
+        use egui_kittest::kittest::Queryable;
+        crate::i18n::set_current(crate::i18n::Lang::DE);
+        let refused = notice(Ok(Installed::CopyRefused));
+        let gone = notice(Ok(Installed::Gone));
+        crate::i18n::set_current(crate::i18n::Lang::EN);
+        let english = "Installed for the Craft apps only: the copy into the system font folder was refused";
+        assert_eq!(refused.as_deref(), Some(english), "the notice was translated when it arrived");
+        assert_eq!(gone.as_deref(), Some("The font is no longer installed, so it was not shared"), "the notice was translated when it arrived");
+        let german = crate::i18n::tr(crate::i18n::Lang::DE, english);
+        assert_ne!(german, english, "the German catalog has no row for the notice");
+        let stored = refused.unwrap_or_default();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_context_setup(crate::framework::install_headless)
+            .allow_missing_glyphs()
+            .build_ui(move |ui| show_notice(ui, &stored));
+        harness.run();
+        assert!(harness.query_all_by_label(english).next().is_some(), "the notice was not drawn in English");
+        crate::i18n::set_current(crate::i18n::Lang::DE);
+        harness.run();
+        let drawn = harness.query_all_by_label(german).next().is_some();
+        crate::i18n::set_current(crate::i18n::Lang::EN);
+        assert!(drawn, "the notice did not follow the language change");
     }
 
     #[test]
