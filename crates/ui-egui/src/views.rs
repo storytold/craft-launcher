@@ -591,13 +591,9 @@ impl LauncherUi {
                 self.detail = Some(id.to_string());
             }
         }
-        let border = if focused {
-            Stroke::new(2.0, t.accent_ink)
-        } else if ui.rect_contains_pointer(rect) {
-            Stroke::new(1.0, t.line_strong)
-        } else {
-            t.hairline()
-        };
+        let hover_time = if self.reduce_motion { 0.0 } else { ui.style().animation_time };
+        let hover = ui.ctx().animate_bool_with_time(ui.scope_id().with(("card-hover", id)), ui.rect_contains_pointer(rect), hover_time);
+        let border = if focused { Stroke::new(2.0, t.accent_ink) } else { Stroke::new(1.0, t.hairline().color.lerp_to_gamma(t.line_strong, hover)) };
         ui.painter().rect(rect, CornerRadius::ZERO, t.bg, border, egui::StrokeKind::Inside);
         let icon_rect = Rect::from_min_size(rect.min + vec2(24.0, 24.0), vec2(icon_size, icon_size));
         if let Some(icon) = crate::icons::app_image(ui.ctx(), id, true) {
@@ -606,14 +602,14 @@ impl LauncherUi {
         let icon = ui.interact(icon_rect, ui.scope_id().with(("card-icon", id)), Sense::hover());
         icon.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, fmt(tl!("{name} icon"), &[("name", app.name)])));
 
-        let info = Rect::from_min_max(icon_rect.right_top() + vec2(16.0, 0.0), rect.right_bottom() - vec2(20.0, 60.0));
+        let info = Rect::from_min_max(icon_rect.right_top() + vec2(16.0, 0.0), rect.right_bottom() - vec2(52.0, 54.0));
         let mut identity = ui.new_child(egui::UiBuilder::new().max_rect(info).layout(egui::Layout::top_down(egui::Align::Min)));
         identity.spacing_mut().item_spacing.y = 3.0;
         identity.spacing_mut().interact_size.y = 0.0;
         widgets::wordmark(&mut identity, app, if icon_size > 76.0 { 17.0 } else { 16.0 });
         crate::card_parts::blurb(&mut identity, tr_ctx(current(), app.id, app.tagline), t.muted, 1);
         let byline = fmt(tl!("by {name}"), &[("name", app.publisher)]);
-        identity.add(egui::Label::new(RichText::new(&byline).size(12.0).color(t.ink)).truncate()).on_hover_text(byline);
+        identity.add(egui::Label::new(RichText::new(&byline).size(12.0).color(t.ink)).selectable(false).truncate()).on_hover_text(byline);
         let behind = self.behind_latest(&entry);
         let version = crate::card_parts::strip_version(&entry, &status, behind.as_deref());
         identity.horizontal(|ui| {
@@ -626,10 +622,53 @@ impl LauncherUi {
             }
         });
 
+        let transfer = entry.job.is_some() || entry.paused.is_some();
+        if !transfer {
+            let slot = Rect::from_min_size(rect.right_top() + vec2(-theme::CONTROL_H - 10.0, 10.0), vec2(theme::CONTROL_H, theme::CONTROL_H));
+            let mut menu = ui.new_child(egui::UiBuilder::new().max_rect(slot).layout(egui::Layout::left_to_right(egui::Align::Center)));
+            self.menu(&mut menu, &entry, &status, true, true);
+        }
         let footer = Rect::from_min_size(rect.left_bottom() + vec2(20.0, -16.0 - theme::CONTROL_H), vec2(rect.width() - 40.0, theme::CONTROL_H));
         let mut actions = ui.new_child(egui::UiBuilder::new().max_rect(footer).layout(egui::Layout::left_to_right(egui::Align::Center)));
         actions.spacing_mut().item_spacing.x = 8.0;
-        self.actions_in(&mut actions, &entry, &status, footer.width(), Place::Card);
+        if transfer {
+            self.actions_in(&mut actions, &entry, &status, footer.width(), Place::Card);
+        } else {
+            if self.settings.is_pinned(id) {
+                self.pin_grip(&mut actions, &entry);
+            }
+            if !status.is_installed() {
+                let width = (actions.available_width() - 96.0).max(0.0);
+                actions.allocate_ui_with_layout(vec2(width, theme::CONTROL_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    let (message, _) = model::entry_status_text(&entry, &status, self.caps.manage_apps);
+                    if let Some((size, tip)) = self.card_size(&entry, &status) {
+                        ui.add(egui::Label::new(RichText::new(size).size(12.0).color(t.muted)).truncate().selectable(false)).on_hover_text(tip);
+                    } else {
+                        ui.add(egui::Label::new(RichText::new(message).size(12.0).color(t.muted)).truncate().selectable(false));
+                    }
+                });
+            }
+            let width = actions.available_width();
+            self.primary_button(&mut actions, &entry, id, &status, width, Place::Card);
+        }
+    }
+
+    fn card_size(&self, entry: &AppEntry, status: &AppStatus) -> Option<(String, String)> {
+        (entry.job.is_none()
+            && entry.paused.is_none()
+            && matches!(self.primary_action(entry, status), Primary::Install | Primary::Update(_) | Primary::Download(_)))
+        .then(|| {
+            let sizes = self.download_sizes(entry);
+            if sizes.iter().any(|(_, size)| *size == 0) {
+                return None;
+            }
+            let (_, bytes) = sizes.first()?;
+            let (min, max) = sizes.iter().fold((*bytes, *bytes), |(min, max), (_, size)| (min.min(*size), max.max(*size)));
+            let size =
+                if min == max { widgets::human_bytes(min) } else { format!("{} – {}", widgets::human_bytes(min), widgets::human_bytes(max)) };
+            Some((size, Self::sizes_text(&sizes)))
+        })
+        .flatten()
     }
 
     // ---- table ---------------------------------------------------------------------------
@@ -655,9 +694,9 @@ impl LauncherUi {
                 .vscroll(false)
                 .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
                 .column(Column::remainder().at_least(220.0).clip(true))
-                .column(Column::exact(176.0))
-                .column(Column::exact(150.0))
-                .column(Column::exact(132.0))
+                .column(Column::exact(145.0))
+                .column(Column::exact(134.0))
+                .column(Column::exact(108.0))
                 .column(Column::exact(104.0))
                 .column(Column::exact(206.0 + grip_w + pin_w))
                 .header(42.0, |header| self.table_header(header, &mut sort_clicked, &t, span, clip))
