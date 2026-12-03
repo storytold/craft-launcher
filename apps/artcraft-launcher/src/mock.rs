@@ -72,6 +72,15 @@ struct Preferences {
     general: General,
     updates: UpdatePrefs,
     appearance: Appearance,
+    #[serde(rename = "aiAgents")]
+    ai_agents: Agents,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Agents {
+    enabled: bool,
+    added_clients: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -118,6 +127,7 @@ enum Transfer {
 
 #[derive(Default)]
 struct PreviewBackend {
+    agents: artcraft_launcher_core::protocol::McpAgents,
     releases: BTreeMap<String, Release>,
     progress: BTreeMap<String, u64>,
     running: BTreeMap<String, std::time::Instant>,
@@ -254,6 +264,22 @@ impl Backend for PreviewBackend {
                 self.progress.remove(&app);
                 self.events.push(Event::Paused { app: app.clone(), download: None });
                 self.events.push(Event::JobFinished { app, result: Err(artcraft_launcher_core::protocol::CANCELLED.into()) });
+            }
+            Command::McpState => self.events.push(Event::Mcp { agents: self.agents.clone() }),
+            Command::McpSetAgents { enabled } => {
+                self.agents.enabled = enabled;
+                if !enabled {
+                    for row in &mut self.agents.clients {
+                        row.added = false;
+                    }
+                }
+                self.events.push(Event::Mcp { agents: self.agents.clone() });
+            }
+            Command::McpSetClient { client, added } if self.agents.enabled => {
+                if let Some(row) = self.agents.clients.iter_mut().find(|row| row.client == client) {
+                    row.added = added;
+                }
+                self.events.push(Event::Mcp { agents: self.agents.clone() });
             }
             Command::Uninstall { app } => self.events.push(Event::Detected { app, installed: None }),
             Command::ListVersions { app } => {
@@ -453,25 +479,29 @@ fn run(path: &Path, route: Option<String>, capture: Option<PathBuf>) -> Result<(
     use artcraft_launcher_core::extensions::{CatalogPage, Compatibility, Listing, Publisher};
     use artcraft_launcher_core::protocol::{McpAgents, McpClient, McpClientState};
     let installed_count = backend.events.iter().filter(|e| matches!(e, Event::Detected { installed: Some(_), .. })).count();
-    backend.events.push(Event::Mcp {
-        agents: McpAgents {
-            flag_on: true,
-            enabled: true,
-            gateway_found: true,
-            apps: installed_count,
-            gateway: Some("craft-ai-mcp".into()),
-            clients: [(McpClient::ClaudeDesktop, "Claude"), (McpClient::Cursor, "Cursor")]
-                .into_iter()
-                .map(|(client, name)| McpClientState {
-                    client,
-                    name: name.into(),
-                    installed: true,
-                    added: client == McpClient::ClaudeDesktop,
-                    restartable: false,
-                })
-                .collect(),
-        },
-    });
+    backend.agents = McpAgents {
+        flag_on: true,
+        enabled: prefs.ai_agents.enabled,
+        gateway_found: true,
+        apps: installed_count,
+        gateway: Some("craft-ai-mcp".into()),
+        clients: [
+            (McpClient::ClaudeDesktop, "Claude"),
+            (McpClient::ClaudeCode, "Claude Code"),
+            (McpClient::Cursor, "Cursor"),
+            (McpClient::LmStudio, "LM Studio"),
+        ]
+        .into_iter()
+        .map(|(client, name)| McpClientState {
+            client,
+            name: name.into(),
+            installed: true,
+            added: prefs.ai_agents.enabled && prefs.ai_agents.added_clients.iter().any(|added| added == name),
+            restartable: false,
+        })
+        .collect(),
+    };
+    backend.events.push(Event::Mcp { agents: backend.agents.clone() });
     let installed = fixture.extensions.iter().filter(|item| item.installed).map(|item| item.id.clone()).collect();
     let catalog = CatalogPage {
         next_offset: None,

@@ -232,6 +232,20 @@ impl LauncherUi {
                         }
                     });
                 }
+                if self.settings_category == Agents {
+                    sheet::panel(ui, tl!("Copy JSON"), |ui| {
+                        if let Some(gateway) = self.mcp_agents.gateway.as_deref() {
+                            let snippet = mcp_config(McpConfigFormat::Json, gateway);
+                            ui.add(egui::Label::new(RichText::new(&snippet).small()).wrap());
+                            if widgets::button(ui, tl!("Copy JSON"), Kind::Secondary, ui.available_width()).clicked() {
+                                ui.ctx().copy_text(snippet);
+                            }
+                        }
+                        ui.separator();
+                        ui.label(tl!("Apps agents can reach: {count}").replace("{count}", &self.mcp_agents.apps.to_string()));
+                    });
+                    return;
+                }
                 if self.settings_category == Appearance {
                     sheet::panel(ui, "ThemeCraft", |ui| {
                         let t = Tokens::get(ui.ctx());
@@ -773,25 +787,60 @@ impl LauncherUi {
     /// One MCP client: its name, and Add or Remove (or "Not installed" when it isn't). Add is
     /// offered only while the gateway is there to add.
     fn draw_client_row(&mut self, ui: &mut Ui, t: &Tokens, c: &McpClientState, can_add: bool) {
-        ui.horizontal(|ui| {
-            ui.label(c.name.as_str());
-            if c.added {
-                ui.label(RichText::new(tl!("Added")).size(12.0).color(t.muted));
-                if ui.button(tl!("Remove")).clicked() {
-                    self.act_command(Command::McpSetClient { client: c.client, added: false });
-                    self.mcp_restart_offer = None;
+        if crate::views::wide_header(ui.ctx()) {
+            let icon = match c.client {
+                artcraft_launcher_core::protocol::McpClient::ClaudeDesktop | artcraft_launcher_core::protocol::McpClient::ClaudeCode => {
+                    egui::include_image!("../../../assets/agent-logos/claude.png")
                 }
-            } else if c.installed && can_add {
-                if ui.button(tl!("Add")).clicked() {
-                    self.act_command(Command::McpSetClient { client: c.client, added: true });
-                    if c.restartable {
-                        self.mcp_restart_offer = Some(c.client);
+                artcraft_launcher_core::protocol::McpClient::Cursor => egui::include_image!("../../../assets/agent-logos/cursor.png"),
+                artcraft_launcher_core::protocol::McpClient::LmStudio => egui::include_image!("../../../assets/agent-logos/lmstudio.png"),
+            };
+            egui::Frame::new().fill(t.surface).stroke(t.hairline()).inner_margin(10).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.add(egui::Image::new(icon).fit_to_exact_size(vec2(28.0, 28.0)).tint(t.ink));
+                    ui.vertical(|ui| {
+                        ui.strong(&c.name);
+                        ui.small(if c.added {
+                            tl!("Added")
+                        } else if c.installed {
+                            tl!("Installed")
+                        } else {
+                            tl!("Not installed")
+                        });
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if c.added || c.installed && can_add {
+                            let label = if c.added { tl!("Remove") } else { tl!("Add") };
+                            if widgets::button(ui, label, Kind::Secondary, 100.0).clicked() {
+                                self.act_command(Command::McpSetClient { client: c.client, added: !c.added });
+                                self.mcp_restart_offer = (!c.added && c.restartable).then_some(c.client);
+                            }
+                        }
+                    });
+                });
+            });
+        } else {
+            ui.horizontal(|ui| {
+                ui.label(c.name.as_str());
+                if c.added {
+                    ui.label(RichText::new(tl!("Added")).size(12.0).color(t.muted));
+                    if ui.button(tl!("Remove")).clicked() {
+                        self.act_command(Command::McpSetClient { client: c.client, added: false });
+                        self.mcp_restart_offer = None;
                     }
+                } else if c.installed && can_add {
+                    if ui.button(tl!("Add")).clicked() {
+                        self.act_command(Command::McpSetClient { client: c.client, added: true });
+                        if c.restartable {
+                            self.mcp_restart_offer = Some(c.client);
+                        }
+                    }
+                } else if !c.installed {
+                    ui.label(RichText::new(tl!("Not installed")).size(12.0).color(t.muted));
                 }
-            } else if !c.installed {
-                ui.label(RichText::new(tl!("Not installed")).size(12.0).color(t.muted));
-            }
-        });
+            });
+        }
         // A client reads its MCP servers only when it starts: right after adding, say so and offer
         // to do the restart, which people otherwise miss.
         if c.added && c.restartable && self.mcp_restart_offer == Some(c.client) {
