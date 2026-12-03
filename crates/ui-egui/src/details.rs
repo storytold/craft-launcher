@@ -209,7 +209,7 @@ impl LauncherUi {
                     let fixed = wide && interior.height() >= 480.0;
                     let scroll_id = ("details-scroll", id, self.detail_tab as u8);
                     let state = egui::scroll_area::State::load(ctx, ui.make_persistent_id(scroll_id));
-                    let compact = fixed && state.is_some_and(|s| s.offset().y > 32.0);
+                    let compact = fixed && state.is_some_and(|s| s.clamped_offset().y > 32.0);
                     if fixed {
                         if compact {
                             egui::Frame::new().inner_margin(16).show(ui, |ui| {
