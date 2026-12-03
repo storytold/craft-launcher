@@ -1655,11 +1655,62 @@ fn wide_table_keeps_update_open_and_menu_in_the_row() {
     let open = h.get_by_label(KEEP_PHOTOCRAFT).rect();
     let update = h.get_by_label("Update to 0.5.0").rect();
     let menu = h.get_by_label("More actions for PhotoCraft").rect();
-    assert!(update.right() < open.left() && open.right() < menu.left());
+    let pin = h.get_by_label("Pin PhotoCraft to top").rect();
+    assert!(update.right() < open.left() && open.right() < pin.left() && pin.right() < menu.left());
     assert!((open.center().y - menu.center().y).abs() < 1.0);
     h.get_by_label(KEEP_PHOTOCRAFT).click();
     h.run_steps(2);
     assert_eq!(launches_and_installs(&sent, "photocraft"), (1, 0));
+}
+
+fn unavailable_community_apps(view: ViewMode) -> Harness<'static, Option<LauncherUi>> {
+    let mut ev = events();
+    for id in ["mailcraft", "notecraft"] {
+        let mut incompatible = release(id, "1.0", NOW);
+        incompatible.assets.clear();
+        ev.push(Event::Latest { app: id.into(), latest: LatestRelease::Found(incompatible), from: Origin::ArtCraftApi });
+    }
+    let (mut h, _) = harness_with(ev, view, egui::Theme::Dark, true, 1.0);
+    h.set_size(egui::vec2(1280.0, 900.0));
+    h.run_steps(6);
+    let ctx = h.ctx.clone();
+    h.state_mut().as_mut().unwrap().preview_route(&ctx, "/apps?origin=community").unwrap();
+    h.run_steps(4);
+    h
+}
+
+#[test]
+fn unavailable_grid_buttons_share_the_card_footer_inset() {
+    let mut h = unavailable_community_apps(ViewMode::Grid);
+    use artcraft_launcher_ui_egui::settings::IconSize;
+    for (width, size) in [(1280.0, IconSize::Large), (1440.0, IconSize::Medium), (1280.0, IconSize::Small)] {
+        h.state_mut().as_mut().unwrap().settings.icon_size = size;
+        h.set_size(egui::vec2(width, 900.0));
+        h.run_steps(4);
+        for app in ["MailCraft", "NoteCraft"] {
+            let card = h.get_by_label(&format!("{app} details")).rect();
+            let action = h.get_all_by_label("Not available").find(|n| card.contains(n.rect().center())).unwrap().rect();
+            let status = h.get_all_by_label("Not available here").find(|n| card.contains(n.rect().center())).unwrap().rect();
+            let menu = h.get_by_label(&format!("More actions for {app}")).rect();
+            assert!((action.right() - menu.right()).abs() < 1.0, "{app}: footer and menu should align");
+            let left = status.left() - card.left();
+            let right = card.right() - action.right();
+            assert!(left > 0.0 && (right - left).abs() < 1.0, "{app} at {width}: left {left}, right {right}");
+        }
+    }
+}
+
+#[test]
+fn unavailable_table_rows_keep_the_menu_inside_the_action_column() {
+    let h = unavailable_community_apps(ViewMode::Table);
+    let edge = h.get_all_by_label("Actions").next().unwrap().rect().right();
+    for app in ["MailCraft", "NoteCraft"] {
+        let menu = h.get_by_label(&format!("More actions for {app}")).rect();
+        let pin = h.get_by_label(&format!("Pin {app} to top")).rect();
+        let unavailable = h.get_all_by_label("Not available").find(|node| (node.rect().center().y - menu.center().y).abs() < 1.0).unwrap();
+        assert!(unavailable.rect().right() < pin.left() && pin.right() < menu.left());
+        assert!((menu.right() - edge).abs() <= 1.0, "{app}: {menu:?} extends past column edge {edge}");
+    }
 }
 
 #[test]
@@ -1724,6 +1775,21 @@ fn the_backends_installability_answer_decides_an_update() {
     h.get_by_label_contains("0.4.1 · latest 0.5.0").hover();
     h.run_steps(4);
     h.get_by_label_contains(OUT_OF_REACH_TIP);
+}
+
+#[test]
+/// In the wide toolbar the button reads "Update all", so its accessible name starts with those
+/// words when one app has an update, and a voice-control user can say what they see.
+fn the_wide_update_all_button_is_named_by_its_visible_label() {
+    let ev = no_photocraft_download_here(events());
+    let (mut h, sent) = harness_with(ev, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+    h.set_size(egui::vec2(1440.0, 900.0));
+    h.run_steps(8);
+    assert!(h.query_by_label("Update 1 app").is_none(), "the wide toolbar shows Update all");
+    sent.borrow_mut().clear();
+    h.get_by_label("Update all (1)").click();
+    h.run_steps(2);
+    assert!(!sent.borrow().is_empty(), "the button starts the update");
 }
 
 /// The tooltip on the note beside a copy behind a release it can't take.
@@ -2343,6 +2409,145 @@ fn escape_cancels_pin_drag_and_restores_order() {
 }
 
 #[test]
+/// The search popup finds apps the page's filter leaves out: with Installed chosen, searching
+/// for an app that is not installed still offers it.
+fn search_popup_finds_apps_outside_the_page_filter() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    {
+        let ui = h.state_mut().as_mut().unwrap();
+        ui.settings.filter = artcraft_launcher_ui_egui::settings::Filter::Installed;
+        assert!(!ui.visible_ids_for_test().contains(&"deckcraft"));
+    }
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text("DeckCraft");
+    h.run_steps(3);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: DeckCraft");
+    // The query that found it does not hide the installed apps behind the drawer.
+    assert!(!h.state().as_ref().unwrap().visible_ids_for_test().is_empty());
+}
+
+#[test]
+/// An app the user hid stays out of search unless the Hidden list is the page's filter.
+fn search_popup_only_finds_hidden_apps_in_the_hidden_filter() {
+    use artcraft_launcher_ui_egui::settings::Filter;
+    for filter in [Filter::All, Filter::Installed, Filter::Updates, Filter::NotInstalled, Filter::Hidden] {
+        let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+        h.run_steps(4);
+        {
+            let ui = h.state_mut().as_mut().unwrap();
+            ui.settings.hidden.insert("deckcraft".into());
+            ui.settings.filter = filter;
+        }
+        h.run_steps(2);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+        h.run_steps(2);
+        h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text("DeckCraft");
+        h.run_steps(3);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(4);
+        assert_eq!(
+            h.query_all_by_role_and_label(egui::accesskit::Role::Dialog, "App details: DeckCraft").count(),
+            usize::from(filter == Filter::Hidden)
+        );
+    }
+}
+
+#[test]
+/// A drawer opened from search on an app outside the page's filter steps through the whole
+/// catalog, back and forth, until it closes; a drawer opened from the page steps through the page.
+fn search_popup_drawer_keeps_catalog_navigation_until_closed() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    let (outside, inside, visible) = {
+        let ui = h.state_mut().as_mut().unwrap();
+        let all = ui.visible_ids_for_test();
+        ui.settings.filter = artcraft_launcher_ui_egui::settings::Filter::Installed;
+        let visible = ui.visible_ids_for_test();
+        let apps: Vec<_> = artcraft_launcher_core::hosted_catalog::apps()
+            .iter()
+            .filter(|app| all.contains(&app.id) && AppDetails::by_id(app.id).is_some())
+            .collect();
+        let (outside, inside) = apps
+            .iter()
+            .zip(apps.iter().cycle().skip(1))
+            .find(|(a, b)| !visible.contains(&a.id) && visible.contains(&b.id))
+            .map(|(a, b)| (*a, *b))
+            .unwrap();
+        (outside, inside, visible)
+    };
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text(outside.name);
+    h.run_steps(3);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(12);
+    h.get_by_role_and_label(egui::accesskit::Role::Dialog, &format!("App details: {}", outside.name));
+    h.get_by_label("Next app").click();
+    h.run_steps(12);
+    h.get_by_role_and_label(egui::accesskit::Role::Dialog, &format!("App details: {}", inside.name));
+    h.get_by_label("Previous app").click();
+    h.run_steps(12);
+    h.get_by_role_and_label(egui::accesskit::Role::Dialog, &format!("App details: {}", outside.name));
+    h.get_by_label("Close (Esc)").click();
+    h.run_steps(30);
+    let first = artcraft_launcher_core::CraftApp::by_id(visible[0]).unwrap();
+    let second = artcraft_launcher_core::CraftApp::by_id(visible[1]).unwrap();
+    h.get_by_label(&format!("{} details", first.name)).click();
+    h.run_steps(12);
+    h.get_by_label("Next app").click();
+    h.run_steps(12);
+    h.get_by_role_and_label(egui::accesskit::Role::Dialog, &format!("App details: {}", second.name));
+}
+
+#[test]
+/// Hiding the app a search-opened drawer shows keeps Previous and Next, and neither offers the
+/// hidden app again.
+fn search_popup_drawer_keeps_neighbours_after_hiding_its_app() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    let (outside, inside) = {
+        let ui = h.state_mut().as_mut().unwrap();
+        let all = ui.visible_ids_for_test();
+        ui.settings.filter = artcraft_launcher_ui_egui::settings::Filter::Installed;
+        let visible = ui.visible_ids_for_test();
+        let apps: Vec<_> = artcraft_launcher_core::hosted_catalog::apps()
+            .iter()
+            .filter(|app| all.contains(&app.id) && AppDetails::by_id(app.id).is_some())
+            .collect();
+        apps.iter()
+            .zip(apps.iter().cycle().skip(1))
+            .find(|(a, b)| !visible.contains(&a.id) && visible.contains(&b.id))
+            .map(|(a, b)| (*a, *b))
+            .unwrap()
+    };
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text(outside.name);
+    h.run_steps(3);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(12);
+    h.get_by_role_and_label(egui::accesskit::Role::Dialog, &format!("App details: {}", outside.name));
+    h.state_mut().as_mut().unwrap().settings.hidden.insert(outside.id.to_string());
+    h.run_steps(4);
+    assert_eq!(h.query_all_by_label("Previous app").count(), 1);
+    assert_eq!(h.query_all_by_label("Next app").count(), 1);
+    h.get_by_label("Next app").click();
+    h.run_steps(12);
+    h.get_by_role_and_label(egui::accesskit::Role::Dialog, &format!("App details: {}", inside.name));
+    h.get_by_label("Previous app").click();
+    h.run_steps(12);
+    let outside_dialog = format!("App details: {}", outside.name);
+    assert_eq!(h.query_all_by_role_and_label(egui::accesskit::Role::Dialog, &outside_dialog).count(), 0);
+}
+
+#[test]
 /// Escape still restores pin order when search hides every app (grid/table never run).
 fn escape_cancels_pin_drag_with_empty_results() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
@@ -2453,6 +2658,63 @@ fn pin_drag_accepts_the_table_grip_column() {
     h.run_steps(2);
     assert_eq!(h.state().as_ref().unwrap().settings.pinned, ["lightcraft", "wordcraft", "photocraft"]);
     assert!(!h.state().as_ref().unwrap().pin_dragging_for_test());
+}
+
+#[test]
+/// The wide table (a window 1200 points or wider) also reorders pinned apps by dragging a grip
+/// onto another pinned row.
+fn pin_drag_reorders_rows_in_the_wide_table() {
+    let (mut h, _) = harness(ViewMode::Table, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1300.0, 1200.0));
+    h.run_steps(6);
+    h.state_mut().as_mut().unwrap().settings.pinned = vec!["photocraft".into(), "lightcraft".into(), "wordcraft".into()];
+    h.run_steps(4);
+    h.get_by_label("Installed");
+    let from = h.get_by_label("Reorder PhotoCraft").rect().center();
+    let target = h.get_by_label("Reorder WordCraft").rect();
+    h.hover_at(from);
+    h.run_steps(2);
+    h.drag_at(from);
+    h.run_steps(2);
+    h.hover_at(from + egui::vec2(0.0, -8.0));
+    h.run_steps(2);
+    assert!(h.state().as_ref().unwrap().pin_dragging_for_test());
+    // Release in the lower half of WordCraft's row, on its grip.
+    h.drop_at(egui::pos2(target.center().x, target.bottom() - 2.0));
+    h.run_steps(2);
+    assert_eq!(h.state().as_ref().unwrap().settings.pinned, ["lightcraft", "wordcraft", "photocraft"]);
+    assert!(!h.state().as_ref().unwrap().pin_dragging_for_test());
+}
+
+#[test]
+/// A wide-table row cannot move between the Installed and Not installed sections, so a drop on the
+/// other section leaves the pins as they were, while a drop within Not installed reorders them.
+fn pin_drag_in_the_wide_table_stays_within_its_section() {
+    for (pins, from, onto, expected) in [
+        (["photocraft", "pdfcraft"], "PhotoCraft", "PdfCraft", ["photocraft", "pdfcraft"]),
+        (["pdfcraft", "photocraft"], "PdfCraft", "PhotoCraft", ["pdfcraft", "photocraft"]),
+        (["pdfcraft", "cadcraft"], "PdfCraft", "CADCraft", ["cadcraft", "pdfcraft"]),
+    ] {
+        let (mut h, _) = harness(ViewMode::Table, egui::Theme::Dark, true);
+        h.set_size(egui::vec2(1300.0, 1200.0));
+        h.run_steps(6);
+        let pins: Vec<String> = pins.iter().map(|p| p.to_string()).collect();
+        h.state_mut().as_mut().unwrap().settings.pinned = pins;
+        h.run_steps(4);
+        let start = h.get_by_label(&format!("Reorder {from}")).rect().center();
+        let target = h.get_by_label(&format!("Reorder {onto}")).rect();
+        h.hover_at(start);
+        h.run_steps(2);
+        h.drag_at(start);
+        h.run_steps(2);
+        h.hover_at(start + egui::vec2(0.0, -8.0));
+        h.run_steps(2);
+        assert!(h.state().as_ref().unwrap().pin_dragging_for_test(), "{from}: grip starts drag");
+        h.drop_at(egui::pos2(target.center().x, target.bottom() - 2.0));
+        h.run_steps(2);
+        assert_eq!(h.state().as_ref().unwrap().settings.pinned, expected, "{from} dropped on {onto}");
+        assert!(!h.state().as_ref().unwrap().pin_dragging_for_test());
+    }
 }
 
 #[test]
@@ -4328,6 +4590,24 @@ fn assert_header_at_width(h: &mut Harness<'_, Option<LauncherUi>>, bar: artcraft
 }
 
 #[test]
+fn mac_header_leaves_a_gutter_after_settings() {
+    let (mut h, _) = harness_with_title_bar(events(), ViewMode::Grid, egui::Theme::Dark, true, 1.0, artcraft_launcher_ui_egui::TitleBar::MacOs);
+    for width in [1440.0, 1280.0, 1200.0, 1600.0] {
+        h.set_size(egui::vec2(width, 900.0));
+        h.run_steps(6);
+        let settings = h.get_by_label("Settings").rect();
+        let view = h.get_by_label("View").rect();
+        assert!((settings.right() - view.right()).abs() <= 2.0, "header and catalog toolbar should share a right edge: {settings:?} {view:?}");
+        let search = h.get_by_label("Search apps").rect();
+        let bell = h.get_by_label("Announcements").rect();
+        let tabs = h.get_by_label("Extensions").rect();
+        let before = search.left() - tabs.right();
+        let after = bell.left() - search.right();
+        assert!(before > 0.0 && (before - after).abs() < 2.0, "at {width} search gutters were {before} and {after}");
+    }
+}
+
+#[test]
 fn narrow_header_keeps_the_view_switch_clear_of_brand_text() {
     use artcraft_launcher_ui_egui::TitleBar;
     for theme in [egui::Theme::Dark, egui::Theme::Light] {
@@ -5640,4 +5920,124 @@ fn extension_host_tiles_work_without_an_editorial_feature() {
     h.get_by_label("photocraft ×").click();
     h.run_steps(3);
     h.get_by_label("Layout");
+}
+
+#[test]
+fn extension_filter_dropdown_picks_a_host_inside_the_filters_popover() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1440.0, 900.0));
+    h.run_steps(4);
+    let ctx = h.ctx.clone();
+    let launcher = h.state_mut().as_mut().expect("launcher");
+    let item = |name: &str, host: &str| {
+        serde_json::json!({"name":name,"summary":"Example","path_slug":name,
+        "namespace":{"handle":"example","display_name":"Example"},"compatibility":[{"host":host}]})
+    };
+    launcher.preview_extensions(
+        serde_json::from_value(serde_json::json!({"items":[item("Proof","photocraft"),item("Layout","figcraft")]})).expect("catalog"),
+        vec![],
+    );
+    launcher.preview_route(&ctx, "/extensions/discover").expect("discovery");
+    h.run_steps(4);
+    h.get_by_label("Filters").click();
+    h.run_steps(3);
+    h.get_by_value("All").click();
+    h.run_steps(3);
+    h.get_by_label("Reset filters");
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "figcraft").click();
+    h.run_steps(3);
+    h.get_by_label("Reset filters");
+    h.get_by_label("figcraft ×");
+    assert!(h.query_by_label("Proof").is_none());
+    h.get(egui_kittest::kittest::By::new().role(egui::accesskit::Role::ComboBox).value("figcraft")).click();
+    h.run_steps(3);
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "photocraft");
+    let outside = egui::pos2(8.0, 892.0);
+    let button =
+        |pressed| egui::Event::PointerButton { pos: outside, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    h.event(egui::Event::PointerMoved(outside));
+    h.run_steps(1);
+    h.event(button(true));
+    h.run_steps(1);
+    h.event(button(false));
+    h.run_steps(3);
+    assert!(h.query_by_label("Reset filters").is_none(), "one click outside both menus closes the popover");
+    h.get_by_label("Filters").click();
+    h.run_steps(3);
+    h.get_by_label("Reset filters");
+    h.state_mut().as_mut().expect("launcher").set_page(artcraft_launcher_ui_egui::Page::Apps);
+    h.run_steps(3);
+    h.state_mut().as_mut().expect("launcher").set_page(artcraft_launcher_ui_egui::Page::Extensions);
+    h.run_steps(3);
+    assert!(h.query_by_label("Reset filters").is_none(), "the popover does not reopen after its page was hidden");
+    h.get(egui_kittest::kittest::By::new().role(egui::accesskit::Role::ComboBox).value("All types")).click();
+    h.run_steps(3);
+    h.get_by_label("Filters").click();
+    h.run_steps(3);
+    h.get_by_label("Reset filters");
+    h.get(egui_kittest::kittest::By::new().role(egui::accesskit::Role::ComboBox).value("figcraft")).click();
+    h.run_steps(3);
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "photocraft").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    h.get_by_label("Reset filters");
+    h.get_by_label("photocraft ×");
+    assert!(!egui::Popup::is_any_open(&h.ctx), "keyboard selection closes only the filter dropdown list");
+    assert!(
+        h.get(egui_kittest::kittest::By::new().role(egui::accesskit::Role::ComboBox).value("photocraft")).is_focused(),
+        "keyboard selection gives the focus back to the filter dropdown"
+    );
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert!(egui::Popup::is_any_open(&h.ctx), "Enter opens the filter dropdown list again");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert!(!egui::Popup::is_any_open(&h.ctx), "Escape closes the filter dropdown list");
+    h.get_by_label("Reset filters");
+    assert!(
+        h.get(egui_kittest::kittest::By::new().role(egui::accesskit::Role::ComboBox).value("photocraft")).is_focused(),
+        "Escape gives the focus back to the filter dropdown"
+    );
+    h.get(egui_kittest::kittest::By::new().role(egui::accesskit::Role::ComboBox).value("All types")).focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert!(egui::Popup::is_any_open(&h.ctx), "the toolbar dropdown opens with the keyboard");
+    assert!(h.query_by_label("Reset filters").is_none(), "opening another popup with the keyboard closes Filters");
+    h.get_by_label("Filters").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    h.get_by_label("Reset filters");
+    assert!(!egui::Popup::is_any_open(&h.ctx), "opening Filters with the keyboard closes the toolbar dropdown");
+}
+
+#[test]
+fn font_filter_dropdown_picks_a_source_inside_the_filters_popover() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1440.0, 900.0));
+    h.run_steps(4);
+    let ctx = h.ctx.clone();
+    let launcher = h.state_mut().as_mut().expect("launcher");
+    launcher.preview_font_library(
+        serde_json::from_value(serde_json::json!([
+            {"family":"Example Local","category":"Serif","stylesCount":1,"variable":false,"source":"Local","script":"Latin"},
+            {"family":"Example Remote","category":"Serif","stylesCount":1,"variable":false,"source":"Remote","script":"Latin"}
+        ]))
+        .expect("font fixture"),
+    );
+    launcher.preview_route(&ctx, "/fonts?view=grid").expect("font grid");
+    h.run_steps(4);
+    h.get_by_label("Filters").click();
+    h.run_steps(3);
+    h.get_by_value("All sources").click();
+    h.run_steps(3);
+    h.get_by_label("Done");
+    h.get_by_label("Remote").click();
+    h.run_steps(3);
+    h.get_by_label("Done").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Favourites · Example Local").is_none());
+    h.get_by_label("Favourites · Example Remote");
 }

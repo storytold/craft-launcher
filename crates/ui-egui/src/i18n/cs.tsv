@@ -581,6 +581,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio pro vinyl, šablony a la
 	No matching extensions	Žádná odpovídající rozšíření
 	Retry	Zkusit znovu
 	Connection lost	Spojení bylo přerušeno
+	Installed for the Craft apps only: the copy into the system font folder was refused	Nainstalováno pouze pro aplikace Craft: kopírování do systémové složky písem bylo odmítnuto
+	The font is no longer installed, so it was not shared	Písmo již není nainstalováno, proto nebylo sdíleno
 	Previous	Předchozí
 	Next	Další
 	General	Obecné
@@ -630,7 +632,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio pro vinyl, šablony a la
 	Themes and presets	Themes and presets
 	Show less	Show less
 	View all	View all
-	Update all	Update all
+	Update all	Aktualizovat vše
 	Sort available: {order}	Sort available: {order}
 	No stable release	No stable release
 	Featured	Featured
@@ -654,3 +656,5 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio pro vinyl, šablony a la
 	Category	Category
 	All types	All types
 	{count} extensions	{count} extensions
+	By {name}	Od {name}
+	Current Version	Nainstalovaná verze
