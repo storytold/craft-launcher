@@ -8,6 +8,7 @@
 #[cfg(target_os = "macos")]
 mod hiding;
 mod logging;
+mod mock;
 mod motion;
 mod settings_file;
 #[cfg(target_os = "macos")]
@@ -40,6 +41,17 @@ fn main() -> ExitCode {
     // First, so the panic report and every start-up warning are recorded (`logging`).
     let logs = logging::install();
     logging::install_panic_hook();
+    let mut cli = std::env::args_os().skip(1);
+    if cli.any(|arg| arg == "--mock-state") {
+        let result = cli.next().ok_or_else(|| "--mock-state needs a fixture path".to_string()).and_then(|path| mock::run(Path::new(&path)));
+        return match result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("ArtCraft Launcher: {message}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     // A copy of the launcher finishing a self-update: no window, log file or single-instance claim.
     #[cfg(windows)]
     if let Some(done) = artcraft_launcher_native::self_update::finish(&std::env::args_os().skip(1).collect::<Vec<_>>()) {

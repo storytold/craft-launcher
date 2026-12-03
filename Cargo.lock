@@ -314,6 +314,8 @@ dependencies = [
  "rfd",
  "ron",
  "serde",
+ "serde_json",
+ "tempfile",
  "tray-icon",
  "winreg",
  "winresource",
