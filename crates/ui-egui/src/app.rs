@@ -1240,6 +1240,12 @@ impl LauncherUi {
             let settings_page = crate::views::wide_header(&ctx) && matches!(self.dialog, Some(Dialog::Settings));
             let width = if settings_page { layout.rail.min(1360.0) } else { layout.rail };
             let rail = egui::Rect::from_center_size(room.center(), egui::vec2(width, room.height()));
+            if !settings_page && !self.nightly.active && self.page == Page::Apps {
+                #[cfg(not(target_arch = "wasm32"))]
+                self.fonts.hidden();
+                self.apps_page(ui, room, rail);
+                return;
+            }
             ui.scope_builder(egui::UiBuilder::new().max_rect(rail), |ui| {
                 if settings_page {
                     ui.add_space(20.0);
@@ -1274,11 +1280,8 @@ impl LauncherUi {
                 #[cfg(not(target_arch = "wasm32"))]
                 self.fonts.hidden();
                 ui.add_space(if library_page { 24.0 } else { 18.0 });
-                if self.page == Page::Extensions {
-                    self.extensions.show(ui, self.backend.as_ref());
-                } else {
-                    self.apps_page(ui);
-                }
+                // The Apps page left above; Fonts returned. Only Extensions is left.
+                self.extensions.show(ui, self.backend.as_ref());
             });
         });
         // Draw the popup over the page but let any modal that opened this frame take precedence.
@@ -1294,34 +1297,68 @@ impl LauncherUi {
     }
 
     /// The Craft App Suite as cards or a table, below the toolbar.
-    fn apps_page(&mut self, ui: &mut egui::Ui) {
+    ///
+    /// The scroll area spans the whole panel (`room`), so its bar runs down the window's right
+    /// edge from just under the header (Jeremy, 03/12), while the cards keep to the centred
+    /// `rail`. The toolbar stays put over the top of that area. Invariant: the cards' clip starts
+    /// below the toolbar, so a card under it neither shows nor takes the pointer, and keyboard
+    /// focus scrolls a card clear of it (egui measures what is visible by that clip).
+    fn apps_page(&mut self, ui: &mut egui::Ui, room: egui::Rect, rail: egui::Rect) {
         let tokens = Tokens::get(ui.ctx());
         let ids = self.visible_ids();
+        // The toolbar is drawn after the cards, so it lies above them for the pointer; until it
+        // has been measured once, a guess of one row keeps the first frame close.
+        let toolbar_key = egui::Id::unique("apps-toolbar-height");
+        let toolbar_h = ui.ctx().data(|d| d.get_temp::<f32>(toolbar_key)).unwrap_or(78.0);
+        let cards_top = (room.top() + toolbar_h).min(room.bottom());
         // The table is wider than a narrow window: let it scroll sideways too.
         let scroll = match self.settings.view {
             ViewMode::Grid => egui::ScrollArea::vertical(),
             ViewMode::Table => egui::ScrollArea::both(),
         };
-        scroll.auto_shrink(false).show(ui, |ui| {
-            // Escape must run even when search/filter leaves no rows (grid/table skipped).
-            self.clear_pin_drag_on_escape(ui);
-            if ids.is_empty() {
-                ui.add_space(40.0);
-                ui.vertical_centered(|ui| {
-                    crate::widgets::hud(ui, tl!("No apps match"), tokens.muted);
-                });
-            } else {
-                match self.settings.view {
-                    ViewMode::Grid => self.grid(ui, &ids),
-                    ViewMode::Table => self.table(ui, &ids),
-                }
-            }
-            ui.add_space(16.0);
-            // The drop targets have seen this frame's pointer: a released drag ends here.
-            if !ui.input(|i| i.pointer.primary_down()) {
-                self.pin_dragging = None;
-            }
+        ui.scope_builder(egui::UiBuilder::new().max_rect(room), |ui| {
+            scroll.id_salt("apps-page").auto_shrink(false).show(ui, |ui| {
+                let mut clip = ui.clip_rect();
+                clip.min.y = clip.min.y.max(cards_top);
+                ui.set_clip_rect(clip);
+                ui.add_space(toolbar_h);
+                let column = egui::Rect::from_min_size(egui::pos2(rail.left(), ui.cursor().top()), egui::vec2(rail.width(), f32::INFINITY));
+                ui.scope_builder(egui::UiBuilder::new().max_rect(column), |ui| self.apps_page_body(ui, &ids, &tokens));
+            });
         });
+        let drawn = ui
+            .scope_builder(egui::UiBuilder::new().max_rect(rail), |ui| {
+                egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top: 24, bottom: 0 }).show(ui, |ui| self.toolbar(ui));
+                ui.add_space(18.0);
+                ui.cursor().top() - rail.top()
+            })
+            .inner;
+        if (drawn - toolbar_h).abs() > 0.5 {
+            ui.ctx().data_mut(|d| d.insert_temp(toolbar_key, drawn));
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// The cards or the table, and what ends a pin drag, inside the page's scroll area.
+    fn apps_page_body(&mut self, ui: &mut egui::Ui, ids: &[&'static str], tokens: &Tokens) {
+        // Escape must run even when search/filter leaves no rows (grid/table skipped).
+        self.clear_pin_drag_on_escape(ui);
+        if ids.is_empty() {
+            ui.add_space(40.0);
+            ui.vertical_centered(|ui| {
+                crate::widgets::hud(ui, tl!("No apps match"), tokens.muted);
+            });
+        } else {
+            match self.settings.view {
+                ViewMode::Grid => self.grid(ui, ids),
+                ViewMode::Table => self.table(ui, ids),
+            }
+        }
+        ui.add_space(16.0);
+        // The drop targets have seen this frame's pointer: a released drag ends here.
+        if !ui.input(|i| i.pointer.primary_down()) {
+            self.pin_dragging = None;
+        }
     }
 
     /// The page the window shows.

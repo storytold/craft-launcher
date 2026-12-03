@@ -4187,6 +4187,84 @@ fn the_wide_sort_sits_beside_the_origin_tabs_in_both_views() {
     }
 }
 
+/// The tallest vertical scroll bar among `nodes`.
+fn tallest_bar<'a>(nodes: impl Iterator<Item = egui_kittest::Node<'a>>) -> Option<egui::Rect> {
+    nodes.map(|node| node.rect()).filter(|rect| rect.height() > rect.width()).max_by(|a, b| a.height().total_cmp(&b.height()))
+}
+
+/// The details card's frame: the stroked rect round the close button.
+fn details_frame(h: &Harness<'_, Option<LauncherUi>>) -> egui::Rect {
+    let close = h.get_by_label("Close (Esc)").rect();
+    h.output()
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Rect(shape) if !shape.stroke.is_empty() && shape.rect.contains_rect(close) && shape.rect.height() > 400.0 => {
+                Some(shape.rect)
+            }
+            _ => None,
+        })
+        .expect("the drawer has a frame")
+}
+
+#[test]
+fn the_catalog_scroll_bar_runs_down_the_window_edge_from_under_the_header() {
+    let mut h = short_window(Rc::new(Cell::new(true)));
+    // Wider than the cards' rail, so a bar at the rail's edge would sit well inside the window.
+    h.set_size(egui::vec2(2000.0, 500.0));
+    h.run_steps(8);
+    // kittest's root panel keeps an 8 px margin that the launcher's own window does not.
+    let edge = h.ctx.content_rect().right() - 8.0;
+    let bar = tallest_bar(h.query_all_by_role(egui::accesskit::Role::ScrollBar)).expect("the short window's catalog scrolls");
+    assert!(edge - bar.right() <= 2.0, "the bar is at the window's edge: {bar:?}, edge {edge}");
+    let card = h.get_by_label("Image editing").rect();
+    assert!(bar.left() - card.right() > 40.0, "the bar is clear of the cards' rail: {bar:?} vs {card:?}");
+    let toolbar = h.get_by_label("All apps").rect();
+    assert!(bar.top() <= toolbar.top(), "the bar starts above the toolbar, under the header: {bar:?} vs {toolbar:?}");
+}
+
+#[test]
+fn the_details_scroll_bar_runs_down_the_card_edge_from_its_top() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(8);
+    h.get_by_label("PhotoCraft details").click();
+    h.run_steps(30);
+    let frame = details_frame(&h);
+    let close = h.get_by_label("Close (Esc)").rect();
+    let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft");
+    let bar = tallest_bar(dialog.query_all_by_role(egui::accesskit::Role::ScrollBar)).expect("the details page scrolls");
+    assert!(frame.contains_rect(bar), "{bar:?} in {frame:?}");
+    assert!(frame.right() - bar.right() <= 2.0, "the bar is at the card's edge: {bar:?} in {frame:?}");
+    assert!(bar.top() <= close.top(), "the bar runs beside the header from the card's top: {bar:?} vs {close:?}");
+}
+
+#[test]
+fn scrolling_the_details_page_folds_its_header_into_a_bar_and_back() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(8);
+    h.get_by_label("PhotoCraft details").click();
+    h.run_steps(30);
+    let headline = "The image editor you already know how to use";
+    let frame = details_frame(&h);
+    let close = h.get_by_label("Close (Esc)").rect();
+    // The grid card behind the page carries the same line, so count against the open page.
+    let open = h.query_all_by_label_contains(headline).count();
+    assert!(open > 0, "the full header shows at the top");
+
+    // Over the header: lower down, the pictures' own sideways strip would take the wheel.
+    let over_header = egui::pos2(frame.center().x, frame.top() + 60.0);
+    turn_wheel_at(&mut h, over_header, 10.0);
+    h.run_steps(60);
+    assert_eq!(h.query_all_by_label_contains(headline).count(), open - 1, "scrolled, the header folds to the bar");
+    let folded = h.get_by_label("Close (Esc)").rect();
+    assert!(frame.contains_rect(folded) && folded.top() - frame.top() < 40.0, "the bar stays at the card's top: {folded:?} in {frame:?}");
+    assert!(folded.top() <= close.top(), "{folded:?} vs {close:?}");
+
+    turn_wheel_at(&mut h, over_header, -10.0);
+    h.run_steps(60);
+    assert_eq!(h.query_all_by_label_contains(headline).count(), open, "back at the top, the full header returns");
+}
+
 fn fetches(sent: &Rc<RefCell<Vec<Command>>>, app: &str) -> usize {
     sent.borrow().iter().filter(|c| matches!(c, Command::FetchScreenshots { app: a } if a == app)).count()
 }
@@ -4753,7 +4831,12 @@ fn grid_top(h: &Harness<'_, Option<LauncherUi>>) -> f32 {
 /// Turns the mouse wheel `lines` down over the grid, by way of the shell's `raw_input_hook`. The
 /// next frame takes it in.
 fn turn_wheel(h: &mut Harness<'_, Option<LauncherUi>>, lines: f32) {
-    h.hover_at(egui::pos2(590.0, 300.0));
+    turn_wheel_at(h, egui::pos2(590.0, 300.0), lines);
+}
+
+/// [`turn_wheel`] with the pointer at `at`.
+fn turn_wheel_at(h: &mut Harness<'_, Option<LauncherUi>>, at: egui::Pos2, lines: f32) {
+    h.hover_at(at);
     h.run_steps(2);
     let wheel = egui::Event::MouseWheel {
         unit: egui::MouseWheelUnit::Line,

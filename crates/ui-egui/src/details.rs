@@ -209,45 +209,38 @@ impl LauncherUi {
                     scroll.dormant_background_opacity = 1.0;
                     scroll.active_background_opacity = 1.0;
                     scroll.interact_background_opacity = 1.0;
+                    let gutter = scroll.floating_allocated_width;
+                    // Wide and tall: the header stays at the top and folds as the page scrolls
+                    // under it (details_collapse.rs). Otherwise it scrolls away with the page.
                     let fixed = wide && interior.height() >= 480.0;
                     let scroll_id = ("details-scroll", id, self.detail_tab as u8);
-                    let state = egui::scroll_area::State::load(ctx, ui.make_persistent_id(scroll_id));
-                    let compact = fixed && state.is_some_and(|s| s.clamped_offset().y > 32.0);
-                    if fixed {
-                        if compact {
-                            egui::Frame::new().inner_margin(16).show(ui, |ui| {
-                                ui.set_min_height(if entry.job.is_some() { 80.0 } else { 40.0 });
-                                ui.horizontal(|ui| {
-                                    widgets::wordmark(ui, entry.app, 18.0);
-                                    self.hero_top_row(ui, (previous.as_deref(), next.as_deref()), t);
-                                });
-                                if entry.job.is_some() {
-                                    ui.horizontal(|ui| {
-                                        self.actions_in(
-                                            ui,
-                                            &entry,
-                                            &entry.status(self.platform, self.caps.manage_apps),
-                                            ui.available_width(),
-                                            crate::views::Place::Details,
-                                        )
-                                    });
-                                }
-                            });
-                        } else {
-                            self.details_hero(ui, &entry, details, t, (previous.as_deref(), next.as_deref()), wide);
-                        }
-                    }
+                    // The id the scroll area files its state under: `id_salt` wraps the salt in an
+                    // `IdSalt`, so loading by the bare tuple found nothing and the header never folded.
+                    let state = egui::scroll_area::State::load(ctx, ui.make_persistent_id(egui::IdSalt::new(scroll_id)));
+                    let offset = state.map_or(0.0, |s| s.clamped_offset().y);
+                    let top = ui.cursor().top();
+                    // Clear of the scroll bar, which the header is drawn over.
+                    let header = Rect::from_min_size(pos2(interior.left(), top), vec2((interior.width() - gutter).max(1.0), 0.0));
+                    let fold = fixed.then(|| crate::details_collapse::Fold::new(ui, header, offset, entry.job.is_some()));
                     let footer = if fixed { 72.0 } else { 0.0 };
+                    // The scroll area starts at the card's top in both layouts, so its bar runs
+                    // from just under the top border.
                     egui::ScrollArea::vertical()
                         .id_salt(scroll_id)
                         .max_width(interior.width())
-                        .max_height((interior.bottom() - ui.cursor().top() - footer).max(1.0))
+                        .max_height((interior.bottom() - top - footer).max(1.0))
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             *ui.visuals_mut() = page_visuals;
                             ui.set_width(ui.available_width());
                             ui.spacing_mut().item_spacing.y = 8.0;
-                            if !fixed {
+                            if let Some(fold) = &fold {
+                                // Under the header the page neither shows nor takes the pointer.
+                                let mut clip = ui.clip_rect();
+                                clip.min.y = clip.min.y.max(top + fold.height);
+                                ui.set_clip_rect(clip);
+                                ui.add_space(fold.full);
+                            } else {
                                 self.details_hero(ui, &entry, details, t, (previous.as_deref(), next.as_deref()), wide);
                             }
                             egui::Frame::new().inner_margin(Margin::same(PAD as i8)).show(ui, |ui| {
@@ -273,6 +266,10 @@ impl LauncherUi {
                         });
                     if fixed {
                         egui::Frame::new().inner_margin(Margin::symmetric(24, 12)).show(ui, |ui| link_buttons(ui, entry.app));
+                    }
+                    if let Some(fold) = &fold {
+                        // Drawn after the page, so it lies above it.
+                        self.folding_header(ui, fold, &entry, details, (previous.as_deref(), next.as_deref()), t);
                     }
                 });
             });
@@ -517,7 +514,15 @@ impl LauncherUi {
 
     /// The drawer's top: a wash of the app's colour under a 2 px rule, the close button, the name,
     /// version and main button, and the app's links.
-    fn details_hero(&mut self, ui: &mut Ui, entry: &AppEntry, details: &AppDetails, t: &Tokens, around: (Option<&str>, Option<&str>), wide: bool) {
+    pub(crate) fn details_hero(
+        &mut self,
+        ui: &mut Ui,
+        entry: &AppEntry,
+        details: &AppDetails,
+        t: &Tokens,
+        around: (Option<&str>, Option<&str>),
+        wide: bool,
+    ) {
         let status = entry.status(self.platform, self.caps.manage_apps);
         if wide && ui.ctx().content_rect().width() >= 1200.0 {
             let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), 232.0), Sense::hover());
@@ -566,7 +571,7 @@ impl LauncherUi {
     }
 
     /// The close button and the previous / next pair, right-aligned in the hero's top row.
-    fn hero_top_row(&mut self, ui: &mut Ui, around: (Option<&str>, Option<&str>), t: &Tokens) {
+    pub(crate) fn hero_top_row(&mut self, ui: &mut Ui, around: (Option<&str>, Option<&str>), t: &Tokens) {
         // Right to left: next, then previous, so they read as a pair before the close.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if widgets::glyph_button(ui, Glyph::Close, tl!("Close (Esc)")).clicked() {
