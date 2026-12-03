@@ -498,6 +498,8 @@ impl LauncherUi {
             ui.memory_mut(|m| m.request_focus(field_id));
             self.search_open = true;
         }
+        // Read before the field is drawn: a single-line field gives up its focus on the Enter it handles.
+        let field_had_focus = ui.memory(|m| m.has_focus(field_id));
         let global = wide_header(ui.ctx());
         let margin = if global { egui::Margin { left: 32, right: 54, top: 0, bottom: 0 } } else { egui::Margin::symmetric(10, 0) };
         let field = ui
@@ -577,15 +579,13 @@ impl LauncherUi {
             self.search_index = 0;
         }
         self.search_index = self.search_index.min(hits.len().saturating_sub(1));
-        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)) {
-            self.search_index = if self.search_focused { self.search_index.saturating_add(1).min(hits.len().saturating_sub(1)) } else { 0 };
-            self.search_focused = true;
-        }
-        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)) {
-            self.search_index = self.search_index.saturating_sub(1);
-            self.search_focused = true;
-        }
-        let mut selected = if ui.input(|i| i.key_pressed(egui::Key::Enter)) { hits.get(self.search_index).map(|hit| hit.2.clone()) } else { None };
+        // Enter opens the selected hit only from the search field; a focused hit row opens through
+        // its own click, and a control outside the search keeps its own Enter.
+        let mut selected = if field_had_focus && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            hits.get(self.search_index).map(|hit| hit.2.clone())
+        } else {
+            None
+        };
         let mut ordinal = 0;
         egui::Popup::from_response(&field)
             .open_bool(&mut open)
@@ -604,6 +604,7 @@ impl LauncherUi {
                 if hits.is_empty() {
                     ui.label(tl!("No apps match"));
                 }
+                let mut rows = Vec::with_capacity(hits.len());
                 for (label, items) in &groups {
                     if items.is_empty() {
                         continue;
@@ -642,14 +643,75 @@ impl LauncherUi {
                         if global && !description.is_empty() {
                             text.add(egui::Label::new(RichText::new(description).small().color(t.muted)).selectable(false).truncate());
                         }
-                        if self.search_focused && ordinal == self.search_index {
-                            r.request_focus();
-                        }
                         if r.clicked() {
                             selected = Some(hit.clone());
                         }
+                        rows.push(r);
                         ordinal += 1;
                     }
+                }
+                let focused_hit = rows.iter().position(|r| r.has_focus());
+                if let Some(ordinal) = focused_hit {
+                    // Tab moved the focus to this hit: the arrow keys continue from it.
+                    self.search_index = ordinal;
+                    self.search_focused = true;
+                }
+                // The selected hit takes the keyboard focus only on the frame an arrow key moves the
+                // selection, so Tab can move the focus on afterward.
+                let mut focus_hit = false;
+                // Each arrow key press applies in the order it was pressed, with the same modifier rule
+                // as `consume_key`. `enter_index` is the hit an Enter in this frame opens: the selection
+                // after only the arrow keys pressed before that Enter.
+                let (enter_index, moved) = ui.input(|i| {
+                    let mut index = self.search_index;
+                    let mut focused = self.search_focused;
+                    let mut enter_index = None;
+                    let mut moved = None;
+                    for e in &i.events {
+                        let egui::Event::Key { key, pressed: true, modifiers, .. } = e else { continue };
+                        match key {
+                            egui::Key::Enter if enter_index.is_none() => enter_index = Some(index),
+                            egui::Key::ArrowDown | egui::Key::ArrowUp if modifiers.matches_logically(egui::Modifiers::NONE) => {
+                                index = if *key == egui::Key::ArrowUp {
+                                    index.saturating_sub(1)
+                                } else if focused {
+                                    index.saturating_add(1).min(hits.len().saturating_sub(1))
+                                } else {
+                                    0
+                                };
+                                focused = true;
+                                moved = Some(index);
+                            }
+                            _ => {}
+                        }
+                    }
+                    (enter_index, moved)
+                });
+                if (field_had_focus || field.has_focus() || focused_hit.is_some())
+                    && let Some(index) = moved
+                {
+                    ui.input_mut(|i| {
+                        i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown);
+                        i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp);
+                    });
+                    self.search_index = index;
+                    self.search_focused = true;
+                    focus_hit = true;
+                }
+                // An Enter after an arrow key in the same frame opens the hit the arrow key selected,
+                // not the one the rows above were drawn with.
+                if focus_hit
+                    && selected.is_some()
+                    && let Some(index) = enter_index
+                {
+                    selected = hits.get(index).map(|hit| hit.2.clone());
+                }
+                if focus_hit && let Some(row) = rows.get(self.search_index) {
+                    // egui read the arrow key as a focus move before it was consumed above.
+                    ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+                    row.request_focus();
+                    // The rows above were drawn with the old selection.
+                    ui.ctx().request_repaint();
                 }
                 if global {
                     ui.separator();
