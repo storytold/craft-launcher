@@ -1190,7 +1190,8 @@ impl LauncherUi {
         let border =
             if focused { Stroke::new(2.0, t.accent_ink) } else { Stroke::new(1.0, t.hairline().color.lerp_to_gamma(t.card_hover_border, hover)) };
         ui.painter().rect(rect, CornerRadius::ZERO, t.surface, border, egui::StrokeKind::Inside);
-        Self::transfer_edge(ui.painter(), rect, &entry, &t);
+        // No transfer edge on cards: the card's own progress bar already shows the transfer, and a
+        // second bar along the bottom said the same thing twice (Jeremy, 03/12). Table rows keep it.
         let icon_rect = Rect::from_min_size(rect.min + vec2(24.0, 24.0), vec2(icon_size, icon_size));
         if let Some(icon) = crate::icons::app_image(ui.ctx(), id, true) {
             icon.corner_radius((icon_size * 0.21).round() as u8).paint_at(ui, icon_rect);
