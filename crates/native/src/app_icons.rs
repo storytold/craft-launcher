@@ -163,26 +163,17 @@ mod theme {
                     }
                 }
                 // Only ever ours: the app's own icon doesn't live in these folders.
-                None => remove_if_present(&path)?,
+                None => crate::paths::remove_if_present(&path)?,
             }
         }
         let scalable = scalable_file(data, app);
         // Only a bundled pack has an SVG; an imported one is PNG only, so a stale one goes.
         match art.as_ref().and_then(|art| art.svg) {
             Some(svg) => crate::paths::write_atomic(&scalable, svg.as_bytes())?,
-            None => remove_if_present(&scalable)?,
+            None => crate::paths::remove_if_present(&scalable)?,
         }
         refresh(data);
         Ok(())
-    }
-
-    /// Removes `path`. A file that is not there is the goal already; any other error is reported,
-    /// because a stale icon the theme still reads would hide the change.
-    fn remove_if_present(path: &Path) -> Result<(), String> {
-        match std::fs::remove_file(path) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("couldn't remove {} ({e})", path.display())),
-            _ => Ok(()),
-        }
     }
 
     /// Ask the desktop to look at the icon theme again, so the change shows at once instead of
@@ -279,10 +270,7 @@ mod macos {
         if png.is_some() {
             return crate::paths::write_atomic(&marker, b"");
         }
-        match std::fs::remove_file(&marker) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("couldn't remove {} ({e})", marker.display())),
-            _ => Ok(()),
-        }
+        crate::paths::remove_if_present(&marker)
     }
 }
 
