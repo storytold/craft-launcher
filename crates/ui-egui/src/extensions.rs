@@ -167,6 +167,7 @@ impl Extensions {
                                 ui.set_width(ui.available_width() * 0.40);
                                 ui.strong(&item.name);
                                 ui.small(&item.summary);
+                                Self::project_link(ui, item);
                             });
                             ui.vertical(|ui| {
                                 ui.set_width(240.0_f32.min(ui.available_width() * 0.4));
@@ -286,12 +287,93 @@ impl Extensions {
                 if let Some(version) = &item.details.version {
                     ui.small(version);
                 }
-                if let Some(url) = item.project_page()
-                    && ui.link("craft.ing ↗").accessible_name(format!("{} · craft.ing", item.name)).clicked()
-                {
-                    widgets::open_external_link(ui.ctx(), &url);
-                }
+                Self::project_link(ui, item);
             });
         });
+    }
+    fn project_link(ui: &mut Ui, item: &artcraft_launcher_core::extensions::Listing) {
+        if let Some(url) = item.project_page()
+            && ui.link("craft.ing ↗").accessible_name(format!("craft.ing ↗ · {}", item.name)).clicked()
+        {
+            widgets::open_external_link(ui.ctx(), &url);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use artcraft_launcher_core::extensions::{Listing, Publisher};
+    use artcraft_launcher_core::protocol::{Capabilities, Command, Event};
+    use egui_kittest::kittest::Queryable;
+
+    struct NoBackend;
+    impl Backend for NoBackend {
+        fn send(&mut self, _command: Command) {}
+        fn poll(&mut self) -> Vec<Event> {
+            Vec::new()
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities { manage_apps: false, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+        }
+        fn platform(&self) -> Option<artcraft_launcher_core::Platform> {
+            None
+        }
+        fn now(&self) -> i64 {
+            0
+        }
+    }
+
+    fn listing(name: &str, slug: &str) -> Listing {
+        Listing {
+            details: Default::default(),
+            name: name.into(),
+            summary: String::new(),
+            namespace: Publisher { handle: "studio".into(), display_name: "Studio".into() },
+            path_slug: slug.into(),
+            compatibility: Vec::new(),
+        }
+    }
+
+    fn shown(list: bool, installed_only: bool) -> egui_kittest::Harness<'static, Extensions> {
+        let mut extensions = Extensions { list, installed_only, ..Default::default() };
+        extensions.fixture(
+            CatalogPage { items: vec![listing("Ink Brush", "ink-brush"), listing("Bad Slug", "..")], next_offset: None },
+            vec!["ink-brush".into(), "..".into()],
+        );
+        let mut harness = egui_kittest::Harness::builder()
+            .with_context_setup(crate::framework::install_headless)
+            .with_size(egui::vec2(400.0, 700.0))
+            .allow_missing_glyphs()
+            .build_ui_state(|ui, extensions: &mut Extensions| extensions.show(ui, &NoBackend), extensions);
+        harness.run_steps(3);
+        harness
+    }
+
+    #[test]
+    fn list_and_installed_rows_link_to_the_project_page_like_cards() {
+        for (list, installed_only) in [(false, false), (true, false), (false, true)] {
+            let mut harness = shown(list, installed_only);
+            let link = harness.query_all_by_label("craft.ing ↗ · Ink Brush").next();
+            assert!(link.is_some(), "list={list} installed_only={installed_only}");
+            if let Some(link) = link {
+                let rect = link.rect();
+                assert!(rect.max.x <= 400.0, "the link stays inside a narrow row: {rect:?}");
+                link.click_accesskit();
+            }
+            assert!(harness.query_all_by_label("craft.ing ↗ · Bad Slug").next().is_none(), "list={list} installed_only={installed_only}");
+            harness.step();
+            let opened_urls: Vec<_> = harness
+                .output()
+                .platform_output
+                .commands
+                .iter()
+                .filter_map(|command| match command {
+                    egui::OutputCommand::OpenUrl(open) => Some(open.url.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(opened_urls, ["https://craft.ing/studio/ink-brush"], "list={list} installed_only={installed_only}");
+        }
     }
 }
