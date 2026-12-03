@@ -51,16 +51,15 @@ fn filter_choice(ui: &mut Ui, label: &str, any: &str, value: &mut String, choice
         let heading = ui.label(label);
         let choices: Vec<_> = choices.into_iter().collect();
         let selected = choices.iter().find(|(key, _)| key == value).map_or(any, |(_, name)| name);
-        egui::ComboBox::from_id_salt(label)
-            .selected_text(selected)
-            .show_ui(ui, |ui| {
-                ui.selectable_value(value, String::new(), any);
-                for (key, name) in choices {
-                    ui.selectable_value(value, key, name);
-                }
-            })
-            .response
-            .labelled_by(heading.id);
+        crate::widgets::filter_dropdown(ui, egui::ComboBox::from_id_salt(label).selected_text(selected), |ui| {
+            let mut response = ui.selectable_value(value, String::new(), any);
+            for (key, name) in choices {
+                response |= ui.selectable_value(value, key, name);
+            }
+            response
+        })
+        .response
+        .labelled_by(heading.id);
     });
 }
 
@@ -360,7 +359,7 @@ impl FontGrid {
                     self.full_library = true;
                 }
                 let filters = crate::widgets::button(ui, tl!("Filters"), crate::widgets::Kind::Secondary, 82.0);
-                egui::Popup::menu(&filters).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| self.filter_panel(ui));
+                crate::widgets::filter_popover(&filters, |ui| self.filter_panel(ui));
                 egui::ComboBox::from_id_salt("font-category")
                     .selected_text(if self.category.is_empty() { tl!("All categories") } else { &self.category })
                     .show_ui(ui, |ui| {
