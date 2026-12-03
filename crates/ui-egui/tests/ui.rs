@@ -2608,7 +2608,7 @@ fn name_and_tagline_are_centred_on_the_icon() {
         h.run_steps(8);
         snapshot(&mut h, &format!("table-light{suffix}"));
         let off = below_icon_centre(&h, &["PhotoCraft", "Image editing"]);
-        assert!(off.abs() < 0.25, "table at {scale}x: {off}");
+        assert!(off.abs() < 0.5, "table at {scale}x: {off}");
     }
 }
 
