@@ -7,7 +7,7 @@ use artcraft_launcher_core::platform::pick_asset;
 use artcraft_launcher_core::protocol::{Command, InstallFailure, JobPhase};
 use artcraft_launcher_core::status::AppStatus;
 use artcraft_launcher_core::{PackageKind, time};
-use egui::{Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke, Ui, vec2};
+use egui::{Color32, CornerRadius, Rect, RichText, Sense, Stroke, Ui, vec2};
 
 use crate::app::{Dialog, LauncherUi, Page, TitleBar};
 use crate::i18n::{current, fmt, t, tn, tr_ctx};
@@ -16,15 +16,20 @@ use crate::settings::{Filter, SortKey, ViewMode};
 use crate::theme::{self, Tokens, rgb, tint};
 use crate::widgets::{self, Kind};
 
-/// The byline that says who makes an app: "by ArtCraft" or "by <publisher>". Official apps take
-/// the accent colour, community apps the muted one.
-fn kind_badge(ui: &mut Ui, app: &artcraft_launcher_core::CraftApp, t: &Tokens) {
-    let text = fmt(tl!("by {name}"), &[("name", app.publisher)]);
-    let color = match app.kind {
-        AppKind::Official => t.accent_ink,
-        AppKind::Community => t.muted,
-    };
-    widgets::badge(ui, &text, color);
+/// Prefix, word boundary, substring, then ordered subsequence. The query is normalized once by the caller.
+pub(crate) fn search_rank(name: &str, query: &str) -> Option<u8> {
+    let name = name.to_lowercase();
+    if name.starts_with(query) {
+        return Some(4);
+    }
+    if name.split_whitespace().any(|word| word.starts_with(query)) {
+        return Some(3);
+    }
+    if name.contains(query) {
+        return Some(2);
+    }
+    let mut chars = name.chars();
+    query.chars().all(|ch| chars.by_ref().any(|candidate| candidate == ch)).then_some(1)
 }
 
 /// Translate a relative timestamp ("just now", "5 min ago", …) into the current language.
@@ -158,27 +163,25 @@ fn main_width(ui: &Ui, width: f32) -> f32 {
 /// The width of a table row's actions, after a pinned row's grip.
 const TABLE_ACTIONS_W: f32 = 204.0;
 /// The height of a table row.
-const TABLE_ROW_H: f32 = 62.0;
+const TABLE_ROW_H: f32 = 54.0;
 
 /// Height of the header bar (the site's nav).
 pub(crate) const HEADER_H: f32 = 48.0;
+pub(crate) fn wide_header(ctx: &egui::Context) -> bool {
+    ctx.content_rect().width() >= 1200.0
+}
+
+pub(crate) fn header_height(ctx: &egui::Context) -> f32 {
+    if wide_header(ctx) { 62.0 } else { HEADER_H }
+}
+
 /// Height of the footer bar.
 pub(crate) const FOOTER_H: f32 = 34.0;
 
 pub(crate) const CARD_MIN_W: f32 = 320.0;
-/// Column count and width for the app grids. Adjacent cards share a one-point border.
-pub(crate) fn app_grid_columns(width: f32) -> (usize, f32) {
-    let columns = ((width / CARD_MIN_W).floor() as usize).max(1);
-    (columns, (width + columns as f32 - 1.0) / columns as f32)
-}
-
-const CARD_H: f32 = 314.0;
 /// The app column's name and tagline sizes, to centre them on the icon.
 const TITLE_SIZE: f32 = 16.0;
 const TAGLINE_SIZE: f32 = 12.0;
-/// The card's top strip: number tab and links.
-const STRIP_H: f32 = 40.0;
-const CARD_PAD: f32 = 20.0;
 /// Room macOS's traffic lights take at the left of the header.
 const TRAFFIC_LIGHTS_W: f32 = 72.0;
 
@@ -186,9 +189,11 @@ impl LauncherUi {
     /// The header bar; with a custom or macOS title bar it is also the window's title bar.
     pub(crate) fn header(&mut self, ui: &mut Ui, bar: TitleBar) {
         let t = Tokens::get(ui.ctx());
-        let h = HEADER_H;
+        let h = header_height(ui.ctx());
+        let wide = wide_header(ui.ctx());
         let channel_width = self.channel_navigation_width(ui);
-        let logo = vec2(14.0 * crate::icons::ARTCRAFT_LOGO_ASPECT, 14.0);
+        let logo_h = if wide { 16.5 } else { 14.0 };
+        let logo = vec2(logo_h * crate::icons::ARTCRAFT_LOGO_ASPECT, logo_h);
         // The Settings gear and the announcements bell are each one h-wide cell.
         let reserved = h
             + h
@@ -206,32 +211,55 @@ impl LauncherUi {
                 ui.add_space(TRAFFIC_LIGHTS_W);
             }
             // The ArtCraft wordmark exactly as supplied, in its own cell.
-            let (cell, _) = ui.allocate_exact_size(vec2(if compact_brand { h } else { logo.x + 40.0 }, h), Sense::hover());
+            let (cell, _) = ui.allocate_exact_size(
+                vec2(
+                    if compact_brand {
+                        h
+                    } else if wide {
+                        240.0
+                    } else {
+                        logo.x + 40.0
+                    },
+                    h,
+                ),
+                Sense::hover(),
+            );
             if compact_brand {
                 egui::Image::new(crate::icons::artcraft_mark())
                     .alt_text(tl!("ArtCraft"))
                     .paint_at(ui, Rect::from_center_size(cell.center(), vec2(28.0, 28.0)));
             } else {
-                egui::Image::new(crate::icons::artcraft_logo(t.dark))
-                    .alt_text(tl!("ArtCraft"))
-                    .paint_at(ui, Rect::from_center_size(cell.center(), logo));
+                egui::Image::new(crate::icons::artcraft_logo(t.dark)).alt_text(tl!("ArtCraft")).paint_at(
+                    ui,
+                    Rect::from_center_size(if wide { egui::pos2(cell.left() + 40.0 + logo.x / 2.0, cell.center().y) } else { cell.center() }, logo),
+                );
+                if wide && ui.interact(cell, ui.scope_id().with("brand-home"), Sense::click()).clicked() {
+                    self.set_page(Page::Apps);
+                    self.nightly.active = false;
+                    self.dialog = None;
+                }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if bar == TitleBar::Custom {
                     widgets::window_buttons(ui, h);
                 }
-                if widgets::nav_icon(ui, crate::icons::settings(), tl!("Settings"), h, false).clicked() {
+                let utility = if wide { 36.0 } else { h };
+                if widgets::nav_icon(ui, crate::icons::settings(), tl!("Settings"), utility, false).clicked() {
                     self.dialog = Some(Dialog::Settings);
                 }
-                self.bell(ui, h);
-                if let Some(width) = channel_width {
+                self.bell(ui, utility);
+                if let Some(width) = channel_width.filter(|_| !wide) {
                     ui.add_space(theme::PAD / 2.0);
                     ui.allocate_ui_with_layout(vec2(width, h), egui::Layout::left_to_right(egui::Align::Center), |ui| self.channel_navigation(ui));
                     ui.add_space(theme::PAD / 2.0);
                 }
                 // The controls reserve their actual widths before the secondary text gets space.
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    if ui.available_width() >= 17.0 + widgets::hud_galley(ui, tl!("Craft App Suite"), t.muted).size().x {
+                    if wide {
+                        self.header_pages(ui, channel_width.is_some());
+                        ui.add_space(40.0);
+                        self.apps_search(ui);
+                    } else if ui.available_width() >= 17.0 + widgets::hud_galley(ui, tl!("Craft App Suite"), t.muted).size().x {
                         widgets::rule(ui, h);
                         ui.add_space(16.0);
                         widgets::hud(ui, tl!("Craft App Suite"), t.muted);
@@ -256,6 +284,17 @@ impl LauncherUi {
         let compact = self.toolbar_row(ui, &t, updates);
         if compact {
             self.toolbar_compact_row(ui, &t, updates);
+        }
+        if !wide_header(ui.ctx()) && self.page == Page::Apps && !self.settings.hide_community_apps {
+            ui.add_space(8.0);
+            ui.horizontal(|ui| self.origin_tabs(ui));
+        }
+    }
+
+    fn origin_tabs(&mut self, ui: &mut Ui) {
+        if !self.settings.hide_community_apps {
+            let options = [(None, tl!("All apps")), (Some(AppKind::Official), tl!("ArtCraft")), (Some(AppKind::Community), tl!("Community"))];
+            widgets::cells(ui, &mut self.origin_filter, &options.map(|(kind, label)| (kind, widgets::Cell { label, tip: label, count: None })));
         }
     }
 
@@ -335,12 +374,19 @@ impl LauncherUi {
     fn toolbar_row(&mut self, ui: &mut Ui, t: &Tokens, updates: usize) -> bool {
         let mut compact = false;
         ui.horizontal(|ui| {
-            self.page_toggle(ui);
+            let wide = wide_header(ui.ctx());
+            if !wide {
+                self.page_toggle(ui);
+            }
             // The rest of the row works on the apps; the Fonts page has its own search.
             if self.page != Page::Apps {
                 return;
             }
-            self.refresh_button(ui);
+            if wide {
+                self.origin_tabs(ui);
+            } else {
+                self.refresh_button(ui);
+            }
             // Hiding an app is only undone from here, so the way back to the hidden ones stays
             // while there are any: a toggle, lit while the hidden apps are what the page shows.
             if !self.settings.hidden.is_empty() {
@@ -356,18 +402,22 @@ impl LauncherUi {
             compact = ui.available_width() < theme::TOOLBAR_COMPACT_BELOW;
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 // Right to left: the view switch at the far right, then the search.
-                crate::bar::view_toggle(ui, &mut self.settings.view, [tl!("Show apps as cards"), tl!("Show apps as a table")]);
-                ui.add_space(4.0);
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.search)
-                        .hint_text(tl!("Search apps"))
-                        .desired_width(200.0)
-                        .min_size(vec2(0.0, theme::CONTROL_H))
-                        .align(egui::Align2::LEFT_CENTER)
-                        .margin(vec2(10.0, 0.0)),
-                )
-                .accessible_name(tl!("Search apps"));
-                if self.settings.view == ViewMode::Grid && !compact {
+                if wide {
+                    self.view_menu(ui);
+                    ui.add_space(12.0);
+                    ui.scope(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        self.refresh_button(ui);
+                        if self.caps.manage_apps && updates > 0 {
+                            self.update_all_button(ui, updates);
+                        }
+                    });
+                } else {
+                    crate::bar::view_toggle(ui, &mut self.settings.view, [tl!("Show apps as cards"), tl!("Show apps as a table")]);
+                    ui.add_space(4.0);
+                    self.apps_search(ui);
+                }
+                if !wide && self.settings.view == ViewMode::Grid && !compact {
                     self.sort_picker(ui);
                     // The caption only where it fits beside the filters (longer in some languages).
                     let sort = tl!("Sort");
@@ -375,12 +425,230 @@ impl LauncherUi {
                         widgets::hud(ui, sort, t.faint);
                     }
                 }
-                if !compact && self.caps.manage_apps && updates > 0 {
+                if !wide && !compact && self.caps.manage_apps && updates > 0 {
                     self.update_all_button(ui, updates);
                 }
             });
         });
         compact
+    }
+
+    fn view_menu(&mut self, ui: &mut Ui) {
+        use crate::settings::IconSize;
+        let size = vec2(36.0, 36.0);
+        let t = Tokens::get(ui.ctx());
+        let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+        ui.painter().rect(rect, CornerRadius::ZERO, if response.hovered() { t.hover } else { t.control }, t.hairline(), egui::StrokeKind::Inside);
+        let name = if self.settings.view == ViewMode::Table {
+            "list"
+        } else {
+            match self.settings.icon_size {
+                IconSize::Small => "grid-3x3",
+                IconSize::Medium => "layout-grid",
+                IconSize::Large => "square",
+            }
+        };
+        if let Some(icon) = crate::icons::glyph(name) {
+            egui::Image::new(icon).tint(t.ink).paint_at(ui, Rect::from_center_size(rect.center(), vec2(17.0, 17.0)));
+        }
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tl!("View")));
+        egui::Popup::menu(&response).show(|ui| {
+            for (density, label) in [(IconSize::Small, tl!("Small")), (IconSize::Medium, tl!("Medium")), (IconSize::Large, tl!("Large"))] {
+                if ui.selectable_label(self.settings.view == ViewMode::Grid && self.settings.icon_size == density, label).clicked() {
+                    self.settings.icon_size = density;
+                    self.settings.view = ViewMode::Grid;
+                    ui.close();
+                }
+            }
+            if ui.selectable_label(self.settings.view == ViewMode::Table, tl!("Table")).clicked() {
+                self.settings.view = ViewMode::Table;
+                ui.close();
+            }
+        });
+    }
+
+    fn apps_search(&mut self, ui: &mut Ui) {
+        let field_id = ui.make_persistent_id("apps-search");
+        let can_search = self.detail.is_none() && self.dialog.is_none() && !self.nightly.consent_open && !self.bell_open;
+        if can_search && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::K)) {
+            ui.memory_mut(|m| m.request_focus(field_id));
+            self.search_open = true;
+        }
+        let global = wide_header(ui.ctx());
+        let margin = if global { egui::Margin { left: 32, right: 54, top: 0, bottom: 0 } } else { egui::Margin::symmetric(10, 0) };
+        let field = ui
+            .add(
+                egui::TextEdit::singleline(&mut self.search)
+                    .id(field_id)
+                    .hint_text(if global { tl!("Search apps, fonts, extensions") } else { tl!("Search apps") })
+                    .desired_width(if wide_header(ui.ctx()) { (ui.available_width().min(480.0) - 86.0).max(80.0) } else { 200.0 })
+                    .min_size(vec2(0.0, theme::CONTROL_H))
+                    .align(egui::Align2::LEFT_CENTER)
+                    .margin(margin),
+            )
+            .accessible_name(tl!("Search apps"));
+        if global {
+            let t = Tokens::get(ui.ctx());
+            if let Some(icon) = crate::icons::glyph("search") {
+                egui::Image::new(icon)
+                    .tint(t.muted)
+                    .paint_at(ui, egui::Rect::from_center_size(egui::pos2(field.rect.left() + 16.0, field.rect.center().y), vec2(14.0, 14.0)));
+            }
+            let shortcut = ui.ctx().format_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::K));
+            ui.painter().text(
+                field.rect.right_center() - vec2(10.0, 0.0),
+                egui::Align2::RIGHT_CENTER,
+                shortcut,
+                egui::FontId::new(11.0, theme::medium()),
+                t.muted,
+            );
+        }
+        if global && (field.changed() || field.clicked()) {
+            self.search_open = true;
+        }
+        if !can_search {
+            self.search_open = false;
+        }
+        if !self.search_open || self.search.trim().is_empty() {
+            return;
+        }
+        let query = self.search.trim().to_lowercase();
+        let mut matches: Vec<_> = self
+            .visible_ids()
+            .into_iter()
+            .filter_map(|id| {
+                let entry = self.entry(id)?;
+                AppDetails::by_id(id)?;
+                let rank = search_rank(entry.app.name, &query)?;
+                Some((std::cmp::Reverse(rank * 10 + u8::from(entry.installed.is_some())), entry.app.name, id))
+            })
+            .collect();
+        matches.sort_unstable();
+        #[derive(Clone)]
+        enum Hit {
+            App(&'static str),
+            #[cfg(not(target_arch = "wasm32"))]
+            Font(String),
+            Extension(String),
+        }
+        let mut groups = vec![(
+            tl!("Apps"),
+            matches
+                .into_iter()
+                .take(4)
+                .map(|(_, name, id)| {
+                    let description = self.entry(id).map(|e| tr_ctx(current(), id, e.app.tagline).to_string()).unwrap_or_default();
+                    (name.to_owned(), description, Hit::App(id))
+                })
+                .collect::<Vec<_>>(),
+        )];
+        if global {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let fonts = self.fonts.search(&query);
+                groups.push((tl!("Fonts"), fonts.into_iter().map(|(name, description)| (name.clone(), description, Hit::Font(name))).collect()));
+            }
+            if !cfg!(target_arch = "wasm32") {
+                self.extensions.load(ui.ctx(), self.backend.as_ref());
+            }
+            groups.push((
+                tl!("Extensions"),
+                self.extensions.search(&query).into_iter().map(|(name, description)| (name.clone(), description, Hit::Extension(name))).collect(),
+            ));
+        }
+        let mut open = self.search_open;
+        let hits: Vec<_> = groups.iter().flat_map(|(_, items)| items.iter()).collect();
+        if field.changed() {
+            self.search_index = 0;
+        }
+        self.search_index = self.search_index.min(hits.len().saturating_sub(1));
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)) {
+            self.search_index = if self.search_focused { self.search_index.saturating_add(1).min(hits.len().saturating_sub(1)) } else { 0 };
+            self.search_focused = true;
+        }
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)) {
+            self.search_index = self.search_index.saturating_sub(1);
+            self.search_focused = true;
+        }
+        let mut selected = if ui.input(|i| i.key_pressed(egui::Key::Enter)) { hits.get(self.search_index).map(|hit| hit.2.clone()) } else { None };
+        let mut ordinal = 0;
+        egui::Popup::from_response(&field)
+            .open_bool(&mut open)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .align(egui::RectAlign::BOTTOM_START)
+            .width(field.rect.width())
+            .accessible_name(tl!("Search apps"))
+            .show(|ui| {
+                ui.set_min_width((field.rect.width() - 16.0).max(80.0));
+                if global {
+                    ui.label(fmt(tl!("Close matches for “{query}”"), &[("query", self.search.trim())]));
+                    ui.separator();
+                }
+                if hits.is_empty() {
+                    ui.label(tl!("No apps match"));
+                }
+                for (label, items) in &groups {
+                    if items.is_empty() {
+                        continue;
+                    }
+                    if global {
+                        ui.small(*label);
+                    }
+                    for (name, description, hit) in items {
+                        let r = ui
+                            .horizontal(|ui| {
+                                if let Hit::App(id) = hit
+                                    && let Some(image) = crate::icons::app_image(ui.ctx(), id, true)
+                                {
+                                    ui.add(image.fit_to_exact_size(vec2(32.0, 32.0)));
+                                }
+                                ui.vertical(|ui| {
+                                    let r = ui.selectable_label(self.search_focused && ordinal == self.search_index, name);
+                                    if global && !description.is_empty() {
+                                        ui.small(description);
+                                    }
+                                    r
+                                })
+                                .inner
+                            })
+                            .inner;
+                        if self.search_focused && ordinal == self.search_index {
+                            r.request_focus();
+                        }
+                        if r.clicked() {
+                            selected = Some(hit.clone());
+                        }
+                        ordinal += 1;
+                    }
+                }
+                if global {
+                    ui.separator();
+                    ui.small(tl!("↑ ↓ Move   Enter Open   Esc Close"));
+                }
+            });
+        self.search_open = open && selected.is_none();
+        if !self.search_open {
+            self.search_focused = false;
+            self.search_index = 0;
+        }
+        match selected {
+            Some(Hit::App(id)) => {
+                self.set_page(Page::Apps);
+                self.detail = Some(id.to_owned());
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Some(Hit::Font(name)) => {
+                self.set_page(Page::Fonts);
+                self.fonts.grid.query = name;
+                self.fonts.grid.full_library = false;
+            }
+            Some(Hit::Extension(name)) => {
+                self.set_page(Page::Extensions);
+                self.extensions.installed_only = false;
+                self.extensions.filter = name;
+            }
+            None => {}
+        }
     }
 
     /// The toolbar's second row on narrow windows: the sort picker, then update-all.
@@ -398,6 +666,22 @@ impl LauncherUi {
                 }
             });
         });
+    }
+
+    fn header_pages(&mut self, ui: &mut Ui, nightly_visible: bool) {
+        let mut choices: Vec<_> = pages().into_iter().map(|(page, cell)| (Some(page), cell)).collect();
+        if nightly_visible {
+            choices.insert(1, (None, widgets::Cell { label: tl!("Nightly"), tip: tl!("Developer Builds"), count: None }));
+        }
+        let mut active = (!self.nightly.active).then_some(self.page);
+        if widgets::cells_with_focus(ui, &mut active, &choices, 0.0, std::mem::take(&mut self.nightly.focus_tab)) {
+            self.dialog = None;
+            self.detail = None;
+            self.nightly.active = active.is_none();
+            if let Some(page) = active {
+                self.set_page(page);
+            }
+        }
     }
 
     /// The toggle between the launcher's pages, left out where there is only one (the web build).
@@ -561,175 +845,239 @@ impl LauncherUi {
             let t = Tokens::get(ui.ctx());
             widgets::hud(ui, tl!("Pinned"), t.faint);
             ui.add_space(12.0);
-            self.grid_block(ui, pinned);
+            self.grid_block(ui, pinned, false);
             if !rest.is_empty() {
                 ui.add_space(28.0);
             }
         }
         let installed = rest.iter().take_while(|id| self.is_installed(id)).count();
         let (top, rest) = rest.split_at(installed);
-        self.grid_block(ui, top);
-        if !top.is_empty() && !rest.is_empty() {
-            let t = Tokens::get(ui.ctx());
-            ui.add_space(28.0);
-            widgets::hud(ui, tl!("Not installed"), t.faint);
+        if !top.is_empty() {
+            ui.label(widgets::heading(tl!("Installed"), 15.0, Tokens::get(ui.ctx()).ink));
             ui.add_space(12.0);
         }
-        self.grid_block(ui, rest);
+        let mut installed = top.to_vec();
+        if wide_header(ui.ctx()) {
+            installed.sort_by_key(|id| self.entries.iter().position(|e| e.app.id == *id));
+        }
+        self.grid_block(ui, &installed, false);
+        if !rest.is_empty() {
+            let t = Tokens::get(ui.ctx());
+            ui.add_space(if wide_header(ui.ctx()) { 14.0 } else { 28.0 });
+            ui.horizontal(|ui| {
+                ui.label(widgets::heading(tl!("Not installed"), 15.0, t.ink));
+                if wide_header(ui.ctx()) {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.sort_picker(ui));
+                }
+            });
+            ui.add_space(12.0);
+        }
+        self.grid_block(ui, rest, self.origin_filter == Some(AppKind::Community) && self.search.is_empty());
         ui.add_space(24.0);
     }
 
-    fn grid_block(&mut self, ui: &mut Ui, ids: &[&'static str]) {
-        if ids.is_empty() {
+    fn grid_block(&mut self, ui: &mut Ui, ids: &[&'static str], bridge: bool) {
+        if ids.is_empty() && !bridge {
             return;
         }
         let width = ui.available_width();
-        // Neighbouring cards share their 1 px hairline, like the site's `gap-px` grid.
-        let (cols, card_w) = app_grid_columns(width);
-        let rows = ids.len().div_ceil(cols);
-        let height = rows as f32 * (CARD_H - 1.0) + 1.0;
-        let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-        for (i, id) in ids.iter().enumerate() {
-            let (row, col) = (i / cols, i % cols);
-            let min = area.min + vec2(col as f32 * (card_w - 1.0), row as f32 * (CARD_H - 1.0));
-            self.card(ui, id, Rect::from_min_size(min, vec2(card_w, CARD_H)));
+        let layout = crate::catalog_layout::CatalogLayout::new(ui.ctx().content_rect().width(), self.settings.icon_size);
+        let (cols, card_w) = layout.columns(width);
+        let mut rows = ids.chunks(cols).peekable();
+        while let Some(row) = rows.next() {
+            let installed = row.iter().all(|id| self.is_installed(id));
+            let height = match self.settings.icon_size {
+                crate::settings::IconSize::Large => 196.0,
+                _ if !installed => 176.0,
+                crate::settings::IconSize::Small => 160.0,
+                crate::settings::IconSize::Medium => 168.0,
+            };
+            let height = if wide_header(ui.ctx()) { height } else { height + 32.0 };
+            let height = if self.settings.compact_density { height - 12.0 } else { height };
+            let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+            for (column, id) in row.iter().enumerate() {
+                let min = area.min + vec2(column as f32 * (card_w + layout.gap), 0.0);
+                self.card(ui, id, Rect::from_min_size(min, vec2(card_w, height)), layout.icon);
+            }
+            if rows.peek().is_none() && bridge && row.len() < cols {
+                let min = area.min + vec2(row.len() as f32 * (card_w + layout.gap), 0.0);
+                self.community_bridge(ui, Rect::from_min_size(min, vec2(card_w, height)));
+            }
+            if rows.peek().is_some() {
+                ui.add_space((16.0 - ui.spacing().item_spacing.y).max(0.0));
+            }
+        }
+        if bridge && ids.len().is_multiple_of(cols) {
+            if !ids.is_empty() {
+                ui.add_space(8.0);
+            }
+            let (area, _) = ui.allocate_exact_size(vec2(width, 176.0), Sense::hover());
+            self.community_bridge(ui, Rect::from_min_size(area.min, vec2(card_w, 176.0)));
         }
     }
 
-    /// Draws one app card into the caller-allocated `rect`. A card whose app has a details page gets
-    /// a click target over the whole rect before its own links and buttons, so those sit on top and
-    /// keep their clicks. An installed card is drawn in colour; a missing one greys out until the
-    /// pointer is over it.
-    fn card(&mut self, ui: &mut Ui, id: &str, rect: Rect) {
-        let Some(entry) = self.entry(id).cloned() else { return };
-        self.pin_drop_target(ui, id, rect, ui.clip_rect(), PinDropAxis::Horizontal);
+    pub(crate) fn community_bridge(&mut self, ui: &mut Ui, rect: Rect) {
         let t = Tokens::get(ui.ctx());
+        let path = [rect.left_top(), rect.right_top(), rect.right_bottom(), rect.left_bottom(), rect.left_top()];
+        ui.painter().extend(egui::Shape::dashed_line(&path, t.hairline(), 4.0, 4.0));
+        let mut content = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(12.0)).layout(egui::Layout::top_down(egui::Align::Center)));
+        content.add_space(8.0);
+        if let Some(icon) = crate::icons::glyph("plus") {
+            content.add(egui::Image::new(icon).tint(t.muted).fit_to_exact_size(vec2(20.0, 20.0)));
+        }
+        content.strong(tl!("Add a community app"));
+        content.label(tl!("Browse community projects on craft.ing."));
+        if widgets::button(&mut content, tl!("Open Extensions"), Kind::Secondary, 0.0).clicked() {
+            self.set_page(Page::Extensions);
+        }
+    }
+
+    fn card(&mut self, ui: &mut Ui, id: &str, rect: Rect, icon_size: f32) {
+        let Some(entry) = self.entry(id).cloned() else { return };
         let app = entry.app;
-        let hovered = ui.rect_contains_pointer(rect);
-        let wipe = if self.reduce_motion { 0.0 } else { 0.3 };
-        let lift = ui.ctx().animate_bool_with_time(ui.scope_id().with(("card-hover", id)), hovered, wipe);
-        // An app that is not installed is drawn in greys (icon, name, version, accent), and in its
-        // colours while the pointer is over its card.
-        let installed = entry.status(self.platform, self.caps.manage_apps).is_installed();
-        let in_colour = installed || hovered;
-        // The text and accent use the theme's muted grey; the icon is a grey copy of itself.
-        let app_color = if installed { rgb(app.color) } else { t.muted.lerp_to_gamma(rgb(app.color), lift) };
-        // The whole card opens the app's page. Added before the card's own links and buttons, so
-        // they sit on top of it and keep their clicks.
+        let t = Tokens::get(ui.ctx());
+        let status = entry.status(self.platform, self.caps.manage_apps);
+        self.pin_drop_target(ui, id, rect, ui.clip_rect(), PinDropAxis::Horizontal);
+        let mut focused = false;
         if AppDetails::by_id(id).is_some() {
             let open = ui.interact(rect, ui.scope_id().with(("card-open", id)), Sense::click());
+            focused = open.has_focus();
             open.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, fmt(tl!("{name} details"), &[("name", app.name)])));
             if open.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 self.detail = Some(id.to_string());
             }
         }
-        let painter = ui.painter_at(rect.expand(16.0));
-        // A faint wash in the app's colour fades in under the pointer.
-        let fill = t.bg.lerp_to_gamma(app_color, 0.05 * lift);
-        painter.rect(rect, CornerRadius::ZERO, fill, t.hairline(), egui::StrokeKind::Inside);
-        // On hover, a 2 px rule in the app's colour wipes in from the left along the top, inside the
-        // hairlines the card shares with its neighbours (the site's rule sits within its grid gaps).
-        if lift > 0.0 {
-            let inside = rect.shrink(1.0);
-            painter.rect_filled(Rect::from_min_size(inside.min, vec2(inside.width() * lift, 2.0)), CornerRadius::ZERO, app_color);
+        let hover_time = if self.reduce_motion { 0.0 } else { ui.style().animation_time };
+        let hover = ui.ctx().animate_bool_with_time(ui.scope_id().with(("card-hover", id)), ui.rect_contains_pointer(rect), hover_time);
+        let border =
+            if focused { Stroke::new(2.0, t.accent_ink) } else { Stroke::new(1.0, t.hairline().color.lerp_to_gamma(t.card_hover_border, hover)) };
+        ui.painter().rect(rect, CornerRadius::ZERO, t.surface, border, egui::StrokeKind::Inside);
+        use crate::model::TransferState;
+        let edge = match entry.transfer_state() {
+            TransferState::Downloading | TransferState::Installing => Some(t.transfer_active),
+            TransferState::Paused => Some(t.transfer_paused),
+            TransferState::Interrupted => Some(t.transfer_interrupted),
+            TransferState::Available | TransferState::Ready => None,
+        };
+        if let Some(color) = edge {
+            let fraction = entry.transfer_progress().unwrap_or(1.0);
+            let start = rect.left_bottom() - vec2(0.0, 2.0);
+            ui.painter().rect_filled(Rect::from_min_size(start, vec2(rect.width() * fraction, 2.0)), CornerRadius::ZERO, color);
         }
+        let icon_rect = Rect::from_min_size(rect.min + vec2(24.0, 24.0), vec2(icon_size, icon_size));
+        if let Some(icon) = crate::icons::app_image(ui.ctx(), id, true) {
+            icon.paint_at(ui, icon_rect);
+        }
+        let icon = ui.interact(icon_rect, ui.scope_id().with(("card-icon", id)), Sense::hover());
+        icon.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, fmt(tl!("{name} icon"), &[("name", app.name)])));
 
-        // The top strip: the version in the app's colour, and its GitHub page.
-        let status = entry.status(self.platform, self.caps.manage_apps);
-        let behind = self.behind_latest(&entry);
-        let version = crate::card_parts::strip_version(&entry, &status, behind.as_deref());
-        let strip = Rect::from_min_size(rect.min, vec2(rect.width(), STRIP_H));
-        painter.hline(strip.x_range(), strip.bottom() - 0.5, t.hairline());
-        {
-            let mut strip_ui = ui.new_child(
-                egui::UiBuilder::new().max_rect(strip.shrink2(vec2(CARD_PAD, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)),
+        let info = Rect::from_min_max(icon_rect.right_top() + vec2(16.0, 0.0), rect.right_bottom() - vec2(52.0, 54.0));
+        let mut identity =
+            ui.new_child(egui::UiBuilder::new().id_salt(("identity", id)).max_rect(info).layout(egui::Layout::top_down(egui::Align::Min)));
+        let compact = !wide_header(ui.ctx());
+        identity.spacing_mut().item_spacing.y = if compact { 3.0 } else { 8.0 };
+        identity.spacing_mut().interact_size.y = 0.0;
+        widgets::wordmark(&mut identity, app, if icon_size > 76.0 { 17.0 } else { 16.0 });
+        // What stopped the last try takes the place of the tagline until the next try, while the
+        // main button retries it or a paused download's Resume tries it again.
+        let blocked = self.shown_blocker(&entry, &status);
+        let stopped = self.stopped(&entry, &status, blocked.is_some());
+        if let Some((failure, again)) = blocked {
+            crate::card_parts::blurb(&mut identity, &model::blocker_text(failure.blocker, app.name, again), t.ink, 1);
+            blocker_details_label(&mut identity, model::blocker_details(failure), t.muted);
+        } else {
+            crate::card_parts::blurb(&mut identity, tr_ctx(current(), app.id, app.tagline), t.muted, 1);
+        }
+        let byline = fmt(tl!("by {name}"), &[("name", app.publisher)]);
+        if !compact && entry.installed.is_some() {
+            let meta_rect =
+                Rect::from_min_max(egui::pos2(info.left(), icon_rect.bottom() - 18.0), egui::pos2(rect.right() - 20.0, icon_rect.bottom()));
+            let mut meta = ui.new_child(
+                egui::UiBuilder::new().id_salt(("installed-meta", id)).max_rect(meta_rect).layout(egui::Layout::left_to_right(egui::Align::Center)),
             );
-            if !version.is_empty() {
-                let github_w = widgets::hud_galley(&strip_ui, &format!("{} ↗", tl!("GitHub")), t.muted).size().x;
-                let lock_w = if self.pinned_version(id).is_some() { 20.0 + strip_ui.spacing().item_spacing.x } else { 0.0 };
-                let room = (strip_ui.available_width() - github_w - 16.0 - lock_w).max(0.0);
-                let highlight = if in_colour { t.app_ink(app) } else { t.muted };
-                let spans: Vec<(&str, egui::Color32)> =
-                    version.iter().map(|(text, lit)| (text.as_str(), if *lit { highlight } else { t.muted })).collect();
-                let r = widgets::hud_elided_spans(&mut strip_ui, &spans, room);
-                if let Some(tip) = out_of_reach_tip(self.out_of_reach(&entry)) {
+            meta.spacing_mut().interact_size.y = 0.0;
+            meta.add(egui::Label::new(RichText::new(&byline).size(12.0).color(t.muted)).truncate());
+            meta.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if let Some(version) = entry.installed_label() {
+                    ui.label(RichText::new(version).size(12.0).color(t.app_ink(app)));
+                    ui.label(RichText::new(tl!("Version")).size(11.0).color(t.muted));
+                }
+                self.version_lock(ui, id);
+            });
+        } else {
+            identity.add(egui::Label::new(RichText::new(&byline).size(12.0).color(t.ink)).selectable(false).truncate()).on_hover_text(byline);
+            let behind = self.behind_latest(&entry);
+            let version = crate::card_parts::strip_version(&entry, &status, behind.as_deref());
+            identity.horizontal(|ui| {
+                self.version_lock(ui, id);
+                let spans: Vec<_> =
+                    version.iter().map(|(text, highlighted)| (text.as_str(), if *highlighted { t.app_ink(app) } else { t.muted })).collect();
+                let r = widgets::hud_elided_spans(ui, &spans, ui.available_width());
+                if let Some(tip) = out_of_reach_tip(self.out_of_reach(&entry)).or_else(|| crate::card_parts::last_updated(&entry)) {
                     r.on_hover_text(tip);
                 }
-            }
-            self.version_lock(&mut strip_ui, id);
-            strip_ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 16.0;
-                widgets::hud_link(ui, tl!("GitHub"), &app.repo_url());
             });
         }
-
-        let inner = Rect::from_min_max(egui::pos2(rect.left() + CARD_PAD, strip.bottom() + 18.0), rect.max - vec2(CARD_PAD, CARD_PAD));
-        // A detached child: the card's contents never move the next card along.
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::top_down(egui::Align::Min)));
-        child.set_clip_rect(rect.intersect(ui.clip_rect()));
-        let ui = &mut child;
-        ui.horizontal(|ui| {
-            const ICON: f32 = 56.0;
-            let [name, tagline] = [FontId::new(22.0, theme::display()), FontId::proportional(13.5)];
-            const GAP: f32 = 4.0;
-            // The slot is as tall as the text beside it when that is taller, so the two share a centre.
-            let block = lines_height(ui, &[&name, &tagline], GAP);
-            let (slot, icon_response) = ui.allocate_exact_size(vec2(ICON, block.max(ICON)), Sense::hover());
-            icon_response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, fmt(tl!("{name} icon"), &[("name", app.name)])));
-            // The icon rises a little on hover, over a soft drop shadow (the site's only shadow).
-            let icon_rect = Rect::from_center_size(slot.center(), vec2(ICON, ICON)).translate(vec2(0.0, -4.0 * lift));
-            ui.painter().add(
-                egui::epaint::Shadow { offset: [0, 6], blur: 14, spread: 0, color: Color32::from_black_alpha(71) }
-                    .as_shape(icon_rect.shrink(4.0), CornerRadius::same(12)),
-            );
-            if let Some(icon) = crate::icons::app_image(ui.ctx(), app.id, in_colour) {
-                icon.paint_at(ui, icon_rect);
+        if compact {
+            let top = Rect::from_min_size(rect.right_top() + vec2(-88.0, 8.0), vec2(78.0, theme::CONTROL_H));
+            let mut link = ui
+                .new_child(egui::UiBuilder::new().id_salt(("repository", id)).max_rect(top).layout(egui::Layout::right_to_left(egui::Align::Center)));
+            widgets::hud_link(&mut link, tl!("GitHub"), &app.repo_url());
+            let strip = Rect::from_min_size(rect.left_bottom() + vec2(20.0, -78.0), vec2(rect.width() - 40.0, 20.0));
+            let mut meta = ui
+                .new_child(egui::UiBuilder::new().id_salt(("metadata", id)).max_rect(strip).layout(egui::Layout::left_to_right(egui::Align::Center)));
+            // A stopped reinstall still gets a status, so it names the stop the card describes.
+            if blocked.is_some() || !matches!(status, AppStatus::UpToDate | AppStatus::Installed) {
+                let (label, _) = model::entry_status_text(&entry, &status, stopped, self.caps.manage_apps);
+                meta.small(label);
             }
-            ui.add_space(6.0);
-            centered_lines(ui, &[&name, &tagline], GAP, |ui| {
-                // The name's row is as tall as its text, not as a button.
-                ui.spacing_mut().interact_size.y = 0.0;
-                ui.horizontal(|ui| {
-                    widgets::wordmark_in(ui, app, 22.0, in_colour);
-                    kind_badge(ui, app, &t);
+            if let Some((size, tip)) = self.card_size(&entry, &status) {
+                meta.small(size).on_hover_text(tip);
+            }
+            if let Some(date) = crate::card_parts::last_updated(&entry) {
+                meta.add(egui::Label::new(RichText::new(date).small()).truncate().selectable(false));
+            }
+        }
+        let transfer = entry.job.is_some() || entry.paused.is_some();
+        if !transfer && !compact {
+            let slot = Rect::from_min_size(rect.right_top() + vec2(-theme::CONTROL_H - 10.0, 10.0), vec2(theme::CONTROL_H, theme::CONTROL_H));
+            let mut menu =
+                ui.new_child(egui::UiBuilder::new().id_salt(("menu", id)).max_rect(slot).layout(egui::Layout::left_to_right(egui::Align::Center)));
+            self.menu(&mut menu, &entry, &status, true, true);
+        }
+        let footer = Rect::from_min_size(rect.left_bottom() + vec2(20.0, -16.0 - theme::CONTROL_H), vec2(rect.width() - 40.0, theme::CONTROL_H));
+        let mut actions =
+            ui.new_child(egui::UiBuilder::new().id_salt(("actions", id)).max_rect(footer).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        actions.spacing_mut().item_spacing.x = 8.0;
+        if transfer || compact {
+            self.actions_in(&mut actions, &entry, &status, footer.width(), Place::Card);
+        } else {
+            if self.settings.is_pinned(id) {
+                self.pin_grip(&mut actions, &entry);
+            }
+            if !status.is_installed() {
+                let width = (actions.available_width() - 96.0).max(0.0);
+                actions.allocate_ui_with_layout(vec2(width, theme::CONTROL_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.set_min_width(width);
+                    let (message, _) = model::entry_status_text(&entry, &status, stopped, self.caps.manage_apps);
+                    if let Some((size, tip)) = self.card_size(&entry, &status).filter(|_| blocked.is_none()) {
+                        ui.add(egui::Label::new(RichText::new(size).size(12.0).color(t.muted)).truncate().selectable(false)).on_hover_text(tip);
+                    } else {
+                        ui.add(egui::Label::new(RichText::new(message).size(12.0).color(t.muted)).truncate().selectable(false));
+                    }
                 });
-                ui.add(egui::Label::new(RichText::new(tr_ctx(current(), app.id, app.tagline)).font(tagline.clone()).color(t.muted)).truncate());
-            });
-        });
-        ui.add_space(14.0);
-        // Installed and up to date needs no badge: the strip has the version, and the group says the rest.
-        // A stopped reinstall still gets one, so the status names the stop the card describes.
-        let blocked = self.shown_blocker(&entry, &status);
-        if blocked.is_some() || !matches!(status, AppStatus::UpToDate | AppStatus::Installed) {
-            ui.horizontal(|ui| {
-                let (text, tone) = model::entry_status_text(&entry, &status, self.stopped(&entry, &status, blocked.is_some()), self.caps.manage_apps);
-                let r = widgets::badge(ui, &text, widgets::tone_color(&t, tone));
-                if let Some(f) = entry.failure() {
-                    r.on_hover_text(fmt(tl!("Couldn't check for updates: {f}"), &[("f", f)]));
-                }
-            });
-            ui.add_space(8.0);
-        }
-        // What stopped the last try takes the place of the blurb until the next try, while the
-        // main button retries it or a paused download's Resume tries it again.
-        if let Some((failure, again)) = blocked {
-            crate::card_parts::blurb(ui, &model::blocker_text(failure.blocker, app.name, again), t.ink, 3);
-            ui.add_space(4.0);
-            blocker_details_label(ui, model::blocker_details(failure), t.muted);
-        }
-        // Until a version is known, the sentence that says why (no release yet, installed…) stays.
-        if version.is_empty() {
-            let line = version_line(&entry, &status);
-            if !line.trim().is_empty() {
-                ui.label(RichText::new(line).size(12.5).color(t.muted));
-                ui.add_space(8.0);
             }
+            let width = actions.available_width();
+            self.primary_button(&mut actions, &entry, id, &status, width, Place::Card);
         }
-        let download_size = (entry.job.is_none()
+    }
+
+    fn card_size(&self, entry: &AppEntry, status: &AppStatus) -> Option<(String, String)> {
+        (entry.job.is_none()
             && entry.paused.is_none()
-            && matches!(self.primary_action(&entry, &status), Primary::Install | Primary::Update(_) | Primary::Download(_)))
+            && matches!(self.primary_action(entry, status), Primary::Install | Primary::Update(_) | Primary::Download(_)))
         .then(|| {
-            let sizes = self.download_sizes(&entry);
+            let sizes = self.download_sizes(entry);
             if sizes.iter().any(|(_, size)| *size == 0) {
                 return None;
             }
@@ -737,48 +1085,23 @@ impl LauncherUi {
             let (min, max) = sizes.iter().fold((*bytes, *bytes), |(min, max), (_, size)| (min.min(*size), max.max(*size)));
             let size =
                 if min == max { widgets::human_bytes(min) } else { format!("{} – {}", widgets::human_bytes(min), widgets::human_bytes(max)) };
+            let size = if let Some(count) = &entry.downloads_label {
+                fmt(tl!("{count} downloads · {size}"), &[("count", count), ("size", &size)])
+            } else {
+                size
+            };
             Some((size, Self::sizes_text(&sizes)))
         })
-        .flatten();
-        if blocked.is_none()
-            && let Some(details) = AppDetails::by_id(id)
-        {
-            crate::card_parts::blurb(ui, details.headline, t.muted, 3);
-        }
-        let last_updated = crate::card_parts::last_updated(&entry);
-        match (download_size, last_updated) {
-            (Some((size, hover)), Some(updated)) => {
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    ui.add(egui::Label::new(RichText::new(size).size(12.5).color(t.muted)).selectable(false)).on_hover_text(hover);
-                    ui.add(egui::Label::new(RichText::new("·").size(12.5).color(t.faint)).selectable(false));
-                    ui.add(egui::Label::new(RichText::new(updated).size(12.5).color(t.faint)).truncate().selectable(false));
-                });
-            }
-            (Some((size, hover)), None) => {
-                ui.add_space(6.0);
-                ui.add(
-                    egui::Label::new(RichText::new(fmt(tl!("Download size: {size}"), &[("size", &size)])).size(12.5).color(t.muted))
-                        .truncate()
-                        .selectable(false),
-                )
-                .on_hover_text(hover);
-            }
-            (None, Some(updated)) => {
-                ui.add_space(6.0);
-                ui.add(egui::Label::new(RichText::new(updated).size(12.5).color(t.faint)).truncate().selectable(false));
-            }
-            (None, None) => {}
-        }
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-            ui.horizontal(|ui| self.actions_in(ui, &entry, &status, inner.width(), Place::Card));
-        });
+        .flatten()
     }
 
     // ---- table ---------------------------------------------------------------------------
 
     pub(crate) fn table(&mut self, ui: &mut Ui, ids: &[&'static str]) {
+        if wide_header(ui.ctx()) {
+            self.catalog_table(ui, ids);
+            return;
+        }
         use egui_extras::{Column, TableBuilder};
         let t = Tokens::get(ui.ctx());
         let now = self.backend.now();
@@ -793,15 +1116,15 @@ impl LauncherUi {
         let grip_w = self.grip_w(ui, ids);
         let pin_w = self.pin_slot_w(ui);
 
-        egui::Frame::new().fill(t.bg).stroke(t.hairline()).inner_margin(egui::Margin::symmetric(16, 0)).show(ui, |ui| {
+        egui::Frame::new().fill(t.surface).stroke(t.hairline()).inner_margin(egui::Margin::symmetric(16, 0)).show(ui, |ui| {
             TableBuilder::new(ui)
                 .striped(false)
                 .vscroll(false)
                 .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
                 .column(Column::remainder().at_least(220.0).clip(true))
-                .column(Column::exact(176.0))
-                .column(Column::exact(150.0))
-                .column(Column::exact(132.0))
+                .column(Column::exact(145.0))
+                .column(Column::exact(134.0))
+                .column(Column::exact(130.0))
                 .column(Column::exact(104.0))
                 .column(Column::exact(206.0 + grip_w + pin_w))
                 .header(42.0, |header| self.table_header(header, &mut sort_clicked, &t, span, clip))
@@ -814,6 +1137,105 @@ impl LauncherUi {
                 self.settings.sort = k;
                 self.settings.sort_descending = k.starts_descending();
             }
+        }
+    }
+
+    fn catalog_table(&mut self, ui: &mut Ui, ids: &[&'static str]) {
+        use egui_extras::{Column, TableBuilder};
+        let t = Tokens::get(ui.ctx());
+        for (installed, title) in [(true, tl!("Installed")), (false, tl!("Not installed"))] {
+            let mut group: Vec<_> = ids.iter().copied().filter(|id| self.is_installed(id) == installed).collect();
+            if group.is_empty() {
+                continue;
+            }
+            if installed {
+                group.sort_by_key(|id| {
+                    (self.settings.pinned.iter().position(|p| p == id).unwrap_or(usize::MAX), self.entries.iter().position(|e| e.app.id == *id))
+                });
+            }
+            ui.scope(|ui| {
+                ui.spacing_mut().interact_size.y = 20.0;
+                ui.horizontal(|ui| {
+                    ui.label(widgets::heading(title, 15.0, t.ink));
+                    if !installed {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.sort_picker(ui));
+                    }
+                });
+            });
+            ui.add_space(6.0);
+            ui.push_id(("table-section", installed), |ui| {
+                egui::Frame::new().fill(t.surface).stroke(t.hairline()).inner_margin(egui::Margin::symmetric(16, 0)).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    let w = ui.available_width();
+                    let left = ui.min_rect().left() - 16.0;
+                    let right = left + w + 32.0;
+                    let head = egui::Rect::from_min_size(egui::pos2(left, ui.cursor().top()), vec2(w + 32.0, 34.0));
+                    ui.painter().rect_filled(head, 0.0, t.sunken);
+                    TableBuilder::new(ui)
+                        .vscroll(false)
+                        .striped(false)
+                        .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+                        .column(Column::exact(w * 0.18).clip(true))
+                        .column(Column::remainder().at_least(100.0).clip(true))
+                        .column(Column::exact(w * 0.16).clip(true))
+                        .column(Column::exact(w * 0.10).clip(true))
+                        .column(Column::exact(255.0))
+                        .header(34.0, |mut row| {
+                            for label in [
+                                tl!("App"),
+                                tl!("Description"),
+                                tl!("Publisher"),
+                                if installed { tl!("Version") } else { tl!("Download") },
+                                tl!("Actions"),
+                            ] {
+                                row.col(|ui| {
+                                    ui.small(label);
+                                });
+                            }
+                        })
+                        .body(|mut body| {
+                            for id in group {
+                                let Some(entry) = self.entry(id).cloned() else {
+                                    continue;
+                                };
+                                let status = entry.status(self.platform, self.caps.manage_apps);
+                                body.row(if self.settings.compact_density { 44.0 } else { TABLE_ROW_H }, |mut row| {
+                                    row.col(|ui| {
+                                        ui.painter().with_clip_rect(ui.ctx().content_rect().intersect(ui.clip_rect().expand2(vec2(w, 0.0)))).hline(
+                                            left..=right,
+                                            ui.max_rect().bottom() - 0.5,
+                                            t.hairline(),
+                                        );
+                                        if let Some(icon) = crate::icons::app_image(ui.ctx(), id, true) {
+                                            ui.add(icon.fit_to_exact_size(vec2(30.0, 30.0)));
+                                        }
+                                        if ui.add(egui::Button::new(RichText::new(entry.app.name).color(t.app_ink(entry.app))).frame(false)).clicked()
+                                        {
+                                            self.detail = Some(id.into());
+                                        }
+                                    });
+                                    row.col(|ui| {
+                                        ui.add(egui::Label::new(tr_ctx(current(), id, entry.app.tagline)).truncate());
+                                    });
+                                    row.col(|ui| {
+                                        ui.label(fmt(tl!("by {name}"), &[("name", entry.app.publisher)]));
+                                    });
+                                    row.col(|ui| {
+                                        if installed {
+                                            self.table_version_cell(ui, &entry, &status, &t);
+                                        } else if let Some((size, tip)) = self.card_size(&entry, &status) {
+                                            ui.small(size).on_hover_text(tip);
+                                        }
+                                    });
+                                    row.col(|ui| {
+                                        self.actions_in(ui, &entry, &status, ui.available_width(), Place::Row);
+                                    });
+                                });
+                            }
+                        });
+                })
+            });
+            ui.add_space(14.0);
         }
     }
 
@@ -1389,6 +1811,7 @@ impl LauncherUi {
         let resume_w = (width - squares * (theme::CONTROL_H + gap) + gap).max(90.0);
         // Narrow (the table): just tl!("Resume"); the tooltip says how far it got.
         let label = match resume_w {
+            _ if entry.interrupted => tl!("Retry").to_owned(),
             w if w < 150.0 => tl!("Resume").to_string(),
             w if w < 220.0 => format!("{}{pct}", tl!("Resume")),
             _ => format!("{}{pct}", tl!("Resume download")),
@@ -1630,7 +2053,7 @@ impl LauncherUi {
 
     /// The menu items for an installed app: open, launch options, reveal in the file manager,
     /// reinstall (where an install would go ahead), and uninstall (which asks first).
-    fn menu_installed(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, reveal: &'static str) {
+    pub(crate) fn menu_installed(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, reveal: &'static str) {
         let id = entry.app.id;
         if ui.button(tl!("Open")).clicked() {
             self.launch_app(id);
@@ -1720,6 +2143,7 @@ fn pages() -> Vec<(Page, widgets::Cell<'static>)> {
     if cfg!(not(target_arch = "wasm32")) {
         pages.push((Page::Fonts, widgets::Cell { label: tl!("Fonts"), tip: tl!("Fonts for every Craft app"), count: None }));
     }
+    pages.push((Page::Extensions, widgets::Cell { label: tl!("Extensions"), tip: tl!("Extensions"), count: None }));
     pages
 }
 
@@ -1788,23 +2212,6 @@ pub(crate) fn launcher_asset(
         _ => p.default_kinds(),
     };
     pick_asset(r, &[artcraft_launcher_core::catalog::LAUNCHER_ID], p, kinds).map(|(a, _)| a)
-}
-
-/// A column of single-line texts, one per font and `gap` apart, centred across the row it is in.
-/// `ui.vertical` starts at the top of the row instead: a row only centres what it knows the height of.
-/// Each line is measured as an empty galley, which is rounded to the pixel like a label, unlike `Fonts::row_height`.
-fn centered_lines(ui: &mut Ui, fonts: &[&FontId], gap: f32, add_contents: impl FnOnce(&mut Ui)) {
-    let height = lines_height(ui, fonts, gap);
-    ui.allocate_ui_with_layout(vec2(ui.available_width(), height), egui::Layout::top_down(egui::Align::Min), |ui| {
-        ui.spacing_mut().item_spacing.y = gap;
-        add_contents(ui);
-    });
-}
-
-/// The height of [`centered_lines`] with these fonts.
-fn lines_height(ui: &Ui, fonts: &[&FontId], gap: f32) -> f32 {
-    let line = |font: &FontId| ui.fonts_mut(|f| f.layout_no_wrap(String::new(), font.clone(), Color32::PLACEHOLDER)).size().y;
-    (fonts.iter().map(|font| line(font) + gap).sum::<f32>() - gap).max(0.0)
 }
 
 /// Shows `text` under `response` on hover, and makes it a Tab stop that shows the same text while

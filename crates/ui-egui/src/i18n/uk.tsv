@@ -172,7 +172,6 @@
 	Retry install	Повторити встановлення
 	Retry reinstall	Повторити перевстановлення
 	Retry update to {version}	Повторити оновлення до {version}
-	Retry	Повторити
 	Retry update	Повторити оновлення
 	The download is still here. It's checked again, then installed.	Завантажений файл усе ще на місці. Його перевірять ще раз, а потім встановлять.
 	Waiting for another app…	Очікування іншого застосунку…
@@ -205,6 +204,7 @@ mailcraft	Mail, calendar and contacts	Пошта, календар і конта
 notecraft	Notes, notebooks and canvas pages	Нотатки, записники та сторінки-полотна
 cadcraft	Computer-aided design and drafting	Комп’ютерне проєктування та креслення
 soundcraft	Recording, editing and mixing audio	Запис, редагування та зведення звуку
+loopcraft	Pattern-based music workstation	Музична робоча станція на основі патернів
 figcraft	Interface design and prototyping	Дизайн інтерфейсів та прототипування
 
 # Contextual: month abbreviations for date rendering
@@ -615,3 +615,57 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Nightly only	Лише нічна збірка
 	Available in Developer Builds	Доступно в Developer Builds
 stencilcraft	Vinyl, stencil and laser cut studio	Студія вінілу, трафаретів і лазерного різання
+	Icon size	Розмір піктограм
+	Small	Малий
+	Medium	Середній
+	Large	Великий
+	All apps	Усі програми
+	Extensions	Розширення
+	Filter extensions	Фільтрувати розширення
+	No matching extensions	Відповідних розширень немає
+	Retry	Спробувати ще раз
+	Connection lost	З’єднання втрачено
+	Previous	Назад
+	Next	Далі
+	General	Загальні
+	Storage	Сховище
+	Overview	Огляд
+	Manage	Керування
+	Discover	Огляд
+	View	Вигляд
+	All fonts	Усі шрифти
+	Favourites	Обрані
+	Filters	Фільтри
+	Search fonts	Пошук шрифтів
+	Preview	Зразок
+	Make every pixel yours	Надайте кожному пікселю свого стилю
+	Variable fonts	Варіативні шрифти
+	No fonts found	Шрифтів не знайдено
+	Description	Опис
+	Publisher	Видавець
+	Actions	Дії
+	Search apps, fonts, extensions	Пошук програм, шрифтів і розширень
+	About this app	Про цю програму
+	Installation	Встановлення
+	Top rated	Найвищі оцінки
+	Browse by Craft app	Перегляд за програмою Craft
+	New on craft.ing	Новинки на craft.ing
+	Theme	Тема
+	Density	Щільність
+	Compact	Компактно
+	Comfortable	Просторо
+	Text size	Розмір тексту
+	Unread	Непрочитані
+	Mark all read	Позначити всі як прочитані
+	View announcement	Переглянути оголошення
+	Add a community app	Додати програму спільноти
+	Browse community projects on craft.ing.	Переглядайте проєкти спільноти на craft.ing.
+	Open Extensions	Відкрити розширення
+	Custom app icons	Власні піктограми програм
+	Change icon	Змінити піктограму
+	Set icon	Вибрати піктограму
+	Reset icon	Скинути піктограму
+	{count} downloads · {size}	Завантажень: {count} · {size}
+	All categories	Усі категорії
+	Close matches for “{query}”	Схожі результати для «{query}»
+	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Вибір   Enter Відкрити   Esc Закрити

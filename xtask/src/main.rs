@@ -3,6 +3,7 @@
 //! Pure Rust. External tools (`cargo`) are invoked through `std::process::Command`.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+mod design;
 mod icns;
 mod ico;
 mod local;
@@ -16,6 +17,8 @@ usage: cargo xtask <command>
 
 commands:
   ci              fmt --check, clippy -D warnings, test, wasm (stops at first failure)
+  design-verify <handoff> <output>
+                  render each handoff route and compare with its reference PNG
   wasm            cargo check --target wasm32-unknown-unknown for the wasm-safe crates
   version [set X.Y.Z[-pre]]
                   print the workspace version, or set it (Cargo.toml + Cargo.lock)
@@ -36,6 +39,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
     let result = match args.first().map(String::as_str) {
+        Some("design-verify") => design::run(&rest),
         Some("ci") => cmd_ci(),
         Some("wasm") => cmd_wasm(),
         Some("version") => version::run(&root(), &rest),

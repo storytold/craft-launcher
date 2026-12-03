@@ -172,7 +172,6 @@
 	Uninstall cancelled	Eltávolítás megszakítva
 	Retry install	Telepítés újrapróbálása
 	Retry reinstall	Újratelepítés újrapróbálása
-	Retry	Újrapróbálás
 	Retry update	Frissítés újrapróbálása
 	Retry update to {version}	Frissítés újrapróbálása: {version}
 	The download is still here. It's checked again, then installed.	A letöltött fájl megmaradt. Újra ellenőrizzük, majd telepítjük.
@@ -211,6 +210,7 @@ mailcraft	Mail, calendar and contacts	Levelezés, naptár és névjegyek
 notecraft	Notes, notebooks and canvas pages	Jegyzetek, jegyzetfüzetek és vászonoldalak
 cadcraft	Computer-aided design and drafting	Számítógépes tervezés és műszaki rajz
 soundcraft	Recording, editing and mixing audio	Hangrögzítés, hangszerkesztés és keverés
+loopcraft	Pattern-based music workstation	Zenei munkaállomás ismétlődő motívumokhoz
 figcraft	Interface design and prototyping	Felülettervezés és prototípus-készítés
 
 # Contextual: month abbreviations for date rendering
@@ -630,3 +630,57 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Nightly only	Csak éjszakai kiadás
 	Available in Developer Builds	Elérhető a Developer Builds részben
 stencilcraft	Vinyl, stencil and laser cut studio	Vinil-, sablon- és lézervágó stúdió
+	Icon size	Ikonméret
+	Small	Kicsi
+	Medium	Közepes
+	Large	Nagy
+	All apps	Összes alkalmazás
+	Extensions	Bővítmények
+	Filter extensions	Bővítmények szűrése
+	No matching extensions	Nincs megfelelő bővítmény
+	Retry	Újra
+	Connection lost	Megszakadt a kapcsolat
+	Previous	Előző
+	Next	Következő
+	General	Általános
+	Storage	Tárhely
+	Overview	Áttekintés
+	Manage	Kezelés
+	Discover	Felfedezés
+	View	Nézet
+	All fonts	Összes betűtípus
+	Favourites	Kedvencek
+	Filters	Szűrők
+	Search fonts	Betűtípusok keresése
+	Preview	Előnézet
+	Make every pixel yours	Alkoss saját képpontokat
+	Variable fonts	Változó betűtípusok
+	No fonts found	Nincs találat
+	Description	Leírás
+	Publisher	Kiadó
+	Actions	Műveletek
+	Search apps, fonts, extensions	Alkalmazások, betűtípusok és bővítmények keresése
+	About this app	Az alkalmazásról
+	Installation	Telepítés
+	Top rated	Legjobbra értékelt
+	Browse by Craft app	Böngészés Craft-alkalmazás szerint
+	New on craft.ing	Újdonságok a craft.ing oldalon
+	Theme	Téma
+	Density	Sűrűség
+	Compact	Tömör
+	Comfortable	Kényelmes
+	Text size	Szövegméret
+	Unread	Olvasatlan
+	Mark all read	Összes megjelölése olvasottként
+	View announcement	Közlemény megtekintése
+	Add a community app	Közösségi alkalmazás hozzáadása
+	Browse community projects on craft.ing.	Böngésszen a közösségi projektek között a craft.ing oldalon.
+	Open Extensions	Bővítmények megnyitása
+	Custom app icons	Egyéni alkalmazásikonok
+	Change icon	Ikon módosítása
+	Set icon	Ikon beállítása
+	Reset icon	Ikon visszaállítása
+	{count} downloads · {size}	{count} letöltés · {size}
+	All categories	Minden kategória
+	Close matches for “{query}”	Hasonló találatok erre: „{query}”
+	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Mozgás   Enter Megnyitás   Esc Bezárás

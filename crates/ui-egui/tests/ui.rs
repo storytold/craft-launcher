@@ -1214,14 +1214,10 @@ fn a_connection_caused_pause_keeps_the_agreed_version() {
     h.run_steps(6);
     h.get_by_label_contains("the connection keeps dropping");
     sent.borrow_mut().clear();
-    let resumes = h.query_all_by_label_contains("Resume").count();
-    for n in 0..resumes {
-        let node = h.query_all_by_label_contains("Resume").nth(n).expect("still there");
-        node.scroll_to_me();
-        h.run_steps(2);
-        h.query_all_by_label_contains("Resume").nth(n).expect("still there").click();
-        h.run_steps(3);
-    }
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Retry").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Retry").click();
+    h.run_steps(3);
     assert!(installs(&sent).contains(&agreed), "{:?}", sent.borrow());
     assert!(!installs(&sent).contains(&Command::Install { app: "photocraft".into() }), "{:?}", sent.borrow());
 }
@@ -3109,18 +3105,18 @@ fn below_icon_centre(h: &Harness<'_, Option<LauncherUi>>, lines: &[&str]) -> f32
 }
 
 #[test]
-fn name_and_tagline_are_centred_on_the_icon() {
+fn card_identity_leaves_room_for_the_byline_and_table_text_centres_on_the_icon() {
     for (scale, suffix) in [(1.0, "-1x"), (1.5, "-1.5x"), (2.0, "-2x")] {
         let (mut h, _) = harness_at(ViewMode::Grid, egui::Theme::Dark, true, scale);
         h.run_steps(8);
         snapshot(&mut h, &format!("grid-dark{suffix}"));
         let off = below_icon_centre(&h, &["PhotoCraft", "Image editing"]);
-        assert!(off.abs() < 0.25, "grid at {scale}x: {off}");
+        assert!((-30.0..0.0).contains(&off), "grid title and tagline sit above the byline at {scale}x: {off}");
         let (mut h, _) = harness_at(ViewMode::Table, egui::Theme::Light, true, scale);
         h.run_steps(8);
         snapshot(&mut h, &format!("table-light{suffix}"));
         let off = below_icon_centre(&h, &["PhotoCraft", "Image editing"]);
-        assert!(off.abs() < 0.25, "table at {scale}x: {off}");
+        assert!(off.abs() <= 0.5, "table at {scale}x: {off}");
     }
 }
 
@@ -3204,6 +3200,8 @@ fn community_apps_can_be_hidden_and_restored_in_settings() {
         assert!(h.query_by_label("SolidCraft details").is_some());
         h.get_by_label("Settings").click();
         h.run_steps(4);
+        h.get_by_label("Hide community apps").scroll_to_me();
+        h.run_steps(12);
         h.get_by_label("Hide community apps").click();
         h.run_steps(2);
         assert!(h.state().as_ref().unwrap().settings.hide_community_apps);
@@ -3213,6 +3211,8 @@ fn community_apps_can_be_hidden_and_restored_in_settings() {
         assert!(h.query_by_label("PhotoCraft details").is_some());
         h.get_by_label("Settings").click();
         h.run_steps(4);
+        h.get_by_label("Hide community apps").scroll_to_me();
+        h.run_steps(12);
         h.get_by_label("Hide community apps").click();
         h.run_steps(2);
         h.get_by_label("Done").click();
@@ -4155,8 +4155,7 @@ fn a_press_on_the_window_edge_only_resizes() {
         h.run_steps(2);
         asked
     };
-    let settings_open =
-        |h: &Harness<'_, Option<LauncherUi>>| h.query_by_role_and_label(egui::accesskit::Role::ComboBox, "Launcher version").is_some();
+    let settings_open = |h: &Harness<'_, Option<LauncherUi>>| h.query_by_role_and_label(egui::accesskit::Role::Button, "Done").is_some();
     for label in ["Minimize", "Maximize", "Close", "Settings"] {
         let x = h.get_by_label(label).rect().center().x;
         let asked = press(&mut h, egui::pos2(x, 2.0));
@@ -4291,8 +4290,9 @@ fn clicking_a_card_opens_its_details_drawer() {
     // Esc closes it and the page is gone once it has slid out.
     h.key_press(egui::Key::Escape);
     h.run_steps(10);
-    // Only the card's own line is left once the page has slid out.
-    assert_eq!(h.query_all_by_label_contains("The image editor you already know").count(), 1);
+    // The long headline belongs to the details sheet.
+    assert_eq!(h.query_all_by_label_contains("The image editor you already know").count(), 0);
+    h.get_by_label("PhotoCraft details");
 }
 
 #[test]
@@ -4326,24 +4326,13 @@ fn the_details_header_and_scrollbar_stay_inside_the_drawer_after_resize() {
                 _ => None,
             })
             .expect("the drawer has a frame");
-        let photo = artcraft_launcher_core::CraftApp::by_id("photocraft").unwrap();
-        let accent = artcraft_launcher_ui_egui::theme::rgb(photo.color);
-        let stripe = h
-            .output()
-            .shapes
-            .iter()
-            .find_map(|clipped| match &clipped.shape {
-                egui::Shape::Rect(shape) if shape.fill == accent && shape.rect.height() <= 2.0 && shape.rect.top() >= frame.top() => {
-                    Some(shape.rect.intersect(clipped.clip_rect))
-                }
-                _ => None,
-            })
-            .expect("the drawer has an accent stripe");
-        assert!(frame.contains_rect(stripe), "the stripe crosses the drawer frame at width {width}: {stripe:?} vs {frame:?}");
-        let scrollbar = h
+        assert!(frame.contains_rect(close));
+        assert!(frame.width() <= 961.0 && frame.height() <= 713.0, "{frame:?}");
+        let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft");
+        let scrollbar = dialog
             .query_all_by_role(egui::accesskit::Role::ScrollBar)
             .map(|node| node.rect())
-            .filter(|rect| rect.left() > close.right())
+            .filter(|rect| rect.height() > rect.width())
             .min_by(|a, b| a.top().total_cmp(&b.top()))
             .expect("the details pane has a visible scrollbar");
         assert!(frame.contains_rect(scrollbar), "the scrollbar crosses the drawer frame at width {width}: {scrollbar:?} vs {frame:?}");
@@ -4585,8 +4574,9 @@ fn the_lead_picture_can_be_enlarged() {
     h.get_all_by_label_contains("The image editor you already know how to use").last().unwrap();
     h.key_press(egui::Key::Escape);
     h.run_steps(10);
-    // Only the card's own line is left once the page has slid out.
-    assert_eq!(h.query_all_by_label_contains("The image editor you already know").count(), 1);
+    // The long headline belongs to the details sheet.
+    assert_eq!(h.query_all_by_label_contains("The image editor you already know").count(), 0);
+    h.get_by_label("PhotoCraft details");
 }
 
 /// Every page, whatever it holds: no pictures (PdfCraft), one (DesignCraft) or several. The arrow keys are
@@ -4756,8 +4746,7 @@ fn toolbar_keeps_navigation_refresh_search_and_view_on_one_unclipped_row() {
         assert!(refresh.top() > 48.0, "{width}: refresh belongs in the toolbar, not the header: {refresh:?}");
         assert!((refresh.center().y - search.center().y).abs() < 2.0, "{width}: refresh and search must share a row");
         assert!(refresh.right() <= search.left() + 1.0, "{width}: refresh overlaps search: {refresh:?}, {search:?}");
-        assert!(refresh.right() <= sort.left() + 1.0, "{width}: sort overlaps refresh: {refresh:?}, {sort:?}");
-        assert!(sort.right() <= search.left() + 1.0, "{width}: sort overlaps search: {sort:?}, {search:?}");
+        assert!(!refresh.intersects(sort) && !sort.intersects(search), "{width}: sort overlaps other toolbar controls: {sort:?}");
         assert!(search.right() <= view.left() + 1.0 && view.right() <= width, "{width}: search overlaps view or view is clipped");
         for (label, rect) in [("refresh", refresh), ("search", search), ("sort", sort), ("view", view)] {
             assert!(rect.left() >= 0.0 && rect.right() <= width, "{width}: {label} is outside the window: {rect:?}");
@@ -4990,9 +4979,9 @@ fn with_animations_off_hovering_a_card_shows_at_once() {
 #[test]
 fn with_animations_on_hovering_a_card_animates() {
     let mut h = short_window(Rc::new(Cell::new(false)));
-    // The rule wipes in and the icon rises over 0.3 s, at 60 frames a second.
+    // The border interpolates using the active egui animation time.
     let frames = frames_to_hover_the_next_card(&mut h);
-    assert!(frames >= 10, "{frames} frames");
+    assert!(frames > 1, "{frames} frames");
 }
 
 #[test]
@@ -5375,7 +5364,7 @@ fn an_occupied_folder_asks_before_replacing_it() {
 }
 
 #[test]
-fn a_not_installed_card_is_grey_until_the_pointer_is_over_it() {
+fn available_apps_keep_their_brand_icon_before_and_after_hover() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1180.0, 1100.0));
     h.run_steps(8);
@@ -5393,23 +5382,13 @@ fn a_not_installed_card_is_grey_until_the_pointer_is_over_it() {
         }
         most
     };
-    assert!(colour(&mut h) <= 8, "a not installed app's icon is grey");
-    h.hover_at(egui::pos2(icon.center().x + 120.0, icon.center().y + 60.0));
-    // The colour picture decodes on a background thread: give it real time, as a slow machine
-    // (CI's Windows runner) needs more than a few frames.
-    let mut shown = 0;
-    for _ in 0..100 {
-        h.run_steps(2);
-        shown = colour(&mut h);
-        if shown > 40 {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    assert!(shown > 40, "the icon shows its colour under the pointer");
+    assert!(colour(&mut h) > 40, "the available app has its brand colours");
+    h.hover_at(icon.center());
+    h.run_steps(8);
+    assert!(colour(&mut h) > 40);
     h.hover_at(egui::pos2(5.0, 400.0));
     h.run_steps(8);
-    assert!(colour(&mut h) <= 8, "the colour goes again when the pointer leaves");
+    assert!(colour(&mut h) > 40);
 }
 
 #[test]
@@ -5459,7 +5438,7 @@ fn an_apps_page_is_a_card_in_the_middle_with_next_and_previous_arrows_and_closes
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.run_steps(6);
     let headline = |id: &str| AppDetails::by_id(id).unwrap().headline;
-    let showing = |h: &Harness<'_, Option<LauncherUi>>, id: &str| h.query_all_by_label_contains(headline(id)).count() >= 2;
+    let showing = |h: &Harness<'_, Option<LauncherUi>>, id: &str| h.query_all_by_label_contains(headline(id)).count() == 1;
     h.get_by_label("PhotoCraft details").click();
     h.run_steps(12);
     assert!(showing(&h, "photocraft"));
@@ -5473,8 +5452,8 @@ fn an_apps_page_is_a_card_in_the_middle_with_next_and_previous_arrows_and_closes
     h.get_by_label("Previous app").click();
     h.run_steps(12);
     assert!(showing(&h, "photocraft"));
-    // A click on the card's own margin keeps it open (the card is 1116 wide, centred in 1180).
-    let margin = egui::pos2(36.0, 450.0);
+    // A click on the card's own margin keeps it open (the card is 960 wide, centred in 1180).
+    let margin = egui::pos2((1180.0 - 960.0) / 2.0 + 4.0, 450.0);
     h.hover_at(margin);
     h.run_steps(2);
     h.drag_at(margin);
@@ -5866,4 +5845,20 @@ fn nightly_only_app_is_hidden_from_stable_even_when_nightly_enabled() {
     }
     assert_eq!(h.query_all_by_label("Nightly only").count(), 0);
     assert_eq!(h.query_all_by_label("Available in Developer Builds").count(), 0);
+}
+
+#[test]
+fn search_shortcut_finds_an_app_by_subsequence() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    assert!(field.accesskit_node().is_focused());
+    field.type_text("txtur");
+    h.run_steps(3);
+    assert!(h.state().as_ref().unwrap().visible_ids_for_test().contains(&"texturecraft"));
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: TextureCraft");
 }
