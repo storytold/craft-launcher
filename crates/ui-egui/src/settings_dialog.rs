@@ -196,7 +196,7 @@ impl LauncherUi {
                     let t = Tokens::get(ui.ctx());
                     let (rect, response) = ui.allocate_exact_size(vec2(sidebar, 42.0), egui::Sense::click());
                     let fill = if active {
-                        t.selected
+                        t.selected_tab
                     } else if response.hovered() {
                         t.hover
                     } else {
@@ -265,32 +265,43 @@ impl LauncherUi {
                         context_card(ui, tl!("Preview"), 329.0, |ui| {
                             if let Some(app) = artcraft_launcher_core::CraftApp::by_id("photocraft") {
                                 let t = Tokens::get(ui.ctx());
-                                let layout = crate::catalog_layout::CatalogLayout::new(size.x, self.settings.icon_size);
-                                ui.add_space(12.0);
-                                ui.group(|ui| {
-                                    ui.set_min_height(106.0);
-                                    ui.horizontal(|ui| {
-                                        if let Some(icon) = crate::icons::app_image(ui.ctx(), app.id, true) {
-                                            ui.add(icon.fit_to_exact_size(vec2(layout.icon.min(64.0), layout.icon.min(64.0))));
-                                        }
-                                        ui.vertical(|ui| {
-                                            widgets::wordmark(ui, app, 16.0);
-                                            ui.small(crate::i18n::tr_ctx(crate::i18n::current(), app.id, app.tagline));
-                                        });
-                                    });
-                                    ui.add_space(if self.settings.compact_density { 6.0 } else { 14.0 });
-                                    if widgets::button(ui, tl!("App details"), Kind::Secondary, ui.available_width()).clicked() {
-                                        self.dialog = None;
-                                        self.detail = Some(app.id.to_owned());
-                                    }
-                                });
-                                ui.add_space(16.0);
-                                ui.label(RichText::new(self.settings.theme.label()).color(t.muted));
-                                ui.label(format!(
-                                    "{} · {}%",
+                                let icon_size = match self.settings.icon_size {
+                                    crate::settings::IconSize::Small => tl!("Small"),
+                                    crate::settings::IconSize::Medium => tl!("Medium"),
+                                    crate::settings::IconSize::Large => tl!("Large"),
+                                };
+                                ui.small(format!(
+                                    "{} · {} · {}% · {}",
+                                    self.settings.theme.label(),
                                     if self.settings.compact_density { tl!("Compact") } else { tl!("Comfortable") },
-                                    self.settings.text_scale_pct.unwrap_or(100)
+                                    self.settings.text_scale_pct.unwrap_or(100),
+                                    icon_size
                                 ));
+                                ui.add_space(8.0);
+                                let version = self.entry(app.id).and_then(|entry| entry.installed_label());
+                                egui::Frame::new().fill(t.bg).stroke(t.hairline()).inner_margin(12).show(ui, |ui| {
+                                    egui::Frame::new().fill(t.surface).stroke(t.hairline()).inner_margin(14).show(ui, |ui| {
+                                        ui.set_width(ui.available_width());
+                                        ui.horizontal(|ui| {
+                                            if let Some(icon) = crate::icons::app_image(ui.ctx(), app.id, true) {
+                                                ui.add(icon.fit_to_exact_size(vec2(32.0, 32.0)));
+                                            }
+                                            ui.vertical(|ui| {
+                                                widgets::wordmark(ui, app, 16.0);
+                                                if let Some(version) = version {
+                                                    ui.small(version);
+                                                }
+                                            });
+                                        });
+                                        ui.add_space(if self.settings.compact_density { 2.0 } else { 6.0 });
+                                        ui.add(egui::Label::new(crate::i18n::tr_ctx(crate::i18n::current(), app.id, app.tagline)).truncate());
+                                        ui.add_space(6.0);
+                                        if widgets::button(ui, tl!("App details"), Kind::Secondary, ui.available_width()).clicked() {
+                                            self.dialog = None;
+                                            self.detail = Some(app.id.to_owned());
+                                        }
+                                    });
+                                });
                             }
                         });
                     }

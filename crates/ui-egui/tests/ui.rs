@@ -1830,6 +1830,72 @@ fn an_update_can_open_the_installed_copy_without_updating() {
 }
 
 #[test]
+fn wide_table_keeps_update_open_and_menu_in_the_row() {
+    let (mut h, sent) = harness(ViewMode::Table, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1440.0, 900.0));
+    h.run_steps(8);
+    let open = h.get_by_label(KEEP_PHOTOCRAFT).rect();
+    let update = h.get_by_label("Update to 0.5.0").rect();
+    let menu = h.get_by_label("More actions for PhotoCraft").rect();
+    let pin = h.get_by_label("Pin PhotoCraft to top").rect();
+    assert!(update.right() < open.left() && open.right() < pin.left() && pin.right() < menu.left());
+    assert!((open.center().y - menu.center().y).abs() < 1.0);
+    h.get_by_label(KEEP_PHOTOCRAFT).click();
+    h.run_steps(2);
+    assert_eq!(launches_and_installs(&sent, "photocraft"), (1, 0));
+}
+
+fn unavailable_community_apps(view: ViewMode) -> Harness<'static, Option<LauncherUi>> {
+    let mut ev = events();
+    for id in ["mailcraft", "notecraft"] {
+        let mut incompatible = release(id, "1.0", NOW);
+        incompatible.assets.clear();
+        ev.push(Event::Latest { app: id.into(), latest: LatestRelease::Found(incompatible), from: Origin::ArtCraftApi });
+    }
+    let (mut h, _) = harness_with(ev, view, egui::Theme::Dark, true, 1.0);
+    h.set_size(egui::vec2(1280.0, 900.0));
+    h.run_steps(6);
+    let ctx = h.ctx.clone();
+    h.state_mut().as_mut().unwrap().preview_route(&ctx, "/apps?origin=community").unwrap();
+    h.run_steps(4);
+    h
+}
+
+#[test]
+fn unavailable_grid_buttons_share_the_card_footer_inset() {
+    let mut h = unavailable_community_apps(ViewMode::Grid);
+    use artcraft_launcher_ui_egui::settings::IconSize;
+    for (width, size) in [(1280.0, IconSize::Large), (1440.0, IconSize::Medium), (1280.0, IconSize::Small)] {
+        h.state_mut().as_mut().unwrap().settings.icon_size = size;
+        h.set_size(egui::vec2(width, 900.0));
+        h.run_steps(4);
+        for app in ["MailCraft", "NoteCraft"] {
+            let card = h.get_by_label(&format!("{app} details")).rect();
+            let action = h.get_all_by_label("Not available").find(|n| card.contains(n.rect().center())).unwrap().rect();
+            let status = h.get_all_by_label("Not available here").find(|n| card.contains(n.rect().center())).unwrap().rect();
+            let menu = h.get_by_label(&format!("More actions for {app}")).rect();
+            assert!((action.right() - menu.right()).abs() < 1.0, "{app}: footer and menu should align");
+            let left = status.left() - card.left();
+            let right = card.right() - action.right();
+            assert!(left > 0.0 && (right - left).abs() < 1.0, "{app} at {width}: left {left}, right {right}");
+        }
+    }
+}
+
+#[test]
+fn unavailable_table_rows_keep_the_menu_inside_the_action_column() {
+    let h = unavailable_community_apps(ViewMode::Table);
+    let edge = h.get_all_by_label("Actions").next().unwrap().rect().right();
+    for app in ["MailCraft", "NoteCraft"] {
+        let menu = h.get_by_label(&format!("More actions for {app}")).rect();
+        let pin = h.get_by_label(&format!("Pin {app} to top")).rect();
+        let unavailable = h.get_all_by_label("Not available").find(|node| (node.rect().center().y - menu.center().y).abs() < 1.0).unwrap();
+        assert!(unavailable.rect().right() < pin.left() && pin.right() < menu.left());
+        assert!((menu.right() - edge).abs() <= 1.0, "{app}: {menu:?} extends past column edge {edge}");
+    }
+}
+
+#[test]
 /// Only an update offers the split: up-to-date apps keep their single Open, and an app not
 /// installed has nothing to open. An update whose download is already here (Retry update) is
 /// split too.
@@ -4831,6 +4897,24 @@ fn assert_header_at_width(h: &mut Harness<'_, Option<LauncherUi>>, bar: artcraft
     }
     if [720.0, 800.0, 1180.0].contains(&width) {
         snapshot(h, &format!("header-{theme:?}-{bar:?}-{width}"));
+    }
+}
+
+#[test]
+fn mac_header_leaves_a_gutter_after_settings() {
+    let (mut h, _) = harness_with_title_bar(events(), ViewMode::Grid, egui::Theme::Dark, true, 1.0, artcraft_launcher_ui_egui::TitleBar::MacOs);
+    for width in [1440.0, 1280.0, 1200.0, 1600.0] {
+        h.set_size(egui::vec2(width, 900.0));
+        h.run_steps(6);
+        let settings = h.get_by_label("Settings").rect();
+        let view = h.get_by_label("View").rect();
+        assert!((settings.right() - view.right()).abs() <= 2.0, "header and catalog toolbar should share a right edge: {settings:?} {view:?}");
+        let search = h.get_by_label("Search apps").rect();
+        let bell = h.get_by_label("Announcements").rect();
+        let tabs = h.get_by_label("Extensions").rect();
+        let before = search.left() - tabs.right();
+        let after = bell.left() - search.right();
+        assert!(before > 0.0 && (before - after).abs() < 2.0, "at {width} search gutters were {before} and {after}");
     }
 }
 

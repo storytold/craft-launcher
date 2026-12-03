@@ -478,6 +478,10 @@ pub fn badge_sensing(ui: &mut Ui, text: &str, color: Color32, sense: Sense) -> R
 /// Which of the site's button variants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
+    TableAction,
+    TableUpdate,
+    /// Explicit opt-in action.
+    Consent,
     /// Raised control surface.
     Primary,
     /// Card surface with a neutral border.
@@ -508,9 +512,14 @@ pub fn button(ui: &mut Ui, text: &str, kind: Kind, width: f32) -> Response {
 
 /// [`button`], read out by assistive technology as `label` rather than its (shortened) `text`.
 pub fn labelled_button(ui: &mut Ui, text: &str, label: &str, kind: Kind, width: f32) -> Response {
+    sized_button(ui, text, label, kind, vec2(width, theme::CONTROL_H.max(ui.spacing().interact_size.y)))
+}
+
+/// A button in a fixed-height catalog row, with the full label exposed to assistive technology.
+pub(crate) fn sized_button(ui: &mut Ui, text: &str, label: &str, kind: Kind, minimum: egui::Vec2) -> Response {
     let t = Tokens::get(ui.ctx());
     let galley = button_label(ui, text);
-    let size = vec2(button_width_of(&galley, width), theme::CONTROL_H);
+    let size = vec2(button_width_of(&galley, minimum.x), minimum.y);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let enabled = ui.is_enabled();
     let hovered = resp.hovered() && enabled;
@@ -520,6 +529,9 @@ pub fn labelled_button(ui: &mut Ui, text: &str, label: &str, kind: Kind, width: 
         Kind::Danger => (t.surface, t.line_strong, t.bad),
         _ if pressed => (t.pressed, t.accent, t.ink),
         _ if hovered => (t.hover, t.hover_border, t.ink),
+        Kind::Consent => (t.consent_action, t.consent_action, Color32::WHITE),
+        Kind::TableAction => (t.table_action, t.table_action_border, t.ink),
+        Kind::TableUpdate => (t.table_update, t.table_update_border, t.ink),
         Kind::Primary => (t.control, t.line_strong, t.ink),
         Kind::Secondary => (t.surface, t.line_strong, t.ink),
     };
@@ -652,20 +664,30 @@ pub fn cells<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, Cel
 /// Like [`cells`], but with `gap` between the options: with a gap each option has a hairline box
 /// of its own instead of sharing one.
 pub fn cells_apart<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, Cell<'_>)], gap: f32) -> bool {
-    cells_with_focus(ui, value, options, gap, false)
+    cells_with_focus(ui, value, options, gap, false, &[])
 }
 
-pub(crate) fn cells_with_focus<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, Cell<'_>)], gap: f32, focus_selected: bool) -> bool {
+pub(crate) fn cells_with_focus<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    value: &mut T,
+    options: &[(T, Cell<'_>)],
+    gap: f32,
+    focus_selected: bool,
+    sizes: &[egui::Vec2],
+) -> bool {
     let t = Tokens::get(ui.ctx());
     let mut changed = false;
     // In a right-to-left parent the row fills from the right: keep the options' order.
     let rtl = ui.layout().prefer_right_to_left();
-    let ordered: Vec<&(T, Cell<'_>)> = if rtl { options.iter().rev().collect() } else { options.iter().collect() };
+    let mut ordered: Vec<_> = options.iter().enumerate().collect();
+    if rtl {
+        ordered.reverse();
+    }
     let mut rects = Vec::with_capacity(options.len());
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
-        for (opt, cell) in ordered {
-            let (rect, chosen) = paint_cell(ui, value, opt, cell, &t, focus_selected);
+        for (index, (opt, cell)) in ordered {
+            let (rect, chosen) = paint_cell(ui, value, opt, cell, &t, focus_selected, sizes.get(index).copied());
             changed |= chosen;
             rects.push(rect);
         }
@@ -689,16 +711,33 @@ pub(crate) fn cells_with_focus<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, 
 
 /// Paints one cell: its label and count over a hairline box, and its hover/click behaviour.
 /// Returns the cell's rect (for the row's hairlines) and whether the click chose it.
-fn paint_cell<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, opt: &T, cell: &Cell<'_>, t: &Tokens, focus_selected: bool) -> (Rect, bool) {
+fn paint_cell<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    value: &mut T,
+    opt: &T,
+    cell: &Cell<'_>,
+    t: &Tokens,
+    focus_selected: bool,
+    minimum: Option<egui::Vec2>,
+) -> (Rect, bool) {
     let mut changed = false;
     let on = *value == *opt;
-    let label = button_label(ui, cell.label);
+    let label = if minimum.is_some() && !on {
+        ui.painter().layout_no_wrap(cell.label.to_owned(), egui::FontId::proportional(theme::BUTTON_SIZE), t.muted)
+    } else {
+        button_label(ui, cell.label)
+    };
     let count = cell.count.map(|(n, highlight)| {
         let c = if on { t.muted } else { highlight.filter(|_| n > 0).unwrap_or(t.faint) };
         (hud_galley(ui, &n.to_string(), c), c)
     });
-    let w = label.size().x + count.as_ref().map_or(0.0, |(g, _)| g.size().x + 8.0) + if crate::views::wide_header(ui.ctx()) { 54.0 } else { 24.0 };
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, theme::CONTROL_H), Sense::click());
+    let content = label.size().x + count.as_ref().map_or(0.0, |(g, _)| g.size().x + 8.0);
+    let size = if let Some(minimum) = minimum {
+        vec2((content + 24.0).max(minimum.x), minimum.y)
+    } else {
+        vec2(content + if crate::views::wide_header(ui.ctx()) { 54.0 } else { 24.0 }, theme::CONTROL_H)
+    };
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     if on && focus_selected {
         resp.request_focus();
     }
@@ -940,13 +979,25 @@ pub fn inline_glyph_button(ui: &mut Ui, glyph: Glyph, tip: &str) -> Response {
 
 /// The "…" button that opens an app's menu: an outlined square like [`glyph_button`]. The visible
 /// dots are not a name a screen reader can use, so the button is named after the app.
-pub fn more_menu<R>(ui: &mut Ui, app_name: &str, add_contents: impl FnOnce(&mut Ui) -> R) {
+pub fn more_menu<R>(ui: &mut Ui, app_name: &str, size: f32, add_contents: impl FnOnce(&mut Ui) -> R) {
     let t = Tokens::get(ui.ctx());
     let icon = egui::Image::new(egui::include_image!("../../../assets/ui-icons/ellipsis.svg")).fit_to_exact_size(vec2(16.0, 16.0)).tint(t.muted);
-    let btn = egui::Button::image(icon).fill(Color32::TRANSPARENT).min_size(vec2(theme::CONTROL_H, theme::CONTROL_H));
-    let response = ui.add(btn);
-    egui::Popup::menu(&response).align(egui::RectAlign::BOTTOM_END).show(|ui| {
-        ui.set_min_width(232.0_f32.min((ui.ctx().content_rect().width() - 16.0).max(1.0)));
+    let btn = egui::Button::image(icon).fill(Color32::TRANSPARENT).min_size(vec2(size, size));
+    let response = ui
+        .scope(|ui| {
+            ui.spacing_mut().interact_size.y = size;
+            ui.spacing_mut().button_padding = vec2(4.0, 4.0);
+            let btn = if size == theme::TABLE_CONTROL_H { btn.fill(t.table_action).stroke(Stroke::new(1.0, t.table_action_border)) } else { btn };
+            ui.add(btn)
+        })
+        .inner;
+    let frame = egui::Frame::popup(ui.style()).fill(t.action_menu);
+    egui::Popup::menu(&response).align(egui::RectAlign::BOTTOM_END).frame(frame).show(|ui| {
+        ui.set_min_width(230.0_f32.min((ui.ctx().content_rect().width() - 16.0).max(1.0)));
+        if ui.ctx().content_rect().height() >= 800.0 {
+            ui.spacing_mut().interact_size.y = theme::CONTROL_H;
+            ui.spacing_mut().item_spacing.y = 0.0;
+        }
         add_contents(ui)
     });
     #[cfg(not(target_arch = "wasm32"))]
@@ -1016,13 +1067,17 @@ fn icon_link(ui: &mut Ui, size: f32, link: &IconLink<'_>) {
     }
 }
 
-/// An app's name as the site sets it: Archivo, with "Craft" in the app's colour.
+/// An app name with its Craft suffix in the app colour.
 pub fn wordmark(ui: &mut Ui, app: &artcraft_launcher_core::CraftApp, size: f32) -> Response {
     wordmark_in(ui, app, size, true)
 }
 
 /// [`wordmark`], with "Craft" in the app's colour or, when `in_colour` is false, in grey.
 pub fn wordmark_in(ui: &mut Ui, app: &artcraft_launcher_core::CraftApp, size: f32, in_colour: bool) -> Response {
+    ui.add(egui::Label::new(wordmark_text(ui, app, size, in_colour)).selectable(false))
+}
+
+pub(crate) fn wordmark_text(ui: &Ui, app: &artcraft_launcher_core::CraftApp, size: f32, in_colour: bool) -> egui::text::LayoutJob {
     let t = Tokens::get(ui.ctx());
     let (prefix, craft) = app.name.strip_suffix("Craft").map_or((app.name, ""), |p| (p, "Craft"));
     let mut job = egui::text::LayoutJob::default();
@@ -1034,7 +1089,7 @@ pub fn wordmark_in(ui: &mut Ui, app: &artcraft_launcher_core::CraftApp, size: f3
     };
     job.append(prefix, 0.0, format(t.ink_strong));
     job.append(craft, 0.0, format(if in_colour { t.app_ink(app) } else { t.muted }));
-    ui.add(egui::Label::new(job).selectable(false))
+    job
 }
 
 /// A heading in the display face, tracked in like the site's (`tracking-[-0.02em]`).

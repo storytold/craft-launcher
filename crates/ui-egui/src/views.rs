@@ -203,7 +203,14 @@ impl LauncherUi {
         let logo_h = if wide { 16.5 } else { 14.0 };
         let logo = vec2(logo_h * crate::icons::ARTCRAFT_LOGO_ASPECT, logo_h);
         // The Settings gear and the announcements bell are each one h-wide cell.
-        let reserved = h
+        let right_inset = if bar == TitleBar::Custom {
+            0.0
+        } else {
+            let width = ui.available_width();
+            (width - crate::catalog_layout::CatalogLayout::new(width, self.settings.icon_size).rail) / 2.0
+        };
+        let reserved = right_inset
+            + h
             + h
             + channel_width.unwrap_or(0.0)
             + theme::PAD
@@ -256,6 +263,7 @@ impl LauncherUi {
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(right_inset);
                 if bar == TitleBar::Custom {
                     widgets::window_buttons(ui, h);
                     if wide {
@@ -276,8 +284,9 @@ impl LauncherUi {
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     if wide {
                         self.header_pages(ui, channel_width.is_some());
-                        ui.add_space(((ui.available_width() - 480.0) * 0.5).clamp(12.0, 58.0));
-                        self.apps_search(ui);
+                        let gap = ((ui.available_width() - 480.0) * 0.5).max(12.0);
+                        ui.add_space(gap);
+                        self.apps_search(ui, (ui.available_width() - gap).clamp(0.0, 480.0));
                     } else if ui.available_width() >= 17.0 + widgets::hud_galley(ui, tl!("Craft App Suite"), t.muted).size().x {
                         widgets::rule(ui, h);
                         ui.add_space(16.0);
@@ -313,7 +322,12 @@ impl LauncherUi {
     fn origin_tabs(&mut self, ui: &mut Ui) {
         if !self.settings.hide_community_apps {
             let options = [(None, tl!("All apps")), (Some(AppKind::Official), tl!("ArtCraft")), (Some(AppKind::Community), tl!("Community"))];
-            widgets::cells(ui, &mut self.origin_filter, &options.map(|(kind, label)| (kind, widgets::Cell { label, tip: label, count: None })));
+            let cells = options.map(|(kind, label)| (kind, widgets::Cell { label, tip: label, count: None }));
+            if wide_header(ui.ctx()) {
+                widgets::cells_with_focus(ui, &mut self.origin_filter, &cells, 0.0, false, &[vec2(96.0, 36.0), vec2(80.0, 36.0), vec2(136.0, 36.0)]);
+            } else {
+                widgets::cells(ui, &mut self.origin_filter, &cells);
+            }
         }
     }
 
@@ -434,7 +448,7 @@ impl LauncherUi {
                 } else {
                     crate::bar::view_toggle(ui, &mut self.settings.view, [tl!("Show apps as cards"), tl!("Show apps as a table")]);
                     ui.add_space(4.0);
-                    self.apps_search(ui);
+                    self.apps_search(ui, 200.0);
                 }
                 if !wide && self.settings.view == ViewMode::Grid && !compact {
                     self.sort_picker(ui);
@@ -486,7 +500,7 @@ impl LauncherUi {
         });
     }
 
-    fn apps_search(&mut self, ui: &mut Ui) {
+    fn apps_search(&mut self, ui: &mut Ui, width: f32) {
         let field_id = ui.make_persistent_id("apps-search");
         let can_search = self.detail.is_none() && self.dialog.is_none() && !self.nightly.consent_open && !self.bell_open;
         if can_search && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::K)) {
@@ -500,7 +514,7 @@ impl LauncherUi {
                 egui::TextEdit::singleline(&mut self.search)
                     .id(field_id)
                     .hint_text(if global { tl!("Search apps, fonts, extensions") } else { tl!("Search apps") })
-                    .desired_width(if wide_header(ui.ctx()) { ui.available_width().min(480.0) } else { 200.0 })
+                    .desired_width(width)
                     .min_size(vec2(0.0, if global { 38.0 } else { theme::CONTROL_H }))
                     .align(egui::Align2::LEFT_CENTER)
                     .margin(margin),
@@ -621,8 +635,8 @@ impl LauncherUi {
                         let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), if global { 52.0 } else { 34.0 }), Sense::click());
                         r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, name));
                         if active || r.hovered() {
-                            ui.painter().rect_filled(rect, 0.0, t.selected);
-                            ui.painter().rect_filled(rect.with_max_x(rect.left() + 2.0), 0.0, t.accent);
+                            ui.painter().rect_filled(rect, 0.0, if t.dark { t.action_menu } else { t.hover });
+                            ui.painter().rect_filled(rect.with_max_x(rect.left() + 3.0), 0.0, t.accent);
                         }
                         let mut text_rect = rect.shrink2(vec2(14.0, 4.0));
                         if let Hit::App(id) = hit
@@ -631,6 +645,13 @@ impl LauncherUi {
                             let icon = Rect::from_center_size(text_rect.left_center() + vec2(16.0, 0.0), vec2(32.0, 32.0));
                             image.corner_radius(7).paint_at(ui, icon);
                             text_rect.min.x += 42.0;
+                        }
+                        if global && active && text_rect.width() >= 220.0 {
+                            let hint = format!("{} ↵", tl!("Open"));
+                            let badge = ui.painter().layout_no_wrap(hint, egui::FontId::proportional(12.0), t.muted);
+                            let x = text_rect.right() - badge.size().x;
+                            ui.painter().galley(egui::pos2(x, rect.center().y - badge.size().y / 2.0), badge, t.muted);
+                            text_rect.max.x = x - 12.0;
                         }
                         let mut text = ui.new_child(egui::UiBuilder::new().max_rect(text_rect).layout(egui::Layout::top_down(egui::Align::Min)));
                         text.spacing_mut().interact_size.y = 0.0;
@@ -701,7 +722,9 @@ impl LauncherUi {
             choices.insert(1, (None, widgets::Cell { label: tl!("Nightly"), tip: tl!("Developer Builds"), count: None }));
         }
         let mut active = (!self.nightly.active).then_some(self.page);
-        if widgets::cells_with_focus(ui, &mut active, &choices, 0.0, std::mem::take(&mut self.nightly.focus_tab)) {
+        let widths = if nightly_visible { &[78.0, 85.0, 76.0, 110.0][..] } else { &[106.0, 89.0, 154.0][..] };
+        let sizes: Vec<_> = widths.iter().map(|width| vec2(*width, 38.0)).collect();
+        if widgets::cells_with_focus(ui, &mut active, &choices, 0.0, std::mem::take(&mut self.nightly.focus_tab), &sizes) {
             self.dialog = None;
             self.detail = None;
             self.nightly.active = active.is_none();
@@ -774,7 +797,7 @@ impl LauncherUi {
     fn update_all_button(&mut self, ui: &mut Ui, updates: usize) {
         let label = if updates == 1 { tl!("Update 1 app").to_string() } else { fmt(tl!("Update all ({count})"), &[("count", &updates.to_string())]) };
         let response = if wide_header(ui.ctx()) {
-            widgets::labelled_button(ui, tl!("Update all"), &label, Kind::Primary, 104.0)
+            widgets::sized_button(ui, tl!("Update all"), &label, Kind::Primary, vec2(104.0, 36.0))
         } else {
             widgets::button(ui, &label, Kind::Primary, 0.0)
         };
@@ -988,6 +1011,7 @@ impl LauncherUi {
     fn card(&mut self, ui: &mut Ui, id: &str, rect: Rect, icon_size: f32) {
         let Some(entry) = self.entry(id).cloned() else { return };
         let app = entry.app;
+        let content = rect.shrink2(vec2(20.0, 0.0));
         let t = Tokens::get(ui.ctx());
         let status = entry.status(self.platform, self.caps.manage_apps);
         self.pin_drop_target(ui, id, rect, ui.clip_rect(), PinDropAxis::Horizontal);
@@ -1035,26 +1059,28 @@ impl LauncherUi {
                 if compact || entry.installed.is_some() { 1 } else { 2 },
             );
         }
-        let byline = fmt(tl!("by {name}"), &[("name", app.publisher)]);
+        let byline = crate::card_parts::byline(app.publisher, &t);
         if !compact && entry.installed.is_some() {
-            let meta_rect =
-                Rect::from_min_max(egui::pos2(info.left(), icon_rect.bottom() - 18.0), egui::pos2(rect.right() - 20.0, icon_rect.bottom()));
+            let meta_rect = Rect::from_min_size(
+                egui::pos2(info.left(), (rect.top() + 80.0).min(rect.bottom() - 74.0).max(identity.min_rect().bottom() + 2.0)),
+                vec2(content.right() - info.left(), 18.0),
+            );
             let mut meta = ui.new_child(
                 egui::UiBuilder::new().id_salt(("installed-meta", id)).max_rect(meta_rect).layout(egui::Layout::left_to_right(egui::Align::Center)),
             );
             meta.spacing_mut().interact_size.y = 0.0;
-            meta.add(egui::Label::new(RichText::new(&byline).size(12.0).color(t.muted)).truncate());
+            meta.add(egui::Label::new(byline).truncate());
             meta.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if entry.installed_without_stable_release() {
                     ui.small(tl!("No stable release"));
                 } else if let Some(version) = entry.installed.as_ref().and_then(|copy| copy.version.as_ref()) {
                     ui.label(RichText::new(version.to_string()).size(12.0).color(t.app_ink(app)));
-                    ui.label(RichText::new(tl!("Installed version")).size(11.0).color(t.muted));
+                    ui.label(RichText::new(format!("{} ·", tl!("Current Version"))).size(12.0).color(t.muted));
                 }
                 self.version_lock(ui, id);
             });
         } else {
-            identity.add(egui::Label::new(RichText::new(&byline).size(12.0).color(t.ink)).selectable(false).truncate()).on_hover_text(byline);
+            identity.add(egui::Label::new(byline).selectable(false).truncate());
             if compact || self.pinned_version(id).is_some() {
                 let behind = self.behind_latest(&entry);
                 let version = crate::card_parts::strip_version(&entry, &status, behind.as_deref());
@@ -1074,7 +1100,7 @@ impl LauncherUi {
             let mut link = ui
                 .new_child(egui::UiBuilder::new().id_salt(("repository", id)).max_rect(top).layout(egui::Layout::right_to_left(egui::Align::Center)));
             widgets::hud_link(&mut link, tl!("GitHub"), &app.repo_url());
-            let strip = Rect::from_min_size(rect.left_bottom() + vec2(20.0, -78.0), vec2(rect.width() - 40.0, 20.0));
+            let strip = Rect::from_min_size(content.left_bottom() + vec2(0.0, -78.0), vec2(content.width(), 20.0));
             let mut meta = ui
                 .new_child(egui::UiBuilder::new().id_salt(("metadata", id)).max_rect(strip).layout(egui::Layout::left_to_right(egui::Align::Center)));
             // A stopped reinstall still gets a status, so it names the stop the card describes.
@@ -1091,38 +1117,45 @@ impl LauncherUi {
         }
         let transfer = entry.job.is_some() || entry.paused.is_some();
         if !transfer && !compact {
-            let slot = Rect::from_min_size(rect.right_top() + vec2(-theme::CONTROL_H - 10.0, 10.0), vec2(theme::CONTROL_H, theme::CONTROL_H));
+            let menu_size = 32.0;
+            let slot = Rect::from_min_size(content.right_top() + vec2(-menu_size, 11.0), egui::Vec2::splat(menu_size));
             let mut menu =
                 ui.new_child(egui::UiBuilder::new().id_salt(("menu", id)).max_rect(slot).layout(egui::Layout::left_to_right(egui::Align::Center)));
-            self.menu(&mut menu, &entry, &status, true, true);
+            menu.spacing_mut().button_padding = egui::Vec2::splat(4.0);
+            menu.spacing_mut().interact_size.y = menu_size;
+            self.menu_sized(&mut menu, &entry, &status, true, true, menu_size);
         }
-        let footer = Rect::from_min_size(rect.left_bottom() + vec2(20.0, -16.0 - theme::CONTROL_H), vec2(rect.width() - 40.0, theme::CONTROL_H));
+        let action_h = if compact || transfer { theme::CONTROL_H } else { 36.0 };
+        let footer = Rect::from_min_size(content.left_bottom() + vec2(0.0, -16.0 - action_h), vec2(content.width(), action_h));
         let mut actions =
             ui.new_child(egui::UiBuilder::new().id_salt(("actions", id)).max_rect(footer).layout(egui::Layout::left_to_right(egui::Align::Center)));
         actions.spacing_mut().item_spacing.x = 8.0;
+        actions.spacing_mut().interact_size.y = action_h;
         if transfer || compact {
             self.actions_in(&mut actions, &entry, &status, footer.width(), Place::Card);
         } else {
             if self.settings.is_pinned(id) {
                 self.pin_grip(&mut actions, &entry);
             }
-            if !status.is_installed() {
-                let width = (actions.available_width() - 80.0 - actions.spacing().item_spacing.x).max(0.0);
-                actions.allocate_ui_with_layout(vec2(width, theme::CONTROL_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.set_min_width(width);
-                    let (message, _) = model::entry_status_text(&entry, &status, stopped, self.caps.manage_apps);
-                    if let Some((size, tip)) = self.card_size(&entry, &status).filter(|_| blocked.is_none()) {
-                        if let Some(icon) = crate::icons::glyph("download") {
-                            ui.add(egui::Image::new(icon).fit_to_exact_size(vec2(12.0, 12.0)).tint(t.muted));
+            if status.is_installed() {
+                let width = actions.available_width();
+                self.primary_button(&mut actions, &entry, id, &status, width, Place::Card);
+            } else {
+                actions.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    self.primary_button(ui, &entry, id, &status, 80.0, Place::Card);
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        let (message, _) = model::entry_status_text(&entry, &status, stopped, self.caps.manage_apps);
+                        if let Some((size, tip)) = self.card_size(&entry, &status).filter(|_| blocked.is_none()) {
+                            if let Some(icon) = crate::icons::glyph("download") {
+                                ui.add(egui::Image::new(icon).fit_to_exact_size(vec2(12.0, 12.0)).tint(t.muted));
+                            }
+                            ui.add(egui::Label::new(RichText::new(size).size(12.0).color(t.muted)).truncate().selectable(false)).on_hover_text(tip);
+                        } else {
+                            ui.add(egui::Label::new(RichText::new(message).size(12.0).color(t.muted)).truncate().selectable(false));
                         }
-                        ui.add(egui::Label::new(RichText::new(size).size(12.0).color(t.muted)).truncate().selectable(false)).on_hover_text(tip);
-                    } else {
-                        ui.add(egui::Label::new(RichText::new(message).size(12.0).color(t.muted)).truncate().selectable(false));
-                    }
+                    });
                 });
             }
-            let width = actions.available_width();
-            self.primary_button(&mut actions, &entry, id, &status, width, Place::Card);
         }
     }
 
@@ -1245,6 +1278,11 @@ impl LauncherUi {
                         ui.painter().rect_filled(head, 0.0, t.table_header);
                         let row_height = if self.settings.compact_density { 44.0 } else { TABLE_ROW_H };
                         let rows = group.len();
+                        let open_w = widgets::button_width(ui, tl!("Open"), 76.0).max(widgets::button_width(ui, tl!("Install"), 76.0));
+                        let update_w = widgets::button_width(ui, tl!("Update"), 132.0);
+                        let pin_slot = theme::CONTROL_H + 8.0;
+                        let grip_slot = if ids.iter().any(|id| self.settings.is_pinned(id)) { pin_slot } else { 0.0 };
+                        let controls_w = update_w + open_w + 16.0 + theme::TABLE_CONTROL_H + pin_slot + grip_slot;
                         TableBuilder::new(ui)
                             .vscroll(false)
                             .striped(false)
@@ -1253,7 +1291,7 @@ impl LauncherUi {
                             .column(Column::remainder().at_least(100.0).clip(true))
                             .column(Column::exact(w * (252.0 / 1320.0)).clip(true))
                             .column(Column::exact(w * (174.0 / 1320.0)).clip(true))
-                            .column(Column::exact(274.0))
+                            .column(Column::exact(controls_w))
                             .header(head.height(), |mut row| {
                                 for label in [
                                     tl!("App"),
@@ -1277,6 +1315,10 @@ impl LauncherUi {
                                         continue;
                                     };
                                     let status = entry.status(self.platform, self.caps.manage_apps);
+                                    let action = self.primary_action(&entry, &status);
+                                    let regular = entry.job.is_none()
+                                        && entry.paused.is_none()
+                                        && matches!(action, Primary::Open | Primary::Install | Primary::Update(_) | Primary::Unavailable(_));
                                     body.row(row_height, |mut row| {
                                         row.col(|ui| {
                                             let row_rect = egui::Rect::from_x_y_ranges(left..=right, ui.max_rect().y_range());
@@ -1291,15 +1333,14 @@ impl LauncherUi {
                                                 ui.add(icon.fit_to_exact_size(vec2(32.0, 32.0)));
                                                 ui.add_space(12.0);
                                             }
-                                            if ui
-                                                .add(egui::Button::new(RichText::new(entry.app.name).color(t.app_ink(entry.app))).frame(false))
-                                                .clicked()
-                                            {
+                                            if ui.add(egui::Button::new(widgets::wordmark_text(ui, entry.app, 15.0, true)).frame(false)).clicked() {
                                                 self.detail = Some(id.into());
                                             }
                                         });
                                         row.col(|ui| {
-                                            ui.add(egui::Label::new(tr_ctx(current(), id, entry.app.tagline)).truncate());
+                                            ui.add(
+                                                egui::Label::new(RichText::new(tr_ctx(current(), id, entry.app.tagline)).color(t.muted)).truncate(),
+                                            );
                                         });
                                         row.col(|ui| {
                                             ui.label(fmt(tl!("by {name}"), &[("name", entry.app.publisher)]));
@@ -1312,23 +1353,71 @@ impl LauncherUi {
                                             }
                                         });
                                         row.col(|ui| {
-                                            ui.spacing_mut().item_spacing.x = 4.0;
-                                            let simple = entry.job.is_none()
-                                                && entry.paused.is_none()
-                                                && matches!(self.primary_action(&entry, &status), Primary::Open | Primary::Install);
-                                            if simple {
+                                            ui.spacing_mut().item_spacing.x = 8.0;
+                                            if regular {
                                                 if self.settings.is_pinned(id) {
                                                     self.pin_grip(ui, &entry);
+                                                } else {
+                                                    ui.add_space(grip_slot);
                                                 }
-                                                if !self.settings.hidden.contains(id) {
+                                                if let Primary::Update(version) = &action {
+                                                    let update = fmt(tl!("Update to {v}"), &[("v", version)]);
+                                                    let text = fitted(ui, &update, &[tl!("Update")], update_w);
+                                                    let response = widgets::sized_button(
+                                                        ui,
+                                                        text,
+                                                        &update,
+                                                        Kind::TableUpdate,
+                                                        vec2(update_w, theme::TABLE_CONTROL_H),
+                                                    );
+                                                    if self.size_hint(response, &entry).clicked() {
+                                                        self.install_app(id);
+                                                    }
+                                                } else {
+                                                    let button_width = match action {
+                                                        Primary::Unavailable(label) => widgets::button_width(ui, label, open_w),
+                                                        _ => open_w,
+                                                    };
+                                                    ui.add_space((update_w + 8.0 + open_w - button_width).max(0.0));
+                                                }
+                                                if let Primary::Unavailable(label) = action {
+                                                    ui.add_enabled_ui(false, |ui| {
+                                                        widgets::sized_button(
+                                                            ui,
+                                                            label,
+                                                            label,
+                                                            Kind::TableAction,
+                                                            vec2(open_w, theme::TABLE_CONTROL_H),
+                                                        )
+                                                    });
+                                                } else {
+                                                    let install = matches!(action, Primary::Install);
+                                                    let label = if install { tl!("Install") } else { tl!("Open") };
+                                                    let open_hint =
+                                                        matches!(action, Primary::Update(_)).then(|| open_labels(&entry, &status)).flatten();
+                                                    let full = open_hint.as_ref().map_or(label, |(_, hint)| hint.as_str());
+                                                    let button = widgets::sized_button(
+                                                        ui,
+                                                        label,
+                                                        full,
+                                                        Kind::TableAction,
+                                                        vec2(open_w, theme::TABLE_CONTROL_H),
+                                                    );
+                                                    let button = if open_hint.is_some() { button.on_hover_text(full) } else { button };
+                                                    if install {
+                                                        if self.size_hint(button, &entry).clicked() {
+                                                            self.install_app(id);
+                                                        }
+                                                    } else if button.clicked() {
+                                                        self.launch_app(id);
+                                                    }
+                                                }
+                                                if self.settings.hidden.contains(id) {
+                                                    ui.add_space(pin_slot);
+                                                } else {
                                                     self.pin_toggle_button(ui, &entry);
                                                 }
-                                                let action_w = widgets::button_width(ui, if installed { tl!("Open") } else { tl!("Install") }, 76.0);
-                                                ui.add_space(
-                                                    (ui.available_width() - action_w - theme::CONTROL_H - ui.spacing().item_spacing.x * 2.0).max(0.0),
-                                                );
-                                                self.primary_button(ui, &entry, id, &status, action_w, Place::Row);
-                                                self.menu(ui, &entry, &status, true, true);
+                                                self.menu_sized(ui, &entry, &status, true, true, theme::TABLE_CONTROL_H);
                                             } else {
                                                 self.actions_in(ui, &entry, &status, ui.available_width(), Place::Row);
                                             }
@@ -1551,8 +1640,7 @@ impl LauncherUi {
         }
     }
 
-    /// The version column: what is installed, with an arrow to the new one (only that in the app's
-    /// colour) when an update waits, or a quiet note of the newer release for a version kept on
+    /// The version column: what is installed, in the app's colour, with an arrow to the new one when an update waits, or a quiet note of the newer release for a version kept on
     /// purpose; the latest, for an app not installed yet.
     fn table_version_cell(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, t: &Tokens) {
         if entry.installed_without_stable_release() {
@@ -1560,17 +1648,18 @@ impl LauncherUi {
             self.version_lock(ui, entry.app.id);
             return;
         }
-        let mono = |text: String, color| RichText::new(text).family(egui::FontFamily::Monospace).color(color);
+        let version_text = |text: String, color| RichText::new(text).color(color);
         let (first, second) = match (*status == AppStatus::UpdateAvailable).then(|| entry.installed_label().zip(entry.latest_label())).flatten() {
-            Some((from, to)) => (mono(format!("{from} → "), t.ink), Some(mono(to, t.app_ink(entry.app)))),
+            Some((from, to)) => (version_text(from, t.app_ink(entry.app)), Some(version_text(format!(" → {to}"), t.muted))),
             None => match (entry.installed_label(), entry.latest_label()) {
                 (Some(installed), _) => {
-                    let note =
-                        self.behind_latest(entry).map(|newer| mono(format!(" · {}", fmt(tl!("latest {version}"), &[("version", &newer)])), t.faint));
-                    (mono(installed, t.ink), note)
+                    let note = self
+                        .behind_latest(entry)
+                        .map(|newer| version_text(format!(" · {}", fmt(tl!("latest {version}"), &[("version", &newer)])), t.faint));
+                    (version_text(installed, t.app_ink(entry.app)), note)
                 }
-                (None, Some(latest)) => (mono(latest, t.faint), None),
-                (None, None) => (mono("—".into(), t.faint), None),
+                (None, Some(latest)) => (version_text(latest, t.faint), None),
+                (None, None) => (version_text("—".into(), t.faint), None),
             },
         };
         // One label in two colours, so it reads as one piece of text ("0.4.1 → 0.5.0").
@@ -1760,7 +1849,7 @@ impl LauncherUi {
             width -= theme::CONTROL_H + gap;
         }
         let squares = 1.0 + if show_pin { 1.0 } else { 0.0 };
-        let main_w = (width - squares * (theme::CONTROL_H + gap) + gap).max(120.0);
+        let main_w = (width - squares * (theme::CONTROL_H + gap)).max(120.0);
         if entry.job.is_some() {
             self.job_actions(ui, entry, &id, main_w, width);
             return;
@@ -1935,7 +2024,7 @@ impl LauncherUi {
         // was already drawn and subtracted by `actions_in`; do not reserve or draw it again.
         let show_pin = !self.settings.hidden.contains(entry.app.id);
         let squares = 2.0 + if show_pin { 1.0 } else { 0.0 };
-        let resume_w = (width - squares * (theme::CONTROL_H + gap) + gap).max(90.0);
+        let resume_w = (width - squares * (theme::CONTROL_H + gap)).max(90.0);
         // Narrow (the table): just tl!("Resume"); the tooltip says how far it got.
         let label = match resume_w {
             _ if entry.interrupted => tl!("Retry").to_owned(),
@@ -2104,18 +2193,27 @@ impl LauncherUi {
     /// `links` adds the website/repository/releases rows, which the details drawer omits because it
     /// shows them as buttons.
     fn menu(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, links: bool, allow_reorder: bool) {
+        self.menu_sized(ui, entry, status, links, allow_reorder, theme::CONTROL_H);
+    }
+
+    fn menu_sized(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, links: bool, allow_reorder: bool, size: f32) {
         let id = entry.app.id.to_string();
         let manage = self.caps.manage_apps;
         let reveal = self.caps.reveal_label;
-        widgets::more_menu(ui, entry.app.name, |ui| {
-            if ui.button(tl!("Choose version")).clicked() {
-                self.open_versions(&id);
-                ui.close();
+        widgets::more_menu(ui, entry.app.name, size, |ui| {
+            let installed = manage && status.is_installed();
+            if installed {
+                self.menu_open(ui, &id);
             }
             if entry.release().is_some() && ui.button(tl!("Release notes")).clicked() {
                 self.dialog = Some(Dialog::Notes(id.clone()));
                 ui.close();
             }
+            if ui.button(tl!("Choose version")).clicked() {
+                self.open_versions(&id);
+                ui.close();
+            }
+            self.menu_pin(ui, entry, &id, allow_reorder);
             // Only where Install would download: an up-to-date app would be reinstalled.
             let can_download_again =
                 manage && entry.ready && entry.paused.is_none() && matches!(status, AppStatus::Available | AppStatus::UpdateAvailable);
@@ -2123,7 +2221,7 @@ impl LauncherUi {
                 self.download_again(&id, entry.ready_id);
                 ui.close();
             }
-            if manage && status.is_installed() {
+            if installed {
                 self.menu_installed(ui, entry, status, reveal);
             }
             if !manage {
@@ -2142,7 +2240,6 @@ impl LauncherUi {
                 link(ui, tl!("GitHub repository"), entry.app.repo_url());
                 link(ui, tl!("All releases"), entry.app.releases_url());
             }
-            self.menu_pin(ui, entry, &id, allow_reorder);
             self.menu_hide(ui, entry, &id);
         });
     }
@@ -2182,14 +2279,16 @@ impl LauncherUi {
         }
     }
 
-    /// The menu items for an installed app: open, launch options, reveal in the file manager,
-    /// reinstall (where an install would go ahead), and uninstall (which asks first).
-    pub(crate) fn menu_installed(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, reveal: &'static str) {
-        let id = entry.app.id;
+    pub(crate) fn menu_open(&mut self, ui: &mut Ui, id: &str) {
         if ui.button(tl!("Open")).clicked() {
             self.launch_app(id);
             ui.close();
         }
+    }
+
+    /// Installed-copy commands shared by the actions menu and details drawer.
+    pub(crate) fn menu_installed(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, reveal: &'static str) {
+        let id = entry.app.id;
         if ui.button(tl!("Launch options…")).clicked() {
             let flags = self.settings.launch_flags.get(id).cloned().unwrap_or_default();
             self.dialog = Some(Dialog::LaunchFlags { app: id.to_string(), flags });
