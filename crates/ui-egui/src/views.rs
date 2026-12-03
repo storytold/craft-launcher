@@ -2050,18 +2050,7 @@ impl LauncherUi {
         }
         if widgets::glyph_button(ui, widgets::Glyph::Close, tl!("Discard download")).clicked() {
             // The download this card shows, not one the backend reported after it.
-            // A request by name for another download than this one stays for its own Retry.
-            let held = self.held_request_matches_shown_download(id).then(|| self.chosen_installs.get(id).cloned()).flatten();
-            let command = if p.id == 0 {
-                if held.is_some() {
-                    self.chosen_installs.remove(id);
-                }
-                Command::Cancel { app: id.to_string() }
-            } else {
-                self.discarding.insert(id.to_string(), (p.id, held));
-                Command::Discard { app: id.to_string(), download: p.id }
-            };
-            self.act_command(command);
+            self.discard_shown_download(id, p.id);
         }
         if show_pin {
             self.pin_toggle_button(ui, entry);
@@ -2557,6 +2546,30 @@ mod tests {
         entry.blocked = Some(InstallFailure { blocker: Blocker::AppOpen, details: "v0.4.0".into() });
         assert!(matches!(ui.primary_action(&entry, &status), Primary::Update(_)), "the named failure made the update a retry");
         assert!(ui.shown_blocker(&entry, &status).is_none(), "the card shows the named failure beside the update");
+    }
+
+    #[test]
+    fn a_named_blocker_does_not_name_resume_for_an_ordinary_paused_download() {
+        use artcraft_launcher_core::protocol::{Blocker, InstallFailure, PausedDownload};
+        let settings = crate::settings::Settings { language: "en".into(), notify: false, ..Default::default() };
+        let mut ui = LauncherUi::new(&egui::Context::default(), Box::new(Managing), settings);
+        let id = "photocraft";
+        let paused = Some(PausedDownload { done: 7, total: 64, id: 3 });
+        // A request by name is held and its attempt was blocked; then an ordinary download paused.
+        ui.install_chosen(id, "v0.4.0".into(), None);
+        ui.chosen_retry_allowed.insert(id.into(), Some(true));
+        ui.handle(artcraft_launcher_core::protocol::Event::Paused { app: id.into(), download: paused, chosen: None });
+        assert!(ui.chosen_installs.contains_key(id), "the request by name is still held");
+        let mut entry = ui.entries.iter().find(|e| e.app.id == id).unwrap().clone();
+        entry.paused = paused;
+        entry.blocked = Some(InstallFailure { blocker: Blocker::AppOpen, details: "v0.4.0".into() });
+        let status = entry.status(Some(platform()), true);
+        assert!(!ui.held_request_matches_shown_download(id));
+        assert!(ui.shown_blocker(&entry, &status).is_none(), "Resume was named for a blocker from another download");
+
+        // The same blocker from an ordinary attempt names Resume.
+        ui.chosen_retry_allowed.remove(id);
+        assert!(matches!(ui.shown_blocker(&entry, &status), Some((_, model::TryAgain::Resume))));
     }
 
     #[test]

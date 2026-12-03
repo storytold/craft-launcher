@@ -824,6 +824,22 @@ impl LauncherUi {
         matches!(self.chosen_installs.get(id), Some(Command::InstallChosen { .. })) && !self.named_pause_replaced.contains(id)
     }
 
+    /// Discards the paused download the card shows, `download` being its id (0 for one without a
+    /// partial file). A request by name for another download than this one stays for its own Retry.
+    pub(crate) fn discard_shown_download(&mut self, id: &str, download: u64) {
+        let held = self.held_request_matches_shown_download(id).then(|| self.chosen_installs.get(id).cloned()).flatten();
+        let command = if download == 0 {
+            if held.is_some() {
+                self.chosen_installs.remove(id);
+            }
+            Command::Cancel { app: id.to_string() }
+        } else {
+            self.discarding.insert(id.to_string(), (download, held));
+            Command::Discard { app: id.to_string(), download }
+        };
+        self.act_command(command);
+    }
+
     pub(crate) fn download_again(&mut self, id: &str, download: u64) {
         if download == 0 {
             self.act_command(Command::Cancel { app: id.to_string() });
@@ -907,7 +923,7 @@ impl LauncherUi {
     }
 
     /// Returns whether app state changed.
-    fn handle(&mut self, event: Event) -> bool {
+    pub(crate) fn handle(&mut self, event: Event) -> bool {
         match event {
             Event::CatalogUpdated => {
                 for app in artcraft_launcher_core::hosted_catalog::apps().iter().filter(|a| self.platform.is_none_or(|p| a.runs_on(p.os))) {
@@ -2046,6 +2062,32 @@ mod tests {
         ui.handle(Event::Paused { app: app.into(), download: paused, chosen: None });
 
         assert!(!ui.held_request_matches_shown_download(app));
+    }
+
+    #[test]
+    fn discarding_an_ordinary_download_keeps_a_request_by_name_for_another_one() {
+        use artcraft_launcher_core::protocol::PausedDownload;
+
+        let app = "photocraft";
+        // A partial file (a nonzero id) is discarded once the backend confirms it; a download with
+        // no file yet (id 0) is canceled at once.
+        for download in [3, 0] {
+            let (mut ui, _, _) = launcher();
+            ui.install_chosen(app, "v0.4.0".into(), None);
+            ui.handle(Event::Paused { app: app.into(), download: Some(PausedDownload { done: 7, total: 64, id: download }), chosen: None });
+            assert!(!ui.held_request_matches_shown_download(app));
+
+            ui.discard_shown_download(app, download);
+            if download != 0 {
+                assert_eq!(ui.discarding.get(app), Some(&(download, None)), "the discard is not tied to the download on display");
+                ui.handle(Event::DownloadDiscarded { app: app.into(), download, deleted: true });
+            }
+
+            assert!(
+                matches!(ui.chosen_installs.get(app), Some(Command::InstallChosen { tag, .. }) if tag == "v0.4.0"),
+                "discarding ordinary download {download} forgot the request by name for another version"
+            );
+        }
     }
 
     #[test]
