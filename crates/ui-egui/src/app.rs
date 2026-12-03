@@ -228,6 +228,7 @@ pub struct LauncherUi {
     pub(crate) settings_category: crate::settings_dialog::Category,
     /// The screenshot is enlarged over the whole window.
     pub(crate) detail_zoom: bool,
+    pub(crate) detail_tab: crate::details::DetailTab,
     /// The details pictures the backend has sent (or been asked for), by app and picture key.
     pub(crate) pictures: std::collections::HashMap<(String, String), crate::details::Picture>,
     started: bool,
@@ -361,6 +362,7 @@ impl LauncherUi {
             detail_shot: 0,
             settings_category: Default::default(),
             detail_zoom: false,
+            detail_tab: Default::default(),
             pictures: std::collections::HashMap::new(),
             started: false,
             applied_theme: None,

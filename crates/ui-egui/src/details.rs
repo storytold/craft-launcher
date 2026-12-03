@@ -23,13 +23,21 @@ use crate::widgets::{self, Glyph, Kind};
 const SHOT_ASPECT: f32 = 0.625;
 const PAD: f32 = theme::PAD;
 /// As tall as the name, headline, "Like …" and version lines beside it, so the icon fills the row.
-const ICON: f32 = 112.0;
+const ICON: f32 = 76.0;
 /// The previous / next buttons over a picture.
 const ARROW: f32 = 36.0;
 const SLIDE_SECS: f32 = 0.22;
 /// The width of the main button and its menu in the page's top, when the page is wide.
 const ACTION_W: f32 = 300.0;
 const PLATFORM_ICON_SIZE: f32 = 18.0;
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DetailTab {
+    #[default]
+    Overview,
+    Notes,
+    Manage,
+}
 
 fn platform_icons(ui: &mut Ui, platforms: &str, t: &Tokens) {
     ui.scope(|ui| {
@@ -119,6 +127,7 @@ impl LauncherUi {
         {
             self.detail_shown = Some(id.clone());
             self.detail_shot = 0;
+            self.detail_tab = DetailTab::Overview;
             self.detail_zoom = false;
             let app = id.clone();
             self.request_pictures(&app);
@@ -149,8 +158,8 @@ impl LauncherUi {
         let t = Tokens::get(ctx);
         // Keep both the page and its hit-blocking backdrop below the launcher header.
         let area = crate::sheet::content_rect(ctx);
-        let width = (area.width() - 64.0).clamp(480.0, 1280.0).min((area.width() - 16.0).max(1.0));
-        let height = (area.height() - 40.0).clamp(320.0, 1000.0).min((area.height() - 8.0).max(1.0));
+        let width = (area.width() - 32.0).clamp(320.0, 960.0).min(area.width());
+        let height = (area.height() - 16.0).clamp(1.0, 712.0);
         let panel = Rect::from_center_size(area.center() + vec2(0.0, (1.0 - k) * 24.0), vec2(width, height));
         self.details_scrim(ctx, area, k, &t);
         self.details_page(ctx, details, &id, panel, k, &t);
@@ -197,23 +206,111 @@ impl LauncherUi {
                     scroll.dormant_background_opacity = 1.0;
                     scroll.active_background_opacity = 1.0;
                     scroll.interact_background_opacity = 1.0;
+                    let fixed = wide && interior.height() >= 480.0;
+                    let scroll_id = ("details-scroll", id, self.detail_tab as u8);
+                    let state = egui::scroll_area::State::load(ctx, ui.make_persistent_id(scroll_id));
+                    let compact = fixed && state.is_some_and(|s| s.offset.y > 32.0);
+                    if fixed {
+                        if compact {
+                            egui::Frame::new().inner_margin(16).show(ui, |ui| {
+                                ui.set_min_height(if entry.job.is_some() { 80.0 } else { 40.0 });
+                                ui.horizontal(|ui| {
+                                    widgets::wordmark(ui, entry.app, 18.0);
+                                    self.hero_top_row(ui, (previous.as_deref(), next.as_deref()), t);
+                                });
+                                if entry.job.is_some() {
+                                    ui.horizontal(|ui| {
+                                        self.actions_in(
+                                            ui,
+                                            &entry,
+                                            &entry.status(self.platform, self.caps.manage_apps),
+                                            ui.available_width(),
+                                            crate::views::Place::Details,
+                                        )
+                                    });
+                                }
+                            });
+                        } else {
+                            self.details_hero(ui, &entry, details, t, (previous.as_deref(), next.as_deref()), wide);
+                        }
+                    }
+                    let footer = if fixed { 72.0 } else { 0.0 };
                     egui::ScrollArea::vertical()
-                        .id_salt(("details-scroll", id))
+                        .id_salt(scroll_id)
                         .max_width(interior.width())
-                        .max_height(interior.height())
+                        .max_height((interior.bottom() - ui.cursor().top() - footer).max(1.0))
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
-                            // The bar's colours are for the bar alone.
                             *ui.visuals_mut() = page_visuals;
                             ui.set_width(ui.available_width());
                             ui.spacing_mut().item_spacing.y = 8.0;
-                            self.details_hero(ui, &entry, details, t, (previous.as_deref(), next.as_deref()), wide);
+                            if !fixed {
+                                self.details_hero(ui, &entry, details, t, (previous.as_deref(), next.as_deref()), wide);
+                            }
                             egui::Frame::new().inner_margin(Margin::same(PAD as i8)).show(ui, |ui| {
-                                self.details_body(ui, &entry, details, wide, t);
+                                use DetailTab::*;
+                                let tabs = [(Overview, tl!("Overview")), (Notes, tl!("Release notes")), (Manage, tl!("Manage"))];
+                                ui.horizontal_wrapped(|ui| {
+                                    widgets::cells(
+                                        ui,
+                                        &mut self.detail_tab,
+                                        &tabs.map(|(tab, label)| (tab, widgets::Cell { label, tip: label, count: None })),
+                                    );
+                                });
+                                ui.add_space(16.0);
+                                match self.detail_tab {
+                                    Overview => self.details_body(ui, &entry, details, wide, t),
+                                    Notes => self.detail_release_history(ui, &entry),
+                                    Manage => self.detail_management(ui, &entry),
+                                }
+                                if !fixed {
+                                    link_buttons(ui, entry.app);
+                                }
                             });
                         });
+                    if fixed {
+                        egui::Frame::new().inner_margin(Margin::symmetric(24, 12)).show(ui, |ui| link_buttons(ui, entry.app));
+                    }
                 });
             });
+    }
+
+    fn detail_release_history(&mut self, ui: &mut Ui, entry: &AppEntry) {
+        let id = entry.app.id;
+        self.request_versions(id);
+        let releases = match self.version_lists.get(id) {
+            Some(Ok(releases)) if !releases.is_empty() => releases.as_slice(),
+            Some(Err(error)) => {
+                ui.label(error);
+                return;
+            }
+            _ => entry.release().map(std::slice::from_ref).unwrap_or_default(),
+        };
+        if releases.is_empty() {
+            ui.label(tl!("No release published yet"));
+        }
+        for release in releases {
+            ui.heading(&release.tag);
+            if let Some(at) = release.published_at {
+                ui.label(date_text(at));
+            }
+            crate::notes::show_scaled(ui, &release.notes, 1.0);
+            ui.separator();
+        }
+    }
+
+    fn detail_management(&mut self, ui: &mut Ui, entry: &AppEntry) {
+        let id = entry.app.id;
+        if widgets::button(ui, tl!("Choose version"), Kind::Secondary, 0.0).clicked() {
+            self.open_versions(id);
+        }
+        if let Some(install) = &entry.installed {
+            ui.label(&install.location);
+            if self.caps.manage_apps {
+                let status = entry.status(self.platform, true);
+                self.menu_installed(ui, entry, &status, self.caps.reveal_label);
+            }
+        }
     }
 
     /// The page below the hero: the story, pictures, features and release facts, in two columns
@@ -370,7 +467,9 @@ impl LauncherUi {
                 let row_w = ui.available_width();
                 ui.horizontal(|ui| self.actions_in(ui, entry, &status, row_w, crate::views::Place::Details));
             }
-            link_buttons(ui, app);
+            if wide {
+                ui.set_min_height(232.0 - 2.0 * PAD);
+            }
         });
         let r = hero.response.rect;
         ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(r.width(), 2.0)), CornerRadius::ZERO, app_color);
