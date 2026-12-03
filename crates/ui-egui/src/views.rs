@@ -2311,7 +2311,7 @@ impl LauncherUi {
             }
             // The drawer shows the links as buttons, so its menu leaves them out (but keeps Hide).
             if links {
-                ui.separator();
+                widgets::menu_separator(ui);
                 let link = |ui: &mut Ui, label: &str, url: String| {
                     if ui.button(label).clicked() {
                         widgets::open_external_link(ui.ctx(), &url);
@@ -2330,7 +2330,7 @@ impl LauncherUi {
     /// (they can still Unpin if somehow still pinned). Move up/down only where reordering is
     /// allowed (grid/table), same rule as the drag grip.
     fn menu_pin(&mut self, ui: &mut Ui, entry: &AppEntry, id: &str, allow_reorder: bool) {
-        ui.separator();
+        widgets::menu_separator(ui);
         let pinned = self.settings.is_pinned(entry.app.id);
         let hidden = self.settings.hidden.contains(entry.app.id);
         if pinned {
@@ -2388,7 +2388,7 @@ impl LauncherUi {
             self.install_app(id);
             ui.close();
         }
-        ui.separator();
+        widgets::menu_separator(ui);
         if ui.button(RichText::new(tl!("Uninstall…")).color(Tokens::get(ui.ctx()).bad)).clicked() {
             self.dialog = Some(Dialog::ConfirmUninstall(id.to_string()));
             ui.close();
@@ -2410,7 +2410,7 @@ impl LauncherUi {
             })
             .collect();
         if !options.is_empty() {
-            ui.separator();
+            widgets::menu_separator(ui);
             for (label, url) in options {
                 if ui.button(label).clicked() {
                     widgets::open_external_link(ui.ctx(), &url);
@@ -2423,7 +2423,7 @@ impl LauncherUi {
     /// Hide — or unhide — the app, keeping the Hidden filter sane when the hidden set empties.
     /// Hiding also clears a pin so a hidden app cannot float back into the main list.
     fn menu_hide(&mut self, ui: &mut Ui, entry: &AppEntry, id: &str) {
-        ui.separator();
+        widgets::menu_separator(ui);
         let hidden = self.settings.hidden.contains(entry.app.id);
         if ui.button(if hidden { tl!("Unhide App") } else { tl!("Hide App") }).clicked() {
             if hidden {

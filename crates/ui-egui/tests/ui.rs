@@ -4145,6 +4145,33 @@ fn the_details_header_and_scrollbar_stay_inside_the_drawer_after_resize() {
     snapshot(&mut h, "details-bounded-dark");
 }
 
+#[test]
+fn the_card_menu_rows_touch_and_its_rules_run_full_width() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(8);
+    h.get_by_label("More actions for PhotoCraft").click();
+    h.run_steps(4);
+    let notes = h.get_by_role_and_label(egui::accesskit::Role::Button, "Release notes").rect();
+    let version = h.get_by_role_and_label(egui::accesskit::Role::Button, "Choose version").rect();
+    assert_eq!((notes.left(), notes.right()), (version.left(), version.right()), "rows share one width");
+    assert!((version.top() - notes.bottom()).abs() < 0.5, "rows in a group touch: {notes:?} {version:?}");
+    // The rule before Pin to top runs the rows' full width, with room above and below it.
+    let pin = h.get_by_role_and_label(egui::accesskit::Role::Button, "Pin to top").rect();
+    let rule = h
+        .output()
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::LineSegment { points: [a, b], .. } if a.y == b.y && a.y > version.bottom() && a.y < pin.top() => {
+                Some((a.x.min(b.x), a.x.max(b.x), a.y))
+            }
+            _ => None,
+        })
+        .expect("a rule between the groups");
+    assert!(rule.0 <= version.left() + 1.0 && rule.1 >= version.right() - 1.0, "the rule spans the rows: {rule:?} vs {version:?}");
+    assert!(rule.2 - version.bottom() > 4.0 && pin.top() - rule.2 > 4.0, "the rule has room each side: {rule:?}");
+}
+
 fn fetches(sent: &Rc<RefCell<Vec<Command>>>, app: &str) -> usize {
     sent.borrow().iter().filter(|c| matches!(c, Command::FetchScreenshots { app: a } if a == app)).count()
 }
