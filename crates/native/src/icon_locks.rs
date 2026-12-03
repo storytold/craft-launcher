@@ -11,8 +11,8 @@ use std::sync::Arc;
 use artcraft_launcher_core::SUITE;
 use artcraft_launcher_core::icons::{png_dimensions, png_is_whole, suite_app};
 
-use crate::icon_packs::{MAX_FILE, MAX_SIDE, MIN_SIDE, is_link, read_regular, remove_file_quiet};
-use crate::paths::write_atomic;
+use crate::icon_packs::{MAX_FILE, MAX_SIDE, MIN_SIDE, is_link, read_regular};
+use crate::paths::{remove_if_present, write_atomic};
 
 /// The id of an app of the suite, as the suite spells it; any other string is refused.
 fn suite_id(app: &str) -> Result<&'static str, String> {
@@ -72,14 +72,14 @@ pub fn lock(root: &Path, app: &str, png: Option<&[u8]>) -> Result<(), String> {
             std::fs::create_dir_all(root).map_err(|e| format!("can't create {}: {e}", root.display()))?;
             write_atomic(&path, bytes)
         }
-        None => remove_file_quiet(&path).map_err(|e| format!("can't delete {}: {e}", path.display())),
+        None => remove_if_present(&path),
     }
 }
 
 /// Unlocks `app`: deletes its picture. An app with none is fine.
 pub fn unlock(root: &Path, app: &str) -> Result<(), String> {
     let path = root.join(format!("{}.png", suite_id(app)?));
-    remove_file_quiet(&path).map_err(|e| format!("can't delete {}: {e}", path.display()))
+    remove_if_present(&path)
 }
 
 #[cfg(test)]

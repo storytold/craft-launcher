@@ -182,8 +182,6 @@ struct Shared {
     #[cfg(test)]
     nightly_catalog_fixture: Mutex<Option<Feed>>,
     /// Every icon a test's stub machine was asked to apply, in order (app id, style).
-    #[cfg(test)]
-    icon_log: Mutex<Vec<(String, IconStyle)>>,
     download_sizes: Mutex<HashMap<String, DownloadSize>>,
     installed: Mutex<HashMap<String, Installed>>,
     jobs: Mutex<HashMap<String, Arc<Stop>>>,
@@ -296,11 +294,14 @@ impl Drop for JobGuard {
 const SYSTEM_KINDS_FOR: Duration = Duration::from_secs(60);
 
 impl Shared {
-    /// [`HostDetection::apply_icon`], with a test's calls kept in `icon_log`.
-    fn apply_icon(&self, app: &CraftApp, style: &IconStyle, installed: Option<&Installed>, paths: &Paths) -> Result<(), String> {
-        #[cfg(test)]
-        self.icon_log.lock().unwrap_or_else(PoisonError::into_inner).push((app.id.to_owned(), style.clone()));
-        self.host.apply_icon(app, style, installed, paths)
+    /// [`HostDetection::apply_icon`] under [`ICON_APPLY`].
+    /// `style` is `None` for the style the settings hold once the lock is held: a style chosen
+    /// while this call waited is the one that counts.
+    fn apply_icon(&self, app: &CraftApp, style: Option<IconStyle>, installed: Option<&Installed>, paths: &Paths) -> Result<(), String> {
+        let _apply = ICON_APPLY.lock().unwrap_or_else(PoisonError::into_inner);
+        let style =
+            style.unwrap_or_else(|| self.options.lock().unwrap_or_else(PoisonError::into_inner).icon_styles.get(app.id).cloned().unwrap_or_default());
+        self.host.apply_icon(app, &style, installed, paths)
     }
 
     fn job_key(&self, app: &str) -> String {
@@ -566,11 +567,9 @@ enum PackChange {
 }
 
 /// Gives each of `wanted` the icon of its style on the desktop and returns the first failure.
-/// Takes [`ICON_APPLY`] and reads the settings once it holds it, so the last request to run
-/// applies the style the settings hold then. Callers must not hold `PACK_CHANGE`.
+/// Each app goes through [`Shared::apply_icon`], so the last request to run applies the style the
+/// settings hold then. Callers must not hold `PACK_CHANGE`.
 fn apply_icons_to(shared: &Shared, paths: &Paths, wanted: Vec<&CraftApp>) -> Option<String> {
-    let _apply = ICON_APPLY.lock().unwrap_or_else(PoisonError::into_inner);
-    let options = shared.options.lock().unwrap_or_else(PoisonError::into_inner).clone();
     let mut failed: Option<String> = None;
     // Only built if detection hasn't reached an app yet, so the usual pass costs nothing.
     let mut snapshot: Option<crate::detect::Snapshot> = None;
@@ -592,8 +591,7 @@ fn apply_icons_to(shared: &Shared, paths: &Paths, wanted: Vec<&CraftApp>) -> Opt
             if installed.is_none() && !cfg!(any(target_os = "linux", target_os = "freebsd")) {
                 continue;
             }
-            let style = options.icon_styles.get(app.id).cloned().unwrap_or_default();
-            if let Err(e) = shared.apply_icon(app, &style, installed.as_ref(), paths) {
+            if let Err(e) = shared.apply_icon(app, None, installed.as_ref(), paths) {
                 log::warn!("{}: couldn't change the icon: {e}", app.name);
                 failed.get_or_insert(e);
             }
@@ -608,7 +606,7 @@ fn apply_icons_to(shared: &Shared, paths: &Paths, wanted: Vec<&CraftApp>) -> Opt
 static PACK_CHANGE: Mutex<()> = Mutex::new(());
 
 /// Does `change` on disk, then makes the new state the process's (registry first, desktop second).
-fn run_pack_change(shared: &Shared, paths: &Paths, options: &BackendOptions, change: PackChange) -> Result<Option<String>, String> {
+fn run_pack_change(shared: &Shared, paths: &Paths, change: PackChange) -> Result<Option<String>, String> {
     let root = paths.icon_packs();
     let removing = match &change {
         PackChange::Remove { pack } => Some(pack.clone()),
@@ -637,7 +635,8 @@ fn run_pack_change(shared: &Shared, paths: &Paths, options: &BackendOptions, cha
         (Err(why), _) => return Err(why),
     };
     if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable {
-        let apps = artcraft_launcher_core::icons::apps_using(&pack, &options.icon_styles);
+        // The settings as they are now: a style chosen while the change ran counts too.
+        let apps = artcraft_launcher_core::icons::apps_using(&pack, &shared.options.lock().unwrap_or_else(PoisonError::into_inner).icon_styles);
         let wanted = apps.iter().filter_map(|id| CraftApp::by_id(id)).collect();
         let failure = apply_icons_to(shared, paths, wanted);
         return match result {
@@ -828,8 +827,6 @@ impl NativeBackend {
             nightly_detection_observer: Mutex::new(None),
             #[cfg(test)]
             nightly_catalog_fixture: Mutex::new(None),
-            #[cfg(test)]
-            icon_log: Mutex::new(Vec::new()),
             events: Mutex::new(Vec::new()),
             reporting: Mutex::new(()),
             system: Mutex::new(None),
@@ -1608,11 +1605,8 @@ impl NativeBackend {
                     match &existing {
                         Some(inst) => {
                             // Our icon goes away with the app: nothing of ours is left behind.
-                            {
-                                let _apply = ICON_APPLY.lock().unwrap_or_else(PoisonError::into_inner);
-                                if let Err(e) = shared.apply_icon(app, &IconStyle::Default, Some(inst), &paths) {
-                                    log::warn!("{}: couldn't take the icon away: {e}", app.name);
-                                }
+                            if let Err(e) = shared.apply_icon(app, Some(IconStyle::Default), Some(inst), &paths) {
+                                log::warn!("{}: couldn't take the icon away: {e}", app.name);
                             }
                             install::uninstall(app, inst, record.as_ref(), &paths, &stop, &mut phase).map(|()| {
                                 let mut m = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1689,9 +1683,7 @@ impl NativeBackend {
                 {
                     // The settings as they are now, not as they were when the job started: a job
                     // can run for minutes, and a style chosen meanwhile has already been applied.
-                    let _apply = ICON_APPLY.lock().unwrap_or_else(PoisonError::into_inner);
-                    let style = shared.options.lock().unwrap_or_else(PoisonError::into_inner).icon_styles.get(app.id).cloned().unwrap_or_default();
-                    if let Err(e) = shared.apply_icon(app, &style, Some(found), &paths) {
+                    if let Err(e) = shared.apply_icon(app, None, Some(found), &paths) {
                         log::warn!("{}: couldn't change the icon: {e}", app.name);
                     }
                 }
@@ -1800,10 +1792,9 @@ impl NativeBackend {
         }
         let shared = self.shared.clone();
         let paths = self.paths.clone();
-        let options = self.options();
         (self.spawn)(Box::new(move || {
             let answer = PackAnswer::new(&shared, request);
-            let result = run_pack_change(&shared, &paths, &options, change);
+            let result = run_pack_change(&shared, &paths, change);
             answer.send(result);
         }));
     }
@@ -3753,9 +3744,9 @@ fn load_feed(paths: &Paths) -> Option<Feed> {
     Feed::parse(&body)
 }
 
-/// Held while the desktop's icon of an app changes, so changes land one at a time and the last
-/// one to run reads the settings as they are then. Lock order: never taken while `PACK_CHANGE`
-/// (the icon-pack registry change lock) is held.
+/// Held while the desktop's icon of one app changes ([`Shared::apply_icon`]), so changes land one
+/// at a time and the last one to run reads the settings as they are then. Lock order: never taken
+/// while `PACK_CHANGE` (the icon-pack registry change lock) is held.
 static ICON_APPLY: Mutex<()> = Mutex::new(());
 
 /// The work of [`NativeBackend::apply_icons`], on the calling thread. `apps` is empty for every
@@ -4609,7 +4600,6 @@ mod tests {
             nightly_detection_observer: Mutex::new(None),
             #[cfg(test)]
             nightly_catalog_fixture: Mutex::new(None),
-            icon_log: Mutex::new(Vec::new()),
             events: Mutex::new(Vec::new()),
             reporting: Mutex::new(()),
             system: Mutex::new(None),
@@ -5958,7 +5948,7 @@ prerelease = true
                 std::thread::spawn(move || {
                     start.wait();
                     let change = PackChange::Import { pack: None, label: format!("Pack {n}"), files };
-                    run_pack_change(&shared, &paths, &BackendOptions::default(), change)
+                    run_pack_change(&shared, &paths, change)
                 })
             })
             .collect();
@@ -6015,7 +6005,7 @@ prerelease = true
         let folder = backend.paths.icon_packs().join(id.trim_start_matches(artcraft_launcher_core::IMPORTED_PREFIX));
         let Some(_blocked) = block_deletion(&folder) else { return };
         let change = PackChange::Remove { pack: id.clone() };
-        let failure = run_pack_change(&backend.shared, &backend.paths, &BackendOptions::default(), change);
+        let failure = run_pack_change(&backend.shared, &backend.paths, change);
         assert!(failure.is_err(), "the folder could not be deleted");
         let on_disk = crate::icon_packs::load(&backend.paths.icon_packs());
         assert!(on_disk.iter().all(|p| p.id != id), "the registry file no longer lists the pack");
@@ -6039,9 +6029,9 @@ prerelease = true
         let folder = backend.paths.icon_packs().join(id.trim_start_matches(artcraft_launcher_core::IMPORTED_PREFIX));
         let Some(_blocked) = block_deletion(&folder) else { return };
         backend.shared.installed.lock().unwrap().insert("photocraft".to_string(), copy_of("1.0.0", InstallSource::Binary, "/opt/photocraft"));
-        let options = BackendOptions { icon_styles: [("photocraft".to_string(), IconStyle::Pack(id.as_str().into()))].into(), ..Default::default() };
+        backend.shared.options.lock().unwrap().icon_styles.insert("photocraft".to_string(), IconStyle::Pack(id.as_str().into()));
         let change = PackChange::Remove { pack: id };
-        assert!(run_pack_change(&backend.shared, &backend.paths, &options, change).is_err(), "the folder could not be deleted");
+        assert!(run_pack_change(&backend.shared, &backend.paths, change).is_err(), "the folder could not be deleted");
         // The stub machine is told the style the options name; the registry no longer has the
         // pack, so the real machine falls back to the app's own icon. What matters here: the app
         // is asked again at all.
@@ -6068,7 +6058,7 @@ prerelease = true
         };
         let files = vec![("photocraft".to_string(), source("new.png", 1)), ("vectorcraft".to_string(), source("v.png", 9))];
         let change = PackChange::Import { pack: Some(id), label: "Renamed".into(), files };
-        let failure = run_pack_change(&backend.shared, &backend.paths, &BackendOptions::default(), change).unwrap_err();
+        let failure = run_pack_change(&backend.shared, &backend.paths, change).unwrap_err();
         assert!(failure.contains("couldn't restore"), "the rollback really failed: {failure}");
         assert_ne!(artcraft_launcher_core::icons::generation(), before, "the registry was read from disk again");
         let on_disk = crate::icon_packs::load(&backend.paths.icon_packs());
@@ -6114,7 +6104,7 @@ prerelease = true
         let before = artcraft_launcher_core::icons::generation();
         let files = vec![("photocraft".to_string(), dir.path().join("missing.png").to_string_lossy().into_owned())];
         let change = PackChange::Import { pack: None, label: "Nope".into(), files };
-        assert!(run_pack_change(&backend.shared, &backend.paths, &BackendOptions::default(), change).is_err());
+        assert!(run_pack_change(&backend.shared, &backend.paths, change).is_err());
         assert_eq!(artcraft_launcher_core::icons::generation(), before, "nothing changed on disk, so no picture is decoded again");
     }
 
@@ -6495,7 +6485,7 @@ prerelease = true
         }
 
         fn icon_calls(backend: &NativeBackend) -> Vec<IconStyle> {
-            backend.shared.icon_log.lock().unwrap().iter().filter(|(app, _)| app == APP).map(|(_, style)| style.clone()).collect()
+            applied(&backend.paths, APP)
         }
 
         /// An apply that started while the settings held a style, and runs after they changed, gives
@@ -6526,7 +6516,7 @@ prerelease = true
             let id = store_pack(&backend.paths, "Waiting");
             let held = ICON_APPLY.lock().unwrap();
             let (shared, paths) = (backend.shared.clone(), backend.paths.clone());
-            let change = std::thread::spawn(move || run_pack_change(&shared, &paths, &BackendOptions::default(), PackChange::Remove { pack: id }));
+            let change = std::thread::spawn(move || run_pack_change(&shared, &paths, PackChange::Remove { pack: id }));
             // Let the change finish its disk work and reach the lock.
             std::thread::sleep(Duration::from_millis(300));
             let free = PACK_CHANGE.try_lock().is_ok();

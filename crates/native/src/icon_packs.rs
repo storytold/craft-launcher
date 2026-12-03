@@ -33,14 +33,6 @@ fn remove_dir_quiet(path: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Deletes a file; one that is not there is no failure.
-pub(crate) fn remove_file_quiet(path: &Path) -> std::io::Result<()> {
-    match std::fs::remove_file(path) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
-    }
-}
-
 /// The registry's well-formed rows, `(id, label)`, without duplicates. Bad rows are logged. A
 /// missing registry is an empty list; one that can't be read or is too long is an error, so no
 /// caller rewrites it from nothing.
@@ -255,7 +247,7 @@ impl Undo {
         for (path, old) in &self.before {
             let done = match old {
                 Some(bytes) => write_atomic(path, bytes),
-                None => remove_file_quiet(path).map_err(|e| e.to_string()),
+                None => crate::paths::remove_if_present(path),
             };
             if let Err(e) = done {
                 problems.push(format!("couldn't restore {} ({e})", path.display()));

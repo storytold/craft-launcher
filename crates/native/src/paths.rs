@@ -146,6 +146,14 @@ pub fn read_capped_from(file: std::fs::File, cap: u64) -> std::io::Result<Option
     Ok((bytes.len() as u64 <= cap).then_some(bytes))
 }
 
+/// Removes the file `path`. A file that is not there is the goal already; any other error is told.
+pub fn remove_if_present(path: &std::path::Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("couldn't remove {} ({e})", path.display())),
+        _ => Ok(()),
+    }
+}
+
 /// `path` with the aliases in its longest existing ancestor resolved and the missing rest
 /// appended as named. Anything unresolvable (a relative path, a dangling alias, an unreadable
 /// folder) is returned unchanged, so the Nightly checks see and refuse it rather than this
