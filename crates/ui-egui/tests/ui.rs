@@ -6445,3 +6445,48 @@ fn font_filter_dropdown_picks_a_source_inside_the_filters_popover() {
     assert!(h.query_by_label("Favourites · Example Local").is_none());
     h.get_by_label("Favourites · Example Remote");
 }
+
+/// The toolbar is pinned over the top of the catalog's scroll area (item 8). At scroll 0 the
+/// first row (the cards, or the table's header band) must start below the toolbar and clear of the
+/// clip that hides scrolled content under it, so its top border is never cut. A row lying exactly
+/// on that clip edge lost its border to pixel rounding at fractional scales (Jeremy, 03/12: "the
+/// tops get cut off" on Community). Both views, every origin tab, whole and fractional scales.
+#[test]
+fn at_scroll_zero_the_first_row_starts_whole_below_the_toolbar() {
+    for scale in [1.0, 1.25, 1.5] {
+        for view in [ViewMode::Grid, ViewMode::Table] {
+            for tab in ["All apps", "ArtCraft", "Community"] {
+                let (mut h, _) = harness_at(view, egui::Theme::Dark, true, scale);
+                h.set_size(egui::vec2(1600.0, 900.0));
+                h.run_steps(8);
+                // "ArtCraft" also names the header's wordmark: take the tab on the All apps row.
+                let row = h.get_by_label("All apps").rect().center().y;
+                h.query_all_by_label(tab).find(|n| (n.rect().center().y - row).abs() < 2.0).expect("the origin tab").click();
+                h.run_steps(8);
+                let toolbar = ["All apps", "Community"]
+                    .iter()
+                    .map(|l| h.get_by_label(l).rect())
+                    .chain(h.query_all_by_role_and_label(egui::accesskit::Role::ComboBox, "Sort").map(|n| n.rect()))
+                    .fold(egui::Rect::NOTHING, |a, b| a.union(b));
+                snapshot(&mut h, &format!("first-row-{scale}-{view:?}-{}", tab.replace(' ', "-")));
+                // The catalog's shapes are the ones clipped below the toolbar's top; the toolbar's
+                // own shapes keep the panel's clip.
+                let first = h
+                    .output()
+                    .shapes
+                    .iter()
+                    .filter(|c| c.clip_rect.top() > toolbar.top())
+                    .map(|c| (c.shape.visual_bounding_rect(), c.clip_rect))
+                    .filter(|(r, _)| r.is_positive())
+                    .min_by(|a, b| a.0.top().total_cmp(&b.0.top()))
+                    .unwrap_or_else(|| panic!("{scale} {view:?} {tab}: the catalog paints"));
+                let (shape, clip) = first;
+                assert!(shape.top() >= toolbar.bottom(), "{scale} {view:?} {tab}: the first row starts below the toolbar: {shape:?} vs {toolbar:?}");
+                assert!(
+                    shape.top() > clip.top(),
+                    "{scale} {view:?} {tab}: the first row's top border is clear of the clip edge: {shape:?} vs {clip:?}"
+                );
+            }
+        }
+    }
+}

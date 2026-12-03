@@ -1301,15 +1301,19 @@ impl LauncherUi {
     /// The scroll area spans the whole panel (`room`), so its bar runs down the window's right
     /// edge from just under the header (Jeremy, 03/12), while the cards keep to the centred
     /// `rail`. The toolbar stays put over the top of that area. Invariant: the cards' clip starts
-    /// below the toolbar, so a card under it neither shows nor takes the pointer, and keyboard
-    /// focus scrolls a card clear of it (egui measures what is visible by that clip).
+    /// at the toolbar's bottom, so a card under it neither shows nor takes the pointer, and keyboard
+    /// focus scrolls a card clear of it (egui measures what is visible by that clip). The gap under
+    /// the toolbar is content, not clip: at scroll 0 the first row sits a gap below the clip edge.
+    /// A row lying exactly on that edge lost its top border to the renderer's pixel rounding
+    /// (Jeremy, 03/12: "the tops get cut off").
     fn apps_page(&mut self, ui: &mut egui::Ui, room: egui::Rect, rail: egui::Rect) {
         let tokens = Tokens::get(ui.ctx());
         let ids = self.visible_ids();
         // The toolbar is drawn after the cards, so it lies above them for the pointer; until it
-        // has been measured once, a guess of one row keeps the first frame close.
+        // has been measured once, a guess of one row keeps the first frame close. Two heights:
+        // the toolbar's own bottom (where the clip starts) and, a gap lower, where the content starts.
         let toolbar_key = egui::Id::unique("apps-toolbar-height");
-        let toolbar_h = ui.ctx().data(|d| d.get_temp::<f32>(toolbar_key)).unwrap_or(78.0);
+        let (toolbar_h, content_h) = ui.ctx().data(|d| d.get_temp::<(f32, f32)>(toolbar_key)).unwrap_or((60.0, 78.0));
         let cards_top = (room.top() + toolbar_h).min(room.bottom());
         // The table is wider than a narrow window: let it scroll sideways too.
         let scroll = match self.settings.view {
@@ -1321,19 +1325,19 @@ impl LauncherUi {
                 let mut clip = ui.clip_rect();
                 clip.min.y = clip.min.y.max(cards_top);
                 ui.set_clip_rect(clip);
-                ui.add_space(toolbar_h);
+                ui.add_space(content_h);
                 let column = egui::Rect::from_min_size(egui::pos2(rail.left(), ui.cursor().top()), egui::vec2(rail.width(), f32::INFINITY));
                 ui.scope_builder(egui::UiBuilder::new().max_rect(column), |ui| self.apps_page_body(ui, &ids, &tokens));
             });
         });
         let drawn = ui
             .scope_builder(egui::UiBuilder::new().max_rect(rail), |ui| {
-                egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top: 24, bottom: 0 }).show(ui, |ui| self.toolbar(ui));
+                let band = egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top: 24, bottom: 0 }).show(ui, |ui| self.toolbar(ui));
                 ui.add_space(18.0);
-                ui.cursor().top() - rail.top()
+                (band.response.rect.bottom() - rail.top(), ui.cursor().top() - rail.top())
             })
             .inner;
-        if (drawn - toolbar_h).abs() > 0.5 {
+        if (drawn.0 - toolbar_h).abs() > 0.5 || (drawn.1 - content_h).abs() > 0.5 {
             ui.ctx().data_mut(|d| d.insert_temp(toolbar_key, drawn));
             ui.ctx().request_repaint();
         }
