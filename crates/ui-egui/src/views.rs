@@ -157,12 +157,6 @@ pub(crate) const HEADER_H: f32 = 48.0;
 pub(crate) const FOOTER_H: f32 = 34.0;
 
 pub(crate) const CARD_MIN_W: f32 = 320.0;
-/// Column count and width for the app grids. Adjacent cards share a one-point border.
-pub(crate) fn app_grid_columns(width: f32) -> (usize, f32) {
-    let columns = ((width / CARD_MIN_W).floor() as usize).max(1);
-    (columns, (width + columns as f32 - 1.0) / columns as f32)
-}
-
 const CARD_H: f32 = 314.0;
 /// The app column's name and tagline sizes, to centre them on the icon.
 const TITLE_SIZE: f32 = 16.0;
@@ -575,15 +569,15 @@ impl LauncherUi {
             return;
         }
         let width = ui.available_width();
-        // Neighbouring cards share their 1 px hairline, like the site's `gap-px` grid.
-        let (cols, card_w) = app_grid_columns(width);
+        let layout = crate::catalog_layout::CatalogLayout::new(ui.ctx().content_rect().width(), self.settings.icon_size);
+        let (cols, card_w) = layout.columns(width);
         let rows = ids.len().div_ceil(cols);
-        let height = rows as f32 * (CARD_H - 1.0) + 1.0;
+        let height = rows as f32 * CARD_H + rows.saturating_sub(1) as f32 * layout.gap;
         let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
         for (i, id) in ids.iter().enumerate() {
             let (row, col) = (i / cols, i % cols);
-            let min = area.min + vec2(col as f32 * (card_w - 1.0), row as f32 * (CARD_H - 1.0));
-            self.card(ui, id, Rect::from_min_size(min, vec2(card_w, CARD_H)));
+            let min = area.min + vec2(col as f32 * (card_w + layout.gap), row as f32 * (CARD_H + layout.gap));
+            self.card(ui, id, Rect::from_min_size(min, vec2(card_w, CARD_H)), layout.icon);
         }
     }
 
@@ -591,7 +585,7 @@ impl LauncherUi {
     /// a click target over the whole rect before its own links and buttons, so those sit on top and
     /// keep their clicks. An installed card is drawn in colour; a missing one greys out until the
     /// pointer is over it.
-    fn card(&mut self, ui: &mut Ui, id: &str, rect: Rect) {
+    fn card(&mut self, ui: &mut Ui, id: &str, rect: Rect, icon_size: f32) {
         let Some(entry) = self.entry(id).cloned() else { return };
         self.pin_drop_target(ui, id, rect, ui.clip_rect(), PinDropAxis::Horizontal);
         let t = Tokens::get(ui.ctx());
@@ -660,15 +654,14 @@ impl LauncherUi {
         child.set_clip_rect(rect.intersect(ui.clip_rect()));
         let ui = &mut child;
         ui.horizontal(|ui| {
-            const ICON: f32 = 56.0;
             let [name, tagline] = [FontId::new(22.0, theme::display()), FontId::proportional(13.5)];
             const GAP: f32 = 4.0;
             // The slot is as tall as the text beside it when that is taller, so the two share a centre.
             let block = lines_height(ui, &[&name, &tagline], GAP);
-            let (slot, icon_response) = ui.allocate_exact_size(vec2(ICON, block.max(ICON)), Sense::hover());
+            let (slot, icon_response) = ui.allocate_exact_size(vec2(icon_size, block.max(icon_size)), Sense::hover());
             icon_response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, fmt(tl!("{name} icon"), &[("name", app.name)])));
             // The icon rises a little on hover, over a soft drop shadow (the site's only shadow).
-            let icon_rect = Rect::from_center_size(slot.center(), vec2(ICON, ICON)).translate(vec2(0.0, -4.0 * lift));
+            let icon_rect = Rect::from_center_size(slot.center(), vec2(icon_size, icon_size)).translate(vec2(0.0, -4.0 * lift));
             ui.painter().add(
                 egui::epaint::Shadow { offset: [0, 6], blur: 14, spread: 0, color: Color32::from_black_alpha(71) }
                     .as_shape(icon_rect.shrink(4.0), CornerRadius::same(12)),

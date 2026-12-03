@@ -1096,29 +1096,34 @@ impl LauncherUi {
             .resizable(false)
             .show(ui, |ui| self.footer(ui));
         egui::CentralPanel::default().frame(egui::Frame::new().fill(tokens.bg)).show(ui, |ui| {
-            // The Pre-Release channel has its own page; Apps and Fonts belong to Stable.
-            if self.nightly.active {
+            let room = ui.available_rect_before_wrap();
+            let layout = crate::catalog_layout::CatalogLayout::new(room.width(), self.settings.icon_size);
+            let rail = egui::Rect::from_center_size(room.center(), egui::vec2(layout.rail, room.height()));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(rail), |ui| {
+                // The Pre-Release channel has its own page; Apps and Fonts belong to Stable.
+                if self.nightly.active {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    self.fonts.hidden();
+                    egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top: 24, bottom: 0 }).show(ui, |ui| {
+                        ui.add_space(12.0);
+                        self.nightly_page(ui);
+                    });
+                    return;
+                }
+                egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top: 24, bottom: 0 }).show(ui, |ui| self.toolbar(ui));
+                #[cfg(not(target_arch = "wasm32"))]
+                if self.page == Page::Fonts {
+                    egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top: 24, bottom: 0 }).show(ui, |ui| {
+                        let language = drawable_lang(&self.settings.language, self.cjk_font).code();
+                        self.fonts.ui(ui, &self.framework.host, &mut self.settings.fonts, language);
+                    });
+                    return;
+                }
                 #[cfg(not(target_arch = "wasm32"))]
                 self.fonts.hidden();
-                egui::Frame::new().inner_margin(egui::Margin { left: 20, right: 20, top: 18, bottom: 0 }).show(ui, |ui| {
-                    ui.add_space(12.0);
-                    self.nightly_page(ui);
-                });
-                return;
-            }
-            egui::Frame::new().inner_margin(egui::Margin { left: 20, right: 20, top: 18, bottom: 0 }).show(ui, |ui| self.toolbar(ui));
-            #[cfg(not(target_arch = "wasm32"))]
-            if self.page == Page::Fonts {
-                egui::Frame::new().inner_margin(egui::Margin { left: 20, right: 20, top: 18, bottom: 0 }).show(ui, |ui| {
-                    let language = drawable_lang(&self.settings.language, self.cjk_font).code();
-                    self.fonts.ui(ui, &self.framework.host, &mut self.settings.fonts, language);
-                });
-                return;
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            self.fonts.hidden();
-            ui.add_space(18.0);
-            egui::Frame::new().inner_margin(egui::Margin::symmetric(20, 0)).show(ui, |ui| self.apps_page(ui));
+                ui.add_space(18.0);
+                self.apps_page(ui);
+            });
         });
         // Draw the popup over the page but let any modal that opened this frame take precedence.
         self.nightly_check_details_popup(&ctx, footer.inner);
