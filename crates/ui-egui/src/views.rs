@@ -1006,7 +1006,9 @@ impl LauncherUi {
             meta.spacing_mut().interact_size.y = 0.0;
             meta.add(egui::Label::new(RichText::new(&byline).size(12.0).color(t.muted)).truncate());
             meta.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if let Some(version) = entry.installed.as_ref().and_then(|copy| copy.version.as_ref()) {
+                if entry.installed_without_stable_release() {
+                    ui.small(tl!("No stable release"));
+                } else if let Some(version) = entry.installed.as_ref().and_then(|copy| copy.version.as_ref()) {
                     ui.label(RichText::new(version.to_string()).size(12.0).color(t.app_ink(app)));
                     ui.label(RichText::new(tl!("Installed version")).size(11.0).color(t.muted));
                 }
@@ -1189,92 +1191,97 @@ impl LauncherUi {
             });
             ui.add_space(6.0);
             ui.push_id(("table-section", installed), |ui| {
-                egui::Frame::new().fill(t.surface).stroke(t.hairline()).inner_margin(egui::Margin::symmetric(19, 0)).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                    let w = ui.available_width();
-                    let left = ui.min_rect().left() - 19.0;
-                    let right = left + w + 38.0;
-                    let head = egui::Rect::from_min_size(egui::pos2(left, ui.cursor().top()), vec2(w + 38.0, 33.0));
-                    ui.painter().rect_filled(head, 0.0, t.sunken);
-                    let row_height = if self.settings.compact_density { 44.0 } else { TABLE_ROW_H };
-                    let rows = group.len();
-                    TableBuilder::new(ui)
-                        .vscroll(false)
-                        .striped(false)
-                        .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-                        .column(Column::exact(w * (256.0 / 1320.0)).clip(true))
-                        .column(Column::remainder().at_least(100.0).clip(true))
-                        .column(Column::exact(w * (252.0 / 1320.0)).clip(true))
-                        .column(Column::exact(w * (174.0 / 1320.0)).clip(true))
-                        .column(Column::exact(274.0))
-                        .header(head.height(), |mut row| {
-                            for label in [
-                                tl!("App"),
-                                tl!("Description"),
-                                tl!("Publisher"),
-                                if installed { tl!("Version") } else { tl!("Download") },
-                                tl!("Actions"),
-                            ] {
-                                row.col(|ui| {
-                                    widgets::hud(ui, label, t.faint);
-                                });
+                egui::Frame::new().fill(t.surface).stroke(Stroke::new(1.0, t.table_outline)).inner_margin(egui::Margin::symmetric(19, 0)).show(
+                    ui,
+                    |ui| {
+                        ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                        let w = ui.available_width();
+                        let left = ui.min_rect().left() - 19.0;
+                        let right = left + w + 38.0;
+                        let head = egui::Rect::from_min_size(egui::pos2(left, ui.cursor().top()), vec2(w + 38.0, 33.0));
+                        ui.painter().rect_filled(head, 0.0, t.table_header);
+                        let row_height = if self.settings.compact_density { 44.0 } else { TABLE_ROW_H };
+                        let rows = group.len();
+                        TableBuilder::new(ui)
+                            .vscroll(false)
+                            .striped(false)
+                            .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+                            .column(Column::exact(w * (256.0 / 1320.0)).clip(true))
+                            .column(Column::remainder().at_least(100.0).clip(true))
+                            .column(Column::exact(w * (252.0 / 1320.0)).clip(true))
+                            .column(Column::exact(w * (174.0 / 1320.0)).clip(true))
+                            .column(Column::exact(274.0))
+                            .header(head.height(), |mut row| {
+                                for label in [
+                                    tl!("App"),
+                                    tl!("Description"),
+                                    tl!("Publisher"),
+                                    if installed { tl!("Version") } else { tl!("Download") },
+                                    tl!("Actions"),
+                                ] {
+                                    row.col(|ui| {
+                                        widgets::hud(ui, label, t.faint);
+                                    });
+                                }
+                            })
+                            .body(|mut body| {
+                                for &id in &group {
+                                    let Some(entry) = self.entry(id).cloned() else {
+                                        continue;
+                                    };
+                                    let status = entry.status(self.platform, self.caps.manage_apps);
+                                    body.row(row_height, |mut row| {
+                                        row.col(|ui| {
+                                            if let Some(icon) = crate::icons::app_image(ui.ctx(), id, true) {
+                                                ui.add(icon.fit_to_exact_size(vec2(32.0, 32.0)));
+                                                ui.add_space(12.0);
+                                            }
+                                            if ui
+                                                .add(egui::Button::new(RichText::new(entry.app.name).color(t.app_ink(entry.app))).frame(false))
+                                                .clicked()
+                                            {
+                                                self.detail = Some(id.into());
+                                            }
+                                        });
+                                        row.col(|ui| {
+                                            ui.add(egui::Label::new(tr_ctx(current(), id, entry.app.tagline)).truncate());
+                                        });
+                                        row.col(|ui| {
+                                            ui.label(fmt(tl!("by {name}"), &[("name", entry.app.publisher)]));
+                                        });
+                                        row.col(|ui| {
+                                            if installed {
+                                                self.table_version_cell(ui, &entry, &status, &t);
+                                            } else if let Some((size, tip)) = self.card_size(&entry, &status) {
+                                                ui.small(size).on_hover_text(tip);
+                                            }
+                                        });
+                                        row.col(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 4.0;
+                                            self.actions_in(ui, &entry, &status, ui.available_width(), Place::Row);
+                                        });
+                                    });
+                                }
+                            });
+                        // Draw in the table's parent so the first cell cannot clip the rules.
+                        let rule = |bottom: f32, color| {
+                            ui.painter().rect_filled(Rect::from_min_max(egui::pos2(left, bottom - 1.0), egui::pos2(right, bottom)), 0.0, color);
+                        };
+                        rule(head.bottom(), t.table_outline);
+                        for (index, id) in group.into_iter().enumerate() {
+                            let bottom = head.bottom() + (index + 1) as f32 * row_height;
+                            if index + 1 < rows {
+                                rule(bottom, t.table_divider);
                             }
-                        })
-                        .body(|mut body| {
-                            for &id in &group {
-                                let Some(entry) = self.entry(id).cloned() else {
-                                    continue;
-                                };
-                                let status = entry.status(self.platform, self.caps.manage_apps);
-                                body.row(row_height, |mut row| {
-                                    row.col(|ui| {
-                                        if let Some(icon) = crate::icons::app_image(ui.ctx(), id, true) {
-                                            ui.add(icon.fit_to_exact_size(vec2(32.0, 32.0)));
-                                            ui.add_space(12.0);
-                                        }
-                                        if ui.add(egui::Button::new(RichText::new(entry.app.name).color(t.app_ink(entry.app))).frame(false)).clicked()
-                                        {
-                                            self.detail = Some(id.into());
-                                        }
-                                    });
-                                    row.col(|ui| {
-                                        ui.add(egui::Label::new(tr_ctx(current(), id, entry.app.tagline)).truncate());
-                                    });
-                                    row.col(|ui| {
-                                        ui.label(fmt(tl!("by {name}"), &[("name", entry.app.publisher)]));
-                                    });
-                                    row.col(|ui| {
-                                        if installed {
-                                            self.table_version_cell(ui, &entry, &status, &t);
-                                        } else if let Some((size, tip)) = self.card_size(&entry, &status) {
-                                            ui.small(size).on_hover_text(tip);
-                                        }
-                                    });
-                                    row.col(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 4.0;
-                                        self.actions_in(ui, &entry, &status, ui.available_width(), Place::Row);
-                                    });
-                                });
+                            if let Some(entry) = self.entry(id) {
+                                let rect = Rect::from_min_max(egui::pos2(left, bottom - row_height), egui::pos2(right, bottom));
+                                Self::transfer_edge(ui.painter(), rect, entry, &t);
                             }
-                        });
-                    // Draw in the table's parent so the first cell cannot clip the rules.
-                    let rule = |bottom: f32, color| {
-                        ui.painter().rect_filled(Rect::from_min_max(egui::pos2(left, bottom - 1.0), egui::pos2(right, bottom)), 0.0, color);
-                    };
-                    rule(head.bottom(), t.line);
-                    for (index, id) in group.into_iter().enumerate() {
-                        let bottom = head.bottom() + (index + 1) as f32 * row_height;
-                        if index + 1 < rows {
-                            rule(bottom, t.table_divider);
                         }
-                        if let Some(entry) = self.entry(id) {
-                            let rect = Rect::from_min_max(egui::pos2(left, bottom - row_height), egui::pos2(right, bottom));
-                            Self::transfer_edge(ui.painter(), rect, entry, &t);
-                        }
-                    }
-                })
+                    },
+                )
             });
-            ui.add_space(14.0);
+            ui.add_space(11.0);
         }
     }
 
@@ -1464,6 +1471,11 @@ impl LauncherUi {
     /// colour) when an update waits, or a quiet note of the newer release for a version kept on
     /// purpose; the latest, for an app not installed yet.
     fn table_version_cell(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, t: &Tokens) {
+        if entry.installed_without_stable_release() {
+            ui.small(tl!("No stable release"));
+            self.version_lock(ui, entry.app.id);
+            return;
+        }
         let mono = |text: String, color| RichText::new(text).family(egui::FontFamily::Monospace).color(color);
         let (first, second) = match (*status == AppStatus::UpdateAvailable).then(|| entry.installed_label().zip(entry.latest_label())).flatten() {
             Some((from, to)) => (mono(format!("{from} → "), t.ink), Some(mono(to, t.app_ink(entry.app)))),

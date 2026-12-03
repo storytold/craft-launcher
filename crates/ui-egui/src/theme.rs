@@ -53,6 +53,8 @@ pub struct Tokens {
     /// Outlined buttons and stronger rules.
     pub line_strong: Color32,
     pub table_divider: Color32,
+    pub table_header: Color32,
+    pub table_outline: Color32,
     pub context_surface: Color32,
     /// The brand blue, for surfaces.
     pub accent: Color32,
@@ -99,6 +101,8 @@ impl Tokens {
         line: hex(0x2b3039),
         line_strong: hex(0x404957),
         table_divider: hex(0x222630),
+        table_header: hex(0x181b22),
+        table_outline: hex(0x2b3039),
         context_surface: hex(0x111318),
         accent: hex(0x5468ff),
         accent_ink: hex(0x8ea2ff),
@@ -136,6 +140,8 @@ impl Tokens {
         line: hex(0xd3d8e2),
         line_strong: hex(0xc9d0dd),
         table_divider: hex(0xe7ebf1),
+        table_header: hex(0xf7f8fa),
+        table_outline: hex(0xd6dbe4),
         context_surface: hex(0xfafbfc),
         accent: hex(0x3b55e6),
         accent_ink: hex(0x2a44b8),

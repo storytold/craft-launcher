@@ -2102,6 +2102,10 @@ mod tests {
         });
         assert!(ui.visible_ids().contains(&"soundcraft"));
 
+        let local = ui.entry("soundcraft").expect("installed app");
+        assert_eq!(crate::card_parts::strip_version(local, &AppStatus::Installed, None), vec![("No stable release".into(), false)]);
+        assert_eq!(local.installed_label().as_deref(), Some("0.1.0"));
+
         // Community app without a separate Nightly channel stays visible as "Coming soon".
         ui.handle(Event::Latest {
             app: "solidcraft".into(),
