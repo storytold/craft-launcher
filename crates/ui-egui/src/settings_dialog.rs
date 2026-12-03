@@ -138,12 +138,13 @@ impl LauncherUi {
         use Category::*;
         let size = sheet::content_rect(ui.ctx()).size();
         ui.set_width((size.x - 80.0).min(2880.0));
-        let mut close = false;
-        ui.horizontal(|ui| {
-            close = widgets::button(ui, tl!("Done"), Kind::Secondary, 72.0).clicked();
-            ui.heading(tl!("Settings"));
-        });
-        ui.add_space(16.0);
+        let icon = egui::Image::new(egui::include_image!("../../../assets/ui-icons/arrow-right.svg"))
+            .fit_to_exact_size(vec2(18.0, 18.0))
+            .rotate(std::f32::consts::PI, vec2(0.5, 0.5))
+            .tint(Tokens::get(ui.ctx()).ink);
+        let close =
+            ui.add_sized([36.0, 34.0], egui::Button::image(icon).frame(false)).accessible_name(tl!("Done")).on_hover_text(tl!("Done")).clicked();
+        ui.add_space(8.0);
         let height = (size.y - 104.0).max(80.0);
         let gap = 46.0;
         let sidebar = 240.0;
@@ -162,9 +163,26 @@ impl LauncherUi {
                     }
                     let active = self.settings_category == section;
                     let t = Tokens::get(ui.ctx());
-                    let button =
-                        egui::Button::selectable(active, section.label()).fill(if active { t.selected } else { t.control }).stroke(t.hairline());
-                    let response = ui.add_sized([sidebar, 42.0], button);
+                    let (rect, response) = ui.allocate_exact_size(vec2(sidebar, 42.0), egui::Sense::click());
+                    let fill = if active {
+                        t.selected
+                    } else if response.hovered() {
+                        t.hover
+                    } else {
+                        t.surface
+                    };
+                    ui.painter().rect(rect, 0.0, fill, t.hairline(), egui::StrokeKind::Inside);
+                    ui.painter().text(
+                        rect.left_center() + vec2(18.0, 0.0),
+                        egui::Align2::LEFT_CENTER,
+                        section.label(),
+                        egui::FontId::new(14.0, theme::medium()),
+                        if active { t.ink } else { t.muted },
+                    );
+                    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, section.label()));
+                    if response.has_focus() {
+                        ui.painter().rect_stroke(rect.shrink(1.0), 0.0, egui::Stroke::new(1.0, t.focus), egui::StrokeKind::Inside);
+                    }
                     if active {
                         ui.painter().hline(response.rect.x_range(), response.rect.bottom() - 1.0, egui::Stroke::new(2.0, t.accent));
                     }
@@ -209,6 +227,7 @@ impl LauncherUi {
             });
             ui.vertical(|ui| {
                 ui.set_width(aside);
+                ui.spacing_mut().item_spacing.x = 6.0;
                 if self.settings_category == Appearance {
                     sheet::panel(ui, tl!("Preview"), |ui| {
                         if let Some(app) = artcraft_launcher_core::CraftApp::by_id("photocraft") {
