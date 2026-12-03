@@ -5252,6 +5252,14 @@ fn available_apps_keep_their_brand_icon_before_and_after_hover() {
     assert!(colour(&mut h) > 40);
 }
 
+/// Whether `text` is painted inside `area` (a combo box's caption has no node of its own).
+fn painted_text_in(h: &Harness<'_, Option<LauncherUi>>, area: egui::Rect, text: &str) -> bool {
+    h.output().shapes.iter().any(|clipped| match &clipped.shape {
+        egui::Shape::Text(shape) => shape.galley.text() == text && area.contains(shape.pos + shape.galley.rect.center().to_vec2()),
+        _ => false,
+    })
+}
+
 #[test]
 fn the_sort_offers_name_both_ways_recently_updated_and_frequently_used() {
     use artcraft_launcher_ui_egui::settings::SortKey;
@@ -5266,15 +5274,22 @@ fn the_sort_offers_name_both_ways_recently_updated_and_frequently_used() {
     h.run_steps(4);
     let s = &h.state().as_ref().unwrap().settings;
     assert_eq!((s.sort, s.sort_descending), (SortKey::Name, true));
+    // The button now shows the order chosen (Jeremy, 03/12), and keeps its width.
+    let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Sort");
+    let width = sort.rect().width();
+    assert!(painted_text_in(&h, sort.rect(), "Name (Z–A)"), "the button reads the chosen order");
     h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Sort").click();
     h.run_steps(3);
     h.get_by_label("Frequently used").click();
     h.run_steps(4);
     assert_eq!(h.state().as_ref().unwrap().settings.sort, SortKey::Frequent);
+    let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Sort").rect();
+    assert!(painted_text_in(&h, sort, "Frequently used"), "the button follows the new order");
+    assert!((sort.width() - width).abs() < 0.5, "the button keeps its width: {width} vs {}", sort.width());
 }
 
 #[test]
-/// The Sort button reads just "Sort", with the order as its value. "Not installed" and
+/// The Sort button is named "Sort", with the order as its value. "Not installed" and
 /// "Installed" put that group first, in one list with no section headings, in the grid and the
 /// wide table alike (Jeremy, 03/12).
 fn the_sort_puts_either_group_first_in_one_list() {

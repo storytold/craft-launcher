@@ -909,9 +909,10 @@ impl LauncherUi {
         }
     }
 
-    /// The sort combo box, for the grid and the table. It reads just "Sort" (Jeremy, 03/12); the
-    /// order in force is its accessible value, its tooltip and the ticked row in its list. It
-    /// writes the chosen key and direction directly (not through the action queue).
+    /// The sort combo box, for the grid and the table. It shows the order in force (Jeremy, 03/12:
+    /// choosing one changes the button to it), wide enough for the longest order so it never jumps;
+    /// its accessible name stays "Sort", with the order as its value. It writes the chosen key and
+    /// direction directly (not through the action queue).
     fn sort_picker(&mut self, ui: &mut Ui) {
         let wide = wide_header(ui.ctx());
         let order = grid_sort_label(grid_sort_now(&self.settings));
@@ -924,9 +925,20 @@ impl LauncherUi {
                 // As tall as the tabs beside it.
                 ui.spacing_mut().interact_size.y = 36.0;
             }
+            // Room for the chevron and the button's padding beside the longest order.
+            let longest = GRID_SORTS
+                .iter()
+                .map(|&choice| {
+                    // Laid out as the combo box lays out its caption, so the measure is exact.
+                    egui::WidgetText::from(RichText::new(grid_sort_label(choice)).size(13.0))
+                        .into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Button)
+                        .size()
+                        .x
+                })
+                .fold(0.0, f32::max);
             let response = egui::ComboBox::from_id_salt("sort")
-                .selected_text(RichText::new(tl!("Sort")).size(13.0))
-                .width(SORT_W)
+                .selected_text(RichText::new(order).size(13.0))
+                .width((longest + 36.0).max(SORT_W))
                 .show_ui(ui, |ui| {
                     // The list is wider than the button: its rows keep to one line.
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
@@ -2430,7 +2442,7 @@ const GRID_SORTS: [(SortKey, bool); 6] = [
     (SortKey::Installation, false),
 ];
 
-/// The Sort button's width: its caption is one short word, and its list may be wider.
+/// The Sort button's narrowest width; it grows to fit the longest order in the language shown.
 const SORT_W: f32 = 120.0;
 
 /// Which of [`GRID_SORTS`] the settings come to. A sort never chosen (the old suite order) reads as
