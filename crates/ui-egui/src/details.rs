@@ -222,7 +222,7 @@ impl LauncherUi {
                     let top = ui.cursor().top();
                     // Clear of the scroll bar, which the header is drawn over.
                     let header = Rect::from_min_size(pos2(interior.left(), top), vec2((interior.width() - gutter).max(1.0), 0.0));
-                    let fold = fixed.then(|| crate::details_collapse::Fold::new(ui, header, offset, entry.job.is_some()));
+                    let fold = fixed.then(|| crate::details_collapse::Fold::new(ui, header, offset, &entry, self.caps.manage_apps));
                     let footer = if fixed { crate::details_wide::FOOTER_H } else { 0.0 };
                     // The scroll area starts at the card's top in both layouts, so its bar runs
                     // from just under the top border.

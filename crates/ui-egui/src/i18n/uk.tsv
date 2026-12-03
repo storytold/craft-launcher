@@ -687,3 +687,5 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студія вінілу, тр
 	Released {date} · {channel}	Released {date} · {channel}
 	Installing {version} keeps it pinned.	Installing {version} keeps it pinned.
 	Files saved by a newer version may not open in an older one.	Files saved by a newer version may not open in an older one.
+	Pause	Pause
+	Downloading {name} {version}	Downloading {name} {version}

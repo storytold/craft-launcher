@@ -8,20 +8,32 @@
 //!   is as short as the compact bar, so the page never parts from it or slides beneath it early.
 //! - The swap from hero to bar is eased over the first [`COLLAPSE_PX`] of scroll and follows the
 //!   scroll position, not a clock, so it needs no animation and runs the same with motion off.
+//! - On the wide card (`details_wide::mockup_layout`) the bar is Jeremy's mockup (03/12): one row
+//!   with the icon and wordmark at the left and plain buttons then the close at the right, no
+//!   arrows, pin or ⋯; a running or paused download adds a status line and a progress bar under it.
 
-use egui::{Id, Margin, Rect, Ui, emath::easing, vec2};
+use artcraft_launcher_core::protocol::{Command, JobPhase};
+use egui::{CornerRadius, Id, Margin, Rect, RichText, Ui, emath::easing, vec2};
 
 use crate::app::LauncherUi;
+use crate::i18n::fmt;
 use crate::model::AppEntry;
 use crate::theme::Tokens;
-use crate::widgets;
+use crate::widgets::{self, Kind};
 use artcraft_launcher_core::details::AppDetails;
+use artcraft_launcher_core::status::AppStatus;
 
 /// How far the page scrolls while the hero gives way to the compact bar.
 pub(crate) const COLLAPSE_PX: f32 = 80.0;
 /// The compact bar: 16 px margins round one 40 px row, or two while a job runs.
 const BAR_H: f32 = 72.0;
 const BAR_WITH_JOB_H: f32 = 112.0;
+/// The wide card's bar with a download: the row, then an 8 px gap, the status line, 6 px and the
+/// progress bar, inside the same 16 px margins.
+const WIDE_BAR_WITH_JOB_H: f32 = 104.0;
+/// The wide bar's app icon and its progress bar.
+const WIDE_ICON: f32 = 26.0;
+const PROGRESS_H: f32 = 3.0;
 /// The full hero's height until it has been measured once (the 1200 px wide hero).
 const HERO_GUESS_H: f32 = 232.0;
 
@@ -49,12 +61,18 @@ pub(crate) struct Fold {
 }
 
 impl Fold {
-    /// The fold for a page scrolled `offset` px, its header at `area`'s top-left and width;
-    /// `job` while an install or update runs.
-    pub(crate) fn new(ui: &Ui, area: Rect, offset: f32, job: bool) -> Self {
+    /// The fold for `entry`'s page scrolled `offset` px, its header at `area`'s top-left and width;
+    /// `manage` when this launcher can resume a paused download (else the bar shows no transfer).
+    pub(crate) fn new(ui: &Ui, area: Rect, offset: f32, entry: &AppEntry, manage: bool) -> Self {
         let key = Id::unique("details-hero-height");
         let full = ui.ctx().data(|d| d.get_temp::<f32>(key)).unwrap_or(HERO_GUESS_H);
-        let bar = if job { BAR_WITH_JOB_H } else { BAR_H };
+        let bar = if !crate::details_wide::mockup_layout(ui.ctx()) {
+            if entry.job.is_some() { BAR_WITH_JOB_H } else { BAR_H }
+        } else if entry.job.is_some() || (entry.paused.is_some() && manage) {
+            WIDE_BAR_WITH_JOB_H
+        } else {
+            BAR_H
+        };
         Self { full, height: header_height(full, bar, offset), progress: collapse_progress(offset), area, key }
     }
 }
@@ -92,7 +110,11 @@ impl LauncherUi {
                 ui.new_child(egui::UiBuilder::new().id_salt("details-hero-bar").max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
             bar.set_clip_rect(clip);
             bar.set_opacity(fold.progress);
-            self.compact_bar(&mut bar, entry, around, t);
+            if crate::details_wide::mockup_layout(ui.ctx()) {
+                self.wide_compact_bar(&mut bar, entry, t);
+            } else {
+                self.compact_bar(&mut bar, entry, around, t);
+            }
         }
         ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, t.hairline());
     }
@@ -113,6 +135,104 @@ impl LauncherUi {
                 });
             }
         });
+    }
+
+    /// The wide card's folded header (Jeremy's mockup, 03/12): the icon and wordmark at the left;
+    /// at the right the hero's plain buttons, or a download's Cancel, Open and Pause, then the
+    /// close. A download adds a status line and a progress bar under the row.
+    fn wide_compact_bar(&mut self, ui: &mut Ui, entry: &AppEntry, t: &Tokens) {
+        let status = entry.status(self.platform, self.caps.manage_apps);
+        let area = ui.max_rect().shrink(16.0);
+        let row = Rect::from_min_size(area.min, vec2(area.width(), crate::theme::CONTROL_H));
+        let mut left = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        left.spacing_mut().item_spacing.x = 10.0;
+        if let Some(image) = crate::icons::app_image(left.ctx(), entry.app.id, true) {
+            // Decorative: the wordmark beside it carries the app name.
+            let (icon, _) = left.allocate_exact_size(vec2(WIDE_ICON, WIDE_ICON), egui::Sense::hover());
+            image.corner_radius(6).paint_at(&left, icon);
+        }
+        widgets::wordmark(&mut left, entry.app, 18.0);
+        let mut right = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center)));
+        right.spacing_mut().item_spacing.x = 10.0;
+        if widgets::glyph_button(&mut right, widgets::Glyph::Close, tl!("Close (Esc)")).clicked() {
+            self.detail = None;
+            self.detail_catalog_navigation = false;
+        }
+        let Some((line, fraction)) = self.wide_bar_transfer(&mut right, entry, &status) else {
+            self.hero_actions(&mut right, entry, &status);
+            return;
+        };
+        let text = Rect::from_min_size(row.left_bottom() + vec2(0.0, 8.0), vec2(area.width(), 14.0));
+        // A label, not painted text, so screen readers hear how the download is going.
+        let mut status_line = ui.new_child(egui::UiBuilder::new().max_rect(text).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        status_line.add(egui::Label::new(RichText::new(line).size(12.0).color(t.muted)).truncate().selectable(false));
+        let track = Rect::from_min_size(text.left_bottom() + vec2(0.0, 6.0), vec2(area.width(), PROGRESS_H));
+        ui.painter().rect_filled(track, CornerRadius::ZERO, t.line);
+        if let Some(f) = fraction {
+            ui.painter().rect_filled(track.with_max_x(track.left() + f * track.width()), CornerRadius::ZERO, t.accent);
+        }
+    }
+
+    /// A running or paused download's buttons in the wide bar's right-to-left `ui`: Pause (or
+    /// Resume), Open while the app is installed, then Cancel, so they read Cancel, Open, Pause.
+    /// Returns the status line and how far it got, or `None` with no download.
+    fn wide_bar_transfer(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus) -> Option<(String, Option<f32>)> {
+        let id = entry.app.id;
+        let installed = status.is_installed();
+        if let Some(p) = entry.paused.filter(|_| entry.job.is_none() && self.caps.manage_apps) {
+            let resume = if entry.interrupted { tl!("Retry") } else { tl!("Resume") };
+            if widgets::button(ui, resume, Kind::Secondary, 90.0).clicked() {
+                self.resume_app(id);
+            }
+            self.wide_bar_open(ui, entry, installed);
+            if widgets::button(ui, tl!("Cancel"), Kind::Secondary, 90.0).on_hover_text(tl!("Discard download")).clicked() {
+                self.chosen_installs.remove(id);
+                self.act_command(Command::Cancel { app: id.to_string() });
+            }
+            let line = if p.total > 0 {
+                fmt(tl!("{done} of {total} downloaded"), &[("done", &widgets::human_bytes(p.done)), ("total", &widgets::human_bytes(p.total))])
+            } else {
+                fmt(tl!("{done} downloaded"), &[("done", &widgets::human_bytes(p.done))])
+            };
+            return Some((line, entry.transfer_progress()));
+        }
+        let phase = entry.job?;
+        let downloading = matches!(phase, JobPhase::Downloading { .. } | JobPhase::Reconnecting { .. });
+        // Waiting for a turn has not started the job, so it can still be called off.
+        let cancellable = downloading || matches!(phase, JobPhase::Queued | JobPhase::Waiting);
+        if downloading && widgets::button(ui, tl!("Pause"), Kind::Secondary, 90.0).on_hover_text(tl!("Pause download")).clicked() {
+            self.act_command(Command::Pause { app: id.to_string() });
+        }
+        // Open is offered only before the installer runs, so it never races the install.
+        if cancellable {
+            self.wide_bar_open(ui, entry, installed);
+        }
+        if cancellable && widgets::button(ui, tl!("Cancel"), Kind::Secondary, 90.0).on_hover_text(tl!("Cancel download")).clicked() {
+            self.act_command(Command::Cancel { app: id.to_string() });
+        }
+        let line = match phase {
+            JobPhase::Downloading { .. } => {
+                let version = self.pinned_version(id).map(str::to_owned).or_else(|| entry.latest_label());
+                match version {
+                    Some(version) => fmt(tl!("Downloading {name} {version}"), &[("name", entry.app.name), ("version", &version)]),
+                    None => tl!("Downloading…").to_owned(),
+                }
+            }
+            JobPhase::Reconnecting { .. } => tl!("Reconnecting…").to_owned(),
+            JobPhase::Verifying => tl!("Verifying checksum…").to_owned(),
+            JobPhase::Queued => tl!("Waiting for another download…").to_owned(),
+            JobPhase::Waiting => tl!("Waiting for another app…").to_owned(),
+            JobPhase::Installing => tl!("Installing…").to_owned(),
+            JobPhase::Removing => tl!("Removing…").to_owned(),
+        };
+        Some((line, entry.transfer_progress()))
+    }
+
+    /// "Open" in the wide bar while a download runs, when there is a copy to open.
+    fn wide_bar_open(&mut self, ui: &mut Ui, entry: &AppEntry, installed: bool) {
+        if installed && widgets::button(ui, tl!("Open"), Kind::Secondary, 90.0).clicked() {
+            self.launch_app(entry.app.id);
+        }
     }
 }
 

@@ -4337,6 +4337,64 @@ fn scrolling_the_details_page_folds_its_header_into_a_bar_and_back() {
     assert_eq!(h.query_all_by_label_contains(headline).count(), open, "back at the top, the full header returns");
 }
 
+/// Opens PhotoCraft's details on a wide window and scrolls until the header folds to its bar.
+fn fold_wide_details(mut h: Harness<'static, Option<LauncherUi>>) -> (Harness<'static, Option<LauncherUi>>, egui::Rect) {
+    h.set_size(egui::vec2(1600.0, 1000.0));
+    h.run_steps(8);
+    h.get_by_label("PhotoCraft details").click();
+    h.run_steps(30);
+    let frame = details_frame(&h);
+    turn_wheel_at(&mut h, egui::pos2(frame.center().x, frame.top() + 60.0), 10.0);
+    h.run_steps(60);
+    assert!(h.query_by_label_contains("The image editor you already know how to use").is_none(), "the header has folded");
+    (h, frame)
+}
+
+#[test]
+/// Folded, the wide card's header is Jeremy's one-row bar (03/12): the wordmark at the left, plain
+/// Open and Update then the close at the right, and no arrows, pin or ⋯; a download swaps the
+/// buttons for Cancel, Open and Pause and adds its line under the row.
+fn the_wide_details_bar_folds_to_one_row_of_plain_buttons() {
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        let (h, _) = harness(ViewMode::Grid, theme, true);
+        let (mut h, frame) = fold_wide_details(h);
+        snapshot(&mut h, &format!("details-wide-folded-{theme:?}"));
+        let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft");
+        let close = dialog.get_by_label("Close (Esc)").rect();
+        assert!(close.top() - frame.top() < 40.0, "{theme:?}: the bar is at the card's top");
+        let open = dialog.get_by(|n| n.role() == egui::accesskit::Role::Button && n.label().is_some_and(|l| l.starts_with("Open"))).rect();
+        let update = dialog.get_by_role_and_label(egui::accesskit::Role::Button, "Update to 0.5.0").rect();
+        for (name, r) in [("Open", open), ("Update", update)] {
+            assert!((r.center().y - close.center().y).abs() < 2.0, "{theme:?}: {name} shares the close's row: {r:?} vs {close:?}");
+        }
+        assert!(open.right() < update.left() && update.right() < close.left(), "{theme:?}: Open, Update, then close");
+        for gone in ["Next app", "Previous app", "Pin PhotoCraft to top", "More actions for PhotoCraft"] {
+            assert!(dialog.query_by_label(gone).is_none(), "{theme:?}: no {gone} in the bar");
+        }
+        let mark = dialog.get_by_role_and_label(egui::accesskit::Role::Label, "PhotoCraft").rect();
+        assert!(mark.right() < open.left() && (mark.center().y - close.center().y).abs() < 4.0, "{theme:?}: the wordmark leads the row");
+        dialog.get_by_role_and_label(egui::accesskit::Role::Button, "App website");
+    }
+
+    let mut events = events();
+    events.push(Event::Progress { app: "photocraft".into(), phase: JobPhase::Downloading { done: 40 << 20, total: 100 << 20 } });
+    let (h, sent) = harness_with(events, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+    let (mut h, _) = fold_wide_details(h);
+    snapshot(&mut h, "details-wide-folded-download");
+    let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft");
+    let close = dialog.get_by_label("Close (Esc)").rect();
+    let row: Vec<egui::Rect> =
+        ["Cancel", "Open", "Pause"].iter().map(|l| dialog.get_by_role_and_label(egui::accesskit::Role::Button, l).rect()).collect();
+    assert!(row.windows(2).all(|w| w[0].right() < w[1].left()) && row[2].right() < close.left(), "Cancel, Open, Pause, close: {row:?}");
+    assert!(row.iter().all(|r| (r.center().y - close.center().y).abs() < 2.0), "one row");
+    let line = dialog.get_by_label("Downloading PhotoCraft 0.5.0").rect();
+    assert!(line.top() > close.bottom(), "the download's line sits under the row");
+    assert!(dialog.query_by_label("Update to 0.5.0").is_none());
+    dialog.get_by_role_and_label(egui::accesskit::Role::Button, "Pause").click();
+    h.run_steps(2);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::Pause { app } if app == "photocraft")), "Pause pauses the download");
+}
+
 fn fetches(sent: &Rc<RefCell<Vec<Command>>>, app: &str) -> usize {
     sent.borrow().iter().filter(|c| matches!(c, Command::FetchScreenshots { app: a } if a == app)).count()
 }
