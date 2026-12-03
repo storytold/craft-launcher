@@ -1272,10 +1272,7 @@ impl LauncherUi {
                                                 ui.add(icon.fit_to_exact_size(vec2(32.0, 32.0)));
                                                 ui.add_space(12.0);
                                             }
-                                            if ui
-                                                .add(egui::Button::new(RichText::new(entry.app.name).color(t.app_ink(entry.app))).frame(false))
-                                                .clicked()
-                                            {
+                                            if ui.add(egui::Button::new(widgets::wordmark_text(ui, entry.app, 15.0, true)).frame(false)).clicked() {
                                                 self.detail = Some(id.into());
                                             }
                                         });
@@ -2010,14 +2007,19 @@ impl LauncherUi {
         let manage = self.caps.manage_apps;
         let reveal = self.caps.reveal_label;
         widgets::more_menu(ui, entry.app.name, |ui| {
-            if ui.button(tl!("Choose version")).clicked() {
-                self.open_versions(&id);
-                ui.close();
+            let installed = manage && status.is_installed();
+            if installed {
+                self.menu_open(ui, &id);
             }
             if entry.release().is_some() && ui.button(tl!("Release notes")).clicked() {
                 self.dialog = Some(Dialog::Notes(id.clone()));
                 ui.close();
             }
+            if ui.button(tl!("Choose version")).clicked() {
+                self.open_versions(&id);
+                ui.close();
+            }
+            self.menu_pin(ui, entry, &id, allow_reorder);
             // Only where Install would download: an up-to-date app would be reinstalled.
             let can_download_again =
                 manage && entry.ready && entry.paused.is_none() && matches!(status, AppStatus::Available | AppStatus::UpdateAvailable);
@@ -2026,7 +2028,7 @@ impl LauncherUi {
                 self.install_app(&id);
                 ui.close();
             }
-            if manage && status.is_installed() {
+            if installed {
                 self.menu_installed(ui, entry, status, reveal);
             }
             if !manage {
@@ -2045,7 +2047,6 @@ impl LauncherUi {
                 link(ui, tl!("GitHub repository"), entry.app.repo_url());
                 link(ui, tl!("All releases"), entry.app.releases_url());
             }
-            self.menu_pin(ui, entry, &id, allow_reorder);
             self.menu_hide(ui, entry, &id);
         });
     }
@@ -2085,14 +2086,16 @@ impl LauncherUi {
         }
     }
 
-    /// The menu items for an installed app: open, launch options, reveal in the file manager,
-    /// reinstall (where an install would go ahead), and uninstall (which asks first).
-    pub(crate) fn menu_installed(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, reveal: &'static str) {
-        let id = entry.app.id;
+    pub(crate) fn menu_open(&mut self, ui: &mut Ui, id: &str) {
         if ui.button(tl!("Open")).clicked() {
             self.launch_app(id);
             ui.close();
         }
+    }
+
+    /// Installed-copy commands shared by the actions menu and details drawer.
+    pub(crate) fn menu_installed(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, reveal: &'static str) {
+        let id = entry.app.id;
         if ui.button(tl!("Launch options…")).clicked() {
             let flags = self.settings.launch_flags.get(id).cloned().unwrap_or_default();
             self.dialog = Some(Dialog::LaunchFlags { app: id.to_string(), flags });

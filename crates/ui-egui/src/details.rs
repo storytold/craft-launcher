@@ -310,6 +310,7 @@ impl LauncherUi {
             ui.label(&install.location);
             if self.caps.manage_apps {
                 let status = entry.status(self.platform, true);
+                self.menu_open(ui, id);
                 self.menu_installed(ui, entry, &status, self.caps.reveal_label);
             }
         }

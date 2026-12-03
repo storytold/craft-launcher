@@ -1101,17 +1101,17 @@ impl LauncherUi {
             );
             let button_bottom = (300.0 - (ui.cursor().top() - ui.min_rect().top()) - crate::theme::CONTROL_H).max(16.0);
             ui.add_space(button_bottom);
-            let actions_width = crate::widgets::button_width(ui, tl!("Cancel"), 90.0) +
-                crate::widgets::button_width(ui, tl!("Enable developer builds"), 0.0) + ui.spacing().item_spacing.x;
+            let actions_width = crate::widgets::button_width(ui, tl!("Cancel"), 100.0) +
+                crate::widgets::button_width(ui, tl!("Enable developer builds"), 208.0) + ui.spacing().item_spacing.x;
             ui.horizontal_wrapped(|ui| {
                 ui.add_space((ui.available_width() - actions_width - ui.spacing().item_spacing.x).max(0.0));
-                let no = crate::widgets::button(ui, tl!("Cancel"), crate::widgets::Kind::Secondary, 90.0);
+                let no = crate::widgets::button(ui, tl!("Cancel"), crate::widgets::Kind::Secondary, 100.0);
                 if self.nightly.consent_focus {
                     no.request_focus();
                     self.nightly.consent_focus = false;
                 }
                 cancel = no.clicked();
-                enable = crate::widgets::button(ui, tl!("Enable developer builds"), crate::widgets::Kind::Primary, 0.0).clicked();
+                enable = crate::widgets::button(ui, tl!("Enable developer builds"), crate::widgets::Kind::Consent, 208.0).clicked();
             });
         });
         });
