@@ -1002,6 +1002,7 @@ impl LauncherUi {
     fn card(&mut self, ui: &mut Ui, id: &str, rect: Rect, icon_size: f32) {
         let Some(entry) = self.entry(id).cloned() else { return };
         let app = entry.app;
+        let content = rect.shrink2(vec2(20.0, 0.0));
         let t = Tokens::get(ui.ctx());
         let status = entry.status(self.platform, self.caps.manage_apps);
         self.pin_drop_target(ui, id, rect, ui.clip_rect(), PinDropAxis::Horizontal);
@@ -1044,7 +1045,7 @@ impl LauncherUi {
         if !compact && entry.installed.is_some() {
             let meta_rect = Rect::from_min_size(
                 egui::pos2(info.left(), (rect.top() + 80.0).min(rect.bottom() - 74.0).max(identity.min_rect().bottom() + 2.0)),
-                vec2(rect.right() - 20.0 - info.left(), 18.0),
+                vec2(content.right() - info.left(), 18.0),
             );
             let mut meta = ui.new_child(
                 egui::UiBuilder::new().id_salt(("installed-meta", id)).max_rect(meta_rect).layout(egui::Layout::left_to_right(egui::Align::Center)),
@@ -1081,7 +1082,7 @@ impl LauncherUi {
             let mut link = ui
                 .new_child(egui::UiBuilder::new().id_salt(("repository", id)).max_rect(top).layout(egui::Layout::right_to_left(egui::Align::Center)));
             widgets::hud_link(&mut link, tl!("GitHub"), &app.repo_url());
-            let strip = Rect::from_min_size(rect.left_bottom() + vec2(20.0, -78.0), vec2(rect.width() - 40.0, 20.0));
+            let strip = Rect::from_min_size(content.left_bottom() + vec2(0.0, -78.0), vec2(content.width(), 20.0));
             let mut meta = ui
                 .new_child(egui::UiBuilder::new().id_salt(("metadata", id)).max_rect(strip).layout(egui::Layout::left_to_right(egui::Align::Center)));
             if !matches!(status, AppStatus::UpToDate | AppStatus::Installed) {
@@ -1098,7 +1099,7 @@ impl LauncherUi {
         let transfer = entry.job.is_some() || entry.paused.is_some();
         if !transfer && !compact {
             let menu_size = 32.0;
-            let slot = Rect::from_min_size(rect.right_top() + vec2(-13.0 - menu_size, 11.0), egui::Vec2::splat(menu_size));
+            let slot = Rect::from_min_size(content.right_top() + vec2(-menu_size, 11.0), egui::Vec2::splat(menu_size));
             let mut menu =
                 ui.new_child(egui::UiBuilder::new().id_salt(("menu", id)).max_rect(slot).layout(egui::Layout::left_to_right(egui::Align::Center)));
             menu.spacing_mut().button_padding = egui::Vec2::splat(4.0);
@@ -1106,7 +1107,7 @@ impl LauncherUi {
             self.menu_sized(&mut menu, &entry, &status, true, true, menu_size);
         }
         let action_h = if compact || transfer { theme::CONTROL_H } else { 36.0 };
-        let footer = Rect::from_min_size(rect.left_bottom() + vec2(20.0, -16.0 - action_h), vec2(rect.width() - 40.0, action_h));
+        let footer = Rect::from_min_size(content.left_bottom() + vec2(0.0, -16.0 - action_h), vec2(content.width(), action_h));
         let mut actions =
             ui.new_child(egui::UiBuilder::new().id_salt(("actions", id)).max_rect(footer).layout(egui::Layout::left_to_right(egui::Align::Center)));
         actions.spacing_mut().item_spacing.x = 8.0;
