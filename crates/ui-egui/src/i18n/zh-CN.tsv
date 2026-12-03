@@ -271,6 +271,7 @@ mailcraft	Mail, calendar and contacts	邮件、日历和联系人
 notecraft	Notes, notebooks and canvas pages	笔记、笔记本与画布页面
 cadcraft	Computer-aided design and drafting	计算机辅助设计与制图
 soundcraft	Recording, editing and mixing audio	音频录制、编辑与混音
+loopcraft	Pattern-based music workstation	基于乐段编排的音乐工作站
 figcraft	Interface design and prototyping	界面设计与原型制作
 
 	Show in Files	在文件管理器中显示
@@ -570,3 +571,57 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Nightly only	仅限每日构建版
 	Available in Developer Builds	可在 Developer Builds 中获取
 stencilcraft	Vinyl, stencil and laser cut studio	贴纸、镂空模板与激光切割工作室
+	Icon size	图标大小
+	Small	小
+	Medium	中
+	Large	大
+	All apps	所有应用
+	Extensions	扩展
+	Filter extensions	筛选扩展
+	No matching extensions	没有匹配的扩展
+	Retry	重试
+	Connection lost	连接已断开
+	Previous	上一页
+	Next	下一页
+	General	通用
+	Storage	存储
+	Overview	概览
+	Manage	管理
+	Discover	发现
+	View	视图
+	All fonts	全部字体
+	Favourites	收藏
+	Filters	筛选
+	Search fonts	搜索字体
+	Preview	预览
+	Make every pixel yours	赋予每个像素独特风格
+	Variable fonts	可变字体
+	No fonts found	未找到字体
+	Description	描述
+	Publisher	发布者
+	Actions	操作
+	Search apps, fonts, extensions	搜索应用、字体和扩展
+	About this app	关于此应用
+	Installation	安装
+	Top rated	评分最高
+	Browse by Craft app	按 Craft 应用浏览
+	New on craft.ing	craft.ing 上的新内容
+	Theme	主题
+	Density	密度
+	Compact	紧凑
+	Comfortable	舒适
+	Text size	文字大小
+	Unread	未读
+	Mark all read	全部标为已读
+	View announcement	查看公告
+	Add a community app	添加社区应用
+	Browse community projects on craft.ing.	在 craft.ing 浏览社区项目。
+	Open Extensions	打开扩展
+	Custom app icons	自定义应用图标
+	Change icon	更改图标
+	Set icon	设置图标
+	Reset icon	重置图标
+	{count} downloads · {size}	{count} 次下载 · {size}
+	All categories	所有类别
+	Close matches for “{query}”	与“{query}”相近的结果
+	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ 移动   Enter 打开   Esc 关闭

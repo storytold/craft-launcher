@@ -203,6 +203,7 @@ mailcraft	Mail, calendar and contacts	Correo, calendario y contactos
 notecraft	Notes, notebooks and canvas pages	Notas, cuadernos y páginas de lienzo
 cadcraft	Computer-aided design and drafting	CAD: diseño y dibujo técnico
 soundcraft	Recording, editing and mixing audio	Grabación, edición y mezcla de audio
+loopcraft	Pattern-based music workstation	Estación de trabajo musical basada en patrones
 figcraft	Interface design and prototyping	Diseño de interfaces y prototipos
 month	Jan	ene.
 month	Feb	feb.
@@ -583,3 +584,57 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Nightly only	Solo nocturna
 	Available in Developer Builds	Disponible en Developer Builds
 stencilcraft	Vinyl, stencil and laser cut studio	Estudio de vinilo, plantillas y corte láser
+	Icon size	Tamaño de los iconos
+	Small	Pequeño
+	Medium	Mediano
+	Large	Grande
+	All apps	Todas las aplicaciones
+	Extensions	Extensiones
+	Filter extensions	Filtrar extensiones
+	No matching extensions	No hay extensiones coincidentes
+	Retry	Reintentar
+	Connection lost	Se perdió la conexión
+	Previous	Anterior
+	Next	Siguiente
+	General	General
+	Storage	Almacenamiento
+	Overview	Resumen
+	Manage	Administrar
+	Discover	Descubrir
+	View	Vista
+	All fonts	Todas las fuentes
+	Favourites	Favoritas
+	Filters	Filtros
+	Search fonts	Buscar fuentes
+	Preview	Vista previa
+	Make every pixel yours	Haz tuyo cada píxel
+	Variable fonts	Fuentes variables
+	No fonts found	No se encontraron fuentes
+	Description	Descripción
+	Publisher	Editor
+	Actions	Acciones
+	Search apps, fonts, extensions	Buscar aplicaciones, fuentes y extensiones
+	About this app	Acerca de esta aplicación
+	Installation	Instalación
+	Top rated	Mejor valoradas
+	Browse by Craft app	Explorar por aplicación de Craft
+	New on craft.ing	Novedades en craft.ing
+	Theme	Tema
+	Density	Densidad
+	Compact	Compacta
+	Comfortable	Cómoda
+	Text size	Tamaño del texto
+	Unread	Sin leer
+	Mark all read	Marcar todo como leído
+	View announcement	Ver anuncio
+	Add a community app	Añadir una aplicación de la comunidad
+	Browse community projects on craft.ing.	Explora proyectos de la comunidad en craft.ing.
+	Open Extensions	Abrir extensiones
+	Custom app icons	Iconos de aplicación personalizados
+	Change icon	Cambiar icono
+	Set icon	Establecer icono
+	Reset icon	Restablecer icono
+	{count} downloads · {size}	{count} descargas · {size}
+	All categories	Todas las categorías
+	Close matches for “{query}”	Coincidencias cercanas a «{query}»
+	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Mover   Intro Abrir   Esc Cerrar

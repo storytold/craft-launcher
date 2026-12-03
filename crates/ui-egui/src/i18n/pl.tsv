@@ -209,6 +209,7 @@ mailcraft	Mail, calendar and contacts	Poczta, kalendarz i kontakty
 notecraft	Notes, notebooks and canvas pages	Notatki, notatniki i strony płótna
 cadcraft	Computer-aided design and drafting	Projektowanie i kreślenie wspomagane komputerowo
 soundcraft	Recording, editing and mixing audio	Nagrywanie, edycja i miksowanie dźwięku
+loopcraft	Pattern-based music workstation	Stacja robocza do tworzenia muzyki z patternów
 figcraft	Interface design and prototyping	Projektowanie interfejsów i prototypowanie
 
 # Contextual: month abbreviations for date rendering
@@ -604,3 +605,57 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Nightly only	Tylko wersja nocna
 	Available in Developer Builds	Dostępne w Developer Builds
 stencilcraft	Vinyl, stencil and laser cut studio	Studio winylu, szablonów i cięcia laserowego
+	Icon size	Rozmiar ikon
+	Small	Mały
+	Medium	Średni
+	Large	Duży
+	All apps	Wszystkie aplikacje
+	Extensions	Rozszerzenia
+	Filter extensions	Filtruj rozszerzenia
+	No matching extensions	Brak pasujących rozszerzeń
+	Retry	Spróbuj ponownie
+	Connection lost	Utracono połączenie
+	Previous	Poprzednia
+	Next	Następna
+	General	Ogólne
+	Storage	Pamięć masowa
+	Overview	Przegląd
+	Manage	Zarządzaj
+	Discover	Odkrywaj
+	View	Widok
+	All fonts	Wszystkie czcionki
+	Favourites	Ulubione
+	Filters	Filtry
+	Search fonts	Szukaj czcionek
+	Preview	Podgląd
+	Make every pixel yours	Nadaj każdemu pikselowi swój styl
+	Variable fonts	Czcionki zmienne
+	No fonts found	Nie znaleziono czcionek
+	Description	Opis
+	Publisher	Wydawca
+	Actions	Działania
+	Search apps, fonts, extensions	Szukaj aplikacji, czcionek i rozszerzeń
+	About this app	O tej aplikacji
+	Installation	Instalacja
+	Top rated	Najwyżej oceniane
+	Browse by Craft app	Przeglądaj według aplikacji Craft
+	New on craft.ing	Nowości na craft.ing
+	Theme	Motyw
+	Density	Gęstość
+	Compact	Zwarta
+	Comfortable	Wygodna
+	Text size	Rozmiar tekstu
+	Unread	Nieprzeczytane
+	Mark all read	Oznacz wszystkie jako przeczytane
+	View announcement	Zobacz ogłoszenie
+	Add a community app	Dodaj aplikację społeczności
+	Browse community projects on craft.ing.	Przeglądaj projekty społeczności na craft.ing.
+	Open Extensions	Otwórz rozszerzenia
+	Custom app icons	Własne ikony aplikacji
+	Change icon	Zmień ikonę
+	Set icon	Ustaw ikonę
+	Reset icon	Przywróć ikonę
+	{count} downloads · {size}	Pobrania: {count} · {size}
+	All categories	Wszystkie kategorie
+	Close matches for “{query}”	Wyniki podobne do „{query}”
+	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Przejdź   Enter Otwórz   Esc Zamknij
