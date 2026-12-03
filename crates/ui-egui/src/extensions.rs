@@ -1,5 +1,5 @@
 //! Read-only project discovery. All platform-specific transport belongs to the backend.
-use artcraft_launcher_core::extensions::{CatalogPage, CatalogReply, MARKETPLACE};
+use artcraft_launcher_core::extensions::{CatalogPage, CatalogReply, Listing, MARKETPLACE};
 use artcraft_launcher_core::protocol::Backend;
 use egui::Ui;
 
@@ -137,7 +137,7 @@ impl Extensions {
                 ui.checkbox(&mut self.official_only, tl!("ArtCraft"));
             });
         }
-        ui.add_space(16.0);
+        ui.add_space(if self.installed_only { 20.0 } else { 16.0 });
         let filter = self.filter.trim().to_lowercase();
         let visible: Vec<_> = page
             .items
@@ -156,6 +156,10 @@ impl Extensions {
             ui.set_width(ui.available_width());
             if visible.is_empty() {
                 ui.label(tl!("No matching extensions"));
+                return;
+            }
+            if (self.installed_only || self.list) && ui.available_width() >= 900.0 {
+                Self::listing_table(ui, &visible, &t);
                 return;
             }
             if self.installed_only || self.list {
@@ -253,6 +257,92 @@ impl Extensions {
             {
                 self.offset = next;
                 self.page = None;
+            }
+        });
+    }
+
+    fn listing_table(ui: &mut Ui, listings: &[&Listing], t: &Tokens) {
+        use egui_extras::{Column, TableBuilder};
+
+        let width = ui.available_width();
+        let row_spacing = ui.spacing().item_spacing;
+        egui::Frame::new().fill(t.surface).stroke(t.hairline()).inner_margin(egui::Margin::symmetric(23, 0)).show(ui, |ui| {
+            ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+            let left = ui.cursor().left();
+            let top = ui.cursor().top();
+            let head = egui::Rect::from_min_size(egui::pos2(left - 23.0, top), egui::vec2(width - 2.0, 36.0));
+            ui.painter().rect_filled(head, 0.0, t.sunken);
+            let inner = ui.available_width();
+            TableBuilder::new(ui)
+                .vscroll(false)
+                .striped(false)
+                .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+                .column(Column::exact(inner * 0.317).clip(true))
+                .column(Column::exact(inner * 0.19).clip(true))
+                .column(Column::remainder())
+                .column(Column::exact(inner * 0.15))
+                .header(36.0, |mut row| {
+                    for label in [tl!("Extensions"), tl!("Works with"), tl!("Version"), tl!("Actions")] {
+                        row.col(|ui| {
+                            widgets::hud(ui, label, t.faint);
+                        });
+                    }
+                })
+                .body(|mut body| {
+                    for item in listings {
+                        body.row(80.0, |mut row| {
+                            row.col(|ui| {
+                                ui.spacing_mut().item_spacing = row_spacing;
+                                let glyph = match item.details.kind.to_ascii_lowercase().as_str() {
+                                    "theme" => "palette",
+                                    "brushes" => "paintbrush",
+                                    "plugin" => "puzzle",
+                                    _ => "boxes",
+                                };
+                                if let Some(icon) = crate::icons::glyph(glyph) {
+                                    ui.add(egui::Image::new(icon).fit_to_exact_size(egui::Vec2::splat(44.0)).tint(t.accent_ink));
+                                }
+                                ui.vertical_centered_justified(|ui| {
+                                    ui.add(egui::Label::new(egui::RichText::new(&item.name).strong()).truncate());
+                                    ui.add(egui::Label::new(egui::RichText::new(&item.summary).small().color(t.muted)).truncate())
+                                        .on_hover_text(&item.summary);
+                                });
+                            });
+                            row.col(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                for host in &item.compatibility {
+                                    let app = artcraft_launcher_core::SUITE.iter().find(|app| app.name.eq_ignore_ascii_case(&host.host));
+                                    if let Some(image) = app.and_then(|app| crate::icons::app_image(ui.ctx(), app.id, true)) {
+                                        ui.add(image.fit_to_exact_size(egui::Vec2::splat(22.0)).alt_text(&host.host)).on_hover_text(&host.host);
+                                    } else {
+                                        ui.small(&host.host);
+                                    }
+                                }
+                            });
+                            row.col(|ui| {
+                                ui.vertical(|ui| {
+                                    if let Some(version) = &item.details.version {
+                                        ui.label(version);
+                                    }
+                                    ui.small(&item.namespace.display_name);
+                                    if let Some(rating) = item.details.rating_average {
+                                        ui.small(format!("{rating:.1} / 5"));
+                                    }
+                                });
+                            });
+                            row.col(|ui| {
+                                if let Some(url) = item.project_page()
+                                    && ui.link("craft.ing ↗").accessible_name(format!("{} · craft.ing", item.name)).clicked()
+                                {
+                                    widgets::open_external_link(ui.ctx(), &url);
+                                }
+                            });
+                        });
+                    }
+                });
+            for index in 1..listings.len() {
+                let y = top + 36.0 + index as f32 * 80.0;
+                ui.painter().rect_filled(egui::Rect::from_min_size(egui::pos2(left, y), egui::vec2(inner, 1.0)), 0.0, t.table_divider);
             }
         });
     }
