@@ -510,6 +510,20 @@ fn run(path: &Path, route: Option<String>, capture: Option<PathBuf>) -> Result<(
             ui.use_preview_catalog(&ids);
             ui.preview_download_labels(&labels);
             ui.preview_font_library(fixture.fonts);
+            ui.preview_font_faces([
+                ("Inter", include_bytes!("../../../docs/preview-fonts/inter.ttf").as_slice()),
+                ("Montserrat", include_bytes!("../../../docs/preview-fonts/montserrat.ttf").as_slice()),
+                ("Merriweather", include_bytes!("../../../docs/preview-fonts/merriweather.ttf").as_slice()),
+                ("JetBrains Mono", include_bytes!("../../../docs/preview-fonts/jetbrainsmono.ttf").as_slice()),
+                ("DM Sans", include_bytes!("../../../docs/preview-fonts/dmsans.ttf").as_slice()),
+                ("Playfair Display", include_bytes!("../../../docs/preview-fonts/playfairdisplay.ttf").as_slice()),
+                ("Lato", include_bytes!("../../../docs/preview-fonts/lato.ttf").as_slice()),
+                ("Source Serif 4", include_bytes!("../../../docs/preview-fonts/sourceserif4.ttf").as_slice()),
+                ("Nunito Sans", include_bytes!("../../../docs/preview-fonts/nunitosans.ttf").as_slice()),
+                ("Poppins", include_bytes!("../../../docs/preview-fonts/poppins.ttf").as_slice()),
+                ("Liberation Mono", include_bytes!("../../../docs/preview-fonts/liberationmono.ttf").as_slice()),
+            ]);
+            ui.settings.fonts.size = 28;
             ui.preview_extensions(catalog, installed);
             ui.preview_notice_pages(notice_pages);
             Ok(Box::new(Preview { ui, route, auto_update: Some(auto_update), capture, started: Instant::now(), waiting: None, result }))

@@ -1342,6 +1342,11 @@ impl LauncherUi {
         self.fonts.grid.fixture(families);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn preview_font_faces(&mut self, specimens: impl IntoIterator<Item = (&'static str, &'static [u8])>) {
+        self.fonts.grid.specimens = specimens.into_iter().map(|(family, bytes)| (family.to_string(), bytes)).collect();
+    }
+
     /// Builds the Fonts page from `options` instead of the user's fonts and font store (tests).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn use_font_options(&mut self, options: craft_font_manager::Options) {

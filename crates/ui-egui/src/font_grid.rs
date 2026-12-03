@@ -28,7 +28,7 @@ pub struct LibraryFamily {
     pub favourite: bool,
 }
 
-#[derive(Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Section {
     #[default]
     All,
@@ -42,6 +42,8 @@ pub(crate) struct FontGrid {
     index: Option<Arc<Index>>,
     initialized: bool,
     fixture: bool,
+    pub(crate) specimens: HashMap<String, &'static [u8]>,
+    category: String,
     installed_generation: Option<u64>,
     registered_bytes: usize,
     requested: BTreeSet<String>,
@@ -142,6 +144,10 @@ impl FontGrid {
         let family = FontFamily::Name(key.clone().into());
         if ui.ctx().fonts(|fonts| fonts.definitions().families.contains_key(&family)) {
             return family;
+        }
+        if let Some(bytes) = self.specimens.get(&item.family).copied() {
+            self.register(ui, &key, bytes.to_vec(), 0);
+            return FontFamily::Proportional;
         }
         if self.registered_bytes >= 16 * 1024 * 1024 || self.requested.contains(&key) {
             return FontFamily::Proportional;
@@ -249,17 +255,38 @@ impl FontGrid {
             }
         }
         ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut self.section, Section::All, tl!("All fonts"));
-            ui.selectable_value(&mut self.section, Section::Installed, tl!("Installed"));
-            ui.selectable_value(&mut self.section, Section::Favourites, tl!("Favourites"));
+            let count = self.families.iter().filter(|f| f.installed).count();
+            crate::widgets::cells(
+                ui,
+                &mut self.section,
+                &[
+                    (Section::All, crate::widgets::Cell { label: tl!("All fonts"), count: None, tip: tl!("All fonts") }),
+                    (Section::Installed, crate::widgets::Cell { label: tl!("Installed"), count: Some((count, None)), tip: tl!("Installed") }),
+                    (Section::Favourites, crate::widgets::Cell { label: tl!("Favourites"), count: None, tip: tl!("Favourites") }),
+                ],
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button(tl!("Table")).clicked() {
                     self.full_library = true;
                 }
-                ui.toggle_value(&mut self.filters, tl!("Filters"));
-                ui.add(egui::TextEdit::singleline(&mut self.query).hint_text(tl!("Search fonts"))).accessible_name(tl!("Search fonts"));
+                if crate::widgets::button(ui, tl!("Filters"), crate::widgets::Kind::Secondary, 82.0).clicked() {
+                    self.filters = !self.filters;
+                }
+                egui::ComboBox::from_id_salt("font-category")
+                    .selected_text(if self.category.is_empty() { tl!("All categories") } else { &self.category })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.category, String::new(), tl!("All categories"));
+                        let kinds: BTreeSet<_> = self.families.iter().map(|f| f.category.as_str()).filter(|s| !s.is_empty()).collect();
+                        for category in kinds {
+                            ui.selectable_value(&mut self.category, category.to_owned(), category);
+                        }
+                    })
+                    .response
+                    .accessible_name(tl!("All categories"));
+                ui.small(self.families.len().to_string());
             });
         });
+        ui.add_space(8.0);
         ui.horizontal(|ui| {
             let label = ui.label(tl!("Preview"));
             ui.add(
@@ -268,9 +295,10 @@ impl FontGrid {
                     .hint_text(tl!("Make every pixel yours")),
             )
             .labelled_by(label.id);
-            ui.add(egui::Slider::new(&mut settings.size, 12..=72).suffix(" pt")).accessible_name(tl!("Preview"));
+            ui.add(egui::Slider::new(&mut settings.size, 14..=64).suffix(" pt")).accessible_name(tl!("Preview"));
         });
         if self.filters {
+            ui.add(egui::TextEdit::singleline(&mut self.query).hint_text(tl!("Search fonts"))).accessible_name(tl!("Search fonts"));
             ui.checkbox(&mut self.variable_only, tl!("Variable fonts"));
         }
         if let Some(message) = &self.message {
@@ -284,6 +312,7 @@ impl FontGrid {
             .filter(|(_, f)| {
                 (self.section != Section::Installed || f.installed)
                     && (self.section != Section::Favourites || settings.favourites.contains(&f.family))
+                    && (self.category.is_empty() || f.category == self.category)
                     && (!self.variable_only || f.variable)
                     && (needle.is_empty() || f.family.to_lowercase().contains(&needle))
             })
@@ -297,33 +326,45 @@ impl FontGrid {
         let t = Tokens::get(ui.ctx());
         let width = (ui.available_width() - (columns - 1) as f32 * 20.0) / columns as f32;
         let sample = if settings.sample.is_empty() { tl!("Make every pixel yours") } else { &settings.sample };
-        egui::ScrollArea::vertical().id_salt("font-library").show_rows(ui, 160.0, shown.len().div_ceil(columns), |ui, range| {
+        ui.add_space(18.0);
+        ui.spacing_mut().item_spacing.y = 20.0;
+        egui::ScrollArea::vertical().id_salt("font-library").show_rows(ui, 168.0, shown.len().div_ceil(columns), |ui, range| {
             for row in range {
                 let Some(items) = shown.get(row * columns..((row + 1) * columns).min(shown.len())) else {
                     continue;
                 };
-                let (area, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 156.0), egui::Sense::hover());
+                let (area, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 168.0), egui::Sense::hover());
                 for (column, i) in items.iter().enumerate() {
                     let Some(item) = self.families.get(*i).cloned() else {
                         continue;
                     };
                     let family = self.typeface(ui, catalog, &item);
-                    let rect = egui::Rect::from_min_size(area.min + egui::vec2((width + 20.0) * column as f32, 0.0), egui::vec2(width, 156.0));
+                    let rect = egui::Rect::from_min_size(area.min + egui::vec2((width + 20.0) * column as f32, 0.0), egui::vec2(width, 168.0));
                     ui.painter().rect(rect, egui::CornerRadius::ZERO, t.surface, t.hairline(), egui::StrokeKind::Inside);
                     let ui = &mut ui.new_child(
                         egui::UiBuilder::new()
                             .id_salt(("font-preview", &item.family, &item.source))
-                            .max_rect(rect.shrink(16.0))
+                            .max_rect(rect.shrink(20.0))
                             .layout(egui::Layout::top_down(egui::Align::Min)),
                     );
+                    ui.spacing_mut().item_spacing.y = 5.0;
                     ui.horizontal(|ui| {
                         let w = (ui.available_width() - 44.0).max(1.0);
-                        ui.add_sized([w, 48.0], egui::Label::new(RichText::new(sample).family(family).size(settings.size as f32)).truncate());
+                        ui.allocate_ui_with_layout(egui::vec2(w, 72.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                            ui.set_max_width(w);
+                            ui.add(egui::Label::new(RichText::new(sample).family(family).size(settings.size as f32)).wrap().line_limit(2));
+                        });
                         let active = settings.favourites.contains(&item.family);
-                        if ui
-                            .selectable_label(active, if active { "★" } else { "☆" })
-                            .accessible_name(format!("{} · {}", tl!("Favourites"), item.family))
-                            .clicked()
+                        let favourite = format!("{} · {}", tl!("Favourites"), item.family);
+                        if let Some(star) = crate::icons::glyph("star")
+                            && ui
+                                .add(egui::Button::image(egui::Image::new(star).fit_to_exact_size(egui::vec2(16.0, 16.0)).tint(if active {
+                                    t.accent_ink
+                                } else {
+                                    t.muted
+                                })))
+                                .accessible_name(&favourite)
+                                .clicked()
                         {
                             if active {
                                 settings.favourites.remove(&item.family);

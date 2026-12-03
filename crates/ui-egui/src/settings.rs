@@ -179,7 +179,7 @@ pub struct FontSettings {
 
 impl Default for FontSettings {
     fn default() -> Self {
-        FontSettings { favourites: Default::default(), sample: String::new(), preset: "sentence".into(), size: 36, hide_download_note: false }
+        FontSettings { favourites: Default::default(), sample: String::new(), preset: "sentence".into(), size: 28, hide_download_note: false }
     }
 }
 
