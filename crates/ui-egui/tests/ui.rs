@@ -2425,6 +2425,48 @@ fn search_popup_drawer_keeps_catalog_navigation_until_closed() {
 }
 
 #[test]
+/// Hiding the app a search-opened drawer shows keeps Previous and Next, and neither offers the
+/// hidden app again.
+fn search_popup_drawer_keeps_neighbours_after_hiding_its_app() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    let (outside, inside) = {
+        let ui = h.state_mut().as_mut().unwrap();
+        let all = ui.visible_ids_for_test();
+        ui.settings.filter = artcraft_launcher_ui_egui::settings::Filter::Installed;
+        let visible = ui.visible_ids_for_test();
+        let apps: Vec<_> = artcraft_launcher_core::hosted_catalog::apps()
+            .iter()
+            .filter(|app| all.contains(&app.id) && AppDetails::by_id(app.id).is_some())
+            .collect();
+        apps.iter()
+            .zip(apps.iter().cycle().skip(1))
+            .find(|(a, b)| !visible.contains(&a.id) && visible.contains(&b.id))
+            .map(|(a, b)| (*a, *b))
+            .unwrap()
+    };
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text(outside.name);
+    h.run_steps(3);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(12);
+    h.get_by_role_and_label(egui::accesskit::Role::Dialog, &format!("App details: {}", outside.name));
+    h.state_mut().as_mut().unwrap().settings.hidden.insert(outside.id.to_string());
+    h.run_steps(4);
+    assert_eq!(h.query_all_by_label("Previous app").count(), 1);
+    assert_eq!(h.query_all_by_label("Next app").count(), 1);
+    h.get_by_label("Next app").click();
+    h.run_steps(12);
+    h.get_by_role_and_label(egui::accesskit::Role::Dialog, &format!("App details: {}", inside.name));
+    h.get_by_label("Previous app").click();
+    h.run_steps(12);
+    let outside_dialog = format!("App details: {}", outside.name);
+    assert_eq!(h.query_all_by_role_and_label(egui::accesskit::Role::Dialog, &outside_dialog).count(), 0);
+}
+
+#[test]
 /// Escape still restores pin order when search hides every app (grid/table never run).
 fn escape_cancels_pin_drag_with_empty_results() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);

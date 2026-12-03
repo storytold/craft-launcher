@@ -427,9 +427,24 @@ impl LauncherUi {
     /// The apps before and after `id` in the order the grid shows them (wrapping round), among
     /// those that have a page.
     fn neighbour_apps(&self, id: &str) -> (Option<String>, Option<String>) {
-        let mut ids: Vec<&str> = self.visible_ids().into_iter().filter(|i| AppDetails::by_id(i).is_some()).collect();
+        let ids: Vec<&str> = self.visible_ids().into_iter().filter(|i| AppDetails::by_id(i).is_some()).collect();
         if self.detail_catalog_navigation || !ids.contains(&id) {
-            ids = self.entries.iter().filter(|e| self.searchable(e)).map(|e| e.app.id).filter(|i| AppDetails::by_id(i).is_some()).collect();
+            // The open app keeps its place in the catalog even when a filter now hides it (Hide
+            // App while the drawer is open); only the apps offered as neighbours must be searchable.
+            let catalog: Vec<&AppEntry> = self.entries.iter().filter(|e| AppDetails::by_id(e.app.id).is_some()).collect();
+            let Some(at) = catalog.iter().position(|e| e.app.id == id) else { return (None, None) };
+            let n = catalog.len();
+            let eligible = catalog.iter().filter(|e| self.searchable(e)).count() + usize::from(!self.searchable(catalog[at]));
+            if eligible < 2 {
+                return (None, None);
+            }
+            let step = |forward: bool| {
+                (1..n)
+                    .map(|k| catalog[if forward { (at + k) % n } else { (at + n - k) % n }])
+                    .find(|e| self.searchable(e))
+                    .map(|e| e.app.id.to_string())
+            };
+            return (step(false), step(true));
         }
         let Some(at) = ids.iter().position(|i| *i == id) else { return (None, None) };
         if ids.len() < 2 {
