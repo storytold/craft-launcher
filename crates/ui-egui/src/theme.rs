@@ -78,7 +78,24 @@ pub struct Tokens {
     pub pressed: Color32,
     pub focus: Color32,
     pub selected: Color32,
-    pub selected_tab: Color32,
+    /// The chosen cell of a joined segment (`segmentSelectedBg`).
+    pub segment_selected: Color32,
+    /// The hairline under the top bar (`borderTopBarEdge`).
+    pub border_top_bar_edge: Color32,
+    /// Navigation rails and tab strips (`borderNav`).
+    pub border_nav: Color32,
+    /// The edge of menus and popovers (`borderPopover`).
+    pub border_popover: Color32,
+    /// A table row under the pointer (`tableRowHoverBg`).
+    pub table_row_hover: Color32,
+    /// A menu item under the pointer (`menuItemHoverBg`).
+    pub menu_item_hover: Color32,
+    /// A borderless surface button under the pointer (`surfaceButtonHoverBg`).
+    pub surface_button_hover: Color32,
+    /// The [`crate::toggle::Toggle`] track when on and off, and its knob.
+    pub toggle_track_on: Color32,
+    pub toggle_track_off: Color32,
+    pub toggle_knob: Color32,
     pub card_hover_border: Color32,
     pub transfer_active: Color32,
     pub transfer_paused: Color32,
@@ -115,7 +132,7 @@ impl Tokens {
         table_outline: hex(0x2b3039),
         context_surface: hex(0x111318),
         action_menu: hex(0x1c1e24),
-        consent_action: hex(0x4f5eff),
+        consent_action: hex(0x5468ff),
         accent: hex(0x5468ff),
         accent_ink: hex(0x8ea2ff),
         invert_bg: hex(0xffffff),
@@ -129,7 +146,16 @@ impl Tokens {
         pressed: hex(0x161922),
         focus: hex(0x8ea2ff),
         selected: hex(0x1e222d),
-        selected_tab: hex(0x272d38),
+        segment_selected: hex(0x1e222d),
+        border_top_bar_edge: hex(0x292e37),
+        border_nav: hex(0x303641),
+        border_popover: hex(0x363e4d),
+        table_row_hover: hex(0x181b22),
+        menu_item_hover: hex(0x1f2430),
+        surface_button_hover: hex(0x1b1f27),
+        toggle_track_on: hex(0x5468ff),
+        toggle_track_off: hex(0x2b3039),
+        toggle_knob: hex(0xf2f3f5),
         card_hover_border: hex(0x3a4252),
         transfer_active: hex(0x8ea2ff),
         transfer_paused: hex(0x818894),
@@ -174,7 +200,16 @@ impl Tokens {
         pressed: hex(0xe4e8f0),
         focus: hex(0x3b55e6),
         selected: hex(0xffffff),
-        selected_tab: hex(0xe3e7f1),
+        segment_selected: hex(0xffffff),
+        border_top_bar_edge: hex(0xe1e5ec),
+        border_nav: hex(0xd4d9e2),
+        border_popover: hex(0xc2cad8),
+        table_row_hover: hex(0xf8f9fb),
+        menu_item_hover: hex(0xf0f3f8),
+        surface_button_hover: hex(0xf5f7fa),
+        toggle_track_on: hex(0x3b55e6),
+        toggle_track_off: hex(0xcfd5e0),
+        toggle_knob: hex(0xffffff),
         card_hover_border: hex(0xb8c1d1),
         transfer_active: hex(0x4c5fe6),
         transfer_paused: hex(0x818894),
@@ -221,10 +256,11 @@ pub fn shadow(t: &Tokens) -> egui::epaint::Shadow {
     egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(if t.dark { 140 } else { 36 }) }
 }
 
-/// The dim over the page behind a drawer; `amount` runs from 0 (none) to 1.
+/// The dim over the page behind a modal (`bgScrim`); `amount` runs from 0 (none) to 1, so the
+/// scrim fades with the modal. Tinted, not black: the canvas hue in dark, slate in light.
 pub fn scrim(t: &Tokens, amount: f32) -> Color32 {
-    let alpha = if t.dark { 96.0 } else { 105.0 } * amount.clamp(0.0, 1.0);
-    Color32::from_black_alpha(alpha.round() as u8)
+    let (rgb, alpha) = if t.dark { ([7, 8, 11], 0.72) } else { ([18, 22, 31], 0.42) };
+    tint(self::rgb(rgb), alpha * amount.clamp(0.0, 1.0))
 }
 
 /// Dimming behind a consent dialog leaves the warning and explicit action in focus.

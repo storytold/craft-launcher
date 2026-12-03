@@ -213,7 +213,7 @@ impl FontsTab {
         }
         let Some(field) = self.preview.as_mut() else { return };
         let mut enabled = field.enabled;
-        let toggled = ui.checkbox(&mut enabled, tl!("Show font previews")).changed();
+        let toggled = ui.add(crate::toggle::Toggle::new(&mut enabled, tl!("Show font previews"))).changed();
         let from_env = field.source == PreviewServiceSource::Env;
         let small = |ui: &mut egui::Ui, text: &str, color: egui::Color32| {
             ui.add(egui::Label::new(egui::RichText::new(text).size(12.0).color(color)).wrap());
