@@ -524,9 +524,12 @@ impl LauncherUi {
         if !can_search {
             self.search_open = false;
         }
+        let shown_id = field_id.with("results-shown");
         if !self.search_open || self.search.trim().is_empty() {
+            ui.data_mut(|d| d.insert_temp(shown_id, false));
             return;
         }
+        let shown_before = ui.data(|d| d.get_temp::<bool>(shown_id).unwrap_or(false));
         let query = self.search.trim().to_lowercase();
         let mut matches: Vec<_> = self
             .visible_ids()
@@ -577,16 +580,27 @@ impl LauncherUi {
             self.search_index = 0;
         }
         self.search_index = self.search_index.min(hits.len().saturating_sub(1));
+        let mut arrowed = false;
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)) {
             self.search_index = if self.search_focused { self.search_index.saturating_add(1).min(hits.len().saturating_sub(1)) } else { 0 };
             self.search_focused = true;
+            arrowed = true;
         }
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)) {
             self.search_index = self.search_index.saturating_sub(1);
             self.search_focused = true;
+            arrowed = true;
         }
-        let mut selected = if ui.input(|i| i.key_pressed(egui::Key::Enter)) { hits.get(self.search_index).map(|hit| hit.2.clone()) } else { None };
+        // A new query or a reopened popup starts the results at the top; an arrow key brings the
+        // active row into view.
+        let restart = field.changed() || !shown_before;
+        let entered = ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let mut selected = None;
         let mut ordinal = 0;
+        // The rows scroll inside the room between the field and the window's bottom edge, less the
+        // popup's gap, frame margins and (on the wide header) its heading and key hints.
+        let chrome = 4.0 + 16.0 + 8.0 + if global { 64.0 } else { 0.0 };
+        let rows_height = (ui.ctx().content_rect().bottom() - field.rect.bottom() - chrome).max(60.0);
         egui::Popup::from_response(&field)
             .open_bool(&mut open)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
@@ -604,59 +618,80 @@ impl LauncherUi {
                 if hits.is_empty() {
                     ui.label(tl!("No apps match"));
                 }
-                for (label, items) in &groups {
-                    if items.is_empty() {
-                        continue;
-                    }
-                    if global {
-                        ui.small(*label);
-                    }
-                    for (name, description, hit) in items {
-                        let t = Tokens::get(ui.ctx());
-                        let active = ordinal == self.search_index;
-                        let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), if global { 52.0 } else { 34.0 }), Sense::click());
-                        r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, name));
-                        if active || r.hovered() {
-                            ui.painter().rect_filled(rect, 0.0, if t.dark { t.action_menu } else { t.hover });
-                            ui.painter().rect_filled(rect.with_max_x(rect.left() + 3.0), 0.0, t.accent);
-                        }
-                        let mut text_rect = rect.shrink2(vec2(14.0, 4.0));
-                        if let Hit::App(id) = hit
-                            && let Some(image) = crate::icons::app_image(ui.ctx(), id, true)
-                        {
-                            let icon = Rect::from_center_size(text_rect.left_center() + vec2(16.0, 0.0), vec2(32.0, 32.0));
-                            image.corner_radius(7).paint_at(ui, icon);
-                            text_rect.min.x += 42.0;
-                        }
-                        if global && active && text_rect.width() >= 220.0 {
-                            let hint = format!("{} ↵", tl!("Open"));
-                            let badge = ui.painter().layout_no_wrap(hint, egui::FontId::proportional(12.0), t.muted);
-                            let x = text_rect.right() - badge.size().x;
-                            ui.painter().galley(egui::pos2(x, rect.center().y - badge.size().y / 2.0), badge, t.muted);
-                            text_rect.max.x = x - 12.0;
-                        }
-                        let mut text = ui.new_child(egui::UiBuilder::new().max_rect(text_rect).layout(egui::Layout::top_down(egui::Align::Min)));
-                        text.spacing_mut().interact_size.y = 0.0;
-                        text.spacing_mut().item_spacing.y = 1.0;
-                        text.add(egui::Label::new(RichText::new(name).family(theme::semibold())).selectable(false).truncate());
-                        if global && !description.is_empty() {
-                            text.add(egui::Label::new(RichText::new(description).small().color(t.muted)).selectable(false).truncate());
-                        }
-                        if self.search_focused && ordinal == self.search_index {
-                            r.request_focus();
-                        }
-                        if r.clicked() {
-                            selected = Some(hit.clone());
-                        }
-                        ordinal += 1;
-                    }
+                let mut results = egui::ScrollArea::vertical()
+                    .id_salt("apps-search-results")
+                    .min_scrolled_height(rows_height)
+                    .max_height(rows_height)
+                    .auto_shrink([false, true]);
+                if restart {
+                    results = results.vertical_scroll_offset(0.0);
                 }
+                results.show(ui, |ui| {
+                    for (label, items) in &groups {
+                        if items.is_empty() {
+                            continue;
+                        }
+                        if global {
+                            ui.small(*label);
+                        }
+                        for (name, description, hit) in items {
+                            let t = Tokens::get(ui.ctx());
+                            let active = ordinal == self.search_index;
+                            let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), if global { 52.0 } else { 34.0 }), Sense::click());
+                            r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, name));
+                            if active || r.hovered() {
+                                ui.painter().rect_filled(rect, 0.0, if t.dark { t.action_menu } else { t.hover });
+                                ui.painter().rect_filled(rect.with_max_x(rect.left() + 3.0), 0.0, t.accent);
+                            }
+                            let mut text_rect = rect.shrink2(vec2(14.0, 4.0));
+                            if let Hit::App(id) = hit
+                                && let Some(image) = crate::icons::app_image(ui.ctx(), id, true)
+                            {
+                                let icon = Rect::from_center_size(text_rect.left_center() + vec2(16.0, 0.0), vec2(32.0, 32.0));
+                                image.corner_radius(7).paint_at(ui, icon);
+                                text_rect.min.x += 42.0;
+                            }
+                            if global && active && text_rect.width() >= 220.0 {
+                                let hint = format!("{} ↵", tl!("Open"));
+                                let badge = ui.painter().layout_no_wrap(hint, egui::FontId::proportional(12.0), t.muted);
+                                let x = text_rect.right() - badge.size().x;
+                                ui.painter().galley(egui::pos2(x, rect.center().y - badge.size().y / 2.0), badge, t.muted);
+                                text_rect.max.x = x - 12.0;
+                            }
+                            let mut text = ui.new_child(egui::UiBuilder::new().max_rect(text_rect).layout(egui::Layout::top_down(egui::Align::Min)));
+                            text.spacing_mut().interact_size.y = 0.0;
+                            text.spacing_mut().item_spacing.y = 1.0;
+                            text.add(egui::Label::new(RichText::new(name).family(theme::semibold())).selectable(false).truncate());
+                            if global && !description.is_empty() {
+                                text.add(egui::Label::new(RichText::new(description).small().color(t.muted)).selectable(false).truncate());
+                            }
+                            if self.search_focused && ordinal == self.search_index {
+                                r.request_focus();
+                            }
+                            if (active && arrowed) || r.gained_focus() {
+                                r.scroll_to_me(None);
+                            }
+                            if active && entered {
+                                if ui.clip_rect().contains_rect(rect) {
+                                    selected = Some(hit.clone());
+                                } else {
+                                    r.scroll_to_me(None);
+                                }
+                            }
+                            if r.clicked() && !entered {
+                                selected = Some(hit.clone());
+                            }
+                            ordinal += 1;
+                        }
+                    }
+                });
                 if global {
                     ui.separator();
                     ui.small(tl!("↑ ↓ Move   Enter Open   Esc Close"));
                 }
             });
         self.search_open = open && selected.is_none();
+        ui.data_mut(|d| d.insert_temp(shown_id, self.search_open));
         if !self.search_open {
             self.search_focused = false;
             self.search_index = 0;

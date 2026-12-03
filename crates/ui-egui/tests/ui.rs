@@ -5366,6 +5366,94 @@ fn search_shortcut_finds_an_app_by_subsequence() {
     h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: TextureCraft");
 }
 
+/// In the shortest window the global search keeps every result group below the field and the
+/// key hints inside the window: the results scroll, and arrow keys bring the active row into view.
+#[test]
+fn global_search_results_scroll_inside_a_short_window() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1200.0, 500.0));
+    // The bundled fonts have no "↵" for the active row's Open badge; the app draws tofu for it.
+    h.ctx.set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
+    h.run_steps(4);
+    let launcher = h.state_mut().as_mut().expect("launcher");
+    launcher.preview_font_library(
+        serde_json::from_value(serde_json::json!([
+            {"family":"Craft Serif One","category":"Serif","stylesCount":1,"variable":false,"source":"Local","script":"Latin"},
+            {"family":"Craft Serif Two","category":"Serif","stylesCount":1,"variable":false,"source":"Local","script":"Latin"},
+            {"family":"Craft Serif Three","category":"Serif","stylesCount":1,"variable":false,"source":"Local","script":"Latin"}
+        ]))
+        .expect("font fixture"),
+    );
+    let item = |name: &str| {
+        serde_json::json!({"name":name,"summary":"Example","path_slug":name,
+        "namespace":{"handle":"example","display_name":"Example"},"compatibility":[{"host":"photocraft"}]})
+    };
+    launcher.preview_extensions(
+        serde_json::from_value(serde_json::json!({"items":[item("Craft Ext One"),item("Craft Ext Two"),item("Craft Ext Three")]})).expect("catalog"),
+        vec![],
+    );
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    let field_bottom = field.rect().bottom();
+    field.type_text("Craft Serif One");
+    h.run_steps(4);
+    let narrow_hints = h.get_by_label("↑ ↓ Move   Enter Open   Esc Close").rect();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text("craft");
+    h.run_steps(4);
+    let hints = h.get_by_label("↑ ↓ Move   Enter Open   Esc Close").rect();
+    assert!(hints.bottom() <= 500.0, "key hints run off the window: {hints:?}");
+    assert!(hints.top() > narrow_hints.bottom() + 52.0, "broader results must grow the viewport: {narrow_hints:?} -> {hints:?}");
+    assert!(hints.bottom() >= 500.0 - 32.0, "results must use the room below the field: {hints:?}");
+    let first = h.get_by_role_and_label(egui::accesskit::Role::Button, "Craft Serif One").rect();
+    assert!(first.top() >= field_bottom, "results cover the search field: {first:?}");
+    let in_view = |rect: egui::Rect| rect.top() >= field_bottom && rect.bottom() <= hints.top() + 1.0;
+    // The first press focuses the first row; the rest move down and stop at the last one.
+    for _ in 0..12 {
+        h.key_press(egui::Key::ArrowDown);
+        h.run_steps(3);
+    }
+    // Equal ranks sort by name, so "Craft Ext Two" is the last result.
+    let last = h.get_by_role_and_label(egui::accesskit::Role::Button, "Craft Ext Two");
+    assert!(last.accesskit_node().is_focused(), "the last result must have keyboard focus");
+    assert!(in_view(last.rect()), "the active last row is out of view: {:?}, hints {hints:?}", last.rect());
+    // Reopening the search starts at the top again, with the first result in view.
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(4);
+    let last = h.get_by_role_and_label(egui::accesskit::Role::Button, "Craft Ext Two").rect();
+    assert!(!in_view(last), "reopened results keep the old scroll position: {last:?}");
+    for _ in 0..12 {
+        h.key_press(egui::Key::ArrowDown);
+        h.run_steps(3);
+    }
+    let last = h.get_by_role_and_label(egui::accesskit::Role::Button, "Craft Ext Two");
+    assert!(last.accesskit_node().is_focused(), "the last result must have keyboard focus before scrolling");
+    let last_before = last.rect();
+    h.event(egui::Event::PointerMoved(last_before.center()));
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, 1000.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run_steps(30);
+    let last = h.get_by_role_and_label(egui::accesskit::Role::Button, "Craft Ext Two");
+    assert!(last.accesskit_node().is_focused(), "wheel scrolling must keep the keyboard target");
+    assert!(!in_view(last.rect()), "wheel scrolling must hide the keyboard target: {:?}", last.rect());
+    h.key_press(egui::Key::Enter);
+    h.run_steps(30);
+    let last = h.get_by_role_and_label(egui::accesskit::Role::Button, "Craft Ext Two");
+    assert!(in_view(last.rect()), "Enter must reveal the keyboard target before opening it: {:?}", last.rect());
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!(h.query_by_label("↑ ↓ Move   Enter Open   Esc Close").is_none(), "Enter on a visible target must open it and close the results");
+}
+
 #[test]
 fn font_grid_filter_survives_closing_the_popover_and_can_be_cleared() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
