@@ -2123,4 +2123,93 @@ mod tests {
         assert_eq!(crate::model::entry_status_text(&official, &AppStatus::NoRelease, true), ("Nightly only".into(), crate::model::Tone::Info));
         assert_eq!(crate::model::entry_status_text(&community, &AppStatus::NoRelease, true), ("Coming soon".into(), crate::model::Tone::Faint));
     }
+
+    #[test]
+    /// An arrow key moves the keyboard focus to the selected search hit once. Tab then moves the
+    /// focus on to the next control and the hit does not take it back on the following frames.
+    fn tab_moves_focus_off_the_selected_search_hit() {
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let mut backend = Some(Recorder { sent });
+        let settings = Settings { language: "en".into(), notify: false, ..Settings::default() };
+        let mut h = Harness::builder()
+            .with_context_setup(crate::framework::install_headless)
+            .with_size(egui::vec2(1180.0, 900.0))
+            .allow_missing_glyphs()
+            .build_ui_state(
+                move |ui, state: &mut Option<LauncherUi>| {
+                    if state.is_none()
+                        && let Some(backend) = backend.take()
+                    {
+                        *state = Some(LauncherUi::new(ui.ctx(), Box::new(backend), settings.clone()));
+                    }
+                    if let Some(launcher) = state.as_mut() {
+                        launcher.logic(&ui.ctx().clone(), &mut NoHost);
+                        launcher.ui(ui, &mut NoHost);
+                    }
+                },
+                None,
+            );
+        h.run_steps(2);
+        {
+            let launcher = h.state_mut().as_mut().expect("harness state");
+            launcher.search = "craft".into();
+            launcher.search_open = true;
+        }
+        h.run_steps(2);
+        use egui_kittest::kittest::{By, NodeT, Queryable};
+        h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").focus();
+        h.run_steps(2);
+        for _ in 0..2 {
+            h.key_press(egui::Key::ArrowDown);
+            h.run_steps(2);
+        }
+        assert_eq!(h.state().as_ref().expect("harness state").search_index, 1);
+        let focused = h.get(By::new().predicate(|n| n.is_focused()));
+        assert_eq!(
+            focused.accesskit_node().toggled(),
+            Some(egui::accesskit::Toggled::True),
+            "the arrow keys focus the selected hit, not the one after it"
+        );
+        let hit = h.ctx.memory(|m| m.focused()).expect("the arrow key focuses the selected hit");
+        h.key_press(egui::Key::Tab);
+        h.run_steps(3);
+        assert_ne!(h.ctx.memory(|m| m.focused()), Some(hit), "Tab must move the focus off the selected hit");
+        let tabbed = h.get(By::new().predicate(|n| n.is_focused()));
+        assert!(tabbed.accesskit_node().toggled().is_some(), "Tab moves on to the next hit");
+        let tabbed = tabbed.accesskit_node().label();
+        h.key_press(egui::Key::ArrowDown);
+        h.run_steps(2);
+        let focused = h.get(By::new().predicate(|n| n.is_focused()));
+        assert_eq!(focused.accesskit_node().toggled(), Some(egui::accesskit::Toggled::True), "focus and selection move together");
+        assert_ne!(focused.accesskit_node().label(), tabbed, "an arrow key after Tab moves on from the hit Tab reached");
+        h.key_press(egui::Key::ArrowUp);
+        h.run_steps(2);
+        let third_hit = h.ctx.memory(|m| m.focused()).expect("the third hit has focus");
+        h.input_mut().events.push(egui::Event::Key {
+            key: egui::Key::Tab,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::SHIFT,
+        });
+        h.step();
+        h.key_press(egui::Key::ArrowDown);
+        h.run_steps(2);
+        assert_eq!(h.ctx.memory(|m| m.focused()), Some(third_hit), "Down continues from the hit Shift+Tab focuses in the same frame");
+        h.key_press(egui::Key::ArrowDown);
+        h.run_steps(2);
+        let last_hit = h.ctx.memory(|m| m.focused()).expect("the fourth hit has focus");
+        h.key_press(egui::Key::Tab);
+        h.run_steps(3);
+        assert_ne!(h.ctx.memory(|m| m.focused()), Some(last_hit), "Tab leaves the last search hit");
+        assert!(h.state().as_ref().expect("harness state").search_open);
+        // Down from a control outside the search is egui's own directional move, not a search step.
+        let outside = h.ctx.memory(|m| m.focused());
+        h.key_press(egui::Key::ArrowDown);
+        h.run_steps(2);
+        let focused = h.ctx.memory(|m| m.focused());
+        assert_ne!(focused, outside, "the search must leave Down to egui outside the search");
+        assert_ne!(focused, Some(last_hit), "Down outside the search must not refocus the selected hit");
+        assert_eq!(h.state().as_ref().expect("harness state").search_index, 3, "Down outside the search must not change its selection");
+    }
 }
