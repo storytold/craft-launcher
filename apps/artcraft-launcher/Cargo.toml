@@ -17,6 +17,7 @@ workspace = true
 local-mirror = ["artcraft-launcher-native/local-mirror"]
 
 [dependencies]
+jiff.workspace = true
 artcraft-launcher-core = { workspace = true }
 artcraft-launcher-ui-egui = { workspace = true }
 artcraft-launcher-native = { workspace = true }
@@ -30,7 +31,8 @@ notify-rust = "4"
 # Cargo.lock through eframe's "persistence" feature.
 ron = "0.12.2"
 serde = { workspace = true }
-craft-quit = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "453b0da782ccef39be9a6dac8d27c80b553ef1cc", features = ["egui"] }
+serde_json = { workspace = true }
+tempfile = "3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = "5"

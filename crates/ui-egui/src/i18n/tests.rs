@@ -138,11 +138,13 @@ fn ellipsis_preserved() {
 fn complete_catalogs_cover_every_ui_literal() {
     let sources = [
         include_str!("../app.rs"),
+        include_str!("../bell.rs"),
         include_str!("../details.rs"),
         include_str!("../dialogs.rs"),
         include_str!("../card_parts.rs"),
         include_str!("../model.rs"),
         include_str!("../notes.rs"),
+        include_str!("../nightly.rs"),
         include_str!("../settings.rs"),
         include_str!("../settings_dialog.rs"),
         include_str!("../views.rs"),
@@ -150,7 +152,7 @@ fn complete_catalogs_cover_every_ui_literal() {
         // The desktop shell's tray menu and tooltip.
         include_str!("../../../../apps/artcraft-launcher/src/tray.rs"),
     ];
-    let mut keys = BTreeSet::new();
+    let mut keys = BTreeSet::from([crate::nightly::NIGHTLY_INTRO_TEMPLATE, crate::nightly::NIGHTLY_INTRO_WARNING]);
     for source in sources {
         // `t("…")` calls, not `fmt(`, `.get(` and the like.
         for (i, _) in source.match_indices("t(\"") {

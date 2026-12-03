@@ -103,9 +103,35 @@ fn output_result(program: &str, output: RunOutput) -> Result<String, String> {
     Err(if reason.is_empty() { format!("{program} failed ({})", output.status) } else { reason.to_string() })
 }
 
-fn run_command_with_output(mut cmd: Command, program: &str, timeout: Duration) -> Result<RunOutput, String> {
-    let mut child =
-        cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("couldn't start {program} ({e})"))?;
+pub(crate) fn run_command_with_output(cmd: Command, program: &str, timeout: Duration) -> Result<RunOutput, String> {
+    run_command_bounded(cmd, program, timeout).map_err(String::from)
+}
+
+/// Why a bounded helper gave no output to judge.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum RunError {
+    /// It, or the capture of its output, ran past the deadline and was stopped.
+    TimedOut(String),
+    /// It couldn't be started.
+    Failed(String),
+}
+
+impl From<RunError> for String {
+    fn from(error: RunError) -> Self {
+        match error {
+            RunError::TimedOut(message) | RunError::Failed(message) => message,
+        }
+    }
+}
+
+/// [`run_command_with_output`], saying whether a failure was the deadline.
+pub(crate) fn run_command_bounded(mut cmd: Command, program: &str, timeout: Duration) -> Result<RunOutput, RunError> {
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| RunError::Failed(format!("couldn't start {program} ({e})")))?;
     // Read both pipes while it runs, so a chatty helper can't block on a full one.
     let (stdout, stderr) = (read_all(child.stdout.take()), read_all(child.stderr.take()));
     let start = Instant::now();
@@ -116,7 +142,7 @@ fn run_command_with_output(mut cmd: Command, program: &str, timeout: Duration) -
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!("{program} didn't finish within {} seconds", timeout.as_secs()));
+                return Err(RunError::TimedOut(format!("{program} didn't finish within {} seconds", timeout.as_secs())));
             }
         }
     };
@@ -125,7 +151,10 @@ fn run_command_with_output(mut cmd: Command, program: &str, timeout: Duration) -
     // Say which deadline expired: the child's own, or the readers' after the child exited.
     while !stdout.is_finished() || !stderr.is_finished() {
         if start.elapsed() >= timeout {
-            return Err(format!("{program} exited, but its output was still being captured at the {} second deadline", timeout.as_secs()));
+            return Err(RunError::TimedOut(format!(
+                "{program} exited, but its output was still being captured at the {} second deadline",
+                timeout.as_secs()
+            )));
         }
         std::thread::sleep(Duration::from_millis(15));
     }
@@ -155,6 +184,105 @@ pub fn spawn_detached(mut cmd: Command) -> Result<(), String> {
         let _ = child.wait();
     });
     Ok(())
+}
+
+/// Observe only the initial startup of a Developer Build. An immediate nonzero
+/// exit is an Open failure; a clean exit can be a successful single-instance
+/// handoff. A running application is reaped asynchronously, never killed at the
+/// deadline. Do not capture private application output or keep its pipes open.
+pub(crate) fn spawn_observed(cmd: Command) -> Result<(), String> {
+    spawn_observed_for(cmd, Duration::from_secs(1))
+}
+
+fn spawn_observed_for(mut cmd: Command, startup: Duration) -> Result<(), String> {
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| format!("couldn't start it ({e})"))?;
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(status)) => return Err(format!("The Developer Build exited during startup ({status}).")),
+            Ok(None) if started.elapsed() < startup => std::thread::sleep(Duration::from_millis(15)),
+            Ok(None) => {
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+                return Ok(());
+            }
+            Err(error) => {
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+                return Err(format!("Couldn't observe Developer Build startup ({error})."));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod observed_startup_tests {
+    use super::*;
+
+    fn exit_command(code: i32) -> Command {
+        #[cfg(windows)]
+        let mut cmd = command("cmd.exe");
+        #[cfg(not(windows))]
+        let mut cmd = command("/bin/sh");
+        #[cfg(windows)]
+        cmd.args(["/D", "/C", &format!("exit /b {code}")]);
+        #[cfg(not(windows))]
+        cmd.args(["-c", &format!("exit {code}")]);
+        cmd
+    }
+
+    #[test]
+    fn observed_startup_reports_nonzero_exit() {
+        let error = spawn_observed_for(exit_command(7), Duration::from_secs(5)).unwrap_err();
+        assert!(error.contains("exited during startup") && error.contains('7'), "{error}");
+    }
+
+    #[test]
+    fn observed_startup_accepts_clean_single_instance_handoff() {
+        spawn_observed(exit_command(0)).unwrap();
+    }
+
+    #[test]
+    fn observed_startup_reports_missing_binary() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing-app.exe");
+        let error = launch_binary(&missing, &[]).unwrap_err();
+        assert!(error.contains("couldn't start it"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn observed_startup_does_not_kill_the_running_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let release = dir.path().join("release");
+        let marker = dir.path().join("finished");
+        let mut cmd = command("/bin/sh");
+        // The child cannot finish successfully until the observer returns and releases it.
+        // A watchdog bounds the fixture even if the observer incorrectly waits for exit.
+        cmd.args([
+            "-c",
+            r#"n=0; while [ ! -f "$1" ]; do
+            [ "$n" -lt 300 ] || exit 1
+            n=$((n + 1))
+            sleep 0.1
+        done
+        touch "$2""#,
+            "fixture",
+        ])
+        .arg(&release)
+        .arg(&marker);
+        spawn_observed_for(cmd, Duration::from_millis(50)).unwrap();
+        assert!(!marker.exists(), "the child must still be waiting for release");
+        std::fs::write(&release, []).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !marker.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(marker.exists(), "the launched process should finish normally after release");
+    }
 }
 
 /// Waits up to `timeout` for the process `pid` to exit, and says whether it has. A process that
@@ -348,15 +476,19 @@ fn which_in(path: &std::ffi::OsStr, cwd: Option<&Path>, name: &str) -> Option<st
         .find(|p| p.is_file())
 }
 
-/// Starts an app binary from its own folder.
+/// Starts a Developer Build binary from its own folder and observes early exit.
 pub fn launch_binary(exe: &Path, args: &[String]) -> Result<(), String> {
-    launch_binary_with_env(exe, args, &[])
+    spawn_observed(binary_command(exe, args, &[]))
 }
 
 /// Starts an app binary from its own folder with `env` added to its environment. Inside the
 /// sandbox `flatpak-spawn` does not pass the launcher's environment on, so each one becomes an
 /// `--env=` argument instead.
 pub fn launch_binary_with_env(exe: &Path, args: &[String], env: &[(&str, &std::ffi::OsStr)]) -> Result<(), String> {
+    spawn_detached(binary_command(exe, args, env))
+}
+
+fn binary_command(exe: &Path, args: &[String], env: &[(&str, &std::ffi::OsStr)]) -> Command {
     let mut cmd = if in_sandbox() {
         let mut c = command("flatpak-spawn");
         c.arg("--host");
@@ -372,7 +504,7 @@ pub fn launch_binary_with_env(exe: &Path, args: &[String], env: &[(&str, &std::f
     if let Some(dir) = exe.parent() {
         cmd.current_dir(dir);
     }
-    spawn_detached(cmd)
+    cmd
 }
 
 /// `--env=NAME=VALUE` for each of `env`, as `flatpak run` and `flatpak-spawn` take them.
@@ -517,19 +649,6 @@ fn explorer_select_arg(path: &Path) -> Option<std::ffi::OsString> {
     Some(arg)
 }
 
-/// The PowerShell script that restarts Claude Desktop on Windows. Its processes are picked by
-/// install folder (the Microsoft Store package or the classic per-user install), never by name
-/// alone: `claude.exe` is also Claude Code's command-line program, whose sessions must keep running.
-/// It is started again through its Start menu entry, which works for both installs.
-pub const CLAUDE_DESKTOP_RESTART_PS: &str = r#"$ErrorActionPreference = 'Stop'
-$app = Get-StartApps | Where-Object { $_.Name -eq 'Claude' } | Select-Object -First 1
-if (-not $app) { throw 'Claude Desktop is not in the Start menu.' }
-$running = @(Get-Process -Name claude -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*\WindowsApps\Claude_*' -or $_.Path -like '*\AnthropicClaude\*' })
-$running | Stop-Process -Force -ErrorAction SilentlyContinue
-foreach ($p in $running) { $null = $p.WaitForExit(10000) }
-Start-Process ('shell:AppsFolder\' + $app.AppID)
-"#;
-
 /// The AppleScript that quits Claude Desktop on macOS (as Quit in its menu does, waiting up to
 /// 10 s), before `open -a Claude` starts it again.
 pub const CLAUDE_DESKTOP_QUIT_APPLESCRIPT: &str = r#"if application "Claude" is running then
@@ -543,16 +662,23 @@ end if"#;
 /// Quit Claude Desktop and start it again, so it loads the MCP servers in its configuration.
 pub fn restart_claude_desktop() -> Result<(), String> {
     if cfg!(windows) {
-        let exe = windows_system_program(r"System32\WindowsPowerShell\v1.0\powershell.exe")?;
-        let mut cmd = command(exe);
-        cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", CLAUDE_DESKTOP_RESTART_PS]);
-        run_command(cmd, "powershell", Duration::from_secs(30)).map(|_| ())
+        restart_claude_desktop_on_windows()
     } else if cfg!(target_os = "macos") {
         run("osascript", &["-e", CLAUDE_DESKTOP_QUIT_APPLESCRIPT], Duration::from_secs(20))?;
         run("open", &["-a", "Claude"], Duration::from_secs(10)).map(|_| ())
     } else {
         Err("restarting Claude Desktop isn't supported on this system".into())
     }
+}
+
+#[cfg(windows)]
+fn restart_claude_desktop_on_windows() -> Result<(), String> {
+    crate::claude_desktop::restart()
+}
+
+#[cfg(not(windows))]
+fn restart_claude_desktop_on_windows() -> Result<(), String> {
+    Err("Claude Desktop is restarted this way only on Windows".into())
 }
 
 /// Creates a `.lnk` on the user's Desktop that opens `target`.
@@ -944,6 +1070,16 @@ mod run_tests {
         let err = run("yes", &[], Duration::from_millis(100)).unwrap_err();
         assert!(err.contains("didn't finish within"), "{err}");
         assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_timeout_is_told_apart_from_a_helper_that_cannot_start() {
+        let mut slow = command("sleep");
+        slow.arg("5");
+        assert!(matches!(run_command_bounded(slow, "sleep", Duration::from_millis(100)), Err(RunError::TimedOut(_))));
+        let missing = command("/nonexistent/craft-helper");
+        assert!(matches!(run_command_bounded(missing, "helper", Duration::from_secs(5)), Err(RunError::Failed(_))));
     }
 
     #[test]

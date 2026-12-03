@@ -458,3 +458,116 @@ mailcraft	Mail, calendar and contacts	E-posta, takvim ve kişiler
 	Hide ArtCraft Launcher from the Dock while in the background	Arka plandayken ArtCraft Launcher'ı Dock'ta gizle
 	Pin {name} to top	{name} öğesini başa tuttur
 	Unpin {name}	{name} sabitlemesini kaldır
+	About this app	Bu uygulama hakkında
+	Actions	Eylemler
+	Add a community app	Topluluk uygulaması ekle
+	Advanced	Gelişmiş
+	All apps	Tüm uygulamalar
+	Allow font downloads	Yazı tipi indirmelerine izin ver
+	Announcements	Duyurular
+	App access	Uygulama erişimi
+	Apps	Uygulamalar
+	Available in Developer Builds	Geliştirici Sürümlerinde mevcut
+	Available · {date}	Mevcut · {date}
+	Betas and release candidates can replace your stable installation.	Beta ve sürüm adayları kararlı kurulumunuzun yerini alabilir.
+	Browse community projects on craft.ing.	craft.ing üzerindeki topluluk projelerine göz atın.
+	Build info is outdated.	Derleme bilgisi güncel değil.
+	By {name}	Geliştiren: {name}
+	Change icon	Simgeyi değiştir
+	Check details	Ayrıntıları kontrol et
+	Close matches for “{query}”	“{query}” için yakın eşleşmeler
+	Comfortable	Rahat
+	Comfortable gives controls more room.	Rahat, denetimlere daha fazla alan tanır.
+	Compact	Sıkışık
+	Couldn't change the font download setting: {e}	Yazı tipi indirme ayarı değiştirilemedi: {e}
+	Couldn’t check {app} for updates: {reason}	{app} için güncellemeler denetlenemedi: {reason}
+	Couldn’t finish installing the {app} developer build: {reason}	{app} geliştirici sürümünün kurulumu tamamlanamadı: {reason}
+	Couldn’t finish uninstalling the {app} developer build: {reason}	{app} geliştirici sürümünün kaldırılması tamamlanamadı: {reason}
+	Couldn’t open the {app} developer build: {reason}	{app} geliştirici sürümü açılamadı: {reason}
+	Couldn’t show the {app} developer build: {reason}	{app} geliştirici sürümü gösterilemedi: {reason}
+	Couldn’t verify the latest build.	En son sürüm doğrulanamadı.
+	Current Version	Geçerli sürüm
+	Custom app icons	Özel uygulama simgeleri
+	Density	Yoğunluk
+	Description	Açıklama
+	Developer Builds	Geliştirici Sürümleri
+	Developer build installation is unavailable on this platform.	Geliştirici sürümü kurulumu bu platformda kullanılamıyor.
+	Developer builds are off.	Geliştirici sürümleri kapalı.
+	Developer builds aren't available on this platform yet.	Geliştirici sürümleri bu platformda henüz kullanılamıyor.
+	Developer builds let you try new work early, but they will have bugs and may lose unsaved work.	Geliştirici sürümleri yeni çalışmaları erkenden denemenizi sağlar, ancak hatalar içerir ve kaydedilmemiş işler kaybolabilir.
+	Developer builds need attention.	Geliştirici sürümleri ilgi bekliyor.
+	Discover nightly builds (Developer Builds page)	Gecelik sürümleri keşfet (Geliştirici Sürümleri sayfası)
+	Enable developer builds	Geliştirici sürümlerini etkinleştir
+	Enable developer builds?	Geliştirici sürümleri etkinleştirilsin mi?
+	Extensions	Eklentiler
+	Follow the system or choose a mode.	Sistemi izleyin ya da bir kip seçin.
+	Fonts	Yazı tipleri
+	Fonts for every Craft app	Her Craft uygulaması için yazı tipleri
+	General	Genel
+	Go back	Geri dön
+	Go back to {version}?	{version} sürümüne geri dönülsün mü?
+	Icon size	Simge boyutu
+	Installation	Kurulum
+	Installed copies and their data are kept. To discover new builds, enable developer builds in Settings.	Kurulu kopyalar ve verileri korunur. Yeni sürümleri keşfetmek için Ayarlar'da geliştirici sürümlerini etkinleştirin.
+	Installed · {date}	Kuruldu · {date}
+	It may have bugs, performance and stability issues, and unfinished work.	Hatalar, performans ve kararlılık sorunları ile bitmemiş işler içerebilir.
+	Large	Büyük
+	Last attempt: {ago}	Son deneme: {ago}
+	Last seen	Son görülme
+	Last seen · {date}	Son görülme · {date}
+	Last verified: {ago}	Son doğrulama: {ago}
+	Launcher color palette.	Başlatıcı renk paleti.
+	Manage	Yönet
+	Mark all read	Tümünü okundu işaretle
+	Medium	Orta
+	Mode	Kip
+	Next GitHub check at {time}	Sonraki GitHub denetimi: {time}
+	Next check at {time}	Sonraki denetim: {time}
+	Nightly builds	Gecelik sürümler
+	Nightly only	Yalnızca gecelik
+	No announcements	Duyuru yok
+	No developer builds available · checked {ago}	Geliştirici sürümü yok · denetlendi: {ago}
+	No stable release	Kararlı sürüm yok
+	No verified build information.	Doğrulanmış sürüm bilgisi yok.
+	Only this developer build will be removed. Stable copies and user data are kept.	Yalnızca bu geliştirici sürümü kaldırılır. Kararlı kopyalar ve kullanıcı verileri korunur.
+	Open Extensions	Eklentileri aç
+	Open stable	Kararlıyı aç
+	Overview	Genel bakış
+	Preview	Önizleme
+	Publisher	Yayıncı
+	Reset icon	Simgeyi sıfırla
+	Retry	Yeniden dene
+	Retry available in {minutes} min	{minutes} dk sonra yeniden denenebilir
+	Scales interface text.	Arayüz metnini ölçekler.
+	Search apps, fonts, extensions	Uygulama, yazı tipi, eklenti ara
+	Separate installs, settings and data. Turning this off keeps installed copies and their data.	Ayrı kurulumlar, ayarlar ve veriler. Bunu kapatmak kurulu kopyaları ve verilerini korur.
+	Set icon	Simge ayarla
+	Sets the app icon size on catalog cards.	Katalog kartlarındaki uygulama simgesi boyutunu ayarlar.
+	Show in folder	Klasörde göster
+	Small	Küçük
+	Sort available: {order}	Sıralama kullanılabilir: {order}
+	Sources	Kaynaklar
+	Stable	Kararlı
+	Storage	Depolama
+	Text size	Metin boyutu
+	The developer channel is updated automatically every night with the latest code. It may have bugs, performance and stability issues, and unfinished work. Please use the stable channel for important work.	Geliştirici kanalı her gece en son kodla otomatik olarak güncellenir. Hatalar, performans ve kararlılık sorunları ile bitmemiş işler içerebilir. Önemli işleriniz için lütfen kararlı kanalı kullanın.
+	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.	Geliştirici kanalı her gece en son kodla otomatik olarak güncellenir. {warning} Önemli işleriniz için lütfen kararlı kanalı kullanın.
+	Theme	Tema
+	This build can’t be installed.	Bu sürüm kurulamıyor.
+	Turn off developer builds	Geliştirici sürümlerini kapat
+	Uninstall developer build	Geliştirici sürümünü kaldır
+	Uninstall developer build?	Geliştirici sürümü kaldırılsın mı?
+	Unread	Okunmamış
+	Update all	Tümünü güncelle
+	Update available · {date}	Güncelleme mevcut · {date}
+	View	Görünüm
+	View announcement	Duyuruyu görüntüle
+	What's Changed	Neler değişti
+	{app} developer build: {reason}	{app} geliştirici sürümü: {reason}
+	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.	{app} {installed} yayımlanmamış; bu yüzden {chosen} sürümüne dönmek başarısız olursa başlatıcı bunun yerine {fallback} sürümünü yeniden kurar. Büyük olasılıkla elinizdeki sürüm budur.
+	{count} downloads · {size}	{count} indirme · {size}
+	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Gezin   Enter Aç   Esc Kapat
+stencilcraft	Vinyl, stencil and laser cut studio	Vinil, şablon ve lazer kesim stüdyosu
+@plural	Announcements, {n} unread|Announcements, {n} unread	Duyurular, {n} okunmamış|Duyurular, {n} okunmamış
+loopcraft	Pattern-based music workstation	Örüntü tabanlı müzik iş istasyonu
+notecraft	Notes, notebooks and canvas pages	Notlar, defterler ve tuval sayfaları

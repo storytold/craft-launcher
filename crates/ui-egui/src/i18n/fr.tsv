@@ -203,8 +203,10 @@ gridcraft	Spreadsheets and data	Tableurs et données
 craft-anything	Find out how any software works, then craft your own	Découvrez comment fonctionne n'importe quel logiciel, puis créez le vôtre
 solidcraft	Parametric 3D CAD	CAO paramétrique 3D
 mailcraft	Mail, calendar and contacts	Courrier, calendrier et contacts
+notecraft	Notes, notebooks and canvas pages	Notes, carnets et pages de canevas
 cadcraft	Computer-aided design and drafting	Conception et dessin assistés par ordinateur
 soundcraft	Recording, editing and mixing audio	Enregistrement, édition et mixage audio
+loopcraft	Pattern-based music workstation	Station de travail musicale basée sur des motifs
 figcraft	Interface design and prototyping	Design d'interfaces et prototypage
 
 # Contextual: month abbreviations for date rendering
@@ -221,8 +223,8 @@ month	Oct	oct.
 month	Nov	nov.
 month	Dec	déc.
 	Not checked yet	Pas encore vérifié
-	GitHub's hourly limit was reached; full details return in {min} min	La limite horaire de GitHub a été atteinte ; les détails complets reviennent dans {min} min
-	GitHub limit hit; back in {min} min	Limite GitHub atteinte ; retour dans {min} min
+	Next GitHub check at {time}	Prochaine vérification de GitHub à {time}
+	Next check at {time}	Prochaine vérification à {time}
 	Installing for {platform}	Installation pour {platform}
 	Downloads for {platform}	Téléchargements pour {platform}
 	No downloads for this system	Aucun téléchargement pour ce système
@@ -375,6 +377,7 @@ filter	Installed	Installées
 	Close (Esc)	Fermer (Esc)
 	Features	Fonctionnalités
 	Latest release	Dernière version
+	What's Changed	Nouveautés
 	Version	Version
 	Platforms	Plateformes
 	Releases	Versions
@@ -478,3 +481,208 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Added	Ajoutée
 	Remove	Retirer
 	Add	Ajouter
+# The page toggle (Apps, Fonts), the Fonts page and its download switch in Settings.
+	Fonts	Polices
+	Allow font downloads	Autoriser le téléchargement de polices
+	Couldn't change the font download setting: {e}	Impossible de modifier le réglage de téléchargement des polices : {e}
+	Fonts download from their sources only when you install one. Font previews have their own setting below. Every Craft app shares this setting.	Les polices sont téléchargées depuis leurs sources uniquement quand vous en installez une. Les aperçus de polices ont leur propre réglage ci-dessous. Ce réglage est commun à toutes les apps Craft.
+	Sources	Sources
+	Apps	Applications
+	Fonts for every Craft app	Polices pour toutes les applications Craft
+# The font preview settings in Settings' Fonts box.
+	Show font previews	Afficher les aperçus de polices
+	Font preview server	Serveur d'aperçus de polices
+	Couldn't use this server: {e}	Impossible d'utiliser ce serveur : {e}
+	Couldn't change the font previews setting: {e}	Impossible de modifier le réglage des aperçus de polices : {e}
+	Set by {name} in the environment.	Défini par {name} dans l'environnement.
+	Fonts you haven't installed show their previews from this server, and installs try it first. Empty uses the default server.	Les polices non installées affichent leur aperçu depuis ce serveur, et les installations l'essaient en premier. Vide : le serveur par défaut.
+
+# New pre-release UI: explicit English fallback; translations are supplied through craft-i18n.
+	Enable developer builds	Enable developer builds
+	Enable developer builds?	Enable developer builds?
+	Install developer build	Install developer build
+	New builds as the apps evolve. Stable copies stay separate.	New builds as the apps evolve. Stable copies stay separate.
+	No developer build is available yet.	No developer build is available yet.
+	Only this developer build will be removed. Stable copies and user data are kept.	Only this developer build will be removed. Stable copies and user data are kept.
+	Only verified, isolated builds are installable. Turning this off never deletes installed copies or their data.	Only verified, isolated builds are installable. Turning this off never deletes installed copies or their data.
+	Open stable	Open stable
+	Developer Builds	Developer Builds
+	Developer Build	Developer Build
+	Developer builds are off. Installed copies and their data are kept.	Developer builds are off. Installed copies and their data are kept.
+	Developer build installation is unavailable on this platform.	Developer build installation is unavailable on this platform.
+	Show installed copy	Show installed copy
+	Stable	Stable
+	These are developer builds. They will have issues and may lose work.	These are developer builds. They will have issues and may lose work.
+	They install separately with separate settings. Keep backups: files saved by a newer build may not open in stable versions.	They install separately with separate settings. Keep backups: files saved by a newer build may not open in stable versions.
+	Try nightly builds	Try nightly builds
+	Turn off developer builds	Turn off developer builds
+	Uninstall developer build	Uninstall developer build
+	Uninstall developer build?	Uninstall developer build?
+	Uninstall developer build…	Uninstall developer build…
+
+# Nightly UI clarification (English fallback; translations are maintained in craft-i18n)
+	Developer builds are off.	Developer builds are off.
+	Installed copies and their data are kept. To discover new builds, enable developer builds in Settings.	Installed copies and their data are kept. To discover new builds, enable developer builds in Settings.
+	Installed developer build	Installed developer build
+	Nightly builds use a separate install and settings. Stable updates stay unchanged.	Nightly builds use a separate install and settings. Stable updates stay unchanged.
+
+# Availability-only Developer Builds destination. English fallback, except the channel paragraph:
+# its translation predates the rename to Developer Builds and is kept until storytold/craft-i18n updates it.
+	Could not check for developer builds.	Could not check for developer builds.
+	No developer builds are available yet.	No developer builds are available yet.
+	The developer channel is updated automatically every night with the latest code. It may have bugs, performance and stability issues, and unfinished work. Please use the stable channel for important work.	Le canal des préversions est mis à jour automatiquement chaque nuit avec le code le plus récent. Il peut contenir des bogues, des problèmes de performances et de stabilité, ainsi que des fonctions inachevées. Pour un travail important, utilisez le canal stable.
+	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.
+	It may have bugs, performance and stability issues, and unfinished work.	It may have bugs, performance and stability issues, and unfinished work.
+
+# Approved consent Copy A: translated paragraphs. The translations predate the rename to Developer Builds
+# and are kept unchanged until storytold/craft-i18n updates their wording.
+	Developer builds let you try new work early, but they will have bugs and may lose unsaved work.	Les préversions vous permettent de découvrir les nouveautés en avance, mais elles contiendront des bugs et peuvent entraîner la perte de travail non enregistré.
+	They install alongside your stable apps with their own settings and data, leaving your stable setup untouched. Always back up important files before opening them in a developer build, as newer saves may not open in stable versions.	Elles s’installent à côté de vos applications stables avec leurs propres réglages et données, sans modifier votre environnement stable. Sauvegardez toujours vos fichiers importants avant de les ouvrir dans une préversion : les fichiers enregistrés dans une version plus récente risquent de ne pas s’ouvrir dans les versions stables.
+	You can turn this off at any time without deleting your installed developer builds or their data.	Vous pouvez désactiver cette option à tout moment sans supprimer vos préversions installées ni leurs données.
+
+# Nightly build calendar date (date-only, never publication time or a local timestamp).
+	{month}/{day}/{year}	{day}/{month}/{year}
+
+# Distinct nightly discovery; ordinary beta/RC filtering remains unchanged.
+	Nightly builds	Versions nightly
+	Discover nightly builds (Developer Builds page)	Découvrir les versions nightly (page Developer Builds)
+	Separate installs, settings and data. Turning this off keeps installed copies and their data.	Installations, réglages et données séparés. La désactivation conserve les copies installées et leurs données.
+	Developer builds aren't available on this platform yet.	Developer builds aren't available on this platform yet.
+	Betas and release candidates can replace your stable installation.	Les bêtas et les versions candidates peuvent remplacer votre installation stable.
+
+# Nightly status (English fallback; localization is maintained upstream).
+	Previous verified result is stale. Check again before installing.	Previous verified result is stale. Check again before installing.
+	Last verified: {ago}	Last verified: {ago}
+	Last attempt: {ago}	Last attempt: {ago}
+	Retry available in {minutes} min	Retry available in {minutes} min
+	Announcements	Annonces
+	No announcements	Aucune annonce
+@plural	Announcements, {n} unread|Announcements, {n} unread	Annonces, {n} non lue|Annonces, {n} non lues
+# Going back from a copy whose version has no release of its own (English fallback; translations are maintained in craft-i18n).
+	Go back to {version}?	Go back to {version}?
+	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.
+	Go back	Go back
+	{app} {version} isn't published any more, so it couldn't be put back if going back fails.	{app} {version} isn't published any more, so it couldn't be put back if going back fails.
+	Going back to an older version of {app} isn't available for this kind of install yet.	Going back to an older version of {app} isn't available for this kind of install yet.
+@msg	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.
+
+# Developer Builds card and operation feedback
+	Available · {date}	Available · {date}
+	Available: {version}	Available: {version}
+	Build details	Build details
+	Build info is outdated.	Build info is outdated.
+	Check for updates.	Check for updates.
+	Couldn’t check {app} for updates: {reason}	Couldn’t check {app} for updates: {reason}
+	Couldn’t finish installing the {app} developer build: {reason}	Couldn’t finish installing the {app} developer build: {reason}
+	Couldn’t finish uninstalling the {app} developer build: {reason}	Couldn’t finish uninstalling the {app} developer build: {reason}
+	Couldn’t open the {app} developer build: {reason}	Couldn’t open the {app} developer build: {reason}
+	Couldn’t show the {app} developer build: {reason}	Couldn’t show the {app} developer build: {reason}
+	Couldn’t verify the latest build.	Couldn’t verify the latest build.
+	Installed · {date}	Installed · {date}
+	Installed: {version}	Installed: {version}
+	Last seen	Last seen
+	Last seen · {date}	Last seen · {date}
+	Last seen: {version}	Last seen: {version}
+	No verified build information.	No verified build information.
+	Not checked yet.	Not checked yet.
+	This build can’t be installed.	This build can’t be installed.
+	Update available · {date}	Update available · {date}
+	Wait for the next check.	Wait for the next check.
+	{app} developer build: {reason}	{app} developer build: {reason}
+	Check for updates to install.	Check for updates to install.
+	Show in folder	Show in folder
+	Check details	Check details
+	Couldn’t check for developer builds.	Couldn’t check for developer builds.
+	Developer builds need attention.	Developer builds need attention.
+	No developer builds available · checked {ago}	No developer builds available · checked {ago}
+	Some apps couldn’t be checked.	Some apps couldn’t be checked.
+	Some apps still need to be checked.	Some apps still need to be checked.
+	Try checking again.	Try checking again.
+	Nightly only	Nocturne uniquement
+	Available in Developer Builds	Disponible dans Developer Builds
+stencilcraft	Vinyl, stencil and laser cut studio	Studio de vinyle, pochoirs et découpe laser
+	Icon size	Taille des icônes
+	Small	Petite
+	Medium	Moyenne
+	Large	Grande
+	All apps	Toutes les applications
+	Extensions	Extensions
+	Filter extensions	Filtrer les extensions
+	No matching extensions	Aucune extension correspondante
+	Retry	Réessayer
+	Connection lost	Connexion perdue
+	Previous	Précédent
+	Next	Suivant
+	General	Général
+	Storage	Stockage
+	Overview	Vue d’ensemble
+	Manage	Gérer
+	Discover	Découvrir
+	View	Affichage
+	All fonts	Toutes les polices
+	Favourites	Favoris
+	Filters	Filtres
+	Search fonts	Rechercher des polices
+	Preview	Aperçu
+	Make every pixel yours	Faites de chaque pixel le vôtre
+	Variable fonts	Polices variables
+	No fonts found	Aucune police trouvée
+	Description	Description
+	Publisher	Éditeur
+	Actions	Actions
+	Search apps, fonts, extensions	Rechercher des applications, polices et extensions
+	About this app	À propos de cette application
+	Installation	Installation
+	Top rated	Les mieux notées
+	Browse by Craft app	Parcourir par application Craft
+	New on craft.ing	Nouveautés sur craft.ing
+	Theme	Thème
+	Density	Densité
+	Compact	Compacte
+	Comfortable	Confortable
+	Text size	Taille du texte
+	Unread	Non lues
+	Mark all read	Tout marquer comme lu
+	View announcement	Voir l’annonce
+	Add a community app	Ajouter une application communautaire
+	Browse community projects on craft.ing.	Découvrez les projets de la communauté sur craft.ing.
+	Open Extensions	Ouvrir les extensions
+	Custom app icons	Icônes d’application personnalisées
+	Change icon	Changer l’icône
+	Set icon	Définir l’icône
+	Reset icon	Rétablir l’icône
+	{count} downloads · {size}	{count} téléchargements · {size}
+	All categories	Toutes les catégories
+	Close matches for “{query}”	Résultats proches de « {query} »
+	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Parcourir   Entrée Ouvrir   Échap Fermer
+	Works with	Works with
+	Mode	Mode
+	Themes and presets	Themes and presets
+	Show less	Show less
+	View all	View all
+	Update all	Update all
+	Sort available: {order}	Sort available: {order}
+	No stable release	No stable release
+	Featured	Featured
+	Follow the system or choose a mode.	Follow the system or choose a mode.
+	Launcher color palette.	Launcher color palette.
+	Comfortable gives controls more room.	Comfortable gives controls more room.
+	Scales interface text.	Scales interface text.
+	Sets the app icon size on catalog cards.	Sets the app icon size on catalog cards.
+	{count} styles	{count} styles
+	View details	View details
+	Catalog source	Catalog source
+	App access	App access
+	Reset filters	Reset filters
+	Script	Script
+	Any script	Any script
+	Any language	Any language
+	Source	Source
+	All sources	All sources
+	Catalog order	Catalog order
+	Styles	Styles
+	Category	Category
+	All types	All types
+	{count} extensions	{count} extensions
+	By {name}	Par {name}
+	Current Version	Version installée
