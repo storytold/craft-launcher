@@ -1,9 +1,10 @@
 # Incident: antivirus flagged ArtCraft Launcher during Update all on Windows
 
-Status (2026-11-04): the Update all route is reverted (#1077) and released in v0.11.1. The launcher's
-own source no longer starts PowerShell on this branch (#1082 and the signed helper). The craft-update
-library it pins still can, and no test has confirmed that the revert stops the detection. See
-[Still open](#still-open).
+Status (2026-12-03): the Update all route is reverted (#1077) and released in v0.11.1. No install,
+update or downgrade on this branch starts PowerShell (#1082 and the signed helper), and the pinned
+craft-update no longer does either (craft-libs#465). One later, unrelated check still starts a
+hidden, non-elevated PowerShell: Nightly build signature checks. No test has confirmed that the
+revert stops the detection. See [Still open](#still-open).
 
 ## Summary
 
@@ -104,6 +105,12 @@ the route.
 
 ## Still open
 
+- **Nightly signature check (#1643, not this incident's route):** before a Nightly build is
+  installed, `crates/native/src/nightly_signing.rs` runs System32 `powershell.exe -Command` with a
+  fixed, readable script to read the file's Authenticode signature. It is not elevated and nothing
+  is encoded, but the window is hidden (`CREATE_NO_WINDOW`), which is the pattern behavioural
+  antivirus flagged here. A native `WinVerifyTrust` check, like the signed helper's, would remove
+  it. Tracked separately, not in #1080.
 - **The one-prompt batch route returns, differently (#1083):** "Update all" again asks once for a
   batch of all-users apps, but by elevating the launcher's own signed exe with `ShellExecuteEx`
   (`runas` verb) — no PowerShell, nothing encoded, nothing hidden — and every package is still held
