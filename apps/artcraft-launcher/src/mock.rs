@@ -30,6 +30,10 @@ struct Fixture {
 struct Extension {
     kind: String,
     official: bool,
+    #[serde(default)]
+    featured: bool,
+    size_label: Option<String>,
+    downloads_label: Option<String>,
     version: String,
     rating: f32,
     review_count: u32,
@@ -341,6 +345,15 @@ impl eframe::App for Preview {
         self.ui.raw_input(ctx, input);
     }
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        // Golden images use physical pixels. Render the capture at the reference
+        // scale even on a Retina display, leaving interactive previews at native scale.
+        if self.capture.is_some() {
+            if (ctx.pixels_per_point() - 1.0).abs() > 0.001 {
+                self.ui.set_zoom(ctx, 1.0 / ctx.native_pixels_per_point().unwrap_or(1.0));
+            } else if ctx.content_rect().size() != egui::vec2(1440.0, 900.0) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(1440.0, 900.0)));
+            }
+        }
         self.ui.logic(ctx, &mut PreviewHost);
         if let Some(auto) = self.auto_update.take() {
             self.ui.settings.auto_update = auto;
@@ -356,7 +369,17 @@ impl eframe::App for Preview {
         self.ui.ui(ui, &mut PreviewHost);
         ui.ctx().output_mut(|out| out.commands.retain(|command| !matches!(command, egui::OutputCommand::OpenUrl(_))));
         if self.capture.is_some() {
-            if self.started.elapsed() < Duration::from_millis(600) {
+            let at_reference_size = (ui.ctx().pixels_per_point() - 1.0).abs() <= 0.001 && ui.ctx().content_rect().size() == egui::vec2(1440.0, 900.0);
+            if !at_reference_size && self.started.elapsed() >= Duration::from_secs(10) {
+                let _ = self.result.send(Err(format!(
+                    "Display could not fit the 1440 × 900 reference viewport: {:?} at {} px/pt",
+                    ui.ctx().content_rect(),
+                    ui.ctx().pixels_per_point()
+                )));
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                return;
+            }
+            if !at_reference_size || self.started.elapsed() < Duration::from_millis(600) {
                 ui.ctx().request_repaint_after(Duration::from_millis(50));
             } else if let Some(path) = self.capture.take() {
                 self.waiting = Some(Instant::now());
@@ -512,6 +535,9 @@ fn run(path: &Path, route: Option<String>, capture: Option<PathBuf>) -> Result<(
                 details: artcraft_launcher_core::extensions::ListingDetails {
                     kind: item.kind,
                     official: item.official,
+                    featured: item.featured,
+                    size_label: item.size_label,
+                    downloads_label: item.downloads_label,
                     version: Some(item.version),
                     rating_average: Some(item.rating),
                     review_count: item.review_count,

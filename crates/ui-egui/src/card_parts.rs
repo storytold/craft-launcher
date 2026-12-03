@@ -15,6 +15,9 @@ use crate::model::AppEntry;
 /// newer release), the note left plain so it informs without asking for anything. Empty when
 /// nothing is known yet.
 pub(crate) fn strip_version(e: &AppEntry, status: &AppStatus, behind: Option<&str>) -> Vec<(String, bool)> {
+    if e.installed_without_stable_release() {
+        return vec![(tl!("No stable release").to_string(), false)];
+    }
     let installed = e.installed.as_ref().and_then(|i| i.version.as_ref().map(ToString::to_string));
     let latest = e.latest_label();
     match (status, installed.as_deref(), latest.as_deref()) {
