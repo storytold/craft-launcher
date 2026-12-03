@@ -582,7 +582,10 @@ impl LauncherUi {
         self.search_index = self.search_index.min(hits.len().saturating_sub(1));
         let mut arrowed = false;
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)) {
-            self.search_index = if self.search_focused { self.search_index.saturating_add(1).min(hits.len().saturating_sub(1)) } else { 0 };
+            // The first press focuses the highlighted row; later presses move down from it.
+            if self.search_focused {
+                self.search_index = self.search_index.saturating_add(1).min(hits.len().saturating_sub(1));
+            }
             self.search_focused = true;
             arrowed = true;
         }
@@ -591,12 +594,23 @@ impl LauncherUi {
             self.search_focused = true;
             arrowed = true;
         }
+        if arrowed {
+            // The popup moves focus to the indexed row itself; egui's own arrow-key focus move
+            // would otherwise take it one row further.
+            ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+        }
+        // Focus that returns to the field (Cmd+K or a click) ends row navigation, so the next Down
+        // starts from the highlighted row.
+        if field.has_focus() && !arrowed {
+            self.search_focused = false;
+        }
         // A new query or a reopened popup starts the results at the top; an arrow key brings the
         // active row into view.
         let restart = field.changed() || !shown_before;
         let entered = ui.input(|i| i.key_pressed(egui::Key::Enter));
         let mut selected = None;
         let mut ordinal = 0;
+        let mut row_ids = Vec::new();
         // The rows scroll inside the room between the field and the window's bottom edge, less the
         // popup's gap, frame margins and (on the wide header) its heading and key hints.
         let chrome = 4.0 + 16.0 + 8.0 + if global { 64.0 } else { 0.0 };
@@ -632,7 +646,6 @@ impl LauncherUi {
                     let mut focus_target = None;
                     let mut index_target = None;
                     let mut index_row = None;
-                    let mut refocused = false;
                     for (label, items) in &groups {
                         if items.is_empty() {
                             continue;
@@ -644,6 +657,7 @@ impl LauncherUi {
                             let t = Tokens::get(ui.ctx());
                             let active = ordinal == self.search_index;
                             let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), if global { 52.0 } else { 34.0 }), Sense::click());
+                            row_ids.push(r.id);
                             r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, name));
                             if active || r.hovered() {
                                 ui.painter().rect_filled(rect, 0.0, if t.dark { t.action_menu } else { t.hover });
@@ -676,7 +690,6 @@ impl LauncherUi {
                             if r.gained_focus() && !arrowed {
                                 self.search_index = ordinal;
                                 self.search_focused = true;
-                                refocused = true;
                             }
                             if self.search_focused && ordinal == self.search_index {
                                 index_row = Some(r.clone());
@@ -702,7 +715,9 @@ impl LauncherUi {
                             ordinal += 1;
                         }
                     }
-                    if let Some(r) = index_row.filter(|_| !refocused) {
+                    // Only an arrow key moves focus to the indexed row, so Tab can leave the
+                    // results and Cmd+K or a click can return focus to the field.
+                    if let Some(r) = index_row.filter(|_| arrowed) {
                         r.request_focus();
                     }
                     if let Some((hit, visible, r)) = focus_target.or(index_target) {
@@ -718,7 +733,10 @@ impl LauncherUi {
                     ui.small(tl!("↑ ↓ Move   Enter Open   Esc Close"));
                 }
             });
-        self.search_open = open && selected.is_none();
+        // Keyboard focus that moves past the field and its results (Tab from the last row) closes
+        // the results, so they stop handling Enter and the arrow keys.
+        let focus_left = ui.memory(|m| m.focused()).is_some_and(|id| id != field_id && !row_ids.contains(&id));
+        self.search_open = open && selected.is_none() && !focus_left;
         ui.data_mut(|d| d.insert_temp(shown_id, self.search_open));
         if !self.search_open {
             self.search_focused = false;

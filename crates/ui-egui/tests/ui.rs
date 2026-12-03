@@ -5406,6 +5406,69 @@ fn search_enter_opens_the_result_focused_with_tab() {
     h.get_by_role_and_label(egui::accesskit::Role::Dialog, &format!("App details: {focused}"));
 }
 
+/// Cmd+K after an arrow key moved focus to a result puts focus back in the field, and the query
+/// can be edited again.
+#[test]
+fn search_shortcut_refocuses_the_field_after_arrow_navigation() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text("craft");
+    h.run_steps(4);
+    let focused_row = |h: &Harness<'static, Option<LauncherUi>>| {
+        h.query_all_by_role(egui::accesskit::Role::Button)
+            .find(|n| n.accesskit_node().toggled().is_some() && n.accesskit_node().is_focused())
+            .map(|n| n.accesskit_node().label().unwrap_or_default())
+    };
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(3);
+    let first = focused_row(&h).expect("the arrow key must move focus to a result");
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(3);
+    let second = focused_row(&h).expect("the second result has focus");
+    assert_ne!(first, second, "the second Down must move to another result");
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(4);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    assert!(field.accesskit_node().is_focused(), "Cmd+K must keep focus in the field");
+    // Down from the field resumes at the highlighted result instead of the first one.
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(3);
+    assert_eq!(focused_row(&h), Some(second), "Down must resume at the highlighted result");
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(4);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    assert!(field.accesskit_node().is_focused(), "Cmd+K must return focus to the field");
+    field.type_text("x");
+    h.run_steps(3);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    assert_eq!(field.accesskit_node().value().as_deref(), Some("craftx"));
+}
+
+/// Tab from the last search result moves focus out of the search and closes the results.
+#[test]
+fn search_results_close_when_tab_leaves_the_last_result() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1200.0, 500.0));
+    // The bundled fonts have no "↵" for the active row's Open badge; the app draws tofu for it.
+    h.ctx.set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text("craft");
+    h.run_steps(4);
+    assert!(h.query_by_label("↑ ↓ Move   Enter Open   Esc Close").is_some(), "the results must be open");
+    for _ in 0..40 {
+        h.key_press(egui::Key::ArrowDown);
+        h.run_steps(3);
+    }
+    assert!(h.query_by_label("↑ ↓ Move   Enter Open   Esc Close").is_some(), "the results must be open on the last row");
+    h.key_press(egui::Key::Tab);
+    h.run_steps(4);
+    assert!(h.query_by_label("↑ ↓ Move   Enter Open   Esc Close").is_none(), "Tab past the last result must close the results");
+}
+
 /// In the shortest window the global search keeps every result group below the field and the
 /// key hints inside the window: the results scroll, and arrow keys bring the active row into view.
 #[test]
