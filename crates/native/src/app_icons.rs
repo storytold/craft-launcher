@@ -321,7 +321,8 @@ mod windows {
         };
         let script = script(&exe, &folder, &icon, &shortcut_roots());
         let output = crate::process::run("powershell", &["-NoProfile", "-NonInteractive", "-Command", &script], Duration::from_secs(180))?;
-        let failed = failed_count(&output);
+        // A script that ended before its last line may have left shortcuts pointing at ours.
+        let failed = failed_count(&output).ok_or("PowerShell ended before it reported the shortcuts it changed")?;
         if icon == exe && failed == 0 {
             // Every shortcut shows the exe's icon again: ours is no longer pointed at. When one
             // could not be reset it still points at ours, so the file stays.
@@ -336,9 +337,9 @@ mod windows {
         Ok(())
     }
 
-    /// The count the script prints as its last `failed=<n>` line; 0 when the line is missing.
-    pub(super) fn failed_count(output: &str) -> usize {
-        output.lines().rev().find_map(|l| l.trim().strip_prefix("failed=")?.trim().parse().ok()).unwrap_or(0)
+    /// The count the script prints as its last `failed=<n>` line; `None` when the line is missing.
+    pub(super) fn failed_count(output: &str) -> Option<usize> {
+        output.lines().rev().find_map(|l| l.trim().strip_prefix("failed=")?.trim().parse().ok())
     }
 
     /// The folders Windows keeps an app's shortcuts in: the Start menu (this user's, and the
@@ -632,9 +633,9 @@ mod tests {
             let script = windows::script(Path::new("C:\\A\\a.exe"), Path::new("C:\\A"), Path::new("C:\\i.ico"), &[PathBuf::from("C:\\R")]);
             assert!(script.contains("catch"), "{script}");
             assert!(script.trim_end().lines().last().is_some_and(|l| l.contains("failed=")), "{script}");
-            assert_eq!(windows::failed_count("noise\nfailed=2\n"), 2);
-            assert_eq!(windows::failed_count("failed=0\r\n"), 0);
-            assert_eq!(windows::failed_count(""), 0);
+            assert_eq!(windows::failed_count("noise\nfailed=2\n"), Some(2));
+            assert_eq!(windows::failed_count("failed=0\r\n"), Some(0));
+            assert_eq!(windows::failed_count(""), None, "a script that ended early reported nothing");
         }
 
         /// A redirected Desktop replaces `<home>/Desktop`; the home folder's is only the fallback.
