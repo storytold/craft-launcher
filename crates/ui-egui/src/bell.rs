@@ -46,7 +46,8 @@ impl LauncherUi {
         }
         let was_open = self.bell_open;
         let just_opened = bell.clicked() && self.bell_open;
-        if self.bell_open {
+        let wide = crate::views::wide_header(ui.ctx());
+        if self.bell_open && !wide {
             // Everything the panel shows has been seen, including what arrives while it is open.
             let shown: Vec<String> = self.listed().map(|n| n.id.clone()).collect();
             self.settings.read_notices.extend(shown);
@@ -56,19 +57,20 @@ impl LauncherUi {
         list.sort_by_key(|n| std::cmp::Reverse(n.created_at));
         let t = Tokens::get(ui.ctx());
         let mut open = self.bell_open;
-        let new = &self.bell_new;
+        let width = if wide { 424.0 } else { PANEL_W };
+        let mut close = false;
         let dismissed = egui::Popup::from_response(&bell)
             .open_bool(&mut open)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .align(egui::RectAlign::BOTTOM_END)
             .align_alternatives(&[egui::RectAlign::BOTTOM_START])
             .gap(0.0)
-            .width(PANEL_W)
+            .width(width.min(ui.ctx().content_rect().width() - 8.0))
             .accessible_name(tl!("Announcements"))
-            .frame(egui::Frame::new().fill(t.bg).stroke(t.hairline()).corner_radius(CornerRadius::ZERO).inner_margin(egui::Margin::same(14)))
-            .show(|ui| panel(ui, &list, new, just_opened))
+            .frame(egui::Frame::new().fill(t.popover).stroke(t.hairline()).corner_radius(CornerRadius::ZERO).inner_margin(egui::Margin::same(14)))
+            .show(|ui| if wide { self.announcements_panel(ui, &list, &mut close) } else { panel(ui, &list, &self.bell_new, just_opened) })
             .and_then(|r| r.inner);
-        self.bell_open = open;
+        self.bell_open = open && !close;
         if let Some(id) = dismissed {
             self.settings.dismissed_notices.insert(id);
         }
@@ -76,6 +78,62 @@ impl LauncherUi {
         if was_open && !self.bell_open && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             bell.request_focus();
         }
+    }
+    fn announcements_panel(&mut self, ui: &mut Ui, notices: &[Notice], close: &mut bool) -> Option<String> {
+        let t = Tokens::get(ui.ctx());
+        ui.set_width(394.0);
+        let mut dismissed = None;
+        ui.horizontal(|ui| {
+            ui.strong(tl!("Announcements"));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if widgets::glyph_button(ui, Glyph::Close, tl!("Close (Esc)")).clicked() {
+                    *close = true;
+                }
+            });
+        });
+        ui.separator();
+        ui.horizontal(|ui| {
+            for (value, name) in [(true, tl!("Unread")), (false, tl!("All"))] {
+                ui.selectable_value(&mut self.bell_unread_only, value, name);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button(tl!("Mark all read")).clicked() {
+                    self.settings.read_notices.extend(notices.iter().map(|n| n.id.clone()));
+                }
+            });
+        });
+        let mut shown = false;
+        egui::ScrollArea::vertical().max_height(LIST_MAX_H).show(ui, |ui| {
+            for n in notices {
+                if self.bell_unread_only && self.settings.read_notices.contains(&n.id) {
+                    continue;
+                }
+                shown = true;
+                ui.separator();
+                ui.strong(&n.title);
+                ui.label(RichText::new(&n.body).color(t.muted));
+                ui.horizontal(|ui| {
+                    if (n.link.is_some() || self.notice_pages.contains_key(&n.id)) && ui.button(tl!("View announcement")).clicked() {
+                        self.settings.read_notices.insert(n.id.clone());
+                        if let Some(page) = self.notice_pages.get(&n.id).copied() {
+                            self.set_page(page);
+                            *close = true;
+                        } else if let Some(url) = &n.link {
+                            widgets::open_external_link(ui.ctx(), url);
+                        }
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button(tl!("Dismiss")).clicked() {
+                            dismissed = Some(n.id.clone());
+                        }
+                    });
+                });
+            }
+            if !shown {
+                ui.label(tl!("No announcements"));
+            }
+        });
+        dismissed
     }
 }
 

@@ -208,6 +208,8 @@ pub struct LauncherUi {
     /// The bell's panel is open.
     pub(crate) bell_open: bool,
     /// Announcements that were unread when the panel opened: they keep a dot while it is open.
+    pub(crate) bell_unread_only: bool,
+    pub(crate) notice_pages: std::collections::BTreeMap<String, Page>,
     pub(crate) bell_new: std::collections::BTreeSet<String>,
     /// Alerts from the signed notices file, shown as popups until acknowledged.
     pub(crate) alerts: Vec<artcraft_launcher_core::notices::Notice>,
@@ -350,6 +352,8 @@ impl LauncherUi {
             restart_requested: false,
             announcements: Vec::new(),
             bell_open: false,
+            bell_unread_only: true,
+            notice_pages: Default::default(),
             bell_new: std::collections::BTreeSet::new(),
             alerts: Vec::new(),
             extensions: Default::default(),
@@ -394,6 +398,10 @@ impl LauncherUi {
         }
     }
 
+    /// Known in-launcher destinations attached to notices in the isolated preview.
+    pub fn preview_notice_pages(&mut self, pages: std::collections::BTreeMap<String, Page>) {
+        self.notice_pages = pages;
+    }
     /// Limit a preview session to its fixture's app IDs and use a font catalogue without a system installer.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn use_preview_catalog(&mut self, ids: &[String]) {

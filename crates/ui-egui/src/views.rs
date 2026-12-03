@@ -429,11 +429,17 @@ impl LauncherUi {
         let t = Tokens::get(ui.ctx());
         let (rect, response) = ui.allocate_exact_size(size, Sense::click());
         ui.painter().rect(rect, CornerRadius::ZERO, if response.hovered() { t.hover } else { t.control }, t.hairline(), egui::StrokeKind::Inside);
-        for y in [-4.5, 4.5] {
-            for x in [-4.5, 4.5] {
-                let cell = Rect::from_center_size(rect.center() + vec2(x, y), vec2(6.0, 6.0));
-                ui.painter().rect_stroke(cell, CornerRadius::ZERO, Stroke::new(1.5, t.ink), egui::StrokeKind::Inside);
+        let name = if self.settings.view == ViewMode::Table {
+            "list"
+        } else {
+            match self.settings.icon_size {
+                IconSize::Small => "grid-3x3",
+                IconSize::Medium => "layout-grid",
+                IconSize::Large => "square",
             }
+        };
+        if let Some(icon) = crate::icons::glyph(name) {
+            egui::Image::new(icon).tint(t.ink).paint_at(ui, Rect::from_center_size(rect.center(), vec2(17.0, 17.0)));
         }
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tl!("View")));
         egui::Popup::menu(&response).show(|ui| {
@@ -788,7 +794,7 @@ impl LauncherUi {
             let t = Tokens::get(ui.ctx());
             widgets::hud(ui, tl!("Pinned"), t.faint);
             ui.add_space(12.0);
-            self.grid_block(ui, pinned);
+            self.grid_block(ui, pinned, false);
             if !rest.is_empty() {
                 ui.add_space(28.0);
             }
@@ -803,7 +809,7 @@ impl LauncherUi {
         if wide_header(ui.ctx()) {
             installed.sort_by_key(|id| self.entries.iter().position(|e| e.app.id == *id));
         }
-        self.grid_block(ui, &installed);
+        self.grid_block(ui, &installed, false);
         if !rest.is_empty() {
             let t = Tokens::get(ui.ctx());
             ui.add_space(28.0);
@@ -815,18 +821,19 @@ impl LauncherUi {
             });
             ui.add_space(12.0);
         }
-        self.grid_block(ui, rest);
+        self.grid_block(ui, rest, self.origin_filter == Some(AppKind::Community) && self.search.is_empty());
         ui.add_space(24.0);
     }
 
-    fn grid_block(&mut self, ui: &mut Ui, ids: &[&'static str]) {
-        if ids.is_empty() {
+    fn grid_block(&mut self, ui: &mut Ui, ids: &[&'static str], bridge: bool) {
+        if ids.is_empty() && !bridge {
             return;
         }
         let width = ui.available_width();
         let layout = crate::catalog_layout::CatalogLayout::new(ui.ctx().content_rect().width(), self.settings.icon_size);
         let (cols, card_w) = layout.columns(width);
-        for row in ids.chunks(cols) {
+        let mut rows = ids.chunks(cols).peekable();
+        while let Some(row) = rows.next() {
             let installed = row.iter().all(|id| self.is_installed(id));
             let height = match self.settings.icon_size {
                 crate::settings::IconSize::Large => 196.0,
@@ -841,7 +848,36 @@ impl LauncherUi {
                 let min = area.min + vec2(column as f32 * (card_w + layout.gap), 0.0);
                 self.card(ui, id, Rect::from_min_size(min, vec2(card_w, height)), layout.icon);
             }
-            ui.add_space((layout.gap - ui.spacing().item_spacing.y).max(0.0));
+            if rows.peek().is_none() && bridge && row.len() < cols {
+                let min = area.min + vec2(row.len() as f32 * (card_w + layout.gap), 0.0);
+                self.community_bridge(ui, Rect::from_min_size(min, vec2(card_w, height)));
+            }
+            if rows.peek().is_some() {
+                ui.add_space((16.0 - ui.spacing().item_spacing.y).max(0.0));
+            }
+        }
+        if bridge && ids.len().is_multiple_of(cols) {
+            if !ids.is_empty() {
+                ui.add_space(8.0);
+            }
+            let (area, _) = ui.allocate_exact_size(vec2(width, 176.0), Sense::hover());
+            self.community_bridge(ui, Rect::from_min_size(area.min, vec2(card_w, 176.0)));
+        }
+    }
+
+    pub(crate) fn community_bridge(&mut self, ui: &mut Ui, rect: Rect) {
+        let t = Tokens::get(ui.ctx());
+        let path = [rect.left_top(), rect.right_top(), rect.right_bottom(), rect.left_bottom(), rect.left_top()];
+        ui.painter().extend(egui::Shape::dashed_line(&path, t.hairline(), 4.0, 4.0));
+        let mut content = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(12.0)).layout(egui::Layout::top_down(egui::Align::Center)));
+        content.add_space(8.0);
+        if let Some(icon) = crate::icons::glyph("plus") {
+            content.add(egui::Image::new(icon).tint(t.muted).fit_to_exact_size(vec2(20.0, 20.0)));
+        }
+        content.strong(tl!("Add a community app"));
+        content.label(tl!("Browse community projects on craft.ing."));
+        if widgets::button(&mut content, tl!("Open Extensions"), Kind::Secondary, 0.0).clicked() {
+            self.set_page(Page::Extensions);
         }
     }
 

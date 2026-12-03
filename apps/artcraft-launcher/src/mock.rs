@@ -86,6 +86,8 @@ struct Announcement {
     title: String,
     body: String,
     unread: bool,
+    #[serde(rename = "targetRoute")]
+    target_route: String,
 }
 
 #[derive(Deserialize)]
@@ -362,6 +364,18 @@ pub fn run(path: &Path, route: Option<String>) -> Result<(), String> {
         },
         ..Settings::default()
     };
+    let notice_pages = fixture
+        .announcements
+        .iter()
+        .filter_map(|row| {
+            let page = match row.target_route.as_str() {
+                "/extensions/discover" => artcraft_launcher_ui_egui::Page::Extensions,
+                "/fonts" => artcraft_launcher_ui_egui::Page::Fonts,
+                _ => return None,
+            };
+            Some((row.id.clone(), page))
+        })
+        .collect();
     let announcements = fixture
         .announcements
         .into_iter()
@@ -431,6 +445,7 @@ pub fn run(path: &Path, route: Option<String>) -> Result<(), String> {
             ui.use_preview_catalog(&ids);
             ui.preview_font_library(fixture.fonts);
             ui.preview_extensions(catalog, installed);
+            ui.preview_notice_pages(notice_pages);
             Ok(Box::new(Preview(ui, route, Some(auto_update))))
         }),
     )
