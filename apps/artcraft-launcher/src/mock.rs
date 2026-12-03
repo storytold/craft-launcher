@@ -16,7 +16,19 @@ const PREVIEW_TIME: i64 = 1_796_256_000;
 struct Fixture {
     apps: Vec<Row>,
     announcements: Vec<Announcement>,
+    extensions: Vec<Extension>,
     settings: Preferences,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Extension {
+    id: String,
+    name: String,
+    tagline: String,
+    author: String,
+    works_with: Vec<String>,
+    installed: bool,
 }
 
 #[derive(Deserialize)]
@@ -136,7 +148,7 @@ impl Backend for PreviewBackend {
     }
 }
 
-struct Preview(LauncherUi);
+struct Preview(LauncherUi, Option<String>);
 struct PreviewHost;
 impl Host for PreviewHost {
     fn title_bar(&self) -> TitleBar {
@@ -152,6 +164,12 @@ impl eframe::App for Preview {
     }
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.0.logic(ctx, &mut PreviewHost);
+        if let Some(route) = self.1.take()
+            && let Err(error) = self.0.preview_route(ctx, &route)
+        {
+            eprintln!("ArtCraft Launcher: {error}");
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
     }
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         self.0.ui(ui, &mut PreviewHost);
@@ -159,7 +177,7 @@ impl eframe::App for Preview {
     }
 }
 
-pub fn run(path: &Path) -> Result<(), String> {
+pub fn run(path: &Path, route: Option<String>) -> Result<(), String> {
     let mut bytes = Vec::new();
     std::fs::File::open(path)
         .and_then(|file| file.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes))
@@ -185,6 +203,43 @@ pub fn run(path: &Path) -> Result<(), String> {
         })
         .collect();
     backend.events.push(Event::Notices { announcements, alerts: Vec::new() });
+    use artcraft_launcher_core::extensions::{CatalogPage, Compatibility, Listing, Publisher};
+    use artcraft_launcher_core::protocol::{McpAgents, McpClient, McpClientState};
+    let installed_count = backend.events.iter().filter(|e| matches!(e, Event::Detected { installed: Some(_), .. })).count();
+    backend.events.push(Event::Mcp {
+        agents: McpAgents {
+            flag_on: true,
+            enabled: true,
+            gateway_found: true,
+            apps: installed_count,
+            gateway: Some("craft-ai-mcp".into()),
+            clients: [(McpClient::ClaudeDesktop, "Claude"), (McpClient::Cursor, "Cursor")]
+                .into_iter()
+                .map(|(client, name)| McpClientState {
+                    client,
+                    name: name.into(),
+                    installed: true,
+                    added: client == McpClient::ClaudeDesktop,
+                    restartable: false,
+                })
+                .collect(),
+        },
+    });
+    let installed = fixture.extensions.iter().filter(|item| item.installed).map(|item| item.id.clone()).collect();
+    let catalog = CatalogPage {
+        next_offset: None,
+        items: fixture
+            .extensions
+            .into_iter()
+            .map(|item| Listing {
+                name: item.name,
+                summary: item.tagline,
+                path_slug: item.id,
+                namespace: Publisher { handle: String::new(), display_name: item.author },
+                compatibility: item.works_with.into_iter().map(|host| Compatibility { host }).collect(),
+            })
+            .collect(),
+    };
     let scratch = tempfile::tempdir().map_err(|error| error.to_string())?;
     let mut options = super::native_options(false, None);
     options.persist_window = false;
@@ -197,7 +252,8 @@ pub fn run(path: &Path) -> Result<(), String> {
             framework::install(&cc.egui_ctx, "artcraft-launcher-preview")?;
             let mut ui = LauncherUi::new(&cc.egui_ctx, Box::new(backend), settings);
             ui.use_preview_catalog(&ids);
-            Ok(Box::new(Preview(ui)))
+            ui.preview_extensions(catalog, installed);
+            Ok(Box::new(Preview(ui, route)))
         }),
     )
     .map_err(|error| error.to_string())

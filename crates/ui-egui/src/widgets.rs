@@ -943,6 +943,12 @@ pub fn more_menu<R>(ui: &mut Ui, app_name: &str, add_contents: impl FnOnce(&mut 
         ui.set_min_width(200.0);
         add_contents(ui)
     });
+    #[cfg(not(target_arch = "wasm32"))]
+    if ui.data(|d| d.get_temp::<String>(egui::Id::unique("preview-menu"))).as_deref() == Some(app_name) {
+        ui.data_mut(|d| d.remove::<String>(egui::Id::unique("preview-menu")));
+        egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&response));
+        ui.ctx().request_repaint();
+    }
     response.accessible_name(crate::i18n::fmt(tl!("More actions for {name}"), &[("name", app_name)]));
 }
 

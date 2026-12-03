@@ -401,6 +401,57 @@ impl LauncherUi {
         self.use_font_options(Options::new(Arc::new(catalog), Arc::new(NoStore), index));
     }
 
+    /// Select a documented visual-regression route in an isolated preview launcher.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn preview_route(&mut self, ctx: &egui::Context, route: &str) -> Result<(), String> {
+        use crate::settings_dialog::Category;
+        use crate::theme::ThemeChoice;
+        match route {
+            "/apps?theme=dark&view=medium" | "/apps?theme=light&view=medium" | "/apps?theme=dark&view=list" | "/apps?theme=light&view=list" => {
+                self.settings.theme = if route.contains("theme=light") { ThemeChoice::Light } else { ThemeChoice::Dark };
+                self.settings.view = if route.ends_with("view=list") { ViewMode::Table } else { ViewMode::Grid };
+            }
+            "/apps?origin=community" => self.origin_filter = Some(artcraft_launcher_core::catalog::AppKind::Community),
+            "/apps?search=txtur" => {
+                self.search = "txtur".into();
+                self.search_open = true;
+            }
+            "/apps?popover=announcements" => {
+                self.bell_new = self.announcements.iter().filter(|n| !self.settings.read_notices.contains(&n.id)).map(|n| n.id.clone()).collect();
+                self.bell_open = true;
+            }
+            "/apps?menu=photocraft" => {
+                ctx.data_mut(|d| d.insert_temp(egui::Id::unique("preview-menu"), "PhotoCraft".to_owned()));
+            }
+            "/apps/photocraft/overview" | "/apps/photocraft/downloading" => {
+                self.detail = Some("photocraft".into());
+                if route.ends_with("/downloading")
+                    && let Some(entry) = self.entry_mut("photocraft")
+                {
+                    entry.job = Some(artcraft_launcher_core::protocol::JobPhase::Downloading { done: 127_926_272, total: 327_155_712 });
+                }
+            }
+            "/settings/appearance" | "/settings/ai-agents" | "/settings/advanced?modal=nightly-opt-in" => {
+                self.dialog = Some(Dialog::Settings);
+                self.settings_category = if route.ends_with("appearance") {
+                    Category::Appearance
+                } else if route.ends_with("ai-agents") {
+                    Category::Agents
+                } else {
+                    self.open_nightly_consent(egui::Id::unique("preview-nightly"));
+                    Category::Advanced
+                };
+            }
+            "/fonts?view=grid" => self.set_page(Page::Fonts),
+            "/extensions/discover" | "/extensions/installed" => {
+                self.set_page(Page::Extensions);
+                self.extensions.installed_only = route.ends_with("installed");
+            }
+            _ => return Err(format!("Unknown preview route {route}")),
+        }
+        Ok(())
+    }
+
     /// Moves the UI to another window's context: fonts, image loaders, the theme and the animation
     /// timings belong to a context, and toasts and the next look at the OS's animation setting are
     /// timed on its clock.

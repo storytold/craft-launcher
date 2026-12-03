@@ -43,7 +43,9 @@ fn main() -> ExitCode {
     logging::install_panic_hook();
     let mut cli = std::env::args_os().skip(1);
     if cli.any(|arg| arg == "--mock-state") {
-        let result = cli.next().ok_or_else(|| "--mock-state needs a fixture path".to_string()).and_then(|path| mock::run(Path::new(&path)));
+        let result = cli.next().ok_or_else(|| "--mock-state needs a fixture path".to_string()).and_then(|path| {
+            mock::run(Path::new(&path), cli.find(|arg| arg == "--mock-route").and_then(|_| cli.next()).and_then(|r| r.into_string().ok()))
+        });
         return match result {
             Ok(()) => ExitCode::SUCCESS,
             Err(message) => {
