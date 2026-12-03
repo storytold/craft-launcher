@@ -49,10 +49,10 @@
 	Downloading {done} of {total}	הורדת {done} מתוך {total}
 	Downloading…	הורדה…
 	Reconnecting…	התחברות מחדש…
-	Verifying…	מאמת…
+	Verifying…	אימות…
 	Installing, then restarting…	התקנה והפעלה מחדש…
 	Installing…	התקנה…
-	Removing…	מסיר…
+	Removing…	הסרה…
 	Pause download	השהיית הורדה
 	Cancel download	ביטול הורדה
 	Resume download	המשך הורדה
@@ -87,7 +87,7 @@
 	Only when I ask	רק כשאני מבקש
 	Automatically download and install updates	הורדה והתקנה אוטומטית של עדכונים
 	Ask for permission once when updating all apps	בקשת אישור פעם אחת בעת עדכון כל היישומים
-	Notify me when an installed app has an update	עדכון אותי כשיש עדכון ליישום מותקן
+	Notify me when an installed app has an update	שליחת התראה כשיש עדכון ליישום מותקן
 	Include pre-releases (betas and release candidates)	הכללת גרסאות קדם-שחרור (בטא ומועמדות לשחרור)
 	Installing on Linux	התקנה בלינוקס
 	Installing on Windows	התקנה ב-Windows
@@ -133,10 +133,10 @@
 	Hide App	הסתרת יישום
 	Unhide App	ביטול הסתרת יישום
 	Hidden Apps	יישומים מוסתרים
-	Apps you hid	יישומים שהסתרת
+	Apps you hid	יישומים שהוסתרו
 	Checked {ago} · using {sources}	נבדק {ago} · באמצעות {sources}
 	{a} and {b}	{a} ו-{b}
-	Join the Discord	הצטרפו ל-Discord
+	Join the Discord	הצטרפות ל-Discord
 	Learn more	מידע נוסף
 	Minimize	מזעור
 	Maximize	הגדלה
@@ -207,7 +207,7 @@ month	Dec	דצמ׳
 	Installing for {platform}	התקנה עבור {platform}
 	Downloads for {platform}	הורדות עבור {platform}
 	No downloads for this system	אין הורדות עבור מערכת זו
-	Join the ArtCraft community on Discord	הצטרפו לקהילת ArtCraft ב-Discord
+	Join the ArtCraft community on Discord	הצטרפות לקהילת ArtCraft ב-Discord
 	ArtCraft on {name}	ArtCraft ב-{name}
 	Couldn't open {name}: {e}	לא ניתן לפתוח את {name}: {e}
 	Download cancelled	ההורדה בוטלה
@@ -241,7 +241,7 @@ month	Dec	דצמ׳
 	Like {name}	כמו {name}
 	{done} of {total}	{done} מתוך {total}
 	Downloading	הורדה
-	Verifying checksum…	מאמת סכום ביקורת…
+	Verifying checksum…	אימות סכום ביקורת…
 	Resume	המשך
 	{done} of {total} downloaded	{done} מתוך {total} הורדו
 	{done} downloaded	{done} הורדו
@@ -266,7 +266,7 @@ month	Dec	דצמ׳
 	{name} {v} is available	{name} {v} זמין
 	{count} updates are available	{count} עדכונים זמינים
 	These notes weren't fetched (GitHub's request limit was reached). They're on the release page.	הערות אלו לא נטענו (מגבלת הבקשות של GitHub הושגה). הן זמינות בדף הגרסה.
-	When on, opening the launcher from the menu bar brings its window to the desktop you're on. When off, macOS switches you to the desktop the window was on.	כאשר אפשרות זו פעילה, פתיחת המשגר משורת התפריטים מביאה את החלון שלו לשולחן העבודה הנוכחי. כאשר היא כבויה, macOS מעבירה אותך לשולחן העבודה שבו החלון נמצא.
+	When on, opening the launcher from the menu bar brings its window to the desktop you're on. When off, macOS switches you to the desktop the window was on.	כאשר אפשרות זו פעילה, פתיחת המשגר משורת התפריטים מביאה את החלון שלו לשולחן העבודה הנוכחי. כאשר היא כבויה, macOS עוברת לשולחן העבודה שבו החלון נמצא.
 	Couldn't change the login item: {e}	לא ניתן לשנות את פריט ההפעלה בכניסה: {e}
 column	App	יישום
 column	Installed	מותקנת
@@ -337,7 +337,7 @@ filter	Installed	מותקנים
 	Check for Updates	בדיקת עדכונים
 	Visit getartcraft.com	מעבר אל getartcraft.com
 	ArtCraft on GitHub	ArtCraft ב-GitHub
-	Join the ArtCraft Discord	הצטרפו ל-Discord של ArtCraft
+	Join the ArtCraft Discord	הצטרפות ל-Discord של ArtCraft
 	App details	פרטי היישום
 	More actions for {name}	פעולות נוספות עבור {name}
 	Close (Esc)	סגירה (Esc)
@@ -504,7 +504,7 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.	ערוץ הפיתוח מתעדכן אוטומטית בכל לילה בקוד העדכני ביותר. {warning} לעבודה חשובה מומלץ להשתמש בערוץ היציב.
 	It may have bugs, performance and stability issues, and unfinished work.	הוא עשוי לכלול תקלות, בעיות ביצועים ויציבות ועבודה שטרם הושלמה.
 	Go back to {version}?	לחזור אל {version}?
-	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.	{app} {installed} אינה מפורסמת, ולכן אם החזרה אל {chosen} תיכשל, המשגר יתקין מחדש את {fallback} במקום זאת. זו כנראה הגרסה הקיימת אצלך.
+	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.	{app} {installed} אינה מפורסמת, ולכן אם החזרה אל {chosen} תיכשל, המשגר יתקין מחדש את {fallback} במקום זאת. זו כנראה הגרסה המותקנת.
 	Go back	חזרה
 	{app} {version} isn't published any more, so it couldn't be put back if going back fails.	{app} {version} אינה מפורסמת עוד, ולכן לא ניתן יהיה לשחזר אותה אם החזרה תיכשל.
 	Going back to an older version of {app} isn't available for this kind of install yet.	חזרה לגרסה ישנה יותר של {app} עדיין אינה זמינה לסוג התקנה זה.
@@ -543,3 +543,53 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Available in Developer Builds	זמין בגרסאות פיתוח
 	Nightly only	Nightly בלבד
 stencilcraft	Vinyl, stencil and laser cut studio	סטודיו לחיתוך ויניל, שבלונות ולייזר
+	About this app	אודות יישום זה
+	Actions	פעולות
+	Add a community app	הוספת יישום קהילה
+	All apps	כל היישומים
+	App access	גישת יישומים
+	Browse community projects on craft.ing.	עיון בפרויקטי קהילה באתר craft.ing.
+	Change icon	שינוי סמל
+	Close matches for “{query}”	התאמות קרובות עבור “{query}”
+	Comfortable	מרווח
+	Comfortable gives controls more room.	תצוגה מרווחת מעניקה יותר מרווח לפקדים.
+	Compact	צפוף
+	Custom app icons	סמלי יישומים מותאמים אישית
+	Density	צפיפות
+	Description	תיאור
+	Extensions	הרחבות
+	Follow the system or choose a mode.	התאמה למערכת או בחירת מצב.
+	General	כללי
+	Icon size	גודל סמל
+	Installation	התקנה
+	Large	גדול
+	Launcher color palette.	ערכת הצבעים של המשגר.
+	Manage	ניהול
+	Mark all read	סימון הכול כנקרא
+	Medium	בינוני
+	Mode	מצב
+	No stable release	אין גרסה יציבה
+	Open Extensions	פתיחת הרחבות
+	Overview	סקירה כללית
+	Preview	תצוגה מקדימה
+	Publisher	מפרסם
+	Reset icon	איפוס סמל
+	Retry	ניסיון חוזר
+	Scales interface text.	שינוי קנה המידה של טקסט הממשק.
+	Search apps, fonts, extensions	חיפוש יישומים, גופנים והרחבות
+	Set icon	הגדרת סמל
+	Sets the app icon size on catalog cards.	קביעת גודל סמל היישום בכרטיסי הקטלוג.
+	Small	קטן
+	Sort available: {order}	מיון זמין: {order}
+	Storage	אחסון
+	Text size	גודל טקסט
+	Theme	ערכת נושא
+	Unread	לא נקראו
+	Update all	עדכון הכול
+	View	תצוגה
+	View announcement	הצגת הודעה
+	What's Changed	מה השתנה
+	{count} downloads · {size}	{count} הורדות · {size}
+	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ מעבר   Enter פתיחה   Esc סגירה
+loopcraft	Pattern-based music workstation	תחנת עבודה מוזיקלית מבוססת תבניות
+notecraft	Notes, notebooks and canvas pages	הערות, מחברות ודפי קנבס

@@ -59,6 +59,15 @@ pub trait Host {
     fn reduce_motion(&self) -> bool {
         false
     }
+    fn load_app_icon(&self, _app: &artcraft_launcher_core::CraftApp) -> Result<Option<egui::ColorImage>, String> {
+        Ok(None)
+    }
+    fn change_app_icon(&mut self, _app: &artcraft_launcher_core::CraftApp) -> Result<Option<egui::ColorImage>, String> {
+        Ok(None)
+    }
+    fn reset_app_icon(&mut self, _app: &artcraft_launcher_core::CraftApp) -> Result<(), String> {
+        Ok(())
+    }
     fn pick_folder(&mut self, _initial: Option<&str>) -> Option<String> {
         None
     }
@@ -85,6 +94,7 @@ pub enum Page {
     Apps,
     /// Craft Font Manager (desktop only).
     Fonts,
+    Extensions,
 }
 
 pub(crate) struct Toast {
@@ -207,10 +217,17 @@ pub struct LauncherUi {
     /// The bell's panel is open.
     pub(crate) bell_open: bool,
     /// Announcements that were unread when the panel opened: they keep a dot while it is open.
+    pub(crate) bell_unread_only: bool,
+    pub(crate) notice_pages: std::collections::BTreeMap<String, Page>,
     pub(crate) bell_new: std::collections::BTreeSet<String>,
     /// Alerts from the signed notices file, shown as popups until acknowledged.
     pub(crate) alerts: Vec<artcraft_launcher_core::notices::Notice>,
+    pub(crate) extensions: crate::extensions::Extensions,
     pub(crate) search: String,
+    pub(crate) search_open: bool,
+    pub(crate) search_focused: bool,
+    pub(crate) search_index: usize,
+    pub(crate) origin_filter: Option<artcraft_launcher_core::catalog::AppKind>,
     pub(crate) toasts: Vec<Toast>,
     pub(crate) dialog: Option<Dialog>,
     /// Release-note text scale for this session, independent of the main UI zoom.
@@ -221,8 +238,10 @@ pub struct LauncherUi {
     pub(crate) detail_shown: Option<String>,
     /// Which screenshot the drawer shows.
     pub(crate) detail_shot: usize,
+    pub(crate) settings_category: crate::settings_dialog::Category,
     /// The screenshot is enlarged over the whole window.
     pub(crate) detail_zoom: bool,
+    pub(crate) detail_tab: crate::details::DetailTab,
     /// The details pictures the backend has sent (or been asked for), by app and picture key.
     pub(crate) pictures: std::collections::HashMap<(String, String), crate::details::Picture>,
     started: bool,
@@ -236,6 +255,7 @@ pub struct LauncherUi {
     /// Fonts registered with `set_fonts` only exist from the next frame on; drawing with the named
     /// weights before then would abort.
     fonts_ready: bool,
+    custom_icons_loaded: bool,
     /// The CJK language whose system font is installed, if any.
     /// Set when such a language comes into use, then kept for the session.
     pub(crate) cjk_font: Option<crate::i18n::Lang>,
@@ -309,6 +329,7 @@ impl LauncherUi {
     pub fn new(ctx: &egui::Context, backend: Box<dyn Backend>, settings: Settings) -> Self {
         let lang = effective_lang(&settings.language);
         let cjk_font = lang.needs_cjk_font().then_some(lang);
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("launcher-text-size"), settings.text_scale_pct.unwrap_or(100).clamp(90, 125)));
         theme::install_fonts(ctx, cjk_font);
         egui_extras::install_image_loaders(ctx);
         let caps = backend.capabilities();
@@ -342,16 +363,25 @@ impl LauncherUi {
             restart_requested: false,
             announcements: Vec::new(),
             bell_open: false,
+            bell_unread_only: true,
+            notice_pages: Default::default(),
             bell_new: std::collections::BTreeSet::new(),
             alerts: Vec::new(),
+            extensions: Default::default(),
             search: String::new(),
+            search_open: false,
+            search_focused: false,
+            search_index: 0,
+            origin_filter: None,
             toasts: Vec::new(),
             dialog: None,
             notes_zoom: 1.0,
             detail: None,
             detail_shown: None,
             detail_shot: 0,
+            settings_category: Default::default(),
             detail_zoom: false,
+            detail_tab: Default::default(),
             pictures: std::collections::HashMap::new(),
             started: false,
             applied_theme: None,
@@ -359,6 +389,7 @@ impl LauncherUi {
             motion_recheck: 0.0,
             applied_motion: None,
             fonts_ready: false,
+            custom_icons_loaded: false,
             cjk_font,
             sent_options: None,
             sent_order: Vec::new(),
@@ -379,13 +410,88 @@ impl LauncherUi {
         }
     }
 
+    /// Known in-launcher destinations attached to notices in the isolated preview.
+    pub fn preview_notice_pages(&mut self, pages: std::collections::BTreeMap<String, Page>) {
+        self.notice_pages = pages;
+    }
+    /// Limit a preview session to its fixture's app IDs and use a font catalogue without a system installer.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn use_preview_catalog(&mut self, ids: &[String]) {
+        use craft_font_manager::{Catalog, FontEnv, Options, craft_font_catalog::Os, store::NoStore};
+        use std::sync::Arc;
+        self.entries.retain(|e| ids.iter().any(|id| id == e.app.id));
+        self.entries.sort_by_key(|e| ids.iter().position(|id| id == e.app.id));
+        let catalog = Catalog::new(FontEnv { os: Os::None, ..Default::default() }).with_font_service(false);
+        let index = craft_font_manager::index::bundled().map_err(|error| error.to_string());
+        self.use_font_options(Options::new(Arc::new(catalog), Arc::new(NoStore), index));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn preview_download_labels(&mut self, labels: &std::collections::BTreeMap<String, String>) {
+        for entry in &mut self.entries {
+            entry.downloads_label = labels.get(entry.app.id).cloned();
+        }
+    }
+
+    /// Select a documented visual-regression route in an isolated preview launcher.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn preview_route(&mut self, ctx: &egui::Context, route: &str) -> Result<(), String> {
+        use crate::settings_dialog::Category;
+        use crate::theme::ThemeChoice;
+        match route {
+            "/apps?theme=dark&view=medium" | "/apps?theme=light&view=medium" | "/apps?theme=dark&view=list" | "/apps?theme=light&view=list" => {
+                self.settings.theme = if route.contains("theme=light") { ThemeChoice::Light } else { ThemeChoice::Dark };
+                self.settings.view = if route.ends_with("view=list") { ViewMode::Table } else { ViewMode::Grid };
+            }
+            "/apps?origin=community" => self.origin_filter = Some(artcraft_launcher_core::catalog::AppKind::Community),
+            "/apps?search=txtur" => {
+                self.search = "txtur".into();
+                self.search_open = true;
+            }
+            "/apps?popover=announcements" => {
+                self.bell_new = self.announcements.iter().filter(|n| !self.settings.read_notices.contains(&n.id)).map(|n| n.id.clone()).collect();
+                self.bell_open = true;
+            }
+            "/apps?menu=photocraft" => {
+                ctx.data_mut(|d| d.insert_temp(egui::Id::unique("preview-menu"), "PhotoCraft".to_owned()));
+            }
+            "/apps/photocraft/overview" | "/apps/photocraft/downloading" => {
+                self.detail = Some("photocraft".into());
+                if route.ends_with("/downloading")
+                    && let Some(entry) = self.entry_mut("photocraft")
+                {
+                    entry.job = Some(artcraft_launcher_core::protocol::JobPhase::Downloading { done: 127_926_272, total: 327_155_712 });
+                }
+            }
+            "/settings/appearance" | "/settings/ai-agents" | "/settings/advanced?modal=nightly-opt-in" => {
+                self.dialog = Some(Dialog::Settings);
+                self.settings_category = if route.ends_with("appearance") {
+                    Category::Appearance
+                } else if route.ends_with("ai-agents") {
+                    Category::Agents
+                } else {
+                    self.open_nightly_consent(egui::Id::unique("preview-nightly"));
+                    Category::Advanced
+                };
+            }
+            "/fonts?view=grid" => self.set_page(Page::Fonts),
+            "/extensions/discover" | "/extensions/installed" => {
+                self.set_page(Page::Extensions);
+                self.extensions.installed_only = route.ends_with("installed");
+            }
+            _ => return Err(format!("Unknown preview route {route}")),
+        }
+        Ok(())
+    }
+
     /// Moves the UI to another window's context: fonts, image loaders, the theme and the animation
     /// timings belong to a context, and toasts and the next look at the OS's animation setting are
     /// timed on its clock.
     pub fn attach(&mut self, ctx: &egui::Context) {
-        theme::install_fonts(ctx, self.cjk_font);
+        self.apply_text_scale(ctx);
         egui_extras::install_image_loaders(ctx);
         self.fonts_ready = false;
+        self.custom_icons_loaded = false;
         self.applied_theme = None;
         self.applied_motion = None;
         self.motion_recheck = 0.0;
@@ -412,7 +518,13 @@ impl LauncherUi {
     }
 
     /// The interface zoom.
-    fn zoom(&self, ctx: &egui::Context) -> f32 {
+    pub(crate) fn apply_text_scale(&mut self, ctx: &egui::Context) {
+        let percent = self.settings.text_scale_pct.unwrap_or(100).clamp(90, 125);
+        ctx.data_mut(|data| data.insert_temp(egui::Id::unique("launcher-text-size"), percent));
+        theme::install_fonts(ctx, self.cjk_font);
+    }
+
+    pub(crate) fn zoom(&self, ctx: &egui::Context) -> f32 {
         #[cfg(not(target_arch = "wasm32"))]
         let zoom = self.framework.zoom.unwrap_or_else(|| ctx.zoom_factor());
         #[cfg(target_arch = "wasm32")]
@@ -421,7 +533,7 @@ impl LauncherUi {
     }
 
     /// Sets the interface zoom: on the desktop the runtime writes it to the context as the next frame starts.
-    fn set_zoom(&mut self, ctx: &egui::Context, zoom: f32) {
+    pub fn set_zoom(&mut self, ctx: &egui::Context, zoom: f32) {
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.framework.zoom = Some(zoom);
@@ -647,6 +759,22 @@ impl LauncherUi {
 
     /// Non-drawing work: runs every frame and also while the window is hidden in the tray.
     pub fn logic(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
+        if !self.custom_icons_loaded {
+            self.custom_icons_loaded = true;
+            let mut failures = Vec::new();
+            for entry in &self.entries {
+                if entry.app.kind == artcraft_launcher_core::catalog::AppKind::Official {
+                    match host.load_app_icon(entry.app) {
+                        Ok(Some(image)) => crate::icons::set_custom(ctx, entry.app.id, Some(image)),
+                        Err(message) => failures.push(format!("{}: {message}", entry.app.name)),
+                        Ok(None) => {}
+                    }
+                }
+            }
+            if !failures.is_empty() {
+                self.toast(failures.join("\n"), true);
+            }
+        }
         // Messages made here (toasts, alerts) are drawn later, so use the language the UI can
         // actually show: English where the system has no CJK face for the preference.
         set_current(effective_lang(&self.settings.language));
@@ -754,6 +882,9 @@ impl LauncherUi {
             Event::Paused { app, download } => {
                 if let Some(e) = self.entry_mut(&app) {
                     e.paused = download;
+                    if download.is_none() {
+                        e.interrupted = false;
+                    }
                 }
                 false
             }
@@ -836,6 +967,7 @@ impl LauncherUi {
             }
         } else if let Some(e) = self.entry_mut(&app) {
             e.job = Some(phase);
+            e.interrupted = false;
         }
     }
 
@@ -846,6 +978,7 @@ impl LauncherUi {
         let last = if launcher { self.launcher_job.take() } else { self.entry(&app).and_then(|e| e.job) };
         if let Some(e) = self.entry_mut(&app) {
             e.job = None;
+            e.interrupted = matches!(&result, Err(reason) if reason == artcraft_launcher_core::protocol::PAUSED_BY_CONNECTION);
         }
         let kept = self.entry(&app).is_some_and(|e| e.ready);
         // A paused job is resumed by the same request, so the request is kept: every pause
@@ -1089,43 +1222,71 @@ impl LauncherUi {
 
         // The bars' separator lines are the hairlines under the header and over the footer.
         egui::Panel::top("header")
-            .frame(egui::Frame::new().fill(tokens.bg))
-            .exact_size(crate::views::HEADER_H)
+            .frame(egui::Frame::new().fill(tokens.top_bar))
+            .exact_size(crate::views::header_height(&ctx))
             .resizable(false)
             .show(ui, |ui| self.header(ui, host.title_bar()));
         let footer_padding = if self.nightly.active && ui.available_width() < 360.0 { 8 } else { 20 };
-        let footer = egui::Panel::bottom("footer")
-            .frame(egui::Frame::new().fill(tokens.bg).inner_margin(egui::Margin::symmetric(footer_padding, 0)))
-            .exact_size(crate::views::FOOTER_H)
-            .resizable(false)
-            .show(ui, |ui| self.footer(ui));
+        let show_footer = !crate::views::wide_header(&ctx) || self.nightly.active || self.checking;
+        let footer = show_footer
+            .then(|| {
+                egui::Panel::bottom("footer")
+                    .frame(egui::Frame::new().fill(tokens.bg).inner_margin(egui::Margin::symmetric(footer_padding, 0)))
+                    .exact_size(crate::views::FOOTER_H)
+                    .resizable(false)
+                    .show(ui, |ui| self.footer(ui))
+                    .inner
+            })
+            .flatten();
         egui::CentralPanel::default().frame(egui::Frame::new().fill(tokens.bg)).show(ui, |ui| {
-            // The Pre-Release channel has its own page; Apps and Fonts belong to Stable.
-            if self.nightly.active {
+            let room = ui.available_rect_before_wrap();
+            let layout = crate::catalog_layout::CatalogLayout::new(room.width(), self.settings.icon_size);
+            let settings_page = crate::views::wide_header(&ctx) && matches!(self.dialog, Some(Dialog::Settings));
+            let width = if settings_page { layout.rail.min(1360.0) } else { layout.rail };
+            let rail = egui::Rect::from_center_size(room.center(), egui::vec2(width, room.height()));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(rail), |ui| {
+                if settings_page {
+                    ui.add_space(20.0);
+                    let dismiss = self.settings_categories(ui, host);
+                    if dismiss || (!self.nightly.consent_open && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))) {
+                        self.dialog = None;
+                    }
+                    return;
+                }
+                // The Pre-Release channel has its own page; Apps and Fonts belong to Stable.
+                if self.nightly.active {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    self.fonts.hidden();
+                    egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top: 24, bottom: 0 }).show(ui, |ui| {
+                        ui.add_space(12.0);
+                        self.nightly_page(ui);
+                    });
+                    return;
+                }
+                let library_page = self.page != Page::Apps && crate::views::wide_header(ui.ctx());
+                if !library_page {
+                    egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top: 24, bottom: 0 }).show(ui, |ui| self.toolbar(ui));
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                if self.page == Page::Fonts {
+                    egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top: 24, bottom: 0 }).show(ui, |ui| {
+                        let language = drawable_lang(&self.settings.language, self.cjk_font).code();
+                        self.fonts.ui(ui, &self.framework.host, &mut self.settings.fonts, language);
+                    });
+                    return;
+                }
                 #[cfg(not(target_arch = "wasm32"))]
                 self.fonts.hidden();
-                egui::Frame::new().inner_margin(egui::Margin { left: 20, right: 20, top: 18, bottom: 0 }).show(ui, |ui| {
-                    ui.add_space(12.0);
-                    self.nightly_page(ui);
-                });
-                return;
-            }
-            egui::Frame::new().inner_margin(egui::Margin { left: 20, right: 20, top: 18, bottom: 0 }).show(ui, |ui| self.toolbar(ui));
-            #[cfg(not(target_arch = "wasm32"))]
-            if self.page == Page::Fonts {
-                egui::Frame::new().inner_margin(egui::Margin { left: 20, right: 20, top: 18, bottom: 0 }).show(ui, |ui| {
-                    let language = drawable_lang(&self.settings.language, self.cjk_font).code();
-                    self.fonts.ui(ui, &self.framework.host, &mut self.settings.fonts, language);
-                });
-                return;
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            self.fonts.hidden();
-            ui.add_space(18.0);
-            egui::Frame::new().inner_margin(egui::Margin::symmetric(20, 0)).show(ui, |ui| self.apps_page(ui));
+                ui.add_space(if library_page { 24.0 } else { 18.0 });
+                if self.page == Page::Extensions {
+                    self.extensions.show(ui, self.backend.as_ref());
+                } else {
+                    self.apps_page(ui);
+                }
+            });
         });
         // Draw the popup over the page but let any modal that opened this frame take precedence.
-        self.nightly_check_details_popup(&ctx, footer.inner);
+        self.nightly_check_details_popup(&ctx, footer);
         self.details_drawer(&ctx);
         self.dialogs(&ctx, host);
         self.nightly_consent_modal(&ctx);
@@ -1172,8 +1333,24 @@ impl LauncherUi {
         self.page
     }
 
+    /// Supply a read-only local catalog and installed inventory for a deterministic preview.
+    pub fn preview_extensions(&mut self, catalog: artcraft_launcher_core::extensions::CatalogPage, installed: Vec<String>) {
+        self.extensions.fixture(catalog, installed);
+    }
+
     pub fn set_page(&mut self, page: Page) {
-        self.page = if cfg!(target_arch = "wasm32") { Page::Apps } else { page };
+        self.page = if cfg!(target_arch = "wasm32") && page == Page::Fonts { Page::Apps } else { page };
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn preview_font_library(&mut self, families: Vec<crate::font_grid::LibraryFamily>) {
+        self.settings.fonts.favourites = families.iter().filter(|f| f.favourite).map(|f| f.family.clone()).collect();
+        self.fonts.grid.fixture(families);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn preview_font_faces(&mut self, specimens: impl IntoIterator<Item = (&'static str, &'static [u8])>) {
+        self.fonts.grid.specimens = specimens.into_iter().map(|(family, bytes)| (family.to_string(), bytes)).collect();
     }
 
     /// Builds the Fonts page from `options` instead of the user's fonts and font store (tests).
@@ -1211,7 +1388,7 @@ impl LauncherUi {
     /// The ids to show, filtered and sorted. Pinned apps stay first in the user's pin order;
     /// the active sort (and the grid's installed / not-installed split) applies only to the rest.
     pub(crate) fn visible_ids(&self) -> Vec<&'static str> {
-        let needle = self.search.trim().to_lowercase();
+        let needle = if self.search_open { String::new() } else { self.search.trim().to_lowercase() };
         let mut list: Vec<(usize, &AppEntry)> = self
             .entries
             .iter()
@@ -1219,8 +1396,11 @@ impl LauncherUi {
             .filter(|(_, e)| {
                 self.in_filter(e, self.settings.filter)
                     && !(self.settings.hide_community_apps && e.app.kind == artcraft_launcher_core::catalog::AppKind::Community)
+                    && (self.settings.hide_community_apps || self.origin_filter.is_none_or(|kind| kind == e.app.kind))
                     && self.platform.is_none_or(|p| e.app.runs_on(p.os))
-                    && (needle.is_empty() || e.app.name.to_lowercase().contains(&needle) || e.app.tagline.to_lowercase().contains(&needle))
+                    && (needle.is_empty()
+                        || crate::views::search_rank(e.app.name, &needle).is_some()
+                        || e.app.tagline.to_lowercase().contains(&needle))
             })
             .collect();
         let platform = self.platform;
@@ -1310,10 +1490,6 @@ impl LauncherUi {
             (false, true) => Some(Origin::GitHub.label().to_string()),
             (false, false) => None,
         }
-    }
-
-    pub(crate) fn count(&self, filter: Filter) -> usize {
-        self.entries.iter().filter(|e| self.in_filter(e, filter)).count()
     }
 
     /// Whether `entry` has no stable release (and is not installed on Stable), so it is
@@ -1442,6 +1618,53 @@ mod tests {
         let ctx = egui::Context::default();
         crate::framework::install_headless(&ctx);
         (LauncherUi::new(&ctx, Box::new(backend), settings), sent, ctx)
+    }
+
+    #[test]
+    fn design_transfer_transitions_follow_backend_events() {
+        use crate::model::TransferState::*;
+        use artcraft_launcher_core::protocol::{PAUSED_BY_CONNECTION, PausedDownload};
+        let (mut launcher, _, _) = launcher();
+        let id = "photocraft";
+        let app = || id.to_owned();
+        let downloading = || Event::Progress { app: app(), phase: JobPhase::Downloading { done: 25, total: 100 } };
+        let paused = || Event::Paused { app: app(), download: Some(PausedDownload { done: 25, total: 100 }) };
+        let end = |reason: &str| Event::JobFinished { app: app(), result: Err(reason.into()) };
+        let state = |ui: &LauncherUi| ui.entry(id).unwrap().transfer_state();
+        assert_eq!(state(&launcher), Available);
+        launcher.handle(downloading());
+        assert_eq!(state(&launcher), Downloading);
+        launcher.handle(paused());
+        launcher.handle(end(PAUSED));
+        assert_eq!(state(&launcher), Paused);
+        launcher.handle(downloading());
+        assert_eq!(state(&launcher), Downloading);
+        launcher.handle(paused());
+        launcher.handle(end(PAUSED_BY_CONNECTION));
+        assert_eq!(state(&launcher), Interrupted);
+        launcher.handle(downloading());
+        assert_eq!(state(&launcher), Downloading);
+        launcher.handle(Event::Paused { app: app(), download: None });
+        launcher.handle(end(CANCELLED));
+        assert_eq!(state(&launcher), Available);
+        launcher.handle(downloading());
+        launcher.handle(Event::Progress { app: app(), phase: JobPhase::Installing });
+        assert_eq!(state(&launcher), Installing);
+        launcher.handle(Event::Detected {
+            app: app(),
+            installed: Some(artcraft_launcher_core::Installed {
+                version: None,
+                source: artcraft_launcher_core::InstallSource::Msi,
+                location: String::new(),
+                package: None,
+                externally_managed: false,
+                origin: None,
+                installation: None,
+            }),
+        });
+        launcher.handle(Event::JobFinished { app: app(), result: Ok(String::new()) });
+        assert_eq!(state(&launcher), Ready);
+        assert_eq!(launcher.entry(id).unwrap().transfer_progress(), None);
     }
 
     /// One `run_ui` pass at a chosen input time, exactly like the native shell's callback order.
@@ -1882,6 +2105,10 @@ mod tests {
             from: artcraft_launcher_core::protocol::Origin::ArtCraftApi,
         });
         assert!(ui.visible_ids().contains(&"soundcraft"));
+
+        let local = ui.entry("soundcraft").expect("installed app");
+        assert_eq!(crate::card_parts::strip_version(local, &AppStatus::Installed, None), vec![("No stable release".into(), false)]);
+        assert_eq!(local.installed_label().as_deref(), Some("0.1.0"));
 
         // Community app without a separate Nightly channel stays visible as "Coming soon".
         ui.handle(Event::Latest {

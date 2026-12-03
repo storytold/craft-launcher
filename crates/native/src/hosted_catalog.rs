@@ -57,33 +57,42 @@ pub fn load_once(http: Option<&Http>, paths: &Paths) {
                 if artcraft_launcher_core::catalog::app_icon_png(id).is_some_and(|b| valid_icon(b, digest)) {
                     continue;
                 }
-                let saved = cache.with_file_name(format!("catalog-icon-{digest}.png"));
-                let icon = read_capped(&saved, MAX_ICON_BYTES).filter(|b| valid_icon(b, digest)).or_else(|| {
-                    if !network_available {
-                        return None;
-                    }
-                    let bytes = match http?.get_catalog_bytes(url, MAX_ICON_BYTES) {
-                        Ok(bytes) => bytes?,
-                        Err(_) => {
-                            network_available = false;
-                            return None;
-                        }
-                    };
-                    if !valid_icon(&bytes, digest) {
-                        return None;
-                    }
-                    if let Err(why) = write_atomic(&saved, &bytes) {
-                        log::warn!("could not cache catalog icon: {why}");
-                    }
-                    Some(bytes)
-                });
-                if let Some(icon) = icon {
+                if let Some(icon) = fetch_cached_icon(http, &cache, "catalog-icon", url, digest, &mut network_available) {
                     icons.insert(id.to_string(), icon);
                 }
             }
-            catalog.activate(icons);
+            let mut nightly_icons = HashMap::new();
+            for (id, url, digest) in catalog.nightly_icons() {
+                if let Some(icon) = fetch_cached_icon(http, &cache, "catalog-nightly-icon", url, digest, &mut network_available) {
+                    nightly_icons.insert(id.to_string(), icon);
+                }
+            }
+            catalog.activate_with_nightly_icons(icons, nightly_icons);
         }
     });
+}
+
+fn fetch_cached_icon(http: Option<&Http>, cache: &Path, prefix: &str, url: &str, digest: &str, network_available: &mut bool) -> Option<Vec<u8>> {
+    let saved = cache.with_file_name(format!("{prefix}-{digest}.png"));
+    read_capped(&saved, MAX_ICON_BYTES).filter(|b| valid_icon(b, digest)).or_else(|| {
+        if !*network_available {
+            return None;
+        }
+        let bytes = match http?.get_catalog_bytes(url, MAX_ICON_BYTES) {
+            Ok(bytes) => bytes?,
+            Err(_) => {
+                *network_available = false;
+                return None;
+            }
+        };
+        if !valid_icon(&bytes, digest) {
+            return None;
+        }
+        if let Err(why) = write_atomic(&saved, &bytes) {
+            log::warn!("could not cache {prefix}: {why}");
+        }
+        Some(bytes)
+    })
 }
 
 fn saved_catalog(path: &Path) -> Option<VerifiedCatalog> {
@@ -106,6 +115,31 @@ fn read_capped(path: &Path, max: usize) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fetch_cached_icon_reads_valid_disk_cache_and_rejects_tampered_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("launcher-catalog.json");
+        let png = artcraft_launcher_core::catalog::app_icon_png("photocraft").unwrap();
+        let digest = {
+            use sha2::{Digest, Sha256};
+            format!("{:x}", Sha256::digest(png))
+        };
+        let saved = cache.with_file_name(format!("catalog-nightly-icon-{digest}.png"));
+        std::fs::write(&saved, png).unwrap();
+
+        let mut net = true;
+        let hit = fetch_cached_icon(None, &cache, "catalog-nightly-icon", "https://getartcraft.com/unused.png", &digest, &mut net);
+        assert_eq!(hit.as_deref(), Some(png));
+
+        std::fs::write(&saved, b"not a png").unwrap();
+        let miss = fetch_cached_icon(None, &cache, "catalog-nightly-icon", "https://getartcraft.com/unused.png", &digest, &mut net);
+        assert!(miss.is_none());
+
+        net = false;
+        let offline = fetch_cached_icon(None, &cache, "catalog-nightly-icon", "https://getartcraft.com/unused.png", &digest, &mut net);
+        assert!(offline.is_none());
+    }
 
     #[test]
     #[ignore = "requires the live signed catalog at getartcraft.com"]
