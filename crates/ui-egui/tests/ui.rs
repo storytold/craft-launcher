@@ -4239,6 +4239,25 @@ fn the_details_scroll_bar_runs_down_the_card_edge_from_its_top() {
 }
 
 #[test]
+/// On the wide details page "Choose version" is one row like the facts above it: the label at the
+/// left, a dropdown only as wide as its version at the right (Jeremy's mockup, 03/12).
+fn the_details_version_dropdown_is_compact_and_beside_its_label() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1600.0, 1000.0));
+    h.run_steps(8);
+    h.get_by_label("PhotoCraft details").click();
+    h.run_steps(30);
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Choose version").scroll_to_me();
+    h.run_steps(4);
+    let combo = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Choose version").rect();
+    let label = h.get_by_role_and_label(egui::accesskit::Role::Label, "Choose version").rect();
+    let released = h.get_by_role_and_label(egui::accesskit::Role::Label, "Released").rect();
+    assert!((combo.center().y - label.center().y).abs() < 4.0, "one row: {combo:?} vs {label:?}");
+    assert!(combo.left() > label.right() + 40.0, "the dropdown sits at the right: {combo:?} vs {label:?}");
+    assert!(combo.width() < (combo.right() - released.left()) / 2.0, "the dropdown is compact, not column-wide: {combo:?}");
+}
+
+#[test]
 fn scrolling_the_details_page_folds_its_header_into_a_bar_and_back() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.run_steps(8);

@@ -359,8 +359,14 @@ impl LauncherUi {
                         }
                     }
                     self.request_versions(entry.app.id);
-                    let label = ui.label(tl!("Choose version"));
-                    self.version_combo(ui, entry.app.id, entry.app, ui.available_width(), label.id);
+                    // One row like the facts above: the label left, a compact dropdown right
+                    // (Jeremy's mockup, 03/12).
+                    ui.horizontal(|ui| {
+                        let label = ui.label(RichText::new(tl!("Choose version")).color(t.muted));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            self.version_combo_compact(ui, entry.app.id, entry.app, label.id);
+                        });
+                    });
                 });
             });
             ui.add_space(20.0);
