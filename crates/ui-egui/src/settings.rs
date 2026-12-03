@@ -62,6 +62,8 @@ pub enum SortKey {
     Released,
     /// How often the app has been opened from here, most first.
     Frequent,
+    /// Installed apps first (ascending) or the ones not installed first (descending), then by name.
+    Installation,
 }
 
 impl SortKey {

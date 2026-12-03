@@ -2669,7 +2669,6 @@ fn pin_drag_reorders_rows_in_the_wide_table() {
     h.run_steps(6);
     h.state_mut().as_mut().unwrap().settings.pinned = vec!["photocraft".into(), "lightcraft".into(), "wordcraft".into()];
     h.run_steps(4);
-    h.get_by_label("Installed");
     let from = h.get_by_label("Reorder PhotoCraft").rect().center();
     let target = h.get_by_label("Reorder WordCraft").rect();
     h.hover_at(from);
@@ -2687,12 +2686,13 @@ fn pin_drag_reorders_rows_in_the_wide_table() {
 }
 
 #[test]
-/// A wide-table row cannot move between the Installed and Not installed sections, so a drop on the
-/// other section leaves the pins as they were, while a drop within Not installed reorders them.
-fn pin_drag_in_the_wide_table_stays_within_its_section() {
+/// The wide table is one list, installed or not (Jeremy, 03/12), so a pinned row drops onto any
+/// other pinned row. Until then the two sections refused drops across them; this test asserted
+/// that refusal and now asserts the reorder instead.
+fn pin_drag_in_the_wide_table_crosses_installed_and_not_installed() {
     for (pins, from, onto, expected) in [
-        (["photocraft", "pdfcraft"], "PhotoCraft", "PdfCraft", ["photocraft", "pdfcraft"]),
-        (["pdfcraft", "photocraft"], "PdfCraft", "PhotoCraft", ["pdfcraft", "photocraft"]),
+        (["photocraft", "pdfcraft"], "PhotoCraft", "PdfCraft", ["pdfcraft", "photocraft"]),
+        (["pdfcraft", "photocraft"], "PdfCraft", "PhotoCraft", ["photocraft", "pdfcraft"]),
         (["pdfcraft", "cadcraft"], "PdfCraft", "CADCraft", ["cadcraft", "pdfcraft"]),
     ] {
         let (mut h, _) = harness(ViewMode::Table, egui::Theme::Dark, true);
@@ -4544,7 +4544,8 @@ fn the_rate_limit_notice_never_runs_under_the_footer_links() {
         // Everything on the footer's right: the website, GitHub and Discord icons and the social icons.
         let mut right = Vec::new();
         for label in ["Website", "GitHub", "Discord", "X", "YouTube", "TikTok", "Instagram", "LinkedIn"] {
-            right.extend(h.query_all_by_label(label).map(|n| n.rect()).filter(|r| (r.center().y - notice.center().y).abs() < 12.0));
+            // Centred on the notice's line: a card's "GitHub" link scrolled near the footer is not on it.
+            right.extend(h.query_all_by_label(label).map(|n| n.rect()).filter(|r| (r.center().y - notice.center().y).abs() < 4.0));
         }
         assert_eq!(right.len(), 8, "{width}: {right:?}");
         assert!(h.query_by_label_contains("Installing for").is_none(), "{width}: the footer no longer names the platform");
@@ -5256,20 +5257,54 @@ fn the_sort_offers_name_both_ways_recently_updated_and_frequently_used() {
     use artcraft_launcher_ui_egui::settings::SortKey;
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.run_steps(6);
-    h.get_by_value("Name (A–Z)").click();
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Sort").click();
     h.run_steps(3);
-    for label in ["Name (A–Z)", "Name (Z–A)", "Recently updated", "Frequently used"] {
+    for label in ["Name (A–Z)", "Name (Z–A)", "Recently updated", "Frequently used", "Not installed", "Installed"] {
         h.get_by_label(label);
     }
     h.get_by_label("Name (Z–A)").click();
     h.run_steps(4);
     let s = &h.state().as_ref().unwrap().settings;
     assert_eq!((s.sort, s.sort_descending), (SortKey::Name, true));
-    h.get_by_value("Name (Z–A)").click();
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Sort").click();
     h.run_steps(3);
     h.get_by_label("Frequently used").click();
     h.run_steps(4);
     assert_eq!(h.state().as_ref().unwrap().settings.sort, SortKey::Frequent);
+}
+
+#[test]
+/// The Sort button reads just "Sort", with the order as its value. "Not installed" and
+/// "Installed" put that group first, in one list with no section headings, in the grid and the
+/// wide table alike (Jeremy, 03/12).
+fn the_sort_puts_either_group_first_in_one_list() {
+    use artcraft_launcher_ui_egui::settings::SortKey;
+    for view in [ViewMode::Grid, ViewMode::Table] {
+        let (mut h, _) = harness(view, egui::Theme::Dark, true);
+        h.set_size(egui::vec2(1600.0, 1400.0));
+        h.run_steps(6);
+        let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Sort");
+        assert_eq!(sort.value().as_deref(), Some("Installed"), "{view:?}: the order is the value, Installed until one is chosen");
+        let ui = h.state().as_ref().unwrap();
+        let first = ui.visible_ids_for_test()[0];
+        assert!(ui.is_installed_for_test(first), "{view:?}: and the list follows it: {first}");
+        for heading in ["Installed", "Not installed"] {
+            assert!(h.query_by_label(heading).is_none(), "{view:?}: no {heading} section heading");
+        }
+        for not_first in [true, false] {
+            h.state_mut().as_mut().unwrap().settings.sort = SortKey::Installation;
+            h.state_mut().as_mut().unwrap().settings.sort_descending = not_first;
+            h.run_steps(4);
+            let ui = h.state().as_ref().unwrap();
+            let ids = ui.visible_ids_for_test();
+            let installed: Vec<bool> = ids.iter().map(|id| ui.is_installed_for_test(id)).collect();
+            let switch = installed.windows(2).filter(|w| w[0] != w[1]).count();
+            assert_eq!(switch, 1, "{view:?}: one group, then the other: {ids:?}");
+            assert_eq!(installed[0], !not_first, "{view:?}: the chosen group leads: {ids:?}");
+            let value = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Sort").value();
+            assert_eq!(value.as_deref(), Some(if not_first { "Not installed" } else { "Installed" }));
+        }
+    }
 }
 
 #[test]
@@ -5279,10 +5314,13 @@ fn opening_an_app_counts_and_frequently_used_puts_the_most_opened_first() {
     h.run_steps(6);
     h.state_mut().as_mut().unwrap().settings.sort = SortKey::Frequent;
     h.run_steps(4);
-    // Installed apps in name order: Effect (updates), Light (Open), Photo (updates), Word (Open).
-    let opens: Vec<_> = h.get_all_by_label("Open").collect();
-    assert_eq!(opens.len(), 2);
-    opens[1].click(); // WordCraft
+    // Two installed apps open directly: LightCraft and WordCraft. Nothing opened yet, so the
+    // order is the suite's, installed or not, and WordCraft may sit below the fold.
+    assert_eq!(h.get_all_by_label("Open").count(), 2);
+    h.get_by_label("WordCraft details").scroll_to_me();
+    h.run_steps(3);
+    let card = h.get_by_label("WordCraft details").rect();
+    h.get_all_by_label("Open").find(|n| n.rect().center().y > card.top() && n.rect().center().y < card.top() + 220.0).unwrap().click();
     h.run_steps(3);
     assert!(sent.borrow().contains(&Command::Launch { app: "wordcraft".into(), args: vec![] }));
     assert_eq!(h.state().as_ref().unwrap().settings.launches.get("wordcraft"), Some(&1));

@@ -300,9 +300,9 @@ impl LauncherUi {
             ui.add_space(14.0);
         }
         let updates = self.entries.iter().filter(|entry| self.toolbar_update_candidate(entry)).count();
-        let compact = self.toolbar_row(ui, &t, updates);
+        let compact = self.toolbar_row(ui, updates);
         if compact {
-            self.toolbar_compact_row(ui, &t, updates);
+            self.toolbar_compact_row(ui, updates);
         }
         if !wide_header(ui.ctx()) && self.page == Page::Apps && !self.settings.hide_community_apps {
             ui.add_space(8.0);
@@ -395,7 +395,7 @@ impl LauncherUi {
     /// The toolbar's main row: the refresh button, the hidden-apps toggle, the view switch, the
     /// search field, and the sort picker / update-all button while there is room. Returns
     /// whether the window is narrow enough that a second row follows.
-    fn toolbar_row(&mut self, ui: &mut Ui, t: &Tokens, updates: usize) -> bool {
+    fn toolbar_row(&mut self, ui: &mut Ui, updates: usize) -> bool {
         let mut compact = false;
         ui.horizontal(|ui| {
             let wide = wide_header(ui.ctx());
@@ -408,8 +408,7 @@ impl LauncherUi {
             }
             if wide {
                 self.origin_tabs(ui);
-                // Beside the tabs, not over the "Not installed" list (Jeremy, 03/12): one place
-                // for it in both views.
+                // Beside the tabs (Jeremy, 03/12): one place for it in both views.
                 ui.add_space(12.0);
                 self.sort_picker(ui);
             } else {
@@ -445,13 +444,10 @@ impl LauncherUi {
                     ui.add_space(4.0);
                     self.apps_search(ui, 200.0);
                 }
+                // The picker reads "Sort" itself, so it needs no caption beside it. The narrow table
+                // sorts by its column headings instead.
                 if !wide && self.settings.view == ViewMode::Grid && !compact {
                     self.sort_picker(ui);
-                    // The caption only where it fits beside the filters (longer in some languages).
-                    let sort = tl!("Sort");
-                    if widgets::hud_galley(ui, sort, t.faint).size().x + ui.spacing().item_spacing.x <= ui.available_width() {
-                        widgets::hud(ui, sort, t.faint);
-                    }
                 }
                 if !wide && !compact && self.caps.manage_apps && updates > 0 {
                     self.update_all_button(ui, updates);
@@ -861,12 +857,10 @@ impl LauncherUi {
     }
 
     /// The toolbar's second row on narrow windows: the sort picker, then update-all.
-    fn toolbar_compact_row(&mut self, ui: &mut Ui, t: &Tokens, updates: usize) {
+    fn toolbar_compact_row(&mut self, ui: &mut Ui, updates: usize) {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             if self.settings.view == ViewMode::Grid {
-                // "Sort" before the picker, as in the full-width row.
-                widgets::hud(ui, tl!("Sort"), t.faint);
                 self.sort_picker(ui);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -915,12 +909,12 @@ impl LauncherUi {
         }
     }
 
-    /// The grid's sort combo box. It writes the chosen key and direction directly (not through the
-    /// action queue) and carries an accessible "Sort" name.
+    /// The sort combo box, for the grid and the table. It reads just "Sort" (Jeremy, 03/12); the
+    /// order in force is its accessible value, its tooltip and the ticked row in its list. It
+    /// writes the chosen key and direction directly (not through the action queue).
     fn sort_picker(&mut self, ui: &mut Ui) {
         let wide = wide_header(ui.ctx());
         let order = grid_sort_label(grid_sort_now(&self.settings));
-        let caption = if wide { fmt(tl!("Sort available: {order}"), &[("order", order)]) } else { order.to_owned() };
         ui.scope(|ui| {
             if wide {
                 let t = Tokens::get(ui.ctx());
@@ -930,10 +924,12 @@ impl LauncherUi {
                 // As tall as the tabs beside it.
                 ui.spacing_mut().interact_size.y = 36.0;
             }
-            egui::ComboBox::from_id_salt("sort")
-                .selected_text(RichText::new(caption).size(13.0))
-                .width(if wide { 280.0 } else { 190.0 })
+            let response = egui::ComboBox::from_id_salt("sort")
+                .selected_text(RichText::new(tl!("Sort")).size(13.0))
+                .width(SORT_W)
                 .show_ui(ui, |ui| {
+                    // The list is wider than the button: its rows keep to one line.
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                     let current = grid_sort_now(&self.settings);
                     for choice in GRID_SORTS {
                         if ui.selectable_label(current == choice, grid_sort_label(choice)).clicked() {
@@ -942,8 +938,13 @@ impl LauncherUi {
                         }
                     }
                 })
-                .response
-                .accessible_name(tl!("Sort"));
+                .response;
+            response.widget_info(|| {
+                let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, tl!("Sort"));
+                info.current_text_value = Some(order.to_owned());
+                info
+            });
+            response.accessible_name(tl!("Sort")).on_hover_text(order);
         });
     }
 
@@ -1075,7 +1076,8 @@ impl LauncherUi {
 
     // ---- grid ----------------------------------------------------------------------------
 
-    /// Pinned apps first (user order), then installed, then the rest under a "Not installed" header.
+    /// Pinned apps first (user order), then every other app in one block in the chosen order,
+    /// installed or not (Jeremy, 03/12: no separate "Not installed" section).
     pub(crate) fn grid(&mut self, ui: &mut Ui, ids: &[&'static str]) {
         let pinned_n = ids.iter().take_while(|id| self.settings.is_pinned(id)).count();
         let (pinned, rest) = ids.split_at(pinned_n);
@@ -1087,27 +1089,6 @@ impl LauncherUi {
             if !rest.is_empty() {
                 ui.add_space(28.0);
             }
-        }
-        let installed = rest.iter().take_while(|id| self.is_installed(id)).count();
-        let (top, rest) = rest.split_at(installed);
-        if !top.is_empty() {
-            ui.label(widgets::heading(tl!("Installed"), 15.0, Tokens::get(ui.ctx()).ink));
-            ui.add_space(12.0);
-        }
-        let mut installed = top.to_vec();
-        if wide_header(ui.ctx()) {
-            installed.sort_by_key(|id| self.entries.iter().position(|e| e.app.id == *id));
-        }
-        self.grid_block(ui, &installed, false);
-        if !rest.is_empty() {
-            let t = Tokens::get(ui.ctx());
-            if !top.is_empty() || !wide_header(ui.ctx()) {
-                ui.add_space(if wide_header(ui.ctx()) { 14.0 } else { 28.0 });
-            }
-            ui.horizontal(|ui| {
-                ui.label(widgets::heading(tl!("Not installed"), 15.0, t.ink));
-            });
-            ui.add_space(12.0);
         }
         self.grid_block(ui, rest, self.origin_filter == Some(AppKind::Community) && self.search.is_empty());
         ui.add_space(24.0);
@@ -1400,28 +1381,14 @@ impl LauncherUi {
     fn catalog_table(&mut self, ui: &mut Ui, ids: &[&'static str]) {
         use egui_extras::{Column, TableBuilder};
         let t = Tokens::get(ui.ctx());
-        for (installed, title) in [(true, tl!("Installed")), (false, tl!("Not installed"))] {
-            let mut group: Vec<_> = ids.iter().copied().filter(|id| self.is_installed(id) == installed).collect();
+        // One table, installed or not, in the order `visible_ids` gives (Jeremy, 03/12: no separate
+        // "Not installed" section; the Sort beside the origin tabs chooses the order).
+        {
+            let group = ids.to_vec();
             if group.is_empty() {
-                continue;
+                return;
             }
-            if installed {
-                group.sort_by_key(|id| {
-                    (self.settings.pinned.iter().position(|p| p == id).unwrap_or(usize::MAX), self.entries.iter().position(|e| e.app.id == *id))
-                });
-            }
-            ui.scope(|ui| {
-                ui.spacing_mut().interact_size.y = 20.0;
-                ui.horizontal(|ui| {
-                    ui.label(widgets::heading(title, 15.0, t.ink));
-                    // The wide toolbar has it beside the tabs.
-                    if !installed && !wide_header(ui.ctx()) {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.sort_picker(ui));
-                    }
-                });
-            });
-            ui.add_space(6.0);
-            ui.push_id(("table-section", installed), |ui| {
+            ui.push_id("table-section", |ui| {
                 egui::Frame::new().fill(t.surface).stroke(Stroke::new(1.0, t.table_outline)).inner_margin(egui::Margin::symmetric(19, 0)).show(
                     ui,
                     |ui| {
@@ -1448,13 +1415,7 @@ impl LauncherUi {
                             .column(Column::exact(w * (174.0 / 1320.0)).clip(true))
                             .column(Column::exact(controls_w))
                             .header(head.height(), |mut row| {
-                                for label in [
-                                    tl!("App"),
-                                    tl!("Description"),
-                                    tl!("Publisher"),
-                                    if installed { tl!("Version") } else { tl!("Download") },
-                                    tl!("Actions"),
-                                ] {
+                                for label in [tl!("App"), tl!("Description"), tl!("Publisher"), tl!("Version"), tl!("Actions")] {
                                     row.col(|ui| {
                                         if label == tl!("Actions") {
                                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1478,18 +1439,14 @@ impl LauncherUi {
                                         && matches!(action, Primary::Open | Primary::Install | Primary::Update(_) | Primary::Unavailable(_));
                                     body.row(row_height, |mut row| {
                                         row.col(|ui| {
-                                            // A row cannot move between sections, so only its own section takes it.
-                                            let from_installed = self.pin_dragging.as_ref().is_some_and(|(from, _)| self.is_installed(from));
-                                            if installed == from_installed {
-                                                let row_rect = egui::Rect::from_x_y_ranges(left..=right, ui.max_rect().y_range());
-                                                self.pin_drop_target(
-                                                    ui,
-                                                    id,
-                                                    row_rect,
-                                                    ui.clip_rect().with_min_x(left).with_max_x(right),
-                                                    PinDropAxis::Vertical,
-                                                );
-                                            }
+                                            let row_rect = egui::Rect::from_x_y_ranges(left..=right, ui.max_rect().y_range());
+                                            self.pin_drop_target(
+                                                ui,
+                                                id,
+                                                row_rect,
+                                                ui.clip_rect().with_min_x(left).with_max_x(right),
+                                                PinDropAxis::Vertical,
+                                            );
                                             if let Some(icon) = crate::icons::app_image(ui.ctx(), id, true) {
                                                 ui.add(icon.fit_to_exact_size(vec2(32.0, 32.0)));
                                                 ui.add_space(12.0);
@@ -1508,7 +1465,8 @@ impl LauncherUi {
                                             ui.label(fmt(tl!("by {name}"), &[("name", entry.app.publisher)]));
                                         });
                                         row.col(|ui| {
-                                            if installed {
+                                            // An app not installed shows its download size here.
+                                            if status.is_installed() {
                                                 self.table_version_cell(ui, &entry, &status, &t);
                                             } else if let Some((size, tip)) = self.card_size(&entry, &status) {
                                                 ui.small(size).on_hover_text(tip);
@@ -2462,17 +2420,29 @@ fn pages() -> Vec<(Page, widgets::Cell<'static>)> {
     pages
 }
 
-/// What the grid's sort dropdown offers: the order and, for names, which way. The installed apps
-/// always sit above the rest.
-const GRID_SORTS: [(SortKey, bool); 4] = [(SortKey::Name, false), (SortKey::Name, true), (SortKey::Released, true), (SortKey::Frequent, true)];
+/// What the sort dropdown offers: the order and, for names and installation, which way.
+const GRID_SORTS: [(SortKey, bool); 6] = [
+    (SortKey::Name, false),
+    (SortKey::Name, true),
+    (SortKey::Released, true),
+    (SortKey::Frequent, true),
+    (SortKey::Installation, true),
+    (SortKey::Installation, false),
+];
 
-/// Which of [`GRID_SORTS`] the settings come to. Anything else (the old suite order, a table
-/// column) reads as Name, A to Z.
+/// The Sort button's width: its caption is one short word, and its list may be wider.
+const SORT_W: f32 = 120.0;
+
+/// Which of [`GRID_SORTS`] the settings come to. A sort never chosen (the old suite order) reads as
+/// Installed, so a first run still opens with the apps on this computer at the top; a table
+/// column reads as Name, A to Z.
 pub(crate) fn grid_sort_now(s: &crate::settings::Settings) -> (SortKey, bool) {
     match s.sort {
         SortKey::Name => (SortKey::Name, s.sort_descending),
         SortKey::Released => (SortKey::Released, true),
         SortKey::Frequent => (SortKey::Frequent, true),
+        SortKey::Installation => (SortKey::Installation, s.sort_descending),
+        SortKey::Suite => (SortKey::Installation, false),
         _ => (SortKey::Name, false),
     }
 }
@@ -2481,6 +2451,8 @@ fn grid_sort_label((key, descending): (SortKey, bool)) -> &'static str {
     match (key, descending) {
         (SortKey::Released, _) => tl!("Recently updated"),
         (SortKey::Frequent, _) => tl!("Frequently used"),
+        (SortKey::Installation, true) => tl!("Not installed"),
+        (SortKey::Installation, false) => tl!("Installed"),
         (_, true) => tl!("Name (Z–A)"),
         _ => tl!("Name (A–Z)"),
     }

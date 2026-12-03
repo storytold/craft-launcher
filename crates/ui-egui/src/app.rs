@@ -1366,6 +1366,11 @@ impl LauncherUi {
         self.visible_ids()
     }
 
+    /// Test hook: whether the app under `id` counts as installed on this computer.
+    pub fn is_installed_for_test(&self, id: &str) -> bool {
+        self.is_installed(id)
+    }
+
     /// Whether search and the details drawer's catalog-wide navigation may offer `entry`: it runs
     /// here, it is not a Nightly-only app outside the Hidden list, and it is not a community app
     /// while community apps are hidden. The page's status and publisher filters do not apply.
@@ -1409,7 +1414,7 @@ impl LauncherUi {
     }
 
     /// The ids to show, filtered and sorted. Pinned apps stay first in the user's pin order;
-    /// the active sort (and the grid's installed / not-installed split) applies only to the rest.
+    /// the active sort applies only to the rest, installed or not, in one list (Jeremy, 03/12).
     pub(crate) fn visible_ids(&self) -> Vec<&'static str> {
         let needle = if self.search_open { String::new() } else { self.search.trim().to_lowercase() };
         let mut list: Vec<(usize, &AppEntry)> = self
@@ -1429,7 +1434,8 @@ impl LauncherUi {
         let platform = self.platform;
         let manage = self.caps.manage_apps;
         // The grid offers its own few orders (`views::grid_sort_now`); the table sorts by its columns.
-        let grid = self.settings.view == ViewMode::Grid;
+        // A sort never chosen reads the grid's way in both, so the Sort's value matches the table.
+        let grid = self.settings.view == ViewMode::Grid || self.settings.sort == SortKey::Suite;
         let (sort, desc) = if grid { crate::views::grid_sort_now(&self.settings) } else { (self.settings.sort, self.settings.sort_descending) };
         let dir = |o: std::cmp::Ordering| if desc { o.reverse() } else { o };
         // Empty cells (not installed, no release) go last whichever way the column sorts.
@@ -1468,15 +1474,14 @@ impl LauncherUi {
                     let (x, y) = (at(a), at(b));
                     opt(x.zip(y).map(|(x, y)| x.cmp(&y)), x.is_some(), y.is_some())
                 }
+                SortKey::Installation => {
+                    let missing = |e: &AppEntry| !e.status(platform, manage).is_installed();
+                    dir(missing(a).cmp(&missing(b))).then(a.app.name.cmp(b.app.name))
+                }
             };
             // Ties keep suite order.
             ord.then(ia.cmp(ib))
         });
-        // The grid shows installed apps first among the unpinned set, then the rest under
-        // "Not installed" (the sort holds within each group; the sort is stable).
-        if grid {
-            rest.sort_by_key(|(_, e)| !e.status(platform, manage).is_installed());
-        }
         list = pinned;
         list.append(&mut rest);
         list.into_iter().map(|(_, e)| e.app.id).collect()
