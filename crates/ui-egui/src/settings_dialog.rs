@@ -316,8 +316,8 @@ impl LauncherUi {
                 };
                 let (this, _) = &mut *state;
                 this.settings_language(ui);
-                this.settings_appearance(ui);
                 this.settings_updates(ui);
+                this.settings_appearance(ui);
                 this.settings_nightly(ui);
                 this.settings_agents(ui);
             },
