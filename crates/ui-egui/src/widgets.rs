@@ -757,7 +757,6 @@ pub fn human_bytes(n: u64) -> String {
 pub enum Glyph {
     Pause,
     Close,
-    Refresh,
     /// An exact version is locked until the user confirms unlocking it.
     Lock,
     /// Six-dot grip for reordering pinned apps.
@@ -794,22 +793,6 @@ fn glyph_shapes(rect: Rect, glyph: Glyph, color: Color32) -> Vec<egui::Shape> {
             vec![
                 egui::Shape::line_segment([m + vec2(-s, -s), m + vec2(s, s)], Stroke::new(1.5, color)),
                 egui::Shape::line_segment([m + vec2(-s, s), m + vec2(s, -s)], Stroke::new(1.5, color)),
-            ]
-        }
-        Glyph::Refresh => {
-            let stroke = Stroke::new(1.5, color);
-            let radius = 6.0;
-            let start = -std::f32::consts::FRAC_PI_2;
-            let points: Vec<egui::Pos2> = (0..=12)
-                .map(|i| {
-                    let angle = start + std::f32::consts::TAU * 0.78 * i as f32 / 12.0;
-                    m + vec2(angle.cos(), angle.sin()) * radius
-                })
-                .collect();
-            let tip = m + vec2(start.cos(), start.sin()) * radius;
-            vec![
-                egui::Shape::line(points, stroke),
-                egui::Shape::convex_polygon(vec![tip + vec2(-2.4, -0.6), tip + vec2(1.6, -3.0), tip + vec2(1.2, 1.8)], color, Stroke::NONE),
             ]
         }
         Glyph::Lock => {
@@ -1302,7 +1285,7 @@ mod tests {
     /// the tool-button and header-cell sizes, or a click target would draw outside its hit rect.
     #[test]
     fn every_painter_glyph_stays_inside_its_control() {
-        for glyph in [Glyph::Pause, Glyph::Close, Glyph::Refresh, Glyph::Lock, Glyph::Grip, Glyph::Pin, Glyph::PinFilled] {
+        for glyph in [Glyph::Pause, Glyph::Close, Glyph::Lock, Glyph::Grip, Glyph::Pin, Glyph::PinFilled] {
             for side in [20.0, crate::theme::CONTROL_H, 48.0] {
                 let rect = Rect::from_min_size(egui::pos2(100.0, 200.0), egui::vec2(side, side));
                 let shapes = glyph_shapes(rect, glyph, Color32::WHITE);
@@ -1419,7 +1402,7 @@ mod tests {
         };
         // PinFilled is outline vs fill of Pin — may differ by stroke width; treat Pin as the
         // representative and require every other glyph pair to differ.
-        let distinct = [Glyph::Pause, Glyph::Close, Glyph::Refresh, Glyph::Lock, Glyph::Grip, Glyph::Pin];
+        let distinct = [Glyph::Pause, Glyph::Close, Glyph::Lock, Glyph::Grip, Glyph::Pin];
         let bounds: Vec<_> = distinct.iter().map(|g| (*g, box_of(*g))).collect();
         for (i, (ga, a)) in bounds.iter().enumerate() {
             for (gb, b) in &bounds[i + 1..] {
