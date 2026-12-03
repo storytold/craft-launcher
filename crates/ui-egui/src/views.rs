@@ -791,7 +791,9 @@ impl LauncherUi {
     fn update_all_button(&mut self, ui: &mut Ui, updates: usize) {
         let label = if updates == 1 { tl!("Update 1 app").to_string() } else { fmt(tl!("Update all ({count})"), &[("count", &updates.to_string())]) };
         let response = if wide_header(ui.ctx()) {
-            widgets::sized_button(ui, tl!("Update all"), &label, Kind::Primary, vec2(104.0, 36.0))
+            // The button shows "Update all", so its accessible name starts with that caption.
+            let name = fmt(tl!("Update all ({count})"), &[("count", &updates.to_string())]);
+            widgets::sized_button(ui, tl!("Update all"), &name, Kind::Primary, vec2(104.0, 36.0))
         } else {
             widgets::button(ui, &label, Kind::Primary, 0.0)
         };
