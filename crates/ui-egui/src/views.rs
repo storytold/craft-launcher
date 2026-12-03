@@ -535,9 +535,19 @@ impl LauncherUi {
         if !can_search {
             self.search_open = false;
         }
-        if !self.search_open || self.search.trim().is_empty() {
+        let shown_id = field_id.with("results-shown");
+        let rows_id = field_id.with("results-rows");
+        // Keyboard focus that moves past the field and its results (Tab from the last row) hides the
+        // results until focus returns to the field, so they stop handling Enter and the arrow keys.
+        let focus_left = {
+            let rows = ui.data(|d| d.get_temp::<Vec<egui::Id>>(rows_id).unwrap_or_default());
+            ui.memory(|m| m.focused()).is_some_and(|id| id != field_id && !rows.contains(&id))
+        };
+        if !self.search_open || focus_left || self.search.trim().is_empty() {
+            ui.data_mut(|d| d.insert_temp(shown_id, false));
             return;
         }
+        let shown_before = ui.data(|d| d.get_temp::<bool>(shown_id).unwrap_or(false));
         let query = self.search.trim().to_lowercase();
         let matches = self.search_app_matches(&query);
         #[derive(Clone)]
@@ -579,14 +589,23 @@ impl LauncherUi {
             self.search_index = 0;
         }
         self.search_index = self.search_index.min(hits.len().saturating_sub(1));
+        // Focus that returns to the field (Cmd+K or a click) ends row navigation, so the next Down
+        // starts from the highlighted row.
+        if field.has_focus() {
+            self.search_focused = false;
+        }
+        // A new query or a reopened popup starts the results at the top.
+        let restart = field.changed() || !shown_before;
         // Enter opens the selected hit only from the search field; a focused hit row opens through
         // its own click, and a control outside the search keeps its own Enter.
-        let mut selected = if field_had_focus && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-            hits.get(self.search_index).map(|hit| hit.2.clone())
-        } else {
-            None
-        };
+        let field_enter = field_had_focus && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let mut selected = None;
         let mut ordinal = 0;
+        let mut row_ids = Vec::new();
+        // The rows scroll inside the room between the field and the window's bottom edge, less the
+        // popup's gap, frame margins and (on the wide header) its heading and key hints.
+        let chrome = 4.0 + 16.0 + 8.0 + if global { 64.0 } else { 0.0 };
+        let rows_height = (ui.ctx().content_rect().bottom() - field.rect.bottom() - chrome).max(60.0);
         egui::Popup::from_response(&field)
             .open_bool(&mut open)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
@@ -604,121 +623,171 @@ impl LauncherUi {
                 if hits.is_empty() {
                     ui.label(tl!("No apps match"));
                 }
-                let mut rows = Vec::with_capacity(hits.len());
-                for (label, items) in &groups {
-                    if items.is_empty() {
-                        continue;
-                    }
-                    if global {
-                        ui.small(*label);
-                    }
-                    for (name, description, hit) in items {
-                        let t = Tokens::get(ui.ctx());
-                        let active = ordinal == self.search_index;
-                        let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), if global { 52.0 } else { 34.0 }), Sense::click());
-                        r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, name));
-                        if active || r.hovered() {
-                            ui.painter().rect_filled(rect, 0.0, if t.dark { t.action_menu } else { t.hover });
-                            ui.painter().rect_filled(rect.with_max_x(rect.left() + 3.0), 0.0, t.accent);
-                        }
-                        let mut text_rect = rect.shrink2(vec2(14.0, 4.0));
-                        if let Hit::App(id) = hit
-                            && let Some(image) = crate::icons::app_image(ui.ctx(), id, &self.settings.icon_for_id(id), true)
-                        {
-                            let icon = Rect::from_center_size(text_rect.left_center() + vec2(16.0, 0.0), vec2(32.0, 32.0));
-                            image.corner_radius(7).paint_at(ui, icon);
-                            text_rect.min.x += 42.0;
-                        }
-                        if global && active && text_rect.width() >= 220.0 {
-                            let hint = format!("{} ↵", tl!("Open"));
-                            let badge = ui.painter().layout_no_wrap(hint, egui::FontId::proportional(12.0), t.muted);
-                            let x = text_rect.right() - badge.size().x;
-                            ui.painter().galley(egui::pos2(x, rect.center().y - badge.size().y / 2.0), badge, t.muted);
-                            text_rect.max.x = x - 12.0;
-                        }
-                        let mut text = ui.new_child(egui::UiBuilder::new().max_rect(text_rect).layout(egui::Layout::top_down(egui::Align::Min)));
-                        text.spacing_mut().interact_size.y = 0.0;
-                        text.spacing_mut().item_spacing.y = 1.0;
-                        text.add(egui::Label::new(RichText::new(name).family(theme::semibold())).selectable(false).truncate());
-                        if global && !description.is_empty() {
-                            text.add(egui::Label::new(RichText::new(description).small().color(t.muted)).selectable(false).truncate());
-                        }
-                        if r.clicked() {
-                            selected = Some(hit.clone());
-                        }
-                        rows.push(r);
-                        ordinal += 1;
-                    }
+                let mut results = egui::ScrollArea::vertical()
+                    .id_salt("apps-search-results")
+                    .min_scrolled_height(rows_height)
+                    .max_height(rows_height)
+                    .auto_shrink([false, true]);
+                if restart {
+                    results = results.vertical_scroll_offset(0.0);
                 }
-                let focused_hit = rows.iter().position(|r| r.has_focus());
-                if let Some(ordinal) = focused_hit {
-                    // Tab moved the focus to this hit: the arrow keys continue from it.
-                    self.search_index = ordinal;
-                    self.search_focused = true;
-                }
-                // The selected hit takes the keyboard focus only on the frame an arrow key moves the
-                // selection, so Tab can move the focus on afterward.
-                let mut focus_hit = false;
-                // Each arrow key press applies in the order it was pressed, with the same modifier rule
-                // as `consume_key`. `enter_index` is the hit an Enter in this frame opens: the selection
-                // after only the arrow keys pressed before that Enter.
-                let (enter_index, moved) = ui.input(|i| {
-                    let mut index = self.search_index;
-                    let mut focused = self.search_focused;
-                    let mut enter_index = None;
-                    let mut moved = None;
-                    for e in &i.events {
-                        let egui::Event::Key { key, pressed: true, modifiers, .. } = e else { continue };
-                        match key {
-                            egui::Key::Enter if enter_index.is_none() => enter_index = Some(index),
-                            egui::Key::ArrowDown | egui::Key::ArrowUp if modifiers.matches_logically(egui::Modifiers::NONE) => {
-                                index = if *key == egui::Key::ArrowUp {
-                                    index.saturating_sub(1)
-                                } else if focused {
-                                    index.saturating_add(1).min(hits.len().saturating_sub(1))
-                                } else {
-                                    0
-                                };
-                                focused = true;
-                                moved = Some(index);
+                results.show(ui, |ui| {
+                    let mut rows = Vec::with_capacity(hits.len());
+                    let mut in_view = Vec::with_capacity(hits.len());
+                    // The highlighted hit when Enter in the field would open it, with whether it is in view.
+                    let mut field_target = None;
+                    for (label, items) in &groups {
+                        if items.is_empty() {
+                            continue;
+                        }
+                        if global {
+                            ui.small(*label);
+                        }
+                        for (name, description, hit) in items {
+                            let t = Tokens::get(ui.ctx());
+                            let active = ordinal == self.search_index;
+                            let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), if global { 52.0 } else { 34.0 }), Sense::click());
+                            r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, name));
+                            if active || r.hovered() {
+                                ui.painter().rect_filled(rect, 0.0, if t.dark { t.action_menu } else { t.hover });
+                                ui.painter().rect_filled(rect.with_max_x(rect.left() + 3.0), 0.0, t.accent);
                             }
-                            _ => {}
+                            let mut text_rect = rect.shrink2(vec2(14.0, 4.0));
+                            if let Hit::App(id) = hit
+                                && let Some(image) = crate::icons::app_image(ui.ctx(), id, &self.settings.icon_for_id(id), true)
+                            {
+                                let icon = Rect::from_center_size(text_rect.left_center() + vec2(16.0, 0.0), vec2(32.0, 32.0));
+                                image.corner_radius(7).paint_at(ui, icon);
+                                text_rect.min.x += 42.0;
+                            }
+                            if global && active && text_rect.width() >= 220.0 {
+                                let hint = tl!("Open").to_owned();
+                                let badge = ui.painter().layout_no_wrap(hint, egui::FontId::proportional(12.0), t.muted);
+                                let x = text_rect.right() - badge.size().x;
+                                ui.painter().galley(egui::pos2(x, rect.center().y - badge.size().y / 2.0), badge, t.muted);
+                                text_rect.max.x = x - 12.0;
+                            }
+                            let mut text = ui.new_child(egui::UiBuilder::new().max_rect(text_rect).layout(egui::Layout::top_down(egui::Align::Min)));
+                            text.spacing_mut().interact_size.y = 0.0;
+                            text.spacing_mut().item_spacing.y = 1.0;
+                            text.add(egui::Label::new(RichText::new(name).family(theme::semibold())).selectable(false).truncate());
+                            if global && !description.is_empty() {
+                                text.add(egui::Label::new(RichText::new(description).small().color(t.muted)).selectable(false).truncate());
+                            }
+                            if r.gained_focus() {
+                                r.scroll_to_me(None);
+                            }
+                            // Allow a pixel of rounding between the scrolled rows and the clip edge.
+                            let visible = ui.clip_rect().expand(1.0).contains_rect(rect);
+                            if active && field_enter {
+                                field_target = Some((hit.clone(), visible, r.clone()));
+                            }
+                            if r.clicked() {
+                                // Enter or Space on a focused row that was scrolled out of view reveals it first.
+                                let key = ui.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Space));
+                                if visible || !key {
+                                    selected = Some(hit.clone());
+                                } else {
+                                    r.scroll_to_me(None);
+                                }
+                            }
+                            rows.push(r);
+                            in_view.push(visible);
+                            ordinal += 1;
                         }
                     }
-                    (enter_index, moved)
-                });
-                if (field_had_focus || field.has_focus() || focused_hit.is_some())
-                    && let Some(index) = moved
-                {
-                    ui.input_mut(|i| {
-                        i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown);
-                        i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp);
+                    row_ids.extend(rows.iter().map(|r| r.id));
+                    if let Some((hit, visible, r)) = field_target {
+                        if visible {
+                            selected = Some(hit);
+                        } else {
+                            r.scroll_to_me(None);
+                            // Focus goes back to the field, so the next Enter opens the revealed row.
+                            ui.memory_mut(|m| m.request_focus(field_id));
+                        }
+                    }
+                    let focused_hit = rows.iter().position(|r| r.has_focus());
+                    if let Some(ordinal) = focused_hit {
+                        // Tab moved the focus to this hit: the arrow keys continue from it.
+                        self.search_index = ordinal;
+                        self.search_focused = true;
+                    }
+                    // The selected hit takes the keyboard focus only on the frame an arrow key moves the
+                    // selection, so Tab can move the focus on afterward.
+                    let mut focus_hit = false;
+                    // Each arrow key press applies in the order it was pressed, with the same modifier rule
+                    // as `consume_key`. `enter_index` is the hit an Enter in this frame opens: the selection
+                    // after only the arrow keys pressed before that Enter. The first Down from the field
+                    // focuses the highlighted hit.
+                    let (enter_index, moved) = ui.input(|i| {
+                        let mut index = self.search_index;
+                        let mut focused = self.search_focused;
+                        let mut enter_index = None;
+                        let mut moved = None;
+                        for e in &i.events {
+                            let egui::Event::Key { key, pressed: true, modifiers, .. } = e else { continue };
+                            match key {
+                                egui::Key::Enter if enter_index.is_none() => enter_index = Some(index),
+                                egui::Key::ArrowDown | egui::Key::ArrowUp if modifiers.matches_logically(egui::Modifiers::NONE) => {
+                                    index = if *key == egui::Key::ArrowUp {
+                                        index.saturating_sub(1)
+                                    } else if focused {
+                                        index.saturating_add(1).min(hits.len().saturating_sub(1))
+                                    } else {
+                                        index
+                                    };
+                                    focused = true;
+                                    moved = Some(index);
+                                }
+                                _ => {}
+                            }
+                        }
+                        (enter_index, moved)
                     });
-                    self.search_index = index;
-                    self.search_focused = true;
-                    focus_hit = true;
-                }
-                // An Enter after an arrow key in the same frame opens the hit the arrow key selected,
-                // not the one the rows above were drawn with.
-                if focus_hit
-                    && selected.is_some()
-                    && let Some(index) = enter_index
-                {
-                    selected = hits.get(index).map(|hit| hit.2.clone());
-                }
-                if focus_hit && let Some(row) = rows.get(self.search_index) {
-                    // egui read the arrow key as a focus move before it was consumed above.
-                    ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
-                    row.request_focus();
-                    // The rows above were drawn with the old selection.
-                    ui.ctx().request_repaint();
-                }
+                    if (field_had_focus || field.has_focus() || focused_hit.is_some())
+                        && let Some(index) = moved
+                    {
+                        ui.input_mut(|i| {
+                            i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown);
+                            i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp);
+                        });
+                        self.search_index = index;
+                        self.search_focused = true;
+                        focus_hit = true;
+                    }
+                    // An Enter after an arrow key in the same frame opens the hit the arrow key selected,
+                    // not the one the rows above were drawn with.
+                    // A hit still scrolled out of view is revealed first. The Enter counts even when the
+                    // previously focused hit was out of view and so produced no click.
+                    if focus_hit && let Some(index) = enter_index {
+                        selected = if in_view.get(index).copied().unwrap_or(true) {
+                            hits.get(index).map(|hit| hit.2.clone())
+                        } else {
+                            if let Some(row) = rows.get(index) {
+                                row.scroll_to_me(None);
+                            }
+                            None
+                        };
+                    }
+                    if focus_hit && let Some(row) = rows.get(self.search_index) {
+                        // egui read the arrow key as a focus move before it was consumed above.
+                        ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+                        row.request_focus();
+                        row.scroll_to_me(None);
+                        // The rows above were drawn with the old selection.
+                        ui.ctx().request_repaint();
+                    }
+                });
                 if global {
                     ui.separator();
                     ui.small(tl!("↑ ↓ Move   Enter Open   Esc Close"));
                 }
             });
         self.search_open = open && selected.is_none();
+        ui.data_mut(|d| {
+            d.insert_temp(shown_id, self.search_open);
+            d.insert_temp(rows_id, row_ids);
+        });
         if !self.search_open {
             self.search_focused = false;
             self.search_index = 0;

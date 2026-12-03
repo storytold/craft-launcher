@@ -6511,7 +6511,13 @@ prerelease = true
             assert!(free, "the pack change holds PACK_CHANGE while it waits to apply");
             assert!(result.is_ok_and(|r| r.is_ok()));
             assert_eq!(applied(&backend.paths, APP).len(), 1, "the removal applied APP's icon");
-            assert!(PACK_CHANGE.try_lock().is_ok() && ICON_APPLY.try_lock().is_ok(), "a lock is still held");
+            // Tests that run beside this one take ICON_APPLY for a moment, so both locks must come
+            // free soon, not at this instant.
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while PACK_CHANGE.try_lock().is_err() || ICON_APPLY.try_lock().is_err() {
+                assert!(Instant::now() < deadline, "a lock is still held");
+                std::thread::sleep(Duration::from_millis(10));
+            }
         }
 
         /// Two requests in a row, the settings changed between them: the app ends with the later

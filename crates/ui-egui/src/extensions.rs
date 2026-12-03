@@ -625,7 +625,7 @@ mod tests {
     fn shown(list: bool, installed_only: bool) -> egui_kittest::Harness<'static, Extensions> {
         let mut extensions = Extensions { list, installed_only, ..Default::default() };
         extensions.fixture(
-            CatalogPage { items: vec![listing("Ink Brush", "ink-brush"), listing("Bad Slug", "..")], next_offset: None },
+            CatalogPage { items: vec![listing("Ink Brush", "ink-brush"), listing("Bad Slug", "..")], next_offset: None, total: Some(2) },
             vec!["ink-brush".into(), "..".into()],
         );
         let mut harness = egui_kittest::Harness::builder()
