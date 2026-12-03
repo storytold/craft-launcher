@@ -1144,29 +1144,26 @@ impl LauncherUi {
         let notes_open = matches!(self.dialog, Some(Dialog::Notes(_)));
         // The interface's zoom keys are egui's own in the browser; the desktop's runtime turns those off.
         let keys = notes_open || cfg!(not(target_arch = "wasm32"));
-        let (delta, zoom_in, zoom_out, reset) = ctx.input_mut(|i| {
-            let delta = i.zoom_delta();
+        // Keys only: Ctrl (Cmd) with the wheel does not zoom (Jeremy, 03/12). egui turns that
+        // wheel into `zoom_delta`, which is left unread, so it neither zooms nor scrolls.
+        let (zoom_in, zoom_out, reset) = ctx.input_mut(|i| {
             let reset = keys && i.consume_shortcut(&kb_shortcuts::ZOOM_RESET);
             let zoom_in = keys && (i.consume_shortcut(&kb_shortcuts::ZOOM_IN) || i.consume_shortcut(&kb_shortcuts::ZOOM_IN_SECONDARY));
             let zoom_out = keys && i.consume_shortcut(&kb_shortcuts::ZOOM_OUT);
-            (delta, zoom_in, zoom_out, reset)
+            (zoom_in, zoom_out, reset)
         });
-        let delta = if delta.is_finite() && delta > 0.0 { delta } else { 1.0 };
         let step = match (zoom_in, zoom_out) {
             (true, false) => 0.1,
             (false, true) => -0.1,
             _ => 0.0,
         };
         if notes_open {
-            self.notes_zoom = if reset { 1.0 } else { ((self.notes_zoom + step) * delta).clamp(0.5, 3.0) };
+            self.notes_zoom = if reset { 1.0 } else { (self.notes_zoom + step).clamp(0.5, 3.0) };
         } else if reset {
             self.set_zoom(ctx, 1.0);
-        } else if step != 0.0 || delta != 1.0 {
-            let mut zoom = self.zoom(ctx);
-            if step != 0.0 {
-                zoom = ((zoom + step) * 10.0).round() / 10.0;
-            }
-            self.set_zoom(ctx, (zoom * delta).clamp(0.2, 5.0));
+        } else if step != 0.0 {
+            let zoom = ((self.zoom(ctx) + step) * 10.0).round() / 10.0;
+            self.set_zoom(ctx, zoom.clamp(0.2, 5.0));
         }
     }
 

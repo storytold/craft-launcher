@@ -5021,8 +5021,8 @@ fn next_frame_input(h: &mut Harness<'_, Option<LauncherUi>>) {
 }
 
 #[test]
-/// Command-plus-wheel over the main UI raises the global zoom factor.
-fn control_wheel_zooms_the_main_ui() {
+/// Command-plus-wheel does not zoom the main UI (Jeremy, 03/12); the zoom keys still do.
+fn control_wheel_does_not_zoom_the_main_ui() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.run_steps(4);
     let before = h.ctx.zoom_factor();
@@ -5036,11 +5036,11 @@ fn control_wheel_zooms_the_main_ui() {
     h.step();
     next_frame_input(&mut h);
     h.run_steps(2);
-    assert!(h.ctx.zoom_factor() > before);
+    assert_eq!(h.ctx.zoom_factor(), before);
 }
 
 #[test]
-/// With release notes open, keyboard and wheel zoom change only the notes text (reset works)
+/// With release notes open, keyboard zoom changes only the notes text (reset works), the wheel none,
 /// while the global zoom stays put and the release heading appears once.
 fn changelog_shortcuts_zoom_only_the_notes_text() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
@@ -5081,6 +5081,9 @@ fn changelog_shortcuts_zoom_only_the_notes_text() {
     h.step();
     h.run_steps(2);
     assert_eq!(h.ctx.zoom_factor(), global);
+    assert!((h.get_by_label("What's Changed").rect().height() - before).abs() < 0.5, "the wheel does not zoom the notes either");
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Plus);
+    h.run_steps(3);
     let larger = h.get_by_label("What's Changed").rect().height();
     assert!(larger > before);
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Minus);
