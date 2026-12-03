@@ -25,6 +25,8 @@ mod cjk_font;
 mod details;
 mod dialogs;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod font_grid;
+#[cfg(not(target_arch = "wasm32"))]
 mod fonts;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod framework;

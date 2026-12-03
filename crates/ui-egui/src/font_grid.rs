@@ -1,0 +1,284 @@
+//! The desktop font library. Installation uses the same verified font store as the list view.
+use std::collections::BTreeSet;
+use std::sync::{Arc, mpsc};
+
+use craft_font_manager::Catalog;
+use craft_font_manager::index::Index;
+use craft_font_manager::store::Installer;
+use egui::{FontFamily, RichText, Ui};
+use serde::Deserialize;
+
+use crate::settings::FontSettings;
+use crate::theme::Tokens;
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryFamily {
+    pub family: String,
+    pub category: String,
+    pub styles_count: usize,
+    pub variable: bool,
+    pub source: String,
+    #[serde(default)]
+    pub installed: bool,
+    #[serde(default)]
+    pub favourite: bool,
+}
+
+#[derive(Default, PartialEq, Eq)]
+enum Section {
+    #[default]
+    All,
+    Installed,
+    Favourites,
+}
+
+#[derive(Default)]
+pub(crate) struct FontGrid {
+    families: Vec<LibraryFamily>,
+    index: Option<Arc<Index>>,
+    initialized: bool,
+    fixture: bool,
+    installed_generation: Option<u64>,
+    registered_bytes: usize,
+    requested: BTreeSet<String>,
+    section: Section,
+    pub query: String,
+    filters: bool,
+    variable_only: bool,
+    pub full_library: bool,
+    job: Option<(String, mpsc::Receiver<Result<(), String>>)>,
+    message: Option<String>,
+}
+
+impl FontGrid {
+    pub fn fixture(&mut self, families: Vec<LibraryFamily>) {
+        self.families = families;
+        self.initialized = true;
+        self.fixture = true;
+    }
+
+    fn refresh(&mut self, catalog: &Catalog, store: &Arc<dyn Installer>) {
+        if self.fixture {
+            return;
+        }
+        if !self.initialized {
+            self.initialized = true;
+            catalog.scan_in_background();
+            match store.indexes() {
+                Ok(index) => {
+                    self.families = index
+                        .families()
+                        .iter()
+                        .map(|f| LibraryFamily {
+                            family: f.family.clone(),
+                            category: f.categories.first().map(|s| s.replace('_', " ").to_lowercase()).unwrap_or_default(),
+                            styles_count: f.files.len(),
+                            variable: f.files.iter().any(|file| !file.axes.is_empty()),
+                            source: craft_font_manager::index::source_label(&index, f).0.to_owned(),
+                            installed: false,
+                            favourite: false,
+                        })
+                        .collect();
+                    self.index = Some(Arc::new(index));
+                }
+                Err(error) => self.message = Some(error.to_string()),
+            }
+        }
+        let generation = catalog.generation();
+        if self.installed_generation == Some(generation) {
+            return;
+        }
+        self.installed_generation = Some(generation);
+        let installed = craft_font_manager::installed::group(&catalog.faces());
+        let names: BTreeSet<_> = installed.iter().map(|f| f.name.as_str()).collect();
+        let mut known = BTreeSet::new();
+        self.families.retain(|f| self.index.as_ref().is_some_and(|index| index.family(&f.family).is_some()));
+        for f in &mut self.families {
+            f.installed = names.contains(f.family.as_str());
+            known.insert(f.family.clone());
+        }
+        for f in installed {
+            if known.insert(f.name.clone()) {
+                self.families.push(LibraryFamily {
+                    family: f.name,
+                    source: tl!("Installed").to_owned(),
+                    category: String::new(),
+                    styles_count: f.faces.len(),
+                    variable: false,
+                    installed: true,
+                    favourite: false,
+                });
+            }
+        }
+    }
+
+    fn typeface(&mut self, ui: &Ui, catalog: &Catalog, item: &LibraryFamily) -> FontFamily {
+        let key = format!("library-preview/{}", item.family);
+        let family = FontFamily::Name(key.clone().into());
+        if ui.ctx().fonts(|fonts| fonts.definitions().families.contains_key(&family)) {
+            return family;
+        }
+        if item.installed && self.registered_bytes < 16 * 1024 * 1024 && self.requested.insert(key.clone()) {
+            let faces = catalog.load_family(&item.family);
+            if let Some(face) = faces.first()
+                && face.data.bytes.len() <= 4 * 1024 * 1024
+            {
+                use egui::epaint::text::{FontInsert, FontPriority, InsertFontFamily};
+                let mut data = egui::FontData::from_owned(face.data.bytes.to_vec());
+                data.index = face.data.index;
+                self.registered_bytes += face.data.bytes.len();
+                ui.ctx().add_font(FontInsert::new(&key, data, vec![InsertFontFamily { family, priority: FontPriority::Highest }]));
+            }
+        }
+        FontFamily::Proportional
+    }
+
+    fn start(&mut self, item: &LibraryFamily, store: &Arc<dyn Installer>, ctx: &egui::Context) {
+        let Some(index) = self.index.clone() else {
+            return;
+        };
+        if !store.downloads_allowed() {
+            return;
+        }
+        let name = item.family.clone();
+        let label = name.clone();
+        let installer = Arc::clone(store);
+        let ctx = ctx.clone();
+        let (tx, rx) = mpsc::channel();
+        match std::thread::Builder::new().name("font-library-install".into()).spawn(move || {
+            let result = index
+                .family(&name)
+                .ok_or_else(|| name.clone())
+                .and_then(|family| installer.install(&index, family, &mut |_| {}).map_err(|e| e.to_string()));
+            let _ = tx.send(result);
+            ctx.request_repaint();
+        }) {
+            Ok(_) => self.job = Some((label, rx)),
+            Err(error) => self.message = Some(error.to_string()),
+        }
+    }
+
+    pub fn show(&mut self, ui: &mut Ui, catalog: &Catalog, store: &Arc<dyn Installer>, settings: &mut FontSettings) {
+        self.refresh(catalog, store);
+        if let Some((_, rx)) = &self.job {
+            match rx.try_recv() {
+                Ok(result) => {
+                    self.message = result.err();
+                    self.job = None;
+                    catalog.scan_in_background();
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.job = None;
+                    self.message = Some(tl!("Connection lost").to_owned());
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut self.section, Section::All, tl!("All fonts"));
+            ui.selectable_value(&mut self.section, Section::Installed, tl!("Installed"));
+            ui.selectable_value(&mut self.section, Section::Favourites, tl!("Favourites"));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button(tl!("Table")).clicked() {
+                    self.full_library = true;
+                }
+                ui.toggle_value(&mut self.filters, tl!("Filters"));
+                ui.add(egui::TextEdit::singleline(&mut self.query).hint_text(tl!("Search fonts"))).accessible_name(tl!("Search fonts"));
+            });
+        });
+        ui.horizontal(|ui| {
+            let label = ui.label(tl!("Preview"));
+            ui.add(
+                egui::TextEdit::singleline(&mut settings.sample)
+                    .desired_width((ui.available_width() - 210.0).max(80.0))
+                    .hint_text(tl!("Make every pixel yours")),
+            )
+            .labelled_by(label.id);
+            ui.add(egui::Slider::new(&mut settings.size, 12..=72).suffix(" pt")).accessible_name(tl!("Preview"));
+        });
+        if self.filters {
+            ui.checkbox(&mut self.variable_only, tl!("Variable fonts"));
+        }
+        if let Some(message) = &self.message {
+            ui.label(message);
+        }
+        let needle = self.query.trim().to_lowercase();
+        let shown: Vec<_> = self
+            .families
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| {
+                (self.section != Section::Installed || f.installed)
+                    && (self.section != Section::Favourites || settings.favourites.contains(&f.family))
+                    && (!self.variable_only || f.variable)
+                    && (needle.is_empty() || f.family.to_lowercase().contains(&needle))
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if shown.is_empty() {
+            ui.label(tl!("No fonts found"));
+            return;
+        }
+        let columns = ((ui.available_width() + 20.0) / 440.0).floor().clamp(1.0, 6.0) as usize;
+        let t = Tokens::get(ui.ctx());
+        let width = (ui.available_width() - (columns - 1) as f32 * 20.0) / columns as f32;
+        let sample = if settings.sample.is_empty() { tl!("Make every pixel yours") } else { &settings.sample };
+        egui::ScrollArea::vertical().id_salt("font-library").show_rows(ui, 160.0, shown.len().div_ceil(columns), |ui, range| {
+            for row in range {
+                let Some(items) = shown.get(row * columns..((row + 1) * columns).min(shown.len())) else {
+                    continue;
+                };
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 20.0;
+                    for i in items {
+                        let Some(item) = self.families.get(*i).cloned() else {
+                            continue;
+                        };
+                        let family = self.typeface(ui, catalog, &item);
+                        egui::Frame::new().fill(t.bg).stroke(t.hairline()).inner_margin(16).show(ui, |ui| {
+                            ui.set_width((width - 34.0).max(1.0));
+                            ui.set_min_height(120.0);
+                            ui.horizontal(|ui| {
+                                let w = (ui.available_width() - 44.0).max(1.0);
+                                ui.add_sized([w, 48.0], egui::Label::new(RichText::new(sample).family(family).size(settings.size as f32)).truncate());
+                                let active = settings.favourites.contains(&item.family);
+                                if ui
+                                    .selectable_label(active, if active { "★" } else { "☆" })
+                                    .accessible_name(format!("{} · {}", tl!("Favourites"), item.family))
+                                    .clicked()
+                                {
+                                    if active {
+                                        settings.favourites.remove(&item.family);
+                                    } else {
+                                        settings.favourites.insert(item.family.clone());
+                                    }
+                                }
+                            });
+                            ui.separator();
+                            ui.strong(&item.family);
+                            ui.horizontal(|ui| {
+                                ui.small(format!("{} · {} · {}", item.category, item.styles_count, item.source));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if item.installed {
+                                        ui.small(tl!("Installed"));
+                                    } else if self.job.as_ref().is_some_and(|(name, _)| name == &item.family) {
+                                        ui.spinner();
+                                    } else if ui
+                                        .add_enabled(
+                                            self.job.is_none() && self.index.is_some() && store.downloads_allowed(),
+                                            egui::Button::new(tl!("Install")),
+                                        )
+                                        .clicked()
+                                    {
+                                        self.start(&item, store, ui.ctx());
+                                    }
+                                });
+                            });
+                        });
+                    }
+                });
+            }
+        });
+    }
+}

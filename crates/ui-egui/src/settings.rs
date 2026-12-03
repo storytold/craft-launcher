@@ -156,6 +156,7 @@ pub struct Settings {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FontSettings {
+    pub favourites: std::collections::BTreeSet<String>,
     /// The sample text; empty for the preset.
     pub sample: String,
     /// `sentence`, `alphabet` or `numerals`.
@@ -167,7 +168,7 @@ pub struct FontSettings {
 
 impl Default for FontSettings {
     fn default() -> Self {
-        FontSettings { sample: String::new(), preset: "sentence".into(), size: 36, hide_download_note: false }
+        FontSettings { favourites: Default::default(), sample: String::new(), preset: "sentence".into(), size: 36, hide_download_note: false }
     }
 }
 
