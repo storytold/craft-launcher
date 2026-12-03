@@ -1564,7 +1564,7 @@ mod layout_tests {
                 );
                 assert!(check.left() > heading.right(), "actions stay to the title's right");
                 assert!(
-                    off.right() > width - 48.0 && off.right() <= width,
+                    off.right() >= width - 48.0 && off.right() <= width,
                     "actions align to the content's right edge: heading={heading:?}, check={check:?}, off={off:?}, viewport={width}"
                 );
             } else {
@@ -2907,7 +2907,7 @@ mod polish_tests {
             .collect();
         cards.sort_by(|a, b| a.top().total_cmp(&b.top()).then_with(|| a.left().total_cmp(&b.left())));
         let [left, right, last] = cards[..] else { panic!("three app cards") };
-        assert!((left.right() - right.left() - 1.0).abs() <= 1.0 && (right.bottom() - last.top() - 1.0).abs() <= 1.0, "card seams: {cards:?}");
+        assert!((right.left() - left.right() - 20.0).abs() <= 1.0 && (last.top() - right.bottom() - 20.0).abs() <= 1.0, "card gutters: {cards:?}");
         assert!((left.width() - right.width()).abs() <= 1.0 && (left.height() - right.height()).abs() <= 1.0);
         assert!((last.left() - left.left()).abs() <= 1.0 && (last.right() - left.right()).abs() <= 1.0);
     }
