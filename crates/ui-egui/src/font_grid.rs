@@ -578,6 +578,7 @@ mod tests {
         let item = LibraryFamily {
             family: abel.family.clone(),
             source_id: abel.source.clone(),
+            script: String::new(),
             category: String::new(),
             styles_count: abel.files.len(),
             variable: false,
@@ -626,6 +627,7 @@ mod tests {
         let item = LibraryFamily {
             family: abel.family.clone(),
             source_id: abel.source.clone(),
+            script: String::new(),
             category: String::new(),
             styles_count: abel.files.len(),
             variable: false,
