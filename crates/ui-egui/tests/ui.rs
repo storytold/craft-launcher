@@ -5407,3 +5407,58 @@ fn search_shortcut_finds_an_app_by_subsequence() {
     h.run_steps(4);
     h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: TextureCraft");
 }
+
+#[test]
+fn font_grid_filter_survives_closing_the_popover_and_can_be_cleared() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1440.0, 900.0));
+    h.run_steps(4);
+    let ctx = h.ctx.clone();
+    let launcher = h.state_mut().as_mut().expect("launcher");
+    launcher.preview_font_library(
+        serde_json::from_value(serde_json::json!([
+            {"family":"Example Variable","category":"Serif","stylesCount":3,"variable":true,"source":"Local","script":"Latin"},
+            {"family":"Example Fixed","category":"Serif","stylesCount":1,"variable":false,"source":"Local","script":"Latin"}
+        ]))
+        .expect("font fixture"),
+    );
+    launcher.preview_route(&ctx, "/fonts?view=grid").expect("font grid");
+    h.run_steps(4);
+    h.get_by_label("Filters").click();
+    h.run_steps(3);
+    h.get_by_label("Variable fonts").click();
+    h.run_steps(3);
+    h.get_by_label("Done").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Favourites · Example Fixed").is_none());
+    h.get_by_label("Favourites · Example Variable");
+    h.get_by_label("Reset filters").click();
+    h.run_steps(3);
+    h.get_by_label("Favourites · Example Fixed");
+}
+
+#[test]
+fn extension_host_tiles_work_without_an_editorial_feature() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1440.0, 900.0));
+    h.run_steps(4);
+    let ctx = h.ctx.clone();
+    let launcher = h.state_mut().as_mut().expect("launcher");
+    let item = |name: &str, host: &str| {
+        serde_json::json!({"name":name,"summary":"Example","path_slug":name,
+        "namespace":{"handle":"example","display_name":"Example"},"compatibility":[{"host":host}]})
+    };
+    launcher.preview_extensions(
+        serde_json::from_value(serde_json::json!({"items":[item("Proof","photocraft"),item("Layout","figcraft")]})).expect("catalog"),
+        vec![],
+    );
+    launcher.preview_route(&ctx, "/extensions/discover").expect("discovery");
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "PhotoCraft").click();
+    h.run_steps(3);
+    h.get_by_label("Proof");
+    assert!(h.query_by_label("Layout").is_none());
+    h.get_by_label("photocraft ×").click();
+    h.run_steps(3);
+    h.get_by_label("Layout");
+}

@@ -1077,8 +1077,10 @@ impl LauncherUi {
         let id = egui::Id::unique("nightly-consent-v1");
         let response = egui::Modal::new(id)
             .area(egui::Modal::default_area(id).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, -30.0)))
-            .backdrop_color(crate::theme::consent_scrim())
-            .frame(frame).show(ctx, |ui| {
+            .backdrop_color(egui::Color32::TRANSPARENT)
+            .frame(egui::Frame::NONE).show(ctx, |ui| {
+            ui.ctx().layer_painter(ui.layer_id()).rect_filled(crate::sheet::content_rect(ctx), 0.0, crate::theme::consent_scrim());
+            frame.show(ui, |ui| {
             ui.set_width((ctx.content_rect().width() - 80.0).clamp(1.0, 550.0));
             ui.label(crate::widgets::heading(tl!("Enable developer builds?"), crate::theme::DIALOG_TITLE, tokens.ink_strong));
             ui.add_space(22.0);
@@ -1099,20 +1101,22 @@ impl LauncherUi {
             );
             let button_bottom = (300.0 - (ui.cursor().top() - ui.min_rect().top()) - crate::theme::CONTROL_H).max(16.0);
             ui.add_space(button_bottom);
-            let actions_width = crate::widgets::button_width(ui, tl!("Cancel"), 90.0) +
-                crate::widgets::button_width(ui, tl!("Enable developer builds"), 0.0) + ui.spacing().item_spacing.x;
+            let actions_width = crate::widgets::button_width(ui, tl!("Cancel"), 100.0) +
+                crate::widgets::button_width(ui, tl!("Enable developer builds"), 208.0) + ui.spacing().item_spacing.x;
             ui.horizontal_wrapped(|ui| {
                 ui.add_space((ui.available_width() - actions_width - ui.spacing().item_spacing.x).max(0.0));
-                let no = crate::widgets::button(ui, tl!("Cancel"), crate::widgets::Kind::Secondary, 90.0);
+                let no = crate::widgets::button(ui, tl!("Cancel"), crate::widgets::Kind::Secondary, 100.0);
                 if self.nightly.consent_focus {
                     no.request_focus();
                     self.nightly.consent_focus = false;
                 }
                 cancel = no.clicked();
-                enable = crate::widgets::button(ui, tl!("Enable developer builds"), crate::widgets::Kind::Primary, 0.0).clicked();
+                enable = crate::widgets::button(ui, tl!("Enable developer builds"), crate::widgets::Kind::Consent, 208.0).clicked();
             });
         });
+        });
         if enable {
+            self.dialog = None;
             self.act(UiAction::NightlyConsent(true));
             self.nightly.return_focus = None;
             self.nightly.focus_tab = true;
