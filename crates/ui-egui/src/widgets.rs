@@ -930,7 +930,7 @@ pub fn more_menu<R>(ui: &mut Ui, app_name: &str, add_contents: impl FnOnce(&mut 
     let icon = egui::Image::new(egui::include_image!("../../../assets/ui-icons/ellipsis.svg")).fit_to_exact_size(vec2(16.0, 16.0)).tint(t.muted);
     let btn = egui::Button::image(icon).fill(Color32::TRANSPARENT).min_size(vec2(theme::CONTROL_H, theme::CONTROL_H));
     let (response, _) = egui::containers::menu::MenuButton::from_button(btn).ui(ui, |ui| {
-        ui.set_min_width(200.0);
+        ui.set_min_width(232.0_f32.min((ui.ctx().content_rect().width() - 16.0).max(1.0)));
         add_contents(ui)
     });
     #[cfg(not(target_arch = "wasm32"))]

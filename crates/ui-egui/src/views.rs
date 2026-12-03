@@ -466,17 +466,34 @@ impl LauncherUi {
             self.search_open = true;
         }
         let global = wide_header(ui.ctx());
+        let margin = if global { egui::Margin { left: 32, right: 54, top: 0, bottom: 0 } } else { egui::Margin::symmetric(10, 0) };
         let field = ui
             .add(
                 egui::TextEdit::singleline(&mut self.search)
                     .id(field_id)
                     .hint_text(if global { tl!("Search apps, fonts, extensions") } else { tl!("Search apps") })
-                    .desired_width(if wide_header(ui.ctx()) { ui.available_width().min(480.0) - 20.0 } else { 200.0 })
+                    .desired_width(if wide_header(ui.ctx()) { (ui.available_width().min(480.0) - 86.0).max(80.0) } else { 200.0 })
                     .min_size(vec2(0.0, theme::CONTROL_H))
                     .align(egui::Align2::LEFT_CENTER)
-                    .margin(vec2(10.0, 0.0)),
+                    .margin(margin),
             )
             .accessible_name(tl!("Search apps"));
+        if global {
+            let t = Tokens::get(ui.ctx());
+            if let Some(icon) = crate::icons::glyph("search") {
+                egui::Image::new(icon)
+                    .tint(t.muted)
+                    .paint_at(ui, egui::Rect::from_center_size(egui::pos2(field.rect.left() + 16.0, field.rect.center().y), vec2(14.0, 14.0)));
+            }
+            let shortcut = ui.ctx().format_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::K));
+            ui.painter().text(
+                field.rect.right_center() - vec2(10.0, 0.0),
+                egui::Align2::RIGHT_CENTER,
+                shortcut,
+                egui::FontId::new(11.0, theme::medium()),
+                t.muted,
+            );
+        }
         if global && (field.changed() || field.clicked()) {
             self.search_open = true;
         }
@@ -554,6 +571,10 @@ impl LauncherUi {
             .accessible_name(tl!("Search apps"))
             .show(|ui| {
                 ui.set_min_width((field.rect.width() - 16.0).max(80.0));
+                if global {
+                    ui.label(fmt(tl!("Close matches for “{query}”"), &[("query", self.search.trim())]));
+                    ui.separator();
+                }
                 if hits.is_empty() {
                     ui.label(tl!("No apps match"));
                 }
@@ -590,6 +611,10 @@ impl LauncherUi {
                         }
                         ordinal += 1;
                     }
+                }
+                if global {
+                    ui.separator();
+                    ui.small(tl!("↑ ↓ Move   Enter Open   Esc Close"));
                 }
             });
         self.search_open = open && selected.is_none();
