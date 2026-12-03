@@ -414,7 +414,7 @@ impl LauncherUi {
                 // Right to left: the view switch at the far right, then the search.
                 if wide {
                     self.view_menu(ui);
-                    ui.add_space(12.0);
+                    ui.add_space((12.0 - ui.spacing().item_spacing.x).max(0.0));
                     ui.scope(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
                         self.refresh_button(ui);
@@ -727,20 +727,29 @@ impl LauncherUi {
         let wide = wide_header(ui.ctx());
         let order = grid_sort_label(grid_sort_now(&self.settings));
         let caption = if wide { fmt(tl!("Sort available: {order}"), &[("order", order)]) } else { order.to_owned() };
-        egui::ComboBox::from_id_salt("sort")
-            .selected_text(RichText::new(caption).size(13.0))
-            .width(if wide { 280.0 } else { 190.0 })
-            .show_ui(ui, |ui| {
-                let current = grid_sort_now(&self.settings);
-                for choice in GRID_SORTS {
-                    if ui.selectable_label(current == choice, grid_sort_label(choice)).clicked() {
-                        self.settings.sort = choice.0;
-                        self.settings.sort_descending = choice.1;
+        ui.scope(|ui| {
+            if wide {
+                let t = Tokens::get(ui.ctx());
+                let inactive = &mut ui.visuals_mut().widgets.inactive;
+                inactive.weak_bg_fill = t.sunken;
+                inactive.bg_fill = t.sunken;
+                ui.spacing_mut().interact_size.y = 32.0;
+            }
+            egui::ComboBox::from_id_salt("sort")
+                .selected_text(RichText::new(caption).size(13.0))
+                .width(if wide { 280.0 } else { 190.0 })
+                .show_ui(ui, |ui| {
+                    let current = grid_sort_now(&self.settings);
+                    for choice in GRID_SORTS {
+                        if ui.selectable_label(current == choice, grid_sort_label(choice)).clicked() {
+                            self.settings.sort = choice.0;
+                            self.settings.sort_descending = choice.1;
+                        }
                     }
-                }
-            })
-            .response
-            .accessible_name(tl!("Sort"));
+                })
+                .response
+                .accessible_name(tl!("Sort"));
+        });
     }
 
     fn toolbar_update_candidate(&self, entry: &AppEntry) -> bool {
@@ -955,12 +964,13 @@ impl LauncherUi {
         let path = [rect.left_top(), rect.right_top(), rect.right_bottom(), rect.left_bottom(), rect.left_top()];
         ui.painter().extend(egui::Shape::dashed_line(&path, t.hairline(), 4.0, 4.0));
         let mut content = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(12.0)).layout(egui::Layout::top_down(egui::Align::Center)));
-        content.add_space(8.0);
+        content.add_space(16.0);
         if let Some(icon) = crate::icons::glyph("plus") {
             content.add(egui::Image::new(icon).tint(t.muted).fit_to_exact_size(vec2(20.0, 20.0)));
         }
         content.strong(tl!("Add a community app"));
-        content.label(tl!("Browse community projects on craft.ing."));
+        content.label(RichText::new(tl!("Browse community projects on craft.ing.")).size(12.0).color(t.muted));
+        content.add_space(6.0);
         if widgets::button(&mut content, tl!("Open Extensions"), Kind::Secondary, 0.0).clicked() {
             self.set_page(Page::Extensions);
         }
@@ -1083,6 +1093,9 @@ impl LauncherUi {
                     ui.set_min_width(width);
                     let (message, _) = model::entry_status_text(&entry, &status, self.caps.manage_apps);
                     if let Some((size, tip)) = self.card_size(&entry, &status) {
+                        if let Some(icon) = crate::icons::glyph("download") {
+                            ui.add(egui::Image::new(icon).fit_to_exact_size(vec2(12.0, 12.0)).tint(t.muted));
+                        }
                         ui.add(egui::Label::new(RichText::new(size).size(12.0).color(t.muted)).truncate().selectable(false)).on_hover_text(tip);
                     } else {
                         ui.add(egui::Label::new(RichText::new(message).size(12.0).color(t.muted)).truncate().selectable(false));
