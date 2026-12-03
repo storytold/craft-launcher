@@ -13,13 +13,23 @@ pub(crate) struct Extensions {
     page: Option<Result<CatalogPage, String>>,
     offset: u32,
     filter: String,
+    installed: Option<Vec<String>>,
+    pub(crate) installed_only: bool,
 }
 
 impl Extensions {
+    pub fn fixture(&mut self, catalog: CatalogPage, installed: Vec<String>) {
+        self.page = Some(Ok(catalog));
+        self.installed = Some(installed);
+    }
+
     pub fn show(&mut self, ui: &mut Ui, backend: &dyn Backend) {
         let t = Tokens::get(ui.ctx());
         ui.horizontal_wrapped(|ui| {
-            ui.heading(tl!("Extensions"));
+            ui.selectable_value(&mut self.installed_only, false, tl!("Discover"));
+            if self.installed.is_some() {
+                ui.selectable_value(&mut self.installed_only, true, tl!("Installed"));
+            }
             if ui.link("craft.ing ↗").clicked() {
                 widgets::open_external_link(ui.ctx(), MARKETPLACE);
             }
@@ -58,11 +68,32 @@ impl Extensions {
         let filter = self.filter.trim().to_lowercase();
         egui::ScrollArea::vertical().show(ui, |ui| {
             let listings = page.items.iter().filter(|p| {
-                p.name.to_lowercase().contains(&filter)
-                    || p.namespace.display_name.to_lowercase().contains(&filter)
-                    || p.compatibility.iter().any(|c| c.host.to_lowercase().contains(&filter))
+                (!self.installed_only || self.installed.as_ref().is_some_and(|ids| ids.contains(&p.path_slug)))
+                    && (p.name.to_lowercase().contains(&filter)
+                        || p.namespace.display_name.to_lowercase().contains(&filter)
+                        || p.compatibility.iter().any(|c| c.host.to_lowercase().contains(&filter)))
             });
             let mut visible = false;
+            if self.installed_only {
+                for listing in listings {
+                    visible = true;
+                    egui::Frame::new().stroke(t.hairline()).inner_margin(12).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal_wrapped(|ui| {
+                            ui.strong(&listing.name);
+                            ui.label(&listing.summary);
+                            ui.label(&listing.namespace.display_name);
+                            for host in &listing.compatibility {
+                                ui.label(&host.host);
+                            }
+                        });
+                    });
+                }
+                if !visible {
+                    ui.label(tl!("No matching extensions"));
+                }
+                return;
+            }
             let columns = ((ui.available_width() + 20.0) / 380.0).floor().clamp(1.0, 6.0) as usize;
             let listings: Vec<_> = listings.collect();
             for row in listings.chunks(columns) {
@@ -73,6 +104,9 @@ impl Extensions {
                             ui.set_min_width(ui.available_width());
                             ui.label(RichText::new(&listing.name).strong());
                             ui.label(&listing.summary);
+                            for host in &listing.compatibility {
+                                ui.label(&host.host);
+                            }
                             ui.label(fmt(tl!("by {name}"), &[("name", &listing.namespace.display_name)]));
                             if let Some(url) = listing.project_page()
                                 && ui.link("craft.ing ↗").accessible_name(format!("{} · craft.ing", listing.name)).clicked()

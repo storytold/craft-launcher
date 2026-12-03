@@ -1175,10 +1175,12 @@ impl LauncherUi {
         self.page
     }
 
+    /// Supply a read-only local catalog and installed inventory for a deterministic preview.
+    pub fn preview_extensions(&mut self, catalog: artcraft_launcher_core::extensions::CatalogPage, installed: Vec<String>) {
+        self.extensions.fixture(catalog, installed);
+    }
+
     pub fn set_page(&mut self, page: Page) {
-        if self.page != page && page == Page::Extensions {
-            self.extensions = Default::default();
-        }
         self.page = if cfg!(target_arch = "wasm32") && page == Page::Fonts { Page::Apps } else { page };
     }
 
