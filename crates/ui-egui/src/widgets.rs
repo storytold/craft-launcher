@@ -465,11 +465,11 @@ pub fn badge(ui: &mut Ui, text: &str, color: Color32) -> Response {
 /// Which of the site's button variants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// A solid block in the inverted colours; fades a little on hover.
+    /// Raised control surface.
     Primary,
-    /// Outlined; inverts on hover.
+    /// Card surface with a neutral border.
     Secondary,
-    /// Solid red; fades a little on hover.
+    /// Destructive action with semantic text and hover colours.
     Danger,
 }
 
@@ -501,18 +501,26 @@ pub fn labelled_button(ui: &mut Ui, text: &str, label: &str, kind: Kind, width: 
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let enabled = ui.is_enabled();
     let hovered = resp.hovered() && enabled;
-    let (fill, stroke, color) = match kind {
-        Kind::Primary => (t.invert_bg.gamma_multiply(if hovered { 0.8 } else { 1.0 }), Stroke::NONE, t.invert_fg),
-        Kind::Danger => (t.bad.gamma_multiply(if hovered { 0.8 } else { 1.0 }), Stroke::NONE, Color32::WHITE),
-        Kind::Secondary if hovered => (t.invert_bg, Stroke::NONE, t.invert_fg),
-        Kind::Secondary => (t.bg, Stroke::new(1.0, t.line_strong), t.ink),
+    let pressed = enabled && resp.is_pointer_button_down_on();
+    let (fill, border, color) = match kind {
+        Kind::Danger if hovered || pressed => (t.danger_hover, t.danger_border, t.bad),
+        Kind::Danger => (t.surface, t.line_strong, t.bad),
+        _ if pressed => (t.pressed, t.accent, t.ink),
+        _ if hovered => (t.hover, t.hover_border, t.ink),
+        Kind::Primary => (t.control, t.line_strong, t.ink),
+        Kind::Secondary => (t.surface, t.line_strong, t.ink),
     };
-    // Disabled: the whole button at half strength, like the site's `opacity-50`.
-    let fade = |c: Color32| if enabled { c } else { c.gamma_multiply(0.5) };
-    ui.painter().rect(rect, CornerRadius::ZERO, fade(fill), Stroke::new(stroke.width, fade(stroke.color)), egui::StrokeKind::Inside);
-    paint_centred(ui, rect, galley, fade(color));
+    ui.painter().rect(rect, CornerRadius::ZERO, fill, Stroke::new(1.0, border), egui::StrokeKind::Inside);
+    paint_centred(ui, rect, galley, color);
+    paint_focus(ui, &resp, &t);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
+}
+
+fn paint_focus(ui: &Ui, resp: &Response, t: &Tokens) {
+    if resp.has_focus() {
+        ui.painter().rect_stroke(resp.rect.expand(1.0), CornerRadius::ZERO, Stroke::new(2.0, t.focus), egui::StrokeKind::Outside);
+    }
 }
 
 /// The gap between the halves of a [`split_button`]: a hairline of background, so a hovered
@@ -668,18 +676,22 @@ fn paint_cell<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, opt: &T, cell: &C
     let on = *value == *opt;
     let label = hud_galley(ui, cell.label, t.ink);
     let count = cell.count.map(|(n, highlight)| {
-        let c = if on { t.invert_fg.gamma_multiply(0.6) } else { highlight.filter(|_| n > 0).unwrap_or(t.faint) };
+        let c = if on { t.muted } else { highlight.filter(|_| n > 0).unwrap_or(t.faint) };
         (hud_galley(ui, &n.to_string(), c), c)
     });
     let w = label.size().x + count.as_ref().map_or(0.0, |(g, _)| g.size().x + 8.0) + 24.0;
     let (rect, resp) = ui.allocate_exact_size(vec2(w, theme::CONTROL_H), Sense::click());
     let hovered = resp.hovered();
     let (fill, ink) = match (on, hovered) {
-        (true, _) => (t.invert_bg, t.invert_fg),
+        (true, _) => (t.selected, t.ink_strong),
         (false, true) => (t.sunken, t.ink_strong),
         (false, false) => (Color32::TRANSPARENT, t.muted),
     };
     ui.painter().rect_filled(rect, CornerRadius::ZERO, fill);
+    if on {
+        ui.painter().rect_filled(rect.with_min_y(rect.bottom() - 3.0).shrink2(vec2(1.0, 0.0)), CornerRadius::ZERO, t.accent);
+    }
+    paint_focus(ui, &resp, t);
     let text_rect = rect.shrink2(vec2(12.0, 0.0));
     let label_w = label.size().x;
     paint_left(ui, text_rect, label, ink);

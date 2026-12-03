@@ -34,11 +34,11 @@ impl ThemeChoice {
     }
 }
 
-/// Colour tokens for one appearance: the website's (`globals.css`), by the same names.
+/// Colour tokens for one appearance: the launcher design system palette.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tokens {
     pub dark: bool,
-    /// Page and card surface.
+    /// Window canvas.
     pub bg: Color32,
     /// Badges, wells and row hovers.
     pub sunken: Color32,
@@ -61,14 +61,21 @@ pub struct Tokens {
     /// Primary buttons and hover inversion.
     pub invert_bg: Color32,
     pub invert_fg: Color32,
+    pub surface: Color32,
+    pub top_bar: Color32,
+    pub control: Color32,
+    pub popover: Color32,
+    pub hover: Color32,
+    pub hover_border: Color32,
+    pub pressed: Color32,
+    pub focus: Color32,
+    pub selected: Color32,
+    pub card_hover_border: Color32,
+    pub danger_hover: Color32,
+    pub danger_border: Color32,
     pub good: Color32,
     pub warn: Color32,
     pub bad: Color32,
-}
-
-const fn ink_alpha(rgb: u32, alpha: u8) -> Color32 {
-    let [_, r, g, b] = rgb.to_be_bytes();
-    Color32::from_rgba_unmultiplied_const(r, g, b, alpha)
 }
 
 const fn hex(rgb: u32) -> Color32 {
@@ -79,41 +86,64 @@ const fn hex(rgb: u32) -> Color32 {
 impl Tokens {
     pub const DARK: Self = Self {
         dark: true,
-        bg: hex(0x121316),
-        sunken: hex(0x060607),
-        ink: hex(0xf2f1ee),
-        ink_strong: hex(0xffffff),
-        muted: ink_alpha(0xf2f1ee, 153),
-        faint: ink_alpha(0xf2f1ee, 97),
-        line: ink_alpha(0xf2f1ee, 38),
-        line_strong: ink_alpha(0xf2f1ee, 102),
-        accent: hex(0x2d81ff),
-        accent_ink: hex(0x74aaff),
+        bg: hex(0x0d0e11),
+        sunken: hex(0x161920),
+        ink: hex(0xf2f3f5),
+        ink_strong: hex(0xf2f3f5),
+        muted: hex(0xa0a3ac),
+        faint: hex(0x6e7380),
+        line: hex(0x2b3039),
+        line_strong: hex(0x404957),
+        accent: hex(0x5468ff),
+        accent_ink: hex(0x8ea2ff),
         invert_bg: hex(0xffffff),
         invert_fg: hex(0x0b0b0c),
-        // A green and LightCraft's amber from the site's app inks, so status colours come from its palette.
+        surface: hex(0x14161b),
+        top_bar: hex(0x111216),
+        control: hex(0x1b1f27),
+        popover: hex(0x151820),
+        hover: hex(0x222733),
+        hover_border: hex(0x525d70),
+        pressed: hex(0x161922),
+        focus: hex(0x8ea2ff),
+        selected: hex(0x1e222d),
+        card_hover_border: hex(0x3a4252),
+        danger_hover: hex(0x2a181c),
+        danger_border: hex(0x6b2e37),
         good: hex(0x3fd6b8),
-        warn: hex(0xffc14d),
-        bad: hex(0xff6259),
+        warn: hex(0xffbe4f),
+        bad: hex(0xf58f99),
     };
 
     pub const LIGHT: Self = Self {
         dark: false,
-        bg: hex(0xf2f1ee),
-        sunken: hex(0xe9e8e4),
-        ink: hex(0x101014),
-        ink_strong: hex(0x000000),
-        muted: ink_alpha(0x101014, 158),
-        faint: ink_alpha(0x101014, 107),
-        line: ink_alpha(0x101014, 41),
-        line_strong: ink_alpha(0x101014, 102),
-        accent: hex(0x2d81ff),
-        accent_ink: hex(0x1659c4),
+        bg: hex(0xf5f6f8),
+        sunken: hex(0xf7f8fa),
+        ink: hex(0x1a1d24),
+        ink_strong: hex(0x1a1d24),
+        muted: hex(0x5b5f69),
+        faint: hex(0x7b818e),
+        line: hex(0xd3d8e2),
+        line_strong: hex(0xc9d0dd),
+        accent: hex(0x3b55e6),
+        accent_ink: hex(0x2a44b8),
         invert_bg: hex(0x101014),
         invert_fg: hex(0xf2f1ee),
+        surface: hex(0xffffff),
+        top_bar: hex(0xffffff),
+        control: hex(0xf7f8fa),
+        popover: hex(0xffffff),
+        hover: hex(0xeef1f6),
+        hover_border: hex(0xaeb7c8),
+        pressed: hex(0xe4e8f0),
+        focus: hex(0x3b55e6),
+        selected: hex(0xffffff),
+        card_hover_border: hex(0xb8c1d1),
+        danger_hover: hex(0xfdf2f3),
+        danger_border: hex(0xe5b4bc),
         good: hex(0x0a7563),
-        warn: hex(0x8a5800),
-        bad: hex(0xb3261e),
+        warn: hex(0x9a6100),
+        bad: hex(0xb42335),
     };
 
     pub fn get(ctx: &egui::Context) -> Self {
@@ -169,7 +199,8 @@ pub fn backdrop_ink(alpha: u8) -> Color32 {
 fn visuals(t: &Tokens) -> Visuals {
     let mut v = if t.dark { Visuals::dark() } else { Visuals::light() };
     v.panel_fill = t.bg;
-    v.window_fill = t.bg;
+    v.disabled_alpha = 0.45;
+    v.window_fill = t.popover;
     v.extreme_bg_color = t.sunken;
     v.text_edit_bg_color = Some(t.sunken);
     v.faint_bg_color = t.sunken;
@@ -187,10 +218,10 @@ fn visuals(t: &Tokens) -> Visuals {
     v.error_fg_color = t.bad;
     for (w, fill, stroke, fg) in [
         (&mut v.widgets.noninteractive, t.bg, t.line, t.muted),
-        (&mut v.widgets.inactive, t.bg, t.line, t.ink),
-        (&mut v.widgets.hovered, t.sunken, t.line_strong, t.ink_strong),
-        (&mut v.widgets.active, t.sunken, t.line_strong, t.ink_strong),
-        (&mut v.widgets.open, t.sunken, t.line_strong, t.ink_strong),
+        (&mut v.widgets.inactive, t.control, t.line_strong, t.ink),
+        (&mut v.widgets.hovered, t.hover, t.hover_border, t.ink_strong),
+        (&mut v.widgets.active, t.pressed, t.accent, t.ink_strong),
+        (&mut v.widgets.open, t.selected, t.line_strong, t.ink_strong),
     ] {
         w.bg_fill = fill;
         w.weak_bg_fill = fill;
@@ -233,7 +264,7 @@ pub fn apply(ctx: &egui::Context, choice: ThemeChoice) {
 }
 
 /// Height of buttons, inputs and filter cells (the site's medium button).
-pub const CONTROL_H: f32 = 34.0;
+pub const CONTROL_H: f32 = 36.0;
 
 /// The site's `.hud-label`: 11 px Geist Mono 500, upper case, 0.15 em apart.
 pub const HUD_SIZE: f32 = 11.0;

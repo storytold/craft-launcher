@@ -923,7 +923,7 @@ impl LauncherUi {
             let (columns, card_width) = crate::views::app_grid_columns(ui.available_width());
             let content_spacing = ui.spacing().item_spacing;
             ui.spacing_mut().item_spacing.y = -1.0;
-            let frame = egui::Frame::new().fill(tokens.bg).stroke(egui::Stroke::new(1.0, tokens.line_strong)).inner_margin(16);
+            let frame = egui::Frame::new().fill(tokens.surface).stroke(tokens.hairline()).inner_margin(16);
             for row in visible.chunks(columns) {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = -1.0;
