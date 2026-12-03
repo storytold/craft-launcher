@@ -1288,9 +1288,11 @@ impl LauncherUi {
                                 ] {
                                     row.col(|ui| {
                                         if label == tl!("Actions") {
-                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| widgets::hud(ui, label, t.faint));
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                widgets::hud(ui, label, t.table_heading())
+                                            });
                                         } else {
-                                            widgets::hud(ui, label, t.faint);
+                                            widgets::hud(ui, label, t.table_heading());
                                         }
                                     });
                                 }
@@ -1466,7 +1468,7 @@ impl LauncherUi {
         let Some(k) = key else {
             // A column that is not sorted still names itself.
             if !label.is_empty() {
-                widgets::hud(ui, label, t.faint);
+                widgets::hud(ui, label, t.table_heading());
             }
             return None;
         };
@@ -1475,7 +1477,7 @@ impl LauncherUi {
         // Measure first so the whole header cell (label + arrow) is the target.
         let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click());
         let hovered = resp.hovered();
-        let color = if active || hovered { t.ink_strong } else { t.faint };
+        let color = if active || hovered { t.ink_strong } else { t.table_heading() };
         let galley = widgets::hud_galley(ui, label, color);
         let text_pos = egui::pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
         let arrow_x = text_pos.x + galley.size().x + 4.0;
