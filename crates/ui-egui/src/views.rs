@@ -943,18 +943,7 @@ impl LauncherUi {
         let border =
             if focused { Stroke::new(2.0, t.accent_ink) } else { Stroke::new(1.0, t.hairline().color.lerp_to_gamma(t.card_hover_border, hover)) };
         ui.painter().rect(rect, CornerRadius::ZERO, t.surface, border, egui::StrokeKind::Inside);
-        use crate::model::TransferState;
-        let edge = match entry.transfer_state() {
-            TransferState::Downloading | TransferState::Installing => Some(t.transfer_active),
-            TransferState::Paused => Some(t.transfer_paused),
-            TransferState::Interrupted => Some(t.transfer_interrupted),
-            TransferState::Available | TransferState::Ready => None,
-        };
-        if let Some(color) = edge {
-            let fraction = entry.transfer_progress().unwrap_or(1.0);
-            let start = rect.left_bottom() - vec2(0.0, 2.0);
-            ui.painter().rect_filled(Rect::from_min_size(start, vec2(rect.width() * fraction, 2.0)), CornerRadius::ZERO, color);
-        }
+        Self::transfer_edge(ui.painter(), rect, &entry, &t);
         let icon_rect = Rect::from_min_size(rect.min + vec2(24.0, 24.0), vec2(icon_size, icon_size));
         if let Some(icon) = crate::icons::app_image(ui.ctx(), id, true) {
             icon.paint_at(ui, icon_rect);
@@ -1053,6 +1042,22 @@ impl LauncherUi {
         }
     }
 
+    fn transfer_edge(painter: &egui::Painter, rect: Rect, entry: &AppEntry, t: &Tokens) {
+        use crate::model::TransferState;
+        let edge = match entry.transfer_state() {
+            TransferState::Downloading | TransferState::Installing => Some(t.transfer_active),
+            TransferState::Paused => Some(t.transfer_paused),
+            TransferState::Interrupted => Some(t.transfer_interrupted),
+            TransferState::Available | TransferState::Ready => None,
+        };
+        if let Some(color) = edge {
+            painter.rect_filled(rect.with_min_y(rect.bottom() - 2.0), CornerRadius::ZERO, t.line);
+            let fraction = entry.transfer_progress().unwrap_or(1.0);
+            let start = rect.left_bottom() - vec2(0.0, 2.0);
+            painter.rect_filled(Rect::from_min_size(start, vec2(rect.width() * fraction, 2.0)), CornerRadius::ZERO, color);
+        }
+    }
+
     fn card_size(&self, entry: &AppEntry, status: &AppStatus) -> Option<(String, String)> {
         (entry.job.is_none()
             && entry.paused.is_none()
@@ -1145,12 +1150,12 @@ impl LauncherUi {
             });
             ui.add_space(6.0);
             ui.push_id(("table-section", installed), |ui| {
-                egui::Frame::new().fill(t.surface).stroke(t.hairline()).inner_margin(egui::Margin::symmetric(16, 0)).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
+                egui::Frame::new().fill(t.surface).stroke(t.hairline()).inner_margin(egui::Margin::symmetric(19, 0)).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                     let w = ui.available_width();
-                    let left = ui.min_rect().left() - 16.0;
-                    let right = left + w + 32.0;
-                    let head = egui::Rect::from_min_size(egui::pos2(left, ui.cursor().top()), vec2(w + 32.0, 33.0));
+                    let left = ui.min_rect().left() - 19.0;
+                    let right = left + w + 38.0;
+                    let head = egui::Rect::from_min_size(egui::pos2(left, ui.cursor().top()), vec2(w + 38.0, 33.0));
                     ui.painter().rect_filled(head, 0.0, t.sunken);
                     let row_height = if self.settings.compact_density { 44.0 } else { TABLE_ROW_H };
                     let rows = group.len();
@@ -1158,11 +1163,11 @@ impl LauncherUi {
                         .vscroll(false)
                         .striped(false)
                         .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-                        .column(Column::exact(w * 0.18).clip(true))
+                        .column(Column::exact(w * (256.0 / 1320.0)).clip(true))
                         .column(Column::remainder().at_least(100.0).clip(true))
-                        .column(Column::exact(w * 0.16).clip(true))
-                        .column(Column::exact(w * 0.10).clip(true))
-                        .column(Column::exact(255.0))
+                        .column(Column::exact(w * (252.0 / 1320.0)).clip(true))
+                        .column(Column::exact(w * (174.0 / 1320.0)).clip(true))
+                        .column(Column::exact(274.0))
                         .header(head.height(), |mut row| {
                             for label in [
                                 tl!("App"),
@@ -1172,12 +1177,12 @@ impl LauncherUi {
                                 tl!("Actions"),
                             ] {
                                 row.col(|ui| {
-                                    ui.small(label);
+                                    widgets::hud(ui, label, t.faint);
                                 });
                             }
                         })
                         .body(|mut body| {
-                            for id in group {
+                            for &id in &group {
                                 let Some(entry) = self.entry(id).cloned() else {
                                     continue;
                                 };
@@ -1185,7 +1190,8 @@ impl LauncherUi {
                                 body.row(row_height, |mut row| {
                                     row.col(|ui| {
                                         if let Some(icon) = crate::icons::app_image(ui.ctx(), id, true) {
-                                            ui.add(icon.fit_to_exact_size(vec2(30.0, 30.0)));
+                                            ui.add(icon.fit_to_exact_size(vec2(32.0, 32.0)));
+                                            ui.add_space(12.0);
                                         }
                                         if ui.add(egui::Button::new(RichText::new(entry.app.name).color(t.app_ink(entry.app))).frame(false)).clicked()
                                         {
@@ -1206,6 +1212,7 @@ impl LauncherUi {
                                         }
                                     });
                                     row.col(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 4.0;
                                         self.actions_in(ui, &entry, &status, ui.available_width(), Place::Row);
                                     });
                                 });
@@ -1216,8 +1223,15 @@ impl LauncherUi {
                         ui.painter().rect_filled(Rect::from_min_max(egui::pos2(left, bottom - 1.0), egui::pos2(right, bottom)), 0.0, color);
                     };
                     rule(head.bottom(), t.line);
-                    for row in 1..rows {
-                        rule(head.bottom() + row as f32 * row_height, t.table_divider);
+                    for (index, id) in group.into_iter().enumerate() {
+                        let bottom = head.bottom() + (index + 1) as f32 * row_height;
+                        if index + 1 < rows {
+                            rule(bottom, t.table_divider);
+                        }
+                        if let Some(entry) = self.entry(id) {
+                            let rect = Rect::from_min_max(egui::pos2(left, bottom - row_height), egui::pos2(right, bottom));
+                            Self::transfer_edge(ui.painter(), rect, entry, &t);
+                        }
                     }
                 })
             });
