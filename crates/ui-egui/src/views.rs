@@ -275,8 +275,9 @@ impl LauncherUi {
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     if wide {
                         self.header_pages(ui, channel_width.is_some());
-                        ui.add_space(((ui.available_width() - 480.0) * 0.5).clamp(12.0, 58.0));
-                        self.apps_search(ui);
+                        let gap = ((ui.available_width() - 480.0) * 0.5).max(12.0);
+                        ui.add_space(gap);
+                        self.apps_search(ui, (ui.available_width() - gap).clamp(0.0, 480.0));
                     } else if ui.available_width() >= 17.0 + widgets::hud_galley(ui, tl!("Craft App Suite"), t.muted).size().x {
                         widgets::rule(ui, h);
                         ui.add_space(16.0);
@@ -438,7 +439,7 @@ impl LauncherUi {
                 } else {
                     crate::bar::view_toggle(ui, &mut self.settings.view, [tl!("Show apps as cards"), tl!("Show apps as a table")]);
                     ui.add_space(4.0);
-                    self.apps_search(ui);
+                    self.apps_search(ui, 200.0);
                 }
                 if !wide && self.settings.view == ViewMode::Grid && !compact {
                     self.sort_picker(ui);
@@ -490,7 +491,7 @@ impl LauncherUi {
         });
     }
 
-    fn apps_search(&mut self, ui: &mut Ui) {
+    fn apps_search(&mut self, ui: &mut Ui, width: f32) {
         let field_id = ui.make_persistent_id("apps-search");
         let can_search = self.detail.is_none() && self.dialog.is_none() && !self.nightly.consent_open && !self.bell_open;
         if can_search && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::K)) {
@@ -504,7 +505,7 @@ impl LauncherUi {
                 egui::TextEdit::singleline(&mut self.search)
                     .id(field_id)
                     .hint_text(if global { tl!("Search apps, fonts, extensions") } else { tl!("Search apps") })
-                    .desired_width(if wide_header(ui.ctx()) { ui.available_width().min(480.0) } else { 200.0 })
+                    .desired_width(width)
                     .min_size(vec2(0.0, if global { 38.0 } else { theme::CONTROL_H }))
                     .align(egui::Align2::LEFT_CENTER)
                     .margin(margin),
@@ -1039,26 +1040,28 @@ impl LauncherUi {
             t.muted,
             if compact || entry.installed.is_some() { 1 } else { 2 },
         );
-        let byline = fmt(tl!("by {name}"), &[("name", app.publisher)]);
+        let byline = crate::card_parts::byline(app.publisher, &t);
         if !compact && entry.installed.is_some() {
-            let meta_rect =
-                Rect::from_min_max(egui::pos2(info.left(), icon_rect.bottom() - 18.0), egui::pos2(rect.right() - 20.0, icon_rect.bottom()));
+            let meta_rect = Rect::from_min_size(
+                egui::pos2(info.left(), (rect.top() + 80.0).min(rect.bottom() - 74.0).max(identity.min_rect().bottom() + 2.0)),
+                vec2(rect.right() - 20.0 - info.left(), 18.0),
+            );
             let mut meta = ui.new_child(
                 egui::UiBuilder::new().id_salt(("installed-meta", id)).max_rect(meta_rect).layout(egui::Layout::left_to_right(egui::Align::Center)),
             );
             meta.spacing_mut().interact_size.y = 0.0;
-            meta.add(egui::Label::new(RichText::new(&byline).size(12.0).color(t.muted)).truncate());
+            meta.add(egui::Label::new(byline).truncate());
             meta.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if entry.installed_without_stable_release() {
                     ui.small(tl!("No stable release"));
                 } else if let Some(version) = entry.installed.as_ref().and_then(|copy| copy.version.as_ref()) {
                     ui.label(RichText::new(version.to_string()).size(12.0).color(t.app_ink(app)));
-                    ui.label(RichText::new(tl!("Installed version")).size(11.0).color(t.muted));
+                    ui.label(RichText::new(format!("{} ·", tl!("Current Version"))).size(12.0).color(t.muted));
                 }
                 self.version_lock(ui, id);
             });
         } else {
-            identity.add(egui::Label::new(RichText::new(&byline).size(12.0).color(t.ink)).selectable(false).truncate()).on_hover_text(byline);
+            identity.add(egui::Label::new(byline).selectable(false).truncate());
             if compact || self.pinned_version(id).is_some() {
                 let behind = self.behind_latest(&entry);
                 let version = crate::card_parts::strip_version(&entry, &status, behind.as_deref());
@@ -1102,10 +1105,12 @@ impl LauncherUi {
             menu.spacing_mut().interact_size.y = menu_size;
             self.menu_sized(&mut menu, &entry, &status, true, true, menu_size);
         }
-        let footer = Rect::from_min_size(rect.left_bottom() + vec2(20.0, -16.0 - theme::CONTROL_H), vec2(rect.width() - 40.0, theme::CONTROL_H));
+        let action_h = if compact || transfer { theme::CONTROL_H } else { 36.0 };
+        let footer = Rect::from_min_size(rect.left_bottom() + vec2(20.0, -16.0 - action_h), vec2(rect.width() - 40.0, action_h));
         let mut actions =
             ui.new_child(egui::UiBuilder::new().id_salt(("actions", id)).max_rect(footer).layout(egui::Layout::left_to_right(egui::Align::Center)));
         actions.spacing_mut().item_spacing.x = 8.0;
+        actions.spacing_mut().interact_size.y = action_h;
         if transfer || compact {
             self.actions_in(&mut actions, &entry, &status, footer.width(), Place::Card);
         } else {

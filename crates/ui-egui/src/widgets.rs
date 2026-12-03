@@ -507,7 +507,7 @@ pub fn button(ui: &mut Ui, text: &str, kind: Kind, width: f32) -> Response {
 
 /// [`button`], read out by assistive technology as `label` rather than its (shortened) `text`.
 pub fn labelled_button(ui: &mut Ui, text: &str, label: &str, kind: Kind, width: f32) -> Response {
-    sized_button(ui, text, label, kind, vec2(width, theme::CONTROL_H))
+    sized_button(ui, text, label, kind, vec2(width, theme::CONTROL_H.max(ui.spacing().interact_size.y)))
 }
 
 /// A button in a fixed-height catalog row, with the full label exposed to assistive technology.
