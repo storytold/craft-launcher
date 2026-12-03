@@ -533,7 +533,7 @@ impl LauncherUi {
     }
 
     /// Sets the interface zoom: on the desktop the runtime writes it to the context as the next frame starts.
-    pub(crate) fn set_zoom(&mut self, ctx: &egui::Context, zoom: f32) {
+    pub fn set_zoom(&mut self, ctx: &egui::Context, zoom: f32) {
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.framework.zoom = Some(zoom);
@@ -1237,9 +1237,11 @@ impl LauncherUi {
         egui::CentralPanel::default().frame(egui::Frame::new().fill(tokens.bg)).show(ui, |ui| {
             let room = ui.available_rect_before_wrap();
             let layout = crate::catalog_layout::CatalogLayout::new(room.width(), self.settings.icon_size);
-            let rail = egui::Rect::from_center_size(room.center(), egui::vec2(layout.rail, room.height()));
+            let settings_page = crate::views::wide_header(&ctx) && matches!(self.dialog, Some(Dialog::Settings));
+            let width = if settings_page { layout.rail.min(1360.0) } else { layout.rail };
+            let rail = egui::Rect::from_center_size(room.center(), egui::vec2(width, room.height()));
             ui.scope_builder(egui::UiBuilder::new().max_rect(rail), |ui| {
-                if crate::views::wide_header(&ctx) && matches!(self.dialog, Some(Dialog::Settings)) {
+                if settings_page {
                     ui.add_space(20.0);
                     let dismiss = self.settings_categories(ui, host);
                     if dismiss || (!self.nightly.consent_open && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))) {
@@ -1484,10 +1486,6 @@ impl LauncherUi {
             (false, true) => Some(Origin::GitHub.label().to_string()),
             (false, false) => None,
         }
-    }
-
-    pub(crate) fn count(&self, filter: Filter) -> usize {
-        self.entries.iter().filter(|e| self.in_filter(e, filter)).count()
     }
 
     /// Whether `entry` has no stable release (and is not installed on Stable), so it is
@@ -2103,6 +2101,10 @@ mod tests {
             from: artcraft_launcher_core::protocol::Origin::ArtCraftApi,
         });
         assert!(ui.visible_ids().contains(&"soundcraft"));
+
+        let local = ui.entry("soundcraft").expect("installed app");
+        assert_eq!(crate::card_parts::strip_version(local, &AppStatus::Installed, None), vec![("No stable release".into(), false)]);
+        assert_eq!(local.installed_label().as_deref(), Some("0.1.0"));
 
         // Community app without a separate Nightly channel stays visible as "Coming soon".
         ui.handle(Event::Latest {
