@@ -21,8 +21,8 @@ const MAX_FACES: u32 = 64;
 /// each name; the cap bounds the decoding a crafted name table can ask for.
 const MAX_NAME_RECORDS: usize = 256;
 
-/// The bundled body font (Inter), whose baseline a fallback face is nudged onto.
-const BODY_FONT: &[u8] = include_bytes!("../../../assets/fonts/Inter-Variable.ttf");
+/// The bundled body font (Figtree), whose baseline a fallback face is nudged onto.
+const BODY_FONT: &[u8] = include_bytes!("../../../assets/fonts/Figtree-Variable.ttf");
 
 /// `(ascent, ascent + |descent| + leading) / units_per_em` of face `index` in `data`.
 ///
