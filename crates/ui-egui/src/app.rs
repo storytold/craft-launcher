@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use artcraft_launcher_core::protocol::{
-    Backend, BackendOptions, CANCELLED, Capabilities, Command, Event, INSTALL_CANCELLED, JobPhase, LatestRelease, McpAgents, PAUSED, Source,
-    is_paused,
+    Backend, BackendOptions, CANCELLED, Capabilities, Command, Event, FeatureFlags, INSTALL_CANCELLED, JobPhase, LatestRelease, McpAgents, PAUSED,
+    Source, is_paused,
 };
 use artcraft_launcher_core::release::Release;
 use artcraft_launcher_core::status::AppStatus;
@@ -195,6 +195,7 @@ pub struct LauncherUi {
     /// to restart it until that is done or the entry is removed.
     pub(crate) mcp_restart_offer: Option<artcraft_launcher_core::protocol::McpClient>,
     pub(crate) caps: Capabilities,
+    pub(crate) flags: FeatureFlags,
     pub(crate) platform: Option<Platform>,
     pub(crate) checking: bool,
     pub(crate) last_source: Option<Source>,
@@ -333,6 +334,7 @@ impl LauncherUi {
         theme::install_fonts(ctx, cjk_font);
         egui_extras::install_image_loaders(ctx);
         let caps = backend.capabilities();
+        let flags = backend.feature_flags();
         let platform = backend.platform();
         let mut settings = settings;
         settings.migrate();
@@ -350,6 +352,7 @@ impl LauncherUi {
             mcp_requested: false,
             mcp_restart_offer: None,
             caps,
+            flags,
             platform,
             checking: false,
             last_source: None,
@@ -476,6 +479,7 @@ impl LauncherUi {
             }
             "/fonts?view=grid" => self.set_page(Page::Fonts),
             "/extensions/discover" | "/extensions/installed" => {
+                self.flags.extensions = true;
                 self.set_page(Page::Extensions);
                 self.extensions.installed_only = route.ends_with("installed");
             }
@@ -1274,7 +1278,7 @@ impl LauncherUi {
                 #[cfg(not(target_arch = "wasm32"))]
                 self.fonts.hidden();
                 ui.add_space(if library_page { 24.0 } else { 18.0 });
-                if self.page == Page::Extensions {
+                if self.page == Page::Extensions && self.flags.extensions {
                     self.extensions.show(ui, self.backend.as_ref());
                 } else {
                     self.apps_page(ui);
@@ -1335,7 +1339,19 @@ impl LauncherUi {
     }
 
     pub fn set_page(&mut self, page: Page) {
-        self.page = if cfg!(target_arch = "wasm32") && page == Page::Fonts { Page::Apps } else { page };
+        self.page = if (cfg!(target_arch = "wasm32") && page == Page::Fonts) || (page == Page::Extensions && !self.flags.extensions) {
+            Page::Apps
+        } else {
+            page
+        };
+    }
+
+    /// Override evaluated launcher feature flags (used by preview routes and UI tests).
+    pub fn set_feature_flags(&mut self, flags: FeatureFlags) {
+        self.flags = flags;
+        if self.page == Page::Extensions && !self.flags.extensions {
+            self.page = Page::Apps;
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]

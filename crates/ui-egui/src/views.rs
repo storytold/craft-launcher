@@ -500,11 +500,20 @@ impl LauncherUi {
         }
         let global = wide_header(ui.ctx());
         let margin = if global { egui::Margin { left: 32, right: 54, top: 0, bottom: 0 } } else { egui::Margin::symmetric(10, 0) };
+        let search_hint = if !global {
+            tl!("Search apps")
+        } else if self.flags.extensions {
+            tl!("Search apps, fonts, extensions")
+        } else if cfg!(not(target_arch = "wasm32")) {
+            tl!("Search apps, fonts")
+        } else {
+            tl!("Search apps")
+        };
         let field = ui
             .add(
                 egui::TextEdit::singleline(&mut self.search)
                     .id(field_id)
-                    .hint_text(if global { tl!("Search apps, fonts, extensions") } else { tl!("Search apps") })
+                    .hint_text(search_hint)
                     .desired_width(width)
                     .min_size(vec2(0.0, if global { 38.0 } else { theme::CONTROL_H }))
                     .align(egui::Align2::LEFT_CENTER)
@@ -572,13 +581,15 @@ impl LauncherUi {
                 let fonts = self.fonts.search(&query);
                 groups.push((tl!("Fonts"), fonts.into_iter().map(|(name, description)| (name.clone(), description, Hit::Font(name))).collect()));
             }
-            if !cfg!(target_arch = "wasm32") {
-                self.extensions.load(ui.ctx(), self.backend.as_ref());
+            if self.flags.extensions {
+                if !cfg!(target_arch = "wasm32") {
+                    self.extensions.load(ui.ctx(), self.backend.as_ref());
+                }
+                groups.push((
+                    tl!("Extensions"),
+                    self.extensions.search(&query).into_iter().map(|(name, description)| (name.clone(), description, Hit::Extension(name))).collect(),
+                ));
             }
-            groups.push((
-                tl!("Extensions"),
-                self.extensions.search(&query).into_iter().map(|(name, description)| (name.clone(), description, Hit::Extension(name))).collect(),
-            ));
         }
         let mut open = self.search_open;
         let hits: Vec<_> = groups.iter().flat_map(|(_, items)| items.iter()).collect();
@@ -681,12 +692,12 @@ impl LauncherUi {
                 self.fonts.grid.query = name;
                 self.fonts.grid.full_library = false;
             }
-            Some(Hit::Extension(name)) => {
+            Some(Hit::Extension(name)) if self.flags.extensions => {
                 self.set_page(Page::Extensions);
                 self.extensions.installed_only = false;
                 self.extensions.filter = name;
             }
-            None => {}
+            Some(Hit::Extension(_)) | None => {}
         }
     }
 
@@ -708,13 +719,26 @@ impl LauncherUi {
     }
 
     fn header_pages(&mut self, ui: &mut Ui, nightly_visible: bool) {
-        let mut choices: Vec<_> = pages().into_iter().map(|(page, cell)| (Some(page), cell)).collect();
+        let mut choices: Vec<_> = pages(self.flags.extensions).into_iter().map(|(page, cell)| (Some(page), cell)).collect();
         if nightly_visible {
             choices.insert(1, (None, widgets::Cell { label: tl!("Nightly"), tip: tl!("Developer Builds"), count: None }));
         }
         let mut active = (!self.nightly.active).then_some(self.page);
-        let widths = if nightly_visible { &[78.0, 85.0, 76.0, 110.0][..] } else { &[106.0, 89.0, 154.0][..] };
-        let sizes: Vec<_> = widths.iter().map(|width| vec2(*width, 38.0)).collect();
+        let sizes: Vec<_> = choices
+            .iter()
+            .map(|(page, _)| {
+                let width = match (page, nightly_visible) {
+                    (Some(Page::Apps), true) => 78.0,
+                    (Some(Page::Apps), false) => 106.0,
+                    (None, _) => 85.0,
+                    (Some(Page::Fonts), true) => 76.0,
+                    (Some(Page::Fonts), false) => 89.0,
+                    (Some(Page::Extensions), true) => 110.0,
+                    (Some(Page::Extensions), false) => 154.0,
+                };
+                vec2(width, 38.0)
+            })
+            .collect();
         if widgets::cells_with_focus(ui, &mut active, &choices, 0.0, std::mem::take(&mut self.nightly.focus_tab), &sizes) {
             self.dialog = None;
             self.detail = None;
@@ -727,7 +751,7 @@ impl LauncherUi {
 
     /// The toggle between the launcher's pages, left out where there is only one (the web build).
     fn page_toggle(&mut self, ui: &mut Ui) {
-        let pages = pages();
+        let pages = pages(self.flags.extensions);
         if pages.len() > 1 {
             let mut page = self.page;
             if widgets::cells(ui, &mut page, &pages) {
@@ -994,7 +1018,7 @@ impl LauncherUi {
         content.strong(tl!("Add a community app"));
         content.label(RichText::new(tl!("Browse community projects on craft.ing.")).size(12.0).color(t.muted));
         content.add_space(6.0);
-        if widgets::button(&mut content, tl!("Open Extensions"), Kind::Secondary, 0.0).clicked() {
+        if self.flags.extensions && widgets::button(&mut content, tl!("Open Extensions"), Kind::Secondary, 0.0).clicked() {
             self.set_page(Page::Extensions);
         }
     }
@@ -2270,13 +2294,16 @@ enum PinDropAxis {
     Vertical,
 }
 
-/// The pages the toolbar's toggle offers, in order: the Craft App Suite, then Fonts (desktop only).
-fn pages() -> Vec<(Page, widgets::Cell<'static>)> {
+/// The pages the toolbar's toggle offers, in order: the Craft App Suite, Fonts (desktop only),
+/// and Extensions when its feature flag is enabled.
+fn pages(extensions: bool) -> Vec<(Page, widgets::Cell<'static>)> {
     let mut pages = vec![(Page::Apps, widgets::Cell { label: tl!("Apps"), tip: tl!("Craft App Suite"), count: None })];
     if cfg!(not(target_arch = "wasm32")) {
         pages.push((Page::Fonts, widgets::Cell { label: tl!("Fonts"), tip: tl!("Fonts for every Craft app"), count: None }));
     }
-    pages.push((Page::Extensions, widgets::Cell { label: tl!("Extensions"), tip: tl!("Extensions"), count: None }));
+    if extensions {
+        pages.push((Page::Extensions, widgets::Cell { label: tl!("Extensions"), tip: tl!("Extensions"), count: None }));
+    }
     pages
 }
 

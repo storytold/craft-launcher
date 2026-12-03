@@ -4389,7 +4389,7 @@ fn mac_header_leaves_a_gutter_after_settings() {
         assert!((settings.right() - view.right()).abs() <= 2.0, "header and catalog toolbar should share a right edge: {settings:?} {view:?}");
         let search = h.get_by_label("Search apps").rect();
         let bell = h.get_by_label("Announcements").rect();
-        let tabs = h.get_by_label("Extensions").rect();
+        let tabs = h.get_by_label("Fonts").rect();
         let before = search.left() - tabs.right();
         let after = bell.left() - search.right();
         assert!(before > 0.0 && (before - after).abs() < 2.0, "at {width} search gutters were {before} and {after}");
@@ -5488,4 +5488,90 @@ fn extension_host_tiles_work_without_an_editorial_feature() {
     h.get_by_label("photocraft ×").click();
     h.run_steps(3);
     h.get_by_label("Layout");
+}
+
+#[test]
+fn feature_flags_default_off_and_ai_agents_visible_on_stable() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(6);
+
+    // Extensions is gated off by default: hidden from the Top Bar.
+    h.get_by_label("Apps");
+    h.get_by_label("Fonts");
+    assert!(h.query_by_label("Extensions").is_none(), "Extensions tab must stay hidden when flag is off");
+
+    // Community dashed card hides the "Open Extensions" CTA when Extensions is off.
+    h.get_by_label("Community").click();
+    h.run_steps(4);
+    h.get_by_label("Add a community app");
+    assert!(h.query_by_label("Open Extensions").is_none(), "Community CTA must stay hidden when Extensions flag is off");
+
+    // Global Search omits the Extensions group when Extensions is off.
+    if let Some(ui) = h.state_mut().as_mut() {
+        ui.preview_extensions(
+            serde_json::from_value(serde_json::json!({
+                "items": [{
+                    "name": "Grainroom",
+                    "summary": "Film grain",
+                    "path_slug": "grainroom",
+                    "namespace": { "handle": "example", "display_name": "Example" },
+                    "compatibility": []
+                }]
+            }))
+            .expect("catalog"),
+            vec![],
+        );
+    }
+    h.get_by_label("Search apps").click();
+    h.key_press_modifiers(egui::Modifiers::NONE, egui::Key::G);
+    h.run_steps(4);
+    assert!(h.query_by_label("Grainroom").is_none(), "Extensions search hits must stay hidden when flag is off");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+
+    // Wide Settings: AI agents is visible by default (#1654, INV-12); Extensions and AI connections are hidden.
+    h.get_by_label("Settings").click();
+    h.run_steps(6);
+    h.get_by_label("AI agents");
+    assert!(h.query_by_label("Extensions").is_none(), "Settings -> Extensions must stay hidden when flag is off");
+    assert!(h.query_by_label("AI connections").is_none(), "Settings -> AI connections must stay hidden when flag is off");
+
+    // Appearance keeps static "ArtCraft" theme and hides the ThemeCraft "Open Extensions" button.
+    h.get_by_label("Appearance").click();
+    h.run_steps(4);
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::ComboBox, "Theme").is_none(), "Theme dropdown stays gated off");
+    assert!(h.query_by_label("Open Extensions").is_none(), "Appearance ThemeCraft CTA stays hidden when Extensions flag is off");
+}
+
+#[test]
+fn feature_flags_enable_extensions_ai_connections_and_themecraft_sync() {
+    use artcraft_launcher_core::protocol::FeatureFlags;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(4);
+    if let Some(ui) = h.state_mut().as_mut() {
+        ui.set_feature_flags(FeatureFlags { extensions: true, ai_connections: true, themecraft_sync: true });
+    }
+    h.run_steps(4);
+
+    // Extensions tab and Community CTA are visible when enabled.
+    h.get_by_label("Extensions");
+    h.get_by_label("Community").click();
+    h.run_steps(4);
+    h.get_by_label("Open Extensions");
+
+    // Wide Settings shows AI agents, AI connections, Extensions, and the Theme dropdown in Appearance.
+    h.get_by_label("Settings").click();
+    h.run_steps(6);
+    h.get_by_label("AI agents");
+    assert_eq!(h.query_all_by_label("Extensions").count(), 2, "Extensions appears in both Top Bar and Settings sidebar");
+    h.get_by_label("AI connections").click();
+    h.run_steps(4);
+    h.get_by_label("AI provider connections are not configurable in this build yet.");
+
+    h.get_by_label("Appearance").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Theme");
+    h.get_by_label("Open Extensions");
 }
