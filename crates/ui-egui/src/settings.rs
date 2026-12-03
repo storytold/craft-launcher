@@ -16,6 +16,14 @@ pub enum ViewMode {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum IconSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Filter {
     #[default]
     All,
@@ -89,6 +97,9 @@ impl CheckEvery {
 pub struct Settings {
     pub install_locations: artcraft_launcher_core::protocol::InstallLocations,
     pub view: ViewMode,
+    pub icon_size: IconSize,
+    pub compact_density: bool,
+    pub text_scale_pct: Option<u16>,
     pub filter: Filter,
     pub sort: SortKey,
     pub sort_descending: bool,
@@ -123,6 +134,10 @@ pub struct Settings {
     pub simultaneous_downloads: u8,
     /// Linux: the package format to prefer for new installs (empty: the system's own).
     pub preferred_kinds: Vec<PackageKind>,
+    /// Whether the format was chosen explicitly, rather than inferred from the launcher's host.
+    /// Older settings did not record this distinction.
+    #[serde(default)]
+    pub preferred_kinds_explicit: Option<bool>,
     /// Announcements and alerts from the release feed the user dismissed (by notice id).
     pub dismissed_notices: std::collections::BTreeSet<String>,
     /// Announcements the user has seen in the bell (by notice id); the rest count as unread.
@@ -152,6 +167,7 @@ pub struct Settings {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FontSettings {
+    pub favourites: std::collections::BTreeSet<String>,
     /// The sample text; empty for the preset.
     pub sample: String,
     /// `sentence`, `alphabet` or `numerals`.
@@ -163,13 +179,22 @@ pub struct FontSettings {
 
 impl Default for FontSettings {
     fn default() -> Self {
-        FontSettings { sample: String::new(), preset: "sentence".into(), size: 36, hide_download_note: false }
+        FontSettings { favourites: Default::default(), sample: String::new(), preset: "sentence".into(), size: 28, hide_download_note: false }
     }
 }
 
 impl Settings {
     /// Machine-readable code for "follow the system language".
     pub const LANGUAGE_AUTO: &str = "auto";
+
+    pub(crate) fn preferred_kinds_is_explicit(&self, inferred: &[PackageKind]) -> bool {
+        self.preferred_kinds_explicit.unwrap_or(self.preferred_kinds != inferred)
+    }
+
+    /// Nightly has its own Flatpak-first automatic policy, independently of the stable host default.
+    pub(crate) fn nightly_preferred_kinds(&self) -> Vec<PackageKind> {
+        if self.preferred_kinds_is_explicit(&default_preferred_kinds()) { self.preferred_kinds.clone() } else { Vec::new() }
+    }
 
     /// Forgets read and dismissed notice ids the feed no longer sends, so neither set grows
     /// forever. A feed with no notices at all forgets nothing: an empty answer (a glitch, or
@@ -305,6 +330,9 @@ impl Default for Settings {
         Self {
             install_locations: Default::default(),
             view: ViewMode::Grid,
+            icon_size: IconSize::Medium,
+            compact_density: false,
+            text_scale_pct: None,
             filter: Filter::All,
             sort: SortKey::Suite,
             sort_descending: false,
@@ -323,6 +351,7 @@ impl Default for Settings {
             launcher_version: Default::default(),
             simultaneous_downloads: 1,
             preferred_kinds: default_preferred_kinds(),
+            preferred_kinds_explicit: Some(false),
             dismissed_notices: std::collections::BTreeSet::new(),
             read_notices: std::collections::BTreeSet::new(),
             notified: BTreeMap::new(),
@@ -341,6 +370,17 @@ impl Default for Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_inferred_and_explicit_linux_preferences_are_distinguished() {
+        let mut s = Settings { preferred_kinds: vec![PackageKind::AppImage], preferred_kinds_explicit: None, ..Default::default() };
+        assert!(!s.preferred_kinds_is_explicit(&[PackageKind::AppImage]));
+        assert!(s.preferred_kinds_is_explicit(&[PackageKind::Flatpak]));
+        s.preferred_kinds_explicit = Some(true);
+        assert!(s.preferred_kinds_is_explicit(&[PackageKind::AppImage]));
+        let loaded: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(loaded.nightly_preferred_kinds(), vec![PackageKind::AppImage]);
+    }
 
     #[test]
     fn notices_the_feed_dropped_are_forgotten_but_an_empty_feed_forgets_nothing() {
@@ -434,10 +474,12 @@ mod tests {
                 let mut loaded: Settings = serde_json::from_slice(&saved).unwrap();
                 loaded.migrate();
                 let mut expected = original.clone();
+                // Every app with its own Nightly channel migrates now, not just PhotoCraft.
                 expected.versions.remove("photocraft");
+                expected.versions.remove("filmcraft");
                 assert_eq!(
                     loaded, expected,
-                    "only invalid ordinary PhotoCraft tracks migrate; consent, Launcher, third parties, stable pins and unrelated settings survive"
+                    "invalid ordinary Nightly tracks of roster apps migrate; consent, Launcher, community apps, stable pins and unrelated settings survive"
                 );
                 let once = loaded.clone();
                 loaded.migrate();
