@@ -59,6 +59,15 @@ pub trait Host {
     fn reduce_motion(&self) -> bool {
         false
     }
+    fn load_app_icon(&self, _app: &artcraft_launcher_core::CraftApp) -> Result<Option<egui::ColorImage>, String> {
+        Ok(None)
+    }
+    fn change_app_icon(&mut self, _app: &artcraft_launcher_core::CraftApp) -> Result<Option<egui::ColorImage>, String> {
+        Ok(None)
+    }
+    fn reset_app_icon(&mut self, _app: &artcraft_launcher_core::CraftApp) -> Result<(), String> {
+        Ok(())
+    }
     fn pick_folder(&mut self, _initial: Option<&str>) -> Option<String> {
         None
     }
@@ -246,6 +255,7 @@ pub struct LauncherUi {
     /// Fonts registered with `set_fonts` only exist from the next frame on; drawing with the named
     /// weights before then would abort.
     fonts_ready: bool,
+    custom_icons_loaded: bool,
     /// The CJK language whose system font is installed, if any.
     /// Set when such a language comes into use, then kept for the session.
     pub(crate) cjk_font: Option<crate::i18n::Lang>,
@@ -319,6 +329,7 @@ impl LauncherUi {
     pub fn new(ctx: &egui::Context, backend: Box<dyn Backend>, settings: Settings) -> Self {
         let lang = effective_lang(&settings.language);
         let cjk_font = lang.needs_cjk_font().then_some(lang);
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("launcher-text-size"), settings.text_scale_pct.unwrap_or(100).clamp(90, 125)));
         theme::install_fonts(ctx, cjk_font);
         egui_extras::install_image_loaders(ctx);
         let caps = backend.capabilities();
@@ -378,6 +389,7 @@ impl LauncherUi {
             motion_recheck: 0.0,
             applied_motion: None,
             fonts_ready: false,
+            custom_icons_loaded: false,
             cjk_font,
             sent_options: None,
             sent_order: Vec::new(),
@@ -469,9 +481,10 @@ impl LauncherUi {
     /// timings belong to a context, and toasts and the next look at the OS's animation setting are
     /// timed on its clock.
     pub fn attach(&mut self, ctx: &egui::Context) {
-        theme::install_fonts(ctx, self.cjk_font);
+        self.apply_text_scale(ctx);
         egui_extras::install_image_loaders(ctx);
         self.fonts_ready = false;
+        self.custom_icons_loaded = false;
         self.applied_theme = None;
         self.applied_motion = None;
         self.motion_recheck = 0.0;
@@ -498,6 +511,12 @@ impl LauncherUi {
     }
 
     /// The interface zoom.
+    pub(crate) fn apply_text_scale(&mut self, ctx: &egui::Context) {
+        let percent = self.settings.text_scale_pct.unwrap_or(100).clamp(90, 125);
+        ctx.data_mut(|data| data.insert_temp(egui::Id::unique("launcher-text-size"), percent));
+        theme::install_fonts(ctx, self.cjk_font);
+    }
+
     pub(crate) fn zoom(&self, ctx: &egui::Context) -> f32 {
         #[cfg(not(target_arch = "wasm32"))]
         let zoom = self.framework.zoom.unwrap_or_else(|| ctx.zoom_factor());
@@ -733,6 +752,22 @@ impl LauncherUi {
 
     /// Non-drawing work: runs every frame and also while the window is hidden in the tray.
     pub fn logic(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
+        if !self.custom_icons_loaded {
+            self.custom_icons_loaded = true;
+            let mut failures = Vec::new();
+            for entry in &self.entries {
+                if entry.app.kind == artcraft_launcher_core::catalog::AppKind::Official {
+                    match host.load_app_icon(entry.app) {
+                        Ok(Some(image)) => crate::icons::set_custom(ctx, entry.app.id, Some(image)),
+                        Err(message) => failures.push(format!("{}: {message}", entry.app.name)),
+                        Ok(None) => {}
+                    }
+                }
+            }
+            if !failures.is_empty() {
+                self.toast(failures.join("\n"), true);
+            }
+        }
         // Messages made here (toasts, alerts) are drawn later, so use the language the UI can
         // actually show: English where the system has no CJK face for the preference.
         set_current(effective_lang(&self.settings.language));
@@ -1155,11 +1190,6 @@ impl LauncherUi {
         // becomes active next pass, so drawing with it in the pass that installed it would panic.
         set_current(drawable_lang(&self.settings.language, self.cjk_font));
         self.zoom_input(&ctx);
-        if self.applied_theme.is_none()
-            && let Some(pct) = self.settings.text_scale_pct
-        {
-            self.set_zoom(&ctx, (f32::from(pct) / 100.0).clamp(0.75, 2.0));
-        }
         if self.applied_theme != Some(self.settings.theme) {
             theme::apply(&ctx, self.settings.theme);
             self.applied_theme = Some(self.settings.theme);

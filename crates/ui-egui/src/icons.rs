@@ -13,9 +13,26 @@ fn icon_revision(id: &str) -> &'static str {
     artcraft_launcher_core::hosted_catalog::metadata(id).map_or("bundled", |m| m.icon_sha256.as_str())
 }
 
+pub(crate) fn custom(ctx: &egui::Context, id: &str) -> Option<egui::TextureHandle> {
+    ctx.data(|data| data.get_temp(egui::Id::unique(("custom-app-icon", id))))
+}
+
+pub(crate) fn set_custom(ctx: &egui::Context, id: &str, image: Option<egui::ColorImage>) {
+    let key = egui::Id::unique(("custom-app-icon", id));
+    if let Some(image) = image {
+        let handle = ctx.load_texture(format!("custom-app-icon-{id}"), image, egui::TextureOptions::LINEAR);
+        ctx.data_mut(|data| data.insert_temp(key, handle));
+    } else {
+        ctx.data_mut(|data| data.remove::<egui::TextureHandle>(key));
+    }
+}
+
 /// A Craft App's icon: in colour, or in greys for an app that is not installed. The grey copy is
 /// made once per app from the same bundled picture and kept in the context.
 pub fn app_image(ctx: &egui::Context, id: &str, in_colour: bool) -> Option<egui::Image<'static>> {
+    if let Some(custom) = custom(ctx, id) {
+        return Some(egui::Image::new(&custom));
+    }
     let colour = app(id).map(egui::Image::new);
     if in_colour {
         return colour;

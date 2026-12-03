@@ -306,6 +306,7 @@ dependencies = [
  "egui",
  "env_logger",
  "image",
+ "jiff",
  "log",
  "notify-rust",
  "objc2 0.6.5",
@@ -7913,6 +7914,7 @@ dependencies = [
  "image",
  "jiff",
  "semver",
+ "serde_json",
  "tempfile",
 ]
 

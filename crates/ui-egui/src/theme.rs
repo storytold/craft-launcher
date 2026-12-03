@@ -188,6 +188,11 @@ pub fn scrim(t: &Tokens, amount: f32) -> Color32 {
     Color32::from_black_alpha(alpha.round() as u8)
 }
 
+/// Dimming behind a consent dialog leaves the warning and explicit action in focus.
+pub fn consent_scrim() -> Color32 {
+    Color32::from_black_alpha(148)
+}
+
 /// Behind an enlarged picture: near-black in both appearances, as pictures are judged on black.
 pub fn backdrop() -> Color32 {
     Color32::from_black_alpha(232)
@@ -337,7 +342,13 @@ pub fn mono_bold() -> FontFamily {
 /// `cjk`: the CJK language to draw, whose system font is added behind everything else, or `None`
 /// for a language that needs no CJK font.
 pub fn install_fonts(ctx: &egui::Context, cjk: Option<Lang>) {
-    let definitions = font_definitions(cjk);
+    let mut definitions = font_definitions(cjk);
+    let pct = ctx.data(|d| d.get_temp::<u16>(egui::Id::unique("launcher-text-size"))).unwrap_or(100);
+    if pct != 100 {
+        for font in definitions.font_data.values_mut() {
+            Arc::make_mut(font).tweak.scale *= f32::from(pct) / 100.0;
+        }
+    }
     // The craft-ui runtime keeps its own record of the fonts.
     #[cfg(not(target_arch = "wasm32"))]
     craft_ui::fonts::load(ctx, definitions);

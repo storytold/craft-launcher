@@ -638,6 +638,10 @@ pub fn cells<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, Cel
 /// Like [`cells`], but with `gap` between the options: with a gap each option has a hairline box
 /// of its own instead of sharing one.
 pub fn cells_apart<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, Cell<'_>)], gap: f32) -> bool {
+    cells_with_focus(ui, value, options, gap, false)
+}
+
+pub(crate) fn cells_with_focus<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, Cell<'_>)], gap: f32, focus_selected: bool) -> bool {
     let t = Tokens::get(ui.ctx());
     let mut changed = false;
     // In a right-to-left parent the row fills from the right: keep the options' order.
@@ -647,7 +651,7 @@ pub fn cells_apart<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
         for (opt, cell) in ordered {
-            let (rect, chosen) = paint_cell(ui, value, opt, cell, &t);
+            let (rect, chosen) = paint_cell(ui, value, opt, cell, &t, focus_selected);
             changed |= chosen;
             rects.push(rect);
         }
@@ -671,7 +675,7 @@ pub fn cells_apart<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(
 
 /// Paints one cell: its label and count over a hairline box, and its hover/click behaviour.
 /// Returns the cell's rect (for the row's hairlines) and whether the click chose it.
-fn paint_cell<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, opt: &T, cell: &Cell<'_>, t: &Tokens) -> (Rect, bool) {
+fn paint_cell<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, opt: &T, cell: &Cell<'_>, t: &Tokens, focus_selected: bool) -> (Rect, bool) {
     let mut changed = false;
     let on = *value == *opt;
     let label = button_label(ui, cell.label);
@@ -681,6 +685,9 @@ fn paint_cell<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, opt: &T, cell: &C
     });
     let w = label.size().x + count.as_ref().map_or(0.0, |(g, _)| g.size().x + 8.0) + if crate::views::wide_header(ui.ctx()) { 54.0 } else { 24.0 };
     let (rect, resp) = ui.allocate_exact_size(vec2(w, theme::CONTROL_H), Sense::click());
+    if on && focus_selected {
+        resp.request_focus();
+    }
     let hovered = resp.hovered();
     let (fill, ink) = match (on, hovered) {
         (true, _) => (t.selected, t.ink_strong),

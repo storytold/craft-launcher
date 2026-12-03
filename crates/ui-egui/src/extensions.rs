@@ -21,6 +21,14 @@ pub(crate) struct Extensions {
 }
 
 impl Extensions {
+    pub fn browse_themes(&mut self) {
+        self.installed_only = false;
+        self.filter.clear();
+        self.official_only = false;
+        self.kind = "theme".to_owned();
+        self.filters_open = true;
+    }
+
     pub fn load(&mut self, ctx: &egui::Context, backend: &dyn Backend) {
         if self.page.is_none() && self.pending.is_none() {
             match backend.extension_catalog(self.offset) {

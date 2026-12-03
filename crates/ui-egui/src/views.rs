@@ -226,6 +226,7 @@ impl LauncherUi {
                 );
                 if wide && ui.interact(cell, ui.scope_id().with("brand-home"), Sense::click()).clicked() {
                     self.set_page(Page::Apps);
+                    self.nightly.active = false;
                     self.dialog = None;
                 }
             }
@@ -238,15 +239,15 @@ impl LauncherUi {
                     self.dialog = Some(Dialog::Settings);
                 }
                 self.bell(ui, utility);
-                if let Some(width) = channel_width {
+                if let Some(width) = channel_width.filter(|_| !wide) {
                     ui.add_space(theme::PAD / 2.0);
                     ui.allocate_ui_with_layout(vec2(width, h), egui::Layout::left_to_right(egui::Align::Center), |ui| self.channel_navigation(ui));
                     ui.add_space(theme::PAD / 2.0);
                 }
                 // The controls reserve their actual widths before the secondary text gets space.
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    if wide && !self.nightly.active {
-                        self.page_toggle(ui);
+                    if wide {
+                        self.header_pages(ui, channel_width.is_some());
                         ui.add_space(40.0);
                         self.apps_search(ui);
                     } else if ui.available_width() >= 17.0 + widgets::hud_galley(ui, tl!("Craft App Suite"), t.muted).size().x {
@@ -631,6 +632,22 @@ impl LauncherUi {
                 }
             });
         });
+    }
+
+    fn header_pages(&mut self, ui: &mut Ui, nightly_visible: bool) {
+        let mut choices: Vec<_> = pages().into_iter().map(|(page, cell)| (Some(page), cell)).collect();
+        if nightly_visible {
+            choices.insert(1, (None, widgets::Cell { label: tl!("Nightly"), tip: tl!("Developer Builds"), count: None }));
+        }
+        let mut active = (!self.nightly.active).then_some(self.page);
+        if widgets::cells_with_focus(ui, &mut active, &choices, 0.0, std::mem::take(&mut self.nightly.focus_tab)) {
+            self.dialog = None;
+            self.detail = None;
+            self.nightly.active = active.is_none();
+            if let Some(page) = active {
+                self.set_page(page);
+            }
+        }
     }
 
     /// The toggle between the launcher's pages, left out where there is only one (the web build).

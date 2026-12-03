@@ -235,7 +235,7 @@ pub(crate) struct NightlyState {
     consent_focus: bool,
     return_focus: Option<egui::Id>,
     return_settings: bool,
-    focus_tab: bool,
+    pub(crate) focus_tab: bool,
     pub entries: Vec<AppEntry>,
     options: Option<BackendOptions>,
     checked_at: Option<i64>,
@@ -1074,34 +1074,42 @@ impl LauncherUi {
         }
         let mut enable = false;
         let mut cancel = false;
-        let response = crate::sheet::modal(egui::Id::unique("nightly-consent-v1")).frame(frame).show(ctx, |ui| {
-            ui.set_width((ctx.content_rect().width() - 32.0).clamp(300.0,600.0).min(ctx.content_rect().width()));
+        let id = egui::Id::unique("nightly-consent-v1");
+        let response = egui::Modal::new(id)
+            .area(egui::Modal::default_area(id).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, -30.0)))
+            .backdrop_color(crate::theme::consent_scrim())
+            .frame(frame).show(ctx, |ui| {
+            ui.set_width((ctx.content_rect().width() - 80.0).clamp(1.0, 550.0));
             ui.label(crate::widgets::heading(tl!("Enable developer builds?"), crate::theme::DIALOG_TITLE, tokens.ink_strong));
-            ui.add_space(8.0);
+            ui.add_space(22.0);
             ui.add(egui::Label::new(RichText::new(tl!("Developer builds let you try new work early, but they will have bugs and may lose unsaved work.")).strong()).wrap());
-            ui.add_space(8.0);
+            ui.add_space(22.0);
             ui.add(
                 egui::Label::new(tl!(
                     "They install alongside your stable apps with their own settings and data, leaving your stable setup untouched. Always back up important files before opening them in a developer build, as newer saves may not open in stable versions."
                 ))
                 .wrap(),
             );
-            ui.add_space(8.0);
+            ui.add_space(22.0);
             ui.add(
                 egui::Label::new(tl!(
                     "You can turn this off at any time without deleting your installed developer builds or their data."
                 ))
                 .wrap(),
             );
-            ui.add_space(16.0);
+            let button_bottom = (300.0 - (ui.cursor().top() - ui.min_rect().top()) - crate::theme::CONTROL_H).max(16.0);
+            ui.add_space(button_bottom);
+            let actions_width = crate::widgets::button_width(ui, tl!("Cancel"), 90.0) +
+                crate::widgets::button_width(ui, tl!("Enable developer builds"), 0.0) + ui.spacing().item_spacing.x;
             ui.horizontal_wrapped(|ui| {
-                let no = ui.button(tl!("Cancel"));
+                ui.add_space((ui.available_width() - actions_width - ui.spacing().item_spacing.x).max(0.0));
+                let no = crate::widgets::button(ui, tl!("Cancel"), crate::widgets::Kind::Secondary, 90.0);
                 if self.nightly.consent_focus {
                     no.request_focus();
                     self.nightly.consent_focus = false;
                 }
                 cancel = no.clicked();
-                enable = ui.button(tl!("Enable developer builds")).clicked();
+                enable = crate::widgets::button(ui, tl!("Enable developer builds"), crate::widgets::Kind::Primary, 0.0).clicked();
             });
         });
         if enable {

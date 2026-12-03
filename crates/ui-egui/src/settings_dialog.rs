@@ -186,7 +186,12 @@ impl LauncherUi {
                             self.settings_community(ui);
                         }
                         Updates => self.settings_updates(ui),
-                        Appearance => self.settings_appearance(ui),
+                        Appearance => {
+                            self.settings_appearance(ui);
+                            if self.caps.manage_apps {
+                                self.settings_app_icons(ui, host);
+                            }
+                        }
                         Storage => self.settings_install(ui, host),
                         Agents => self.settings_agents(ui),
                         Fonts => {
@@ -226,6 +231,24 @@ impl LauncherUi {
                             ui.label(RichText::new(self.settings.theme.label()).color(t.muted));
                         }
                     });
+                }
+                if self.settings_category == Appearance {
+                    sheet::panel(ui, "ThemeCraft", |ui| {
+                        let t = Tokens::get(ui.ctx());
+                        ui.label("ArtCraft");
+                        ui.horizontal(|ui| {
+                            for fill in [t.bg, t.surface, t.control, t.line, t.accent, t.ink] {
+                                let (rect, _) = ui.allocate_exact_size(vec2(24.0, 24.0), egui::Sense::hover());
+                                ui.painter().rect(rect, 0.0, fill, t.hairline(), egui::StrokeKind::Inside);
+                            }
+                        });
+                        if widgets::button(ui, tl!("Open Extensions"), Kind::Secondary, ui.available_width()).clicked() {
+                            self.extensions.browse_themes();
+                            self.dialog = None;
+                            self.set_page(crate::Page::Extensions);
+                        }
+                    });
+                    return;
                 }
                 sheet::panel(ui, tl!("ArtCraft Launcher"), |ui| {
                     ui.label(format!("{} {}", tl!("Version"), env!("CARGO_PKG_VERSION")));
@@ -588,6 +611,48 @@ impl LauncherUi {
         });
     }
 
+    fn settings_app_icons(&mut self, ui: &mut Ui, host: &mut dyn Host) {
+        let mut failure = None;
+        sheet::panel(ui, tl!("Custom app icons"), |ui| {
+            for entry in &self.entries {
+                let app = entry.app;
+                if app.kind != artcraft_launcher_core::catalog::AppKind::Official {
+                    continue;
+                }
+                ui.push_id(app.id, |ui| {
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if let Some(image) = crate::icons::app_image(ui.ctx(), app.id, true) {
+                            ui.add(image.fit_to_exact_size(vec2(32.0, 32.0)));
+                        }
+                        ui.label(app.name);
+                        let custom = crate::icons::custom(ui.ctx(), app.id).is_some();
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let label = if custom { tl!("Change icon") } else { tl!("Set icon") };
+                            let result = if widgets::button(ui, label, Kind::Secondary, 86.0).clicked() {
+                                host.change_app_icon(app).map(|image| {
+                                    if let Some(image) = image {
+                                        crate::icons::set_custom(ui.ctx(), app.id, Some(image));
+                                    }
+                                })
+                            } else if custom && widgets::button(ui, tl!("Reset icon"), Kind::Secondary, 80.0).clicked() {
+                                host.reset_app_icon(app).map(|()| crate::icons::set_custom(ui.ctx(), app.id, None))
+                            } else {
+                                Ok(())
+                            };
+                            if let Err(error) = result {
+                                failure = Some(format!("{}: {error}", app.name));
+                            }
+                        });
+                    });
+                });
+            }
+        });
+        if let Some(message) = failure {
+            self.toast_from_ui(message, true);
+        }
+    }
+
     fn settings_appearance(&mut self, ui: &mut Ui) {
         let mut theme_choice = self.settings.theme;
         let desktop = crate::views::wide_header(ui.ctx());
@@ -611,7 +676,7 @@ impl LauncherUi {
                     );
                 });
                 row(ui, tl!("Text size"), 180.0, &mut |ui, label| {
-                    let mut pct = self.settings.text_scale_pct.unwrap_or_else(|| (self.zoom(ui.ctx()) * 100.0).round() as u16);
+                    let mut pct = self.settings.text_scale_pct.unwrap_or(100);
                     let old = pct;
                     egui::ComboBox::from_id_salt("appearance-text-scale")
                         .selected_text(format!("{pct}%"))
@@ -624,7 +689,7 @@ impl LauncherUi {
                         .labelled_by(label);
                     if pct != old {
                         self.settings.text_scale_pct = Some(pct);
-                        self.set_zoom(ui.ctx(), f32::from(pct) / 100.0);
+                        self.apply_text_scale(ui.ctx());
                     }
                 });
                 ui.separator();

@@ -5,6 +5,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+mod custom_icons;
 #[cfg(target_os = "macos")]
 mod hiding;
 mod logging;
@@ -41,11 +42,9 @@ fn main() -> ExitCode {
     // First, so the panic report and every start-up warning are recorded (`logging`).
     let logs = logging::install();
     logging::install_panic_hook();
-    let mut cli = std::env::args_os().skip(1);
-    if cli.any(|arg| arg == "--mock-state") {
-        let result = cli.next().ok_or_else(|| "--mock-state needs a fixture path".to_string()).and_then(|path| {
-            mock::run(Path::new(&path), cli.find(|arg| arg == "--mock-route").and_then(|_| cli.next()).and_then(|r| r.into_string().ok()))
-        });
+    let cli: Vec<_> = std::env::args_os().skip(1).collect();
+    if cli.iter().any(|arg| arg == "--mock-state" || arg == "--mock-route" || arg == "--mock-capture") {
+        let result = mock::run_cli(cli);
         return match result {
             Ok(()) => ExitCode::SUCCESS,
             Err(message) => {
@@ -857,6 +856,15 @@ impl Host for DesktopHost {
         login::set_enabled(on)
     }
 
+    fn load_app_icon(&self, app: &artcraft_launcher_core::CraftApp) -> Result<Option<egui::ColorImage>, String> {
+        custom_icons::load(app)
+    }
+    fn change_app_icon(&mut self, app: &artcraft_launcher_core::CraftApp) -> Result<Option<egui::ColorImage>, String> {
+        custom_icons::change(app)
+    }
+    fn reset_app_icon(&mut self, app: &artcraft_launcher_core::CraftApp) -> Result<(), String> {
+        custom_icons::reset(app)
+    }
     fn pick_folder(&mut self, initial: Option<&str>) -> Option<String> {
         let mut dialog = rfd::FileDialog::new();
         if let Some(folder) = nearest_existing_folder(initial) {

@@ -1,7 +1,9 @@
 //! Local, deterministic UI preview driven by the design handoff fixture.
 use std::collections::BTreeMap;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use artcraft_launcher_core::notices::Notice;
 use artcraft_launcher_core::protocol::{Backend, Capabilities, Command, Event, JobPhase, LatestRelease, Origin, PausedDownload, Source};
@@ -44,6 +46,7 @@ struct Extension {
 struct NightlyRow {
     id: String,
     build_hash: String,
+    build_date: String,
     size_mb: u64,
     installed: bool,
 }
@@ -280,7 +283,23 @@ impl Backend for PreviewBackend {
     }
 }
 
-struct Preview(LauncherUi, Option<String>, Option<bool>);
+struct Preview {
+    ui: LauncherUi,
+    route: Option<String>,
+    auto_update: Option<bool>,
+    capture: Option<PathBuf>,
+    started: Instant,
+    waiting: Option<Instant>,
+    result: mpsc::Sender<Result<(), String>>,
+}
+
+fn save_capture(path: &Path, image: &egui::ColorImage) -> Result<(), String> {
+    let width = u32::try_from(image.width()).map_err(|error| error.to_string())?;
+    let height = u32::try_from(image.height()).map_err(|error| error.to_string())?;
+    let pixels: Vec<_> = image.pixels.iter().flat_map(|pixel| pixel.to_array()).collect();
+    image::save_buffer_with_format(path, &pixels, width, height, image::ColorType::Rgba8, image::ImageFormat::Png)
+        .map_err(|error| format!("{}: {error}", path.display()))
+}
 struct PreviewHost;
 impl Host for PreviewHost {
     fn title_bar(&self) -> TitleBar {
@@ -292,27 +311,67 @@ impl Host for PreviewHost {
 }
 impl eframe::App for Preview {
     fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
-        self.0.raw_input(ctx, input);
+        self.ui.raw_input(ctx, input);
     }
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        self.0.logic(ctx, &mut PreviewHost);
-        if let Some(auto) = self.2.take() {
-            self.0.settings.auto_update = auto;
+        self.ui.logic(ctx, &mut PreviewHost);
+        if let Some(auto) = self.auto_update.take() {
+            self.ui.settings.auto_update = auto;
         }
-        if let Some(route) = self.1.take()
-            && let Err(error) = self.0.preview_route(ctx, &route)
+        if let Some(route) = self.route.take()
+            && let Err(error) = self.ui.preview_route(ctx, &route)
         {
-            eprintln!("ArtCraft Launcher: {error}");
+            let _ = self.result.send(Err(error.to_string()));
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
-        self.0.ui(ui, &mut PreviewHost);
+        self.ui.ui(ui, &mut PreviewHost);
         ui.ctx().output_mut(|out| out.commands.retain(|command| !matches!(command, egui::OutputCommand::OpenUrl(_))));
+        if self.capture.is_some() {
+            if self.started.elapsed() < Duration::from_millis(600) {
+                ui.ctx().request_repaint_after(Duration::from_millis(50));
+            } else if let Some(path) = self.capture.take() {
+                self.waiting = Some(Instant::now());
+                ui.ctx().request_repaint_after(Duration::from_secs(10));
+                let ctx = ui.ctx().clone();
+                let result = self.result.clone();
+                ui.ctx().request_screenshot(move |image| {
+                    let _ = result.send(save_capture(&path, &image));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    ctx.request_repaint();
+                });
+            }
+        }
+        if self.waiting.is_some_and(|start| start.elapsed() >= Duration::from_secs(10)) {
+            let _ = self.result.send(Err("Renderer timed out capturing this window".into()));
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        }
     }
 }
 
-pub fn run(path: &Path, route: Option<String>) -> Result<(), String> {
+pub fn run_cli(args: Vec<std::ffi::OsString>) -> Result<(), String> {
+    let mut args = args.into_iter();
+    let mut fixture = None;
+    let mut route = None;
+    let mut capture = None;
+    while let Some(option) = args.next() {
+        let value = args
+            .next()
+            .filter(|value| !value.to_string_lossy().starts_with("--"))
+            .ok_or_else(|| format!("{} needs a value", option.to_string_lossy()))?;
+        match option.to_str() {
+            Some("--mock-state") => fixture = Some(PathBuf::from(value)),
+            Some("--mock-route") => route = Some(value.into_string().map_err(|_| "Invalid route encoding")?),
+            Some("--mock-capture") => capture = Some(PathBuf::from(value)),
+            _ => return Err(format!("Unknown preview argument {}", option.to_string_lossy())),
+        }
+    }
+    let fixture = fixture.ok_or("--mock-state needs a fixture path")?;
+    run(&fixture, route, capture)
+}
+
+fn run(path: &Path, route: Option<String>, capture: Option<PathBuf>) -> Result<(), String> {
     let mut bytes = Vec::new();
     std::fs::File::open(path)
         .and_then(|file| file.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes))
@@ -334,7 +393,8 @@ pub fn run(path: &Path, route: Option<String>) -> Result<(), String> {
         if row.build_hash.len() != 7 || !row.build_hash.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(format!("Invalid nightly revision {}", row.build_hash));
         }
-        let version = format!("0.0.0-nightly.20261129.1.1.g{}00000", row.build_hash);
+        let date = jiff::civil::Date::strptime("%d %b %Y", &row.build_date).map_err(|error| format!("Invalid nightly date for {id}: {error}"))?;
+        let version = format!("0.0.0-nightly.{}.1.1.g{}00000", date.strftime("%Y%m%d"), row.build_hash);
         nightly.add(Row {
             id: id.into(),
             installed: row.installed,
@@ -436,6 +496,8 @@ pub fn run(path: &Path, route: Option<String>) -> Result<(), String> {
     options.persist_window = false;
     options.persistence_path = Some(scratch.path().join("preview.ron"));
     options.viewport = options.viewport.with_inner_size([1440.0, 900.0]).with_min_inner_size([320.0, 400.0]).with_app_id("artcraft-launcher-preview");
+    let capturing = capture.is_some();
+    let (result, outcome) = mpsc::channel();
     eframe::run_native(
         "ArtCraft Launcher",
         options,
@@ -446,8 +508,13 @@ pub fn run(path: &Path, route: Option<String>) -> Result<(), String> {
             ui.preview_font_library(fixture.fonts);
             ui.preview_extensions(catalog, installed);
             ui.preview_notice_pages(notice_pages);
-            Ok(Box::new(Preview(ui, route, Some(auto_update))))
+            Ok(Box::new(Preview { ui, route, auto_update: Some(auto_update), capture, started: Instant::now(), waiting: None, result }))
         }),
     )
-    .map_err(|error| error.to_string())
+    .map_err(|error| error.to_string())?;
+    match outcome.try_recv() {
+        Ok(outcome) => outcome,
+        Err(_) if capturing => Err("Window closed before the screenshot completed".into()),
+        Err(_) => Ok(()),
+    }
 }
