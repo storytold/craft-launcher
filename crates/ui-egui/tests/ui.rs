@@ -5406,6 +5406,36 @@ fn search_enter_opens_the_result_focused_with_tab() {
     h.get_by_role_and_label(egui::accesskit::Role::Dialog, &format!("App details: {focused}"));
 }
 
+/// Enter while keyboard focus is on a control outside the search does not open the highlighted
+/// result; Enter from the field still opens it.
+#[test]
+fn search_enter_with_focus_elsewhere_opens_nothing() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text("craft");
+    h.run_steps(4);
+    let dialogs = |h: &Harness<'static, Option<LauncherUi>>| {
+        h.query_all_by_role(egui::accesskit::Role::Dialog)
+            .filter(|n| n.accesskit_node().label().is_some_and(|l| l.starts_with("App details")))
+            .count()
+    };
+    h.ctx.memory_mut(|m| m.request_focus(egui::Id::unique("a control after the search")));
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert_eq!(dialogs(&h), 0, "Enter on another control must not open a search result");
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text("craft");
+    h.run_steps(4);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert_eq!(dialogs(&h), 1, "Enter in the field must open the highlighted result");
+}
+
 /// Cmd+K after an arrow key moved focus to a result puts focus back in the field, and the query
 /// can be edited again.
 #[test]

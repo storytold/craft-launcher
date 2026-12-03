@@ -608,6 +608,9 @@ impl LauncherUi {
         // active row into view.
         let restart = field.changed() || !shown_before;
         let entered = ui.input(|i| i.key_pressed(egui::Key::Enter));
+        // Enter opens the highlighted row only when the field held focus and no other widget has
+        // taken it; the field gives up focus on Enter. A row with focus is handled by `focus_target`.
+        let field_enter = (field.has_focus() || field.lost_focus()) && ui.memory(|m| m.focused()).is_none_or(|id| id == field_id);
         let mut selected = None;
         let mut ordinal = 0;
         let mut row_ids = Vec::new();
@@ -701,7 +704,7 @@ impl LauncherUi {
                             let visible = ui.clip_rect().expand(1.0).contains_rect(rect);
                             if entered && r.has_focus() {
                                 focus_target = Some((hit, visible, r.clone()));
-                            } else if entered && active {
+                            } else if entered && active && field_enter {
                                 index_target = Some((hit, visible, r.clone()));
                             }
                             if r.clicked() && !entered {
@@ -720,11 +723,16 @@ impl LauncherUi {
                     if let Some(r) = index_row.filter(|_| arrowed) {
                         r.request_focus();
                     }
+                    let from_field = focus_target.is_none();
                     if let Some((hit, visible, r)) = focus_target.or(index_target) {
                         if visible {
                             selected = Some((*hit).clone());
                         } else {
                             r.scroll_to_me(None);
+                            // Focus goes back to the field, so the next Enter opens the revealed row.
+                            if from_field {
+                                ui.memory_mut(|m| m.request_focus(field_id));
+                            }
                         }
                     }
                 });
