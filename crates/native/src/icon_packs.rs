@@ -85,16 +85,14 @@ pub fn load(root: &Path) -> Vec<ImportedPack> {
         let mut art = Vec::new();
         for app in SUITE.iter() {
             let path = folder.join(format!("{}.png", app.id));
-            if !path.is_file() {
+            if matches!(std::fs::symlink_metadata(&path), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
                 continue;
             }
-            match read_capped(&path, MAX_FILE) {
-                Ok(Some(bytes)) if png_dimensions(&bytes) != Some((MASTER, MASTER)) => {
+            match read_stored_png(&path) {
+                Ok(bytes) if png_dimensions(&bytes) != Some((MASTER, MASTER)) => {
                     log::warn!("skipped {}: not a {MASTER} px PNG", path.display())
                 }
-                Ok(Some(bytes)) if !png_is_whole(&bytes) => log::warn!("skipped {}: the PNG is cut off", path.display()),
-                Ok(Some(bytes)) => art.push((app.id.to_string(), Arc::<[u8]>::from(bytes))),
-                Ok(None) => log::warn!("skipped {}: not a {MASTER} px PNG", path.display()),
+                Ok(bytes) => art.push((app.id.to_string(), Arc::<[u8]>::from(bytes))),
                 Err(e) => log::warn!("skipped {}: {e}", path.display()),
             }
         }
@@ -105,6 +103,36 @@ pub fn load(root: &Path) -> Vec<ImportedPack> {
         }
     }
     packs
+}
+
+/// The bytes of a picture the launcher stored, or why it can't be served. Every such file is
+/// hostile input: a symbolic link is refused (it may point at any file), and so are a file over
+/// 8 MiB, a file that is no PNG and a PNG that is cut off.
+pub(crate) fn read_stored_png(path: &Path) -> Result<Vec<u8>, String> {
+    if is_link(path) {
+        return Err("the file is a link".to_string());
+    }
+    let bytes = read_regular(path, MAX_FILE)?.ok_or("the file is larger than 8 MiB")?;
+    if png_dimensions(&bytes).is_none() {
+        return Err("not a PNG file".to_string());
+    }
+    if !png_is_whole(&bytes) {
+        return Err("the PNG is cut off".to_string());
+    }
+    Ok(bytes)
+}
+
+/// The side of the square PNG `bytes`, or why it is no picture an icon can be made of: not a PNG,
+/// not square, or a side outside [`MIN_SIDE`] to [`MAX_SIDE`].
+pub(crate) fn square_side(bytes: &[u8]) -> Result<u32, String> {
+    let (width, height) = png_dimensions(bytes).ok_or("not a PNG file")?;
+    if width != height {
+        return Err(format!("the picture is {width} x {height} px, not square"));
+    }
+    if !(MIN_SIDE..=MAX_SIDE).contains(&width) {
+        return Err(format!("the picture is {width} x {height} px; its sides must be {MIN_SIDE} to {MAX_SIDE} px"));
+    }
+    Ok(width)
 }
 
 /// The refusal for a pack folder that is a symbolic link: a write would land in its target.
@@ -213,13 +241,7 @@ fn master(app: &str, path: &Path) -> Result<Vec<u8>, String> {
         return Err("not an app of the Craft suite".to_string());
     }
     let bytes = read_regular(path, MAX_FILE)?.ok_or("the file is larger than 8 MiB")?;
-    let (width, height) = png_dimensions(&bytes).ok_or("not a PNG file")?;
-    if width != height {
-        return Err(format!("the picture is {width} x {height} px, not square"));
-    }
-    if !(MIN_SIDE..=MAX_SIDE).contains(&width) {
-        return Err(format!("the picture is {width} x {height} px; its sides must be {MIN_SIDE} to {MAX_SIDE} px"));
-    }
+    square_side(&bytes)?;
     let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).map_err(|e| format!("not a readable PNG ({e})"))?;
     let small = resize_premultiplied(&image.to_rgba8());
     let mut out = Vec::new();
@@ -593,6 +615,27 @@ mod tests {
         assert!(text.contains("the pack folder is a link"), "{text}");
         assert!(!outside.path().join("moved").join("vectorcraft.png").exists());
         assert!(load(root.path()).is_empty());
+    }
+
+    /// A stored picture that is a link may point at any file: the loader skips it. Windows needs
+    /// a privilege to make a link, so the test ends early where it can't.
+    #[test]
+    fn a_linked_picture_in_a_pack_is_skipped() {
+        let (src, root) = fixture();
+        import(root.path(), None, "Neon", &one(src.path(), "photocraft", 256)).unwrap();
+        let picture = root.path().join("neon").join("photocraft.png");
+        let outside = tempfile::tempdir().unwrap();
+        let moved = outside.path().join("photocraft.png");
+        std::fs::rename(&picture, &moved).unwrap();
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(&moved, &picture);
+        #[cfg(windows)]
+        let linked = std::os::windows::fs::symlink_file(&moved, &picture);
+        if linked.is_err() {
+            return;
+        }
+        assert!(read_stored_png(&moved).is_ok(), "the picture itself is fine");
+        assert!(load(root.path()).is_empty(), "the pack has no picture left to serve");
     }
 
     #[cfg(windows)]
