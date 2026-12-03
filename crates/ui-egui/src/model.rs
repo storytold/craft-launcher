@@ -137,6 +137,10 @@ impl AppEntry {
         self.app.has_separate_nightly_channel() && self.status(platform, manage_apps) == AppStatus::NoRelease
     }
 
+    pub fn installed_without_stable_release(&self) -> bool {
+        self.installed.is_some() && self.app.has_separate_nightly_channel() && matches!(self.latest, Some(LatestRelease::None))
+    }
+
     pub fn installed_label(&self) -> Option<String> {
         self.installed.as_ref().map(|i| i.version.as_ref().map(ToString::to_string).unwrap_or_else(|| t("Installed").to_string()))
     }
