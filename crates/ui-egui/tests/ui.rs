@@ -3814,24 +3814,13 @@ fn the_details_header_and_scrollbar_stay_inside_the_drawer_after_resize() {
                 _ => None,
             })
             .expect("the drawer has a frame");
-        let photo = artcraft_launcher_core::CraftApp::by_id("photocraft").unwrap();
-        let accent = artcraft_launcher_ui_egui::theme::rgb(photo.color);
-        let stripe = h
-            .output()
-            .shapes
-            .iter()
-            .find_map(|clipped| match &clipped.shape {
-                egui::Shape::Rect(shape) if shape.fill == accent && shape.rect.height() <= 2.0 && shape.rect.top() >= frame.top() => {
-                    Some(shape.rect.intersect(clipped.clip_rect))
-                }
-                _ => None,
-            })
-            .expect("the drawer has an accent stripe");
-        assert!(frame.contains_rect(stripe), "the stripe crosses the drawer frame at width {width}: {stripe:?} vs {frame:?}");
-        let scrollbar = h
+        assert!(frame.contains_rect(close));
+        assert!(frame.width() <= 961.0 && frame.height() <= 713.0, "{frame:?}");
+        let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft");
+        let scrollbar = dialog
             .query_all_by_role(egui::accesskit::Role::ScrollBar)
             .map(|node| node.rect())
-            .filter(|rect| rect.left() > close.right())
+            .filter(|rect| rect.height() > rect.width())
             .min_by(|a, b| a.top().total_cmp(&b.top()))
             .expect("the details pane has a visible scrollbar");
         assert!(frame.contains_rect(scrollbar), "the scrollbar crosses the drawer frame at width {width}: {scrollbar:?} vs {frame:?}");
@@ -4947,7 +4936,7 @@ fn an_apps_page_is_a_card_in_the_middle_with_next_and_previous_arrows_and_closes
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.run_steps(6);
     let headline = |id: &str| AppDetails::by_id(id).unwrap().headline;
-    let showing = |h: &Harness<'_, Option<LauncherUi>>, id: &str| h.query_all_by_label_contains(headline(id)).count() >= 2;
+    let showing = |h: &Harness<'_, Option<LauncherUi>>, id: &str| h.query_all_by_label_contains(headline(id)).count() == 1;
     h.get_by_label("PhotoCraft details").click();
     h.run_steps(12);
     assert!(showing(&h, "photocraft"));
@@ -4961,8 +4950,8 @@ fn an_apps_page_is_a_card_in_the_middle_with_next_and_previous_arrows_and_closes
     h.get_by_label("Previous app").click();
     h.run_steps(12);
     assert!(showing(&h, "photocraft"));
-    // A click on the card's own margin keeps it open (the card is 1116 wide, centred in 1180).
-    let margin = egui::pos2(36.0, 450.0);
+    // A click on the card's own margin keeps it open (the card is 960 wide, centred in 1180).
+    let margin = egui::pos2((1180.0 - 960.0) / 2.0 + 4.0, 450.0);
     h.hover_at(margin);
     h.run_steps(2);
     h.drag_at(margin);
