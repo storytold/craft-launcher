@@ -1244,7 +1244,11 @@ impl LauncherUi {
                                     tl!("Actions"),
                                 ] {
                                     row.col(|ui| {
-                                        widgets::hud(ui, label, t.faint);
+                                        if label == tl!("Actions") {
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| widgets::hud(ui, label, t.faint));
+                                        } else {
+                                            widgets::hud(ui, label, t.faint);
+                                        }
                                     });
                                 }
                             })
@@ -1256,6 +1260,14 @@ impl LauncherUi {
                                     let status = entry.status(self.platform, self.caps.manage_apps);
                                     body.row(row_height, |mut row| {
                                         row.col(|ui| {
+                                            let row_rect = egui::Rect::from_x_y_ranges(left..=right, ui.max_rect().y_range());
+                                            self.pin_drop_target(
+                                                ui,
+                                                id,
+                                                row_rect,
+                                                ui.clip_rect().with_min_x(left).with_max_x(right),
+                                                PinDropAxis::Vertical,
+                                            );
                                             if let Some(icon) = crate::icons::app_image(ui.ctx(), id, true) {
                                                 ui.add(icon.fit_to_exact_size(vec2(32.0, 32.0)));
                                                 ui.add_space(12.0);
@@ -1282,7 +1294,25 @@ impl LauncherUi {
                                         });
                                         row.col(|ui| {
                                             ui.spacing_mut().item_spacing.x = 4.0;
-                                            self.actions_in(ui, &entry, &status, ui.available_width(), Place::Row);
+                                            let simple = entry.job.is_none()
+                                                && entry.paused.is_none()
+                                                && matches!(self.primary_action(&entry, &status), Primary::Open | Primary::Install);
+                                            if simple {
+                                                if self.settings.is_pinned(id) {
+                                                    self.pin_grip(ui, &entry);
+                                                }
+                                                if !self.settings.hidden.contains(id) {
+                                                    self.pin_toggle_button(ui, &entry);
+                                                }
+                                                let action_w = widgets::button_width(ui, if installed { tl!("Open") } else { tl!("Install") }, 76.0);
+                                                ui.add_space(
+                                                    (ui.available_width() - action_w - theme::CONTROL_H - ui.spacing().item_spacing.x * 2.0).max(0.0),
+                                                );
+                                                self.primary_button(ui, &entry, id, &status, action_w, Place::Row);
+                                                self.menu(ui, &entry, &status, true, true);
+                                            } else {
+                                                self.actions_in(ui, &entry, &status, ui.available_width(), Place::Row);
+                                            }
                                         });
                                     });
                                 }
@@ -1305,7 +1335,7 @@ impl LauncherUi {
                     },
                 )
             });
-            ui.add_space(11.0);
+            ui.add_space(7.0);
         }
     }
 

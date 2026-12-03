@@ -365,10 +365,10 @@ impl LauncherUi {
                 });
             });
             ui.add_space(20.0);
+            features(ui, details, entry.app, t);
             if !details.shots.is_empty() {
                 self.gallery(ui, details, t, rgb(entry.app.color));
             }
-            features(ui, details, entry.app, t);
             return;
         }
         let app_color = rgb(entry.app.color);
