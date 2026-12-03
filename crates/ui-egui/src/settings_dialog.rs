@@ -69,6 +69,25 @@ fn row(ui: &mut Ui, label: &str, control_width: f32, add: &mut dyn FnMut(&mut Ui
     }
 }
 
+fn appearance_row(ui: &mut Ui, label: &str, helper: &str, control: impl FnOnce(&mut Ui, egui::Id)) {
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 62.0), egui::Sense::hover());
+    let mut line = ui.new_child(egui::UiBuilder::new().id_salt(label).max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    let id = line
+        .vertical(|ui| {
+            ui.set_max_width((width * 0.47).floor());
+            ui.add_space(10.0);
+            let label = ui.strong(label);
+            note(ui, helper);
+            label.id
+        })
+        .inner;
+    line.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.horizontal(|ui| control(ui, id));
+    });
+    ui.painter().hline(rect.x_range(), rect.bottom(), egui::Stroke::new(1.0, Tokens::get(ui.ctx()).table_divider));
+}
+
 fn note(ui: &mut Ui, text: &str) {
     let t = Tokens::get(ui.ctx());
     ui.label(RichText::new(text).size(12.0).color(t.muted));
@@ -714,22 +733,25 @@ impl LauncherUi {
     fn settings_appearance(&mut self, ui: &mut Ui) {
         let mut theme_choice = self.settings.theme;
         let desktop = crate::views::wide_header(ui.ctx());
-        sheet::panel(ui, tl!("Appearance"), |ui| {
-            let modes = ThemeChoice::ALL.map(|c| (c, Cell { label: c.label(), tip: c.label(), count: None }));
-            if desktop {
-                ui.set_min_height(296.0);
-                row(ui, tl!("Mode"), 340.0, &mut |ui, _| {
+        let modes = ThemeChoice::ALL.map(|c| (c, Cell { label: c.label(), tip: c.label(), count: None }));
+        let previous_scale = self.settings.text_scale_pct;
+        let mut icon_sizes = |ui: &mut Ui| {
+            use crate::settings::IconSize;
+            let sizes = [(IconSize::Small, tl!("Small")), (IconSize::Medium, tl!("Medium")), (IconSize::Large, tl!("Large"))];
+            widgets::cells(ui, &mut self.settings.icon_size, &sizes.map(|(size, label)| (size, Cell { label, tip: label, count: None })));
+        };
+        if desktop {
+            let t = Tokens::get(ui.ctx());
+            egui::Frame::new().fill(t.surface).stroke(t.hairline()).inner_margin(egui::Margin::symmetric(19, 4)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing.y = 0.0;
+                appearance_row(ui, tl!("Mode"), tl!("Follow the system or choose a mode."), |ui, _| {
                     widgets::cells(ui, &mut theme_choice, &modes);
                 });
-            } else {
-                ui.horizontal(|ui| widgets::cells(ui, &mut theme_choice, &modes));
-            }
-            if desktop {
-                ui.separator();
-                row(ui, tl!("Theme"), 180.0, &mut |ui, _| {
+                appearance_row(ui, tl!("Theme"), tl!("Launcher color palette."), |ui, _| {
                     ui.label("ArtCraft");
                 });
-                row(ui, tl!("Density"), 248.0, &mut |ui, _| {
+                appearance_row(ui, tl!("Density"), tl!("Comfortable gives controls more room."), |ui, _| {
                     widgets::cells(
                         ui,
                         &mut self.settings.compact_density,
@@ -739,9 +761,8 @@ impl LauncherUi {
                         ],
                     );
                 });
-                row(ui, tl!("Text size"), 180.0, &mut |ui, label| {
+                appearance_row(ui, tl!("Text size"), tl!("Scales interface text."), |ui, label| {
                     let mut pct = self.settings.text_scale_pct.unwrap_or(100);
-                    let old = pct;
                     egui::ComboBox::from_id_salt("appearance-text-scale")
                         .selected_text(format!("{pct}%"))
                         .show_ui(ui, |ui| {
@@ -751,28 +772,24 @@ impl LauncherUi {
                         })
                         .response
                         .labelled_by(label);
-                    if pct != old {
+                    if pct != self.settings.text_scale_pct.unwrap_or(100) {
                         self.settings.text_scale_pct = Some(pct);
-                        self.apply_text_scale(ui.ctx());
                     }
                 });
-                ui.separator();
-            }
-            let mut icon_sizes = |ui: &mut Ui| {
-                use crate::settings::IconSize;
-                let sizes = [(IconSize::Small, tl!("Small")), (IconSize::Medium, tl!("Medium")), (IconSize::Large, tl!("Large"))];
-                widgets::cells(ui, &mut self.settings.icon_size, &sizes.map(|(size, label)| (size, Cell { label, tip: label, count: None })));
-            };
-            if desktop {
-                row(ui, tl!("Icon size"), 340.0, &mut |ui, _| icon_sizes(ui));
-            } else {
+                appearance_row(ui, tl!("Icon size"), tl!("Sets the app icon size on catalog cards."), |ui, _| icon_sizes(ui));
+            });
+            ui.add_space(14.0);
+        } else {
+            sheet::panel(ui, tl!("Appearance"), |ui| {
+                ui.horizontal(|ui| widgets::cells(ui, &mut theme_choice, &modes));
                 ui.label(tl!("Icon size"));
                 ui.horizontal_wrapped(icon_sizes);
-            }
-            if !desktop {
                 ui.checkbox(&mut self.settings.hide_community_apps, tl!("Hide community apps"));
-            }
-        });
+            });
+        }
+        if self.settings.text_scale_pct != previous_scale {
+            self.apply_text_scale(ui.ctx());
+        }
         self.settings.theme = theme_choice;
     }
 
