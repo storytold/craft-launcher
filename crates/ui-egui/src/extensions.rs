@@ -18,6 +18,7 @@ pub(crate) struct Extensions {
     list: bool,
     kind: String,
     expanded_shelves: [bool; 2],
+    detail: Option<(String, String)>,
     installed: Option<Vec<String>>,
     pub(crate) installed_only: bool,
 }
@@ -161,7 +162,7 @@ impl Extensions {
                 return;
             }
             if (self.installed_only || self.list) && ui.available_width() >= 900.0 {
-                Self::listing_table(ui, &visible, &t);
+                Self::listing_table(ui, &visible, &t, &mut self.detail);
                 return;
             }
             if self.installed_only || self.list {
@@ -197,7 +198,7 @@ impl Extensions {
                     let width = ui.available_width() - 20.0;
                     ui.vertical(|ui| {
                         ui.set_width(width * (880.0 / 1340.0));
-                        Self::spotlight(ui, spotlight, &t);
+                        Self::spotlight(ui, spotlight, &t, &mut self.detail);
                     });
                     ui.vertical(|ui| {
                         ui.set_width(width * (460.0 / 1340.0));
@@ -274,6 +275,40 @@ impl Extensions {
                 }
             }
         });
+        if let Some((publisher, slug)) = &self.detail {
+            if let Some(item) = page.items.iter().find(|item| &item.path_slug == slug && &item.namespace.handle == publisher) {
+                let dialog = crate::sheet::modal(egui::Id::unique("extension-details")).show(ui.ctx(), |ui| {
+                    ui.set_max_width(440.0_f32.min(ui.ctx().content_rect().width() - 40.0));
+                    ui.heading(&item.name);
+                    ui.label(&item.summary);
+                    ui.label(fmt(tl!("by {name}"), &[("name", &item.namespace.display_name)]));
+                    let hosts = item.compatibility.iter().map(|host| host.host.as_str()).collect::<Vec<_>>().join(", ");
+                    if !hosts.is_empty() {
+                        ui.label(format!("{} · {hosts}", tl!("Works with")));
+                    }
+                    if let Some(version) = &item.details.version {
+                        ui.label(format!("{} · {version}", tl!("Version")));
+                    }
+                    if let Some(size) = &item.details.size_label {
+                        ui.label(size);
+                    }
+                    if let Some(url) = item.project_page()
+                        && ui.link("craft.ing ↗").clicked()
+                    {
+                        widgets::open_external_link(ui.ctx(), &url);
+                    }
+                    if widgets::button(ui, tl!("Done"), widgets::Kind::Secondary, 80.0).clicked() {
+                        ui.close();
+                    }
+                });
+                dialog.response.clone().accessible_name(&item.name);
+                if dialog.should_close() {
+                    self.detail = None;
+                }
+            } else {
+                self.detail = None;
+            }
+        }
         let next = page.next_offset.filter(|n| *n > self.offset);
         ui.horizontal(|ui| {
             if self.offset > 0 && ui.button(tl!("Previous")).clicked() {
@@ -289,7 +324,7 @@ impl Extensions {
         });
     }
 
-    fn listing_table(ui: &mut Ui, listings: &[&Listing], t: &Tokens) {
+    fn listing_table(ui: &mut Ui, listings: &[&Listing], t: &Tokens, detail: &mut Option<(String, String)>) {
         use egui_extras::{Column, TableBuilder};
 
         let width = ui.available_width();
@@ -299,7 +334,7 @@ impl Extensions {
             let left = ui.cursor().left();
             let top = ui.cursor().top();
             let head = egui::Rect::from_min_size(egui::pos2(left - 23.0, top), egui::vec2(width - 2.0, 36.0));
-            ui.painter().rect_filled(head, 0.0, t.sunken);
+            ui.painter().rect_filled(head, 0.0, t.context_surface);
             let inner = ui.available_width();
             TableBuilder::new(ui)
                 .vscroll(false)
@@ -330,7 +365,7 @@ impl Extensions {
                                 if let Some(icon) = crate::icons::glyph(glyph) {
                                     ui.add(egui::Image::new(icon).fit_to_exact_size(egui::Vec2::splat(44.0)).tint(t.accent_ink));
                                 }
-                                ui.vertical_centered_justified(|ui| {
+                                ui.vertical(|ui| {
                                     ui.add(egui::Label::new(egui::RichText::new(&item.name).strong()).truncate());
                                     ui.add(egui::Label::new(egui::RichText::new(&item.summary).small().color(t.muted)).truncate())
                                         .on_hover_text(&item.summary);
@@ -361,10 +396,11 @@ impl Extensions {
                                 });
                             });
                             row.col(|ui| {
-                                if let Some(url) = item.project_page()
-                                    && ui.link("craft.ing ↗").accessible_name(format!("{} · craft.ing", item.name)).clicked()
+                                if widgets::button(ui, tl!("View details"), widgets::Kind::Secondary, 100.0)
+                                    .accessible_name(format!("{} · {}", tl!("View details"), item.name))
+                                    .clicked()
                                 {
-                                    widgets::open_external_link(ui.ctx(), &url);
+                                    *detail = Some((item.namespace.handle.clone(), item.path_slug.clone()));
                                 }
                             });
                         });
@@ -374,9 +410,20 @@ impl Extensions {
                 let y = top + 36.0 + index as f32 * 80.0;
                 ui.painter().rect_filled(egui::Rect::from_min_size(egui::pos2(left, y), egui::vec2(inner, 1.0)), 0.0, t.table_divider);
             }
+            let (footer, _) = ui.allocate_exact_size(egui::vec2(inner, 54.0), egui::Sense::hover());
+            let background = footer.expand2(egui::vec2(23.0, 0.0));
+            ui.painter().rect_filled(background, 0.0, t.context_surface);
+            ui.painter().hline(background.x_range(), footer.top(), t.hairline());
+            ui.scope_builder(egui::UiBuilder::new().max_rect(footer).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+                ui.small(tl!("Catalog source"));
+                ui.add_space(8.0);
+                if ui.link("craft.ing ↗").clicked() {
+                    widgets::open_external_link(ui.ctx(), MARKETPLACE);
+                }
+            });
         });
     }
-    fn spotlight(ui: &mut Ui, item: &Listing, t: &Tokens) {
+    fn spotlight(ui: &mut Ui, item: &Listing, t: &Tokens, detail: &mut Option<(String, String)>) {
         let frame = egui::Frame::new().fill(t.surface).stroke(t.hairline()).inner_margin(egui::Margin::symmetric(23, 15)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.set_min_height(164.0);
@@ -397,6 +444,9 @@ impl Extensions {
                     } else {
                         ui.small(&host.host);
                     }
+                }
+                if widgets::button(ui, tl!("View details"), widgets::Kind::Secondary, 108.0).clicked() {
+                    *detail = Some((item.namespace.handle.clone(), item.path_slug.clone()));
                 }
                 if let Some(url) = item.project_page()
                     && ui.link("craft.ing ↗").accessible_name(format!("{} · craft.ing", item.name)).clicked()
