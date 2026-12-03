@@ -1596,6 +1596,8 @@ mod layout_tests {
             launcher.search_open = true;
         }
         harness.run_steps(2);
+        harness.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").focus();
+        harness.run_steps(2);
         harness.key_press(egui::Key::Enter);
         harness.run_steps(2);
         let launcher = harness.state().as_ref().unwrap();
