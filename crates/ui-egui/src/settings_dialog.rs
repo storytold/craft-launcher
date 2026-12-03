@@ -13,6 +13,34 @@ use crate::sheet;
 use crate::theme::{self, ThemeChoice, Tokens};
 use crate::widgets::{self, Cell, Kind};
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Category {
+    #[default]
+    General,
+    Updates,
+    Appearance,
+    Storage,
+    Agents,
+    Fonts,
+    Extensions,
+    Advanced,
+}
+
+impl Category {
+    fn label(self) -> &'static str {
+        match self {
+            Self::General => tl!("General"),
+            Self::Updates => tl!("Updates"),
+            Self::Appearance => tl!("Appearance"),
+            Self::Storage => tl!("Storage"),
+            Self::Agents => tl!("AI agents"),
+            Self::Fonts => tl!("Fonts"),
+            Self::Extensions => tl!("Extensions"),
+            Self::Advanced => tl!("Advanced"),
+        }
+    }
+}
+
 /// A label with its control at the right; the control drops under the label when they don't fit.
 ///
 /// The control receives the label's node id so it can be associated with the visible text for
@@ -48,6 +76,9 @@ fn note(ui: &mut Ui, text: &str) {
 
 impl LauncherUi {
     pub(crate) fn settings_dialog(&mut self, ui: &mut Ui, host: &mut dyn Host) -> bool {
+        if ui.ctx().content_rect().width() >= 1200.0 {
+            return self.settings_categories(ui, host);
+        }
         let t = Tokens::get(ui.ctx());
         let size = sheet::size(ui.ctx(), vec2(1000.0, 820.0));
         ui.set_width(size.x);
@@ -100,6 +131,83 @@ impl LauncherUi {
                 });
             }
         });
+        close
+    }
+
+    fn settings_categories(&mut self, ui: &mut Ui, host: &mut dyn Host) -> bool {
+        use Category::*;
+        let size = sheet::content_rect(ui.ctx()).size();
+        ui.set_width((size.x - 80.0).min(2880.0));
+        let mut close = false;
+        ui.horizontal(|ui| {
+            close = widgets::button(ui, tl!("Done"), Kind::Secondary, 72.0).clicked();
+            ui.heading(tl!("Settings"));
+        });
+        ui.add_space(16.0);
+        let height = (size.y - 104.0).max(80.0);
+        let gap = 46.0;
+        let sidebar = 240.0;
+        let aside = 268.0;
+        let center = ui.available_width() - sidebar - aside - 2.0 * gap;
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            ui.vertical(|ui| {
+                ui.set_width(sidebar);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for section in [General, Updates, Appearance, Storage, Agents, Fonts, Extensions, Advanced] {
+                    if (section == Agents && !self.mcp_agents.flag_on)
+                        || (matches!(section, Storage | Agents | Fonts | Advanced) && !self.caps.manage_apps)
+                    {
+                        continue;
+                    }
+                    let active = self.settings_category == section;
+                    if ui.add_sized([sidebar, 42.0], egui::Button::selectable(active, section.label())).clicked() {
+                        self.settings_category = section;
+                    }
+                }
+            });
+            ui.vertical(|ui| {
+                ui.set_width(center);
+                ui.spacing_mut().item_spacing.x = 8.0;
+                egui::ScrollArea::vertical().id_salt(("settings-category", self.settings_category as u8)).max_height(height).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    match self.settings_category {
+                        General => {
+                            self.settings_language(ui);
+                            self.settings_background(ui, host);
+                            self.settings_community(ui);
+                        }
+                        Updates => self.settings_updates(ui),
+                        Appearance => self.settings_appearance(ui),
+                        Storage => self.settings_install(ui, host),
+                        Agents => self.settings_agents(ui),
+                        Fonts => {
+                            #[cfg(not(target_arch = "wasm32"))]
+                            self.settings_fonts(ui);
+                        }
+                        Extensions => sheet::panel(ui, tl!("Extensions"), |ui| {
+                            if ui.link("craft.ing ↗").clicked() {
+                                widgets::open_external_link(ui.ctx(), "https://craft.ing");
+                            }
+                        }),
+                        Advanced => self.settings_nightly(ui),
+                    }
+                });
+            });
+            ui.vertical(|ui| {
+                ui.set_width(aside);
+                sheet::panel(ui, tl!("ArtCraft Launcher"), |ui| {
+                    ui.label(format!("{} {}", tl!("Version"), env!("CARGO_PKG_VERSION")));
+                    if let Some(platform) = self.platform {
+                        ui.label(format!("{:?} · {:?}", platform.os, platform.arch));
+                    }
+                    if self.caps.manage_apps && widgets::button(ui, tl!("Quit ArtCraft Launcher"), Kind::Secondary, 0.0).clicked() {
+                        host.quit();
+                    }
+                });
+            });
+        });
+        ui.set_min_height(height);
         close
     }
 
