@@ -129,7 +129,6 @@
 	Icon locked	Ikon zárolva
 	Icon locked. Its saved picture can't be read, so the app shows its own icon.	Ikon zárolva. A mentett képe nem olvasható, ezért az alkalmazás a saját ikonját mutatja.
 	Unlock to change	Oldd fel a módosításhoz
-	App icons	Alkalmazásikonok
 	Use for every app	Használat minden alkalmazásnál
 	Apps without an ArtCraft alternate keep their own icon.	Az ArtCraft alternatívával nem rendelkező alkalmazások megtartják saját ikonjukat.
 	Couldn't change the icon of {name}: {e}	Nem sikerült megváltoztatni a(z) {name} ikonját: {e}
@@ -624,13 +623,15 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 stencilcraft	Vinyl, stencil and laser cut studio	Vinil-, sablon- és lézervágó stúdió
 	Import icon pack…	Ikoncsomag importálása…
 	Import icon pack	Ikoncsomag importálása
+	Edit icon pack	Ikoncsomag szerkesztése
+	Edit…	Szerkesztés…
+	Remove…	Eltávolítás…
 	Your own pictures for the app icons	Saját képeid az alkalmazásikonokhoz
 	Click an app to choose its PNG file, or drop PNG files on it. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	Kattints egy alkalmazásra a PNG-fájlja kiválasztásához, vagy húzz rá PNG-fájlokat. Az alkalmazásról elnevezett fájl, például a photocraft.png, ahhoz az alkalmazáshoz kerül, és az ilyen fájlokat tartalmazó mappa is.
 	Not matched to an app: {files}	Nem tartozik alkalmazáshoz: {files}
 	Not every file in this folder was read.	Nem minden fájl lett beolvasva ebből a mappából.
 	Files added for: {apps}	Hozzáadott fájlok ehhez: {apps}
-	Icon pack	Ikoncsomag
-	New pack	Új csomag
+	Icon packs	Ikoncsomagok
 	Pack name	Csomag neve
 	{name}: choose a PNG file	{name}: PNG-fájl kiválasztása
 	Clear the file for {name}	{name} fájljának törlése

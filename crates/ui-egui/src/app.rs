@@ -195,7 +195,7 @@ impl Dialog {
     pub(crate) fn parent(&self) -> Option<(Dialog, Option<FocusTarget>)> {
         match self {
             Dialog::UnlockVersion { app, .. } if app == artcraft_launcher_core::catalog::LAUNCHER_ID => Some((Dialog::Settings, None)),
-            Dialog::IconPackImport => Some((Dialog::Settings, Some(FocusTarget::ImportButton))),
+            Dialog::IconPackImport => Some((Dialog::Settings, Some(FocusTarget::Import))),
             _ => None,
         }
     }
@@ -258,6 +258,8 @@ pub struct LauncherUi {
     /// style that was shown, `None` for an unlock. The settings change only when the backend
     /// answers `Ok`, with what is kept here.
     pub(crate) icon_lock_pending: std::collections::BTreeMap<String, Option<artcraft_launcher_core::IconStyle>>,
+    /// The imported pack whose removal the Icon packs panel asks about, until it is answered.
+    pub(crate) icon_removal_ask: Option<String>,
     /// A dialog just closed into its parent: the control there that takes focus back.
     pub(crate) focus_return: Option<FocusTarget>,
     /// Release-note text scale for this session, independent of the main UI zoom.
@@ -327,7 +329,11 @@ pub struct LauncherUi {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FocusTarget {
     /// Settings' "Import icon pack" button.
-    ImportButton,
+    Import,
+    /// The Icon packs panel's "Edit…" button.
+    Edit,
+    /// The Icon packs panel's "Remove…" button.
+    Remove,
 }
 
 /// The language to draw in: the preference, or English where it needs a CJK font the system
@@ -417,6 +423,7 @@ impl LauncherUi {
             icon_import: Default::default(),
             pack_removals: Vec::new(),
             icon_lock_pending: Default::default(),
+            icon_removal_ask: None,
             focus_return: None,
             dialog: None,
             notes_zoom: 1.0,
@@ -984,9 +991,9 @@ impl LauncherUi {
                 true
             }
             // The import window takes the answer to the request it sent and shows its failure
-            // itself (a toast would cover its buttons). An answer that no open window takes is
-            // told in a toast: a failure, or what was saved or removed. The start-up load has no
-            // request and is silent.
+            // itself (a toast would cover its buttons). Any other answer is told in a toast: a
+            // failure, or what was saved or removed (the Icon packs panel sends every removal).
+            // The start-up load has no request and is silent.
             Event::IconPacksChanged { request, result } => {
                 let open = matches!(self.dialog, Some(Dialog::IconPackImport));
                 // A removal can write its row and then fail to delete the folder: the pack is gone
@@ -1002,12 +1009,6 @@ impl LauncherUi {
                 match self.icon_import.on_pack_answer(request, &result) {
                     Some(Outcome::Saved) => {
                         self.toast(tl!("Icon pack saved."), false);
-                        if open {
-                            self.close_dialog(&Dialog::IconPackImport);
-                        }
-                    }
-                    Some(Outcome::Removed) => {
-                        self.toast(tl!("Icon pack removed."), false);
                         if open {
                             self.close_dialog(&Dialog::IconPackImport);
                         }

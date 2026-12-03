@@ -127,7 +127,6 @@
 	Icon locked	Значок заблокирован
 	Icon locked. Its saved picture can't be read, so the app shows its own icon.	Значок заблокирован. Его сохранённое изображение не читается, поэтому приложение показывает свой значок.
 	Unlock to change	Разблокируйте, чтобы изменить
-	App icons	Значки приложений
 	Use for every app	Применить ко всем приложениям
 	Apps without an ArtCraft alternate keep their own icon.	Приложения без альтернативы ArtCraft сохраняют свой значок.
 	Couldn't change the icon of {name}: {e}	Не удалось изменить значок {name}: {e}
@@ -619,13 +618,15 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 stencilcraft	Vinyl, stencil and laser cut studio	Студия винила, трафаретов и лазерной резки
 	Import icon pack…	Импортировать набор значков…
 	Import icon pack	Импорт набора значков
+	Edit icon pack	Изменение набора значков
+	Edit…	Изменить…
+	Remove…	Удалить…
 	Your own pictures for the app icons	Ваши собственные изображения для значков приложений
 	Click an app to choose its PNG file, or drop PNG files on it. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	Нажмите на приложение, чтобы выбрать его файл PNG, или перетащите на него файлы PNG. Файл с именем приложения, например photocraft.png, попадёт в это приложение, как и папка с такими файлами.
 	Not matched to an app: {files}	Не отнесено к приложению: {files}
 	Not every file in this folder was read.	Не все файлы в этой папке были прочитаны.
 	Files added for: {apps}	Файлы добавлены для: {apps}
-	Icon pack	Набор значков
-	New pack	Новый набор
+	Icon packs	Наборы значков
 	Pack name	Название набора
 	{name}: choose a PNG file	{name}: выбрать файл PNG
 	Clear the file for {name}	Убрать файл для {name}

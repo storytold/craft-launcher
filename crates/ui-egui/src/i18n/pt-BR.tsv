@@ -117,7 +117,6 @@
 	Icon locked	Ícone bloqueado
 	Icon locked. Its saved picture can't be read, so the app shows its own icon.	Ícone bloqueado. A imagem salva não pode ser lida, então o app mostra o próprio ícone.
 	Unlock to change	Desbloqueie para alterar
-	App icons	Ícones dos apps
 	Use for every app	Usar em todos os apps
 	Apps without an ArtCraft alternate keep their own icon.	Apps sem uma alternativa da ArtCraft mantêm o próprio ícone.
 	Couldn't change the icon of {name}: {e}	Não foi possível mudar o ícone de {name}: {e}
@@ -611,13 +610,15 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 stencilcraft	Vinyl, stencil and laser cut studio	Estúdio de vinil, estêncil e corte a laser
 	Import icon pack…	Importar pacote de ícones…
 	Import icon pack	Importar pacote de ícones
+	Edit icon pack	Editar pacote de ícones
+	Edit…	Editar…
+	Remove…	Remover…
 	Your own pictures for the app icons	Suas próprias imagens para os ícones dos aplicativos
 	Click an app to choose its PNG file, or drop PNG files on it. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	Clique em um aplicativo para escolher o arquivo PNG dele, ou solte arquivos PNG sobre ele. Um arquivo com o nome de um aplicativo, como photocraft.png, vai para esse aplicativo, e uma pasta com arquivos assim também.
 	Not matched to an app: {files}	Sem aplicativo correspondente: {files}
 	Not every file in this folder was read.	Nem todos os arquivos desta pasta foram lidos.
 	Files added for: {apps}	Arquivos adicionados para: {apps}
-	Icon pack	Pacote de ícones
-	New pack	Novo pacote
+	Icon packs	Pacotes de ícones
 	Pack name	Nome do pacote
 	{name}: choose a PNG file	{name}: escolher um arquivo PNG
 	Clear the file for {name}	Remover o arquivo de {name}

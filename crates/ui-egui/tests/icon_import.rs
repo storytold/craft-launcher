@@ -97,7 +97,14 @@ fn harness() -> (H, Sent) {
     (h, sent)
 }
 
+/// Settings open on the Icon packs panel, the import window not open.
 fn harness_with(settings: Settings) -> (H, Sent, Told) {
+    let (mut h, sent, told) = harness_in_settings(settings);
+    open_import(&mut h);
+    (h, sent, told)
+}
+
+fn harness_in_settings(settings: Settings) -> (H, Sent, Told) {
     artcraft_launcher_ui_egui::i18n::set_test_lang(artcraft_launcher_ui_egui::i18n::Lang::EN);
     icons::set_imported(vec![ImportedPack {
         id: "imported/neon".into(),
@@ -133,7 +140,6 @@ fn harness_with(settings: Settings) -> (H, Sent, Told) {
     h.run_steps(6);
     h.get_by_label("Settings").click();
     h.run_steps(4);
-    open_import(&mut h);
     (h, sent, told)
 }
 
@@ -174,33 +180,76 @@ fn start_import(h: &mut H, name: &str) {
     h.run_steps(3);
 }
 
-#[test]
-fn removing_an_imported_pack_asks_first() {
-    let _turn = serial();
-    let (mut h, sent) = harness();
-    // The pack choice lists the imported pack, and picking it loads its name for editing.
-    h.get_by_role_and_label(Role::ComboBox, "Icon pack").click();
+/// Settings with Neon chosen as the icon style: the panel offers "Edit…" and "Remove…".
+fn harness_neon() -> (H, Sent, Told) {
+    let neon = artcraft_launcher_core::IconStyle::Pack("imported/neon".into());
+    harness_in_settings(Settings { notify: false, icon_style: neon, ..Default::default() })
+}
+
+/// Chooses Neon in the panel's cells, so "Edit…" and "Remove…" act on it.
+fn choose_neon(h: &mut H) {
+    h.get_by_label("Neon").scroll_to_me();
     h.run_steps(3);
     h.get_by_label("Neon").click();
     h.run_steps(3);
-    assert_eq!(h.get_by_role_and_label(Role::TextInput, "Pack name").value().as_deref(), Some("Neon"));
-    h.get_by_label("Remove pack").click();
+}
+
+fn settings_is_open(h: &H) -> bool {
+    h.query_by_label("Import icon pack…").is_some()
+}
+
+#[test]
+fn edit_and_remove_show_only_for_a_chosen_imported_pack() {
+    let _turn = serial();
+    let (mut h, _sent, _told) = harness_in_settings(Settings { notify: false, ..Default::default() });
+    assert!(h.query_by_label("Edit…").is_none(), "Default is no imported pack");
+    assert!(h.query_by_label("Remove…").is_none());
+    h.get_by_label("Initial dark").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("Initial dark").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Edit…").is_none(), "a bundled pack cannot be edited");
+    assert!(h.query_by_label("Remove…").is_none(), "a bundled pack cannot be removed");
+    choose_neon(&mut h);
+    h.get_by_label("Edit…");
+    h.get_by_label("Remove…");
+}
+
+#[test]
+fn edit_and_remove_show_in_the_sidebar_layout_too() {
+    let _turn = serial();
+    let (mut h, _sent, _told) = harness_neon();
+    h.set_size(egui::vec2(1300.0, 1200.0));
+    h.run_steps(4);
+    h.get_by_label("Icon packs").click();
+    h.run_steps(4);
+    h.get_by_label("Edit…");
+    h.get_by_label("Remove…");
+    h.get_by_label("Import icon pack…");
+}
+
+#[test]
+fn removing_an_imported_pack_asks_first() {
+    let _turn = serial();
+    let (mut h, sent, _told) = harness_neon();
+    h.get_by_label("Remove…").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("Remove…").click();
     h.run_steps(3);
     h.get_by_label("Remove Neon? Apps that use it go back to the default icon.");
     assert!(!sent.borrow().iter().any(|c| matches!(c, Command::RemoveIconPack { .. })), "nothing is sent before the answer");
-    // Escape answers the question, it does not close the window.
+    // Escape answers the question, it does not close Settings.
     h.key_press(egui::Key::Escape);
     h.run_steps(3);
-    h.get_by_role_and_label(Role::TextInput, "Pack name");
+    assert!(settings_is_open(&h), "Escape closed Settings");
     assert!(h.query_by_label("Keep pack").is_none());
-    h.get_by_label("Remove pack").click();
+    h.get_by_label("Remove…").click();
     h.run_steps(3);
     h.get_by_label("Keep pack").click();
     h.run_steps(3);
     assert!(!sent.borrow().iter().any(|c| matches!(c, Command::RemoveIconPack { .. })));
-    h.get_by_label("Remove pack").click();
+    h.get_by_label("Remove…").click();
     h.run_steps(3);
-    // The question replaces the first button, so one control reads "Remove pack".
     h.get_by_role_and_label(Role::Button, "Remove pack").click();
     h.run_steps(3);
     assert!(sent.borrow().iter().any(|c| matches!(c, Command::RemoveIconPack { pack, .. } if pack == "imported/neon")), "{:?}", sent.borrow());
@@ -209,19 +258,127 @@ fn removing_an_imported_pack_asks_first() {
 #[test]
 fn saving_changes_to_an_imported_pack_names_the_pack() {
     let _turn = serial();
-    let (mut h, sent) = harness();
-    h.get_by_role_and_label(Role::ComboBox, "Icon pack").click();
-    h.run_steps(3);
-    h.get_by_label("Neon").click();
-    h.run_steps(3);
+    let (mut h, sent, _told) = harness_neon();
+    open_edit(&mut h);
     choose(&mut h, "VectorCraft", "C:/icons/v.png");
-    h.get_by_label("Import").click();
+    h.get_by_label("Save").click();
     h.run_steps(3);
     assert!(sent.borrow().iter().any(|c| matches!(
         c,
         Command::ImportIconPack { pack: Some(pack), label, files, .. }
             if pack == "imported/neon" && label == "Neon" && files == &[("vectorcraft".to_string(), "C:/icons/v.png".to_string())]
     )));
+}
+
+/// Opens the import window for the chosen pack with "Edit…".
+fn open_edit(h: &mut H) {
+    h.get_by_label("Edit…").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("Edit…").click();
+    h.run_steps(4);
+}
+
+#[test]
+fn edit_opens_the_window_for_that_pack_without_a_pack_choice_or_removal() {
+    let _turn = serial();
+    let (mut h, _sent, _told) = harness_neon();
+    open_edit(&mut h);
+    h.get_by_label("Edit icon pack");
+    assert!(h.query_by_label("Import icon pack").is_none(), "the title says Edit");
+    assert_eq!(h.get_by_role_and_label(Role::TextInput, "Pack name").value().as_deref(), Some("Neon"));
+    h.get_by_role_and_label(Role::Button, "Save");
+    assert!(h.query_by_role_and_label(Role::Button, "Import").is_none(), "an edit saves, it does not import");
+    assert!(h.query_by_role_and_label(Role::ComboBox, "Icon pack").is_none(), "no pack dropdown");
+    assert!(h.query_by_label("Remove pack").is_none(), "no remove button in the window");
+    assert!(h.get_by_role_and_label(Role::TextInput, "Pack name").is_focused(), "the name takes focus on open");
+}
+
+#[test]
+fn import_always_opens_empty_even_right_after_an_edit() {
+    let _turn = serial();
+    let (mut h, _sent, _told) = harness_neon();
+    open_edit(&mut h);
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    assert!(!import_is_open(&h));
+    open_import(&mut h);
+    h.get_by_label("Import icon pack");
+    assert!(h.query_by_label("Edit icon pack").is_none());
+    assert_eq!(h.get_by_role_and_label(Role::TextInput, "Pack name").value().as_deref().unwrap_or(""), "");
+    h.get_by_role_and_label(Role::Button, "Import");
+    assert!(h.query_by_role_and_label(Role::Button, "Save").is_none());
+    assert!(h.query_by_role_and_label(Role::ComboBox, "Icon pack").is_none(), "no pack dropdown");
+    assert!(h.query_by_label("Remove pack").is_none());
+}
+
+#[test]
+fn an_edit_of_a_pack_that_is_removed_meanwhile_becomes_a_new_pack() {
+    let _turn = serial();
+    let (mut h, sent, _told) = harness_neon();
+    open_edit(&mut h);
+    h.get_by_label("Edit icon pack");
+    icons::set_imported(Vec::new());
+    h.run_steps(3);
+    h.get_by_label("Import icon pack");
+    assert!(h.query_by_label("Edit icon pack").is_none(), "the window still edits a pack that is gone");
+    assert_eq!(h.get_by_role_and_label(Role::TextInput, "Pack name").value().as_deref().unwrap_or(""), "");
+    h.get_by_role_and_label(Role::Button, "Import");
+    // Importing now makes a new pack; it never names the vanished one.
+    type_into(&mut h, "Pack name", "Fresh");
+    choose(&mut h, "VectorCraft", "C:/icons/v.png");
+    h.get_by_label("Import").click();
+    h.run_steps(3);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::ImportIconPack { pack: None, label, .. } if label == "Fresh")), "{:?}", sent.borrow());
+}
+
+#[test]
+fn the_keyboard_reaches_edit_and_remove_and_focus_comes_back() {
+    let _turn = serial();
+    let (mut h, _sent, _told) = harness_neon();
+    h.get_by_label("Edit…").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    h.get_by_label("Edit icon pack");
+    // Escape closes the window; focus returns to the button that opened it.
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(!import_is_open(&h));
+    assert!(h.get_by_label("Edit…").is_focused(), "focus returns to Edit…");
+    h.get_by_label("Remove…").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!(h.get_by_label("Keep pack").is_focused(), "the question opens on Keep pack");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!(h.get_by_label("Remove…").is_focused(), "after Keep pack focus is back on Remove…");
+}
+
+#[test]
+fn a_removal_waits_for_its_answer_in_the_panel() {
+    let _turn = serial();
+    let (mut h, sent, told) = harness_neon();
+    let removal = start_removal(&mut h, &sent);
+    // Success is told once, and the buttons wait until then.
+    assert!(h.get_by_label("Edit…").accesskit_node().is_disabled(), "Edit… waits for the answer");
+    assert!(h.get_by_label("Remove…").accesskit_node().is_disabled(), "Remove… waits for the answer");
+    told.borrow_mut().push(Event::IconPacksChanged { request: Some(removal), result: Ok(None) });
+    h.run_steps(4);
+    assert_eq!(h.query_all_by_label("Icon pack removed.").count(), 1);
+}
+
+#[test]
+fn a_refused_removal_is_a_toast_with_its_reason_and_frees_the_buttons() {
+    let _turn = serial();
+    let (mut h, sent, told) = harness_neon();
+    let removal = start_removal(&mut h, &sent);
+    told.borrow_mut().push(Event::IconPacksChanged { request: Some(removal), result: Err("the registry is locked".into()) });
+    h.run_steps(4);
+    assert_eq!(h.query_all_by_label_contains("the registry is locked").count(), 1);
+    assert!(h.query_by_role(Role::Alert).is_some(), "the reason is a toast");
+    assert!(!h.get_by_label("Edit…").accesskit_node().is_disabled());
+    assert!(!h.get_by_label("Remove…").accesskit_node().is_disabled());
 }
 
 /// The number the window gave the last import or removal it sent.
@@ -326,12 +483,10 @@ fn the_keyboard_chooses_a_tiles_file_and_clears_it() {
 #[test]
 fn the_remove_question_focuses_its_safe_answer() {
     let _turn = serial();
-    let (mut h, _sent, _told) = harness_with(Settings { notify: false, ..Default::default() });
-    h.get_by_role_and_label(Role::ComboBox, "Icon pack").click();
+    let (mut h, _sent, _told) = harness_neon();
+    h.get_by_label("Remove…").scroll_to_me();
     h.run_steps(3);
-    h.get_by_label("Neon").click();
-    h.run_steps(3);
-    h.get_by_label("Remove pack").click();
+    h.get_by_label("Remove…").click();
     h.run_steps(4);
     assert!(h.get_by_label("Keep pack").is_focused(), "the question opens on Keep pack, not on Remove pack");
 }
@@ -372,12 +527,10 @@ fn a_removed_pack_stops_being_the_chosen_style() {
     let neon = artcraft_launcher_core::IconStyle::Pack("imported/neon".into());
     let mut settings = Settings { notify: false, icon_style: neon.clone(), ..Default::default() };
     settings.app_icons.insert("vectorcraft".into(), neon.clone());
-    let (mut h, sent, told) = harness_with(settings);
-    h.get_by_role_and_label(Role::ComboBox, "Icon pack").click();
+    let (mut h, sent, told) = harness_in_settings(settings);
+    h.get_by_label("Remove…").scroll_to_me();
     h.run_steps(3);
-    h.get_by_label("Neon").click();
-    h.run_steps(3);
-    h.get_by_label("Remove pack").click();
+    h.get_by_label("Remove…").click();
     h.run_steps(3);
     h.get_by_role_and_label(Role::Button, "Remove pack").click();
     h.run_steps(3);
@@ -389,15 +542,16 @@ fn a_removed_pack_stops_being_the_chosen_style() {
     let settings = &h.state().as_ref().unwrap().settings;
     assert_eq!(settings.icon_style, artcraft_launcher_core::IconStyle::Default);
     assert!(settings.app_icons.values().all(|style| *style != neon), "{:?}", settings.app_icons);
+    // The chosen style is Default now: the panel offers no Edit or Remove.
+    assert!(h.query_by_label("Edit…").is_none());
+    assert!(h.query_by_label("Remove…").is_none());
 }
 
-/// Chooses Neon and confirms its removal; returns the request number of the removal.
+/// Confirms the removal of the chosen Neon in the panel; returns the request number of the removal.
 fn start_removal(h: &mut H, sent: &Sent) -> u64 {
-    h.get_by_role_and_label(Role::ComboBox, "Icon pack").click();
+    h.get_by_label("Remove…").scroll_to_me();
     h.run_steps(3);
-    h.get_by_label("Neon").click();
-    h.run_steps(3);
-    h.get_by_label("Remove pack").click();
+    h.get_by_label("Remove…").click();
     h.run_steps(3);
     h.get_by_role_and_label(Role::Button, "Remove pack").click();
     h.run_steps(3);
@@ -407,9 +561,9 @@ fn start_removal(h: &mut H, sent: &Sent) -> u64 {
 #[test]
 fn a_removal_that_failed_but_took_the_pack_away_still_resets_the_style() {
     let _turn = serial();
+    let (mut h, sent, told) = harness_neon();
     let neon = artcraft_launcher_core::IconStyle::Pack("imported/neon".into());
-    let settings = Settings { notify: false, icon_style: neon.clone(), ..Default::default() };
-    let (mut h, sent, told) = harness_with(settings);
+    assert_eq!(h.state().as_ref().unwrap().settings.icon_style, neon);
     let removal = start_removal(&mut h, &sent);
     // The backend wrote the row, could not delete the folder, and the registry lost the pack.
     icons::set_imported(Vec::new());
@@ -421,9 +575,8 @@ fn a_removal_that_failed_but_took_the_pack_away_still_resets_the_style() {
 #[test]
 fn a_removal_that_failed_and_kept_the_pack_keeps_the_style() {
     let _turn = serial();
+    let (mut h, sent, told) = harness_neon();
     let neon = artcraft_launcher_core::IconStyle::Pack("imported/neon".into());
-    let settings = Settings { notify: false, icon_style: neon.clone(), ..Default::default() };
-    let (mut h, sent, told) = harness_with(settings);
     let removal = start_removal(&mut h, &sent);
     told.borrow_mut().push(Event::IconPacksChanged { request: Some(removal), result: Err("the registry is locked".into()) });
     h.run_steps(4);
@@ -431,12 +584,10 @@ fn a_removal_that_failed_and_kept_the_pack_keeps_the_style() {
 }
 
 #[test]
-fn a_removal_answered_after_the_window_closed_is_told_in_a_toast() {
+fn a_removal_answered_with_no_window_open_is_told_in_a_toast() {
     let _turn = serial();
-    let (mut h, sent, told) = harness_with(Settings { notify: false, ..Default::default() });
+    let (mut h, sent, told) = harness_neon();
     let removal = start_removal(&mut h, &sent);
-    h.get_by_label("Cancel").click();
-    h.run_steps(3);
     assert!(!import_is_open(&h));
     assert!(h.query_by_label("Icon pack removed.").is_none());
     told.borrow_mut().push(Event::IconPacksChanged { request: Some(removal), result: Ok(None) });
@@ -445,12 +596,11 @@ fn a_removal_answered_after_the_window_closed_is_told_in_a_toast() {
 }
 
 #[test]
-fn a_removal_answered_after_the_window_reopened_is_told_in_a_toast() {
+fn a_removal_answered_while_the_window_is_open_is_told_in_a_toast() {
     let _turn = serial();
-    let (mut h, sent, told) = harness_with(Settings { notify: false, ..Default::default() });
+    let (mut h, sent, told) = harness_neon();
     let removal = start_removal(&mut h, &sent);
-    h.get_by_label("Cancel").click();
-    h.run_steps(3);
+    // The user opens the window before the backend answers.
     open_import(&mut h);
     told.borrow_mut().push(Event::IconPacksChanged { request: Some(removal), result: Ok(None) });
     h.run_steps(4);
@@ -459,30 +609,17 @@ fn a_removal_answered_after_the_window_reopened_is_told_in_a_toast() {
 }
 
 #[test]
-fn a_removal_answered_after_the_window_reopened_still_resets_the_style() {
+fn a_removal_answered_while_the_window_is_open_still_resets_the_style() {
     let _turn = serial();
-    let neon = artcraft_launcher_core::IconStyle::Pack("imported/neon".into());
-    let settings = Settings { notify: false, icon_style: neon.clone(), ..Default::default() };
-    let (mut h, sent, told) = harness_with(settings);
-    h.get_by_role_and_label(Role::ComboBox, "Icon pack").click();
-    h.run_steps(3);
-    h.get_by_label("Neon").click();
-    h.run_steps(3);
-    h.get_by_label("Remove pack").click();
-    h.run_steps(3);
-    h.get_by_role_and_label(Role::Button, "Remove pack").click();
-    h.run_steps(3);
-    let removal = last_request(&sent);
-    // The user leaves and comes back before the backend answers.
-    h.get_by_label("Cancel").click();
-    h.run_steps(3);
-    assert!(!import_is_open(&h));
+    let (mut h, sent, told) = harness_neon();
+    let removal = start_removal(&mut h, &sent);
+    // The user opens the window before the backend answers.
     open_import(&mut h);
     assert!(import_is_open(&h));
     told.borrow_mut().push(Event::IconPacksChanged { request: Some(removal), result: Ok(None) });
     h.run_steps(4);
     assert_eq!(h.state().as_ref().unwrap().settings.icon_style, artcraft_launcher_core::IconStyle::Default);
-    assert!(import_is_open(&h), "an answer to the earlier window leaves the new one open");
+    assert!(import_is_open(&h), "an answer to the removal leaves the open window open");
 }
 
 #[test]
@@ -624,7 +761,7 @@ mod real_backend {
         assert!(h.query_by_role_and_label(Role::TextInput, "Pack name").is_none(), "the window closes once the backend saved the pack");
         assert!(has_file(&root, "photocraft.png"), "the pack's picture is on disk");
         assert!(icons::packs().iter().any(|p| p.is_imported() && &*p.label == "Contract probe"), "the registry lists the pack");
-        // Back on Settings: the App icons picker offers the new pack.
+        // Back on Settings: the Icon packs picker offers the new pack.
         h.run_steps(3);
         h.get_by_label("Contract probe");
         drop(h);
@@ -644,7 +781,7 @@ fn long_packs() {
     icons::set_imported(packs);
 }
 
-/// Every pack cell of the App icons panel lies between the panel's left edge (its Import button)
+/// Every pack cell of the Icon packs panel lies between the panel's left edge (its Import button)
 /// and the dialog's right edge (the Done button), which is where the right column ends.
 fn assert_cells_inside_the_panel(h: &mut H, screen_width: f32) {
     h.get_by_label("Import icon pack…").scroll_to_me();
@@ -763,11 +900,15 @@ fn a_drop_during_an_import_changes_nothing() {
 }
 
 #[test]
-fn the_pack_chooser_waits_for_the_answer() {
+fn the_windows_pack_name_waits_for_the_answer() {
     let _turn = serial();
-    let (mut h, _sent, _told) = harness_with(Settings { notify: false, ..Default::default() });
-    assert!(!h.get_by_role_and_label(Role::ComboBox, "Icon pack").accesskit_node().is_disabled());
-    start_import(&mut h, "Probe");
+    let (mut h, _sent, _told) = harness_neon();
+    open_edit(&mut h);
+    h.get_by_label("Save").click();
+    h.run_steps(3);
     h.get_by_label("Saving the icon pack…");
-    assert!(h.get_by_role_and_label(Role::ComboBox, "Icon pack").accesskit_node().is_disabled(), "the pack can change while its import waits");
+    assert!(
+        h.get_by_role_and_label(Role::TextInput, "Pack name").accesskit_node().is_read_only_or_disabled(),
+        "the pack's name can change while its save waits"
+    );
 }
