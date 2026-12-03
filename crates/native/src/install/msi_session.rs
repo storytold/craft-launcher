@@ -41,11 +41,52 @@ use serde::Deserialize;
 use serde::Serialize;
 
 use super::MsiScope;
+use crate::process::Running;
 
 /// What a member hears when the batch's one session could not run at all: install it by itself
 /// (see [`super::windows::run_batched`], which recognises this and does exactly that). Never
 /// shown to anyone.
 pub(super) const NO_SESSION: &str = "no batch session";
+
+/// A member whose app or command-line tool prevents its installer from starting.
+pub(super) const APP_RUNNING: &str = "batch member is running";
+
+/// Checks a skipped member again and returns its blocker or a request to retry.
+pub(super) fn checked_outcome(
+    outcome: Result<(), String>,
+    ready: &mut dyn FnMut() -> Result<(), String>,
+    blocked_by: &mut dyn FnMut(Option<&Running>) -> Result<(), String>,
+) -> Result<(), String> {
+    if let Err(error) = &outcome
+        && error.split(EXIT_CODE).next() == Some(APP_RUNNING)
+    {
+        let running = error.strip_prefix(APP_RUNNING).and_then(|record| record.strip_prefix(EXIT_CODE)).and_then(|record| {
+            let (kind, value) = record.split_once(EXIT_CODE)?;
+            match kind {
+                "path" => Some(Running::Confirmed(PathBuf::from(value))),
+                "name" => Some(Running::Possible(value.to_string())),
+                _ => None,
+            }
+        });
+        ready()?;
+        return blocked_by(running.as_ref());
+    }
+    outcome
+}
+
+pub(super) fn running_outcome(running: &Running) -> Result<(), String> {
+    match running {
+        Running::Confirmed(path) => Err(format!("{APP_RUNNING}{EXIT_CODE}path{EXIT_CODE}{}", path.display())),
+        Running::Possible(name) => Err(format!("{APP_RUNNING}{EXIT_CODE}name{EXIT_CODE}{name}")),
+        Running::No => Ok(()),
+    }
+}
+
+/// Stands between a member's message, its installer's exit code and its log on the way through
+/// the installer queue, whose outcomes are text (see [`reported`] and [`heard`]). Windows allows
+/// no control character in a path, and [`super::explain`]'s messages hold none, so no message or
+/// log path contains it. Never shown to anyone.
+const EXIT_CODE: char = '\u{1f}';
 
 /// How long the waiting side looks for the elevated copy's first act, writing its process id.
 /// A behavioural antivirus may hold a start-up up for minutes; falling back before the elevated
@@ -75,6 +116,10 @@ pub(crate) struct Entry {
     destination: Option<PathBuf>,
     /// The Windows Installer context to keep; `None` takes the package's own default.
     scope: Option<MsiScope>,
+    /// The copy being replaced and its command-line tool. When one of them is running as the
+    /// batch's call starts, the member stays out of the session and reports its blocker.
+    #[serde(default)]
+    running: Vec<PathBuf>,
 }
 
 /// What the elevated copy is to do, written beside the packages and held unchanged while the
@@ -103,6 +148,7 @@ pub(super) fn entry(
     package: &super::windows::Package<'_>,
     destination: Option<&Path>,
     scope: Option<MsiScope>,
+    running: &[PathBuf],
 ) -> Result<OsString, String> {
     let entry = Entry {
         app: app.id.to_string(),
@@ -110,6 +156,7 @@ pub(super) fn entry(
         sha256: package.sha256.to_string(),
         destination: destination.map(Path::to_path_buf),
         scope,
+        running: running.to_vec(),
     };
     serde_json::to_string(&entry).map(OsString::from).map_err(|e| format!("couldn't describe the package for a shared prompt ({e})"))
 }
@@ -132,7 +179,8 @@ fn sibling(manifest: &Path, extension: &str) -> PathBuf {
 pub(super) fn call(_command: &[OsString], targets: &[OsString]) -> Vec<Result<(), String>> {
     use artcraft_launcher_core::protocol::CANCELLED;
 
-    let (mut outcomes, joined, mut held) = join(targets, &signed_by_this_launcher);
+    let open = |paths: &[PathBuf]| crate::process::app_running(paths);
+    let (mut outcomes, joined, mut held) = join(targets, &signed_by_this_launcher, &open);
     let Some((_, first)) = joined.first() else {
         return outcomes;
     };
@@ -147,6 +195,7 @@ pub(super) fn call(_command: &[OsString], targets: &[OsString]) -> Vec<Result<()
         }
     };
     let (results, pid_file) = (sibling(&manifest, "results"), sibling(&manifest, "pid"));
+    let logs = member_logs(&joined);
     match ask_once(dir, &manifest, joined.len()) {
         Prompt::Declined => {
             log::info!("the shared permission prompt was declined");
@@ -160,13 +209,9 @@ pub(super) fn call(_command: &[OsString], targets: &[OsString]) -> Vec<Result<()
         }
         Prompt::Given => match wait_until_done(&pid_file, &results, &token) {
             SessionEnd::Done(codes) => {
-                for (at, entry) in &joined {
+                for ((at, entry), log) in joined.iter().zip(&logs) {
                     outcomes[*at] = match codes.iter().find(|(app, _)| app == &entry.app) {
-                        // A negative code is "no exit code" (see [`run_installer`]): no installer
-                        // ran, so there is no log to point at.
-                        Some((_, code)) => super::explain(Some(*code)).map_err(|e| {
-                            if *code == 1602 || *code < 0 { e } else { format!("{e}. Its log is at {}", super::msi_log(&entry.msi).display()) }
-                        }),
+                        Some((_, code)) => reported(log, *code),
                         None => Err(format!("the shared install session never reported {}'s result", entry.app)),
                     };
                 }
@@ -196,34 +241,82 @@ pub(super) fn call(_command: &[OsString], targets: &[OsString]) -> Vec<Result<()
     outcomes
 }
 
+/// Each member's installer log, resolved once while its package is held, before the session
+/// runs: the same path the elevated side passes to `msiexec`.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn member_logs(joined: &[(usize, Entry)]) -> Vec<PathBuf> {
+    joined.iter().map(|(_, entry)| super::msi_log(&entry.msi)).collect()
+}
+
+/// The outcome of a member whose installer exited with `code`, naming `log`, its installer log
+/// as [`member_logs`] resolved it.
+pub(super) fn reported(log: &Path, code: i32) -> Result<(), String> {
+    super::explain(Some(code)).map_err(|e| {
+        if code < 0 {
+            return e;
+        }
+        let message = if code == 1602 { e } else { format!("{e}. Its log is at {}", log.display()) };
+        format!("{message}{EXIT_CODE}{code}{EXIT_CODE}{}", log.display())
+    })
+}
+
+/// What a member takes from the outcome it heard: the message to show, and its installer's exit
+/// code and the log [`reported`] named, for the app's card. Any other outcome carries no code.
+pub(super) fn heard(outcome: Result<(), String>) -> (Result<(), String>, super::msi_downgrade::Exit) {
+    let Err(error) = &outcome else { return (outcome, None) };
+    let mut parts = error.split(EXIT_CODE);
+    let parsed = match (parts.next(), parts.next().and_then(|code| code.parse::<i32>().ok()), parts.next(), parts.next()) {
+        (Some(message), Some(code), Some(log), None) => Some((message.to_string(), code, PathBuf::from(log))),
+        _ => None,
+    };
+    match parsed {
+        Some((message, code, log)) => (Err(message), Some((code, Some(log)))),
+        None => (outcome, None),
+    }
+}
+
 /// Each target's outcome so far, the members in the session, and the files held for them.
 #[cfg(windows)]
 type Joined = (Vec<Result<(), String>>, Vec<(usize, Entry)>, Vec<super::msi_batch::Held>);
 
-/// A member joins the session only if its package is held, checks out again and passes `signed`,
-/// the check the elevated copy makes too. A package from another publisher installs by itself,
-/// under its own prompt; any other failure is that member's own error.
+/// The process observed for a member as the batch starts.
+fn stays_out(entry: &Entry, open: &dyn Fn(&[PathBuf]) -> Running) -> Running {
+    if entry.running.is_empty() { Running::No } else { open(&entry.running) }
+}
+
+/// A member joins the session only if its app is not running ([`stays_out`]), its package is
+/// held, checks out again and passes `signed`, the check the elevated copy makes too. A package
+/// from another publisher installs by itself, under its own prompt. A running app reports
+/// [`APP_RUNNING`]; any other failure is that member's own error.
 #[cfg(windows)]
-fn join(targets: &[OsString], signed: &dyn Fn(&Path) -> Result<(), String>) -> Joined {
+fn join(targets: &[OsString], signed: &dyn Fn(&Path) -> Result<(), String>, open: &dyn Fn(&[PathBuf]) -> Running) -> Joined {
     let mut outcomes: Vec<Result<(), String>> = Vec::with_capacity(targets.len());
     let mut joined: Vec<(usize, Entry)> = Vec::new();
     let mut held: Vec<super::msi_batch::Held> = Vec::new();
     for (at, target) in targets.iter().enumerate() {
         match parse(target.as_os_str()) {
-            Some(entry) => match super::msi_batch::hold(&entry.msi, &entry.sha256) {
-                Ok(file) => match signed(&entry.msi) {
-                    Ok(()) => {
-                        held.push(file);
-                        outcomes.push(Ok(()));
-                        joined.push((at, entry));
-                    }
-                    Err(e) => {
-                        log::info!("{}: {e}; installing it by itself", entry.app);
-                        outcomes.push(Err(NO_SESSION.into()));
-                    }
-                },
-                Err(e) => outcomes.push(Err(e)),
-            },
+            Some(entry) => {
+                let running = stays_out(&entry, open);
+                if !matches!(running, Running::No) {
+                    log::info!("{} is running; skipping its shared install", entry.app);
+                    outcomes.push(running_outcome(&running));
+                    continue;
+                }
+                match super::msi_batch::hold(&entry.msi, &entry.sha256) {
+                    Ok(file) => match signed(&entry.msi) {
+                        Ok(()) => {
+                            held.push(file);
+                            outcomes.push(Ok(()));
+                            joined.push((at, entry));
+                        }
+                        Err(e) => {
+                            log::info!("{}: {e}; installing it by itself", entry.app);
+                            outcomes.push(Err(NO_SESSION.into()));
+                        }
+                    },
+                    Err(e) => outcomes.push(Err(e)),
+                }
+            }
             None => outcomes.push(Err(NO_SESSION.into())),
         }
     }
@@ -567,7 +660,61 @@ mod tests {
             sha256: "abc123".into(),
             destination: Some(Path::new(r"C:\Program Files\Photocraft").to_path_buf()),
             scope: Some(MsiScope::PerMachine),
+            running: Vec::new(),
         }
+    }
+
+    /// A member whose copy or command-line tool runs as the call starts stays out of the session.
+    #[test]
+    fn a_running_member_stays_out_of_the_session() {
+        let exe = PathBuf::from(r"C:\Program Files\Photocraft\photocraft.exe");
+        let member = Entry { running: vec![exe.clone()], ..entry("photocraft", Path::new("app.msi")) };
+        assert_eq!(stays_out(&member, &|paths| crate::process::Running::Confirmed(paths[0].clone())), crate::process::Running::Confirmed(exe));
+        assert_eq!(stays_out(&member, &|_| crate::process::Running::No), crate::process::Running::No);
+        assert_eq!(stays_out(&entry("photocraft", Path::new("app.msi")), &|_| panic!("no copy to look for")), crate::process::Running::No);
+    }
+
+    /// A skipped member reports its blocker even if the app exits before the batch finishes.
+    #[test]
+    fn a_running_member_never_falls_back_to_a_standalone_install() {
+        let mut checked = false;
+        let outcome = checked_outcome(
+            Err(APP_RUNNING.into()),
+            &mut || {
+                checked = true;
+                Err("PhotoCraft is running.".into())
+            },
+            &mut |_| panic!("the follow-up check already found the blocker"),
+        );
+        assert!(checked);
+        assert_eq!(outcome, Err("PhotoCraft is running.".into()));
+        for running in [
+            crate::process::Running::Confirmed(PathBuf::from("photocraft.exe")),
+            crate::process::Running::Confirmed(PathBuf::from("photocraft-cli.exe")),
+            crate::process::Running::Possible("photocraft-cli.exe".into()),
+        ] {
+            let mut observed = None;
+            let outcome = checked_outcome(running_outcome(&running), &mut || Ok(()), &mut |recorded| {
+                observed = recorded.cloned();
+                Err("retry".into())
+            });
+            assert_eq!(outcome, Err("retry".into()));
+            assert_eq!(observed, Some(running));
+        }
+        assert_eq!(
+            checked_outcome(Err(NO_SESSION.into()), &mut || panic!("no running member"), &mut |_| panic!("no recorded blocker")),
+            Err(NO_SESSION.into())
+        );
+        let mut called = false;
+        assert_eq!(
+            checked_outcome(Err(APP_RUNNING.into()), &mut || Ok(()), &mut |recorded| {
+                assert!(recorded.is_none());
+                called = true;
+                Err("retry".into())
+            }),
+            Err("retry".into())
+        );
+        assert!(called);
     }
 
     #[test]
@@ -679,6 +826,90 @@ mod tests {
     }
 
     #[test]
+    fn each_member_hears_its_own_exit_code_and_log() {
+        let (photocraft, lightcraft) = (Path::new(r"C:\Downloads\photocraft.msi"), Path::new(r"C:\Downloads\lightcraft.msi"));
+        let log = |msi: &Path| super::super::msi_log(msi);
+        let (message, exit) = heard(reported(&log(photocraft), 1603));
+        assert_eq!(message, Err(format!("the Windows Installer stopped with error 1603. Its log is at {}", log(photocraft).display())));
+        assert_eq!(exit, Some((1603, Some(log(photocraft)))));
+        let (message, exit) = heard(reported(&log(lightcraft), 1618));
+        assert!(message.is_err_and(|e| e.starts_with("another installation is in progress") && e.ends_with(&log(lightcraft).display().to_string())));
+        assert_eq!(exit, Some((1618, Some(log(lightcraft)))));
+    }
+
+    /// The card reads the log the message names, as the session reported it: nothing is looked
+    /// up again after the installer ran, so a link that changed since then can't point it at
+    /// another log.
+    #[test]
+    fn a_member_keeps_the_log_its_message_names() {
+        let named = Path::new(r"C:\Cache\downloads\photocraft.log");
+        let outcome = Err(format!(
+            "the Windows Installer stopped with error 1603. Its log is at {}{EXIT_CODE}1603{EXIT_CODE}{}",
+            named.display(),
+            named.display()
+        ));
+        let (message, exit) = heard(outcome);
+        assert_eq!(message, Err(format!("the Windows Installer stopped with error 1603. Its log is at {}", named.display())));
+        assert_eq!(exit, Some((1603, Some(named.to_path_buf()))));
+        // A package that can't be resolved any more still names the log it was reported with.
+        let dir = tempfile::tempdir().unwrap();
+        let gone = dir.path().join("photocraft.msi");
+        let (message, exit) = heard(reported(&super::super::msi_log(&gone), 1603));
+        let log = gone.with_extension("log");
+        assert!(message.is_err_and(|e| e.ends_with(&log.display().to_string())));
+        assert_eq!(exit, Some((1603, Some(log))));
+    }
+
+    /// The log a member hears is the one resolved before the session ran, even when the link
+    /// its package was reached through points somewhere else by the time the session reports.
+    #[cfg(unix)]
+    #[test]
+    fn a_member_hears_the_log_resolved_before_its_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let (first, second, link) = (dir.path().join("first"), dir.path().join("second"), dir.path().join("downloads"));
+        for folder in [&first, &second] {
+            std::fs::create_dir(folder).unwrap();
+            std::fs::write(folder.join("photocraft.msi"), b"msi").unwrap();
+            std::fs::write(folder.join("photocraft.log"), b"log").unwrap();
+        }
+        std::os::unix::fs::symlink(&first, &link).unwrap();
+        let logs = member_logs(&[(0, entry("photocraft", &link.join("photocraft.msi")))]);
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(&second, &link).unwrap();
+
+        let (_, exit) = heard(reported(&logs[0], 1603));
+        let expected = std::fs::canonicalize(first.join("photocraft.log")).unwrap();
+        assert_eq!(exit, Some((1603, Some(expected))));
+    }
+
+    #[test]
+    fn a_dismissed_prompt_keeps_its_code_and_the_cancelled_message() {
+        let msi = &super::super::msi_log(Path::new(r"C:\Downloads\photocraft.msi"));
+        let (message, exit) = heard(reported(msi, 1602));
+        assert_eq!(message, Err(artcraft_launcher_core::protocol::CANCELLED.to_string()));
+        assert_eq!(exit, Some((1602, Some(msi.to_path_buf()))));
+    }
+
+    #[test]
+    fn a_member_with_no_installer_result_hears_no_code() {
+        let msi = Path::new(r"C:\Downloads\photocraft.msi");
+        for code in [0, 3010, 1641] {
+            assert_eq!(heard(reported(msi, code)), (Ok(()), None), "exit code {code} is a success");
+        }
+        let (message, exit) = heard(reported(msi, -1));
+        assert!(message.is_err_and(|e| !e.contains("log")), "no installer ran, so no log is named");
+        assert_eq!(exit, None);
+        for error in [
+            NO_SESSION,
+            "the shared install session never reported photocraft's result",
+            "the shared install session couldn't be watched. Try again.",
+            "a message\u{1f}1603",
+        ] {
+            assert_eq!(heard(Err(error.to_string())), (Err(error.to_string()), None));
+        }
+    }
+
+    #[test]
     fn session_tokens_differ() {
         let seen: std::collections::HashSet<String> = (0..64).map(|_| session_token()).collect();
         assert_eq!(seen.len(), 64, "every session's token is its own");
@@ -758,16 +989,38 @@ mod tests {
         fn another_publishers_package_does_not_join_the_session() {
             let dir = tempfile::tempdir().unwrap();
             let target = OsString::from(serde_json::to_string(&package(dir.path())).unwrap());
-            let (outcomes, joined, held) = join(&[target], &|_| Err("another publisher".to_string()));
+            let (outcomes, joined, held) = join(&[target], &|_| Err("another publisher".to_string()), &|_| crate::process::Running::No);
             assert_eq!(outcomes, vec![Err(NO_SESSION.to_string())]);
             assert!(joined.is_empty() && held.is_empty());
+        }
+
+        #[test]
+        fn a_running_package_reports_a_blocker_instead_of_a_fallback() {
+            for program in ["photocraft.exe", "photocraft-cli.exe"] {
+                let member = Entry {
+                    running: vec![PathBuf::from("photocraft.exe"), PathBuf::from("photocraft-cli.exe")],
+                    ..entry("photocraft", Path::new("app.msi"))
+                };
+                let target = OsString::from(serde_json::to_string(&member).unwrap());
+                let running = crate::process::Running::Confirmed(PathBuf::from(program));
+                let (outcomes, joined, held) = join(&[target], &|_| panic!("a running member is not checked"), &|_| running.clone());
+                assert_eq!(outcomes, vec![running_outcome(&running)]);
+                let mut recorded = None;
+                checked_outcome(outcomes.into_iter().next().unwrap(), &mut || Ok(()), &mut |observation| {
+                    recorded = observation.cloned();
+                    Err("retry".into())
+                })
+                .unwrap_err();
+                assert_eq!(recorded, Some(running));
+                assert!(joined.is_empty() && held.is_empty());
+            }
         }
 
         #[test]
         fn a_verified_package_joins_the_session() {
             let dir = tempfile::tempdir().unwrap();
             let target = OsString::from(serde_json::to_string(&package(dir.path())).unwrap());
-            let (outcomes, joined, held) = join(&[target], &|_| Ok(()));
+            let (outcomes, joined, held) = join(&[target], &|_| Ok(()), &|_| crate::process::Running::No);
             assert_eq!(outcomes, vec![Ok(())]);
             assert_eq!(joined.len(), 1);
             assert_eq!(held.len(), 1);

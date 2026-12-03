@@ -138,6 +138,9 @@ struct PreviewBackend {
     nightly: std::cell::RefCell<Option<Box<PreviewBackend>>>,
     events: Vec<Event>,
     sizes: BTreeMap<String, u64>,
+    /// The number of each app's paused download, as reported in [`PausedDownload::id`].
+    paused_ids: BTreeMap<String, u64>,
+    next_paused_id: u64,
 }
 
 impl PreviewBackend {
@@ -182,11 +185,14 @@ impl PreviewBackend {
             }
             Transfer::Paused { percent } => {
                 self.progress.insert(app.clone(), fraction(percent)?);
-                self.events.push(Event::Paused { app, download: Some(PausedDownload { done: fraction(percent)?, total: size }) })
+                let id = self.pause_id(&app);
+                self.events.push(Event::Paused { app, download: Some(PausedDownload { done: fraction(percent)?, total: size, id }), chosen: None })
             }
             Transfer::Installing => self.events.push(Event::Progress { app, phase: JobPhase::Installing }),
             Transfer::Interrupted => {
-                self.events.push(Event::Paused { app: app.clone(), download: Some(PausedDownload { done: 0, total: size }) });
+                self.progress.insert(app.clone(), 0);
+                let id = self.pause_id(&app);
+                self.events.push(Event::Paused { app: app.clone(), download: Some(PausedDownload { done: 0, total: size, id }), chosen: None });
                 self.events.push(Event::JobFinished { app, result: Err(artcraft_launcher_core::protocol::PAUSED_BY_CONNECTION.into()) });
             }
             Transfer::Ready | Transfer::Available => {}
@@ -196,10 +202,18 @@ impl PreviewBackend {
 }
 
 impl PreviewBackend {
+    /// Numbers a newly paused download, so a Discard of an earlier one deletes nothing.
+    fn pause_id(&mut self, app: &str) -> u64 {
+        self.next_paused_id += 1;
+        self.paused_ids.insert(app.to_owned(), self.next_paused_id);
+        self.next_paused_id
+    }
+
     fn download(&mut self, app: String) {
+        self.paused_ids.remove(&app);
         if let Some(&total) = self.sizes.get(&app) {
             let done = *self.progress.entry(app.clone()).or_default();
-            self.events.push(Event::Paused { app: app.clone(), download: None });
+            self.events.push(Event::Paused { app: app.clone(), download: None, chosen: None });
             self.events.push(Event::Progress { app: app.clone(), phase: JobPhase::Downloading { done, total } });
             self.running.insert(app, std::time::Instant::now());
         }
@@ -259,15 +273,26 @@ impl Backend for PreviewBackend {
             Command::Pause { app } => {
                 self.running.remove(&app);
                 if let (Some(&done), Some(&total)) = (self.progress.get(&app), self.sizes.get(&app)) {
-                    self.events.push(Event::Paused { app: app.clone(), download: Some(PausedDownload { done, total }) });
+                    let id = self.pause_id(&app);
+                    self.events.push(Event::Paused { app: app.clone(), download: Some(PausedDownload { done, total, id }), chosen: None });
                     self.events.push(Event::JobFinished { app, result: Err(artcraft_launcher_core::protocol::PAUSED.into()) });
                 }
             }
             Command::Cancel { app } => {
                 self.running.remove(&app);
                 self.progress.remove(&app);
-                self.events.push(Event::Paused { app: app.clone(), download: None });
+                self.paused_ids.remove(&app);
+                self.events.push(Event::Paused { app: app.clone(), download: None, chosen: None });
                 self.events.push(Event::JobFinished { app, result: Err(artcraft_launcher_core::protocol::CANCELLED.into()) });
+            }
+            Command::Discard { app, download } => {
+                let deleted = !self.running.contains_key(&app) && self.paused_ids.get(&app) == Some(&download);
+                if deleted {
+                    self.paused_ids.remove(&app);
+                    self.progress.remove(&app);
+                    self.events.push(Event::Paused { app: app.clone(), download: None, chosen: None });
+                }
+                self.events.push(Event::DownloadDiscarded { app, download, deleted });
             }
             Command::McpState => self.events.push(Event::Mcp { agents: self.agents.clone() }),
             Command::McpSetAgents { enabled } => {
@@ -592,5 +617,70 @@ fn run(path: &Path, route: Option<String>, capture: Option<PathBuf>) -> Result<(
         Ok(outcome) => outcome,
         Err(_) if capturing => Err("Window closed before the screenshot completed".into()),
         Err(_) => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paused_backend() -> PreviewBackend {
+        let mut backend = PreviewBackend::default();
+        backend.sizes.insert("app".into(), 1200);
+        backend.progress.insert("app".into(), 300);
+        backend.send(Command::Pause { app: "app".into() });
+        backend.events.clear();
+        backend
+    }
+
+    #[test]
+    fn discarding_the_paused_download_reports_it_deleted() {
+        let mut backend = paused_backend();
+        backend.send(Command::Discard { app: "app".into(), download: 1 });
+        let events = backend.poll();
+        assert!(
+            events.iter().any(|event| matches!(event, Event::DownloadDiscarded { download: 1, deleted: true, .. })),
+            "no deleted DownloadDiscarded in {events:?}"
+        );
+        assert!(!backend.progress.contains_key("app"));
+    }
+
+    #[test]
+    fn discarding_an_earlier_download_keeps_the_paused_one() {
+        let mut backend = paused_backend();
+        backend.send(Command::Cancel { app: "app".into() });
+        backend.progress.insert("app".into(), 300);
+        backend.send(Command::Pause { app: "app".into() });
+        backend.events.clear();
+
+        backend.send(Command::Discard { app: "app".into(), download: 1 });
+
+        let events = backend.poll();
+        assert!(
+            events.iter().any(|event| matches!(event, Event::DownloadDiscarded { download: 1, deleted: false, .. })),
+            "no refused DownloadDiscarded in {events:?}"
+        );
+        assert_eq!(backend.progress.get("app"), Some(&300));
+    }
+
+    #[test]
+    fn an_interrupted_fixture_download_can_be_discarded() {
+        let mut backend = PreviewBackend::default();
+        let row = Row {
+            id: "photocraft".into(),
+            downloads_label: None,
+            installed: false,
+            installed_version: None,
+            available_version: None,
+            size_mb: 1,
+            transfer: Transfer::Interrupted,
+        };
+        backend.add(row).unwrap();
+        let id = backend.paused_ids["photocraft"];
+
+        backend.send(Command::Discard { app: "photocraft".into(), download: id });
+
+        let events = backend.poll();
+        assert!(events.iter().any(|event| matches!(event, Event::DownloadDiscarded { deleted: true, .. })), "{events:?}");
     }
 }

@@ -4,7 +4,6 @@ use std::time::Duration;
 
 use artcraft_launcher_core::protocol::{
     Backend, BackendOptions, CANCELLED, Capabilities, Command, Event, INSTALL_CANCELLED, JobPhase, LatestRelease, McpAgents, PAUSED, Source,
-    is_paused,
 };
 use artcraft_launcher_core::release::Release;
 use artcraft_launcher_core::status::AppStatus;
@@ -205,9 +204,24 @@ pub struct LauncherUi {
     /// While the Choose version dialog is open: its app and the choice it had before, put back
     /// unless the dialog's Install keeps the new one.
     pub(crate) version_before: Option<(String, artcraft_launcher_core::protocol::VersionTrack)>,
-    /// The `InstallChosen` last sent for an app, while its job runs or its download is paused, so
+    /// The `InstallChosen` last sent for an app, while its job runs, pauses, or waits for retry, so
     /// Resume asks for the same release by name again rather than the track's.
     pub(crate) chosen_installs: std::collections::HashMap<String, Command>,
+    /// Apps whose last [`Event::Paused`] with a download showed one without a tag, with or without
+    /// empty reports after it. Resume installs these instead of repeating their `chosen_installs`
+    /// request; a new request by name clears the mark.
+    named_pause_replaced: std::collections::HashSet<String>,
+    /// Apps with a request by name sent and not yet answered by its job (progress, an end, a
+    /// block, or a paused report with its tag). A paused report for another tag that arrives in
+    /// this window was made before the request and does not replace it.
+    awaiting_named_job: std::collections::HashSet<String>,
+    pub(crate) chosen_retry_allowed: std::collections::HashMap<String, Option<bool>>,
+    install_results: std::collections::HashSet<String>,
+    download_again: std::collections::HashMap<String, u64>,
+    /// The download the card's Discard asked the backend to delete, per app, with the
+    /// `chosen_installs` request held at the click. That request is forgotten only when the answer
+    /// says the download was deleted and the app still holds it. Resume waits for the answer.
+    pub(crate) discarding: std::collections::HashMap<String, (u64, Option<Command>)>,
     /// The launcher's own update, while it downloads and installs.
     pub(crate) launcher_job: Option<artcraft_launcher_core::protocol::JobPhase>,
     /// The new launcher is in place: quit so it can start.
@@ -362,6 +376,12 @@ impl LauncherUi {
             version_requests: std::collections::HashSet::new(),
             version_before: None,
             chosen_installs: std::collections::HashMap::new(),
+            named_pause_replaced: std::collections::HashSet::new(),
+            awaiting_named_job: std::collections::HashSet::new(),
+            chosen_retry_allowed: std::collections::HashMap::new(),
+            install_results: std::collections::HashSet::new(),
+            download_again: std::collections::HashMap::new(),
+            discarding: std::collections::HashMap::new(),
             launcher_job: None,
             restart_requested: false,
             announcements: Vec::new(),
@@ -747,19 +767,100 @@ impl LauncherUi {
     }
 
     /// Installs the release `tag` the person picked by name ([`Command::InstallChosen`]), and keeps
-    /// the request so Resume repeats it.
+    /// the request so Resume and Retry repeat it.
     pub(crate) fn install_chosen(&mut self, id: &str, tag: String, fallback: Option<String>) {
         let command = Command::InstallChosen { app: id.to_string(), tag, fallback };
+        self.chosen_retry_allowed.remove(id);
+        self.named_pause_replaced.remove(id);
+        self.awaiting_named_job.insert(id.to_string());
         self.chosen_installs.insert(id.to_string(), command.clone());
         self.act_command(command);
     }
 
     /// Resumes `id`'s paused download: as the request by name that started it, else as an install.
     pub(crate) fn resume_app(&mut self, id: &str) {
-        match self.chosen_installs.get(id).cloned() {
-            Some(command) => self.act_command(command),
+        match self.chosen_installs.get(id).filter(|_| !self.named_pause_replaced.contains(id)).cloned() {
+            Some(command) => {
+                self.chosen_retry_allowed.remove(id);
+                self.awaiting_named_job.insert(id.to_string());
+                self.act_command(command);
+            }
             None => self.install_app(id),
         }
+    }
+
+    /// Retries the install of `tag`: a release chosen by name is installed by name again, and a
+    /// version the track keeps goes through the ordinary install, even while a request by name
+    /// for another version is held.
+    pub(crate) fn retry_chosen(&mut self, id: &str, tag: &str) {
+        let fallback = match self.chosen_installs.get(id) {
+            Some(Command::InstallChosen { tag: held, fallback, .. }) if held == tag => fallback.clone(),
+            _ => return self.install_app(id),
+        };
+        self.install_chosen(id, tag.to_string(), fallback);
+    }
+
+    fn on_blocked_for_release(
+        &mut self,
+        app: String,
+        release: &artcraft_launcher_core::release::Release,
+        named: bool,
+        retry_allowed: Option<bool>,
+        failure: Option<artcraft_launcher_core::protocol::InstallFailure>,
+    ) {
+        self.install_results.insert(app.clone());
+        self.awaiting_named_job.remove(&app);
+        // An ordinary install of the same release is not the named attempt.
+        let named_attempt = named && matches!(self.chosen_installs.get(&app), Some(Command::InstallChosen { tag, .. }) if *tag == release.tag);
+        // The blocker of a named attempt this ordinary one replaced goes with its request.
+        let replaced_named_blocker = if named_attempt {
+            self.chosen_retry_allowed.insert(app.clone(), retry_allowed);
+            false
+        } else {
+            self.chosen_installs.remove(&app);
+            self.chosen_retry_allowed.remove(&app).is_some()
+        };
+        if let Some(e) = self.entry_mut(&app) {
+            if named_attempt
+                || matches!(&e.latest, Some(LatestRelease::Found(current))
+                    if current.tag == release.tag && current.version == release.version && current.assets == release.assets)
+            {
+                e.blocked = failure;
+            } else if replaced_named_blocker {
+                e.blocked = None;
+            }
+        }
+    }
+
+    /// Whether the request by name held for `id` is the one that started the download on display.
+    pub(crate) fn held_request_matches_shown_download(&self, id: &str) -> bool {
+        matches!(self.chosen_installs.get(id), Some(Command::InstallChosen { .. })) && !self.named_pause_replaced.contains(id)
+    }
+
+    /// Discards the paused download the card shows, `download` being its id (0 for one without a
+    /// partial file). A request by name for another download than this one stays for its own Retry.
+    pub(crate) fn discard_shown_download(&mut self, id: &str, download: u64) {
+        let held = self.held_request_matches_shown_download(id).then(|| self.chosen_installs.get(id).cloned()).flatten();
+        let command = if download == 0 {
+            if held.is_some() {
+                self.chosen_installs.remove(id);
+            }
+            Command::Cancel { app: id.to_string() }
+        } else {
+            self.discarding.insert(id.to_string(), (download, held));
+            Command::Discard { app: id.to_string(), download }
+        };
+        self.act_command(command);
+    }
+
+    pub(crate) fn download_again(&mut self, id: &str, download: u64) {
+        if download == 0 {
+            self.act_command(Command::Cancel { app: id.to_string() });
+            self.install_app(id);
+            return;
+        }
+        self.download_again.insert(id.to_string(), download);
+        self.act_command(Command::Discard { app: id.to_string(), download });
     }
 
     /// Non-drawing work: runs every frame and also while the window is hidden in the tray.
@@ -835,7 +936,7 @@ impl LauncherUi {
     }
 
     /// Returns whether app state changed.
-    fn handle(&mut self, event: Event) -> bool {
+    pub(crate) fn handle(&mut self, event: Event) -> bool {
         match event {
             Event::CatalogUpdated => {
                 for app in artcraft_launcher_core::hosted_catalog::apps().iter().filter(|a| self.platform.is_none_or(|p| a.runs_on(p.os))) {
@@ -863,9 +964,32 @@ impl LauncherUi {
                 true
             }
             Event::Detected { app, installed } => {
+                let mut copy_changed = false;
                 if let Some(e) = self.entry_mut(&app) {
+                    // A copy updated, moved, removed or replaced by another kind of copy (a
+                    // portable copy where an MSI copy was) outside the launcher makes the last stop
+                    // stale. A job's own look comes before its `Blocked`, so this does not clear
+                    // the stop of the job that just ended.
+                    let same_copy = match (&e.installed, &installed) {
+                        (Some(was), Some(now)) => {
+                            was.version == now.version
+                                && was.location == now.location
+                                && was.source == now.source
+                                && was.package == now.package
+                                && was.installation == now.installation
+                        }
+                        (None, None) => true,
+                        _ => false,
+                    };
+                    if !same_copy {
+                        e.blocked = None;
+                        copy_changed = true;
+                    }
                     e.installed = installed;
                     e.detected = true;
+                }
+                if copy_changed && self.chosen_retry_allowed.remove(&app).is_some() {
+                    self.chosen_installs.remove(&app);
                 }
                 true
             }
@@ -884,7 +1008,38 @@ impl LauncherUi {
                 self.alerts = alerts;
                 false
             }
-            Event::Paused { app, download } => {
+            Event::Paused { app, download, chosen } => {
+                // A report with another tag than the held request's, while that newer request waits
+                // for its job, was made before the request: the card and the request stay as they
+                // are until the job's own reports arrive.
+                if download.is_some()
+                    && self.awaiting_named_job.contains(&app)
+                    && let Some(tag) = &chosen
+                    && !matches!(self.chosen_installs.get(&app), Some(Command::InstallChosen { tag: held, .. }) if held == tag)
+                {
+                    return false;
+                }
+                // The download on display picks what Resume sends: one without a tag is resumed as
+                // an ordinary install, even when no download by name was shown before it. A paused
+                // job by name is recorded before the backend reports it, so its own report carries
+                // the tag. An empty report (another track with no partial) keeps the mark.
+                if download.is_some() {
+                    if chosen.is_some() {
+                        self.named_pause_replaced.remove(&app);
+                    } else {
+                        self.named_pause_replaced.insert(app.clone());
+                    }
+                }
+                // A report with the held request's tag answers it.
+                if download.is_some()
+                    && let Some(tag) = chosen
+                {
+                    if matches!(self.chosen_installs.get(&app), Some(Command::InstallChosen { tag: held, .. }) if *held == tag) {
+                        self.awaiting_named_job.remove(&app);
+                    } else {
+                        self.chosen_installs.insert(app.clone(), Command::InstallChosen { app: app.clone(), tag, fallback: None });
+                    }
+                }
                 if let Some(e) = self.entry_mut(&app) {
                     e.paused = download;
                     if download.is_none() {
@@ -893,9 +1048,33 @@ impl LauncherUi {
                 }
                 false
             }
-            Event::ReadyToInstall { app, ready } => {
+            Event::ReadyToInstall { app, ready, id } => {
                 if let Some(e) = self.entry_mut(&app) {
                     e.ready = ready;
+                    e.ready_id = if ready { id } else { 0 };
+                }
+                false
+            }
+            // A discard that left the download in place ends the wait without installing and says
+            // so; the card shows what is there now, and "Download again" can be clicked again.
+            Event::DownloadDiscarded { app, download, deleted } => {
+                // A kept download keeps the request by name, with its approved fallback, for Resume.
+                if self.discarding.get(&app).is_some_and(|(pending, _)| *pending == download)
+                    && let Some((_, held)) = self.discarding.remove(&app)
+                {
+                    if !deleted {
+                        self.toast(tl!("The download couldn't be discarded. Try again."), true);
+                    } else if held.is_some() && self.chosen_installs.get(&app) == held.as_ref() {
+                        self.chosen_installs.remove(&app);
+                    }
+                }
+                if self.download_again.get(&app) == Some(&download) {
+                    self.download_again.remove(&app);
+                    if deleted {
+                        self.install_app(&app);
+                    } else {
+                        self.toast(tl!("The download couldn't be discarded. Try again."), true);
+                    }
                 }
                 false
             }
@@ -908,6 +1087,20 @@ impl LauncherUi {
             }
             Event::Occupied { app, path } => {
                 self.dialog = Some(Dialog::Replace { app, path });
+                false
+            }
+            Event::Blocked { app, failure } => {
+                self.install_results.insert(app.clone());
+                self.awaiting_named_job.remove(&app);
+                self.chosen_installs.remove(&app);
+                self.chosen_retry_allowed.remove(&app);
+                if let Some(e) = self.entry_mut(&app) {
+                    e.blocked = failure;
+                }
+                false
+            }
+            Event::BlockedForRelease { app, release, named, retry_allowed, failure } => {
+                self.on_blocked_for_release(app, &release, named, retry_allowed, failure);
                 false
             }
             Event::GoBackFallback { app, installed, chosen, fallback } => {
@@ -955,9 +1148,19 @@ impl LauncherUi {
 
     // A failed check keeps the release we already know about (and where it came from).
     fn on_latest(&mut self, app: String, latest: LatestRelease, from: artcraft_launcher_core::protocol::Origin) {
+        let named_retry = self.chosen_installs.contains_key(&app) && self.chosen_retry_allowed.contains_key(&app);
         if let Some(e) = self.entry_mut(&app)
             && !(matches!(latest, LatestRelease::Failed(_)) && matches!(e.latest, Some(LatestRelease::Found(_))))
         {
+            // What stopped the last try belongs to the release it tried: a newer one is a new
+            // try, and the same release coming back keeps it. A check that finds no release
+            // forgets it too, so a release found later never shows the old stop.
+            if let Some(LatestRelease::Found(was)) = &e.latest
+                && !matches!(&latest, LatestRelease::Found(now) if now.tag == was.tag && now.version == was.version && now.assets == was.assets)
+                && !named_retry
+            {
+                e.blocked = None;
+            }
             e.latest = Some(latest);
             e.origin = Some(from);
         }
@@ -965,6 +1168,7 @@ impl LauncherUi {
 
     // Routes a job phase to the launcher's own slot or to the app card it belongs to.
     fn on_progress(&mut self, app: String, phase: JobPhase) {
+        self.awaiting_named_job.remove(&app);
         if app == artcraft_launcher_core::catalog::LAUNCHER_ID {
             self.launcher_job = Some(phase);
             if matches!(self.dialog, Some(Dialog::LauncherUpdate(_))) {
@@ -973,6 +1177,13 @@ impl LauncherUi {
         } else if let Some(e) = self.entry_mut(&app) {
             e.job = Some(phase);
             e.interrupted = false;
+            // A new install or update has started, so the cause of the last one is cleared. A
+            // removal reports only `Waiting` and `Removing`: one that fails keeps the copy and
+            // what stopped its last update, and one that works clears it when the copy is
+            // detected gone.
+            if !matches!(phase, JobPhase::Waiting | JobPhase::Removing) {
+                e.blocked = None;
+            }
         }
     }
 
@@ -986,10 +1197,15 @@ impl LauncherUi {
             e.interrupted = matches!(&result, Err(reason) if reason == artcraft_launcher_core::protocol::PAUSED_BY_CONNECTION);
         }
         let kept = self.entry(&app).is_some_and(|e| e.ready);
-        // A paused job is resumed by the same request, so the request is kept: every pause
-        // outcome, the connection-caused one included (is_paused), not just the plain PAUSED.
-        if !matches!(&result, Err(e) if is_paused(e)) {
+        self.awaiting_named_job.remove(&app);
+        // A failed or paused named install keeps the selected release for the next attempt. A
+        // cancellation that left a partial download on display (its deletion failed) keeps it too;
+        // a discard, a new request or an ordinary install replaces it later.
+        let canceled = matches!(&result, Err(error) if error == CANCELLED || error == INSTALL_CANCELLED);
+        let partial_left = canceled && self.entry(&app).is_some_and(|e| e.paused.is_some());
+        if self.install_results.remove(&app) && (result.is_ok() || canceled) && !partial_left {
             self.chosen_installs.remove(&app);
+            self.chosen_retry_allowed.remove(&app);
         }
         match result {
             Ok(msg) => self.toast(msg, false),
@@ -1656,7 +1872,7 @@ mod tests {
         let id = "photocraft";
         let app = || id.to_owned();
         let downloading = || Event::Progress { app: app(), phase: JobPhase::Downloading { done: 25, total: 100 } };
-        let paused = || Event::Paused { app: app(), download: Some(PausedDownload { done: 25, total: 100 }) };
+        let paused = || Event::Paused { app: app(), download: Some(PausedDownload { done: 25, total: 100, id: 1 }), chosen: None };
         let end = |reason: &str| Event::JobFinished { app: app(), result: Err(reason.into()) };
         let state = |ui: &LauncherUi| ui.entry(id).unwrap().transfer_state();
         assert_eq!(state(&launcher), Available);
@@ -1672,7 +1888,7 @@ mod tests {
         assert_eq!(state(&launcher), Interrupted);
         launcher.handle(downloading());
         assert_eq!(state(&launcher), Downloading);
-        launcher.handle(Event::Paused { app: app(), download: None });
+        launcher.handle(Event::Paused { app: app(), download: None, chosen: None });
         launcher.handle(end(CANCELLED));
         assert_eq!(state(&launcher), Available);
         launcher.handle(downloading());
@@ -1710,6 +1926,304 @@ mod tests {
     /// Counts the `Install` commands in `sent`, ignoring every other command.
     fn installs(sent: &RefCell<Vec<Command>>) -> usize {
         sent.borrow().iter().filter(|command| matches!(command, Command::Install { .. })).count()
+    }
+
+    #[test]
+    fn a_paused_download_restores_its_named_request_for_resume() {
+        use artcraft_launcher_core::protocol::{PausedDownload, VersionTrack};
+
+        let (mut ui, sent, _) = launcher();
+        let app = "photocraft";
+        let chosen = Command::InstallChosen { app: app.into(), tag: "v0.4.0".into(), fallback: None };
+        for track in [None, Some(VersionTrack::Stable), Some(VersionTrack::Nightly), Some(VersionTrack::Pinned("v0.3.0".into()))] {
+            ui.chosen_installs.clear();
+            ui.settings.versions.remove(app);
+            if let Some(track) = track {
+                ui.settings.versions.insert(app.into(), track);
+            }
+            ui.handle(Event::Paused { app: app.into(), download: None, chosen: Some("v0.4.0".into()) });
+            assert!(!ui.chosen_installs.contains_key(app));
+            ui.handle(Event::Paused { app: app.into(), download: Some(PausedDownload { done: 7, total: 64, id: 1 }), chosen: None });
+            assert!(!ui.chosen_installs.contains_key(app));
+            ui.handle(Event::Paused { app: app.into(), download: Some(PausedDownload { done: 7, total: 64, id: 1 }), chosen: Some("v0.4.0".into()) });
+            assert_eq!(ui.chosen_installs.get(app), Some(&chosen));
+            ui.chosen_installs.insert(app.into(), Command::InstallChosen { app: app.into(), tag: "v0.2.0".into(), fallback: Some("v0.3.0".into()) });
+            ui.handle(Event::Paused { app: app.into(), download: Some(PausedDownload { done: 7, total: 64, id: 1 }), chosen: Some("v0.4.0".into()) });
+            assert_eq!(ui.chosen_installs.get(app), Some(&chosen));
+            assert!(sent.borrow().is_empty());
+        }
+        ui.resume_app(app);
+        ui.flush_actions();
+        assert_eq!(sent.borrow().as_slice(), &[chosen]);
+
+        let agreed = Command::InstallChosen { app: app.into(), tag: "v0.4.0".into(), fallback: Some("v0.5.0".into()) };
+        ui.chosen_installs.insert(app.into(), agreed.clone());
+        ui.handle(Event::Paused { app: app.into(), download: Some(PausedDownload { done: 7, total: 64, id: 1 }), chosen: Some("v0.4.0".into()) });
+        sent.borrow_mut().clear();
+        ui.resume_app(app);
+        ui.flush_actions();
+        assert_eq!(sent.borrow().as_slice(), &[agreed]);
+    }
+
+    #[test]
+    fn resume_installs_the_shown_download_when_it_is_no_longer_the_named_one() {
+        use artcraft_launcher_core::protocol::PausedDownload;
+
+        let (mut ui, sent, _) = launcher();
+        let app = "photocraft";
+        let paused = Some(PausedDownload { done: 7, total: 64, id: 1 });
+        ui.handle(Event::Paused { app: app.into(), download: paused, chosen: Some("v0.4.0".into()) });
+        ui.chosen_retry_allowed.insert(app.into(), Some(true));
+        // A track change hides the named partial; the backend now shows an ordinary one.
+        ui.handle(Event::Paused { app: app.into(), download: paused, chosen: None });
+        // A refresh repeats the report.
+        ui.handle(Event::Paused { app: app.into(), download: paused, chosen: None });
+        ui.resume_app(app);
+        ui.flush_actions();
+        assert!(!sent.borrow().iter().any(|command| matches!(command, Command::InstallChosen { .. })), "{:?}", sent.borrow());
+    }
+
+    #[test]
+    fn a_late_report_for_an_earlier_request_keeps_the_newer_one() {
+        use artcraft_launcher_core::protocol::PausedDownload;
+
+        let (mut ui, _, _) = launcher();
+        let app = "photocraft";
+        ui.install_chosen(app, "v0.3.0".into(), Some("v0.2.0".into()));
+        ui.install_chosen(app, "v0.4.0".into(), Some("v0.5.0".into()));
+        let newer = ui.chosen_installs.get(app).cloned();
+        ui.handle(Event::Paused { app: app.into(), download: Some(PausedDownload { done: 7, total: 64, id: 1 }), chosen: Some("v0.3.0".into()) });
+        assert_eq!(ui.chosen_installs.get(app).cloned(), newer, "a late report replaced the newer request");
+        assert!(ui.entry(app).is_some_and(|e| e.paused.is_none()), "a late report showed the earlier download");
+    }
+
+    #[test]
+    fn a_canceled_download_that_stays_keeps_its_request_until_it_is_gone() {
+        use artcraft_launcher_core::protocol::PausedDownload;
+
+        let (mut ui, _, _) = launcher();
+        let app = "photocraft";
+        ui.install_chosen(app, "v0.4.0".into(), Some("v0.5.0".into()));
+        let held = ui.chosen_installs.get(app).cloned();
+        ui.install_results.insert(app.into());
+        // The partial could not be deleted, so it is still shown when the job ends.
+        ui.handle(Event::Paused { app: app.into(), download: Some(PausedDownload { done: 7, total: 64, id: 1 }), chosen: Some("v0.4.0".into()) });
+        ui.handle(Event::JobFinished { app: app.into(), result: Err(CANCELLED.into()) });
+        assert_eq!(ui.chosen_installs.get(app).cloned(), held, "a canceled download still shown lost its request");
+        // Another package format with no partial hides the download without deleting it.
+        ui.handle(Event::Paused { app: app.into(), download: None, chosen: None });
+        assert_eq!(ui.chosen_installs.get(app).cloned(), held, "a hidden download lost its request");
+    }
+
+    /// A named install that stops before downloading leaves the ordinary partial on display, with
+    /// no tagged report before it. The backend reports the partial before the job's end.
+    #[test]
+    fn resume_installs_an_ordinary_download_after_a_named_install_failed_early() {
+        use artcraft_launcher_core::protocol::PausedDownload;
+
+        let (mut ui, sent, _) = launcher();
+        let app = "photocraft";
+        // As `install_chosen` leaves it, without a command already sent this frame.
+        ui.chosen_installs.insert(app.into(), Command::InstallChosen { app: app.into(), tag: "v0.4.0".into(), fallback: None });
+        ui.handle(Event::Paused { app: app.into(), download: Some(PausedDownload { done: 7, total: 64, id: 1 }), chosen: None });
+        ui.handle(Event::JobFinished { app: app.into(), result: Err("The release has no package for this system.".into()) });
+        sent.borrow_mut().clear();
+        ui.resume_app(app);
+        ui.flush_actions();
+        assert!(!sent.borrow().iter().any(|command| matches!(command, Command::InstallChosen { .. })), "{:?}", sent.borrow());
+    }
+
+    /// Discard keeps the request by name, with its approved fallback, until the backend says the
+    /// download was deleted.
+    #[test]
+    fn a_kept_discard_keeps_the_named_request_for_resume() {
+        let (mut ui, sent, _) = launcher();
+        let app = "photocraft";
+        let agreed = Command::InstallChosen { app: app.into(), tag: "v0.4.0".into(), fallback: Some("v0.5.0".into()) };
+        ui.chosen_installs.insert(app.into(), agreed.clone());
+        ui.discarding.insert(app.into(), (9, Some(agreed.clone())));
+        ui.handle(Event::DownloadDiscarded { app: app.into(), download: 9, deleted: false });
+        assert_eq!(ui.chosen_installs.get(app), Some(&agreed), "a kept download lost its approved request");
+        ui.resume_app(app);
+        ui.flush_actions();
+        assert_eq!(sent.borrow().as_slice(), std::slice::from_ref(&agreed));
+
+        // A request by name made after the click is not the one the deleted download belonged to.
+        let newer = Command::InstallChosen { app: app.into(), tag: "v0.3.0".into(), fallback: None };
+        ui.discarding.insert(app.into(), (10, Some(agreed.clone())));
+        ui.chosen_installs.insert(app.into(), newer.clone());
+        ui.handle(Event::DownloadDiscarded { app: app.into(), download: 10, deleted: true });
+        assert_eq!(ui.chosen_installs.get(app), Some(&newer), "an earlier discard cleared a newer request");
+
+        ui.discarding.insert(app.into(), (11, Some(newer)));
+        ui.handle(Event::DownloadDiscarded { app: app.into(), download: 11, deleted: true });
+        assert!(!ui.chosen_installs.contains_key(app), "a deleted download kept its request");
+    }
+
+    #[test]
+    fn resume_installs_an_ordinary_download_shown_after_an_empty_report() {
+        use artcraft_launcher_core::protocol::PausedDownload;
+
+        let (mut ui, sent, _) = launcher();
+        let app = "photocraft";
+        let paused = Some(PausedDownload { done: 7, total: 64, id: 1 });
+        ui.handle(Event::Paused { app: app.into(), download: paused, chosen: Some("v0.4.0".into()) });
+        // A track with no partial, then a track with an ordinary partial.
+        ui.handle(Event::Paused { app: app.into(), download: None, chosen: None });
+        ui.handle(Event::Paused { app: app.into(), download: paused, chosen: None });
+        ui.resume_app(app);
+        ui.flush_actions();
+        assert!(!sent.borrow().iter().any(|command| matches!(command, Command::InstallChosen { .. })), "{:?}", sent.borrow());
+    }
+
+    #[test]
+    fn a_named_retry_after_track_changes_keeps_its_version_and_fallback() {
+        use artcraft_launcher_core::protocol::{PausedDownload, VersionTrack};
+
+        let (mut ui, sent, ctx) = launcher();
+        let app = "photocraft";
+        let tag = "v0.4.0";
+        let fallback = Some("v0.5.0".into());
+        ui.install_chosen(app, tag.into(), fallback.clone());
+        ui.flush_actions();
+        frame(&mut ui, &ctx, 1.0);
+        sent.borrow_mut().clear();
+        let paused = Some(PausedDownload { done: 7, total: 64, id: 1 });
+        ui.handle(Event::Paused { app: app.into(), download: paused, chosen: Some(tag.into()) });
+        ui.chosen_retry_allowed.insert(app.into(), Some(true));
+        ui.settings.versions.insert(app.into(), VersionTrack::Nightly);
+        ui.handle(Event::Paused { app: app.into(), download: paused, chosen: None });
+        ui.settings.versions.insert(app.into(), VersionTrack::Stable);
+        ui.handle(Event::Paused { app: app.into(), download: None, chosen: None });
+
+        ui.retry_chosen(app, tag);
+        ui.flush_actions();
+
+        assert_eq!(sent.borrow().as_slice(), &[Command::InstallChosen { app: app.into(), tag: tag.into(), fallback }]);
+    }
+
+    #[test]
+    fn retrying_another_pinned_version_does_not_repeat_the_held_request_by_name() {
+        use artcraft_launcher_core::protocol::PausedDownload;
+
+        let (mut ui, sent, ctx) = launcher();
+        let app = "photocraft";
+        ui.install_chosen(app, "v0.4.0".into(), Some("v0.5.0".into()));
+        ui.flush_actions();
+        frame(&mut ui, &ctx, 1.0);
+        let paused = Some(PausedDownload { done: 7, total: 64, id: 1 });
+        ui.handle(Event::Paused { app: app.into(), download: paused, chosen: Some("v0.4.0".into()) });
+        sent.borrow_mut().clear();
+
+        ui.retry_chosen(app, "v0.6.0");
+        ui.flush_actions();
+
+        assert!(!sent.borrow().iter().any(|command| matches!(command, Command::InstallChosen { .. })), "{:?}", sent.borrow());
+    }
+
+    #[test]
+    fn an_ordinary_attempt_clears_the_blocker_of_the_named_attempt_it_replaced() {
+        use artcraft_launcher_core::protocol::{Blocker, InstallFailure};
+
+        let (mut ui, _, _) = launcher();
+        let app = "photocraft";
+        let failure = Some(InstallFailure { blocker: Blocker::InstallerFailed, details: "MSI 1603".into() });
+        let named = artcraft_launcher_core::release::Release { tag: "v0.4.0".into(), ..Default::default() };
+        let ordinary = artcraft_launcher_core::release::Release { tag: "v0.5.0".into(), ..Default::default() };
+        ui.install_chosen(app, "v0.4.0".into(), None);
+        ui.handle(Event::BlockedForRelease { app: app.into(), release: named, named: true, retry_allowed: Some(true), failure: failure.clone() });
+        assert!(ui.entry(app).is_some_and(|entry| entry.blocked.is_some()));
+
+        ui.handle(Event::BlockedForRelease { app: app.into(), release: ordinary, named: false, retry_allowed: None, failure });
+
+        assert!(!ui.chosen_installs.contains_key(app));
+        assert!(ui.entry(app).is_some_and(|entry| entry.blocked.is_none()), "the replaced named attempt's blocker is still shown");
+    }
+
+    #[test]
+    fn a_request_by_name_does_not_match_an_ordinary_download_on_display() {
+        use artcraft_launcher_core::protocol::PausedDownload;
+
+        let (mut ui, _, _) = launcher();
+        let app = "photocraft";
+        let paused = Some(PausedDownload { done: 7, total: 64, id: 1 });
+        ui.install_chosen(app, "v0.4.0".into(), None);
+        ui.handle(Event::Paused { app: app.into(), download: paused, chosen: Some("v0.4.0".into()) });
+        assert!(ui.held_request_matches_shown_download(app));
+
+        ui.handle(Event::Paused { app: app.into(), download: paused, chosen: None });
+
+        assert!(!ui.held_request_matches_shown_download(app));
+    }
+
+    #[test]
+    fn discarding_an_ordinary_download_keeps_a_request_by_name_for_another_one() {
+        use artcraft_launcher_core::protocol::PausedDownload;
+
+        let app = "photocraft";
+        // A partial file (a nonzero id) is discarded once the backend confirms it; a download with
+        // no file yet (id 0) is canceled at once.
+        for download in [3, 0] {
+            let (mut ui, _, _) = launcher();
+            ui.install_chosen(app, "v0.4.0".into(), None);
+            ui.handle(Event::Paused { app: app.into(), download: Some(PausedDownload { done: 7, total: 64, id: download }), chosen: None });
+            assert!(!ui.held_request_matches_shown_download(app));
+
+            ui.discard_shown_download(app, download);
+            if download != 0 {
+                assert_eq!(ui.discarding.get(app), Some(&(download, None)), "the discard is not tied to the download on display");
+                ui.handle(Event::DownloadDiscarded { app: app.into(), download, deleted: true });
+            }
+
+            assert!(
+                matches!(ui.chosen_installs.get(app), Some(Command::InstallChosen { tag, .. }) if tag == "v0.4.0"),
+                "discarding ordinary download {download} forgot the request by name for another version"
+            );
+        }
+    }
+
+    #[test]
+    fn downloading_again_waits_for_the_selected_discard_confirmation() {
+        let (mut ui, sent, _) = launcher();
+        let app = "photocraft";
+        ui.download_again(app, 73);
+        ui.flush_actions();
+        assert_eq!(sent.borrow().as_slice(), &[Command::Discard { app: app.into(), download: 73 }]);
+        ui.handle(Event::ReadyToInstall { app: app.into(), ready: true, id: 74 });
+        ui.handle(Event::DownloadDiscarded { app: "cadcraft".into(), download: 73, deleted: true });
+        ui.handle(Event::DownloadDiscarded { app: app.into(), download: 72, deleted: true });
+        ui.flush_actions();
+        assert_eq!(sent.borrow().len(), 1);
+        assert!(ui.dialog.is_none());
+
+        ui.handle(Event::DownloadDiscarded { app: app.into(), download: 73, deleted: true });
+        ui.flush_actions();
+        assert_eq!(sent.borrow().as_slice(), &[Command::Discard { app: app.into(), download: 73 }, Command::Install { app: app.into() }]);
+        ui.handle(Event::DownloadDiscarded { app: app.into(), download: 73, deleted: true });
+        ui.flush_actions();
+        assert_eq!(installs(&sent), 1);
+    }
+
+    #[test]
+    fn a_discard_that_deleted_nothing_ends_the_wait_without_installing() {
+        let (mut ui, sent, _) = launcher();
+        let app = "photocraft";
+        ui.download_again(app, 73);
+        ui.handle(Event::DownloadDiscarded { app: app.into(), download: 73, deleted: false });
+        ui.flush_actions();
+        assert_eq!(installs(&sent), 0, "a kept download was installed over");
+        assert!(!ui.download_again.contains_key(app), "the click still waits for a confirmation");
+        assert_eq!(ui.pending_toasts, [("The download couldn't be discarded. Try again.".to_string(), true)]);
+
+        // A later confirmation of the same number belongs to no click.
+        ui.handle(Event::DownloadDiscarded { app: app.into(), download: 73, deleted: true });
+        ui.flush_actions();
+        assert_eq!(installs(&sent), 0);
+
+        ui.download_again(app, 74);
+        ui.handle(Event::DownloadDiscarded { app: app.into(), download: 74, deleted: true });
+        ui.flush_actions();
+        assert_eq!(installs(&sent), 1);
     }
 
     #[test]
@@ -2147,6 +2661,25 @@ mod tests {
         assert!(ui.visible_ids().contains(&"solidcraft"));
     }
 
+    /// A release that comes back under the same tag with other files is a new try, so the last
+    /// stop is cleared; the same release coming back keeps it.
+    #[test]
+    fn a_same_tag_release_with_other_assets_clears_the_last_stop() {
+        use artcraft_launcher_core::protocol::{Blocker, InstallFailure, Origin};
+        let (mut ui, _sent, _ctx) = launcher();
+        let asset = |name: &str| artcraft_launcher_core::release::Asset { name: name.into(), ..Default::default() };
+        let release = artcraft_launcher_core::release::Release { tag: "v0.5.0".into(), assets: vec![asset("a.msi")], ..Default::default() };
+        let found = |release: &artcraft_launcher_core::release::Release| LatestRelease::Found(release.clone());
+        ui.handle(Event::Latest { app: "photocraft".into(), latest: found(&release), from: Origin::GitHub });
+        let failure = InstallFailure { blocker: Blocker::AppOpen, details: String::new() };
+        ui.entry_mut("photocraft").unwrap().blocked = Some(failure.clone());
+        ui.handle(Event::Latest { app: "photocraft".into(), latest: found(&release), from: Origin::GitHub });
+        assert_eq!(ui.entry("photocraft").unwrap().blocked, Some(failure));
+        let rebuilt = artcraft_launcher_core::release::Release { assets: vec![asset("b.msi")], ..release };
+        ui.handle(Event::Latest { app: "photocraft".into(), latest: found(&rebuilt), from: Origin::GitHub });
+        assert_eq!(ui.entry("photocraft").unwrap().blocked, None);
+    }
+
     #[test]
     /// Official apps with no stable release display as Nightly-only, while community apps keep
     /// "Coming soon".
@@ -2154,8 +2687,22 @@ mod tests {
         set_current(crate::i18n::Lang::EN);
         let official = AppEntry::new(artcraft_launcher_core::CraftApp::by_id("soundcraft").unwrap());
         let community = AppEntry::new(artcraft_launcher_core::CraftApp::by_id("solidcraft").unwrap());
-        assert_eq!(crate::model::entry_status_text(&official, &AppStatus::NoRelease, true), ("Nightly only".into(), crate::model::Tone::Info));
-        assert_eq!(crate::model::entry_status_text(&community, &AppStatus::NoRelease, true), ("Coming soon".into(), crate::model::Tone::Faint));
+        let no = crate::model::Stopped::No;
+        assert_eq!(crate::model::entry_status_text(&official, &AppStatus::NoRelease, no, true), ("Nightly only".into(), crate::model::Tone::Info));
+        assert_eq!(crate::model::entry_status_text(&community, &AppStatus::NoRelease, no, true), ("Coming soon".into(), crate::model::Tone::Faint));
+    }
+
+    /// An up-to-date app says a reinstall stopped only when the stopped try reinstalled the
+    /// installed version.
+    #[test]
+    fn a_stopped_try_is_called_a_reinstall_only_for_the_installed_version() {
+        use crate::model::Stopped;
+        set_current(crate::i18n::Lang::EN);
+        let entry = AppEntry::new(artcraft_launcher_core::CraftApp::by_id("photocraft").unwrap());
+        let text = |stopped| crate::model::entry_status_text(&entry, &AppStatus::UpToDate, stopped, true).0;
+        assert_eq!(text(Stopped::Reinstall), "Reinstall stopped");
+        assert_eq!(text(Stopped::Other), "Install stopped");
+        assert_eq!(crate::model::entry_status_text(&entry, &AppStatus::UpdateAvailable, Stopped::Other, true).0, "Update stopped");
     }
 
     #[test]

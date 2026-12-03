@@ -917,6 +917,368 @@ pub fn is_running(path: &Path) -> bool {
     }
 }
 
+/// A running program as the system lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunningProgram {
+    /// Its executable's file name, such as `photocraft.exe`.
+    pub name: String,
+    /// Its executable's full path, when the system gave it.
+    pub path: Option<PathBuf>,
+}
+
+/// What the running programs say about a set of installed executables.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Running {
+    /// None of them is running.
+    No,
+    /// This installed executable is running.
+    Confirmed(PathBuf),
+    /// A program with this file name is running, and its location is unknown, so it may be
+    /// another copy.
+    Possible(String),
+}
+
+/// Which of `targets` runs among `programs`. A program whose path is known counts only when the
+/// path is one of the targets; one whose path is unknown counts as possible when its file name is
+/// a target's. A confirmed match wins over a possible one.
+pub fn match_running(targets: &[PathBuf], programs: &[RunningProgram]) -> Running {
+    if targets.is_empty() {
+        return Running::No;
+    }
+    // Each file is opened once per check: every target here, every process image below.
+    let identities: Vec<_> = targets.iter().map(|target| file_identity(target)).collect();
+    let mut possible = None;
+    for program in programs {
+        match &program.path {
+            Some(path) => {
+                let identity = file_identity(path);
+                if let Some(target) = identity
+                    .and_then(|identity| targets.iter().zip(&identities).find(|(_, target)| **target == Some(identity)).map(|(target, _)| target))
+                {
+                    return Running::Confirmed(target.clone());
+                }
+                if possible.is_none()
+                    && targets.iter().zip(&identities).any(|(target, target_identity)| {
+                        let reported = path.to_string_lossy().replace('/', "\\");
+                        let expected = target.to_string_lossy().replace('/', "\\");
+                        windows_names_equal(reported.trim_start_matches(r"\\?\"), expected.trim_start_matches(r"\\?\"))
+                            && (target_identity.is_none() || identity.is_none())
+                    })
+                {
+                    possible = Some(program.name.clone());
+                }
+            }
+            None if possible.is_none()
+                && targets.iter().any(|target| windows_file_name(target).is_some_and(|name| windows_names_equal(&name, &program.name))) =>
+            {
+                possible = Some(program.name.clone());
+            }
+            None => {}
+        }
+    }
+    possible.map_or(Running::No, Running::Possible)
+}
+
+/// Whether two Windows file names or paths are equal ignoring case, as NTFS compares them: each
+/// character in the Basic Multilingual Plane is compared by its single-character uppercase form,
+/// non-ASCII letters included. Windows folds only UTF-16 code units, so other characters are
+/// compared as they are.
+fn windows_names_equal(a: &str, b: &str) -> bool {
+    fn upper(c: char) -> char {
+        if u32::from(c) > 0xFFFF {
+            return c;
+        }
+        let mut upper = c.to_uppercase();
+        match (upper.next(), upper.next()) {
+            // Windows does not fold a non-ASCII letter such as the dotless `ı` onto an ASCII one.
+            (Some(u), None) if u32::from(u) <= 0xFFFF && (c.is_ascii() || !u.is_ascii()) => u,
+            _ => c,
+        }
+    }
+    a.chars().map(upper).eq(b.chars().map(upper))
+}
+
+/// The file name at the end of a Windows path, after the last `\` or `/`, on every platform.
+fn windows_file_name(path: &Path) -> Option<String> {
+    let text = path.to_string_lossy();
+    text.rsplit(['\\', '/']).next().filter(|name| !name.is_empty()).map(str::to_string)
+}
+
+/// Whether two executable paths identify the same file, including hardlinks and symbolic links.
+#[cfg(test)]
+fn same_program(left: &Path, right: &Path) -> bool {
+    file_identity(left).zip(file_identity(right)).is_some_and(|(left, right)| left == right)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times [`file_identity`] has opened a file on this thread.
+    static IDENTITY_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn file_identity(path: &Path) -> Option<(u64, u64)> {
+    #[cfg(test)]
+    IDENTITY_READS.with(|reads| reads.set(reads.get() + 1));
+    #[cfg(windows)]
+    {
+        use winsafe::{HFILE, co};
+        let (file, _) = HFILE::CreateFile(
+            path.to_str()?,
+            co::GENERIC::default(),
+            Some(co::FILE_SHARE::READ | co::FILE_SHARE::WRITE | co::FILE_SHARE::DELETE),
+            None,
+            co::DISPOSITION::OPEN_EXISTING,
+            co::FILE_ATTRIBUTE::NORMAL,
+            None,
+            None,
+            None,
+        )
+        .ok()?;
+        let info = file.GetFileInformationByHandle().ok()?;
+        Some((u64::from(info.dwVolumeSerialNumber), info.nFileIndex()))
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = std::fs::metadata(path).ok()?;
+        Some((metadata.dev(), metadata.ino()))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// Whether any of `targets` (an app's executable and its command-line tool) is running. On Windows
+/// the programs are matched by full path where the system gives one; when the process list can't
+/// be read, a program with a target's file name counts as possible. Elsewhere [`is_running`]
+/// checks the first target.
+pub fn app_running(targets: &[PathBuf]) -> Running {
+    #[cfg(windows)]
+    {
+        let names: Vec<String> = targets.iter().filter_map(|t| t.file_name()).map(|n| n.to_string_lossy().into_owned()).collect();
+        match running_programs(&names) {
+            Some(programs) => match_running(targets, &programs),
+            None => targets
+                .iter()
+                .find(|target| is_running(target))
+                .and_then(|target| target.file_name())
+                .map_or(Running::No, |name| Running::Possible(name.to_string_lossy().into_owned())),
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let Some(target) = targets.first() else { return Running::No };
+        let Some(pattern) = target.to_str().map(pgrep_pattern) else {
+            if in_sandbox() {
+                return Running::Possible(program_name(target));
+            }
+            let Ok(entries) = std::fs::read_dir("/proc") else {
+                return Running::Possible(program_name(target));
+            };
+            let processes: Vec<_> = entries
+                .filter_map(Result::ok)
+                .filter(|entry| entry.file_name().as_encoded_bytes().iter().all(u8::is_ascii_digit))
+                .map(|entry| entry.path())
+                .collect();
+            return match_process_images(target, &processes);
+        };
+        // pgrep -f also matches a program that only names the path in its arguments, such as
+        // `tail -f <path>`, so each process it finds is checked by the executable it runs. Inside
+        // the Flatpak sandbox the host's processes can't be read, so a match is only possible.
+        if in_sandbox() {
+            let found = capture("flatpak-spawn", &["--host", "pgrep", "-f", "--", &pattern], Duration::from_secs(5)).is_some();
+            return if found { Running::Possible(program_name(target)) } else { Running::No };
+        }
+        let Some(pids) = capture("pgrep", &["-f", "--", &pattern], Duration::from_secs(5)) else { return Running::No };
+        let processes: Vec<PathBuf> =
+            pids.split_whitespace().filter(|pid| pid.bytes().all(|b| b.is_ascii_digit())).map(|pid| Path::new("/proc").join(pid)).collect();
+        match_process_images(target, &processes)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        match targets.first() {
+            Some(target) if is_running(target) => Running::Confirmed(target.clone()),
+            _ => Running::No,
+        }
+    }
+}
+
+#[cfg(any(target_os = "linux", all(unix, test)))]
+fn program_name(target: &Path) -> String {
+    target.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// Whether the processes given by their `/proc/<pid>` folders run `target` or a program inside
+/// it: as their executable (`exe`), or as the script an interpreter runs, which the system puts
+/// after the interpreter and the `#!` line's own argument in `cmdline` when it starts a `#!`
+/// script ([`shebang_script_index`]). A process whose
+/// executable can't be read (another user's) counts as possible. A process that has exited does
+/// not count, and neither does one that runs another program and only names `target` among its
+/// other arguments, such as `tail -f <target>`.
+#[cfg(any(target_os = "linux", all(unix, test)))]
+fn match_process_images(target: &Path, processes: &[PathBuf]) -> Running {
+    use std::os::unix::ffi::OsStrExt;
+
+    let identity = file_identity(target);
+    let is_target = |path: &Path| path.starts_with(target) || identity.is_some() && file_identity(path) == identity;
+    let mut possible = false;
+    for process in processes {
+        let exe = process.join("exe");
+        let image = match std::fs::read_link(&exe) {
+            Ok(image) => image,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => {
+                possible = true;
+                continue;
+            }
+        };
+        if image.starts_with(target) || is_target(&exe) {
+            return Running::Confirmed(target.to_path_buf());
+        }
+        let Ok(cmdline) = std::fs::read(process.join("cmdline")) else { continue };
+        let cwd = std::fs::read_link(process.join("cwd")).ok();
+        // The script follows the interpreter and any argument retained from its `#!` line.
+        let runs_script = cmdline.split(|b| *b == 0).enumerate().skip(1).any(|(index, arg)| {
+            let script = PathBuf::from(std::ffi::OsStr::from_bytes(arg));
+            let script = match &cwd {
+                Some(cwd) if script.is_relative() => cwd.join(script),
+                _ => script,
+            };
+            !arg.is_empty() && is_target(&script) && shebang_script_index(&script, &image).is_some_and(|indices| indices.contains(&index))
+        });
+        if runs_script {
+            return Running::Confirmed(target.to_path_buf());
+        }
+    }
+    if possible { Running::Possible(program_name(target)) } else { Running::No }
+}
+
+/// Returns the script's possible argument indices when `image` matches its interpreter.
+#[cfg(any(target_os = "linux", all(unix, test)))]
+fn shebang_script_index(script: &Path, image: &Path) -> Option<std::ops::RangeInclusive<usize>> {
+    use std::os::unix::ffi::OsStrExt;
+
+    let mut start = [0; 256];
+    let read = std::io::Read::read(&mut std::fs::File::open(script).ok()?, &mut start).ok()?;
+    let line = start[..read].strip_prefix(b"#!")?;
+    let line = line.split(|b| *b == b'\n').next().unwrap_or_default();
+    let mut words = line.split(|b| *b == b' ' || *b == b'\t').filter(|word| !word.is_empty());
+    let interpreter = Path::new(std::ffi::OsStr::from_bytes(words.next()?));
+    let matches_image =
+        |program: &Path| image == program || file_identity(image).zip(file_identity(program)).is_some_and(|(image, program)| image == program);
+    let argument = words.next();
+    if interpreter.file_name().is_some_and(|name| name == "env") {
+        let matches_program = |word: &[u8]| {
+            let program = Path::new(std::ffi::OsStr::from_bytes(word));
+            if program.components().count() == 1 && !program.is_absolute() {
+                image.file_name() == Some(program.as_os_str()) || program.to_str().and_then(which).is_some_and(|resolved| matches_image(&resolved))
+            } else {
+                matches_image(program)
+            }
+        };
+        let first = argument?;
+        let mut arguments: Vec<&[u8]> = words.collect();
+        let split = if first == b"-S" || first == b"--split-string" {
+            true
+        } else if let Some(program) = first.strip_prefix(b"--split-string=").or_else(|| first.strip_prefix(b"-S")) {
+            arguments.insert(0, program);
+            true
+        } else {
+            arguments.insert(0, first);
+            false
+        };
+        let raw = line.trim_ascii_start().strip_prefix(interpreter.as_os_str().as_bytes())?.trim_ascii_start();
+        let split_string = if first == b"-S" || first == b"--split-string" {
+            raw.strip_prefix(first)?.trim_ascii_start()
+        } else {
+            raw.strip_prefix(b"--split-string=").or_else(|| raw.strip_prefix(b"-S")).unwrap_or_default()
+        };
+        if split
+            && let Some(arguments) = split_env_arguments(split_string)
+            && let Some(program) = arguments.first().filter(|program| !program.starts_with(b"-"))
+        {
+            return matches_program(program).then_some(arguments.len()..=arguments.len());
+        }
+        let simple = arguments.iter().all(|word| !word.iter().any(|byte| matches!(byte, b'\'' | b'"' | b'\\' | b'$' | b'#')));
+        if let Some(program) = arguments.first().filter(|program| !program.starts_with(b"-"))
+            && simple
+            && (split || arguments.len() == 1)
+        {
+            return matches_program(program).then_some(arguments.len()..=arguments.len());
+        }
+        return arguments.iter().any(|word| !word.starts_with(b"-") && matches_program(word)).then_some(1..=2);
+    }
+    let index = if argument.is_some() { 2 } else { 1 };
+    matches_image(interpreter).then_some(index..=index)
+}
+
+#[cfg(any(target_os = "linux", all(unix, test)))]
+fn split_env_arguments(line: &[u8]) -> Option<Vec<Vec<u8>>> {
+    let mut arguments = Vec::new();
+    let mut word = Vec::new();
+    let mut quote = None;
+    let mut started = false;
+    for &byte in line {
+        match byte {
+            b'\\' | b'$' | b'#' => return None,
+            b'\'' | b'"' if quote == Some(byte) => quote = None,
+            b'\'' | b'"' if quote.is_none() => {
+                quote = Some(byte);
+                started = true;
+            }
+            b' ' | b'\t' | b'\r' if quote.is_none() => {
+                if started {
+                    arguments.push(std::mem::take(&mut word));
+                    started = false;
+                }
+            }
+            _ => {
+                word.push(byte);
+                started = true;
+            }
+        }
+    }
+    if quote.is_some() {
+        return None;
+    }
+    if started {
+        arguments.push(word);
+    }
+    Some(arguments)
+}
+
+#[cfg(any(windows, test))]
+fn keep_running_program(names: &[String], program: &RunningProgram) -> bool {
+    program.path.is_some() || names.iter().any(|wanted| wanted.eq_ignore_ascii_case(&program.name))
+}
+
+/// The running programs whose file name is one of `names`, with each one's full path where
+/// Windows gives it (not for a program of another user or an elevated one). `None` when the
+/// process list can't be read.
+#[cfg(windows)]
+fn running_programs(names: &[String]) -> Option<Vec<RunningProgram>> {
+    use winsafe::{HPROCESS, HPROCESSLIST, co};
+    /// More processes than any Windows desktop runs; the list stops there.
+    const MAX_PROCESSES: usize = 65_536;
+    let mut list = HPROCESSLIST::CreateToolhelp32Snapshot(co::TH32CS::SNAPPROCESS, None).ok()?;
+    let mut out = Vec::new();
+    for entry in list.iter_processes().take(MAX_PROCESSES) {
+        let entry = entry.ok()?;
+        let name = entry.szExeFile();
+        let path = HPROCESS::OpenProcess(co::PROCESS::QUERY_LIMITED_INFORMATION, false, entry.th32ProcessID)
+            .ok()
+            .and_then(|process| process.QueryFullProcessImageName(co::PROCESS_NAME::WIN32).ok())
+            .map(PathBuf::from);
+        let program = RunningProgram { name, path };
+        if keep_running_program(names, &program) {
+            out.push(program);
+        }
+    }
+    Some(out)
+}
+
 fn windows_system_program(relative: &str) -> Result<PathBuf, String> {
     let root = std::env::var_os("SystemRoot")
         .filter(|root| !root.is_empty())
@@ -979,6 +1341,141 @@ mod tests {
         assert_eq!(which_in(&path, Some(dir.path()), "missing"), None);
     }
 
+    /// A process that only names the copy in its arguments runs another program, so it does not
+    /// stop an update; one that runs the copy, a program inside it or a hard link to it does.
+    #[test]
+    fn a_process_counts_only_when_it_runs_the_copy() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let copy = dir.path().join("PhotoCraft.AppImage");
+        std::fs::write(&copy, b"app").unwrap();
+        let tail = dir.path().join("tail");
+        std::fs::write(&tail, b"tail").unwrap();
+        let linked = dir.path().join("linked");
+        std::fs::hard_link(&copy, &linked).unwrap();
+        let bundle = dir.path().join("PhotoCraft");
+        std::fs::create_dir(&bundle).unwrap();
+        std::fs::write(bundle.join("photocraft"), b"app").unwrap();
+        let script = dir.path().join("photocraft.sh");
+        std::fs::write(&script, b"#!/bin/sh\nexec photocraft\n").unwrap();
+        // A stand-in for `/proc/<pid>`: `exe` links to the program, `cmdline` holds the arguments.
+        let process = |name: &str, exe: &Path, args: &[&Path]| {
+            let folder = dir.path().join(name);
+            std::fs::create_dir(&folder).unwrap();
+            std::os::unix::fs::symlink(exe, folder.join("exe")).unwrap();
+            let mut cmdline = Vec::new();
+            for arg in std::iter::once(exe).chain(args.iter().copied()) {
+                cmdline.extend_from_slice(arg.as_os_str().as_encoded_bytes());
+                cmdline.push(0);
+            }
+            std::fs::write(folder.join("cmdline"), cmdline).unwrap();
+            folder
+        };
+        let reads_the_copy = process("pid-tail", &tail, &[Path::new("-f"), &copy]);
+        let reads_the_script = process("pid-tail-script", &tail, &[Path::new("-f"), &script]);
+        let reads_script_operand = process("pid-tail-script-operand", &tail, &[&script]);
+        let runs_the_copy = process("pid-copy", &copy, &[]);
+        let runs_a_link = process("pid-linked", &linked, &[]);
+        let runs_inside = process("pid-inside", &bundle.join("photocraft"), &[]);
+        let runs_the_script = process("pid-script", Path::new("/bin/sh"), &[&script]);
+        let exited = dir.path().join("pid-exited");
+        let unreadable = dir.path().join("pid-unreadable");
+        std::fs::create_dir(&unreadable).unwrap();
+        // A regular file in place of the link stands for an executable that can't be read.
+        std::fs::write(unreadable.join("exe"), b"").unwrap();
+
+        assert_eq!(match_process_images(&copy, std::slice::from_ref(&reads_the_copy)), Running::No);
+        assert_eq!(match_process_images(&copy, &[exited, reads_the_copy.clone()]), Running::No);
+        assert_eq!(match_process_images(&copy, &[reads_the_copy.clone(), runs_the_copy]), Running::Confirmed(copy.clone()));
+        assert_eq!(match_process_images(&copy, &[runs_a_link]), Running::Confirmed(copy.clone()));
+        assert_eq!(match_process_images(&bundle, &[reads_the_copy, runs_inside]), Running::Confirmed(bundle.clone()));
+        assert_eq!(match_process_images(&script, &[reads_the_script]), Running::No);
+        assert_eq!(match_process_images(&script, &[reads_script_operand]), Running::No);
+        assert_eq!(match_process_images(&script, &[runs_the_script]), Running::Confirmed(script.clone()));
+        // `#!/bin/sh -e` puts `-e` between the interpreter and the script.
+        let strict = dir.path().join("strict.sh");
+        std::fs::write(&strict, b"#!/bin/sh -e\nexec photocraft\n").unwrap();
+        let runs_strict = process("pid-strict", Path::new("/bin/sh"), &[Path::new("-e"), &strict]);
+        assert_eq!(match_process_images(&strict, &[runs_strict]), Running::Confirmed(strict.clone()));
+        let reads_strict = process("pid-tail-strict", &tail, &[&strict]);
+        assert_eq!(match_process_images(&strict, &[reads_strict]), Running::No);
+        let env_script = dir.path().join("env.sh");
+        std::fs::write(&env_script, b"#!/usr/bin/env sh\nexec photocraft\n").unwrap();
+        let runs_env_script = process("pid-env-script", Path::new("/bin/sh"), &[&env_script]);
+        assert_eq!(match_process_images(&env_script, &[runs_env_script]), Running::Confirmed(env_script.clone()));
+        let reads_env_script = process("pid-tail-env-script", &tail, &[&env_script]);
+        assert_eq!(match_process_images(&env_script, &[reads_env_script]), Running::No);
+        for (case, shebang, flags) in [
+            ("split-short", "#!/usr/bin/env -S python3 -u", vec!["-u"]),
+            ("split-long", "#!/usr/bin/env --split-string python3 -u", vec!["-u"]),
+            ("split-equals", "#!/usr/bin/env --split-string=python3 -u", vec!["-u"]),
+            ("split-attached", "#!/usr/bin/env -Spython3 -u", vec!["-u"]),
+            ("split-many", "#!/usr/bin/env -S python3 -u -B", vec!["-u", "-B"]),
+            ("split-quoted", "#!/usr/bin/env -S python3 \"-u\" \"-B\"", vec!["-u", "-B"]),
+            ("split-single-quotes", "#!/usr/bin/env -S 'python3' '-u' '-B'", vec!["-u", "-B"]),
+            ("split-quoted-space", "#!/usr/bin/env -S python3 \"two words\" -B", vec!["two words", "-B"]),
+            ("split-quoted-empty", "#!/usr/bin/env -S python3 '' -B", vec!["", "-B"]),
+            ("split-no-flags", "#!/usr/bin/env -S python3", vec![]),
+            ("env-option", "#!/usr/bin/env -i python3", vec![]),
+            ("env-options", "#!/usr/bin/env -i -S python3 -u", vec!["-u"]),
+            ("env-unset", "#!/usr/bin/env --unset=PYTHONPATH python3", vec![]),
+        ] {
+            let script = dir.path().join(format!("{case}.py"));
+            std::fs::write(&script, format!("{shebang}\nprint('app')\n")).unwrap();
+            let mut args: Vec<&Path> = flags.iter().map(Path::new).collect();
+            args.push(&script);
+            let runs_script = process(&format!("pid-{case}"), Path::new("/usr/bin/python3"), &args);
+            assert_eq!(match_process_images(&script, &[runs_script]), Running::Confirmed(script.clone()), "{case}");
+            let reads_script = process(&format!("pid-tail-{case}"), &tail, &[Path::new("-f"), &script]);
+            assert_eq!(match_process_images(&script, &[reads_script]), Running::No, "{case}");
+            if !flags.is_empty() && shebang.contains("env -S ") {
+                let wrong_index = process(&format!("pid-wrong-index-{case}"), Path::new("/usr/bin/python3"), &[&script]);
+                assert_eq!(match_process_images(&script, &[wrong_index]), Running::No, "{case}");
+            }
+        }
+        let raw_script = dir.path().join(std::ffi::OsStr::from_bytes(b"photo\xff.sh"));
+        std::fs::write(&raw_script, b"#!/bin/sh\n").unwrap();
+        let runs_raw = process("pid-raw", Path::new("/bin/sh"), &[&raw_script]);
+        assert_eq!(match_process_images(&raw_script, &[runs_raw]), Running::Confirmed(raw_script.clone()));
+        let reads_raw = process("pid-tail-raw", &tail, &[&raw_script]);
+        assert_eq!(match_process_images(&raw_script, &[reads_raw]), Running::No);
+        assert_eq!(match_process_images(&copy, &[unreadable]), Running::Possible("PhotoCraft.AppImage".into()));
+    }
+
+    /// A `#!` script started as the copy runs under its interpreter, and `tail -f` on the copy runs
+    /// another program: only the script stops an update.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_running_script_copy_is_found_and_a_reader_of_it_is_not() {
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let copy = dir.path().join("photocraft");
+        std::fs::write(&copy, b"#!/bin/sh\nprintf 'ready\\n'\nread line\n").unwrap();
+        std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let start = |cmd: &mut std::process::Command| {
+            let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+            let mut ready = String::new();
+            BufReader::new(child.stdout.take().unwrap()).read_line(&mut ready).unwrap();
+            assert_eq!(ready, "ready\n");
+            RunningProbe(child)
+        };
+        {
+            let _reader = start(command("/bin/sh").args(["-c", "printf 'ready\\n'; read line", "sh"]).arg(&copy));
+            assert_eq!(app_running(std::slice::from_ref(&copy)), Running::No);
+        }
+        let _script = start(&mut command(&copy));
+        assert_eq!(app_running(std::slice::from_ref(&copy)), Running::Confirmed(copy.clone()));
+
+        let raw_copy = dir.path().join(std::ffi::OsStr::from_bytes(b"photo\xffcraft"));
+        std::fs::write(&raw_copy, b"#!/bin/sh\nprintf 'ready\\n'\nread line\n").unwrap();
+        std::fs::set_permissions(&raw_copy, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let _raw_script = start(&mut command(&raw_copy));
+        assert_eq!(app_running(std::slice::from_ref(&raw_copy)), Running::Confirmed(raw_copy.clone()));
+    }
+
     struct RunningProbe(Child);
 
     impl RunningProbe {
@@ -1020,6 +1517,232 @@ mod tests {
             let _probe = RunningProbe::start(&actual);
             assert_eq!(is_running(Path::new(&requested)), expected, "{requested}");
         }
+    }
+}
+
+#[cfg(test)]
+mod running_tests {
+    use super::*;
+
+    #[test]
+    fn an_executable_path_that_does_not_exist_is_not_confirmed() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("photocraft.exe");
+        assert!(!same_program(&missing, &missing));
+    }
+
+    #[test]
+    fn a_matching_reported_path_with_unreadable_identity_is_possible() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photocraft.exe");
+        let programs = [RunningProgram { name: "photocraft.exe".into(), path: Some(path.clone()) }];
+        assert_eq!(match_running(&[path], &programs), Running::Possible("photocraft.exe".into()));
+    }
+
+    /// Windows compares names without case for non-ASCII letters too.
+    #[test]
+    fn an_unreadable_path_or_name_matches_without_case_beyond_ascii() {
+        let target = PathBuf::from(r"C:\Équipe\Photocraft.exe");
+        let by_path = [RunningProgram { name: "photocraft.exe".into(), path: Some(PathBuf::from(r"c:\équipe\photocraft.exe")) }];
+        assert_eq!(match_running(std::slice::from_ref(&target), &by_path), Running::Possible("photocraft.exe".into()));
+        let named = PathBuf::from(r"C:\Apps\Éditeur.exe");
+        let by_name = [RunningProgram { name: "éditeur.exe".into(), path: None }];
+        assert_eq!(match_running(&[named], &by_name), Running::Possible("éditeur.exe".into()));
+        let other = [RunningProgram { name: "photocraft.exe".into(), path: Some(PathBuf::from(r"c:\equipe\photocraft.exe")) }];
+        assert_eq!(match_running(&[target], &other), Running::No);
+        let deseret = [RunningProgram { name: "a.exe".into(), path: Some(PathBuf::from("C:\\\u{10428}\\a.exe")) }];
+        assert_eq!(match_running(&[PathBuf::from("C:\\\u{10400}\\a.exe")], &deseret), Running::No);
+        let dotless = [RunningProgram { name: "F\u{131}lmCraft.exe".into(), path: None }];
+        assert_eq!(match_running(&[PathBuf::from(r"C:\Apps\FilmCraft.exe")], &dotless), Running::No);
+    }
+
+    #[test]
+    fn hardlinked_executable_paths_identify_the_same_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("photocraft.exe");
+        let alias = dir.path().join("other.exe");
+        std::fs::write(&source, b"program").unwrap();
+        std::fs::hard_link(&source, &alias).unwrap();
+        assert!(same_program(&source, &alias));
+    }
+
+    #[test]
+    fn matching_opens_each_target_and_each_process_image_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let targets: Vec<_> = ["photocraft.exe", "photocraft-cli.exe", "helper.exe"]
+            .iter()
+            .map(|name| {
+                let path = dir.path().join(name);
+                std::fs::write(&path, name.as_bytes()).unwrap();
+                path
+            })
+            .collect();
+        let programs: Vec<_> = (0..4)
+            .map(|index| {
+                let path = dir.path().join(format!("other-{index}.exe"));
+                std::fs::write(&path, b"other").unwrap();
+                RunningProgram { name: format!("other-{index}.exe"), path: Some(path) }
+            })
+            .collect();
+        IDENTITY_READS.with(|reads| reads.set(0));
+        assert_eq!(match_running(&targets, &programs), Running::No);
+        assert_eq!(IDENTITY_READS.with(std::cell::Cell::get), targets.len() + programs.len());
+    }
+
+    #[test]
+    fn a_known_process_image_is_kept_when_its_name_differs() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("photocraft.exe");
+        let alias = dir.path().join("other.exe");
+        std::fs::write(&source, b"program").unwrap();
+        std::fs::hard_link(&source, &alias).unwrap();
+        let program = RunningProgram { name: "other.exe".into(), path: Some(alias) };
+        let programs: Vec<_> = std::iter::once(program).filter(|program| keep_running_program(&["photocraft.exe".into()], program)).collect();
+        assert_eq!(match_running(&[source], &programs), Running::Confirmed(dir.path().join("photocraft.exe")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn enumeration_matches_a_running_hardlink_and_rejects_a_distinct_copy() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::process::{Child, Stdio};
+
+        if std::env::var_os("CRAFT_RUNNING_IMAGE_FIXTURE").is_some() {
+            std::io::stdout().write_all(b"\nready\n").unwrap();
+            std::io::stdout().flush().unwrap();
+            std::io::stdin().read_exact(&mut [0]).unwrap();
+            return;
+        }
+
+        struct Probe(Child);
+        impl Drop for Probe {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let start = |path: &Path| {
+            let mut child = Probe(
+                command(path)
+                    .args(["--exact", "process::running_tests::enumeration_matches_a_running_hardlink_and_rejects_a_distinct_copy", "--nocapture"])
+                    .env("CRAFT_RUNNING_IMAGE_FIXTURE", "1")
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .unwrap(),
+            );
+            let mut output = BufReader::new(child.0.stdout.as_mut().unwrap());
+            let mut line = String::new();
+            loop {
+                line.clear();
+                assert!(output.read_line(&mut line).unwrap() > 0, "fixture exited before readiness");
+                if line.trim_end() == "ready" {
+                    break;
+                }
+            }
+            child
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("probe.exe");
+        let alias = dir.path().join("other.exe");
+        let other_dir = dir.path().join("separate");
+        std::fs::create_dir(&other_dir).unwrap();
+        let distinct = other_dir.join("probe.exe");
+        let executable = std::env::current_exe().unwrap();
+        std::fs::copy(&executable, &source).unwrap();
+        std::fs::copy(&executable, &distinct).unwrap();
+        std::fs::hard_link(&source, &alias).unwrap();
+        let active = start(&alias);
+        assert_eq!(
+            match_running(std::slice::from_ref(&source), &running_programs(&["probe.exe".into()]).unwrap()),
+            Running::Confirmed(source.clone())
+        );
+        drop(active);
+        let _distinct = start(&distinct);
+        assert_eq!(match_running(&[source], &running_programs(&["probe.exe".into()]).unwrap()), Running::No);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn distinct_case_sensitive_executable_paths_are_not_confirmed() {
+        let dir = tempfile::tempdir().unwrap();
+        let lower = dir.path().join("craft");
+        let upper = dir.path().join("Craft");
+        std::fs::create_dir(&lower).unwrap();
+        if let Err(error) = std::fs::create_dir(&upper) {
+            assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+            return;
+        }
+        let lower = lower.join("photocraft.exe");
+        let upper = upper.join("photocraft.exe");
+        std::fs::write(&lower, b"one").unwrap();
+        std::fs::write(&upper, b"two").unwrap();
+        assert!(!same_program(&lower, &upper));
+    }
+
+    fn targets() -> (tempfile::TempDir, Vec<PathBuf>) {
+        let dir = tempfile::tempdir().unwrap();
+        let targets = vec![dir.path().join("photocraft.exe"), dir.path().join("photocraft-cli.exe")];
+        for path in &targets {
+            std::fs::write(path, b"program").unwrap();
+        }
+        (dir, targets)
+    }
+
+    fn program(name: &str, path: Option<&str>) -> RunningProgram {
+        RunningProgram { name: name.into(), path: path.map(PathBuf::from) }
+    }
+
+    #[test]
+    fn the_installed_app_or_its_command_line_tool_is_confirmed_by_path() {
+        let (_dir, targets) = targets();
+        let gui = [program("photocraft.exe", Some(&targets[0].to_string_lossy()))];
+        assert_eq!(match_running(&targets, &gui), Running::Confirmed(targets[0].clone()));
+        #[cfg(windows)]
+        let cli_path = PathBuf::from(format!(r"\\?\{}", targets[1].display()).to_uppercase());
+        #[cfg(not(windows))]
+        let cli_path = targets[1].clone();
+        let cli = [program("photocraft-cli.exe", Some(&cli_path.to_string_lossy()))];
+        assert_eq!(match_running(&targets, &cli), Running::Confirmed(targets[1].clone()));
+    }
+
+    #[test]
+    fn another_copy_with_the_same_name_is_not_this_one() {
+        let (_dir, targets) = targets();
+        let other =
+            [program("photocraft.exe", Some(r"D:\Portable\PhotoCraft\photocraft.exe")), program("notepad.exe", Some(r"C:\Windows\notepad.exe"))];
+        assert_eq!(match_running(&targets, &other), Running::No);
+        assert_eq!(match_running(&targets, &[]), Running::No);
+    }
+
+    #[test]
+    fn a_name_without_a_path_is_only_possible_and_a_confirmed_match_wins() {
+        let (_dir, targets) = targets();
+        let unknown = [program("PhotoCraft-CLI.exe", None)];
+        assert_eq!(match_running(&targets, &unknown), Running::Possible("PhotoCraft-CLI.exe".into()));
+        let both = [program("photocraft.exe", None), program("photocraft.exe", Some(&targets[0].to_string_lossy()))];
+        assert_eq!(match_running(&targets, &both), Running::Confirmed(targets[0].clone()));
+        let slashed = [PathBuf::from("C:/Apps/PhotoCraft/photocraft.exe")];
+        assert_eq!(match_running(&slashed, &[program("PHOTOCRAFT.EXE", None)]), Running::Possible("PHOTOCRAFT.EXE".into()));
+    }
+
+    #[test]
+    fn a_program_reached_through_a_link_is_the_installed_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("PhotoCraft");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("photocraft.exe"), b"program").unwrap();
+        let link = dir.path().join("Linked");
+        #[cfg(windows)]
+        assert!(std::process::Command::new("cmd.exe").args(["/C", "mklink", "/J"]).arg(&link).arg(&folder).status().unwrap().success());
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&folder, &link).unwrap();
+        let installed = vec![link.join("photocraft.exe")];
+        let running = [program("photocraft.exe", Some(&folder.join("photocraft.exe").to_string_lossy()))];
+        assert_eq!(match_running(&installed, &running), Running::Confirmed(installed[0].clone()));
+        let missing = [program("photocraft.exe", Some(&dir.path().join("Other").join("photocraft.exe").to_string_lossy()))];
+        assert_eq!(match_running(&installed, &missing), Running::No);
     }
 }
 

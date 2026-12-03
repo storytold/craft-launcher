@@ -85,6 +85,14 @@ pub enum Command {
     Cancel {
         app: String,
     },
+    /// Throw away the paused or kept download that the report numbered `download`
+    /// ([`PausedDownload::id`]) showed, and not a file reported after it. Does nothing while a job
+    /// runs for the app. Always answered with [`Event::DownloadDiscarded`], whose `deleted` is
+    /// true only after the installer and its selected partial file are absent.
+    Discard {
+        app: String,
+        download: u64,
+    },
     /// Download the newer ArtCraft Launcher, put it in place and restart into it.
     UpdateLauncher,
     /// Fetch the pictures of an app's details page (`core::details`), one [`Event::Screenshot`]
@@ -239,6 +247,9 @@ pub struct PausedDownload {
     pub done: u64,
     /// 0 when unknown.
     pub total: u64,
+    /// The file this report shows, for [`Command::Discard`]. Each report of a file gets a new
+    /// number; 0 names no file.
+    pub id: u64,
 }
 
 /// The `JobFinished` error a paused job ends with (not a failure).
@@ -252,6 +263,38 @@ pub const CANCELLED: &str = "cancelled";
 /// The `JobFinished` error of an install whose system prompt (password, Windows Installer) the
 /// user dismissed after the download finished (not a failure).
 pub const INSTALL_CANCELLED: &str = "install cancelled";
+
+/// What stopped an install or update, as the app's card names it until the next try.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Blocker {
+    /// The installed app or its command-line tool is running from the installed copy.
+    AppOpen,
+    /// A program with the file name of the app or its command-line tool is running, and its
+    /// location couldn't be read, so it may be another copy.
+    MaybeAppOpen,
+    /// Another Windows Installer installation is in progress (Windows Installer error 1618).
+    InstallerBusy,
+    /// Another program has a file of the app open (Windows error 32).
+    FileInUse,
+    /// Windows denied access to a file of the app (Windows error 5).
+    AccessDenied,
+    /// The Windows Installer stopped with an error that names no cause (1603 and others).
+    InstallerFailed,
+    /// One of the package's launch conditions failed, so the Windows Installer changed nothing
+    /// (error 1603, named by its log). The details hold the condition's message.
+    InstallerCondition,
+    /// The Windows Installer's cached copy of the installed version's package is missing, so it
+    /// can't remove that version to install the new one (error 1603, named by its log).
+    CachedPackageMissing,
+}
+
+/// Why an install or update stopped: the cause, and the raw details (error code, file, program
+/// and installer log, separated by ` · `).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstallFailure {
+    pub blocker: Blocker,
+    pub details: String,
+}
 
 /// Whether a `JobFinished` error means the job paused rather than failed: the download is kept
 /// and Resume sends the request that started the job again ([`Command::InstallChosen`] included,
@@ -342,12 +385,26 @@ pub enum Event {
     Paused {
         app: String,
         download: Option<PausedDownload>,
+        /// The release tag of a paused request by name, when the paused download belongs to one.
+        chosen: Option<String>,
     },
     /// Whether a finished download is waiting because its install step failed; `Install` checks
     /// it again and goes straight to installing.
     ReadyToInstall {
         app: String,
         ready: bool,
+        /// The report ID for `Command::Discard`; 0 names no file.
+        id: u64,
+    },
+    /// The answer to `Command::Discard`. `download` is the report ID it named. `deleted` is true when
+    /// the selected installer and its partial file are both gone afterwards. It is false otherwise:
+    /// a job runs for the app, the ID no longer names a shown download, or one of the two files is
+    /// still there (the partial may have been deleted while a finished installer of another size
+    /// at the same path was kept).
+    DownloadDiscarded {
+        app: String,
+        download: u64,
+        deleted: bool,
     },
     /// Whether installing `app`'s latest release over the installed copy would go ahead: the copy
     /// isn't one the launcher leaves to whatever installed it (a system binary, a repository
@@ -367,6 +424,21 @@ pub enum Event {
     Occupied {
         app: String,
         path: String,
+    },
+    /// What stopped an install or update job, sent just before its `JobFinished`. `None` when the
+    /// job finished, or stopped for a reason the card doesn't keep (a download error, a pause).
+    Blocked {
+        app: String,
+        failure: Option<InstallFailure>,
+    },
+    /// The result of an install attempt for one release. `named` is true when the attempt was a
+    /// [`Command::InstallChosen`].
+    BlockedForRelease {
+        app: String,
+        release: Release,
+        named: bool,
+        retry_allowed: Option<bool>,
+        failure: Option<InstallFailure>,
     },
     /// Going back from the installed `installed` (a version with no release of its own) to
     /// `chosen` stopped before changing anything: if it fails, only `fallback`, a published
@@ -389,6 +461,8 @@ pub enum Event {
         app: String,
         operation: NightlyOperation,
         result: Result<String, String>,
+        /// What stopped a failed job, for its details.
+        failure: Option<InstallFailure>,
     },
     /// The request never acquired a reservation and does not own progress.
     NightlyJobRefused {

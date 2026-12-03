@@ -9,8 +9,8 @@ use artcraft_launcher_core::catalog::{LAUNCHER, LAUNCHER_ID};
 use artcraft_launcher_core::feed::{Feed, FeedAnswer};
 use artcraft_launcher_core::platform::{Arch, Os, Platform, pick_asset};
 use artcraft_launcher_core::protocol::{
-    Backend, BackendOptions, CANCELLED, Capabilities, Command, Event, INSTALL_CANCELLED, JobPhase, LatestRelease, NightlyOperation, Origin,
-    PAUSED_BY_CONNECTION, PausedDownload, Source, VersionTrack, is_paused,
+    Backend, BackendOptions, CANCELLED, Capabilities, Command, Event, INSTALL_CANCELLED, InstallFailure, JobPhase, LatestRelease, NightlyOperation,
+    Origin, PAUSED_BY_CONNECTION, PausedDownload, Source, VersionTrack, is_paused,
 };
 use artcraft_launcher_core::release::{Asset, Priority, Release, ReleaseQuery};
 use artcraft_launcher_core::{CraftApp, Installed, PackageKind, version};
@@ -60,6 +60,42 @@ struct DownloadSize {
     plan: Option<(PackageKind, u64)>,
     // Last reported target, independent of the cached plan revision.
     target: Option<(std::path::PathBuf, u64)>,
+    /// The files the last [`SHOWN_DOWNLOADS`] reports showed, by [`PausedDownload::id`], newest
+    /// last, for [`Command::Discard`].
+    shown: std::collections::VecDeque<(u64, (std::path::PathBuf, u64))>,
+}
+
+/// How many reported downloads an app keeps for [`Command::Discard`]: a card can be a few reports
+/// behind the backend.
+const SHOWN_DOWNLOADS: usize = 8;
+
+/// Deletes the download `dest` of `size` bytes: its partial file and, when finished, the file.
+/// With `exact` ([`Command::Discard`]) the finished file is deleted only when it has `size` bytes,
+/// so a stale card does not delete a newer file of another size at the same path.
+fn discard_shown(dest: &std::path::Path, size: u64, exact: bool) {
+    #[cfg(test)]
+    tests::observe_discard();
+
+    if !exact || http::finished(dest, size) || !dest.exists() {
+        http::discard(dest, size);
+    } else {
+        let _ = std::fs::remove_file(http::part_path(dest, size));
+    }
+}
+
+/// The number of the next reported download ([`PausedDownload::id`]); 0 names no file.
+static NEXT_DOWNLOAD_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// One planning result of [`report_partial`]: the planned format and size, the file it is kept
+/// in, how much of it is here, the paused release chosen by name it comes from, and whether it is
+/// ready to install.
+#[derive(Default)]
+struct DownloadReport {
+    plan: Option<(PackageKind, u64)>,
+    target: Option<(std::path::PathBuf, u64)>,
+    download: Option<PausedDownload>,
+    chosen: Option<String>,
+    ready: bool,
 }
 
 impl DownloadSize {
@@ -146,6 +182,8 @@ struct Shared {
     system: Mutex<Option<(Instant, install::SystemKinds)>>,
     waker: Waker,
     latest: Mutex<HashMap<String, Release>>,
+    /// The release and download kept by a paused install of a release chosen by name.
+    paused_named: Mutex<HashMap<String, PausedNamed>>,
     nightly_verified: Mutex<HashMap<String, crate::nightly::VerifiedRelease>>,
     nightly_listings: Mutex<HashMap<String, crate::nightly_lookup::Listing>>,
     nightly_state: Mutex<crate::nightly_lookup::State>,
@@ -231,16 +269,38 @@ struct JobGuard {
 }
 
 impl JobGuard {
-    fn finish_nightly(mut self, operation: NightlyOperation, result: Result<String, String>) {
+    fn finish_nightly(mut self, operation: NightlyOperation, result: Result<String, String>, failure: Option<InstallFailure>) {
         let shared = self.shared.clone();
-        self.completion = Some(Event::NightlyJobFinished { app: self.app_id.clone(), operation, result });
+        self.completion = Some(Event::NightlyJobFinished { app: self.app_id.clone(), operation, result, failure });
         drop(self);
         (shared.waker)();
     }
 }
 
+impl JobGuard {
+    /// Queues the job's last events and frees its slot in one hold of the admission lock, so an
+    /// attempt admitted after it cannot queue an event ahead of them. The UI is woken afterwards.
+    fn finish(mut self, events: impl IntoIterator<Item = Event>) {
+        let app_id = std::mem::take(&mut self.app_id);
+        {
+            let _reporting = self.shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut process = self.shared.lifecycle.jobs.lock().unwrap_or_else(PoisonError::into_inner);
+            self.shared.events.lock().unwrap_or_else(PoisonError::into_inner).extend(events);
+            self.shared.jobs.lock().unwrap_or_else(PoisonError::into_inner).remove(&app_id);
+            process.remove(&self.shared.job_key(&app_id));
+            #[cfg(test)]
+            tests::note_slot_freed(&self.shared, &app_id);
+        }
+        (self.shared.waker)();
+    }
+}
+
 impl Drop for JobGuard {
     fn drop(&mut self) {
+        // `finish` already freed the slot.
+        if self.app_id.is_empty() {
+            return;
+        }
         let _reporting = self.shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
         let mut process = self.shared.lifecycle.jobs.lock().unwrap_or_else(PoisonError::into_inner);
         let mut jobs = self.shared.jobs.lock().unwrap_or_else(PoisonError::into_inner);
@@ -258,6 +318,9 @@ impl Drop for JobGuard {
                 }
             });
         }
+        drop(events);
+        #[cfg(test)]
+        tests::note_slot_freed(&self.shared, &self.app_id);
     }
 }
 
@@ -279,7 +342,7 @@ impl Shared {
         if self.lifecycle.restarting.load(Ordering::SeqCst) {
             return Admission::Restarting;
         }
-        if self.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
+        {
             let mut revisions = self.lifecycle.revisions.lock().unwrap_or_else(PoisonError::into_inner);
             let revision = revisions.entry(key.clone()).or_default();
             *revision = revision.wrapping_add(1);
@@ -304,7 +367,34 @@ impl Shared {
                 Some(i) => installed.insert(app.to_string(), i.clone()),
                 None => installed.remove(app),
             };
+            // The UI forgets a paused request by name when the copy changes, so the backend
+            // forgets its download too.
+            self.paused_named.lock().unwrap_or_else(PoisonError::into_inner).remove(app);
             self.invalidate_download_size(app);
+        }
+    }
+
+    fn forget_finished_named_download(&self, app: &str, succeeded: bool) {
+        let mut paused = self.paused_named.lock().unwrap_or_else(PoisonError::into_inner);
+        if succeeded || paused.get(app).is_some_and(|record| !http::part_path(&record.file, record.size).exists()) {
+            paused.remove(app);
+        }
+    }
+
+    /// `planned` lists every file and published size the canceled job could have resumed: its
+    /// package and, for a downgrade, the package it would put back.
+    fn discard_canceled_named_download(&self, app: &str, planned: &[(std::path::PathBuf, u64)], transfer: Option<&(std::path::PathBuf, u64)>) {
+        let mut paused = self.paused_named.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(record) = paused.get(app)
+            && planned.iter().chain(transfer).any(|(file, size)| *file == record.file && *size == record.size)
+        {
+            http::discard(&record.file, record.size);
+            // A file that could not be deleted keeps its record, so it can still be resumed or discarded.
+            if matches!(http::part_path(&record.file, record.size).try_exists(), Ok(false)) && matches!(record.file.try_exists(), Ok(false)) {
+                let file = record.file.clone();
+                paused.remove(app);
+                self.forget_shown(app, &file);
+            }
         }
     }
 
@@ -316,25 +406,30 @@ impl Shared {
         self.download_sizes.lock().unwrap_or_else(PoisonError::into_inner).entry(app.to_string()).or_default().revision
     }
 
-    fn report_download(
-        &self,
-        app: &str,
-        revision: u64,
-        plan: Option<(PackageKind, u64)>,
-        target: Option<(std::path::PathBuf, u64)>,
-        download: Option<PausedDownload>,
-        ready: bool,
-    ) -> bool {
+    fn report_download(&self, app: &str, revision: u64, report: DownloadReport) -> bool {
+        let DownloadReport { plan, target, download, chosen, ready } = report;
         {
             let mut sizes = self.download_sizes.lock().unwrap_or_else(PoisonError::into_inner);
             let Some(cached) = sizes.get_mut(app).filter(|cached| cached.revision == revision) else {
                 return false;
             };
             cached.plan = plan;
+            let id = match &target {
+                Some(file) if download.is_some() || ready => {
+                    let id = NEXT_DOWNLOAD_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if cached.shown.len() == SHOWN_DOWNLOADS {
+                        cached.shown.pop_front();
+                    }
+                    cached.shown.push_back((id, file.clone()));
+                    id
+                }
+                _ => 0,
+            };
+            let download = download.map(|download| PausedDownload { id, ..download });
             cached.target = target;
             let mut events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
-            events.push(Event::Paused { app: app.to_string(), download });
-            events.push(Event::ReadyToInstall { app: app.to_string(), ready });
+            events.push(Event::Paused { app: app.to_string(), download, chosen });
+            events.push(Event::ReadyToInstall { app: app.to_string(), ready, id: if ready { id } else { 0 } });
         }
         (self.waker)();
         true
@@ -344,27 +439,48 @@ impl Shared {
         self.lifecycle.revisions.lock().unwrap_or_else(PoisonError::into_inner).get(&self.job_key(app)).copied().unwrap_or_default()
     }
 
-    fn cancel_reported_download(&self, app: &str, target: (std::path::PathBuf, u64), generation: u64) {
+    /// Forgets every report ID for `file`, across all reported sizes.
+    fn forget_shown(&self, app: &str, file: &std::path::Path) {
+        if let Some(cached) = self.download_sizes.lock().unwrap_or_else(PoisonError::into_inner).get_mut(app) {
+            cached.shown.retain(|(_, (shown, _))| shown != file);
+            cached.invalidate();
+        }
+    }
+
+    fn forget_shown_download(&self, app: &str, target: &(std::path::PathBuf, u64)) {
+        if let Some(cached) = self.download_sizes.lock().unwrap_or_else(PoisonError::into_inner).get_mut(app) {
+            cached.shown.retain(|(_, shown)| shown != target);
+            cached.invalidate();
+        }
+    }
+
+    /// `exact`: see [`discard_shown`].
+    fn cancel_reported_download(&self, app: &str, target: (std::path::PathBuf, u64), generation: u64, exact: bool) -> bool {
         // Serialize with report_partial so it cannot inspect a file before deletion and
         // publish that stale result afterward. Never delete a newly reserved job's file.
         let _planning = self.planning.lock().unwrap_or_else(PoisonError::into_inner);
         let process = self.lifecycle.jobs.lock().unwrap_or_else(PoisonError::into_inner);
         let jobs = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
         if jobs.contains_key(app) || process.contains_key(&self.job_key(app)) || self.job_revision(app) != generation {
-            return;
+            return false;
         }
-        http::discard(&target.0, target.1);
+        discard_shown(&target.0, target.1, exact);
+        if exact {
+            self.forget_shown_download(app, &target);
+        } else {
+            self.forget_shown(app, &target.0);
+        }
         {
             let mut sizes = self.download_sizes.lock().unwrap_or_else(PoisonError::into_inner);
-            let Some(cached) = sizes.get_mut(app).filter(|cached| cached.target.as_ref() == Some(&target)) else {
-                return;
-            };
-            cached.target = None;
-            let mut events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
-            events.push(Event::Paused { app: app.to_string(), download: None });
-            events.push(Event::ReadyToInstall { app: app.to_string(), ready: false });
+            if let Some(cached) = sizes.get_mut(app).filter(|cached| cached.target.as_ref() == Some(&target)) {
+                cached.target = None;
+                let mut events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
+                events.push(Event::Paused { app: app.to_string(), download: None, chosen: None });
+                events.push(Event::ReadyToInstall { app: app.to_string(), ready: false, id: 0 });
+            }
         }
         (self.waker)();
+        matches!(target.0.try_exists(), Ok(false)) && matches!(http::part_path(&target.0, target.1).try_exists(), Ok(false))
     }
 
     /// What this system can install, asked again at most once a [`SYSTEM_KINDS_FOR`]: inside the
@@ -564,6 +680,7 @@ impl NativeBackend {
             planning: Mutex::new(()),
             waker,
             latest: Mutex::new(HashMap::new()),
+            paused_named: Mutex::new(HashMap::new()),
             nightly_verified: Mutex::new(HashMap::new()),
             nightly_listings: Mutex::new(HashMap::new()),
             nightly_state: Mutex::new(if channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
@@ -1325,6 +1442,9 @@ impl NativeBackend {
                 let job = job;
                 let existing = shared.installed.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
                 let record = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).apps.get(app.id).cloned();
+                // What stopped an install, for the app's card.
+                let mut failure = None;
+                let mut attempted_release = None;
                 let result = if let Work::Launch(args) = &work {
                     run_nightly_launch(app, &shared, &paths, platform, &stop, args)
                 } else if uninstall && shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
@@ -1366,6 +1486,8 @@ impl NativeBackend {
                         &stop,
                         approved,
                         source.as_deref(),
+                        &mut failure,
+                        &mut attempted_release,
                         batch,
                         place,
                         by_name,
@@ -1386,7 +1508,7 @@ impl NativeBackend {
                     shared.host.detect(app, &manifest, &shared.host.snapshot())
                 };
                 // One installer call can cover several apps, and fail after some of them went in.
-                let latest = shared.latest.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
+                let latest = attempted_release.clone().or_else(|| shared.latest.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned());
                 let result = match (result, latest) {
                     (Err(e), Some(release))
                         if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable
@@ -1400,14 +1522,53 @@ impl NativeBackend {
                 };
                 // The manifest may change the package plan even when detection finds the same copy.
                 shared.invalidate_download_size(app.id);
+                let retry_choice = match &work {
+                    Work::Chosen(chosen) => Some(chosen),
+                    _ => None,
+                };
+                let retry_options = chosen_options(&options, app, retry_choice);
+                let retry_allowed = attempted_release.as_ref().map(|release| match repository_update(app, found.as_ref(), &options) {
+                    Some(update) => update.is_ok(),
+                    None => install_plan(
+                        app,
+                        Some(release.clone()),
+                        platform,
+                        &retry_options,
+                        (found.as_ref(), manifest.apps.get(app.id)),
+                        Asking::Answer(&shared.last_system_kinds()),
+                    )
+                    .is_ok(),
+                });
                 publish_detected(app, found, &shared, platform);
+                // Successful installs forget the paused download, including an install found
+                // by detection after the installer returned an error.
+                if !uninstall && !launching && result.is_ok() {
+                    shared.paused_named.lock().unwrap_or_else(PoisonError::into_inner).remove(app.id);
+                }
                 report_partial(app, &shared, &paths, platform);
                 if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
-                    job.finish_nightly(work.nightly_operation(), result);
-                } else {
-                    drop(job);
-                    shared.emit(Event::JobFinished { app: app.id.to_string(), result });
+                    let failure = failure.filter(|_| result.is_err());
+                    job.finish_nightly(work.nightly_operation(), result, failure);
+                    return;
                 }
+                // One poll sees both: a Blocked alone would offer Retry while the job still runs.
+                let blocked = (!uninstall && !launching).then(|| {
+                    let failure = failure.filter(|_| result.is_err());
+                    match (attempted_release, retry_choice) {
+                        (Some(release), named) => {
+                            Event::BlockedForRelease { app: app.id.to_string(), release, named: named.is_some(), retry_allowed, failure }
+                        }
+                        (None, Some(chosen)) => Event::BlockedForRelease {
+                            app: app.id.to_string(),
+                            release: Release { tag: chosen.tag.clone(), ..Release::default() },
+                            named: true,
+                            retry_allowed: None,
+                            failure,
+                        },
+                        (None, None) => Event::Blocked { app: app.id.to_string(), failure },
+                    }
+                });
+                job.finish(blocked.into_iter().chain([Event::JobFinished { app: app.id.to_string(), result }]));
             }));
         }))
     }
@@ -1576,6 +1737,44 @@ impl Work {
 struct Chosen {
     tag: String,
     fallback: Option<String>,
+}
+
+#[derive(Clone)]
+struct PausedNamed {
+    release: Release,
+    track: Option<VersionTrack>,
+    file: std::path::PathBuf,
+    kind: PackageKind,
+    size: u64,
+    /// Where the release's own package was kept and its published size when the install paused.
+    /// `file` is this package, or the package a downgrade puts back, which is kept only while
+    /// the release still plans this package.
+    target: (std::path::PathBuf, u64),
+}
+
+fn requested_release(
+    latest: Option<Release>,
+    chosen: Option<&Chosen>,
+    source: Option<&dyn ReleaseSource>,
+    query: &ReleaseQuery,
+) -> Result<Option<Release>, String> {
+    if let Some(chosen) = chosen.filter(|chosen| latest.as_ref().is_none_or(|release| release.tag != chosen.tag)) {
+        let source = source.ok_or("the selected release is not available without a release source")?;
+        return match source.chosen_within(query, &VersionTrack::Pinned(chosen.tag.clone()), crate::source::CHOOSER_FRESH).latest {
+            LatestRelease::Found(release) if release.tag == chosen.tag => Ok(Some(release)),
+            LatestRelease::Failed(error) => Err(error),
+            _ => Err(format!("the selected release {} is not available", chosen.tag)),
+        };
+    }
+    Ok(latest)
+}
+
+fn chosen_options(options: &BackendOptions, app: &CraftApp, chosen: Option<&Chosen>) -> BackendOptions {
+    let mut selected = options.clone();
+    if let Some(chosen) = chosen {
+        selected.versions.insert(app.id.into(), VersionTrack::Pinned(chosen.tag.clone()));
+    }
+    selected
 }
 
 /// Whether `release` may be installed on `track`. The app stays part of the call because the
@@ -1934,6 +2133,10 @@ fn run_nightly_install(
     job: &mut install::Job<'_>,
     candidate: NightlySelection,
 ) -> Result<String, String> {
+    #[cfg(test)]
+    if let Some(hook) = REVIEW_NIGHTLY_INSTALL.with(|hook| hook.borrow_mut().take()) {
+        return hook(job);
+    }
     let paths = job.paths;
     let adapter = crate::nightly_profile::for_app(app, platform.ok_or("This nightly platform is not supported.")?)?;
     let lease = crate::nightly_transaction::Lease::acquire(paths, adapter)?;
@@ -2016,6 +2219,8 @@ fn run_nightly_install(
             Err("The selected Developer Build changed or is no longer current. Refresh before installing.".to_owned())
         }
     };
+    let download = install::download_path(paths, &artifact.asset);
+    shared.forget_shown(app.id, &download);
     let result = install::install_nightly_at(
         (&verified, &artifact),
         (existing.as_ref(), previous.as_ref()),
@@ -2024,6 +2229,7 @@ fn run_nightly_install(
         &lease,
         &still_selected,
     );
+    shared.forget_shown(app.id, &download);
     // Even an error can follow a real atomic manifest replacement. Never report the old
     // in-memory record as authoritative after the transaction has classified that boundary.
     store_nightly_manifest(shared, lease.manifest()?);
@@ -2084,6 +2290,12 @@ fn install_plan(
     Ok(InstallPlan { release, platform, asset, kind })
 }
 
+/// The downloads an install job may resume: its package and, for a downgrade, the package it
+/// puts back if the downgrade fails.
+fn planned_job_downloads(paths: &Paths, asset: &Asset, rollback: Option<&Asset>) -> Vec<(std::path::PathBuf, u64)> {
+    std::iter::once(asset).chain(rollback).map(|asset| (install::download_path(paths, asset), asset.size)).collect()
+}
+
 /// Plans and runs an install or update of `app` from its latest known release, and returns the
 /// message to show. `place` is the job's spot in the download line, used when the download starts.
 #[allow(clippy::too_many_arguments)]
@@ -2099,6 +2311,8 @@ fn run_install(
     stop: &Stop,
     approved: Option<&str>,
     source: Option<&dyn ReleaseSource>,
+    failure: &mut Option<InstallFailure>,
+    attempted_release: &mut Option<Release>,
     batch: Option<crate::queue::Gather>,
     place: Option<crate::downloads::Place<'static>>,
     by_name: Option<&Chosen>,
@@ -2129,10 +2343,14 @@ fn run_install(
             downgrade: None,
             batch: None,
             place,
+            failure: None,
             put_back: None,
+            paused: None,
         };
         let candidate = nightly_candidate.ok_or("No current catalog candidate was selected. Refresh before installing.")?;
-        return run_nightly_install(app, shared, platform, &mut job, candidate);
+        let result = run_nightly_install(app, shared, platform, &mut job, candidate);
+        *failure = job.failure.take();
+        return result;
     }
     // The ways out below that never reach the installer (a missing release, the overwrite
     // question, a paused download) free the rest of the batch at once; from `install_at` on, the
@@ -2177,8 +2395,18 @@ fn run_install(
             return Err(flatpak_unsupported(app));
         }
     }
+    // A try of anything but the paused request by name replaces it, even one that fails next.
+    {
+        let mut paused = shared.paused_named.lock().unwrap_or_else(PoisonError::into_inner);
+        if paused.get(app.id).is_some_and(|paused| by_name.is_none_or(|chosen| chosen.tag != paused.release.tag)) {
+            paused.remove(app.id);
+        }
+    }
     let latest = shared.latest.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
-    let InstallPlan { release, platform, asset, kind } = install_plan(app, latest, platform, options, (existing, record), Asking::Install)?;
+    let latest = requested_release(latest, by_name, source, &release_query(load_feed(paths).as_ref(), app))?;
+    *attempted_release = latest.clone();
+    let plan_options = chosen_options(options, app, by_name);
+    let InstallPlan { release, platform, asset, kind } = install_plan(app, latest, platform, &plan_options, (existing, record), Asking::Install)?;
     // The person picked a release by name: install that one, or nothing.
     if let Some(chosen) = by_name.filter(|c| c.tag != release.tag) {
         return Err(format!("{} {} isn't the version to install any more, so nothing was changed. Choose the version again.", app.name, chosen.tag));
@@ -2269,9 +2497,11 @@ fn run_install(
         replace,
         approved_path,
         downgrade,
+        failure: None,
         batch: batch.take(),
         place,
         put_back: None,
+        paused: None,
     };
     let mut commit_record = |record: &crate::manifest::Record| {
         let mut manifest = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner);
@@ -2281,7 +2511,36 @@ fn run_install(
         *manifest = updated;
         Ok(())
     };
-    let new_record = match install::install_at(app, &release, &asset, kind, existing, record, &mut job, Some(&mut commit_record)) {
+    let downloads = planned_job_downloads(paths, &asset, previous_asset.as_ref());
+    for (file, _) in &downloads {
+        shared.forget_shown(app.id, file);
+    }
+    let installed = install::install_at(app, &release, &asset, kind, existing, record, &mut job, Some(&mut commit_record));
+    for (file, _) in &downloads {
+        shared.forget_shown(app.id, file);
+    }
+    *failure = job.failure.take();
+    if by_name.is_some()
+        && installed.as_ref().is_err_and(|error| is_paused(error))
+        && let Some((file, size)) = job.paused.as_ref()
+    {
+        shared.paused_named.lock().unwrap_or_else(PoisonError::into_inner).insert(
+            app.id.to_string(),
+            PausedNamed {
+                release: release.clone(),
+                track: options.versions.get(app.id).cloned(),
+                file: file.clone(),
+                kind,
+                size: *size,
+                target: (install::download_path(paths, &asset), asset.size),
+            },
+        );
+    } else if installed.as_ref().is_err_and(|error| error == CANCELLED) {
+        shared.discard_canceled_named_download(app.id, &downloads, job.paused.as_ref());
+    } else {
+        shared.forget_finished_named_download(app.id, installed.is_ok());
+    }
+    let new_record = match installed {
         Ok(new_record) => new_record,
         Err(e) => {
             // A failed Windows Installer downgrade that put `previous` back reports which
@@ -2711,23 +2970,28 @@ fn report_partial(app: &CraftApp, shared: &Shared, paths: &Paths, platform: Opti
         let revision = shared.download_revision(app.id);
         let options = shared.options.lock().unwrap_or_else(PoisonError::into_inner).clone();
         report_installable(app, shared, platform);
-        let planned = planned_download(app, shared, paths, platform, &options);
-        let download = planned.as_ref().and_then(|(dest, _, size)| Some(PausedDownload { done: http::partial_bytes(dest, *size)?, total: *size }));
+        let (planned, chosen) = match planned_download_from(app, shared, paths, platform, &options) {
+            Some((planned, chosen)) => (Some(planned), chosen),
+            None => (None, None),
+        };
+        let download =
+            planned.as_ref().and_then(|(dest, _, size)| Some(PausedDownload { done: http::partial_bytes(dest, *size)?, total: *size, id: 0 }));
         let ready = planned.as_ref().is_some_and(|(dest, _, size)| http::finished(dest, *size));
-        if shared.report_download(
-            app.id,
-            revision,
-            planned.as_ref().map(|(_, kind, size)| (*kind, *size)),
-            planned.as_ref().map(|(path, _, size)| (path.clone(), *size)),
+        let report = DownloadReport {
+            plan: planned.as_ref().map(|(_, kind, size)| (*kind, *size)),
+            target: planned.as_ref().map(|(path, _, size)| (path.clone(), *size)),
             download,
+            chosen,
             ready,
-        ) {
+        };
+        if shared.report_download(app.id, revision, report) {
             return;
         }
     }
 }
 
 /// Where the planned download of `app` is kept, its package format and published size.
+#[cfg(test)]
 fn planned_download(
     app: &CraftApp,
     shared: &Shared,
@@ -2735,19 +2999,65 @@ fn planned_download(
     platform: Option<Platform>,
     options: &BackendOptions,
 ) -> Option<(std::path::PathBuf, PackageKind, u64)> {
+    planned_download_from(app, shared, paths, platform, options).map(|(planned, _)| planned)
+}
+
+/// Where the planned download of `app` is kept, its package format and published size, with the
+/// tag of the release chosen by name when the plan comes from a
+/// paused install of that release.
+fn planned_download_from(
+    app: &CraftApp,
+    shared: &Shared,
+    paths: &Paths,
+    platform: Option<Platform>,
+    options: &BackendOptions,
+) -> Option<((std::path::PathBuf, PackageKind, u64), Option<String>)> {
     if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
         let platform = platform?;
         let options = shared.options.lock().unwrap_or_else(PoisonError::into_inner);
         let state = shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner);
         let selected = nightly_selection_impl(app, shared, platform, &options, &state, false).ok()?;
         crate::nightly_profile::validate_download(paths, &selected.asset).ok()?;
-        return Some((install::download_path(paths, &selected.asset), selected.kind, selected.asset.size));
+        return Some(((install::download_path(paths, &selected.asset), selected.kind, selected.asset.size), None));
+    }
+    let paused = shared.paused_named.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
+    if let Some(paused) = paused.filter(|record| {
+        (options.versions.get(app.id) == record.track.as_ref()
+            || matches!(options.versions.get(app.id), Some(VersionTrack::Pinned(tag)) if *tag == record.release.tag))
+            && (http::partial_bytes(&record.file, record.size).is_some() || http::finished(&record.file, record.size))
+    }) {
+        let existing = shared.installed.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
+        let record = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).apps.get(app.id).cloned();
+        let chosen = Chosen { tag: paused.release.tag.clone(), fallback: None };
+        let options = chosen_options(options, app, Some(&chosen));
+        // A check that has since fetched the same tag again knows its current assets.
+        let release = shared
+            .latest
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(app.id)
+            .filter(|latest| latest.tag == paused.release.tag)
+            .cloned()
+            .unwrap_or_else(|| paused.release.clone());
+        let plan = platform
+            .and_then(|platform| planned_asset(app, &release, platform, &options, existing.as_ref(), record.as_ref()))
+            .filter(|(asset, _)| artcraft_launcher_core::release::valid_file_name(&asset.name));
+        let tag = Some(paused.release.tag.clone());
+        if let Some((asset, kind)) = plan {
+            let planned = (install::download_path(paths, &asset), asset.size);
+            // A republished asset (another name or size) or another format starts its own
+            // download; the saved partial belongs to the package the release no longer plans.
+            if kind != paused.kind || planned != paused.target {
+                return Some(((planned.0, kind, planned.1), tag));
+            }
+        }
+        return Some(((paused.file, paused.kind, paused.size), tag));
     }
     let release = shared.latest.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned()?;
     let existing = shared.installed.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
     let record = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).apps.get(app.id).cloned();
     let (asset, kind) = planned_asset(app, &release, platform?, options, existing.as_ref(), record.as_ref())?;
-    artcraft_launcher_core::release::valid_file_name(&asset.name).then(|| (install::download_path(paths, &asset), kind, asset.size))
+    artcraft_launcher_core::release::valid_file_name(&asset.name).then(|| ((install::download_path(paths, &asset), kind, asset.size), None))
 }
 
 /// What one check asks: which feed to poll (a local mirror trumps everything), and how much to
@@ -3450,6 +3760,166 @@ impl NativeBackend {
             });
         });
     }
+
+    /// [`Command::Cancel`] (`discard` is `None`): stops `app`'s running job, or throws away its
+    /// paused download or one kept after a failed install. [`Command::Discard`]: throws away the
+    /// download with the number `discard` and never stops a running job.
+    fn cancel_or_discard(&self, app: String, discard: Option<u64>) {
+        // Capture admission and the revision together, before a later job can retire. The
+        // reporting lock comes first, in the same order as `JobGuard::finish`.
+        let (running, generation) = {
+            let _reporting = self.shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
+            let process = self.shared.lifecycle.jobs.lock().unwrap_or_else(PoisonError::into_inner);
+            let jobs = self.shared.jobs.lock().unwrap_or_else(PoisonError::into_inner);
+            let running = jobs.get(&app).or_else(|| process.get(&self.shared.job_key(&app))).cloned();
+            if let Some(stop) = &running
+                && discard.is_none()
+            {
+                stop.cancel();
+            }
+            (running.is_some(), self.shared.job_revision(&app))
+        };
+        // Every `Discard` gets one answer, so the card's "Download again" never waits on nothing.
+        let answer = |shared: &Shared, app: String, deleted: bool| {
+            if let Some(download) = discard {
+                shared.emit(Event::DownloadDiscarded { app, download, deleted });
+            }
+        };
+        if running {
+            answer(&self.shared, app, false);
+            return;
+        }
+        // The download on display: the one `Discard` names, else the one last reported. Settings
+        // changed since then must not pick another file to delete.
+        let reported = {
+            let sizes = self.shared.download_sizes.lock().unwrap_or_else(PoisonError::into_inner);
+            let cached = sizes.get(&app);
+            match discard {
+                Some(id) => cached.and_then(|cached| cached.shown.iter().find(|(shown, _)| *shown == id).map(|(_, file)| file.clone())),
+                None => cached.and_then(|cached| cached.target.clone()),
+            }
+        };
+        let report_again = |app: &str| {
+            if let Some(def) = CraftApp::by_id(app) {
+                let shared = self.shared.clone();
+                let paths = self.paths.clone();
+                let platform = self.platform;
+                (self.spawn)(Box::new(move || report_partial(def, &shared, &paths, platform)));
+            }
+        };
+        if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
+            // A paused download, or one kept after a failed install: throw the file away.
+            let shared = self.shared.clone();
+            if let Some(target) = reported {
+                let exact = discard.is_some();
+                (self.spawn)(Box::new(move || {
+                    let deleted = shared.cancel_reported_download(&app, target, generation, exact);
+                    if let Some(download) = discard {
+                        shared.emit(Event::DownloadDiscarded { app, download, deleted });
+                    }
+                }));
+            } else {
+                answer(&self.shared, app, false);
+            }
+            return;
+        }
+        // A `Discard` of a download no longer known deletes nothing; the card is shown again what
+        // is there now. Without a report, `Cancel` uses the current plan.
+        if discard.is_some() && reported.is_none() {
+            report_again(&app);
+            answer(&self.shared, app, false);
+            return;
+        }
+        // A report probing the Flatpak host holds `planning` for up to 3 s, so the deletion runs on
+        // a worker: the generation and job checks happen there, under the same locks.
+        let (shared, paths, platform, options, spawn) = (self.shared.clone(), self.paths.clone(), self.platform, self.options(), self.spawn.clone());
+        (self.spawn)(Box::new(move || discard_planned(shared, paths, platform, &options, &spawn, app, discard, reported, generation)));
+    }
+}
+
+/// The Stable channel's part of [`NativeBackend::cancel_or_discard`], run on a worker thread:
+/// deletes the download on display (`reported`, else the planned one), answers a `Discard`, and
+/// starts another worker that reports what remains.
+#[allow(clippy::too_many_arguments)]
+fn discard_planned(
+    shared: Arc<Shared>,
+    paths: Paths,
+    platform: Option<Platform>,
+    options: &BackendOptions,
+    spawn: &Spawn,
+    app: String,
+    discard: Option<u64>,
+    reported: Option<(std::path::PathBuf, u64)>,
+    generation: u64,
+) {
+    let answer = |app: String, deleted: bool| {
+        if let Some(download) = discard {
+            shared.emit(Event::DownloadDiscarded { app, download, deleted });
+        }
+    };
+    // Planning can probe the host (Flatpak), so it runs before the locks that Install and Cancel
+    // wait on; the generation check under them still turns away a plan that a new job replaced.
+    let fallback = if reported.is_none() {
+        #[cfg(test)]
+        tests::observe_discard_plan(&shared);
+        CraftApp::by_id(&app).and_then(|def| planned_download_from(def, &shared, &paths, platform, options)).map(|((dest, _, size), _)| (dest, size))
+    } else {
+        None
+    };
+    {
+        let planning = shared.planning.lock().unwrap_or_else(PoisonError::into_inner);
+        let process = shared.lifecycle.jobs.lock().unwrap_or_else(PoisonError::into_inner);
+        let jobs = shared.jobs.lock().unwrap_or_else(PoisonError::into_inner);
+        if jobs.contains_key(&app) || process.contains_key(&shared.job_key(&app)) || shared.job_revision(&app) != generation {
+            drop(jobs);
+            drop(process);
+            drop(planning);
+            answer(app, false);
+            return;
+        }
+        let shown = reported.or(fallback);
+        if let Some(file) = &shown {
+            discard_shown(&file.0, file.1, discard.is_some());
+            if discard.is_some() {
+                shared.forget_shown_download(&app, file);
+            } else {
+                shared.forget_shown(&app, &file.0);
+            }
+        }
+        let deleted = shown
+            .as_ref()
+            .is_some_and(|(file, size)| matches!(file.try_exists(), Ok(false)) && matches!(http::part_path(file, *size).try_exists(), Ok(false)));
+        // A paused install of a release chosen by name is forgotten only when its file is that
+        // download and the file and its partial file are both gone. When deleting failed, the
+        // record stays and the next report shows that download again.
+        let named = {
+            let mut paused = shared.paused_named.lock().unwrap_or_else(PoisonError::into_inner);
+            let matched =
+                paused.get(&app).is_some_and(|record| shown.as_ref().is_some_and(|(file, size)| *file == record.file && *size == record.size));
+            if matched && deleted {
+                paused.remove(&app);
+            }
+            matched
+        };
+        if named {
+            if deleted {
+                shared.invalidate_download_size(&app);
+            }
+        } else {
+            // A report already queued for the deleted file must not show it again; a fresh one
+            // puts back the planned download's size.
+            shared.invalidate_download_size(&app);
+            shared.emit(Event::Paused { app: app.clone(), download: None, chosen: None });
+            shared.emit(Event::ReadyToInstall { app: app.clone(), ready: false, id: 0 });
+        }
+        answer(app.clone(), deleted);
+        drop(jobs);
+        drop(process);
+        drop(planning);
+    }
+    if let Some(def) = CraftApp::by_id(&app) {
+        spawn(Box::new(move || report_partial(def, &shared, &paths, platform)));
+    }
 }
 
 impl Backend for NativeBackend {
@@ -3567,40 +4037,8 @@ impl Backend for NativeBackend {
                     stop.pause();
                 }
             }
-            Command::Cancel { app } => {
-                // Capture admission and the revision together, before a later job can retire.
-                let (running, generation) = {
-                    let _publication = self.shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
-                    let process = self.shared.lifecycle.jobs.lock().unwrap_or_else(PoisonError::into_inner);
-                    let jobs = self.shared.jobs.lock().unwrap_or_else(PoisonError::into_inner);
-                    let running = jobs.get(&app).or_else(|| process.get(&self.shared.job_key(&app))).cloned();
-                    if let Some(stop) = &running {
-                        stop.cancel();
-                    }
-                    (running, self.shared.job_revision(&app))
-                };
-                match running {
-                    Some(_) => {}
-                    // A paused download, or one kept after a failed install: throw the file away.
-                    None if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly => {
-                        let shared = self.shared.clone();
-                        let target =
-                            shared.download_sizes.lock().unwrap_or_else(PoisonError::into_inner).get(&app).and_then(|cached| cached.target.clone());
-                        if let Some(target) = target {
-                            (self.spawn)(Box::new(move || shared.cancel_reported_download(&app, target, generation)));
-                        }
-                    }
-                    None => {
-                        if let Some(def) = CraftApp::by_id(&app)
-                            && let Some((dest, _, size)) = planned_download(def, &self.shared, &self.paths, self.platform, &self.options())
-                        {
-                            http::discard(&dest, size);
-                        }
-                        self.shared.emit(Event::Paused { app: app.clone(), download: None });
-                        self.shared.emit(Event::ReadyToInstall { app, ready: false });
-                    }
-                }
-            }
+            Command::Cancel { app } => self.cancel_or_discard(app, None),
+            Command::Discard { app, download } => self.cancel_or_discard(app, Some(download)),
             Command::Launch { app, args } => {
                 let Some(def) = CraftApp::by_id(&app) else {
                     return;
@@ -3816,6 +4254,31 @@ mod tests {
 
     use crate::source::Answer;
 
+    std::thread_local! {
+        static BEFORE_DISCARD: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+    }
+
+    pub(super) fn observe_discard() {
+        BEFORE_DISCARD.with(|observer| {
+            if let Some(observer) = observer.borrow_mut().take() {
+                observer();
+            }
+        });
+    }
+
+    std::thread_local! {
+        /// For each discard planned on this thread, whether the admission lock was free while it planned.
+        static DISCARD_PLAN_UNLOCKED: std::cell::RefCell<Option<Vec<bool>>> = const { std::cell::RefCell::new(None) };
+    }
+
+    pub(super) fn observe_discard_plan(shared: &Shared) {
+        DISCARD_PLAN_UNLOCKED.with(|seen| {
+            if let Some(seen) = seen.borrow_mut().as_mut() {
+                seen.push(shared.lifecycle.jobs.try_lock().is_ok());
+            }
+        });
+    }
+
     // Per-test-thread, opt-in observation of the real effect sites. It cannot race unrelated
     // tests or alter global queue order/limits. A stable positive oracle checks it is not vacuous.
     std::thread_local! {
@@ -3826,6 +4289,20 @@ mod tests {
         JOB_PREPARATION_EFFECTS.with(|effects| {
             if let Some(effects) = effects.borrow_mut().as_mut() {
                 effects.push(effect);
+            }
+        });
+    }
+
+    std::thread_local! {
+        /// For each freed job slot on this thread, whether that app's `JobFinished` was queued by then.
+        static SLOT_FREED: std::cell::RefCell<Option<Vec<bool>>> = const { std::cell::RefCell::new(None) };
+    }
+
+    pub(super) fn note_slot_freed(shared: &Shared, app: &str) {
+        SLOT_FREED.with(|freed| {
+            if let Some(freed) = freed.borrow_mut().as_mut() {
+                let queued = shared.events.lock().unwrap().iter().any(|event| matches!(event, Event::JobFinished { app: a, .. } if a == app));
+                freed.push(queued);
             }
         });
     }
@@ -3883,6 +4360,8 @@ mod tests {
             &stop,
             None,
             None,
+            &mut None,
+            &mut None,
             Some(gather.clone()),
             None,
             None,
@@ -3896,6 +4375,32 @@ mod tests {
 
     fn tagged(v: &str) -> Release {
         Release { tag: format!("v{v}"), version: version::parse(v), ..Default::default() }
+    }
+
+    #[test]
+    fn a_named_retry_resolves_its_release_after_the_latest_changes() {
+        struct Versions(Release);
+        impl ReleaseSource for Versions {
+            fn latest(&self, _: &ReleaseQuery, _: bool) -> crate::source::Answer {
+                panic!("a named retry does not ask for latest")
+            }
+            fn versions(&self, _: &ReleaseQuery) -> Result<Vec<Release>, String> {
+                Ok(vec![self.0.clone()])
+            }
+            fn cached(&self, _: &ReleaseQuery, _: bool) -> Option<LatestRelease> {
+                None
+            }
+            fn rate_limited_until(&self) -> Option<i64> {
+                None
+            }
+            fn save(&self) {}
+        }
+        let app = CraftApp::by_id("photocraft").unwrap();
+        let old = tagged("0.3.0");
+        let chosen = Chosen { tag: old.tag.clone(), fallback: None };
+        let release =
+            requested_release(Some(tagged("0.5.0")), Some(&chosen), Some(&Versions(old.clone())), &ReleaseQuery::for_app(app, app.repo)).unwrap();
+        assert_eq!(release, Some(old));
     }
 
     /// A Flatpak its repository updates can't install a release picked by name: the repository
@@ -3922,8 +4427,25 @@ mod tests {
         let picked = Chosen { tag: "v0.4.0".into(), fallback: None };
         let (options, stop) = (BackendOptions::default(), Stop::default());
         let paths = Paths::under(dir.path());
-        let result =
-            run_install(app, &shared, &paths, None, None, &options, Some(&installed), None, &stop, None, None, None, None, Some(&picked), None);
+        let result = run_install(
+            app,
+            &shared,
+            &paths,
+            None,
+            None,
+            &options,
+            Some(&installed),
+            None,
+            &stop,
+            None,
+            None,
+            &mut None,
+            &mut None,
+            None,
+            None,
+            Some(&picked),
+            None,
+        );
         assert!(result.as_ref().is_err_and(|e| e.as_str() != artcraft_launcher_core::protocol::CANCELLED), "{result:?}");
         assert_eq!(*seen.lock().unwrap(), 0, "nothing started: no progress was reported");
     }
@@ -4251,6 +4773,7 @@ mod tests {
             planning: Mutex::new(()),
             waker: Arc::new(|| {}),
             latest: Mutex::new(HashMap::new()),
+            paused_named: Mutex::new(HashMap::new()),
             nightly_verified: Mutex::new(HashMap::new()),
             nightly_listings: Mutex::new(HashMap::new()),
             nightly_state: Mutex::new(crate::nightly_lookup::State::default()),
@@ -5474,7 +5997,7 @@ prerelease = true
 
     pub(super) fn last_ready(events: Vec<Event>) -> Option<bool> {
         events.into_iter().rev().find_map(|e| match e {
-            Event::ReadyToInstall { app, ready } if app == APP => Some(ready),
+            Event::ReadyToInstall { app, ready, .. } if app == APP => Some(ready),
             _ => None,
         })
     }
@@ -5638,6 +6161,167 @@ prerelease = true
         }
     }
 
+    /// A poll that finds an install's `Blocked` also finds its `JobFinished`, so the card never
+    /// offers Retry while the job is still running.
+    #[test]
+    fn blocked_and_job_finished_arrive_in_one_poll() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        let shared: Arc<Mutex<Option<std::sync::Weak<Shared>>>> = Arc::new(Mutex::new(None));
+        let shared_for_waker = shared.clone();
+        let (sent, received) = mpsc::channel();
+        Arc::get_mut(&mut backend.shared).unwrap().waker = Arc::new(move || {
+            let Some(shared) = shared_for_waker.lock().unwrap().as_ref().and_then(std::sync::Weak::upgrade) else {
+                return;
+            };
+            let polled: Vec<Event> = shared.events.lock().unwrap().drain(..).collect();
+            let blocked = polled.iter().any(|event| matches!(event, Event::Blocked { app, .. } | Event::BlockedForRelease { app, .. } if app == APP));
+            let finished = polled.iter().any(|event| matches!(event, Event::JobFinished { app, .. } if app == APP));
+            if blocked || finished {
+                let _ = sent.send((blocked, finished));
+            }
+        });
+        *shared.lock().unwrap() = Some(Arc::downgrade(&backend.shared));
+
+        assert!(backend.start_job(APP, Work::Install(None)));
+        // The worker then holds the last reference to the waker, so the channel closes if it
+        // exits without sending.
+        drop(backend);
+        assert_eq!(received.recv().unwrap(), (true, true));
+    }
+
+    /// Opening an app sends no `Blocked`, so the card keeps what stopped the last install.
+    #[test]
+    fn opening_an_app_keeps_the_install_blocker() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        let shared: Arc<Mutex<Option<std::sync::Weak<Shared>>>> = Arc::new(Mutex::new(None));
+        let shared_for_waker = shared.clone();
+        let (sent, received) = mpsc::channel();
+        Arc::get_mut(&mut backend.shared).unwrap().waker = Arc::new(move || {
+            let Some(shared) = shared_for_waker.lock().unwrap().as_ref().and_then(std::sync::Weak::upgrade) else {
+                return;
+            };
+            let polled: Vec<Event> = shared.events.lock().unwrap().drain(..).collect();
+            for event in polled {
+                if matches!(&event, Event::Blocked { app, .. } | Event::BlockedForRelease { app, .. } | Event::JobFinished { app, .. } if app == APP)
+                {
+                    let _ = sent.send(event);
+                }
+            }
+        });
+        *shared.lock().unwrap() = Some(Arc::downgrade(&backend.shared));
+
+        assert!(backend.start_job(APP, Work::Launch(Vec::new())));
+        // The worker then holds the last reference to the waker, so the channel closes once it
+        // exits, and everything it sent can be read to the end.
+        drop(backend);
+        let sent: Vec<Event> = received.iter().collect();
+        assert!(matches!(sent.as_slice(), [Event::JobFinished { .. }]), "{sent:?}");
+    }
+
+    /// A job's last events are queued before its slot is freed, so an attempt admitted next
+    /// cannot queue its progress ahead of the old `Blocked` and `JobFinished`.
+    #[test]
+    fn a_job_queues_its_last_events_before_freeing_its_slot() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        backend.spawn = Arc::new(|work| work());
+        SLOT_FREED.with(|freed| *freed.borrow_mut() = Some(Vec::new()));
+        assert!(backend.start_job(APP, Work::Install(None)));
+        let freed = SLOT_FREED.with(|freed| freed.borrow_mut().take()).unwrap();
+        assert_eq!(freed, [true]);
+    }
+
+    /// Canceling with no reported download plans the download to delete without holding the
+    /// admission lock that Install and Cancel wait on.
+    #[test]
+    fn a_cancel_plans_its_download_outside_the_admission_lock() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        backend.spawn = Arc::new(|work| work());
+        DISCARD_PLAN_UNLOCKED.with(|seen| *seen.borrow_mut() = Some(Vec::new()));
+        backend.send(Command::Cancel { app: APP.into() });
+        let seen = DISCARD_PLAN_UNLOCKED.with(|seen| seen.borrow_mut().take()).unwrap();
+        assert_eq!(seen, [true]);
+    }
+
+    /// A job guard dropped with its completion queues that completion before the slot is
+    /// freed, and records it without holding the event queue's lock.
+    #[test]
+    fn a_dropped_job_queues_its_completion_before_freeing_its_slot() {
+        let shared = Arc::new(shared());
+        SLOT_FREED.with(|freed| *freed.borrow_mut() = Some(Vec::new()));
+        drop(JobGuard {
+            shared: shared.clone(),
+            app_id: APP.into(),
+            completion: Some(Event::JobFinished { app: APP.into(), result: Err(CANCELLED.into()) }),
+        });
+        let freed = SLOT_FREED.with(|freed| freed.borrow_mut().take()).unwrap();
+        assert_eq!(freed, [true]);
+    }
+
+    /// A nightly update stopped by the running app hands its blocker to the worker, which sends
+    /// it in `Blocked`.
+    #[test]
+    fn a_nightly_update_reports_what_blocked_it() {
+        let mut shared = shared();
+        shared.channel = artcraft_launcher_core::nightly::InstallChannel::Nightly;
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::under(dir.path());
+        let http = Http::new().unwrap();
+        let open = InstallFailure { blocker: artcraft_launcher_core::protocol::Blocker::AppOpen, details: "photocraft".into() };
+        let set = open.clone();
+        REVIEW_NIGHTLY_INSTALL.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move |job: &mut install::Job<'_>| {
+                job.failure = Some(set);
+                Err("PhotoCraft is open.".into())
+            }))
+        });
+        let app = CraftApp::by_id(APP).unwrap();
+        let mut failure = None;
+        let options = BackendOptions::default();
+        let stop = Stop::default();
+        let result = run_install(
+            app,
+            &shared,
+            &paths,
+            Some(&http),
+            None,
+            &options,
+            None,
+            None,
+            &stop,
+            None,
+            None,
+            &mut failure,
+            &mut None,
+            None,
+            None,
+            None,
+            Some(NightlySelection {
+                release: Release::default(),
+                asset: Asset { name: "photocraft-nightly.msi".into(), size: 3, url: "https://example.invalid/n".into(), sha256: None },
+                kind: PackageKind::Msi,
+                generation: 0,
+            }),
+        );
+        assert_eq!(result, Err("PhotoCraft is open.".into()));
+        assert_eq!(failure, Some(open));
+    }
+
     /// Puts the planned download on disk, as a failed install leaves it.
     fn keep_file(backend: &NativeBackend) -> std::path::PathBuf {
         let app = CraftApp::by_id(APP).unwrap();
@@ -5645,6 +6329,862 @@ prerelease = true
         std::fs::create_dir_all(backend.paths.downloads()).unwrap();
         std::fs::write(&dest, vec![0u8; size as usize]).unwrap();
         dest
+    }
+
+    /// The file a paused install of a release chosen by name was downloading (the release itself,
+    /// or a downgrade's package to put back).
+    fn pause_named(backend: &NativeBackend) -> std::path::PathBuf {
+        let (target, kind, target_size) =
+            planned_download(CraftApp::by_id(APP).unwrap(), &backend.shared, &backend.paths, backend.platform, &BackendOptions::default()).unwrap();
+        let file = backend.paths.downloads().join("photocraft-0.3.0-put-back.msi");
+        std::fs::create_dir_all(backend.paths.downloads()).unwrap();
+        std::fs::write(http::part_path(&file, 64), b"partial").unwrap();
+        let release = backend.shared.latest.lock().unwrap().get(APP).unwrap().clone();
+        let track = backend.options().versions.get(APP).cloned();
+        backend
+            .shared
+            .paused_named
+            .lock()
+            .unwrap()
+            .insert(APP.to_string(), PausedNamed { release, track, file: file.clone(), kind, size: 64, target: (target, target_size) });
+        file
+    }
+
+    /// A paused install of a release chosen by name is reported and thrown away as the file it
+    /// paused on, not the latest release's download.
+    #[test]
+    fn a_paused_named_install_keeps_its_own_download() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        backend.spawn = Arc::new(|work| work());
+        let latest = keep_file(&backend);
+        let named = pause_named(&backend);
+        let app = CraftApp::by_id(APP).unwrap();
+        let (reported, ..) = planned_download(app, &backend.shared, &backend.paths, backend.platform, &BackendOptions::default()).unwrap();
+        assert_eq!(reported, named);
+        report_partial(app, &backend.shared, &backend.paths, backend.platform);
+        assert_eq!(backend.shared.download_sizes.lock().unwrap()[APP].target, Some((named.clone(), 64)));
+        assert_eq!(backend.download_size(APP).map(|(_, size)| size), Some(64));
+        let tag = backend.shared.paused_named.lock().unwrap()[APP].release.tag.clone();
+        let events = backend.poll();
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, Event::Paused { app, download: Some(_), chosen: Some(chosen) } if app == APP && *chosen == tag)),
+            "{events:?}"
+        );
+        backend.send(Command::Cancel { app: APP.to_string() });
+        let events = backend.poll();
+        assert_eq!(last_ready(events.clone()), Some(true), "{events:?}");
+        assert!(events.iter().any(|event| matches!(event, Event::Paused { app, download: None, chosen: None } if app == APP)), "{events:?}");
+        assert!(!http::part_path(&named, 64).exists(), "Cancel throws away the file that paused");
+        assert!(latest.exists(), "the latest release's download stays");
+        assert!(backend.shared.paused_named.lock().unwrap().is_empty());
+        assert_eq!(backend.shared.download_sizes.lock().unwrap()[APP].target.as_ref().map(|(file, _)| file), Some(&latest));
+        let (_, _, size) = planned_download(app, &backend.shared, &backend.paths, backend.platform, &BackendOptions::default()).unwrap();
+        assert_eq!(backend.download_size(APP).map(|(_, size)| size), Some(size));
+    }
+
+    /// Cancel throws away the download on display: a paused install of a release chosen by name
+    /// that the settings bring back before the next report stays.
+    #[test]
+    fn cancel_keeps_a_named_download_that_is_not_on_display() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        backend.spawn = Arc::new(|work| work());
+        let latest = keep_file(&backend);
+        let app = CraftApp::by_id(APP).unwrap();
+        report_partial(app, &backend.shared, &backend.paths, backend.platform);
+        let named = pause_named(&backend);
+        backend.poll();
+        backend.send(Command::Cancel { app: APP.to_string() });
+        backend.poll();
+        assert!(!latest.exists(), "Cancel throws away the download on display");
+        assert!(http::part_path(&named, 64).exists(), "the named download was not on display");
+        assert!(backend.shared.paused_named.lock().unwrap().contains_key(APP));
+    }
+
+    #[test]
+    fn a_missing_named_download_does_not_hide_the_current_release() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        let latest = keep_file(&backend);
+        let named = pause_named(&backend);
+        let app = CraftApp::by_id(APP).unwrap();
+        let options = BackendOptions::default();
+        let partial = http::part_path(&named, 64);
+        for empty in [false, true] {
+            if empty {
+                std::fs::write(&partial, b"").unwrap();
+            } else {
+                std::fs::remove_file(&partial).unwrap();
+            }
+            assert_eq!(planned_download(app, &backend.shared, &backend.paths, backend.platform, &options).unwrap().0, latest);
+            report_partial(app, &backend.shared, &backend.paths, backend.platform);
+            assert_eq!(last_ready(backend.poll()), Some(true));
+            assert_eq!(backend.shared.paused_named.lock().unwrap()[APP].file, named);
+        }
+        std::fs::write(&partial, b"partial").unwrap();
+        assert_eq!(planned_download(app, &backend.shared, &backend.paths, backend.platform, &options).unwrap().0, named);
+        std::fs::remove_file(&partial).unwrap();
+        std::fs::write(&named, [0; 64]).unwrap();
+        assert_eq!(planned_download(app, &backend.shared, &backend.paths, backend.platform, &options).unwrap().0, named);
+        report_partial(app, &backend.shared, &backend.paths, backend.platform);
+        assert_eq!(last_ready(backend.poll()), Some(true));
+    }
+
+    #[test]
+    fn changing_the_version_track_stops_reporting_a_paused_named_download() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        for track in [None, Some(VersionTrack::Stable), Some(VersionTrack::Nightly), Some(VersionTrack::Pinned("v0.6.0".into()))] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut backend = backend(dir.path(), platform, None);
+            backend.spawn = Arc::new(|work| work());
+            let original = VersionTrack::Pinned("v0.4.0".into());
+            backend.shared.options.lock().unwrap().versions.insert(APP.into(), original.clone());
+            backend.shared.latest.lock().unwrap().insert(APP.into(), Release { tag: "v0.5.0".into(), ..stable("0.5.0") });
+            let named = pause_named(&backend);
+            let app = CraftApp::by_id(APP).unwrap();
+            let tag = backend.shared.paused_named.lock().unwrap()[APP].release.tag.clone();
+            let mut options = BackendOptions::default();
+            options.versions.insert(APP.into(), VersionTrack::Pinned(tag));
+            *backend.shared.options.lock().unwrap() = options.clone();
+            backend.shared.latest.lock().unwrap().insert(APP.into(), release("0.6.0"));
+
+            backend.send(Command::Configure(options.clone()));
+            assert_eq!(backend.shared.paused_named.lock().unwrap()[APP].file, named);
+            assert_eq!(planned_download(app, &backend.shared, &backend.paths, backend.platform, &options).unwrap().0, named);
+
+            if let Some(track) = track {
+                options.versions.insert(APP.into(), track);
+            } else {
+                options.versions.remove(APP);
+            }
+            backend.send(Command::Configure(options.clone()));
+            assert_eq!(backend.shared.paused_named.lock().unwrap()[APP].file, named);
+            assert!(http::part_path(&named, 64).exists());
+            assert_ne!(planned_download(app, &backend.shared, &backend.paths, backend.platform, &options).unwrap().0, named);
+
+            options.versions.insert(APP.into(), original);
+            backend.send(Command::Configure(options.clone()));
+            assert_eq!(planned_download(app, &backend.shared, &backend.paths, backend.platform, &options).unwrap().0, named);
+            assert!(http::part_path(&named, 64).exists());
+        }
+    }
+
+    #[test]
+    fn canceling_another_track_keeps_a_hidden_named_download() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        backend.spawn = Arc::new(|work| work());
+        let latest = keep_file(&backend);
+        let original = VersionTrack::Pinned("v0.4.0".into());
+        backend.shared.options.lock().unwrap().versions.insert(APP.into(), original.clone());
+        let named = pause_named(&backend);
+        let app = CraftApp::by_id(APP).unwrap();
+        let mut options = BackendOptions::default();
+        backend.send(Command::Configure(options.clone()));
+        assert_eq!(planned_download(app, &backend.shared, &backend.paths, backend.platform, &options).unwrap().0, latest);
+
+        backend.send(Command::Cancel { app: APP.into() });
+        assert!(!latest.exists());
+        assert_eq!(backend.shared.paused_named.lock().unwrap()[APP].file, named);
+        assert!(http::part_path(&named, 64).exists());
+
+        options.versions.insert(APP.into(), original);
+        backend.send(Command::Configure(options.clone()));
+        assert_eq!(planned_download(app, &backend.shared, &backend.paths, backend.platform, &options).unwrap().0, named);
+        assert!(http::part_path(&named, 64).exists());
+    }
+
+    #[test]
+    fn canceling_a_paused_named_install_replans_on_a_worker() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        let latest = keep_file(&backend);
+        let named = pause_named(&backend);
+        let (sent, received) = mpsc::channel();
+        backend.spawn = Arc::new(move |work| sent.send(work).unwrap());
+
+        backend.send(Command::Cancel { app: APP.into() });
+        assert!(http::part_path(&named, 64).exists(), "the sending thread deleted the download");
+        received.try_recv().unwrap()();
+        assert!(backend.poll().is_empty());
+        assert!(backend.shared.paused_named.lock().unwrap().is_empty());
+        assert!(!http::part_path(&named, 64).exists());
+        let work = received.try_recv().unwrap();
+        work();
+
+        assert_eq!(last_ready(backend.poll()), Some(true));
+        assert_eq!(backend.shared.download_sizes.lock().unwrap()[APP].target.as_ref().map(|(file, _)| file), Some(&latest));
+    }
+
+    #[test]
+    fn canceling_a_paused_named_install_keeps_its_record_when_deleting_fails() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        keep_file(&backend);
+        let named = pause_named(&backend);
+        let partial = http::part_path(&named, 64);
+        let (sent, received) = mpsc::channel();
+        backend.spawn = Arc::new(move |work| sent.send(work).unwrap());
+        // A directory in place of the partial file makes its removal fail; the partial file is
+        // put back afterwards, as a removal that failed leaves it.
+        let aside = dir.path().join("partial-aside");
+        let (blocking, moving) = (partial.clone(), aside.clone());
+        BEFORE_DISCARD.with(|observer| {
+            *observer.borrow_mut() = Some(Box::new(move || {
+                std::fs::rename(&blocking, &moving).unwrap();
+                std::fs::create_dir(&blocking).unwrap();
+            }));
+        });
+
+        backend.send(Command::Cancel { app: APP.into() });
+        received.try_recv().unwrap()();
+
+        assert!(partial.is_dir());
+        std::fs::remove_dir(&partial).unwrap();
+        std::fs::rename(&aside, &partial).unwrap();
+        assert_eq!(backend.shared.paused_named.lock().unwrap().get(APP).map(|record| record.file.clone()), Some(named));
+        let events = backend.poll();
+        assert!(!events.iter().any(|event| matches!(event, Event::Paused { download: None, .. })), "{events:?}");
+        received.try_recv().unwrap()();
+        let events = backend.poll();
+        assert!(events.iter().any(|event| matches!(event, Event::Paused { app, download: Some(_), .. } if app == APP)), "{events:?}");
+    }
+
+    #[test]
+    fn a_failed_named_resume_keeps_its_partial_after_another_package_finishes() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        let other = keep_file(&backend);
+        let named = pause_named(&backend);
+        backend.shared.forget_finished_named_download(APP, false);
+        assert_eq!(backend.shared.paused_named.lock().unwrap().get(APP).unwrap().file, named);
+        assert!(other.exists());
+        report_partial(CraftApp::by_id(APP).unwrap(), &backend.shared, &backend.paths, backend.platform);
+        assert!(backend.poll().iter().any(|event| matches!(event, Event::Paused { app, download: Some(_), .. } if app == APP)));
+        backend.spawn = Arc::new(|work| work());
+        backend.send(Command::Cancel { app: APP.into() });
+        assert!(!http::part_path(&named, 64).exists());
+        assert!(other.exists());
+    }
+
+    #[test]
+    fn a_named_resume_forgets_its_record_after_completion_removal_or_success() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        for (completed, succeeded) in [(true, false), (false, false), (false, true)] {
+            let dir = tempfile::tempdir().unwrap();
+            let backend = backend(dir.path(), platform, None);
+            let named = pause_named(&backend);
+            let partial = http::part_path(&named, 64);
+            if completed {
+                std::fs::rename(&partial, &named).unwrap();
+            } else if !succeeded {
+                std::fs::remove_file(&partial).unwrap();
+            }
+            backend.shared.forget_finished_named_download(APP, succeeded);
+            assert!(!backend.shared.paused_named.lock().unwrap().contains_key(APP));
+        }
+    }
+
+    /// A named retry rejected before transfer keeps its partial file available for Cancel.
+    #[test]
+    fn a_rejected_named_resume_keeps_its_download() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        for with_http in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut backend = backend(dir.path(), platform, None);
+            backend.spawn = Arc::new(|work| work());
+            backend.http = with_http.then(|| Http::new().unwrap());
+            let release = Release { tag: "v0.5.0".into(), ..stable("0.5.0") };
+            backend.shared.latest.lock().unwrap().insert(APP.into(), release);
+            let named = pause_named(&backend);
+            assert!(backend.start_job(APP, Work::Chosen(Chosen { tag: "v0.5.0".into(), fallback: None })));
+            let events = backend.poll();
+            let error = events
+                .iter()
+                .find_map(|event| match event {
+                    Event::JobFinished { app, result: Err(error) } if app == APP => Some(error),
+                    _ => None,
+                })
+                .unwrap();
+            assert!(error.contains(if with_http { "publishes no checksum" } else { "secure connections" }), "{error}");
+            assert_eq!(backend.shared.paused_named.lock().unwrap().get(APP).unwrap().file, named);
+            assert!(events.iter().any(|event| matches!(event, Event::Paused { app, download: Some(_), .. } if app == APP)), "{events:?}");
+            backend.send(Command::Cancel { app: APP.into() });
+            assert!(!http::part_path(&named, 64).exists());
+        }
+    }
+
+    #[test]
+    fn choosing_another_release_forgets_a_paused_named_download() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        for by_name in [false, true] {
+            for with_http in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let mut backend = backend(dir.path(), platform, None);
+                backend.spawn = Arc::new(|work| work());
+                backend.http = with_http.then(|| Http::new().unwrap());
+                backend.shared.latest.lock().unwrap().insert(APP.into(), Release { tag: "v0.5.0".into(), ..stable("0.5.0") });
+                let named = pause_named(&backend);
+                let release = Release { tag: "v0.6.0".into(), ..stable("0.6.0") };
+                let app = CraftApp::by_id(APP).unwrap();
+                let options = BackendOptions::default();
+                let (asset, kind) = planned_asset(app, &release, platform, &options, None, None).unwrap();
+                let latest = (install::download_path(&backend.paths, &asset), kind, asset.size);
+                backend.shared.latest.lock().unwrap().insert(APP.into(), release);
+                let work = if by_name { Work::Chosen(Chosen { tag: "v0.6.0".into(), fallback: None }) } else { Work::Install(None) };
+                assert!(backend.start_job(APP, work));
+                let events = backend.poll();
+                let error = events
+                    .iter()
+                    .find_map(|event| match event {
+                        Event::JobFinished { app, result: Err(error) } if app == APP => Some(error),
+                        _ => None,
+                    })
+                    .unwrap();
+                assert!(error.contains(if with_http { "publishes no checksum" } else { "secure connections" }), "{error}");
+                assert!(!backend.shared.paused_named.lock().unwrap().contains_key(APP));
+                assert_eq!(planned_download(app, &backend.shared, &backend.paths, backend.platform, &options), Some(latest));
+                assert!(http::part_path(&named, 64).exists());
+            }
+        }
+    }
+
+    #[test]
+    fn canceling_a_transfer_discards_only_its_named_download() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        for (planned_match, transfer_match) in [(false, false), (true, false), (false, true)] {
+            for recorded_transfer in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let backend = backend(dir.path(), platform, None);
+                let named = pause_named(&backend);
+                let other = backend.paths.downloads().join("photocraft-other-format.zip");
+                std::fs::write(http::part_path(&other, 64), b"other partial").unwrap();
+                let planned = if planned_match { &named } else { &other };
+                let transfer = recorded_transfer.then(|| (if transfer_match { named.clone() } else { other.clone() }, 64));
+
+                backend.shared.discard_canceled_named_download(APP, &[(planned.clone(), 64)], transfer.as_ref());
+
+                let discarded = planned_match || (recorded_transfer && transfer_match);
+                assert_eq!(backend.shared.paused_named.lock().unwrap().contains_key(APP), !discarded);
+                assert_eq!(http::part_path(&named, 64).exists(), !discarded);
+                assert!(http::part_path(&other, 64).exists());
+            }
+        }
+    }
+
+    /// A paused named install whose release now plans another package (here one republished at
+    /// another size) reports the new package, not the saved partial a retry cannot resume.
+    #[test]
+    fn a_paused_named_install_reports_a_republished_package() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let backend = backend(dir.path(), platform, None);
+        let named = pause_named(&backend);
+        let app = CraftApp::by_id(APP).unwrap();
+        let options = BackendOptions::default();
+        let (planned, kind, _) = planned_download(app, &backend.shared, &backend.paths, backend.platform, &options).unwrap();
+        assert_eq!(planned, named, "an unchanged release reports the saved partial");
+
+        let target = backend.shared.paused_named.lock().unwrap()[APP].target.0.clone();
+        {
+            let mut latest = backend.shared.latest.lock().unwrap();
+            let release = latest.get_mut(APP).unwrap();
+            let asset = release.assets.iter_mut().find(|asset| install::download_path(&backend.paths, asset) == target).unwrap();
+            asset.size += 1;
+        }
+
+        let (reported, reported_kind, _) = planned_download(app, &backend.shared, &backend.paths, backend.platform, &options).unwrap();
+        assert_ne!(reported, named);
+        assert_eq!(reported_kind, kind);
+    }
+
+    /// A republished asset with the paused file's name and another size has its own partial, so
+    /// canceling it leaves the paused download that a retry can still resume.
+    #[test]
+    fn canceling_a_same_name_download_of_another_size_keeps_the_named_download() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let backend = backend(dir.path(), platform, None);
+        let named = pause_named(&backend);
+
+        backend.shared.discard_canceled_named_download(APP, &[(named.clone(), 65)], Some(&(named.clone(), 65)));
+
+        assert!(backend.shared.paused_named.lock().unwrap().contains_key(APP));
+        assert!(http::part_path(&named, 64).exists());
+    }
+
+    #[test]
+    fn canceling_a_named_download_whose_partial_cannot_be_deleted_keeps_the_record() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let backend = backend(dir.path(), platform, None);
+        let named = pause_named(&backend);
+        let part = http::part_path(&named, 64);
+        std::fs::remove_file(&part).unwrap();
+        std::fs::create_dir(&part).unwrap();
+
+        backend.shared.discard_canceled_named_download(APP, &[(named.clone(), 64)], None);
+
+        assert!(part.exists());
+        assert!(backend.shared.paused_named.lock().unwrap().contains_key(APP), "a partial that is still there lost its record");
+    }
+
+    #[test]
+    fn discarding_a_download_of_another_size_keeps_the_named_download() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        backend.spawn = Arc::new(|work| work());
+        let named = pause_named(&backend);
+        std::fs::write(http::part_path(&named, 32), b"shown").unwrap();
+        backend.shared.download_sizes.lock().unwrap().entry(APP.to_string()).or_default().target = Some((named.clone(), 32));
+        let revision = backend.shared.download_revision(APP);
+
+        backend.send(Command::Cancel { app: APP.into() });
+
+        assert!(backend.shared.paused_named.lock().unwrap().contains_key(APP), "a file of another size forgot the named install");
+        assert!(http::part_path(&named, 64).exists());
+        assert!(!http::part_path(&named, 32).exists(), "the download on display was kept");
+        assert_ne!(backend.shared.download_revision(APP), revision, "a queued report for the deleted file still shows it");
+        assert!(!backend.shared.report_download(APP, revision, DownloadReport::default()), "a report from before the discard was accepted");
+        let cached = backend.shared.download_sizes.lock().unwrap();
+        let cached = cached.get(APP).unwrap();
+        assert!(cached.plan.is_some(), "no fresh report put the download size back");
+        assert_eq!(cached.target, Some((named.clone(), 64)), "the fresh report does not show the named install's partial");
+    }
+
+    #[test]
+    fn discard_deletes_the_download_its_card_showed() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        backend.spawn = Arc::new(|work| work());
+        let shown = dir.path().join("photocraft.msi");
+        let newer = dir.path().join("photocraft.zip");
+        std::fs::write(http::part_path(&shown, 32), b"shown").unwrap();
+        std::fs::write(http::part_path(&newer, 48), b"newer").unwrap();
+        let report = |shared: &Shared, file: &std::path::Path, size: u64| {
+            let revision = shared.download_revision(APP);
+            let download = Some(PausedDownload { done: 5, total: size, id: 0 });
+            let target = Some((file.to_path_buf(), size));
+            assert!(shared.report_download(APP, revision, DownloadReport { target, download, ..Default::default() }));
+            shared.download_sizes.lock().unwrap()[APP].shown.back().map(|(id, _)| *id).unwrap()
+        };
+        let id = report(&backend.shared, &shown, 32);
+        // The worker reports the other format after the card drew the first one.
+        report(&backend.shared, &newer, 48);
+
+        backend.send(Command::Discard { app: APP.into(), download: id });
+
+        assert!(!http::part_path(&shown, 32).exists(), "the download on display was kept");
+        assert!(http::part_path(&newer, 48).exists(), "a download reported after the card's was deleted");
+
+        // A replaced asset with the same name: the newer file finished at the same path.
+        std::fs::write(http::part_path(&newer, 32), b"old").unwrap();
+        let old = report(&backend.shared, &newer, 32);
+        std::fs::write(&newer, [0; 48]).unwrap();
+        let newer_id = report(&backend.shared, &newer, 48);
+        backend.poll();
+        backend.send(Command::Discard { app: APP.into(), download: old });
+        assert!(!http::part_path(&newer, 32).exists(), "the download on display was kept");
+        assert!(newer.exists(), "the finished download of the newer size was deleted");
+        let answers: Vec<_> = backend.poll().into_iter().filter(|event| matches!(event, Event::DownloadDiscarded { .. })).collect();
+        assert_eq!(answers, [Event::DownloadDiscarded { app: APP.into(), download: old, deleted: false }]);
+        assert!(backend.shared.download_sizes.lock().unwrap()[APP].shown.iter().any(|(id, _)| *id == newer_id));
+        backend.send(Command::Discard { app: APP.into(), download: newer_id });
+        assert!(!newer.exists(), "the newer installer's report ID was invalidated by discarding the older partial");
+
+        // The same download started again after a discard: the old card's number no longer
+        // names it.
+        let first = report(&backend.shared, &shown, 32);
+        backend.send(Command::Discard { app: APP.into(), download: first });
+        std::fs::write(http::part_path(&shown, 32), b"again").unwrap();
+        report(&backend.shared, &shown, 32);
+        backend.send(Command::Discard { app: APP.into(), download: first });
+        assert!(http::part_path(&shown, 32).exists(), "a stale card deleted the download started again");
+    }
+
+    #[test]
+    fn discarding_a_kept_installer_preserves_a_newer_reported_file() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        backend.spawn = Arc::new(|work| work());
+        let old = dir.path().join("photocraft-old.msi");
+        let newer = dir.path().join("photocraft-new.msi");
+        std::fs::write(&old, b"old").unwrap();
+        std::fs::write(&newer, b"newer").unwrap();
+        let report = |backend: &mut NativeBackend, file: &std::path::Path, size| {
+            let revision = backend.shared.download_revision(APP);
+            let target = Some((file.to_path_buf(), size));
+            assert!(backend.shared.report_download(APP, revision, DownloadReport { target, ready: true, ..Default::default() }));
+            backend
+                .poll()
+                .into_iter()
+                .find_map(|event| match event {
+                    Event::ReadyToInstall { app, ready: true, id } if app == APP => Some(id),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let id = report(&mut backend, &old, 3);
+        assert_ne!(id, 0);
+        let newer_id = report(&mut backend, &newer, 5);
+        assert_ne!(newer_id, 0);
+        assert_ne!(id, newer_id);
+
+        backend.send(Command::Discard { app: APP.into(), download: id });
+
+        assert!(!old.exists(), "the kept installer on display was kept");
+        assert_eq!(std::fs::read(&newer).unwrap(), b"newer", "a newer reported installer was changed");
+    }
+
+    #[test]
+    fn discarding_an_installer_confirms_only_a_known_deleted_download() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        backend.spawn = Arc::new(|work| work());
+        let file = dir.path().join("kept.msi");
+        std::fs::write(&file, b"kept").unwrap();
+        let revision = backend.shared.download_revision(APP);
+        assert!(backend.shared.report_download(APP, revision, DownloadReport { target: Some((file.clone(), 4)), ready: true, ..Default::default() }));
+        let id = backend.shared.download_sizes.lock().unwrap()[APP].shown.back().unwrap().0;
+        backend.poll();
+        let answers = |backend: &mut NativeBackend| -> Vec<(String, u64, bool)> {
+            backend
+                .poll()
+                .into_iter()
+                .filter_map(|event| match event {
+                    Event::DownloadDiscarded { app, download, deleted } => Some((app, download, deleted)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let unknown = id.wrapping_add(1);
+        backend.send(Command::Discard { app: APP.into(), download: unknown });
+        assert!(file.exists());
+        assert_eq!(answers(&mut backend), [(APP.to_string(), unknown, false)], "an unknown download is answered as kept");
+
+        backend.send(Command::Discard { app: APP.into(), download: id });
+        assert!(!file.exists());
+        assert_eq!(answers(&mut backend), [(APP.to_string(), id, true)]);
+
+        std::fs::write(&file, b"kept").unwrap();
+        backend.send(Command::Discard { app: APP.into(), download: id });
+        assert!(file.exists());
+        assert_eq!(answers(&mut backend), [(APP.to_string(), id, false)], "a stale number is answered as kept");
+    }
+
+    /// A report probing the host holds `planning`, so a discard sent from the UI thread leaves the
+    /// deletion to a worker and returns at once.
+    #[test]
+    fn a_discard_deletes_on_a_worker_not_the_sending_thread() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        type Work = Box<dyn FnOnce() + Send>;
+        let queued: Arc<Mutex<Vec<Work>>> = Arc::default();
+        let queue = queued.clone();
+        backend.spawn = Arc::new(move |work| queue.lock().unwrap().push(work));
+        let file = dir.path().join("kept.msi");
+        std::fs::write(&file, b"kept").unwrap();
+        let revision = backend.shared.download_revision(APP);
+        assert!(backend.shared.report_download(APP, revision, DownloadReport { target: Some((file.clone(), 4)), ready: true, ..Default::default() }));
+        let id = backend.shared.download_sizes.lock().unwrap()[APP].shown.back().unwrap().0;
+        backend.poll();
+
+        backend.send(Command::Discard { app: APP.into(), download: id });
+
+        assert!(file.exists(), "the sending thread deleted the download");
+        let work: Vec<_> = std::mem::take(&mut *queued.lock().unwrap());
+        assert!(!work.is_empty(), "no worker was started for the discard");
+        for work in work {
+            work();
+        }
+        assert!(!file.exists(), "the worker kept the download");
+        let answers: Vec<_> = backend
+            .poll()
+            .into_iter()
+            .filter_map(|event| match event {
+                Event::DownloadDiscarded { app, download, deleted } => Some((app, download, deleted)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(answers, [(APP.to_string(), id, true)]);
+    }
+
+    #[test]
+    fn a_discard_while_a_job_runs_is_answered_as_kept() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        backend.spawn = Arc::new(|work| work());
+        let file = dir.path().join("kept.msi");
+        std::fs::write(&file, b"kept").unwrap();
+        let revision = backend.shared.download_revision(APP);
+        assert!(backend.shared.report_download(APP, revision, DownloadReport { target: Some((file.clone(), 4)), ready: true, ..Default::default() }));
+        let id = backend.shared.download_sizes.lock().unwrap()[APP].shown.back().unwrap().0;
+        backend.poll();
+        assert!(backend.shared.reserve_job(APP, Arc::new(Stop::default())) == Admission::Reserved);
+
+        backend.send(Command::Discard { app: APP.into(), download: id });
+
+        assert!(file.exists(), "a discard deleted a file while a job ran");
+        let answers: Vec<_> = backend
+            .poll()
+            .into_iter()
+            .filter_map(|event| match event {
+                Event::DownloadDiscarded { app, download, deleted } => Some((app, download, deleted)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(answers, [(APP.to_string(), id, false)]);
+    }
+
+    #[test]
+    fn stable_discard_excludes_job_admission_during_deletion() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        backend.spawn = Arc::new(|work| work());
+        let file = dir.path().join("kept.msi");
+        std::fs::write(&file, b"kept").unwrap();
+        let revision = backend.shared.download_revision(APP);
+        assert!(backend.shared.report_download(APP, revision, DownloadReport { target: Some((file.clone(), 4)), ready: true, ..Default::default() }));
+        let id = backend.shared.download_sizes.lock().unwrap()[APP].shown.back().unwrap().0;
+        let observed = Arc::new(AtomicBool::new(false));
+        let observed_in_discard = observed.clone();
+        let shared = backend.shared.clone();
+        let deleting = file.clone();
+        BEFORE_DISCARD.with(|observer| {
+            *observer.borrow_mut() = Some(Box::new(move || {
+                assert!(deleting.exists());
+                assert!(shared.lifecycle.jobs.try_lock().is_err(), "a new job can start during deletion");
+                assert!(shared.jobs.try_lock().is_err(), "the local admission lock was released before deletion");
+                observed_in_discard.store(true, Ordering::SeqCst);
+            }));
+        });
+
+        backend.send(Command::Discard { app: APP.into(), download: id });
+
+        assert!(observed.load(Ordering::SeqCst));
+        assert!(!file.exists());
+        assert!(backend.shared.reserve_job(APP, Arc::new(Stop::default())) == Admission::Reserved);
+        drop(JobGuard { shared: backend.shared.clone(), app_id: APP.into(), completion: None });
+    }
+
+    #[test]
+    fn canceling_a_queued_downgrade_discards_its_paused_rollback_download() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let backend = backend(dir.path(), platform, None);
+        let named = pause_named(&backend);
+        let file_name = named.file_name().unwrap().to_string_lossy().into_owned();
+        let asset = |name: &str, size| Asset { name: name.into(), size, url: format!("https://example.invalid/{name}"), sha256: None };
+        let package = asset("photocraft-target.msi", 3);
+        let rollback = asset(&file_name, 64);
+
+        let planned = planned_job_downloads(&backend.paths, &package, Some(&rollback));
+        backend.shared.discard_canceled_named_download(APP, &planned, None);
+
+        assert!(!backend.shared.paused_named.lock().unwrap().contains_key(APP), "the rollback partial stays paused");
+        assert!(!http::part_path(&named, 64).exists());
+    }
+
+    #[test]
+    fn a_canceled_named_resume_forgets_its_deleted_partial() {
+        assert_canceled_named_resume(false);
+    }
+
+    #[test]
+    fn a_canceled_named_resume_in_another_format_keeps_the_original_partial() {
+        assert_canceled_named_resume(true);
+    }
+
+    fn assert_canceled_named_resume(other_format: bool) {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        let app = CraftApp::by_id(APP).unwrap();
+        let options = BackendOptions::default();
+        let mut release = Release { tag: "v0.5.0".into(), ..stable("0.5.0") };
+        for asset in &mut release.assets {
+            asset.sha256 = Some("0".repeat(64));
+        }
+        let (asset, kind) = planned_asset(app, &release, platform, &options, None, None).unwrap();
+        let file = install::download_path(&backend.paths, &asset);
+        let partial = http::part_path(&file, asset.size);
+        std::fs::create_dir_all(backend.paths.downloads()).unwrap();
+        std::fs::write(&partial, b"x").unwrap();
+        std::fs::write(&file, b"download").unwrap();
+        let revision = backend.shared.download_revision(APP);
+        assert!(backend.shared.report_download(
+            APP,
+            revision,
+            DownloadReport {
+                target: Some((file.clone(), asset.size)),
+                download: Some(PausedDownload { done: 1, total: asset.size, id: 0 }),
+                ..Default::default()
+            },
+        ));
+        let old_id = backend.shared.download_sizes.lock().unwrap()[APP].shown.back().unwrap().0;
+        let (saved, saved_kind) = if other_format {
+            let (name, kind) = if kind == PackageKind::Msi {
+                ("photocraft-0.5.0-portable.zip", PackageKind::PortableZip)
+            } else {
+                ("photocraft-0.5.0.msi", PackageKind::Msi)
+            };
+            (backend.paths.downloads().join(name), kind)
+        } else {
+            (file.clone(), kind)
+        };
+        let saved_partial = http::part_path(&saved, asset.size);
+        if other_format {
+            std::fs::write(&saved_partial, b"original partial").unwrap();
+        }
+        backend.shared.latest.lock().unwrap().insert(APP.into(), release.clone());
+        backend.shared.paused_named.lock().unwrap().insert(
+            APP.into(),
+            PausedNamed { release, track: None, file: saved.clone(), kind: saved_kind, size: asset.size, target: (saved.clone(), asset.size) },
+        );
+        let stop = Stop::default();
+        stop.cancel();
+        let http = Http::new().unwrap();
+        let chosen = Chosen { tag: "v0.5.0".into(), fallback: None };
+        let result = run_install(
+            app,
+            &backend.shared,
+            &backend.paths,
+            Some(&http),
+            backend.platform,
+            &options,
+            None,
+            None,
+            &stop,
+            None,
+            None,
+            &mut None,
+            &mut None,
+            None,
+            None,
+            Some(&chosen),
+            None,
+        );
+        assert_eq!(result, Err(CANCELLED.into()));
+        assert!(!backend.poll().iter().any(|event| matches!(event, Event::Progress { phase: JobPhase::Verifying, .. })));
+        assert_eq!(backend.shared.paused_named.lock().unwrap().contains_key(APP), other_format);
+        assert_eq!(saved_partial.exists(), other_format);
+        if other_format {
+            assert_eq!(backend.shared.paused_named.lock().unwrap()[APP].file, saved);
+            assert_eq!(std::fs::read(saved_partial).unwrap(), b"original partial");
+        }
+        // The record's own files go. Another format's transfer is not the record's: whether its
+        // partial is gone depends on whether the cancel came before its download turn.
+        if !other_format {
+            assert!(!partial.exists());
+            assert!(!file.exists());
+        }
+
+        // A later job uses the same path and size after the canceled resume.
+        backend.spawn = Arc::new(|work| work());
+        std::fs::write(&partial, b"new partial").unwrap();
+        let replacement = vec![0; usize::try_from(asset.size).unwrap()];
+        std::fs::write(&file, &replacement).unwrap();
+        let revision = backend.shared.download_revision(APP);
+        assert!(backend.shared.report_download(
+            APP,
+            revision,
+            DownloadReport {
+                target: Some((file.clone(), asset.size)),
+                download: Some(PausedDownload { done: 11, total: asset.size, id: 0 }),
+                ready: true,
+                ..Default::default()
+            },
+        ));
+        let current_id = backend.shared.download_sizes.lock().unwrap()[APP].shown.back().unwrap().0;
+        backend.send(Command::Discard { app: APP.into(), download: old_id });
+        assert_eq!(std::fs::read(&partial).unwrap(), b"new partial");
+        assert_eq!(std::fs::read(&file).unwrap(), replacement);
+        backend.send(Command::Discard { app: APP.into(), download: current_id });
+        assert!(!partial.exists());
+        assert!(!file.exists());
+    }
+
+    /// When the installed copy changes, the UI forgets a paused request by name, and so does the
+    /// backend: the latest release's download is reported again.
+    #[test]
+    fn a_changed_copy_forgets_a_paused_named_download() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let backend = backend(dir.path(), platform, None);
+        let app = CraftApp::by_id(APP).unwrap();
+        let options = BackendOptions::default();
+        let (latest, ..) = planned_download(app, &backend.shared, &backend.paths, backend.platform, &options).unwrap();
+        pause_named(&backend);
+        backend.shared.store_detected(APP, Some(&copy_of("0.4.1", InstallSource::Msi, r"C:\Apps\PhotoCraft\photocraft.exe")));
+        let (reported, ..) = planned_download(app, &backend.shared, &backend.paths, backend.platform, &options).unwrap();
+        assert_eq!(reported, latest);
     }
 
     /// A report uses the settings as they are when it is worked out, not as the worker that sends
@@ -5675,6 +7215,43 @@ prerelease = true
         drop(in_progress);
         older.join().unwrap();
         assert_eq!(last_ready(backend.poll()), Some(false), "the older worker's report has the new settings: a portable zip is planned");
+    }
+
+    /// A named pause follows the preferred format while keeping the chosen release.
+    #[cfg(windows)]
+    #[test]
+    fn a_paused_named_download_report_follows_the_current_settings() {
+        let platform = Platform { os: Os::Windows, arch: Arch::X64 };
+        let dir = tempfile::tempdir().unwrap();
+        let backend = backend(dir.path(), platform, None);
+        let named_release = Release { tag: "v0.4.0-rc.1".into(), prerelease: true, ..stable("0.4.0-rc.1") };
+        backend.shared.latest.lock().unwrap().insert(APP.into(), named_release.clone());
+        let saved = pause_named(&backend);
+        backend.shared.latest.lock().unwrap().insert(APP.into(), Release { tag: "v0.6.0".into(), ..stable("0.6.0") });
+        let app = CraftApp::by_id(APP).unwrap();
+        let mut options = BackendOptions { kinds: vec![PackageKind::Msi], ..Default::default() };
+        assert_eq!(planned_download(app, &backend.shared, &backend.paths, Some(platform), &options), Some((saved.clone(), PackageKind::Msi, 64)));
+
+        options.kinds = vec![PackageKind::PortableZip];
+        let chosen = Chosen { tag: named_release.tag.clone(), fallback: None };
+        let pinned = chosen_options(&options, app, Some(&chosen));
+        let (asset, kind) = planned_asset(app, &named_release, platform, &pinned, None, None).unwrap();
+        assert_eq!(kind, PackageKind::PortableZip);
+        assert_eq!(
+            planned_download(app, &backend.shared, &backend.paths, Some(platform), &options),
+            Some((install::download_path(&backend.paths, &asset), kind, asset.size))
+        );
+        *backend.shared.options.lock().unwrap() = options.clone();
+        backend.shared.events.lock().unwrap().clear();
+        report_partial(app, &backend.shared, &backend.paths, Some(platform));
+        let events = std::mem::take(&mut *backend.shared.events.lock().unwrap());
+        assert!(
+            events.iter().any(|event| matches!(event, Event::Paused { app, chosen: Some(chosen), .. } if app == APP && *chosen == named_release.tag)),
+            "{events:?}"
+        );
+        options.kinds = vec![PackageKind::Msi];
+        assert_eq!(planned_download(app, &backend.shared, &backend.paths, Some(platform), &options), Some((saved.clone(), PackageKind::Msi, 64)));
+        assert_eq!(planned_download(app, &backend.shared, &backend.paths, None, &options), Some((saved, PackageKind::Msi, 64)));
     }
 
     #[test]
@@ -5722,7 +7299,7 @@ prerelease = true
         // Configuration now replans off the UI thread; observe the new answer before testing stale reports.
         wait_until(|| backend.download_size(APP) == Some((PackageKind::PortableZip, 200)));
         backend.poll();
-        assert!(!backend.shared.report_download(APP, old_revision, Some((PackageKind::Msi, 100)), None, None, false));
+        assert!(!backend.shared.report_download(APP, old_revision, DownloadReport { plan: Some((PackageKind::Msi, 100)), ..Default::default() }));
         assert!(!backend.poll().iter().any(|event| matches!(event, Event::Paused { app, .. } | Event::ReadyToInstall { app, .. } if app == APP)));
         assert_eq!(backend.download_size(APP), Some((PackageKind::PortableZip, 200)));
         backend.shared.installed.lock().unwrap().insert(
@@ -5767,7 +7344,7 @@ prerelease = true
         report_partial(CraftApp::by_id(APP).unwrap(), &backend.shared, &backend.paths, Some(platform));
         assert_eq!(backend.download_size(APP).map(|(_, size)| size), Some(300));
         let events = backend.poll();
-        assert!(events.iter().any(|e| matches!(e, Event::Paused { app, download: None } if app == APP)));
+        assert!(events.iter().any(|e| matches!(e, Event::Paused { app, download: None, chosen: None } if app == APP)));
         assert_eq!(last_ready(events), Some(false));
     }
 
@@ -5799,7 +7376,7 @@ prerelease = true
         let fresh = backend.download_size(APP).unwrap();
         assert_eq!(fresh.1, 300);
         backend.poll();
-        assert!(!backend.shared.report_download(APP, old_revision, old_plan, None, None, false));
+        assert!(!backend.shared.report_download(APP, old_revision, DownloadReport { plan: old_plan, ..Default::default() }));
         assert!(backend.poll().is_empty());
         assert_eq!(backend.download_size(APP), Some(fresh));
     }
@@ -5815,6 +7392,7 @@ prerelease = true
         let dest = keep_file(&backend);
         assert_eq!(ready(&mut backend), Some(true));
 
+        backend.spawn = Arc::new(|work| work());
         backend.send(Command::Cancel { app: APP.to_string() });
         assert!(!dest.exists());
         assert_eq!(last_ready(backend.poll()), Some(false));
@@ -5827,11 +7405,11 @@ prerelease = true
         let target = (dir.path().join("kept"), 3);
         std::fs::write(&target.0, b"old").unwrap();
         let revision = shared.download_revision(APP);
-        assert!(shared.report_download(APP, revision, None, Some(target.clone()), None, true));
+        assert!(shared.report_download(APP, revision, DownloadReport { target: Some(target.clone()), ready: true, ..Default::default() }));
         shared.invalidate_download_size(APP);
         assert_eq!(shared.download_sizes.lock().unwrap()[APP].target.as_ref(), Some(&target));
         shared.events.lock().unwrap().clear();
-        shared.cancel_reported_download(APP, target.clone(), 0);
+        shared.cancel_reported_download(APP, target.clone(), 0, false);
         assert!(!target.0.exists());
         assert_eq!(last_ready(std::mem::take(&mut *shared.events.lock().unwrap())), Some(false));
     }
@@ -5845,12 +7423,12 @@ prerelease = true
         std::fs::write(&old.0, b"old").unwrap();
         std::fs::write(&new.0, b"new").unwrap();
         let revision = shared.download_revision(APP);
-        assert!(shared.report_download(APP, revision, None, Some(old.clone()), None, true));
+        assert!(shared.report_download(APP, revision, DownloadReport { target: Some(old.clone()), ready: true, ..Default::default() }));
         shared.invalidate_download_size(APP);
         let revision = shared.download_revision(APP);
-        assert!(shared.report_download(APP, revision, None, Some(new.clone()), None, true));
+        assert!(shared.report_download(APP, revision, DownloadReport { target: Some(new.clone()), ready: true, ..Default::default() }));
         shared.events.lock().unwrap().clear();
-        shared.cancel_reported_download(APP, old.clone(), 0);
+        shared.cancel_reported_download(APP, old.clone(), 0, false);
         assert!(!old.0.exists());
         assert!(new.0.exists());
         assert!(shared.events.lock().unwrap().is_empty());
@@ -5866,15 +7444,15 @@ prerelease = true
         let target = (dir.path().join("kept"), 3);
         std::fs::write(&target.0, b"old").unwrap();
         let revision = shared.download_revision(APP);
-        assert!(shared.report_download(APP, revision, None, Some(target.clone()), None, true));
+        assert!(shared.report_download(APP, revision, DownloadReport { target: Some(target.clone()), ready: true, ..Default::default() }));
         let generation = shared.job_revision(APP);
         assert!(shared.reserve_job(APP, Arc::new(Stop::default())) == Admission::Reserved);
         let guard = JobGuard { shared: shared.clone(), app_id: APP.to_string(), completion: None };
         std::fs::write(&target.0, b"new").unwrap();
-        assert!(shared.report_download(APP, revision, None, Some(target.clone()), None, true));
+        assert!(shared.report_download(APP, revision, DownloadReport { target: Some(target.clone()), ready: true, ..Default::default() }));
         drop(guard);
         shared.events.lock().unwrap().clear();
-        shared.cancel_reported_download(APP, target.clone(), generation);
+        shared.cancel_reported_download(APP, target.clone(), generation, false);
         assert_eq!(std::fs::read(&target.0).unwrap(), b"new");
         assert!(shared.events.lock().unwrap().is_empty());
     }
@@ -5975,15 +7553,15 @@ prerelease = true
 
         publish_detected(CraftApp::by_id(APP).unwrap(), Some(copy("0.4.0")), &backend.shared, Some(platform));
         assert_eq!(backend.download_size(APP), None);
-        assert!(!backend.shared.report_download(APP, revision, plan, None, None, false));
+        assert!(!backend.shared.report_download(APP, revision, DownloadReport { plan, ..Default::default() }));
         let revision = backend.shared.download_revision(APP);
-        assert!(backend.shared.report_download(APP, revision, plan, None, None, false));
+        assert!(backend.shared.report_download(APP, revision, DownloadReport { plan, ..Default::default() }));
         publish_detected(CraftApp::by_id(APP).unwrap(), Some(copy("0.4.0")), &backend.shared, Some(platform));
         assert_eq!(backend.download_size(APP), plan);
 
         publish_detected(CraftApp::by_id(APP).unwrap(), Some(copy("0.5.0")), &backend.shared, Some(platform));
         assert_eq!(backend.download_size(APP), None);
-        assert!(!backend.shared.report_download(APP, revision, plan, None, None, false));
+        assert!(!backend.shared.report_download(APP, revision, DownloadReport { plan, ..Default::default() }));
     }
 
     #[test]
@@ -6185,6 +7763,11 @@ prerelease = true
     }
 }
 
+/// Runs in place of [`run_nightly_install`] once, on the thread that sets it.
+#[cfg(test)]
+type ReviewNightlyInstallHook = Box<dyn FnOnce(&mut install::Job<'_>) -> Result<String, String>>;
+#[cfg(test)]
+thread_local! { static REVIEW_NIGHTLY_INSTALL: std::cell::RefCell<Option<ReviewNightlyInstallHook>> = std::cell::RefCell::new(None); }
 #[cfg(test)]
 thread_local! { static REVIEW_BEFORE_MANIFEST_SAVE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = std::cell::RefCell::new(None); }
 #[cfg(test)]

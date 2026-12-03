@@ -4,7 +4,7 @@
 use artcraft_launcher_core::catalog::AppKind;
 use artcraft_launcher_core::details::AppDetails;
 use artcraft_launcher_core::platform::pick_asset;
-use artcraft_launcher_core::protocol::{Command, JobPhase};
+use artcraft_launcher_core::protocol::{Command, InstallFailure, JobPhase};
 use artcraft_launcher_core::status::AppStatus;
 use artcraft_launcher_core::{PackageKind, time};
 use egui::{Color32, CornerRadius, Rect, RichText, Sense, Stroke, Ui, vec2};
@@ -55,6 +55,12 @@ fn fitted<'a>(ui: &Ui, long: &'a str, shorter: &[&'a str], width: f32) -> &'a st
         .unwrap_or(long)
 }
 
+/// The shorter labels of a retry's main button: `longer` (longest first), then a plain Retry, so
+/// the button says Retry, as the card does, however little room it has.
+fn retry_shorter(longer: &[&'static str]) -> Vec<&'static str> {
+    longer.iter().copied().chain([tl!("Retry")]).collect()
+}
+
 /// Translate an absolute date ("Oct 8, 2026" → "8 окт. 2026") into the current language, on this
 /// computer's calendar (`local_time`). Every date the launcher shows is written by this.
 pub(crate) fn date_text(secs: i64) -> String {
@@ -66,14 +72,17 @@ pub(crate) fn date_text(secs: i64) -> String {
 /// What the main button of an app does.
 enum Primary {
     Install,
-    /// The download is already here; only the install step is left. Carries the button's label
-    /// and shorter ones for when it doesn't fit.
-    Retry(String, Vec<&'static str>),
+    /// The download is already here and only the install step is left, or the last try was
+    /// stopped by a cause the card names. Carries the button's label, shorter ones for when it
+    /// doesn't fit, and whether the download is kept.
+    Retry(String, Vec<&'static str>, bool),
     Update(String),
-    /// A pinned release only installs after the backend has checked that exact tag.
+    /// A pinned release only installs after the backend has checked that exact tag. `retry` is set
+    /// when the last try was stopped by a cause the card names, and the button then says Retry.
     SelectedVersion {
         tag: String,
         checked: bool,
+        retry: bool,
     },
     Open,
     Download(String),
@@ -114,8 +123,8 @@ impl UpdateLabels {
     /// The labels when `primary` installs an update or retries one; `None` otherwise.
     fn of(primary: Primary) -> Option<Self> {
         match primary {
-            Primary::Retry(label, shorter) => {
-                Some(Self { label, shorter, tip: Some(tl!("The download is still here. It's checked again, then installed.")) })
+            Primary::Retry(label, shorter, kept) => {
+                Some(Self { label, shorter, tip: kept.then_some(tl!("The download is still here. It's checked again, then installed.")) })
             }
             Primary::Update(v) => Some(Self { label: fmt(tl!("Update to {v}"), &[("v", &v)]), shorter: vec![tl!("Update")], tip: None }),
             _ => None,
@@ -1100,12 +1109,21 @@ impl LauncherUi {
         identity.spacing_mut().item_spacing.y = if compact { 3.0 } else { 8.0 };
         identity.spacing_mut().interact_size.y = 0.0;
         widgets::wordmark(&mut identity, app, if icon_size > 76.0 { 17.0 } else { 16.0 });
-        crate::card_parts::blurb(
-            &mut identity,
-            tr_ctx(current(), app.id, app.tagline),
-            t.muted,
-            if compact || entry.installed.is_some() { 1 } else { 2 },
-        );
+        // What stopped the last try takes the place of the tagline until the next try, while the
+        // main button retries it or a paused download's Resume tries it again.
+        let blocked = self.shown_blocker(&entry, &status);
+        let stopped = self.stopped(&entry, &status, blocked.is_some());
+        if let Some((failure, again)) = blocked {
+            crate::card_parts::blurb(&mut identity, &model::blocker_text(failure.blocker, app.name, again), t.ink, 1);
+            blocker_details_label(&mut identity, model::blocker_details(failure), t.muted);
+        } else {
+            crate::card_parts::blurb(
+                &mut identity,
+                tr_ctx(current(), app.id, app.tagline),
+                t.muted,
+                if compact || entry.installed.is_some() { 1 } else { 2 },
+            );
+        }
         let byline = crate::card_parts::byline(app.publisher, &t);
         if !compact && entry.installed.is_some() {
             let meta_rect = Rect::from_min_size(
@@ -1150,8 +1168,9 @@ impl LauncherUi {
             let strip = Rect::from_min_size(content.left_bottom() + vec2(0.0, -78.0), vec2(content.width(), 20.0));
             let mut meta = ui
                 .new_child(egui::UiBuilder::new().id_salt(("metadata", id)).max_rect(strip).layout(egui::Layout::left_to_right(egui::Align::Center)));
-            if !matches!(status, AppStatus::UpToDate | AppStatus::Installed) {
-                let (label, _) = model::entry_status_text(&entry, &status, self.caps.manage_apps);
+            // A stopped reinstall still gets a status, so it names the stop the card describes.
+            if blocked.is_some() || !matches!(status, AppStatus::UpToDate | AppStatus::Installed) {
+                let (label, _) = model::entry_status_text(&entry, &status, stopped, self.caps.manage_apps);
                 meta.small(label);
             }
             if let Some((size, tip)) = self.card_size(&entry, &status) {
@@ -1190,8 +1209,8 @@ impl LauncherUi {
                 actions.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     self.primary_button(ui, &entry, id, &status, 80.0, Place::Card);
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        let (message, _) = model::entry_status_text(&entry, &status, self.caps.manage_apps);
-                        if let Some((size, tip)) = self.card_size(&entry, &status) {
+                        let (message, _) = model::entry_status_text(&entry, &status, stopped, self.caps.manage_apps);
+                        if let Some((size, tip)) = self.card_size(&entry, &status).filter(|_| blocked.is_none()) {
                             if let Some(icon) = crate::icons::glyph("download") {
                                 ui.add(egui::Image::new(icon).fit_to_exact_size(vec2(12.0, 12.0)).tint(t.muted));
                             }
@@ -1671,14 +1690,25 @@ impl LauncherUi {
 
     /// The status column: one badge, with the check failure (if any) in its tooltip.
     fn table_status_cell(&self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, t: &Tokens) {
-        // Installed is all it says: being up to date is the absence of an update.
-        let (text, tone) = if *status == AppStatus::UpToDate && entry.job.is_none() && entry.paused.is_none() {
+        // Installed is all it says: being up to date is the absence of an update. A stopped
+        // reinstall says so instead.
+        let blocked = self.shown_blocker(entry, status);
+        let (text, tone) = if *status == AppStatus::UpToDate && entry.job.is_none() && entry.paused.is_none() && blocked.is_none() {
             model::status_text(&AppStatus::Installed, self.caps.manage_apps)
         } else {
-            model::entry_status_text(entry, status, self.caps.manage_apps)
+            model::entry_status_text(entry, status, self.stopped(entry, status, blocked.is_some()), self.caps.manage_apps)
         };
-        let r = widgets::badge(ui, &text, widgets::tone_color(t, tone));
-        if let Some(f) = entry.failure() {
+        // A badge with blocker details is a Tab stop, so the keyboard reaches its tooltip.
+        let sense = if blocked.is_some() { egui::Sense::hover() | egui::Sense::FOCUSABLE } else { egui::Sense::hover() };
+        let r = widgets::badge_sensing(ui, &text, widgets::tone_color(t, tone), sense);
+        if let Some((failure, again)) = blocked {
+            let cause = model::blocker_text(failure.blocker, entry.app.name, again);
+            let details = model::blocker_details(failure);
+            // Screen readers get the cause and details without hovering.
+            let description = format!("{cause} {details}");
+            ui.ctx().accesskit_node_builder(r.id, |node| node.set_description(description));
+            details_tooltip(r, format!("{cause}\n{details}"));
+        } else if let Some(f) = entry.failure() {
             r.on_hover_text(fmt(tl!("Couldn't check for updates: {f}"), &[("f", f)]));
         }
     }
@@ -1737,6 +1767,44 @@ impl LauncherUi {
 
     // ---- actions -------------------------------------------------------------------------
 
+    /// What stopped the last try, and the button that tries it again, while no job runs: a paused
+    /// download's Resume, which shows in place of the main button ([`Self::paused_actions`]), or
+    /// else the main button when it retries. The card's text, the status badge and its tooltip
+    /// name the cause only then, since they say which button to press.
+    fn shown_blocker<'a>(&self, entry: &'a AppEntry, status: &AppStatus) -> Option<(&'a InstallFailure, model::TryAgain)> {
+        let failure = entry.blocked.as_ref().filter(|_| entry.job.is_none())?;
+        let id = entry.app.id;
+        // Resume repeats the download on display, so it answers only a blocker from that download:
+        // a named attempt's blocker for a named partial, an ordinary one for an ordinary partial.
+        // While the card shows the paused download's actions, no other button retries a blocker.
+        if entry.paused.is_some() && self.caps.manage_apps {
+            let named_blocker = self.chosen_retry_allowed.contains_key(id);
+            return (named_blocker == self.held_request_matches_shown_download(id)).then_some((failure, model::TryAgain::Resume));
+        }
+        let retry = match self.primary_action(entry, status) {
+            Primary::Retry(..) => true,
+            Primary::SelectedVersion { checked, retry, .. } => checked && retry,
+            _ => false,
+        };
+        retry.then_some((failure, model::TryAgain::Retry))
+    }
+
+    /// What the status badge says stopped: a reinstall only when the try being retried is not a
+    /// version chosen by name other than the installed one.
+    fn stopped(&self, entry: &AppEntry, status: &AppStatus, blocked: bool) -> model::Stopped {
+        if !blocked {
+            return model::Stopped::No;
+        }
+        match self.primary_action(entry, status) {
+            Primary::SelectedVersion { tag, .. }
+                if artcraft_launcher_core::version::parse(&tag) != entry.installed.as_ref().and_then(|installed| installed.version.clone()) =>
+            {
+                model::Stopped::Other
+            }
+            _ => model::Stopped::Reinstall,
+        }
+    }
+
     /// The managed download's planned size, or all manual formats for the visitor's platform.
     /// Zero means the source didn't publish a size, not a one-kilobyte download.
     fn download_sizes(&self, entry: &AppEntry) -> Vec<(PackageKind, u64)> {
@@ -1784,6 +1852,19 @@ impl LauncherUi {
                 (_, None) => Primary::Unavailable(tl!("Not available")),
             };
         }
+        // Set when a named retry gives way to the update: the cause on record is that retry's.
+        let mut named_failure = false;
+        if let Some(Command::InstallChosen { tag, .. }) = self.chosen_installs.get(entry.app.id)
+            && entry.job.is_none()
+            && self.chosen_retry_allowed.contains_key(entry.app.id)
+        {
+            let checked = self.retry_version_installs(entry, tag);
+            // A named retry the backend can't run gives way to an update that can.
+            if checked || *status != AppStatus::UpdateAvailable {
+                return Primary::SelectedVersion { tag: tag.clone(), checked, retry: true };
+            }
+            named_failure = true;
+        }
         // Once the pinned version is the installed one, the normal statuses (Open) take over again.
         if let Some(artcraft_launcher_core::protocol::VersionTrack::Pinned(tag)) = self.settings.versions.get(entry.app.id)
             && entry.installed.as_ref().and_then(|i| i.version.as_ref()) != artcraft_launcher_core::version::parse(tag).as_ref()
@@ -1792,14 +1873,23 @@ impl LauncherUi {
             let checked = self.version_installs(entry, tag) == Some(true)
                 && self.version_refusal(entry, tag).is_none()
                 && !matches!(status, AppStatus::Checking | AppStatus::NoRelease | AppStatus::Unavailable);
-            return Primary::SelectedVersion { tag: tag.clone(), checked };
+            // A named cause makes the install a retry only while that install can go ahead.
+            return Primary::SelectedVersion { tag: tag.clone(), checked, retry: checked && entry.blocked.is_some() };
         }
+        // A kept download, or a named cause of the last failure, makes the next try a retry.
+        let retry = entry.ready || (entry.blocked.is_some() && !named_failure);
         match status {
-            AppStatus::Available if entry.ready => Primary::Retry(tl!("Retry install").into(), vec![tl!("Install")]),
-            AppStatus::UpdateAvailable if entry.ready => Primary::Retry(
+            AppStatus::Available if retry => Primary::Retry(tl!("Retry install").into(), retry_shorter(&[]), entry.ready),
+            AppStatus::UpdateAvailable if retry => Primary::Retry(
                 fmt(tl!("Retry update to {version}"), &[("version", &entry.latest_label().unwrap_or_default())]),
-                vec![tl!("Retry update"), tl!("Update")],
+                retry_shorter(&[tl!("Retry update")]),
+                entry.ready,
             ),
+            // A reinstall stopped by a named cause is retried from the main button, as the card says;
+            // Open stays in the menu.
+            AppStatus::UpToDate if entry.blocked.is_some() && entry.installs_here(self.platform) => {
+                Primary::Retry(tl!("Retry reinstall").into(), retry_shorter(&[]), entry.ready)
+            }
             AppStatus::Available => Primary::Install,
             AppStatus::UpdateAvailable => Primary::Update(entry.latest_label().unwrap_or_default()),
             AppStatus::UpToDate | AppStatus::Installed => Primary::Open,
@@ -2020,18 +2110,20 @@ impl LauncherUi {
             w if w < 220.0 => format!("{}{pct}", tl!("Resume")),
             _ => format!("{}{pct}", tl!("Resume download")),
         };
-        let resp = widgets::button(ui, &label, Kind::Primary, resume_w);
+        // Until the backend answers a Discard, Resume could reuse the file being deleted.
+        let discarding = self.discarding.contains_key(id);
+        let resp = ui.add_enabled_ui(!discarding, |ui| widgets::button(ui, &label, Kind::Primary, resume_w)).inner;
         let tip = if p.total > 0 {
             fmt(tl!("{done} of {total} downloaded"), &[("done", &widgets::human_bytes(p.done)), ("total", &widgets::human_bytes(p.total))])
         } else {
             fmt(tl!("{done} downloaded"), &[("done", &widgets::human_bytes(p.done))])
         };
-        if resp.on_hover_text(tip).clicked() {
+        if resp.on_hover_text(tip).clicked() && !discarding {
             self.resume_app(id);
         }
         if widgets::glyph_button(ui, widgets::Glyph::Close, tl!("Discard download")).clicked() {
-            self.chosen_installs.remove(id);
-            self.act_command(Command::Cancel { app: id.to_string() });
+            // The download this card shows, not one the backend reported after it.
+            self.discard_shown_download(id, p.id);
         }
         if show_pin {
             self.pin_toggle_button(ui, entry);
@@ -2053,9 +2145,12 @@ impl LauncherUi {
                     self.update_button(ui, entry, status, &labels, main_w, place);
                 }
             }
-            Primary::SelectedVersion { tag, checked } if entry.installed.is_some() => self.chosen_beside_open(ui, entry, &tag, checked, main_w),
-            Primary::SelectedVersion { tag, checked } => {
-                let label = fmt(tl!("Install version {version}"), &[("version", &tag)]);
+            Primary::SelectedVersion { tag, checked, retry } if entry.installed.is_some() => {
+                self.chosen_beside_open(ui, entry, &tag, checked, retry, main_w);
+            }
+            Primary::SelectedVersion { tag, checked, retry } => {
+                let label =
+                    fmt(if retry { tl!("Retry install of version {version}") } else { tl!("Install version {version}") }, &[("version", &tag)]);
                 let resp = ui.add_enabled_ui(checked, |ui| widgets::button(ui, &label, Kind::Primary, main_w)).inner;
                 let resp = match self.version_refusal(entry, &tag) {
                     Some(why) => resp.on_disabled_hover_text(why),
@@ -2063,7 +2158,7 @@ impl LauncherUi {
                 };
                 let resp = if checked { self.size_hint(resp, entry) } else { resp };
                 if resp.clicked() {
-                    self.install_app(id);
+                    self.retry_chosen(id, &tag);
                 }
             }
             Primary::Open => {
@@ -2091,16 +2186,17 @@ impl LauncherUi {
     /// ahead (#1616). Where the two don't fit side by side, an install that would go ahead shows
     /// alone, as an update does, and one that wouldn't leaves Open alone: a refused install never
     /// takes the place of Open. Open is in the `⋯` menu either way.
-    fn chosen_beside_open(&mut self, ui: &mut Ui, entry: &AppEntry, tag: &str, checked: bool, main_w: f32) {
+    fn chosen_beside_open(&mut self, ui: &mut Ui, entry: &AppEntry, tag: &str, checked: bool, retry: bool, main_w: f32) {
         let id = entry.app.id;
-        let install = fmt(tl!("Install version {version}"), &[("version", tag)]);
+        let install = fmt(if retry { tl!("Retry install of version {version}") } else { tl!("Install version {version}") }, &[("version", tag)]);
+        let short = if retry { tl!("Retry") } else { tl!("Install") };
         let open = entry.installed_label().map_or_else(|| tl!("Open").to_string(), |v| fmt(tl!("Open {version}"), &[("version", &v)]));
         let why = self.version_refusal(entry, tag);
         let explain = |resp: egui::Response| match &why {
             Some(why) => resp.on_disabled_hover_text(why),
             None => resp,
         };
-        if let Some(split) = widgets::split_layout(ui, main_w, &[&open, tl!("Open")], &[&install, tl!("Install")], false) {
+        if let Some(split) = widgets::split_layout(ui, main_w, &[&open, tl!("Open")], &[&install, short], false) {
             let (opened, installed) = widgets::split_button(
                 ui,
                 widgets::Half { label: &open, kind: Kind::Secondary, enabled: true },
@@ -2112,12 +2208,12 @@ impl LauncherUi {
             }
             let installed = explain(installed);
             if checked && self.size_hint(installed, entry).clicked() {
-                self.install_app(id);
+                self.retry_chosen(id, tag);
             }
         } else if checked {
-            let resp = widgets::labelled_button(ui, fitted(ui, &install, &[tl!("Install")], main_w), &install, Kind::Primary, main_w);
+            let resp = widgets::labelled_button(ui, fitted(ui, &install, &[short], main_w), &install, Kind::Primary, main_w);
             if self.size_hint(resp, entry).clicked() {
-                self.install_app(id);
+                self.retry_chosen(id, tag);
             }
         } else if widgets::labelled_button(ui, fitted(ui, &open, &[tl!("Open")], main_w), &open, Kind::Secondary, main_w).clicked() {
             self.launch_app(id);
@@ -2164,7 +2260,7 @@ impl LauncherUi {
 
     /// The card's "…" menu. Backend commands are queued at the action boundary; dialog, settings and
     /// external-link actions happen inline. "Download again" appears
-    /// only for a kept download in a ready available/update state and cancels before installing;
+    /// only for a kept download in a ready available/update state and waits for deletion before installing;
     /// `links` adds the website/repository/releases rows, which the details drawer omits because it
     /// shows them as buttons.
     fn menu(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, links: bool, allow_reorder: bool) {
@@ -2193,8 +2289,7 @@ impl LauncherUi {
             let can_download_again =
                 manage && entry.ready && entry.paused.is_none() && matches!(status, AppStatus::Available | AppStatus::UpdateAvailable);
             if can_download_again && ui.button(tl!("Download again")).clicked() {
-                self.act_command(Command::Cancel { app: id.clone() });
-                self.install_app(&id);
+                self.download_again(&id, entry.ready_id);
                 ui.close();
             }
             if installed {
@@ -2420,6 +2515,28 @@ pub(crate) fn launcher_asset(
     pick_asset(r, &[artcraft_launcher_core::catalog::LAUNCHER_ID], p, kinds).map(|(a, _)| a)
 }
 
+/// Shows `text` under `response` on hover, and makes it a Tab stop that shows the same text while
+/// it has the keyboard focus. `response` must sense [`egui::Sense::FOCUSABLE`] from its first
+/// registration: egui drops the focus of an id also registered without it.
+fn details_tooltip(response: egui::Response, text: String) -> egui::Response {
+    if response.has_focus() {
+        response.show_tooltip_text(text);
+        response
+    } else {
+        response.on_hover_text(text)
+    }
+}
+
+/// The one-line details of what stopped an update. The line is cut to the card's width, so the
+/// full text is in the tooltip, which the keyboard reaches too: the line is a Tab stop.
+fn blocker_details_label(ui: &mut egui::Ui, details: String, color: egui::Color32) -> egui::Response {
+    let label = egui::Label::new(RichText::new(&details).size(12.0).color(color))
+        .truncate()
+        .show_tooltip_when_elided(false)
+        .sense(egui::Sense::hover() | egui::Sense::FOCUSABLE);
+    details_tooltip(ui.add(label), details)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2446,6 +2563,193 @@ mod tests {
 
     fn platform() -> Platform {
         Platform { os: artcraft_launcher_core::Os::Linux, arch: Arch::X64 }
+    }
+
+    /// A backend that manages apps and ignores every command.
+    struct Managing;
+    impl artcraft_launcher_core::protocol::Backend for Managing {
+        fn send(&mut self, _: Command) {}
+        fn poll(&mut self) -> Vec<artcraft_launcher_core::protocol::Event> {
+            Vec::new()
+        }
+        fn capabilities(&self) -> artcraft_launcher_core::protocol::Capabilities {
+            artcraft_launcher_core::protocol::Capabilities { manage_apps: true, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+        }
+        fn platform(&self) -> Option<Platform> {
+            Some(platform())
+        }
+        fn now(&self) -> i64 {
+            0
+        }
+    }
+
+    #[test]
+    fn a_named_retry_that_cannot_run_leaves_the_update_on_the_button() {
+        use artcraft_launcher_core::protocol::LatestRelease;
+        let settings = crate::settings::Settings { language: "en".into(), notify: false, ..Default::default() };
+        let mut ui = LauncherUi::new(&egui::Context::default(), Box::new(Managing), settings);
+        let id = "photocraft";
+        let entry = ui.entries.iter_mut().find(|e| e.app.id == id).unwrap();
+        entry.detected = true;
+        entry.installable = Some(true);
+        entry.installed = Some(artcraft_launcher_core::Installed {
+            version: artcraft_launcher_core::version::parse("0.5.0"),
+            source: artcraft_launcher_core::InstallSource::Msi,
+            location: String::new(),
+            package: None,
+            externally_managed: false,
+            origin: None,
+            installation: None,
+        });
+        entry.latest = Some(LatestRelease::Found(Release {
+            tag: "v0.6.0".into(),
+            version: artcraft_launcher_core::version::parse("0.6.0"),
+            ..Default::default()
+        }));
+        ui.chosen_installs.insert(id.into(), Command::InstallChosen { app: id.into(), tag: "v0.4.0".into(), fallback: None });
+        ui.chosen_retry_allowed.insert(id.into(), Some(false));
+        let entry = ui.entries.iter().find(|e| e.app.id == id).unwrap().clone();
+        let status = entry.status(Some(platform()), true);
+        assert_eq!(status, AppStatus::UpdateAvailable);
+        assert!(matches!(ui.primary_action(&entry, &status), Primary::Update(_)), "a disabled named retry hides the update");
+
+        // The named retry's failure stays with it: the update is not offered as a retry of it.
+        use artcraft_launcher_core::protocol::{Blocker, InstallFailure};
+        let mut entry = entry;
+        entry.blocked = Some(InstallFailure { blocker: Blocker::AppOpen, details: "v0.4.0".into() });
+        assert!(matches!(ui.primary_action(&entry, &status), Primary::Update(_)), "the named failure made the update a retry");
+        assert!(ui.shown_blocker(&entry, &status).is_none(), "the card shows the named failure beside the update");
+    }
+
+    #[test]
+    fn a_named_blocker_does_not_name_resume_for_an_ordinary_paused_download() {
+        use artcraft_launcher_core::protocol::{Blocker, InstallFailure, PausedDownload};
+        let settings = crate::settings::Settings { language: "en".into(), notify: false, ..Default::default() };
+        let mut ui = LauncherUi::new(&egui::Context::default(), Box::new(Managing), settings);
+        let id = "photocraft";
+        let paused = Some(PausedDownload { done: 7, total: 64, id: 3 });
+        // A request by name is held and its attempt was blocked; then an ordinary download paused.
+        ui.install_chosen(id, "v0.4.0".into(), None);
+        ui.chosen_retry_allowed.insert(id.into(), Some(true));
+        ui.handle(artcraft_launcher_core::protocol::Event::Paused { app: id.into(), download: paused, chosen: None });
+        assert!(ui.chosen_installs.contains_key(id), "the request by name is still held");
+        let mut entry = ui.entries.iter().find(|e| e.app.id == id).unwrap().clone();
+        entry.paused = paused;
+        entry.blocked = Some(InstallFailure { blocker: Blocker::AppOpen, details: "v0.4.0".into() });
+        let status = entry.status(Some(platform()), true);
+        assert!(!ui.held_request_matches_shown_download(id));
+        assert!(ui.shown_blocker(&entry, &status).is_none(), "Resume was named for a blocker from another download");
+
+        // The same blocker from an ordinary attempt names Resume.
+        ui.chosen_retry_allowed.remove(id);
+        assert!(matches!(ui.shown_blocker(&entry, &status), Some((_, model::TryAgain::Resume))));
+    }
+
+    #[test]
+    fn the_blocker_details_line_shows_its_full_text_on_hover() {
+        let ctx = egui::Context::default();
+        ctx.all_styles_mut(|style| style.interaction.tooltip_delay = 0.0);
+        let details = "1603 \u{b7} C:\\Temp\\installer.log".to_string();
+        let mut open = false;
+        for frame in 0..4 {
+            let mut input = egui::RawInput::default();
+            input.events.push(egui::Event::PointerMoved(egui::pos2(20.0, 10.0)));
+            ctx.run_ui(input, |ui| {
+                let response = blocker_details_label(ui, details.clone(), egui::Color32::GRAY);
+                if frame == 3 {
+                    open = response.is_tooltip_open();
+                }
+            })
+            .drop_without_applying_deltas();
+        }
+        assert!(open, "hovering the details line must open a tooltip");
+    }
+
+    #[test]
+    fn the_table_blocker_badge_takes_the_keyboard_focus() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let setup = |ctx: &egui::Context| crate::theme::install_fonts(ctx, None);
+        let mut harness = egui_kittest::Harness::builder().with_context_setup(setup).build_ui_state(
+            |ui, focused: &mut bool| {
+                let _ = ui.button("Before");
+                let sense = egui::Sense::hover() | egui::Sense::FOCUSABLE;
+                let badge = widgets::badge_sensing(ui, "Couldn't install", egui::Color32::GRAY, sense);
+                *focused = details_tooltip(badge, "1603 \u{b7} C:\\Temp\\installer.log".into()).has_focus();
+            },
+            false,
+        );
+        harness.run_steps(2);
+        harness.get_by_label("Before").focus();
+        harness.run_steps(2);
+        assert!(harness.get_by_label("Before").accesskit_node().is_focused());
+        harness.key_press(egui::Key::Tab);
+        harness.run_steps(2);
+        assert!(*harness.state(), "Tab must reach the badge that holds the blocker details");
+    }
+
+    #[test]
+    fn the_blocker_details_line_takes_the_keyboard_focus() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let setup = |ctx: &egui::Context| crate::theme::install_fonts(ctx, None);
+        let mut harness = egui_kittest::Harness::builder().with_context_setup(setup).build_ui_state(
+            |ui, focused: &mut bool| {
+                let _ = ui.button("Before");
+                *focused = blocker_details_label(ui, "1603 \u{b7} C:\\Temp\\installer.log".into(), egui::Color32::GRAY).has_focus();
+            },
+            false,
+        );
+        harness.run_steps(2);
+        harness.get_by_label("Before").focus();
+        harness.run_steps(2);
+        assert!(harness.get_by_label("Before").accesskit_node().is_focused());
+        harness.key_press(egui::Key::Tab);
+        harness.run_steps(2);
+        assert!(*harness.state(), "Tab must reach the details line");
+    }
+
+    #[test]
+    fn a_cut_off_details_line_shows_its_full_text_once() {
+        let ctx = egui::Context::default();
+        ctx.all_styles_mut(|style| style.interaction.tooltip_delay = 0.0);
+        let details = format!("1603 \u{b7} {}", "C:\\Temp\\installer\\".repeat(20));
+        let mut copies = 0;
+        for frame in 0..4 {
+            let mut input = egui::RawInput::default();
+            input.events.push(egui::Event::PointerMoved(egui::pos2(20.0, 10.0)));
+            let output = ctx.run_ui(input, |ui| {
+                ui.set_max_width(120.0);
+                blocker_details_label(ui, details.clone(), egui::Color32::GRAY);
+            });
+            if frame == 3 {
+                copies = output
+                    .shapes
+                    .iter()
+                    .filter(|clipped| matches!(&clipped.shape, egui::Shape::Text(text) if !text.galley.elided && text.galley.job.text == details))
+                    .count();
+            }
+            output.drop_without_applying_deltas();
+        }
+        assert_eq!(copies, 1, "the tooltip of a cut-off line must hold one copy of the text");
+    }
+
+    /// A retry with too little room for any of its labels still says Retry, as the card tells the
+    /// person to press, and never falls back to a plain Install, Update or Reinstall.
+    #[test]
+    fn a_retry_with_no_room_still_says_retry() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx, None);
+        let mut shown = Vec::new();
+        // Fonts installed in a pass take effect in the next one.
+        ctx.run_ui(egui::RawInput::default(), |_| {}).drop_without_applying_deltas();
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            for shorter in [retry_shorter(&[]), retry_shorter(&[tl!("Retry update")])] {
+                shown.push(fitted(ui, "Retry update to 0.12.0", &shorter, 0.0));
+            }
+            // With room, the longest label that fits is still chosen first.
+            shown.push(fitted(ui, "Retry update to 0.12.0", &retry_shorter(&[tl!("Retry update")]), 10_000.0));
+        })
+        .drop_without_applying_deltas();
+        assert_eq!(shown, ["Retry", "Retry", "Retry update to 0.12.0"]);
     }
 
     #[test]
