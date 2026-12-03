@@ -757,11 +757,9 @@ impl LauncherUi {
                     }
                     // An Enter after an arrow key in the same frame opens the hit the arrow key selected,
                     // not the one the rows above were drawn with.
-                    // A hit still scrolled out of view is revealed first.
-                    if focus_hit
-                        && selected.is_some()
-                        && let Some(index) = enter_index
-                    {
+                    // A hit still scrolled out of view is revealed first. The Enter counts even when the
+                    // previously focused hit was out of view and so produced no click.
+                    if focus_hit && let Some(index) = enter_index {
                         selected = if in_view.get(index).copied().unwrap_or(true) {
                             hits.get(index).map(|hit| hit.2.clone())
                         } else {

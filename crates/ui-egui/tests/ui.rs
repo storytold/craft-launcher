@@ -5867,6 +5867,67 @@ fn global_search_results_scroll_inside_a_short_window() {
     assert!(h.query_by_label("↑ ↓ Move   Enter Open   Esc Close").is_none(), "Enter on a visible target must open it and close the results");
 }
 
+/// Up and Enter in one frame open the visible result Up selected when the focused result was
+/// scrolled out of view.
+#[test]
+fn global_search_up_and_enter_open_a_visible_result_from_a_hidden_focused_one() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1200.0, 500.0));
+    // The bundled fonts have no "↵" for the active row's Open badge; the app draws tofu for it.
+    h.ctx.set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
+    h.run_steps(4);
+    let launcher = h.state_mut().as_mut().expect("launcher");
+    let item = |name: &str| {
+        serde_json::json!({"name":name,"summary":"Example","path_slug":name,
+        "namespace":{"handle":"example","display_name":"Example"},"compatibility":[{"host":"photocraft"}]})
+    };
+    launcher.preview_extensions(
+        serde_json::from_value(serde_json::json!({"items":[item("Craft Ext One"),item("Craft Ext Two"),item("Craft Ext Three")]})).expect("catalog"),
+        vec![],
+    );
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    let field_bottom = field.rect().bottom();
+    field.type_text("craft");
+    h.run_steps(4);
+    let hints = h.get_by_label("↑ ↓ Move   Enter Open   Esc Close").rect();
+    let in_view = |rect: egui::Rect| rect.top() >= field_bottom && rect.bottom() <= hints.top() + 1.0;
+    for _ in 0..40 {
+        h.key_press(egui::Key::ArrowDown);
+        h.run_steps(3);
+    }
+    // Equal ranks sort by name, so "Craft Ext Two" is the last result and "Craft Ext Three" the one before it.
+    let last = h.get_by_role_and_label(egui::accesskit::Role::Button, "Craft Ext Two");
+    assert!(last.accesskit_node().is_focused(), "the last result must have keyboard focus");
+    let last_rect = last.rect();
+    h.event(egui::Event::PointerMoved(last_rect.center()));
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, last_rect.height() + 4.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run_steps(30);
+    let last = h.get_by_role_and_label(egui::accesskit::Role::Button, "Craft Ext Two");
+    assert!(last.accesskit_node().is_focused(), "wheel scrolling must keep the keyboard target");
+    assert!(!in_view(last.rect()), "wheel scrolling must hide the keyboard target: {:?}", last.rect());
+    let previous = h.get_by_role_and_label(egui::accesskit::Role::Button, "Craft Ext Three").rect();
+    assert!(in_view(previous), "the result before the keyboard target must stay in view: {previous:?}");
+    for key in [egui::Key::ArrowUp, egui::Key::Enter] {
+        h.input_mut().events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE });
+    }
+    h.step();
+    h.run_steps(4);
+    assert!(h.query_by_label("↑ ↓ Move   Enter Open   Esc Close").is_none(), "Up and Enter must open the visible result and close the results");
+    assert_eq!(h.state().as_ref().expect("launcher").page(), artcraft_launcher_ui_egui::Page::Extensions, "the opened result must be an extension");
+    // The Extensions page shows the opened extension's name as its filter chip.
+    let chip = |name: &str| h.query_by_role_and_label(egui::accesskit::Role::Button, &format!("{name} ×")).is_some();
+    assert!(chip("Craft Ext Three"), "the opened result must be the extension Up selected");
+    assert!(!chip("Craft Ext Two") && !chip("Craft Ext One"), "only the extension Up selected must be the filter");
+}
+
 #[test]
 fn font_grid_filter_survives_closing_the_popover_and_can_be_cleared() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
