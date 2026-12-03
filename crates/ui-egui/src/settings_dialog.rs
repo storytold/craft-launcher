@@ -245,6 +245,7 @@ impl LauncherUi {
                             ui.add_space(if self.settings.compact_density { 6.0 } else { 14.0 });
                             if widgets::button(ui, tl!("App details"), Kind::Secondary, ui.available_width()).clicked() {
                                 self.dialog = None;
+                                self.detail_catalog_navigation = false;
                                 self.detail = Some(app.id.to_owned());
                             }
                             ui.label(RichText::new(self.settings.theme.label()).color(t.muted));

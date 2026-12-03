@@ -139,6 +139,7 @@ impl LauncherUi {
         let Some(id) = self.detail_shown.clone() else { return };
         let Some(details) = AppDetails::by_id(&id) else {
             self.detail = None;
+            self.detail_catalog_navigation = false;
             self.detail_shown = None;
             return;
         };
@@ -427,13 +428,8 @@ impl LauncherUi {
     /// those that have a page.
     fn neighbour_apps(&self, id: &str) -> (Option<String>, Option<String>) {
         let mut ids: Vec<&str> = self.visible_ids().into_iter().filter(|i| AppDetails::by_id(i).is_some()).collect();
-        if !ids.contains(&id) {
-            ids = artcraft_launcher_core::hosted_catalog::apps()
-                .iter()
-                .filter(|a| self.platform.is_none_or(|p| a.runs_on(p.os)))
-                .map(|a| a.id)
-                .filter(|i| AppDetails::by_id(i).is_some())
-                .collect();
+        if self.detail_catalog_navigation || !ids.contains(&id) {
+            ids = self.entries.iter().filter(|e| self.searchable(e)).map(|e| e.app.id).filter(|i| AppDetails::by_id(i).is_some()).collect();
         }
         let Some(at) = ids.iter().position(|i| *i == id) else { return (None, None) };
         if ids.len() < 2 {
@@ -455,6 +451,7 @@ impl LauncherUi {
                 self.detail_zoom = false;
             } else {
                 self.detail = None;
+                self.detail_catalog_navigation = false;
             }
         }
         let shots = details.shots.len();
@@ -484,6 +481,7 @@ impl LauncherUi {
             ui.painter().rect_filled(rect, CornerRadius::ZERO, theme::scrim(t, k));
             if resp.on_hover_cursor(egui::CursorIcon::Default).clicked() {
                 self.detail = None;
+                self.detail_catalog_navigation = false;
             }
         });
     }
@@ -544,6 +542,7 @@ impl LauncherUi {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if widgets::glyph_button(ui, Glyph::Close, tl!("Close (Esc)")).clicked() {
                 self.detail = None;
+                self.detail_catalog_navigation = false;
             }
             if let (_, Some(next)) = around
                 && step_button(ui, false, tl!("Next app"), t)

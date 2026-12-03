@@ -234,6 +234,9 @@ pub struct LauncherUi {
     pub(crate) notes_zoom: f32,
     /// The app whose details drawer is open (or closing: see `detail_shown`).
     pub(crate) detail: Option<String>,
+    /// The drawer was opened from search on an app the page's filters leave out, so its
+    /// Previous and Next steps go through every searchable app until it closes.
+    pub(crate) detail_catalog_navigation: bool,
     /// The app the drawer is drawn for: it outlives `detail` while the drawer slides out.
     pub(crate) detail_shown: Option<String>,
     /// Which screenshot the drawer shows.
@@ -377,6 +380,7 @@ impl LauncherUi {
             dialog: None,
             notes_zoom: 1.0,
             detail: None,
+            detail_catalog_navigation: false,
             detail_shown: None,
             detail_shot: 0,
             settings_category: Default::default(),
@@ -456,6 +460,7 @@ impl LauncherUi {
                 ctx.data_mut(|d| d.insert_temp(egui::Id::unique("preview-menu"), "PhotoCraft".to_owned()));
             }
             "/apps/photocraft/overview" | "/apps/photocraft/downloading" => {
+                self.detail_catalog_navigation = false;
                 self.detail = Some("photocraft".into());
                 if route.ends_with("/downloading")
                     && let Some(entry) = self.entry_mut("photocraft")
@@ -1362,6 +1367,33 @@ impl LauncherUi {
     /// Test hook for the filtered/sorted catalog ids currently shown.
     pub fn visible_ids_for_test(&self) -> Vec<&'static str> {
         self.visible_ids()
+    }
+
+    /// Whether search and the details drawer's catalog-wide navigation may offer `entry`: it runs
+    /// here, it is not a Nightly-only app outside the Hidden list, and it is not a community app
+    /// while community apps are hidden. The page's status and publisher filters do not apply.
+    pub(crate) fn searchable(&self, entry: &AppEntry) -> bool {
+        (self.in_filter(entry, Filter::All) || (self.settings.filter == Filter::Hidden && self.in_filter(entry, Filter::Hidden)))
+            && !(self.settings.hide_community_apps && entry.app.kind == artcraft_launcher_core::catalog::AppKind::Community)
+            && self.platform.is_none_or(|p| entry.app.runs_on(p.os))
+    }
+
+    /// The apps the search popup offers for `query` (trimmed and lowercased), best match first.
+    /// The popup searches every `searchable` app, not only the ones the page's filters show.
+    pub(crate) fn search_app_matches(&self, query: &str) -> Vec<&'static str> {
+        let mut matches: Vec<_> = self
+            .entries
+            .iter()
+            .filter(|e| self.searchable(e))
+            .filter_map(|entry| {
+                let id = entry.app.id;
+                artcraft_launcher_core::details::AppDetails::by_id(id)?;
+                let rank = crate::views::search_rank(entry.app.name, query)?;
+                Some((std::cmp::Reverse(rank * 10 + u8::from(entry.installed.is_some())), entry.app.name, id))
+            })
+            .collect();
+        matches.sort_unstable();
+        matches.into_iter().map(|(_, _, id)| id).collect()
     }
 
     /// Test hook: start a pin drag as if the grip had just been grabbed (stores a restore snapshot).
