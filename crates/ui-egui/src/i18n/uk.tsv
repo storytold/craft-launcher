@@ -123,7 +123,6 @@
 	Initial light	Initial світлий
 	App icon	Значок застосунку
 	Follow the default	Як за замовчуванням
-	App icons	Значки застосунків
 	Use for every app	Застосувати до всіх застосунків
 	Apps without an ArtCraft alternate keep their own icon.	Застосунки без альтернативи від ArtCraft зберігають власний значок.
 	Couldn't change the icon of {name}: {e}	Не вдалося змінити значок {name}: {e}
@@ -608,6 +607,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студія вінілу, тр
 	Not every file in this folder was read.	Не всі файли в цій папці було прочитано.
 	Files added for: {apps}	Файли додано для: {apps}
 	Icon pack	Набір значків
+	Icon packs	Набори значків
 	New pack	Новий набір
 	Pack name	Назва набору
 	{name}: choose a PNG file	{name}: вибрати файл PNG

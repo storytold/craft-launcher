@@ -5805,8 +5805,27 @@ fn the_import_button_needs_the_capability() {
     h.run_steps(6);
     h.get_by_label("Settings").click();
     h.run_steps(4);
-    h.get_by_label("App icons");
+    h.get_by_label("Icon packs");
     assert!(h.query_by_label("Import icon pack…").is_none());
+}
+
+/// At 1200 points or wider Settings has a sidebar: the icon packs have their own category there,
+/// and Appearance no longer shows them.
+#[test]
+fn icon_packs_have_their_own_settings_category() {
+    let (mut h, _, _, _) = import_harness(true);
+    h.set_size(egui::vec2(1300.0, 1200.0));
+    h.run_steps(6);
+    h.get_by_label("Settings").click();
+    h.run_steps(4);
+    h.get_by_label("Appearance").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Import icon pack…").is_none(), "Appearance still shows the import button");
+    assert!(h.query_by_label("Initial dark").is_none(), "Appearance still shows the pack cells");
+    h.get_by_label("Icon packs").click();
+    h.run_steps(4);
+    h.get_by_label("Initial dark");
+    h.get_by_label("Import icon pack…");
 }
 
 /// Opens Settings, then the icon pack import window.

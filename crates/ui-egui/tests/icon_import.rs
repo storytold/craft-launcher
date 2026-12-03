@@ -624,7 +624,7 @@ mod real_backend {
         assert!(h.query_by_role_and_label(Role::TextInput, "Pack name").is_none(), "the window closes once the backend saved the pack");
         assert!(has_file(&root, "photocraft.png"), "the pack's picture is on disk");
         assert!(icons::packs().iter().any(|p| p.is_imported() && &*p.label == "Contract probe"), "the registry lists the pack");
-        // Back on Settings: the App icons picker offers the new pack.
+        // Back on Settings: the Icon packs picker offers the new pack.
         h.run_steps(3);
         h.get_by_label("Contract probe");
         drop(h);
@@ -644,7 +644,7 @@ fn long_packs() {
     icons::set_imported(packs);
 }
 
-/// Every pack cell of the App icons panel lies between the panel's left edge (its Import button)
+/// Every pack cell of the Icon packs panel lies between the panel's left edge (its Import button)
 /// and the dialog's right edge (the Done button), which is where the right column ends.
 fn assert_cells_inside_the_panel(h: &mut H, screen_width: f32) {
     h.get_by_label("Import icon pack…").scroll_to_me();

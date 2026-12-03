@@ -120,7 +120,6 @@
 	Initial light	Initial ღია
 	App icon	აპლიკაციის ხატულა
 	Follow the default	ნაგულისხმევის მიყოლა
-	App icons	აპლიკაციების ხატულები
 	Use for every app	ყველა აპლიკაციისთვის გამოყენება
 	Apps without an ArtCraft alternate keep their own icon.	აპლიკაციები, რომლებსაც ArtCraft-ის ალტერნატივა არ აქვს, საკუთარ ხატულას ინარჩუნებენ.
 	Couldn't change the icon of {name}: {e}	{name}-ის ხატულის შეცვლა ვერ მოხერხდა: {e}
@@ -622,6 +621,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	ვინილის, ტრ�
 	Not every file in this folder was read.	ამ საქაღალდის ყველა ფაილი არ წაკითხულა.
 	Files added for: {apps}	ფაილები დაემატა აპებს: {apps}
 	Icon pack	ხატულების პაკეტი
+	Icon packs	ხატულების პაკეტები
 	New pack	ახალი პაკეტი
 	Pack name	პაკეტის სახელი
 	{name}: choose a PNG file	{name}: აირჩიე PNG ფაილი

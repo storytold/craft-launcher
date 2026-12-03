@@ -122,7 +122,6 @@
 	Initial light	Initial clair
 	App icon	Icône de l'application
 	Follow the default	Suivre la valeur par défaut
-	App icons	Icônes des applications
 	Use for every app	Appliquer à toutes les applications
 	Apps without an ArtCraft alternate keep their own icon.	Les applications sans variante ArtCraft gardent leur propre icône.
 	Couldn't change the icon of {name}: {e}	Impossible de changer l'icône de {name} : {e}
@@ -620,6 +619,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio de vinyle, pochoirs et d
 	Not every file in this folder was read.	Les fichiers de ce dossier n’ont pas tous été lus.
 	Files added for: {apps}	Fichiers ajoutés pour : {apps}
 	Icon pack	Pack d'icônes
+	Icon packs	Packs d'icônes
 	New pack	Nouveau pack
 	Pack name	Nom du pack
 	{name}: choose a PNG file	{name} : choisir un fichier PNG

@@ -19,6 +19,7 @@ pub(crate) enum Category {
     General,
     Updates,
     Appearance,
+    IconPacks,
     Storage,
     Agents,
     Fonts,
@@ -32,6 +33,7 @@ impl Category {
             Self::General => tl!("General"),
             Self::Updates => tl!("Updates"),
             Self::Appearance => tl!("Appearance"),
+            Self::IconPacks => tl!("Icon packs"),
             Self::Storage => tl!("Storage"),
             Self::Agents => tl!("AI agents"),
             Self::Fonts => tl!("Fonts"),
@@ -186,7 +188,7 @@ impl LauncherUi {
             ui.vertical(|ui| {
                 ui.set_width(sidebar);
                 ui.spacing_mut().item_spacing.y = 0.0;
-                for section in [General, Updates, Appearance, Storage, Agents, Fonts, Extensions, Advanced] {
+                for section in [General, Updates, Appearance, IconPacks, Storage, Agents, Fonts, Extensions, Advanced] {
                     if (section == Agents && !self.mcp_agents.flag_on)
                         || (matches!(section, Storage | Agents | Fonts | Advanced) && !self.caps.manage_apps)
                     {
@@ -237,11 +239,11 @@ impl LauncherUi {
                         Updates => self.settings_updates(ui),
                         Appearance => {
                             self.settings_appearance(ui);
-                            self.settings_icon_styles(ui);
                             if self.caps.manage_apps {
                                 self.settings_app_icons(ui, host);
                             }
                         }
+                        IconPacks => self.settings_icon_styles(ui),
                         Storage => self.settings_install(ui, host),
                         Agents => self.settings_agents(ui),
                         Fonts => {
@@ -357,7 +359,7 @@ impl LauncherUi {
 
     fn settings_contents(&mut self, ui: &mut Ui, host: &mut dyn Host, wide: bool) {
         // The right column holds install, fonts and background settings, which need app
-        // management, and App icons. Without app management (the web build) only App icons would
+        // management, and Icon packs. Without app management (the web build) only Icon packs would
         // be left there, so one column is drawn.
         let wide = wide && self.caps.manage_apps;
         // The columns are drawn from two closures that both need `self` and `host`: the pieces
@@ -388,7 +390,8 @@ impl LauncherUi {
                 #[cfg(not(target_arch = "wasm32"))]
                 this.settings_fonts(ui);
                 this.settings_background(ui, &mut **host);
-                // Here rather than under Appearance: the left column is already the longer one.
+                // Here rather than under Appearance: the left column is already the longer one. The sidebar
+                // layout has its own Icon packs category.
                 this.settings_icon_styles(ui);
                 this.settings_community(ui);
             },
@@ -821,7 +824,7 @@ impl LauncherUi {
             })
             .collect();
         let styles: Vec<(IconStyle, Cell)> = labels.iter().map(|(style, label)| (style.clone(), Cell { label, tip: label, count: None })).collect();
-        sheet::panel(ui, tl!("App icons"), |ui| {
+        sheet::panel(ui, tl!("Icon packs"), |ui| {
             // Rows of whole cells: with up to 32 imported packs one row would pass the panel.
             let room = ui.available_width();
             for row in widgets::cell_rows(room, &styles.iter().map(|(_, cell)| widgets::cell_width(ui, cell)).collect::<Vec<_>>()) {

@@ -111,7 +111,6 @@
 	Initial light	Initial světlá
 	App icon	Ikona aplikace
 	Follow the default	Podle výchozího
-	App icons	Ikony aplikací
 	Use for every app	Použít pro všechny aplikace
 	Apps without an ArtCraft alternate keep their own icon.	Aplikace bez alternativy ArtCraft si ponechají vlastní ikonu.
 	Couldn't change the icon of {name}: {e}	Ikonu aplikace {name} se nepodařilo změnit: {e}
@@ -590,6 +589,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio pro vinyl, šablony a la
 	Not every file in this folder was read.	Ne všechny soubory v této složce byly načteny.
 	Files added for: {apps}	Soubory přidány pro: {apps}
 	Icon pack	Sada ikon
+	Icon packs	Sady ikon
 	New pack	Nová sada
 	Pack name	Název sady
 	{name}: choose a PNG file	{name}: vyberte soubor PNG

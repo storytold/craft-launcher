@@ -100,7 +100,6 @@
 	Initial light	Initial 淺色
 	App icon	應用程式圖示
 	Follow the default	跟隨預設
-	App icons	應用程式圖示
 	Use for every app	套用到所有應用程式
 	Apps without an ArtCraft alternate keep their own icon.	沒有 ArtCraft 替代圖示的應用程式會保留原本的圖示。
 	Couldn't change the icon of {name}: {e}	無法變更 {name} 的圖示：{e}
@@ -582,6 +581,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	卡典西德、模板與雷射�
 	Not every file in this folder was read.	此資料夾中並非所有檔案都已讀取。
 	Files added for: {apps}	已為以下應用程式加入檔案：{apps}
 	Icon pack	圖示包
+	Icon packs	圖示包
 	New pack	新增圖示包
 	Pack name	圖示包名稱
 	{name}: choose a PNG file	{name}：選擇 PNG 檔

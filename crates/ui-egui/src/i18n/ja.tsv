@@ -126,7 +126,6 @@
 	Initial light	Initial ライト
 	App icon	アプリのアイコン
 	Follow the default	既定に従う
-	App icons	アプリのアイコン
 	Use for every app	すべてのアプリに適用
 	Apps without an ArtCraft alternate keep their own icon.	ArtCraft の代替アイコンがないアプリは、元のアイコンのままです。
 	Couldn't change the icon of {name}: {e}	{name} のアイコンを変更できませんでした: {e}
@@ -625,6 +624,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	ビニール・ステンシル�
 	Not every file in this folder was read.	このフォルダー内のファイルの一部は読み込まれていません。
 	Files added for: {apps}	ファイルを追加したアプリ: {apps}
 	Icon pack	アイコンパック
+	Icon packs	アイコンパック
 	New pack	新しいパック
 	Pack name	パック名
 	{name}: choose a PNG file	{name}: PNG ファイルを選ぶ

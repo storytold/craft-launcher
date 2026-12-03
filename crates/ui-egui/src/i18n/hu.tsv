@@ -124,7 +124,6 @@
 	Initial light	Initial világos
 	App icon	Alkalmazás ikonja
 	Follow the default	Az alapértelmezett követése
-	App icons	Alkalmazásikonok
 	Use for every app	Használat minden alkalmazásnál
 	Apps without an ArtCraft alternate keep their own icon.	Az ArtCraft alternatívával nem rendelkező alkalmazások megtartják saját ikonjukat.
 	Couldn't change the icon of {name}: {e}	Nem sikerült megváltoztatni a(z) {name} ikonját: {e}
@@ -623,6 +622,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Vinil-, sablon- és lézervág�
 	Not every file in this folder was read.	Nem minden fájl lett beolvasva ebből a mappából.
 	Files added for: {apps}	Hozzáadott fájlok ehhez: {apps}
 	Icon pack	Ikoncsomag
+	Icon packs	Ikoncsomagok
 	New pack	Új csomag
 	Pack name	Csomag neve
 	{name}: choose a PNG file	{name}: PNG-fájl kiválasztása

@@ -124,7 +124,6 @@
 	Initial light	Initial hell
 	App icon	App-Symbol
 	Follow the default	Dem Standard folgen
-	App icons	App-Symbole
 	Use for every app	Für alle Apps verwenden
 	Apps without an ArtCraft alternate keep their own icon.	Apps ohne eine ArtCraft-Alternative behalten ihr eigenes Symbol.
 	Couldn't change the icon of {name}: {e}	Das Symbol von {name} konnte nicht geändert werden: {e}
@@ -622,6 +621,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio für Vinyl, Schablonen u
 	Not every file in this folder was read.	Nicht alle Dateien in diesem Ordner wurden gelesen.
 	Files added for: {apps}	Dateien hinzugefügt für: {apps}
 	Icon pack	Symbolpaket
+	Icon packs	Symbolpakete
 	New pack	Neues Paket
 	Pack name	Paketname
 	{name}: choose a PNG file	{name}: PNG-Datei wählen
