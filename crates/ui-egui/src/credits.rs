@@ -139,7 +139,9 @@ impl Contributor {
 
     fn summary(&self) -> String {
         fmt(
-            tl!("@{login}: {prs} PRs, {commits} commits, +{added} / −{deleted} lines (Δ {delta}), +{binAdded} / −{binDeleted} binary assets, {first} – {last}"),
+            tl!(
+                "@{login}: {prs} PRs, {commits} commits, +{added} / −{deleted} lines (Δ {delta}), +{binAdded} / −{binDeleted} binary assets, {first} – {last}"
+            ),
             &[
                 ("login", self.login),
                 ("prs", &group(self.prs)),

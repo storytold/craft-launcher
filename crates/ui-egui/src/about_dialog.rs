@@ -38,7 +38,9 @@ impl LauncherUi {
         egui::Frame::new().inner_margin(egui::Margin::symmetric(theme::PAD as i8, 12)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                for (candidate, label) in [(AboutTab::About, tl!("About")), (AboutTab::Contributors, tl!("Contributors")), (AboutTab::Models, tl!("Models"))] {
+                for (candidate, label) in
+                    [(AboutTab::About, tl!("About")), (AboutTab::Contributors, tl!("Contributors")), (AboutTab::Models, tl!("Models"))]
+                {
                     if ui.selectable_label(tab == candidate, label).clicked() {
                         tab = candidate;
                     }
@@ -55,7 +57,9 @@ impl LauncherUi {
                 AboutTab::About => {
                     ui.vertical_centered(|ui| {
                         ui.add_space(12.0);
-                        ui.label(RichText::new(tl!("ArtCraft Launcher — the unified launcher and updater for the ArtCraft creative suite.")).color(t.ink));
+                        ui.label(
+                            RichText::new(tl!("ArtCraft Launcher — the unified launcher and updater for the ArtCraft creative suite.")).color(t.ink),
+                        );
                         ui.add_space(12.0);
                         ui.horizontal(|ui| {
                             if widgets::button(ui, tl!("Join our Discord"), Kind::Primary, 0.0).clicked() {
