@@ -630,7 +630,7 @@ impl LauncherUi {
                             text_rect.min.x += 42.0;
                         }
                         if global && active && text_rect.width() >= 220.0 {
-                            let hint = format!("{} ↵", tl!("Open"));
+                            let hint = format!("{} ↩", tl!("Open"));
                             let badge = ui.painter().layout_no_wrap(hint, egui::FontId::proportional(12.0), t.muted);
                             let x = text_rect.right() - badge.size().x;
                             ui.painter().galley(egui::pos2(x, rect.center().y - badge.size().y / 2.0), badge, t.muted);
