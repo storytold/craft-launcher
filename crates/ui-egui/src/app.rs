@@ -2285,5 +2285,37 @@ mod tests {
             second,
             "an Up after Enter in the same frame does not change the hit Enter opens"
         );
+        let press_in_one_frame = |h: &mut Harness<'_, Option<LauncherUi>>, keys: &[(egui::Key, egui::Modifiers)]| {
+            for &(key, modifiers) in keys {
+                h.input_mut().events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
+            }
+            h.step();
+            h.run_steps(2);
+            h.state().as_ref().expect("harness state").detail.clone()
+        };
+        let plain = egui::Modifiers::NONE;
+        // The arrow keys move the selection with Shift held, so Enter opens the hit Shift+Up selected.
+        open_search(&mut h, 2);
+        let opened = press_in_one_frame(&mut h, &[(egui::Key::ArrowUp, egui::Modifiers::SHIFT), (egui::Key::Enter, plain)]);
+        assert_eq!(opened, first, "Enter opens the hit Shift+Up selected in the same frame");
+        // The arrow keys apply in the order they were pressed.
+        open_search(&mut h, 1);
+        let opened = press_in_one_frame(&mut h, &[(egui::Key::ArrowUp, plain), (egui::Key::ArrowDown, plain), (egui::Key::Enter, plain)]);
+        assert_eq!(opened, second, "Up, Down and Enter on the first hit open the second");
+        open_search(&mut h, 3);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+        let third = h.state().as_ref().expect("harness state").detail.clone();
+        assert!(third.is_some() && third != second && third != first, "Enter on the third hit opens it");
+        // Each press counts.
+        open_search(&mut h, 1);
+        let opened = press_in_one_frame(&mut h, &[(egui::Key::ArrowDown, plain), (egui::Key::ArrowDown, plain), (egui::Key::Enter, plain)]);
+        assert_eq!(opened, third, "two Downs and Enter on the first hit open the third");
+        open_search(&mut h, 1);
+        press_in_one_frame(&mut h, &[(egui::Key::ArrowDown, plain), (egui::Key::ArrowDown, plain)]);
+        assert_eq!(h.state().as_ref().expect("harness state").search_index, 2, "two Downs in one frame move the selection twice");
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+        assert_eq!(h.state().as_ref().expect("harness state").detail, third, "Enter in the next frame opens the third hit");
     }
 }

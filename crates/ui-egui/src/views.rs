@@ -654,35 +654,44 @@ impl LauncherUi {
                 // The selected hit takes the keyboard focus only on the frame an arrow key moves the
                 // selection, so Tab can move the focus on afterward.
                 let mut focus_hit = false;
-                // The hit an Enter in this frame opens: the selection after only the arrow keys
-                // pressed before that Enter.
-                let enter_index = ui.input(|i| {
-                    let pressed = |e: &egui::Event, k: egui::Key| {
-                        matches!(e, egui::Event::Key { key, pressed: true, modifiers, .. } if *key == k && modifiers.is_none())
-                    };
-                    let enter = i.events.iter().position(|e| matches!(e, egui::Event::Key { key: egui::Key::Enter, pressed: true, .. }))?;
-                    let before = &i.events[..enter];
+                // Each arrow key press applies in the order it was pressed, with the same modifier rule
+                // as `consume_key`. `enter_index` is the hit an Enter in this frame opens: the selection
+                // after only the arrow keys pressed before that Enter.
+                let (enter_index, moved) = ui.input(|i| {
                     let mut index = self.search_index;
-                    if before.iter().any(|e| pressed(e, egui::Key::ArrowDown)) {
-                        index = if self.search_focused { index.saturating_add(1).min(hits.len().saturating_sub(1)) } else { 0 };
+                    let mut focused = self.search_focused;
+                    let mut enter_index = None;
+                    let mut moved = None;
+                    for e in &i.events {
+                        let egui::Event::Key { key, pressed: true, modifiers, .. } = e else { continue };
+                        match key {
+                            egui::Key::Enter if enter_index.is_none() => enter_index = Some(index),
+                            egui::Key::ArrowDown | egui::Key::ArrowUp if modifiers.matches_logically(egui::Modifiers::NONE) => {
+                                index = if *key == egui::Key::ArrowUp {
+                                    index.saturating_sub(1)
+                                } else if focused {
+                                    index.saturating_add(1).min(hits.len().saturating_sub(1))
+                                } else {
+                                    0
+                                };
+                                focused = true;
+                                moved = Some(index);
+                            }
+                            _ => {}
+                        }
                     }
-                    if before.iter().any(|e| pressed(e, egui::Key::ArrowUp)) {
-                        index = index.saturating_sub(1);
-                    }
-                    Some(index)
+                    (enter_index, moved)
                 });
-                if field_had_focus || field.has_focus() || focused_hit.is_some() {
-                    if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)) {
-                        self.search_index =
-                            if self.search_focused { self.search_index.saturating_add(1).min(hits.len().saturating_sub(1)) } else { 0 };
-                        self.search_focused = true;
-                        focus_hit = true;
-                    }
-                    if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)) {
-                        self.search_index = self.search_index.saturating_sub(1);
-                        self.search_focused = true;
-                        focus_hit = true;
-                    }
+                if (field_had_focus || field.has_focus() || focused_hit.is_some())
+                    && let Some(index) = moved
+                {
+                    ui.input_mut(|i| {
+                        i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown);
+                        i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp);
+                    });
+                    self.search_index = index;
+                    self.search_focused = true;
+                    focus_hit = true;
                 }
                 // An Enter after an arrow key in the same frame opens the hit the arrow key selected,
                 // not the one the rows above were drawn with.
