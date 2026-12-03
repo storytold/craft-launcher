@@ -475,10 +475,42 @@ impl LauncherUi {
         if let Some(icon) = crate::icons::glyph(name) {
             egui::Image::new(icon).tint(t.ink).paint_at(ui, Rect::from_center_size(rect.center(), vec2(17.0, 17.0)));
         }
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tl!("View")));
-        egui::Popup::menu(&response).show(|ui| {
-            for (density, label) in [(IconSize::Small, tl!("Small")), (IconSize::Medium, tl!("Medium")), (IconSize::Large, tl!("Large"))] {
-                if ui.selectable_label(self.settings.view == ViewMode::Grid && self.settings.icon_size == density, label).clicked() {
+        // One click moves to the next view (#1803, decision 4); the tooltip names this one and the next.
+        let label = |view: ViewMode, size: IconSize| match (view, size) {
+            (ViewMode::Table, _) => tl!("Table"),
+            (_, IconSize::Small) => tl!("Small"),
+            (_, IconSize::Medium) => tl!("Medium"),
+            (_, IconSize::Large) => tl!("Large"),
+        };
+        let current = label(self.settings.view, self.settings.icon_size);
+        let (next_view, next_size) = crate::settings::next_view(self.settings.view, self.settings.icon_size);
+        let next = label(next_view, next_size);
+        response.widget_info(|| {
+            let mut info = egui::WidgetInfo::labeled(egui::Role::Button, true, tl!("View"));
+            info.current_text_value = Some(current.to_string());
+            info
+        });
+        let response = response.on_hover_text(format!("{current} → {next}"));
+        if response.clicked() {
+            self.settings.view = next_view;
+            self.settings.icon_size = next_size;
+        }
+        // Right-click still offers every view directly, for anyone who wants one without cycling. It
+        // opens under the button like the card menu (widgets::more_menu), in the same frame and rows.
+        let open = if response.secondary_clicked() {
+            Some(egui::SetOpenCommand::Bool(true))
+        } else if response.clicked() {
+            Some(egui::SetOpenCommand::Bool(false))
+        } else {
+            None
+        };
+        let frame = egui::Frame::popup(ui.style()).fill(t.action_menu);
+        egui::Popup::menu(&response).open_memory(open).align(egui::RectAlign::BOTTOM_END).frame(frame).show(|ui| {
+            ui.set_min_width(160.0);
+            ui.spacing_mut().interact_size.y = crate::theme::CONTROL_H;
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for (density, name) in [(IconSize::Small, tl!("Small")), (IconSize::Medium, tl!("Medium")), (IconSize::Large, tl!("Large"))] {
+                if ui.selectable_label(self.settings.view == ViewMode::Grid && self.settings.icon_size == density, name).clicked() {
                     self.settings.icon_size = density;
                     self.settings.view = ViewMode::Grid;
                     ui.close();

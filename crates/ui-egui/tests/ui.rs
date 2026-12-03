@@ -2837,6 +2837,38 @@ fn launch_options_with_an_unclosed_quote_are_not_saved_or_launched() {
 }
 
 #[test]
+/// One click on the wide toolbar's View button moves to the next view, with no menu in between:
+/// every size and the table come round once, then the cycle starts again.
+fn view_button_cycles_on_one_click() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1440.0, 900.0));
+    h.run_steps(6);
+    let state = |h: &Harness<'static, Option<LauncherUi>>| {
+        let s = &h.state().as_ref().unwrap().settings;
+        (s.view, s.icon_size)
+    };
+    let start = state(&h);
+    let mut seen = vec![start];
+    for _ in 0..4 {
+        h.get_by_label("View").click();
+        h.run_steps(3);
+        let now = state(&h);
+        assert_ne!(now, *seen.last().unwrap(), "each click should change the view");
+        seen.push(now);
+    }
+    assert_eq!(seen.last(), Some(&start), "four clicks should come back to the start: {seen:?}");
+    assert!(seen.iter().any(|(v, _)| *v == ViewMode::Table), "the cycle should pass through the table: {seen:?}");
+
+    // Right-click opens the menu without changing the view; picking Table there applies it.
+    h.get_by_label("View").click_secondary();
+    h.run_steps(3);
+    assert_eq!(state(&h), start, "a right-click should not cycle");
+    h.get_by_label("Table").click();
+    h.run_steps(3);
+    assert_eq!(h.state().as_ref().unwrap().settings.view, ViewMode::Table);
+}
+
+#[test]
 /// The view switch stores Table, and the table names each app once in its wordmark rather than
 /// again on the decorative icon.
 fn switching_views() {
