@@ -30,6 +30,10 @@ struct Fixture {
 struct Extension {
     kind: String,
     official: bool,
+    #[serde(default)]
+    featured: bool,
+    size_label: Option<String>,
+    downloads_label: Option<String>,
     version: String,
     rating: f32,
     review_count: u32,
@@ -531,6 +535,9 @@ fn run(path: &Path, route: Option<String>, capture: Option<PathBuf>) -> Result<(
                 details: artcraft_launcher_core::extensions::ListingDetails {
                     kind: item.kind,
                     official: item.official,
+                    featured: item.featured,
+                    size_label: item.size_label,
+                    downloads_label: item.downloads_label,
                     version: Some(item.version),
                     rating_average: Some(item.rating),
                     review_count: item.review_count,

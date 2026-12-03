@@ -152,8 +152,9 @@ impl Extensions {
                         || p.compatibility.iter().any(|c| c.host.to_lowercase().contains(&filter)))
             })
             .collect();
-        let h = ui.available_height();
-        egui::ScrollArea::vertical().max_height((h - 42.0).max(32.0)).id_salt("extension-list").show(ui, |ui| {
+        let paging = self.offset > 0 || page.next_offset.is_some_and(|offset| offset > self.offset);
+        let h = ui.available_height() - if paging { 42.0 } else { 0.0 };
+        egui::ScrollArea::vertical().max_height(h.max(32.0)).id_salt("extension-list").show(ui, |ui| {
             ui.set_width(ui.available_width());
             if visible.is_empty() {
                 ui.label(tl!("No matching extensions"));
@@ -190,15 +191,13 @@ impl Extensions {
             }
             ui.spacing_mut().item_spacing.x = 20.0;
             let cols = ((ui.available_width() + 20.0) / 420.0).floor().clamp(1.0, 6.0) as usize;
-            if filter.is_empty()
-                && cols > 1
-                && let Some(spotlight) = visible.first()
-            {
+            let spotlight = visible.iter().copied().find(|item| filter.is_empty() && cols > 1 && item.details.featured);
+            if let Some(spotlight) = spotlight {
                 ui.horizontal_top(|ui| {
                     let width = ui.available_width() - 20.0;
                     ui.vertical(|ui| {
                         ui.set_width(width * (880.0 / 1340.0));
-                        Self::card(ui, spotlight, 162.0, &t);
+                        Self::spotlight(ui, spotlight, &t);
                     });
                     ui.vertical(|ui| {
                         ui.set_width(width * (460.0 / 1340.0));
@@ -228,7 +227,7 @@ impl Extensions {
                 if !hosts.is_empty() {
                     ui.strong(tl!("Browse by Craft app"));
                     ui.horizontal_wrapped(|ui| {
-                        let count = hosts.len().min(8);
+                        let count = 8;
                         ui.spacing_mut().item_spacing.x = 12.0;
                         let tile = ((ui.available_width() + 12.0) / count as f32 - 12.0).clamp(108.0, 160.0);
                         for host in hosts.iter().take(8) {
@@ -237,7 +236,7 @@ impl Extensions {
                             if let Some(image) = app.and_then(|app| crate::icons::app_image(ui.ctx(), app.id, true)) {
                                 button = egui::Button::image_and_text(image.fit_to_exact_size(egui::vec2(26.0, 26.0)), *host);
                             }
-                            if ui.add_sized([tile, 52.0], button).clicked() {
+                            if ui.add_sized([tile, 52.0], button.fill(t.surface).stroke(t.hairline())).clicked() {
                                 self.filter = host.to_string();
                             }
                         }
@@ -246,6 +245,7 @@ impl Extensions {
             }
             let (themes, projects): (Vec<_>, Vec<_>) = visible
                 .into_iter()
+                .filter(|item| !spotlight.is_some_and(|featured| std::ptr::eq(*item, featured)))
                 .partition(|item| matches!(item.details.kind.to_ascii_lowercase().as_str(), "theme" | "themes" | "preset" | "presets"));
             for ((heading, items), expanded) in
                 [(tl!("New on craft.ing"), projects), (tl!("Themes and presets"), themes)].into_iter().zip(&mut self.expanded_shelves)
@@ -253,7 +253,7 @@ impl Extensions {
                 if items.is_empty() {
                     continue;
                 }
-                ui.add_space(14.0);
+                ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     ui.strong(heading);
                     if items.len() > cols && filter.is_empty() {
@@ -271,7 +271,6 @@ impl Extensions {
                             Self::card(cell, item, 134.0, &t);
                         }
                     });
-                    ui.add_space(10.0);
                 }
             }
         });
@@ -353,7 +352,9 @@ impl Extensions {
                                     if let Some(version) = &item.details.version {
                                         ui.label(version);
                                     }
-                                    ui.small(&item.namespace.display_name);
+                                    if let Some(size) = &item.details.size_label {
+                                        ui.small(size);
+                                    }
                                     if let Some(rating) = item.details.rating_average {
                                         ui.small(format!("{rating:.1} / 5"));
                                     }
@@ -375,6 +376,39 @@ impl Extensions {
             }
         });
     }
+    fn spotlight(ui: &mut Ui, item: &Listing, t: &Tokens) {
+        let frame = egui::Frame::new().fill(t.surface).stroke(t.hairline()).inner_margin(egui::Margin::symmetric(23, 15)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.set_min_height(164.0);
+            widgets::hud(ui, tl!("Featured"), t.accent_ink);
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new(&item.name).size(20.0).strong());
+            ui.label(&item.summary);
+            ui.small(fmt(tl!("by {name}"), &[("name", &item.namespace.display_name)]));
+            if let (Some(count), Some(size)) = (&item.details.downloads_label, &item.details.size_label) {
+                ui.small(fmt(tl!("{count} downloads · {size}"), &[("count", count), ("size", size)]));
+            }
+            ui.horizontal_wrapped(|ui| {
+                for host in &item.compatibility {
+                    if let Some(app) = artcraft_launcher_core::SUITE.iter().find(|app| app.name.eq_ignore_ascii_case(&host.host))
+                        && let Some(icon) = crate::icons::app_image(ui.ctx(), app.id, true)
+                    {
+                        ui.add(icon.fit_to_exact_size(egui::Vec2::splat(24.0)).alt_text(&host.host)).on_hover_text(&host.host);
+                    } else {
+                        ui.small(&host.host);
+                    }
+                }
+                if let Some(url) = item.project_page()
+                    && ui.link("craft.ing ↗").accessible_name(format!("{} · craft.ing", item.name)).clicked()
+                {
+                    widgets::open_external_link(ui.ctx(), &url);
+                }
+            });
+        });
+        let rect = frame.response.rect;
+        ui.painter().rect_filled(rect.with_max_x(rect.left() + 4.0), 0.0, t.accent);
+    }
+
     fn card(ui: &mut Ui, item: &artcraft_launcher_core::extensions::Listing, height: f32, t: &Tokens) {
         egui::Frame::new().fill(t.surface).stroke(t.hairline()).inner_margin(16).show(ui, |ui| {
             ui.set_width(ui.available_width());
