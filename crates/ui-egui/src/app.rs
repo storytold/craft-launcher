@@ -778,13 +778,50 @@ impl LauncherUi {
     }
 
     /// Retries the install of `tag`: a release chosen by name is installed by name again, and a
-    /// version the track keeps resumes the ordinary install.
+    /// version the track keeps goes through the ordinary install, even while a request by name
+    /// for another version is held.
     pub(crate) fn retry_chosen(&mut self, id: &str, tag: &str) {
         let fallback = match self.chosen_installs.get(id) {
             Some(Command::InstallChosen { tag: held, fallback, .. }) if held == tag => fallback.clone(),
-            _ => return self.resume_app(id),
+            _ => return self.install_app(id),
         };
         self.install_chosen(id, tag.to_string(), fallback);
+    }
+
+    fn on_blocked_for_release(
+        &mut self,
+        app: String,
+        release: &artcraft_launcher_core::release::Release,
+        named: bool,
+        retry_allowed: Option<bool>,
+        failure: Option<artcraft_launcher_core::protocol::InstallFailure>,
+    ) {
+        self.install_results.insert(app.clone());
+        // An ordinary install of the same release is not the named attempt.
+        let named_attempt = named && matches!(self.chosen_installs.get(&app), Some(Command::InstallChosen { tag, .. }) if *tag == release.tag);
+        // The blocker of a named attempt this ordinary one replaced goes with its request.
+        let replaced_named_blocker = if named_attempt {
+            self.chosen_retry_allowed.insert(app.clone(), retry_allowed);
+            false
+        } else {
+            self.chosen_installs.remove(&app);
+            self.chosen_retry_allowed.remove(&app).is_some()
+        };
+        if let Some(e) = self.entry_mut(&app) {
+            if named_attempt
+                || matches!(&e.latest, Some(LatestRelease::Found(current))
+                    if current.tag == release.tag && current.version == release.version && current.assets == release.assets)
+            {
+                e.blocked = failure;
+            } else if replaced_named_blocker {
+                e.blocked = None;
+            }
+        }
+    }
+
+    /// Whether the request by name held for `id` is the one that started the download on display.
+    pub(crate) fn held_request_matches_shown_download(&self, id: &str) -> bool {
+        matches!(self.chosen_installs.get(id), Some(Command::InstallChosen { .. })) && !self.named_pause_replaced.contains(id)
     }
 
     pub(crate) fn download_again(&mut self, id: &str, download: u64) {
@@ -1019,23 +1056,7 @@ impl LauncherUi {
                 false
             }
             Event::BlockedForRelease { app, release, named, retry_allowed, failure } => {
-                self.install_results.insert(app.clone());
-                // An ordinary install of the same release is not the named attempt.
-                let named_attempt =
-                    named && matches!(self.chosen_installs.get(&app), Some(Command::InstallChosen { tag, .. }) if *tag == release.tag);
-                if named_attempt {
-                    self.chosen_retry_allowed.insert(app.clone(), retry_allowed);
-                } else {
-                    self.chosen_installs.remove(&app);
-                    self.chosen_retry_allowed.remove(&app);
-                }
-                if let Some(e) = self.entry_mut(&app)
-                    && (named_attempt
-                        || matches!(&e.latest, Some(LatestRelease::Found(current))
-                            if current.tag == release.tag && current.version == release.version && current.assets == release.assets))
-                {
-                    e.blocked = failure;
-                }
+                self.on_blocked_for_release(app, &release, named, retry_allowed, failure);
                 false
             }
             Event::GoBackFallback { app, installed, chosen, fallback } => {
@@ -1971,6 +1992,60 @@ mod tests {
         ui.flush_actions();
 
         assert_eq!(sent.borrow().as_slice(), &[Command::InstallChosen { app: app.into(), tag: tag.into(), fallback }]);
+    }
+
+    #[test]
+    fn retrying_another_pinned_version_does_not_repeat_the_held_request_by_name() {
+        use artcraft_launcher_core::protocol::PausedDownload;
+
+        let (mut ui, sent, ctx) = launcher();
+        let app = "photocraft";
+        ui.install_chosen(app, "v0.4.0".into(), Some("v0.5.0".into()));
+        ui.flush_actions();
+        frame(&mut ui, &ctx, 1.0);
+        let paused = Some(PausedDownload { done: 7, total: 64, id: 1 });
+        ui.handle(Event::Paused { app: app.into(), download: paused, chosen: Some("v0.4.0".into()) });
+        sent.borrow_mut().clear();
+
+        ui.retry_chosen(app, "v0.6.0");
+        ui.flush_actions();
+
+        assert!(!sent.borrow().iter().any(|command| matches!(command, Command::InstallChosen { .. })), "{:?}", sent.borrow());
+    }
+
+    #[test]
+    fn an_ordinary_attempt_clears_the_blocker_of_the_named_attempt_it_replaced() {
+        use artcraft_launcher_core::protocol::{Blocker, InstallFailure};
+
+        let (mut ui, _, _) = launcher();
+        let app = "photocraft";
+        let failure = Some(InstallFailure { blocker: Blocker::InstallerFailed, details: "MSI 1603".into() });
+        let named = artcraft_launcher_core::release::Release { tag: "v0.4.0".into(), ..Default::default() };
+        let ordinary = artcraft_launcher_core::release::Release { tag: "v0.5.0".into(), ..Default::default() };
+        ui.install_chosen(app, "v0.4.0".into(), None);
+        ui.handle(Event::BlockedForRelease { app: app.into(), release: named, named: true, retry_allowed: Some(true), failure: failure.clone() });
+        assert!(ui.entry(app).is_some_and(|entry| entry.blocked.is_some()));
+
+        ui.handle(Event::BlockedForRelease { app: app.into(), release: ordinary, named: false, retry_allowed: None, failure });
+
+        assert!(!ui.chosen_installs.contains_key(app));
+        assert!(ui.entry(app).is_some_and(|entry| entry.blocked.is_none()), "the replaced named attempt's blocker is still shown");
+    }
+
+    #[test]
+    fn a_request_by_name_does_not_match_an_ordinary_download_on_display() {
+        use artcraft_launcher_core::protocol::PausedDownload;
+
+        let (mut ui, _, _) = launcher();
+        let app = "photocraft";
+        let paused = Some(PausedDownload { done: 7, total: 64, id: 1 });
+        ui.install_chosen(app, "v0.4.0".into(), None);
+        ui.handle(Event::Paused { app: app.into(), download: paused, chosen: Some("v0.4.0".into()) });
+        assert!(ui.held_request_matches_shown_download(app));
+
+        ui.handle(Event::Paused { app: app.into(), download: paused, chosen: None });
+
+        assert!(!ui.held_request_matches_shown_download(app));
     }
 
     #[test]

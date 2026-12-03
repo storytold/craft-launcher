@@ -1700,12 +1700,17 @@ impl LauncherUi {
     /// name the cause only then, since they say which button to press.
     fn shown_blocker<'a>(&self, entry: &'a AppEntry, status: &AppStatus) -> Option<(&'a InstallFailure, model::TryAgain)> {
         let failure = entry.blocked.as_ref().filter(|_| entry.job.is_none())?;
+        let id = entry.app.id;
+        // Resume repeats the download on display, so it answers only a blocker from that download:
+        // a named attempt's blocker for a named partial, an ordinary one for an ordinary partial.
+        // While the card shows the paused download's actions, no other button retries a blocker.
         if entry.paused.is_some() && self.caps.manage_apps {
-            return Some((failure, model::TryAgain::Resume));
+            let named_blocker = self.chosen_retry_allowed.contains_key(id);
+            return (named_blocker == self.held_request_matches_shown_download(id)).then_some((failure, model::TryAgain::Resume));
         }
         let retry = match self.primary_action(entry, status) {
             Primary::Retry(..) => true,
-            Primary::SelectedVersion { retry, .. } => retry,
+            Primary::SelectedVersion { checked, retry, .. } => checked && retry,
             _ => false,
         };
         retry.then_some((failure, model::TryAgain::Retry))
@@ -2045,11 +2050,15 @@ impl LauncherUi {
         }
         if widgets::glyph_button(ui, widgets::Glyph::Close, tl!("Discard download")).clicked() {
             // The download this card shows, not one the backend reported after it.
+            // A request by name for another download than this one stays for its own Retry.
+            let held = self.held_request_matches_shown_download(id).then(|| self.chosen_installs.get(id).cloned()).flatten();
             let command = if p.id == 0 {
-                self.chosen_installs.remove(id);
+                if held.is_some() {
+                    self.chosen_installs.remove(id);
+                }
                 Command::Cancel { app: id.to_string() }
             } else {
-                self.discarding.insert(id.to_string(), (p.id, self.chosen_installs.get(id).cloned()));
+                self.discarding.insert(id.to_string(), (p.id, held));
                 Command::Discard { app: id.to_string(), download: p.id }
             };
             self.act_command(command);
