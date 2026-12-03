@@ -4133,12 +4133,16 @@ fn the_details_header_and_scrollbar_stay_inside_the_drawer_after_resize() {
             .min_by(|a, b| a.top().total_cmp(&b.top()))
             .expect("the details pane has a visible scrollbar");
         assert!(frame.contains_rect(scrollbar), "the scrollbar crosses the drawer frame at width {width}: {scrollbar:?} vs {frame:?}");
+        // Jeremy's mockup (03/12) drops the track: the handle alone is painted, inside the bar.
         assert!(
             h.output().shapes.iter().any(|clipped| match &clipped.shape {
-                egui::Shape::Rect(shape) => shape.rect.intersect(clipped.clip_rect) == scrollbar && shape.fill != egui::Color32::TRANSPARENT,
+                egui::Shape::Rect(shape) => {
+                    let painted = shape.rect.intersect(clipped.clip_rect);
+                    painted.height() > 0.0 && scrollbar.expand(0.5).contains_rect(painted) && shape.fill != egui::Color32::TRANSPARENT
+                }
                 _ => false,
             }),
-            "the scrollbar track is painted at width {width}"
+            "the scrollbar handle is painted at width {width}"
         );
     }
     h.check_accessibility();
@@ -4234,7 +4238,9 @@ fn the_details_scroll_bar_runs_down_the_card_edge_from_its_top() {
     let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft");
     let bar = tallest_bar(dialog.query_all_by_role(egui::accesskit::Role::ScrollBar)).expect("the details page scrolls");
     assert!(frame.contains_rect(bar), "{bar:?} in {frame:?}");
-    assert!(frame.right() - bar.right() <= 2.0, "the bar is at the card's edge: {bar:?} in {frame:?}");
+    // Jeremy's mockup (03/12) sets the thin handle 5 px in from the border; it still runs down
+    // the card's right edge rather than beside the content.
+    assert!(frame.right() - bar.right() <= 8.0, "the bar is at the card's edge: {bar:?} in {frame:?}");
     assert!(bar.top() <= close.top(), "the bar runs beside the header from the card's top: {bar:?} vs {close:?}");
 }
 
@@ -4247,6 +4253,7 @@ fn the_details_version_dropdown_is_compact_and_beside_its_label() {
     h.run_steps(8);
     h.get_by_label("PhotoCraft details").click();
     h.run_steps(30);
+    snapshot(&mut h, "details-wide");
     h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Choose version").scroll_to_me();
     h.run_steps(4);
     let combo = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Choose version").rect();

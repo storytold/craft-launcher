@@ -197,7 +197,7 @@ impl LauncherUi {
                 ui.scope_builder(egui::UiBuilder::new().max_rect(interior), |ui| {
                     ui.set_clip_rect(clip);
                     // One scroll position per app, so the next app opens at its top.
-                    let page_visuals = crate::sheet::accent_scroll(ui, t, t.app_ink(entry.app));
+                    let page_visuals = crate::sheet::quiet_scroll(ui, t);
                     // Anchor the track to the drawer edge even when a child needs extra width.
                     // Reserve a gutter so the track never paints over the controls.
                     let scroll = &mut ui.spacing_mut().scroll;
@@ -206,9 +206,10 @@ impl LauncherUi {
                     scroll.floating_allocated_width = scroll.bar_width + scroll.bar_inner_margin;
                     scroll.dormant_handle_opacity = 1.0;
                     scroll.active_handle_opacity = 1.0;
-                    scroll.dormant_background_opacity = 1.0;
-                    scroll.active_background_opacity = 1.0;
-                    scroll.interact_background_opacity = 1.0;
+                    // No track behind the handle (the mockup shows the handle alone).
+                    scroll.dormant_background_opacity = 0.0;
+                    scroll.active_background_opacity = 0.0;
+                    scroll.interact_background_opacity = 0.0;
                     let gutter = scroll.floating_allocated_width;
                     // Wide and tall: the header stays at the top and folds as the page scrolls
                     // under it (details_collapse.rs). Otherwise it scrolls away with the page.
