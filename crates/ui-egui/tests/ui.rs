@@ -6509,6 +6509,49 @@ fn global_search_up_and_enter_open_a_visible_result_from_a_hidden_focused_one() 
 }
 
 #[test]
+fn font_preview_size_slider_updates_the_point_readout_with_keyboard() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1348.0, 844.0));
+    h.run_steps(4);
+    let ctx = h.ctx.clone();
+    let launcher = h.state_mut().as_mut().expect("launcher");
+    launcher.preview_font_library(Vec::new());
+    launcher.preview_route(&ctx, "/fonts?view=grid").expect("font grid");
+    h.run_steps(4);
+    let label = h.get_by_role_and_label(egui::accesskit::Role::Label, "Size").rect();
+    let value = h.get_by_label("28 pt").rect();
+    let slider = h.get_by_role_and_label(egui::accesskit::Role::Slider, "Size");
+    assert!(label.right() <= slider.rect().left() && slider.rect().right() <= value.left());
+    slider.focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(2);
+    h.get_by_label("29 pt");
+    assert_eq!(h.state().as_ref().expect("launcher").settings.fonts.size, 29);
+}
+
+#[test]
+fn font_grid_shows_three_specimens_across_at_reference_width() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1348.0, 844.0));
+    h.run_steps(4);
+    let ctx = h.ctx.clone();
+    let launcher = h.state_mut().as_mut().expect("launcher");
+    let families = ["Specimen One", "Specimen Two", "Specimen Three", "Specimen Four"]
+        .map(|name| serde_json::json!({"family": name, "category": "Serif", "stylesCount": 1, "variable": false, "source": "Local"}));
+    launcher.preview_font_library(serde_json::from_value(serde_json::json!(families)).expect("font fixture"));
+    launcher.preview_route(&ctx, "/fonts?view=grid").expect("font grid");
+    h.run_steps(4);
+    let first = h.get_by_label("Specimen One").rect();
+    let second = h.get_by_label("Specimen Two").rect();
+    let third = h.get_by_label("Specimen Three").rect();
+    let fourth = h.get_by_label("Specimen Four").rect();
+    assert!(first.right() < second.left() && second.right() < third.left());
+    assert!((first.top() - third.top()).abs() < 1.0);
+    assert!(fourth.top() > first.bottom() && (fourth.left() - first.left()).abs() < 1.0);
+}
+
+#[test]
 fn font_grid_filter_survives_closing_the_popover_and_can_be_cleared() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1440.0, 900.0));
@@ -6526,7 +6569,7 @@ fn font_grid_filter_survives_closing_the_popover_and_can_be_cleared() {
     h.run_steps(4);
     h.get_by_label("Filters").click();
     h.run_steps(3);
-    h.get_by_label("Variable fonts").click();
+    h.get_by_label("Variable fonts only").click();
     h.run_steps(3);
     h.get_by_label("Done").click();
     h.run_steps(3);
@@ -6766,13 +6809,48 @@ fn font_filter_dropdown_picks_a_source_inside_the_filters_popover() {
     );
     launcher.preview_route(&ctx, "/fonts?view=grid").expect("font grid");
     h.run_steps(4);
+    let filters = h.get_by_label("Filters").rect();
     h.get_by_label("Filters").click();
     h.run_steps(3);
+    let sorts = ["Catalog order", "Name (A–Z)", "Styles"].map(|label| h.get_by_label(label).rect());
+    for pair in sorts.windows(2) {
+        assert!((pair[0].top() - pair[1].top()).abs() < 1.0, "sort buttons share one row");
+        assert!((pair[0].right() - pair[1].left()).abs() < 1.0, "neighbouring buttons share an edge");
+        assert!((pair[0].width() - pair[1].width()).abs() < 1.0, "sort buttons are equal width");
+    }
+    let tokens = artcraft_launcher_ui_egui::theme::Tokens::DARK;
+    let has_frame = |shapes: &[egui::epaint::ClippedShape], rect: egui::Rect, border| {
+        shapes.iter().any(|paint| {
+            matches!(&paint.shape, egui::Shape::Rect(frame)
+            if frame.rect == rect && frame.fill == tokens.table_header && frame.stroke == egui::Stroke::new(1.0, border))
+        })
+    };
+    let panel = h
+        .output()
+        .shapes
+        .iter()
+        .find_map(|paint| match &paint.shape {
+            egui::Shape::Rect(frame)
+                if frame.fill == tokens.sunken && frame.corner_radius == egui::CornerRadius::same(2) && frame.rect.width() > 300.0 =>
+            {
+                Some(frame.rect)
+            }
+            _ => None,
+        })
+        .expect("a rounded filter panel");
+    assert!((panel.top() - filters.bottom() - 8.0).abs() <= 2.0, "the panel is spaced below its button");
+    assert!((panel.right() - filters.right()).abs() <= 2.0, "the panel aligns to the right of its button");
+    let source_field = h.get_by_value("All sources").rect();
+    assert!((source_field.left() - panel.left() - 18.0).abs() <= 2.0);
+    assert!((panel.right() - source_field.right() - 18.0).abs() <= 2.0);
+    assert!(has_frame(&h.output().shapes, source_field, tokens.line), "an unfiltered field has a filled, outlined control");
     h.get_by_value("All sources").click();
     h.run_steps(3);
     h.get_by_label("Done");
     h.get_by_label("Remote").click();
     h.run_steps(3);
+    let filtered_source = h.get_by_value("Remote").rect();
+    assert!(has_frame(&h.output().shapes, filtered_source, tokens.accent), "an applied filter keeps its fill and gains an accent outline");
     h.get_by_label("Done").click();
     h.run_steps(3);
     assert!(h.query_by_label("Favourites · Example Local").is_none());

@@ -9,7 +9,16 @@ use craft_font_manager::store::Installer;
 use egui::{FontFamily, RichText, Ui};
 use serde::Deserialize;
 
-use crate::settings::FontSettings;
+use crate::settings::{FontSettings, ViewMode};
+use crate::widgets::{self, Kind};
+
+const CARD_HEIGHT: f32 = 156.0;
+const CARD_GAP: f32 = 18.0;
+const MIN_CARD_WIDTH: f32 = 340.0;
+const FILTER_PANEL_WIDTH: f32 = 324.0;
+const FILTER_PANEL_INSET: i8 = 18;
+const FILTER_LABEL_SIZE: f32 = 11.0;
+const FILTER_GAP: f32 = 8.0;
 use crate::theme::Tokens;
 
 #[derive(Clone, Deserialize)]
@@ -84,21 +93,211 @@ enum FontOrder {
     Styles,
 }
 
-fn filter_choice(ui: &mut Ui, label: &str, any: &str, value: &mut String, choices: impl IntoIterator<Item = (String, String)>) {
-    ui.horizontal(|ui| {
-        let heading = ui.label(label);
-        let choices: Vec<_> = choices.into_iter().collect();
-        let selected = choices.iter().find(|(key, _)| key == value).map_or(any, |(_, name)| name);
-        crate::widgets::filter_dropdown(ui, egui::ComboBox::from_id_salt(label).selected_text(selected), |ui| {
-            let mut response = ui.selectable_value(value, String::new(), any);
-            for (key, name) in choices {
-                response |= ui.selectable_value(value, key, name);
-            }
-            response
-        })
-        .response
-        .labelled_by(heading.id);
+fn font_preview_bar(ui: &mut Ui, settings: &mut FontSettings) {
+    let tokens = Tokens::get(ui.ctx());
+    egui::Frame::new().fill(tokens.surface).stroke(tokens.hairline()).inner_margin(egui::Margin::symmetric(13, 0)).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.set_min_height(34.0);
+            let preview_label = ui.label(RichText::new(tl!("Preview")).size(11.0).color(tokens.muted));
+            ui.separator();
+            let size_width = (ui.available_width() * 0.45).clamp(180.0, 244.0);
+            let text_width = (ui.available_width() - size_width - 2.0 * ui.spacing().item_spacing.x - 1.0).max(44.0);
+            ui.add(
+                egui::TextEdit::singleline(&mut settings.sample)
+                    .align(egui::Align2::LEFT_CENTER)
+                    .frame(egui::Frame::NONE)
+                    .desired_width(text_width)
+                    .hint_text(tl!("Make every pixel yours")),
+            )
+            .labelled_by(preview_label.id);
+            let (divider, _) = ui.allocate_exact_size(egui::vec2(1.0, 34.0), egui::Sense::hover());
+            ui.painter().rect_filled(divider, 0.0, tokens.line);
+            ui.add_space(4.0);
+            preview_size_slider(ui, &mut settings.size, tokens);
+        });
     });
+}
+
+fn preview_size_slider(ui: &mut Ui, size: &mut u16, tokens: Tokens) {
+    const MIN: u16 = 14;
+    const MAX: u16 = 64;
+    const THUMB_ASPECT: f32 = 0.55;
+    const VALUE_WIDTH: f32 = 40.0;
+    let label = ui.label(RichText::new(tl!("Size")).size(11.0).color(tokens.muted));
+    let rail_width = (ui.available_width() - VALUE_WIDTH - ui.spacing().item_spacing.x).max(60.0);
+    // Keep the native slider's drag, keyboard and accessibility behavior. Draw its face below.
+    let response = ui
+        .scope(|ui| {
+            ui.spacing_mut().slider_width = rail_width;
+            ui.spacing_mut().interact_size.y = 18.0;
+            let visuals = ui.visuals_mut();
+            visuals.selection.bg_fill = egui::Color32::TRANSPARENT;
+            let states = &mut visuals.widgets;
+            for state in [&mut states.inactive, &mut states.hovered, &mut states.active, &mut states.open] {
+                state.bg_fill = egui::Color32::TRANSPARENT;
+                state.fg_stroke = egui::Stroke::NONE;
+            }
+            ui.add(
+                egui::Slider::new(size, MIN..=MAX)
+                    .step_by(1.0)
+                    .show_value(false)
+                    .trailing_fill(false)
+                    .handle_shape(egui::style::HandleShape::Rect { aspect_ratio: THUMB_ASPECT }),
+            )
+            .labelled_by(label.id)
+        })
+        .inner;
+
+    // The native slider insets each endpoint by half the handle width.
+    let thumb_y = response.rect.height() / 2.5;
+    let thumb_x = thumb_y * THUMB_ASPECT;
+    let left = response.rect.left() + thumb_x;
+    let right = response.rect.right() - thumb_x;
+    let y = response.rect.center().y;
+    let ratio = f32::from(size.saturating_sub(MIN)) / f32::from(MAX - MIN);
+    let x = egui::lerp(left..=right, ratio.clamp(0.0, 1.0));
+    let painter = ui.painter();
+    let track = egui::Rect::from_min_max(egui::pos2(left, y - 1.0), egui::pos2(right, y + 1.0));
+    painter.rect_filled(track, 1.0, tokens.line_strong);
+    painter.rect_filled(track.with_max_x(x), 1.0, tokens.accent);
+    let thumb = egui::Rect::from_center_size(egui::pos2(x, y), 2.0 * egui::vec2(thumb_x, thumb_y));
+    painter.rect_filled(thumb, 2.0, if tokens.dark { tokens.ink } else { tokens.surface });
+    if response.has_focus() {
+        painter.rect_stroke(response.rect.expand(1.0), 2.0, egui::Stroke::new(1.0, tokens.focus), egui::StrokeKind::Inside);
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    ui.add_sized(
+        [VALUE_WIDTH, 18.0],
+        egui::Label::new(RichText::new(format!("{size} pt")).monospace().size(11.0).color(tokens.muted)).selectable(false),
+    );
+}
+
+fn filter_rule(ui: &mut Ui, tokens: Tokens) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
+    ui.painter().rect_filled(rect, 0.0, tokens.table_divider);
+}
+
+fn font_sort_row(ui: &mut Ui, sort: &mut FontOrder) {
+    let tokens = Tokens::get(ui.ctx());
+    let (row, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 29.0), egui::Sense::hover());
+    let choices = [(FontOrder::Catalog, tl!("Catalog order")), (FontOrder::Name, tl!("Name (A–Z)")), (FontOrder::Styles, tl!("Styles"))];
+    let width = row.width() / choices.len() as f32;
+    let painter = ui.painter();
+    for (index, (order, label)) in choices.into_iter().enumerate() {
+        let rect = egui::Rect::from_min_size(row.min + egui::vec2(index as f32 * width, 0.0), egui::vec2(width, row.height()));
+        let response = ui.interact(rect, ui.scope_id().with(("font-sort", index)), egui::Sense::click());
+        if response.clicked() {
+            *sort = order;
+            ui.ctx().request_repaint();
+        }
+        let selected = *sort == order;
+        let (fill, ink) = if selected {
+            (tokens.selected_tab, tokens.ink)
+        } else if response.hovered() {
+            (tokens.hover, tokens.ink)
+        } else {
+            (tokens.table_header, tokens.muted)
+        };
+        painter.rect_filled(rect, 0.0, fill);
+        let mut layout =
+            egui::text::LayoutJob::simple(label.to_owned(), egui::FontId::proportional(crate::theme::BUTTON_SIZE), ink, (width - 12.0).max(0.0));
+        layout.wrap.max_rows = 1;
+        layout.wrap.break_anywhere = true;
+        let galley = painter.layout_job(layout);
+        painter.galley(rect.center() - galley.size() / 2.0, galley, ink);
+        if selected {
+            painter.rect_filled(rect.with_min_y(rect.bottom() - 2.0).shrink2(egui::vec2(1.0, 0.0)), 0.0, tokens.accent);
+        }
+        if index > 0 {
+            painter.vline(rect.left(), row.top()..=row.bottom(), tokens.hairline());
+        }
+        if response.has_focus() {
+            painter.rect_stroke(rect.shrink(1.0), 0.0, egui::Stroke::new(1.0, tokens.focus), egui::StrokeKind::Inside);
+        }
+        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, label));
+        response.on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand);
+    }
+    painter.rect_stroke(row, 0.0, tokens.hairline(), egui::StrokeKind::Inside);
+}
+
+fn filter_choice(ui: &mut Ui, label: &str, any: &str, value: &mut String, choices: impl IntoIterator<Item = (String, String)>) {
+    let t = Tokens::get(ui.ctx());
+    let heading = ui.label(RichText::new(label).size(FILTER_LABEL_SIZE).color(t.muted));
+    ui.add_space(4.0);
+    let choices: Vec<_> = choices.into_iter().collect();
+    let selected = choices.iter().find(|(key, _)| key == value).map_or(any, |(_, name)| name).to_owned();
+    let popup_style = ui.style().as_ref().clone().into();
+    let field_background = ui.painter().add(egui::Shape::Noop);
+    let response = ui
+        .scope(|ui| {
+            ui.spacing_mut().interact_size.y = 30.0;
+            ui.spacing_mut().button_padding = egui::vec2(11.0, 5.0);
+            let visuals = &mut ui.visuals_mut().widgets;
+            for state in [&mut visuals.inactive, &mut visuals.hovered, &mut visuals.active, &mut visuals.open] {
+                state.weak_bg_fill = egui::Color32::TRANSPARENT;
+                state.bg_stroke = egui::Stroke::NONE;
+                state.expansion = 0.0;
+            }
+            let color = if value.is_empty() { t.muted } else { t.ink };
+            let combo = egui::ComboBox::from_id_salt(label)
+                .selected_text(RichText::new(selected).size(12.0).color(color))
+                .width(ui.available_width())
+                .height(260.0)
+                .truncate()
+                .popup_style(popup_style)
+                .icon(move |ui, rect, _, _| {
+                    let center = rect.center();
+                    ui.painter().add(egui::Shape::line(
+                        vec![center + egui::vec2(-4.0, -2.0), center + egui::vec2(0.0, 2.0), center + egui::vec2(4.0, -2.0)],
+                        egui::Stroke::new(1.4, t.muted),
+                    ));
+                });
+            widgets::filter_dropdown(ui, combo, |ui| {
+                let mut response = ui.selectable_value(value, String::new(), any);
+                for (key, name) in choices {
+                    response |= ui.selectable_value(value, key, name);
+                }
+                response
+            })
+            .response
+            .labelled_by(heading.id)
+        })
+        .inner;
+    let border = if response.has_focus() {
+        t.focus
+    } else if !value.is_empty() {
+        t.accent
+    } else {
+        t.line
+    };
+    ui.painter().set(
+        field_background,
+        egui::epaint::RectShape::new(response.rect, 0.0, t.table_header, egui::Stroke::new(1.0, border), egui::StrokeKind::Inside),
+    );
+}
+
+fn variable_switch(ui: &mut Ui, value: &mut bool) {
+    let t = Tokens::get(ui.ctx());
+    let (rect, mut response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 42.0), egui::Sense::click());
+    if response.clicked() {
+        *value = !*value;
+        response.mark_changed();
+    }
+    let label = tl!("Variable fonts only");
+    let painter = ui.painter();
+    painter.text(rect.left_top() + egui::vec2(0.0, 5.0), egui::Align2::LEFT_TOP, &label, egui::FontId::proportional(13.0), t.ink);
+    painter.text(
+        rect.left_top() + egui::vec2(0.0, 23.0),
+        egui::Align2::LEFT_TOP,
+        tl!("Continuous weight and optical axes"),
+        egui::FontId::proportional(11.0),
+        t.muted,
+    );
+    // The shared square switch (INV-01, `toggle_*` tokens), right-aligned in the row.
+    let track = egui::Rect::from_min_size(rect.right_center() - egui::vec2(crate::toggle::TRACK.x, crate::toggle::TRACK.y / 2.0), crate::toggle::TRACK);
+    crate::toggle::paint_track(ui, &response, track, *value, &t);
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, ui.is_enabled(), *value, &label));
+    response.on_hover_cursor(egui::CursorIcon::PointingHand);
 }
 
 #[derive(Default)]
@@ -324,17 +523,7 @@ impl FontGrid {
         self.sort = FontOrder::Catalog;
     }
 
-    fn filter_panel(&mut self, ui: &mut Ui) {
-        ui.set_min_width(270.0);
-        ui.horizontal(|ui| {
-            ui.strong(tl!("Filters"));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button(tl!("Reset filters")).clicked() {
-                    self.reset_filters();
-                }
-            });
-        });
-        ui.add(egui::TextEdit::singleline(&mut self.query).hint_text(tl!("Search fonts"))).accessible_name(tl!("Search fonts"));
+    fn filter_choices(&mut self, ui: &mut Ui) {
         let scripts: BTreeSet<_> = self
             .index
             .iter()
@@ -343,22 +532,59 @@ impl FontGrid {
             .chain(self.families.iter().filter(|family| !family.script.is_empty()).map(|family| (family.script.clone(), family.script.clone())))
             .collect();
         filter_choice(ui, tl!("Script"), tl!("Any script"), &mut self.script, scripts);
+        ui.add_space(10.0);
         let languages = self.index.iter().flat_map(|idx| idx.languages()).map(|lang| (lang.id.clone(), lang.name.clone()));
         filter_choice(ui, tl!("Language"), tl!("Any language"), &mut self.language, languages);
+        ui.add_space(10.0);
         let sources: BTreeSet<_> = self.families.iter().map(|family| family.source.clone()).collect();
         filter_choice(ui, tl!("Source"), tl!("All sources"), &mut self.source, sources.into_iter().map(|s| (s.clone(), s)));
-        ui.add(crate::toggle::Toggle::new(&mut self.variable_only, tl!("Variable fonts")));
-        ui.horizontal_wrapped(|ui| {
-            ui.label(tl!("Sort"));
-            for (order, label) in
-                [(FontOrder::Catalog, tl!("Catalog order")), (FontOrder::Name, tl!("Name (A–Z)")), (FontOrder::Styles, tl!("Styles"))]
-            {
-                ui.selectable_value(&mut self.sort, order, label);
-            }
+    }
+
+    fn filter_panel(&mut self, ui: &mut Ui, settings: &FontSettings) {
+        ui.set_width(FILTER_PANEL_WIDTH);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let t = Tokens::get(ui.ctx());
+        egui::Frame::new().inner_margin(egui::Margin::symmetric(FILTER_PANEL_INSET, 11)).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.set_min_height(21.0);
+                ui.label(RichText::new(tl!("Filters")).size(14.0).strong().color(t.ink));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let reset =
+                        ui.add(egui::Link::new(RichText::new(tl!("Reset")).size(12.0).color(t.accent_ink))).accessible_name(tl!("Reset filters"));
+                    if reset.clicked() {
+                        self.reset_filters();
+                    }
+                });
+            });
         });
-        if ui.button(tl!("Done")).clicked() {
-            ui.close();
-        }
+        filter_rule(ui, t);
+        egui::Frame::new().inner_margin(egui::Margin::symmetric(FILTER_PANEL_INSET, 14)).show(ui, |ui| {
+            self.filter_choices(ui);
+            ui.add_space(10.0);
+            filter_rule(ui, t);
+            ui.add_space(6.0);
+            variable_switch(ui, &mut self.variable_only);
+            ui.add_space(6.0);
+            filter_rule(ui, t);
+            ui.add_space(9.0);
+            ui.label(RichText::new(tl!("Sort by")).size(FILTER_LABEL_SIZE).color(t.muted));
+            ui.add_space(5.0);
+            font_sort_row(ui, &mut self.sort);
+        });
+        filter_rule(ui, t);
+        let needle = self.query.trim().to_lowercase();
+        let matching = self.families.iter().filter(|family| self.matches(family, settings, &needle)).count();
+        egui::Frame::new().inner_margin(egui::Margin::symmetric(FILTER_PANEL_INSET, 9)).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let count = crate::i18n::tn(matching as u64, "{n} matching font", "{n} matching fonts");
+                ui.label(RichText::new(count).size(FILTER_LABEL_SIZE).color(t.muted));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if widgets::sized_button(ui, tl!("Done"), tl!("Done"), Kind::Consent, egui::vec2(67.0, 28.0)).clicked() {
+                        ui.close();
+                    }
+                });
+            });
+        });
     }
 
     fn locale_matches(&self, family: &LibraryFamily) -> bool {
@@ -369,6 +595,22 @@ impl FontGrid {
         (self.script.is_empty() || self.script == family.script || indexed.is_some_and(|(_, record)| record.scripts.contains(&self.script)))
             && (self.language.is_empty()
                 || indexed.is_some_and(|(index, record)| record.languages(index).any(|language| language.id == self.language)))
+    }
+
+    fn matches(&self, item: &LibraryFamily, settings: &FontSettings, needle: &str) -> bool {
+        (self.section != Section::Installed || item.installed)
+            && (self.section != Section::Favourites || settings.favourites.contains(&item.family))
+            && (self.category.is_empty() || item.category == self.category)
+            && (self.source.is_empty() || self.source == item.source)
+            && self.locale_matches(item)
+            && (!self.variable_only || item.variable)
+            && (needle.is_empty() || item.family.to_lowercase().contains(needle))
+    }
+
+    pub(crate) fn view_switch(&mut self, ui: &mut Ui) {
+        let mut view = if self.full_library { ViewMode::Table } else { ViewMode::Grid };
+        crate::bar::view_toggle(ui, &mut view, [tl!("Show fonts as cards"), tl!("Show fonts as a table")]);
+        self.full_library = view == ViewMode::Table;
     }
 
     pub fn show(&mut self, ui: &mut Ui, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>, settings: &mut FontSettings) {
@@ -407,11 +649,15 @@ impl FontGrid {
                 ],
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button(tl!("Table")).clicked() {
-                    self.full_library = true;
+                self.view_switch(ui);
+                let t = Tokens::get(ui.ctx());
+                let filters = widgets::button(ui, tl!("Filters"), Kind::Secondary, 90.0);
+                let frame = egui::Frame::new().fill(t.sunken).stroke(egui::Stroke::new(1.0, t.line_strong)).corner_radius(2.0);
+                widgets::filter_popover_with_frame(&filters, Some((frame, FILTER_GAP)), |ui| self.filter_panel(ui, settings));
+                let filtered = self.variable_only || [&self.source, &self.script, &self.language].iter().any(|value| !value.is_empty());
+                if filtered {
+                    ui.painter().rect_stroke(filters.rect, 0.0, egui::Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
                 }
-                let filters = crate::widgets::button(ui, tl!("Filters"), crate::widgets::Kind::Secondary, 82.0);
-                crate::widgets::filter_popover(&filters, |ui| self.filter_panel(ui));
                 egui::ComboBox::from_id_salt("font-category")
                     .selected_text(if self.category.is_empty() { tl!("All categories") } else { &self.category })
                     .show_ui(ui, |ui| {
@@ -423,48 +669,20 @@ impl FontGrid {
                     })
                     .response
                     .accessible_name(tl!("All categories"));
-                ui.small(self.families.len().to_string());
+                let count = crate::i18n::tn(self.families.len() as u64, "{n} font", "{n} fonts");
+                ui.label(RichText::new(count).small().color(t.muted));
             });
         });
         ui.add_space(10.0);
+        font_preview_bar(ui, settings);
         let t = Tokens::get(ui.ctx());
-        egui::Frame::new().fill(t.surface).stroke(t.hairline()).inner_margin(egui::Margin::symmetric(13, 0)).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.set_min_height(34.0);
-                let label = ui.label(tl!("Preview"));
-                ui.separator();
-                ui.add(
-                    egui::TextEdit::singleline(&mut settings.sample)
-                        .align(egui::Align2::LEFT_CENTER)
-                        .frame(egui::Frame::NONE)
-                        .desired_width((ui.available_width() - 240.0).max(60.0))
-                        .hint_text(tl!("Make every pixel yours")),
-                )
-                .labelled_by(label.id);
-                ui.separator();
-                ui.add(egui::Slider::new(&mut settings.size, 14..=64).suffix(" pt")).accessible_name(tl!("Text size"));
-            });
-        });
         if let Some(message) = &self.message {
             let response = ui.label(message);
             ui.ctx().accesskit_node_builder(response.id, |node| node.set_live(egui::accesskit::Live::Polite));
         }
         let needle = self.query.trim().to_lowercase();
-        let mut shown: Vec<_> = self
-            .families
-            .iter()
-            .enumerate()
-            .filter(|(_, f)| {
-                (self.section != Section::Installed || f.installed)
-                    && (self.section != Section::Favourites || settings.favourites.contains(&f.family))
-                    && (self.category.is_empty() || f.category == self.category)
-                    && (self.source.is_empty() || self.source == f.source)
-                    && self.locale_matches(f)
-                    && (!self.variable_only || f.variable)
-                    && (needle.is_empty() || f.family.to_lowercase().contains(&needle))
-            })
-            .map(|(i, _)| i)
-            .collect();
+        let mut shown: Vec<_> =
+            self.families.iter().enumerate().filter(|(_, family)| self.matches(family, settings, &needle)).map(|(i, _)| i).collect();
         match self.sort {
             FontOrder::Catalog => {}
             FontOrder::Name => shown.sort_by_cached_key(|i| self.families[*i].family.to_lowercase()),
@@ -491,27 +709,28 @@ impl FontGrid {
             ui.label(tl!("No fonts found"));
             return;
         }
-        let columns = ((ui.available_width() + 20.0) / 440.0).floor().clamp(1.0, 6.0) as usize;
-        let width = (ui.available_width() - (columns - 1) as f32 * 20.0) / columns as f32;
+        let columns = ((ui.available_width() + CARD_GAP) / (MIN_CARD_WIDTH + CARD_GAP)).floor().clamp(1.0, 6.0) as usize;
+        let width = (ui.available_width() - (columns - 1) as f32 * CARD_GAP) / columns as f32;
         let sample = if settings.sample.is_empty() { tl!("Make every pixel yours") } else { &settings.sample };
         ui.add_space(18.0);
-        ui.spacing_mut().item_spacing.y = 20.0;
-        egui::ScrollArea::vertical().id_salt("font-library").show_rows(ui, 168.0, shown.len().div_ceil(columns), |ui, range| {
+        ui.spacing_mut().item_spacing.y = CARD_GAP;
+        egui::ScrollArea::vertical().id_salt("font-library").show_rows(ui, CARD_HEIGHT, shown.len().div_ceil(columns), |ui, range| {
             for row in range {
                 let Some(items) = shown.get(row * columns..((row + 1) * columns).min(shown.len())) else {
                     continue;
                 };
-                let (area, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 168.0), egui::Sense::hover());
+                let (area, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), CARD_HEIGHT), egui::Sense::hover());
                 for (column, i) in items.iter().enumerate() {
                     let Some(item) = self.families.get(*i).cloned() else {
                         continue;
                     };
                     let family = self.typeface(ui, catalog, &item);
-                    let rect = egui::Rect::from_min_size(area.min + egui::vec2((width + 20.0) * column as f32, 0.0), egui::vec2(width, 168.0));
+                    let rect =
+                        egui::Rect::from_min_size(area.min + egui::vec2((width + CARD_GAP) * column as f32, 0.0), egui::vec2(width, CARD_HEIGHT));
                     ui.painter().rect(rect, egui::CornerRadius::ZERO, t.surface, t.hairline(), egui::StrokeKind::Inside);
                     let mut card =
                         ui.new_child(egui::UiBuilder::new().id_salt(("font-preview", &item.family, &item.source)).max_rect(rect.shrink(20.0)));
-                    let preview = egui::Rect::from_min_max(rect.min + egui::vec2(20.0, 20.0), rect.right_top() + egui::vec2(-64.0, 96.0));
+                    let preview = egui::Rect::from_min_max(rect.min + egui::vec2(18.0, 18.0), rect.right_top() + egui::vec2(-54.0, 90.0));
                     let mut specimen =
                         egui::text::LayoutJob::simple(sample.to_owned(), egui::FontId::new(settings.size as f32, family), t.ink, preview.width());
                     specimen.wrap.max_rows = 2;
@@ -540,19 +759,28 @@ impl FontGrid {
                     }
                     let inner = rect.shrink(20.0);
                     card.painter().rect_filled(
-                        egui::Rect::from_min_size(inner.left_top() + egui::vec2(0.0, 80.0), egui::vec2(inner.width(), 1.0)),
+                        egui::Rect::from_min_size(inner.left_top() + egui::vec2(0.0, 72.0), egui::vec2(inner.width(), 1.0)),
                         0.0,
                         t.table_divider,
                     );
-                    let metadata = egui::Rect::from_min_max(rect.left_top() + egui::vec2(20.0, 111.0), rect.right_bottom() - egui::vec2(126.0, 10.0));
+                    let metadata = egui::Rect::from_min_max(rect.left_top() + egui::vec2(18.0, 104.0), rect.right_bottom() - egui::vec2(116.0, 10.0));
                     card.scope_builder(egui::UiBuilder::new().max_rect(metadata), |ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
                         ui.add(egui::Label::new(RichText::new(&item.family).strong()).truncate());
                         let styles = crate::i18n::fmt(tl!("{count} styles"), &[("count", &item.styles_count.to_string())]);
-                        let info = format!("{} · {} · {}", item.category, styles, item.source);
+                        let mut details = Vec::with_capacity(4);
+                        if !item.category.is_empty() {
+                            details.push(item.category.as_str());
+                        }
+                        details.push(&styles);
+                        if item.variable {
+                            details.push(tl!("Variable"));
+                        }
+                        details.push(&item.source);
+                        let info = details.join(" · ");
                         ui.add(egui::Label::new(RichText::new(&info).small().color(t.muted)).truncate()).on_hover_text(info);
                     });
-                    let action = egui::Rect::from_min_size(rect.right_bottom() - egui::vec2(120.0, 50.0), egui::vec2(100.0, 34.0));
+                    let action = egui::Rect::from_min_size(rect.right_bottom() - egui::vec2(110.0, 46.0), egui::vec2(92.0, 32.0));
                     card.scope_builder(egui::UiBuilder::new().max_rect(action).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
                         if item.installed {
                             ui.small(tl!("Installed"));

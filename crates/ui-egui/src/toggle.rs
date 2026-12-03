@@ -59,8 +59,9 @@ impl Widget for Toggle<'_> {
     }
 }
 
-/// The track, the knob at the side `on` names (eased), and the focus ring.
-fn paint_track(ui: &Ui, response: &Response, track: Rect, on: bool, t: &Tokens) {
+/// The track, the knob at the side `on` names (eased), and the focus ring. Shared with rows that
+/// lay out their own label, such as the Fonts "Variable fonts only" row.
+pub(crate) fn paint_track(ui: &Ui, response: &Response, track: Rect, on: bool, t: &Tokens) {
     let travel = ui.ctx().animate_bool_responsive(response.id, on);
     let fill = if on { t.toggle_track_on } else { t.toggle_track_off };
     let painter = ui.painter();
