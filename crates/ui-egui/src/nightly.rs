@@ -1583,6 +1583,23 @@ mod layout_tests {
     }
 
     #[test]
+    fn opening_a_search_hit_leaves_the_nightly_page() {
+        let mut harness = page(1300.0);
+        {
+            let launcher = harness.state_mut().as_mut().unwrap();
+            launcher.preview_font_library(Vec::new());
+            launcher.search = "PhotoCraft".into();
+            launcher.search_open = true;
+        }
+        harness.run_steps(2);
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(2);
+        let launcher = harness.state().as_ref().unwrap();
+        assert_eq!(launcher.detail.as_deref(), Some("photocraft"), "the search hit opens its app");
+        assert!(!launcher.nightly.active, "the opened app shows instead of the Nightly page");
+    }
+
+    #[test]
     fn exact_version_is_visible_by_default_and_wraps_inside_the_card() {
         let harness = page(432.0);
         harness.get_by_label("Last seen · 11/20/2026");
