@@ -74,6 +74,18 @@ fn note(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).size(12.0).color(t.muted));
 }
 
+fn context_card(ui: &mut Ui, title: &str, height: f32, body: impl FnOnce(&mut Ui)) {
+    let t = Tokens::get(ui.ctx());
+    egui::Frame::new().fill(t.context_surface).stroke(t.hairline()).inner_margin(egui::Margin::symmetric(20, 18)).show(ui, |ui| {
+        ui.set_min_height((height - 38.0).max(0.0));
+        ui.set_width(ui.available_width());
+        ui.label(widgets::heading(title, 15.0, t.ink));
+        ui.add_space(10.0);
+        body(ui);
+    });
+    ui.add_space(42.0);
+}
+
 impl LauncherUi {
     pub(crate) fn settings_dialog(&mut self, ui: &mut Ui, host: &mut dyn Host) -> bool {
         if ui.ctx().content_rect().width() >= 1200.0 {
@@ -137,7 +149,7 @@ impl LauncherUi {
     pub(crate) fn settings_categories(&mut self, ui: &mut Ui, host: &mut dyn Host) -> bool {
         use Category::*;
         let size = sheet::content_rect(ui.ctx()).size();
-        ui.set_width((size.x - 80.0).min(2880.0));
+        ui.set_width(ui.available_width());
         let icon = egui::Image::new(egui::include_image!("../../../assets/ui-icons/arrow-right.svg"))
             .fit_to_exact_size(vec2(18.0, 18.0))
             .rotate(std::f32::consts::PI, vec2(0.5, 0.5))
@@ -169,7 +181,7 @@ impl LauncherUi {
                     } else if response.hovered() {
                         t.hover
                     } else {
-                        t.surface
+                        t.sunken
                     };
                     ui.painter().rect(rect, 0.0, fill, t.hairline(), egui::StrokeKind::Inside);
                     ui.painter().text(
@@ -227,70 +239,83 @@ impl LauncherUi {
             });
             ui.vertical(|ui| {
                 ui.set_width(aside);
-                ui.spacing_mut().item_spacing.x = 6.0;
-                if self.settings_category == Appearance {
-                    sheet::panel(ui, tl!("Preview"), |ui| {
-                        if let Some(app) = artcraft_launcher_core::CraftApp::by_id("photocraft") {
-                            let t = Tokens::get(ui.ctx());
-                            let layout = crate::catalog_layout::CatalogLayout::new(size.x, self.settings.icon_size);
-                            ui.horizontal(|ui| {
-                                if let Some(icon) = crate::icons::app_image(ui.ctx(), app.id, true) {
-                                    ui.add(icon.fit_to_exact_size(vec2(layout.icon.min(64.0), layout.icon.min(64.0))));
-                                }
-                                ui.vertical(|ui| {
-                                    widgets::wordmark(ui, app, 16.0);
-                                    ui.small(crate::i18n::tr_ctx(crate::i18n::current(), app.id, app.tagline));
+                egui::ScrollArea::vertical().id_salt(("settings-context", self.settings_category as u8)).max_height(height).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    if self.settings_category == Appearance {
+                        context_card(ui, tl!("Preview"), 329.0, |ui| {
+                            if let Some(app) = artcraft_launcher_core::CraftApp::by_id("photocraft") {
+                                let t = Tokens::get(ui.ctx());
+                                let layout = crate::catalog_layout::CatalogLayout::new(size.x, self.settings.icon_size);
+                                ui.add_space(12.0);
+                                ui.group(|ui| {
+                                    ui.set_min_height(106.0);
+                                    ui.horizontal(|ui| {
+                                        if let Some(icon) = crate::icons::app_image(ui.ctx(), app.id, true) {
+                                            ui.add(icon.fit_to_exact_size(vec2(layout.icon.min(64.0), layout.icon.min(64.0))));
+                                        }
+                                        ui.vertical(|ui| {
+                                            widgets::wordmark(ui, app, 16.0);
+                                            ui.small(crate::i18n::tr_ctx(crate::i18n::current(), app.id, app.tagline));
+                                        });
+                                    });
+                                    ui.add_space(if self.settings.compact_density { 6.0 } else { 14.0 });
+                                    if widgets::button(ui, tl!("App details"), Kind::Secondary, ui.available_width()).clicked() {
+                                        self.dialog = None;
+                                        self.detail = Some(app.id.to_owned());
+                                    }
                                 });
-                            });
-                            ui.add_space(if self.settings.compact_density { 6.0 } else { 14.0 });
-                            if widgets::button(ui, tl!("App details"), Kind::Secondary, ui.available_width()).clicked() {
-                                self.dialog = None;
-                                self.detail = Some(app.id.to_owned());
-                            }
-                            ui.label(RichText::new(self.settings.theme.label()).color(t.muted));
-                        }
-                    });
-                }
-                if self.settings_category == Agents {
-                    sheet::panel(ui, tl!("Copy JSON"), |ui| {
-                        if let Some(gateway) = self.mcp_agents.gateway.as_deref() {
-                            let snippet = mcp_config(McpConfigFormat::Json, gateway);
-                            ui.add(egui::Label::new(RichText::new(&snippet).small()).wrap());
-                            if widgets::button(ui, tl!("Copy JSON"), Kind::Secondary, ui.available_width()).clicked() {
-                                ui.ctx().copy_text(snippet);
-                            }
-                        }
-                        ui.separator();
-                        ui.label(tl!("Apps agents can reach: {count}").replace("{count}", &self.mcp_agents.apps.to_string()));
-                    });
-                    return;
-                }
-                if self.settings_category == Appearance {
-                    sheet::panel(ui, "ThemeCraft", |ui| {
-                        let t = Tokens::get(ui.ctx());
-                        ui.label("ArtCraft");
-                        ui.horizontal(|ui| {
-                            for fill in [t.bg, t.surface, t.control, t.line, t.accent, t.ink] {
-                                let (rect, _) = ui.allocate_exact_size(vec2(24.0, 24.0), egui::Sense::hover());
-                                ui.painter().rect(rect, 0.0, fill, t.hairline(), egui::StrokeKind::Inside);
+                                ui.add_space(16.0);
+                                ui.label(RichText::new(self.settings.theme.label()).color(t.muted));
+                                ui.label(format!(
+                                    "{} · {}%",
+                                    if self.settings.compact_density { tl!("Compact") } else { tl!("Comfortable") },
+                                    self.settings.text_scale_pct.unwrap_or(100)
+                                ));
                             }
                         });
-                        if widgets::button(ui, tl!("Open Extensions"), Kind::Secondary, ui.available_width()).clicked() {
-                            self.extensions.browse_themes();
-                            self.dialog = None;
-                            self.set_page(crate::Page::Extensions);
+                    }
+                    if self.settings_category == Agents {
+                        context_card(ui, tl!("Copy JSON"), 401.0, |ui| {
+                            if let Some(gateway) = self.mcp_agents.gateway.as_deref() {
+                                let snippet = mcp_config(McpConfigFormat::Json, gateway);
+                                ui.add(egui::Label::new(RichText::new(&snippet).small()).wrap());
+                                if widgets::button(ui, tl!("Copy JSON"), Kind::Secondary, ui.available_width()).clicked() {
+                                    ui.ctx().copy_text(snippet);
+                                }
+                            }
+                            ui.separator();
+                            ui.label(tl!("Apps agents can reach: {count}").replace("{count}", &self.mcp_agents.apps.to_string()));
+                        });
+                        return;
+                    }
+                    if self.settings_category == Appearance {
+                        context_card(ui, "ThemeCraft", 272.0, |ui| {
+                            let t = Tokens::get(ui.ctx());
+                            ui.label("ArtCraft");
+                            ui.horizontal(|ui| {
+                                for fill in [t.bg, t.surface, t.control, t.line, t.accent, t.ink] {
+                                    let (rect, _) = ui.allocate_exact_size(vec2(24.0, 24.0), egui::Sense::hover());
+                                    ui.painter().rect(rect, 0.0, fill, t.hairline(), egui::StrokeKind::Inside);
+                                }
+                            });
+                            if widgets::button(ui, tl!("Open Extensions"), Kind::Secondary, ui.available_width()).clicked() {
+                                self.extensions.browse_themes();
+                                self.dialog = None;
+                                self.set_page(crate::Page::Extensions);
+                            }
+                        });
+                        return;
+                    }
+                    context_card(ui, tl!("ArtCraft Launcher"), 0.0, |ui| {
+                        ui.label(format!("{} {}", tl!("Version"), env!("CARGO_PKG_VERSION")));
+                        if let Some(platform) = self.platform {
+                            ui.label(platform.label());
+                        }
+                        if self.caps.manage_apps && widgets::button(ui, tl!("Quit ArtCraft Launcher"), Kind::Secondary, 0.0).clicked() {
+                            host.quit();
                         }
                     });
-                    return;
-                }
-                sheet::panel(ui, tl!("ArtCraft Launcher"), |ui| {
-                    ui.label(format!("{} {}", tl!("Version"), env!("CARGO_PKG_VERSION")));
-                    if let Some(platform) = self.platform {
-                        ui.label(platform.label());
-                    }
-                    if self.caps.manage_apps && widgets::button(ui, tl!("Quit ArtCraft Launcher"), Kind::Secondary, 0.0).clicked() {
-                        host.quit();
-                    }
                 });
             });
         });
@@ -688,9 +713,15 @@ impl LauncherUi {
         let mut theme_choice = self.settings.theme;
         let desktop = crate::views::wide_header(ui.ctx());
         sheet::panel(ui, tl!("Appearance"), |ui| {
-            ui.horizontal(|ui| {
-                widgets::cells(ui, &mut theme_choice, &ThemeChoice::ALL.map(|c| (c, Cell { label: c.label(), tip: c.label(), count: None })));
-            });
+            let modes = ThemeChoice::ALL.map(|c| (c, Cell { label: c.label(), tip: c.label(), count: None }));
+            if desktop {
+                ui.set_min_height(296.0);
+                row(ui, tl!("Mode"), 340.0, &mut |ui, _| {
+                    widgets::cells(ui, &mut theme_choice, &modes);
+                });
+            } else {
+                ui.horizontal(|ui| widgets::cells(ui, &mut theme_choice, &modes));
+            }
             if desktop {
                 ui.separator();
                 row(ui, tl!("Theme"), 180.0, &mut |ui, _| {
@@ -725,12 +756,17 @@ impl LauncherUi {
                 });
                 ui.separator();
             }
-            ui.label(tl!("Icon size"));
-            ui.horizontal_wrapped(|ui| {
+            let mut icon_sizes = |ui: &mut Ui| {
                 use crate::settings::IconSize;
                 let sizes = [(IconSize::Small, tl!("Small")), (IconSize::Medium, tl!("Medium")), (IconSize::Large, tl!("Large"))];
                 widgets::cells(ui, &mut self.settings.icon_size, &sizes.map(|(size, label)| (size, Cell { label, tip: label, count: None })));
-            });
+            };
+            if desktop {
+                row(ui, tl!("Icon size"), 340.0, &mut |ui, _| icon_sizes(ui));
+            } else {
+                ui.label(tl!("Icon size"));
+                ui.horizontal_wrapped(icon_sizes);
+            }
             if !desktop {
                 ui.checkbox(&mut self.settings.hide_community_apps, tl!("Hide community apps"));
             }

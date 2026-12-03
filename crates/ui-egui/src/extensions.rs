@@ -17,6 +17,7 @@ pub(crate) struct Extensions {
     official_only: bool,
     list: bool,
     kind: String,
+    expanded_shelves: [bool; 2],
     installed: Option<Vec<String>>,
     pub(crate) installed_only: bool,
 }
@@ -187,31 +188,36 @@ impl Extensions {
                 }
                 return;
             }
+            ui.spacing_mut().item_spacing.x = 20.0;
             let cols = ((ui.available_width() + 20.0) / 420.0).floor().clamp(1.0, 6.0) as usize;
             if filter.is_empty()
                 && cols > 1
                 && let Some(spotlight) = visible.first()
             {
                 ui.horizontal_top(|ui| {
-                    let width = ui.available_width();
+                    let width = ui.available_width() - 20.0;
                     ui.vertical(|ui| {
-                        ui.set_width(width * 0.64 - 10.0);
-                        Self::card(ui, spotlight, 160.0, &t);
+                        ui.set_width(width * (880.0 / 1340.0));
+                        Self::card(ui, spotlight, 162.0, &t);
                     });
                     ui.vertical(|ui| {
-                        ui.set_width(width * 0.36 - 10.0);
+                        ui.set_width(width * (460.0 / 1340.0));
                         egui::Frame::new().fill(t.surface).stroke(t.hairline()).inner_margin(16).show(ui, |ui| {
                             ui.set_width(ui.available_width());
-                            ui.set_min_height(160.0);
+                            ui.set_min_height(162.0);
+                            ui.spacing_mut().item_spacing.y = 4.0;
                             ui.strong(tl!("Top rated"));
                             let mut ranked = visible.clone();
                             ranked.sort_by(|a, b| {
                                 b.details.rating_average.unwrap_or_default().total_cmp(&a.details.rating_average.unwrap_or_default())
                             });
-                            for item in ranked.into_iter().filter(|item| item.details.rating_average.is_some()).take(4) {
+                            for (index, item) in ranked.into_iter().filter(|item| item.details.rating_average.is_some()).take(4).enumerate() {
                                 ui.horizontal(|ui| {
+                                    ui.small(format!("{:02}", index + 1));
                                     ui.label(&item.name);
-                                    ui.small(format!("{:.1} / 5", item.details.rating_average.unwrap_or_default()));
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        ui.small(format!("{:.1} / 5", item.details.rating_average.unwrap_or_default()));
+                                    });
                                 });
                             }
                         });
@@ -222,28 +228,51 @@ impl Extensions {
                 if !hosts.is_empty() {
                     ui.strong(tl!("Browse by Craft app"));
                     ui.horizontal_wrapped(|ui| {
+                        let count = hosts.len().min(8);
+                        ui.spacing_mut().item_spacing.x = 12.0;
+                        let tile = ((ui.available_width() + 12.0) / count as f32 - 12.0).clamp(108.0, 160.0);
                         for host in hosts.iter().take(8) {
                             let app = artcraft_launcher_core::SUITE.iter().find(|app| app.name.eq_ignore_ascii_case(host));
                             let mut button = egui::Button::new(*host);
                             if let Some(image) = app.and_then(|app| crate::icons::app_image(ui.ctx(), app.id, true)) {
                                 button = egui::Button::image_and_text(image.fit_to_exact_size(egui::vec2(26.0, 26.0)), *host);
                             }
-                            if ui.add_sized([(ui.available_width() / 8.0).clamp(108.0, 154.0), 50.0], button).clicked() {
+                            if ui.add_sized([tile, 52.0], button).clicked() {
                                 self.filter = host.to_string();
                             }
                         }
                     });
                 }
             }
-            ui.add_space(8.0);
-            ui.strong(tl!("New on craft.ing"));
-            for row in visible.chunks(cols) {
-                ui.columns(cols, |cells| {
-                    for (cell, item) in cells.iter_mut().zip(row) {
-                        Self::card(cell, item, 120.0, &t);
+            let (themes, projects): (Vec<_>, Vec<_>) = visible
+                .into_iter()
+                .partition(|item| matches!(item.details.kind.to_ascii_lowercase().as_str(), "theme" | "themes" | "preset" | "presets"));
+            for ((heading, items), expanded) in
+                [(tl!("New on craft.ing"), projects), (tl!("Themes and presets"), themes)].into_iter().zip(&mut self.expanded_shelves)
+            {
+                if items.is_empty() {
+                    continue;
+                }
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    ui.strong(heading);
+                    if items.len() > cols && filter.is_empty() {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.link(if *expanded { tl!("Show less") } else { tl!("View all") }).clicked() {
+                                *expanded = !*expanded;
+                            }
+                        });
                     }
                 });
-                ui.add_space(10.0);
+                let count = if *expanded || !filter.is_empty() { items.len() } else { items.len().min(cols) };
+                for row in items[..count].chunks(cols) {
+                    ui.columns(cols, |cells| {
+                        for (cell, item) in cells.iter_mut().zip(row) {
+                            Self::card(cell, item, 134.0, &t);
+                        }
+                    });
+                    ui.add_space(10.0);
+                }
             }
         });
         let next = page.next_offset.filter(|n| *n > self.offset);
