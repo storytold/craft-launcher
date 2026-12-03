@@ -142,9 +142,14 @@ pub fn rule(ui: &mut Ui, height: f32) {
 /// hover. While `busy` it shows a spinner and can't be clicked.
 pub fn nav_icon(ui: &mut Ui, icon: egui::ImageSource<'static>, tip: &str, height: f32, busy: bool) -> Response {
     let t = Tokens::get(ui.ctx());
-    let (rect, resp) = ui.allocate_exact_size(vec2(height, height), if busy { Sense::hover() } else { Sense::click() });
+    let joined = crate::views::wide_header(ui.ctx()) && height == 40.0;
+    let (rect, resp) = ui.allocate_exact_size(vec2(height, if joined { 36.0 } else { height }), if busy { Sense::hover() } else { Sense::click() });
     let p = ui.painter();
     let hovered = resp.hovered() && !busy;
+    if joined {
+        p.rect_filled(rect, 0.0, t.control);
+        p.rect_stroke(rect, 0.0, t.hairline(), egui::StrokeKind::Inside);
+    }
     if hovered {
         p.rect_filled(rect, CornerRadius::ZERO, t.invert_bg);
     }
@@ -154,6 +159,9 @@ pub fn nav_icon(ui: &mut Ui, icon: egui::ImageSource<'static>, tip: &str, height
     } else {
         let tint = if hovered { t.invert_fg } else { t.muted };
         egui::Image::new(icon).tint(tint).paint_at(ui, Rect::from_center_size(rect.center(), vec2(18.0, 18.0)));
+    }
+    if resp.has_focus() {
+        p.rect_stroke(rect.shrink(1.0), 0.0, Stroke::new(1.0, t.focus), egui::StrokeKind::Inside);
     }
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !busy, tip));
     let resp = resp.on_hover_text(tip);
@@ -548,6 +556,7 @@ pub struct SplitFit<'a> {
     pub right: &'a str,
     pub left_w: f32,
     pub right_w: f32,
+    pub gap: f32,
 }
 
 /// How a [`split_button`] is laid out.
@@ -595,7 +604,7 @@ fn split_fit<'a>(ui: &Ui, width: f32, lefts: &[&'a str], rights: &[&'a str]) -> 
             } else {
                 continue;
             };
-            return Some(SplitFit { left, right, left_w, right_w: room - left_w });
+            return Some(SplitFit { left, right, left_w, right_w: room - left_w, gap: SPLIT_SEAM });
         }
     }
     None
@@ -606,7 +615,7 @@ fn split_fit<'a>(ui: &Ui, width: f32, lefts: &[&'a str], rights: &[&'a str]) -> 
 pub fn split_button(ui: &mut Ui, left: Half<'_>, right: Half<'_>, split: Split<'_>) -> (Response, Response) {
     ui.scope(|ui| match split {
         Split::Side(fit) => {
-            ui.spacing_mut().item_spacing.x = SPLIT_SEAM;
+            ui.spacing_mut().item_spacing.x = fit.gap;
             let l = ui.add_enabled_ui(left.enabled, |ui| labelled_button(ui, fit.left, left.label, left.kind, fit.left_w)).inner;
             let r = ui.add_enabled_ui(right.enabled, |ui| labelled_button(ui, fit.right, right.label, right.kind, fit.right_w)).inner;
             (l, r)
@@ -695,16 +704,17 @@ fn paint_cell<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, opt: &T, cell: &C
     }
     let hovered = resp.hovered();
     let (fill, ink) = match (on, hovered) {
-        (true, _) => (t.selected, t.ink_strong),
-        (false, true) => (t.sunken, t.ink_strong),
-        (false, false) => (t.control, t.muted),
+        (true, _) => (t.selected_tab, t.ink_strong),
+        (false, true) => (t.hover, t.ink_strong),
+        (false, false) => (t.sunken, t.muted),
     };
     ui.painter().rect_filled(rect, CornerRadius::ZERO, fill);
     if on {
         ui.painter().rect_filled(rect.with_min_y(rect.bottom() - 2.0).shrink2(vec2(1.0, 0.0)), CornerRadius::ZERO, t.accent);
     }
     paint_focus(ui, &resp, t);
-    let text_rect = rect.shrink2(vec2(12.0, 0.0));
+    let group_width = label.size().x + count.as_ref().map_or(0.0, |(g, _)| g.size().x + 8.0);
+    let text_rect = Rect::from_center_size(rect.center(), vec2(group_width, rect.height()));
     let label_w = label.size().x;
     paint_left(ui, text_rect, label, ink);
     if let Some((g, c)) = count {
@@ -934,7 +944,8 @@ pub fn more_menu<R>(ui: &mut Ui, app_name: &str, add_contents: impl FnOnce(&mut 
     let t = Tokens::get(ui.ctx());
     let icon = egui::Image::new(egui::include_image!("../../../assets/ui-icons/ellipsis.svg")).fit_to_exact_size(vec2(16.0, 16.0)).tint(t.muted);
     let btn = egui::Button::image(icon).fill(Color32::TRANSPARENT).min_size(vec2(theme::CONTROL_H, theme::CONTROL_H));
-    let (response, _) = egui::containers::menu::MenuButton::from_button(btn).ui(ui, |ui| {
+    let response = ui.add(btn);
+    egui::Popup::menu(&response).align(egui::RectAlign::BOTTOM_END).show(|ui| {
         ui.set_min_width(232.0_f32.min((ui.ctx().content_rect().width() - 16.0).max(1.0)));
         add_contents(ui)
     });
@@ -1016,9 +1027,9 @@ pub fn wordmark_in(ui: &mut Ui, app: &artcraft_launcher_core::CraftApp, size: f3
     let (prefix, craft) = app.name.strip_suffix("Craft").map_or((app.name, ""), |p| (p, "Craft"));
     let mut job = egui::text::LayoutJob::default();
     let format = |color| egui::TextFormat {
-        font_id: egui::FontId::new(size, theme::display()),
+        font_id: egui::FontId::new(size, if size >= 17.0 { theme::bold() } else { theme::semibold() }),
         color,
-        extra_letter_spacing: -0.03 * size,
+        extra_letter_spacing: 0.0,
         ..Default::default()
     };
     job.append(prefix, 0.0, format(t.ink_strong));
@@ -1028,7 +1039,7 @@ pub fn wordmark_in(ui: &mut Ui, app: &artcraft_launcher_core::CraftApp, size: f3
 
 /// A heading in the display face, tracked in like the site's (`tracking-[-0.02em]`).
 pub fn heading(text: &str, size: f32, color: Color32) -> RichText {
-    RichText::new(text).size(size).family(theme::display()).color(color).extra_letter_spacing(-0.02 * size)
+    RichText::new(text).size(size).family(if size <= 16.0 { theme::semibold() } else { theme::display() }).color(color)
 }
 
 #[cfg(test)]

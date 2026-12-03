@@ -65,11 +65,13 @@ pub fn view_toggle(ui: &mut Ui, view: &mut ViewMode, tips: [&str; 2]) {
 /// a spinner and ignores clicks.
 pub fn refresh_button(ui: &mut Ui, tip: &str, busy: bool) -> egui::Response {
     let t = Tokens::get(ui.ctx());
-    let (rect, resp) = ui.allocate_exact_size(vec2(theme::CONTROL_H, theme::CONTROL_H), if busy { Sense::hover() } else { Sense::click() });
+    let wide = crate::views::wide_header(ui.ctx());
+    let size = if wide { 36.0 } else { theme::CONTROL_H };
+    let (rect, resp) = ui.allocate_exact_size(vec2(size, size), if busy { Sense::hover() } else { Sense::click() });
     let hovered = resp.hovered() && !busy;
     let p = ui.painter();
-    if hovered {
-        p.rect_filled(rect, CornerRadius::ZERO, t.sunken);
+    if wide || hovered {
+        p.rect_filled(rect, CornerRadius::ZERO, if hovered { t.hover } else { t.control });
     }
     p.rect_stroke(rect, CornerRadius::ZERO, t.hairline(), egui::StrokeKind::Inside);
     if busy {
@@ -80,6 +82,9 @@ pub fn refresh_button(ui: &mut Ui, tip: &str, busy: bool) -> egui::Response {
                 .tint(if hovered { t.ink_strong } else { t.muted })
                 .paint_at(ui, Rect::from_center_size(rect.center(), vec2(16.0, 16.0)));
         }
+    }
+    if resp.has_focus() {
+        p.rect_stroke(rect.shrink(1.0), 0.0, egui::Stroke::new(1.0, t.focus), egui::StrokeKind::Inside);
     }
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !busy, tip));
     let resp = resp.on_hover_text(tip);
