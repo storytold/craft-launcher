@@ -3753,14 +3753,10 @@ impl Backend for NativeBackend {
     }
 }
 
-/// The AI agents state, from a fresh detection of the installed apps.
+/// The AI agents state, from a fresh detection of the installed apps. Detection runs only while
+/// the `AI-MCP` flag is on.
 fn mcp_state(shared: &Shared) -> Event {
-    mcp_state_for(&detected_apps(shared))
-}
-
-/// [`mcp_state`] for apps already detected.
-fn mcp_state_for(detected: &[crate::agents::AppEntry]) -> Event {
-    Event::Mcp { agents: crate::agents::state(detected) }
+    Event::Mcp { agents: crate::agents::state(|| detected_apps(shared)) }
 }
 
 /// Serialises MCP commands and every publication of the MCP state, so a state read before a
@@ -3771,9 +3767,12 @@ static MCP_WORK: Mutex<()> = Mutex::new(());
 /// seconds (flatpak on Linux). Commands run one at a time; the new state is sent when done.
 fn run_mcp(shared: &Shared, cmd: Command) {
     let _guard = MCP_WORK.lock().unwrap_or_else(PoisonError::into_inner);
-    let apps = detected_apps(shared);
+    // One detection serves the command and the state that follows it, and runs only when one of
+    // them needs the apps.
+    let apps = std::cell::OnceCell::new();
+    let detect = || apps.get_or_init(|| detected_apps(shared)).clone();
     let result = match cmd {
-        Command::McpSetAgents { enabled } => crate::agents::set_enabled(enabled, &apps),
+        Command::McpSetAgents { enabled } => crate::agents::set_enabled(enabled, detect),
         Command::McpSetClient { client, added } => crate::agents::set_client(client, added),
         Command::McpRestartClient { client } => crate::agents::restart_client(client),
         _ => Ok(()),
@@ -3781,7 +3780,7 @@ fn run_mcp(shared: &Shared, cmd: Command) {
     if let Err(message) = result {
         shared.emit(Event::McpError { message });
     }
-    shared.emit(mcp_state_for(&apps));
+    shared.emit(Event::Mcp { agents: crate::agents::state(detect) });
 }
 
 /// The installed apps with their MCP commands, from a fresh detection snapshot.
@@ -6151,6 +6150,22 @@ prerelease = true
             assert_eq!(claim.join().unwrap(), Err(CANCELLED.to_string()));
         });
         assert!(!restarting.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn with_the_agents_flag_off_the_agents_state_detects_no_apps() {
+        let detections = Arc::new(AtomicUsize::new(0));
+        let mut shared = shared();
+        let counted = detections.clone();
+        shared.host = HostDetection::Stub(Arc::new(move |_| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            None
+        }));
+        crate::agents::TEST_FLAG.set(Some(false));
+        let event = mcp_state(&shared);
+        crate::agents::TEST_FLAG.set(None);
+        assert!(matches!(event, Event::Mcp { .. }), "{event:?}");
+        assert_eq!(detections.load(Ordering::SeqCst), 0);
     }
 
     #[test]

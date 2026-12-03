@@ -401,3 +401,21 @@ fn a_gateway_of_the_same_size_but_other_bytes_replaces_the_copy() {
     install_gateway(&src, dir.path()).unwrap();
     assert_eq!(std::fs::read(&copy).unwrap(), b"bbbb");
 }
+
+#[test]
+fn with_the_flag_off_no_client_configuration_is_read() {
+    TEST_FLAG.set(Some(false));
+    let agents = state(|| {
+        vec![AppEntry {
+            id: "vectorcraft".into(),
+            name: "VectorCraft".into(),
+            command: std::env::temp_dir().join("vectorcraft-cli"),
+            args: vec!["mcp".into()],
+        }]
+    });
+    TEST_FLAG.set(None);
+    assert!(!agents.flag_on && !agents.enabled);
+    // Each client's row comes from reading its configuration, so no row means no read.
+    assert!(agents.clients.is_empty(), "{:?}", agents.clients);
+    assert!(agents.gateway.is_none());
+}
