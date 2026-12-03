@@ -23,6 +23,8 @@ pub struct LibraryFamily {
     pub variable: bool,
     pub source: String,
     #[serde(default)]
+    script: String,
+    #[serde(default)]
     pub installed: bool,
     #[serde(default)]
     pub favourite: bool,
@@ -34,6 +36,32 @@ enum Section {
     All,
     Installed,
     Favourites,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum FontOrder {
+    #[default]
+    Catalog,
+    Name,
+    Styles,
+}
+
+fn filter_choice(ui: &mut Ui, label: &str, any: &str, value: &mut String, choices: impl IntoIterator<Item = (String, String)>) {
+    ui.horizontal(|ui| {
+        let heading = ui.label(label);
+        let choices: Vec<_> = choices.into_iter().collect();
+        let selected = choices.iter().find(|(key, _)| key == value).map_or(any, |(_, name)| name);
+        egui::ComboBox::from_id_salt(label)
+            .selected_text(selected)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(value, String::new(), any);
+                for (key, name) in choices {
+                    ui.selectable_value(value, key, name);
+                }
+            })
+            .response
+            .labelled_by(heading.id);
+    });
 }
 
 #[derive(Default)]
@@ -53,7 +81,10 @@ pub(crate) struct FontGrid {
     check_preview_after: f64,
     section: Section,
     pub query: String,
-    filters: bool,
+    script: String,
+    language: String,
+    source: String,
+    sort: FontOrder,
     variable_only: bool,
     pub full_library: bool,
     job: Option<(String, mpsc::Receiver<Result<(), String>>)>,
@@ -82,6 +113,7 @@ impl FontGrid {
                         .map(|f| LibraryFamily {
                             family: f.family.clone(),
                             source_id: f.source.clone(),
+                            script: String::new(),
                             category: f.categories.first().map(|s| s.replace('_', " ").to_lowercase()).unwrap_or_default(),
                             styles_count: f.files.len(),
                             variable: f.files.iter().any(|file| !file.axes.is_empty()),
@@ -113,6 +145,7 @@ impl FontGrid {
                 self.families.push(LibraryFamily {
                     family: f.name,
                     source_id: String::new(),
+                    script: String::new(),
                     source: tl!("Installed").to_owned(),
                     category: String::new(),
                     styles_count: f.faces.len(),
@@ -237,6 +270,63 @@ impl FontGrid {
         }
     }
 
+    fn reset_filters(&mut self) {
+        self.source.clear();
+        self.script.clear();
+        self.language.clear();
+        self.category.clear();
+        self.query.clear();
+        self.variable_only = false;
+        self.sort = FontOrder::Catalog;
+    }
+
+    fn filter_panel(&mut self, ui: &mut Ui) {
+        ui.set_min_width(270.0);
+        ui.horizontal(|ui| {
+            ui.strong(tl!("Filters"));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button(tl!("Reset filters")).clicked() {
+                    self.reset_filters();
+                }
+            });
+        });
+        ui.add(egui::TextEdit::singleline(&mut self.query).hint_text(tl!("Search fonts"))).accessible_name(tl!("Search fonts"));
+        let scripts: BTreeSet<_> = self
+            .index
+            .iter()
+            .flat_map(|idx| idx.scripts())
+            .map(|script| (script.id.clone(), script.name.clone()))
+            .chain(self.families.iter().filter(|family| !family.script.is_empty()).map(|family| (family.script.clone(), family.script.clone())))
+            .collect();
+        filter_choice(ui, tl!("Script"), tl!("Any script"), &mut self.script, scripts);
+        let languages = self.index.iter().flat_map(|idx| idx.languages()).map(|lang| (lang.id.clone(), lang.name.clone()));
+        filter_choice(ui, tl!("Language"), tl!("Any language"), &mut self.language, languages);
+        let sources: BTreeSet<_> = self.families.iter().map(|family| family.source.clone()).collect();
+        filter_choice(ui, tl!("Source"), tl!("All sources"), &mut self.source, sources.into_iter().map(|s| (s.clone(), s)));
+        ui.checkbox(&mut self.variable_only, tl!("Variable fonts"));
+        ui.horizontal_wrapped(|ui| {
+            ui.label(tl!("Sort"));
+            for (order, label) in
+                [(FontOrder::Catalog, tl!("Catalog order")), (FontOrder::Name, tl!("Name (A–Z)")), (FontOrder::Styles, tl!("Styles"))]
+            {
+                ui.selectable_value(&mut self.sort, order, label);
+            }
+        });
+        if ui.button(tl!("Done")).clicked() {
+            ui.close();
+        }
+    }
+
+    fn locale_matches(&self, family: &LibraryFamily) -> bool {
+        if self.script.is_empty() && self.language.is_empty() {
+            return true;
+        }
+        let indexed = self.index.as_ref().and_then(|index| index.family_from(&family.source_id, &family.family).map(|record| (index, record)));
+        (self.script.is_empty() || self.script == family.script || indexed.is_some_and(|(_, record)| record.scripts.contains(&self.script)))
+            && (self.language.is_empty()
+                || indexed.is_some_and(|(index, record)| record.languages(index).any(|language| language.id == self.language)))
+    }
+
     pub fn show(&mut self, ui: &mut Ui, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>, settings: &mut FontSettings) {
         self.refresh(catalog, store);
         self.poll_previews(ui, store);
@@ -269,9 +359,8 @@ impl FontGrid {
                 if ui.button(tl!("Table")).clicked() {
                     self.full_library = true;
                 }
-                if crate::widgets::button(ui, tl!("Filters"), crate::widgets::Kind::Secondary, 82.0).clicked() {
-                    self.filters = !self.filters;
-                }
+                let filters = crate::widgets::button(ui, tl!("Filters"), crate::widgets::Kind::Secondary, 82.0);
+                egui::Popup::menu(&filters).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| self.filter_panel(ui));
                 egui::ComboBox::from_id_salt("font-category")
                     .selected_text(if self.category.is_empty() { tl!("All categories") } else { &self.category })
                     .show_ui(ui, |ui| {
@@ -304,15 +393,11 @@ impl FontGrid {
                 ui.add(egui::Slider::new(&mut settings.size, 14..=64).suffix(" pt")).accessible_name(tl!("Text size"));
             });
         });
-        if self.filters {
-            ui.add(egui::TextEdit::singleline(&mut self.query).hint_text(tl!("Search fonts"))).accessible_name(tl!("Search fonts"));
-            ui.checkbox(&mut self.variable_only, tl!("Variable fonts"));
-        }
         if let Some(message) = &self.message {
             ui.label(message);
         }
         let needle = self.query.trim().to_lowercase();
-        let shown: Vec<_> = self
+        let mut shown: Vec<_> = self
             .families
             .iter()
             .enumerate()
@@ -320,11 +405,35 @@ impl FontGrid {
                 (self.section != Section::Installed || f.installed)
                     && (self.section != Section::Favourites || settings.favourites.contains(&f.family))
                     && (self.category.is_empty() || f.category == self.category)
+                    && (self.source.is_empty() || self.source == f.source)
+                    && self.locale_matches(f)
                     && (!self.variable_only || f.variable)
                     && (needle.is_empty() || f.family.to_lowercase().contains(&needle))
             })
             .map(|(i, _)| i)
             .collect();
+        match self.sort {
+            FontOrder::Catalog => {}
+            FontOrder::Name => shown.sort_by_cached_key(|i| self.families[*i].family.to_lowercase()),
+            FontOrder::Styles => shown.sort_by_key(|i| std::cmp::Reverse(self.families[*i].styles_count)),
+        }
+        let filtered = self.variable_only || [&self.source, &self.category, &self.script, &self.language, &self.query].iter().any(|s| !s.is_empty());
+        if filtered {
+            ui.horizontal_wrapped(|ui| {
+                for value in [&mut self.category, &mut self.script, &mut self.language, &mut self.source, &mut self.query] {
+                    if !value.is_empty() && ui.button(format!("{value} ×")).clicked() {
+                        value.clear();
+                    }
+                }
+                if self.variable_only && ui.button(format!("{} ×", tl!("Variable fonts"))).clicked() {
+                    self.variable_only = false;
+                }
+                if ui.link(tl!("Reset filters")).clicked() {
+                    self.reset_filters();
+                }
+                ui.small(format!("{} / {}", shown.len(), self.families.len()));
+            });
+        }
         if shown.is_empty() {
             ui.label(tl!("No fonts found"));
             return;
