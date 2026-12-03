@@ -142,9 +142,14 @@ pub fn rule(ui: &mut Ui, height: f32) {
 /// hover. While `busy` it shows a spinner and can't be clicked.
 pub fn nav_icon(ui: &mut Ui, icon: egui::ImageSource<'static>, tip: &str, height: f32, busy: bool) -> Response {
     let t = Tokens::get(ui.ctx());
-    let (rect, resp) = ui.allocate_exact_size(vec2(height, height), if busy { Sense::hover() } else { Sense::click() });
+    let joined = crate::views::wide_header(ui.ctx()) && height == 40.0;
+    let (rect, resp) = ui.allocate_exact_size(vec2(height, if joined { 36.0 } else { height }), if busy { Sense::hover() } else { Sense::click() });
     let p = ui.painter();
     let hovered = resp.hovered() && !busy;
+    if joined {
+        p.rect_filled(rect, 0.0, t.control);
+        p.rect_stroke(rect, 0.0, t.hairline(), egui::StrokeKind::Inside);
+    }
     if hovered {
         p.rect_filled(rect, CornerRadius::ZERO, t.invert_bg);
     }
@@ -154,6 +159,9 @@ pub fn nav_icon(ui: &mut Ui, icon: egui::ImageSource<'static>, tip: &str, height
     } else {
         let tint = if hovered { t.invert_fg } else { t.muted };
         egui::Image::new(icon).tint(tint).paint_at(ui, Rect::from_center_size(rect.center(), vec2(18.0, 18.0)));
+    }
+    if resp.has_focus() {
+        p.rect_stroke(rect.shrink(1.0), 0.0, Stroke::new(1.0, t.focus), egui::StrokeKind::Inside);
     }
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !busy, tip));
     let resp = resp.on_hover_text(tip);

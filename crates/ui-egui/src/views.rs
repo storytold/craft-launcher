@@ -215,7 +215,7 @@ impl LauncherUi {
                     if compact_brand {
                         h
                     } else if wide {
-                        240.0
+                        258.0
                     } else {
                         logo.x + 40.0
                     },
@@ -232,17 +232,28 @@ impl LauncherUi {
                     ui,
                     Rect::from_center_size(if wide { egui::pos2(cell.left() + 40.0 + logo.x / 2.0, cell.center().y) } else { cell.center() }, logo),
                 );
-                if wide && ui.interact(cell, ui.scope_id().with("brand-home"), Sense::click()).clicked() {
+            }
+            if wide {
+                let home = ui.interact(cell, ui.scope_id().with("brand-home"), Sense::click());
+                home.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tl!("ArtCraft")));
+                if home.has_focus() {
+                    ui.painter().rect_stroke(cell.shrink(2.0), 0.0, Stroke::new(1.0, t.focus), egui::StrokeKind::Inside);
+                }
+                if home.clicked() {
                     self.set_page(Page::Apps);
                     self.nightly.active = false;
+                    self.detail = None;
                     self.dialog = None;
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if bar == TitleBar::Custom {
                     widgets::window_buttons(ui, h);
+                    if wide {
+                        ui.add_space(16.0);
+                    }
                 }
-                let utility = if wide { 36.0 } else { h };
+                let utility = if wide { 40.0 } else { h };
                 if widgets::nav_icon(ui, crate::icons::settings(), tl!("Settings"), utility, false).clicked() {
                     self.dialog = Some(Dialog::Settings);
                 }
