@@ -1648,6 +1648,21 @@ fn an_update_can_open_the_installed_copy_without_updating() {
 }
 
 #[test]
+fn wide_table_keeps_update_open_and_menu_in_the_row() {
+    let (mut h, sent) = harness(ViewMode::Table, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1440.0, 900.0));
+    h.run_steps(8);
+    let open = h.get_by_label(KEEP_PHOTOCRAFT).rect();
+    let update = h.get_by_label("Update to 0.5.0").rect();
+    let menu = h.get_by_label("More actions for PhotoCraft").rect();
+    assert!(update.right() < open.left() && open.right() < menu.left());
+    assert!((open.center().y - menu.center().y).abs() < 1.0);
+    h.get_by_label(KEEP_PHOTOCRAFT).click();
+    h.run_steps(2);
+    assert_eq!(launches_and_installs(&sent, "photocraft"), (1, 0));
+}
+
+#[test]
 /// Only an update offers the split: up-to-date apps keep their single Open, and an app not
 /// installed has nothing to open. An update whose download is already here (Retry update) is
 /// split too.

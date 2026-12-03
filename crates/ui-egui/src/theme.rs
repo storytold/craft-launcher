@@ -54,8 +54,14 @@ pub struct Tokens {
     pub line_strong: Color32,
     pub table_divider: Color32,
     pub table_header: Color32,
+    pub table_action: Color32,
+    pub table_action_border: Color32,
+    pub table_update: Color32,
+    pub table_update_border: Color32,
     pub table_outline: Color32,
     pub context_surface: Color32,
+    pub action_menu: Color32,
+    pub consent_action: Color32,
     /// The brand blue, for surfaces.
     pub accent: Color32,
     /// The brand blue, for text and icons.
@@ -102,8 +108,14 @@ impl Tokens {
         line_strong: hex(0x404957),
         table_divider: hex(0x222630),
         table_header: hex(0x181b22),
+        table_action: hex(0x181b22),
+        table_action_border: hex(0x333947),
+        table_update: hex(0x1c2130),
+        table_update_border: hex(0x3f4c6e),
         table_outline: hex(0x2b3039),
         context_surface: hex(0x111318),
+        action_menu: hex(0x1c1e24),
+        consent_action: hex(0x4f5eff),
         accent: hex(0x5468ff),
         accent_ink: hex(0x8ea2ff),
         invert_bg: hex(0xffffff),
@@ -141,8 +153,14 @@ impl Tokens {
         line_strong: hex(0xc9d0dd),
         table_divider: hex(0xe7ebf1),
         table_header: hex(0xf7f8fa),
+        table_action: hex(0xffffff),
+        table_action_border: hex(0xcfd5e0),
+        table_update: hex(0xf2f5fc),
+        table_update_border: hex(0xb8c6e8),
         table_outline: hex(0xd6dbe4),
         context_surface: hex(0xfafbfc),
+        action_menu: hex(0xffffff),
+        consent_action: hex(0x3b55e6),
         accent: hex(0x3b55e6),
         accent_ink: hex(0x2a44b8),
         invert_bg: hex(0x101014),
@@ -292,6 +310,7 @@ pub fn apply(ctx: &egui::Context, choice: ThemeChoice) {
 
 /// Height of buttons, inputs and filter cells (the site's medium button).
 pub const CONTROL_H: f32 = 34.0;
+pub const TABLE_CONTROL_H: f32 = 30.0;
 
 /// Uppercase table and metadata labels.
 pub const HUD_SIZE: f32 = 11.0;
