@@ -9,9 +9,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use artcraft_launcher_core::SUITE;
-use artcraft_launcher_core::icons::{png_dimensions, png_is_whole, suite_app};
+use artcraft_launcher_core::icons::{png_is_whole, suite_app};
 
-use crate::icon_packs::{MAX_FILE, MAX_SIDE, MIN_SIDE, is_link, read_regular};
+use crate::icon_packs::{read_stored_png, square_side};
 use crate::paths::{remove_if_present, write_atomic};
 
 /// The id of an app of the suite, as the suite spells it; any other string is refused.
@@ -21,27 +21,18 @@ fn suite_id(app: &str) -> Result<&'static str, String> {
 
 /// Why `bytes` can't be a snapshot: the checks of an imported picture, and a whole file.
 fn check_bytes(bytes: &[u8]) -> Result<(), String> {
-    let (width, height) = png_dimensions(bytes).ok_or("not a PNG file")?;
-    if width != height {
-        return Err(format!("the picture is {width} x {height} px, not square"));
-    }
-    if !(MIN_SIDE..=MAX_SIDE).contains(&width) {
-        return Err(format!("the picture is {width} px; its sides must be {MIN_SIDE} to {MAX_SIDE} px"));
-    }
+    square_side(bytes)?;
     if !png_is_whole(bytes) {
         return Err("the PNG is cut off".to_string());
     }
     Ok(())
 }
 
-/// One snapshot file's bytes, or why it can't be served. A symbolic link is refused: it may
-/// point at any file.
+/// One snapshot file's bytes, or why it can't be served: the checks of a stored pack picture
+/// ([`read_stored_png`]), and the importer's square and size check.
 fn checked(path: &Path) -> Result<Vec<u8>, String> {
-    if is_link(path) {
-        return Err("the file is a link".to_string());
-    }
-    let bytes = read_regular(path, MAX_FILE)?.ok_or("the file is larger than 8 MiB")?;
-    check_bytes(&bytes)?;
+    let bytes = read_stored_png(path)?;
+    square_side(&bytes)?;
     Ok(bytes)
 }
 
@@ -62,21 +53,16 @@ pub fn load(root: &Path) -> Vec<(String, Arc<[u8]>)> {
     locked
 }
 
-/// Locks `app`: `Some(png)` stores that picture once it passes the checks of [`load`], `None` locks the app's own icon, which needs no
-/// file, so an older picture is deleted.
-pub fn lock(root: &Path, app: &str, png: Option<&[u8]>) -> Result<(), String> {
+/// Locks `app` to the picture `png`, once it passes the checks of [`load`]. A lock of the app's
+/// own icon needs no file: [`unlock`] deletes an older one.
+pub fn lock(root: &Path, app: &str, png: &[u8]) -> Result<(), String> {
     let path = root.join(format!("{}.png", suite_id(app)?));
-    match png {
-        Some(bytes) => {
-            check_bytes(bytes).map_err(|e| format!("{app}: {e}"))?;
-            std::fs::create_dir_all(root).map_err(|e| format!("can't create {}: {e}", root.display()))?;
-            write_atomic(&path, bytes)
-        }
-        None => remove_if_present(&path),
-    }
+    check_bytes(png).map_err(|e| format!("{app}: {e}"))?;
+    std::fs::create_dir_all(root).map_err(|e| format!("can't create {}: {e}", root.display()))?;
+    write_atomic(&path, png)
 }
 
-/// Unlocks `app`: deletes its picture. An app with none is fine.
+/// Unlocks `app`, or locks it to its own icon: deletes its picture. An app with none is fine.
 pub fn unlock(root: &Path, app: &str) -> Result<(), String> {
     let path = root.join(format!("{}.png", suite_id(app)?));
     remove_if_present(&path)
@@ -85,7 +71,7 @@ pub fn unlock(root: &Path, app: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::icon_packs::{self, test_png};
+    use crate::icon_packs::{self, MAX_SIDE, test_png};
     use artcraft_launcher_core::Registry;
 
     fn names(root: &Path) -> Vec<String> {
@@ -100,7 +86,7 @@ mod tests {
         let id = icon_packs::import(packs.path(), None, "Neon", &[("photocraft".to_string(), png)]).unwrap();
         let art = Registry::new(icon_packs::load(packs.path())).artwork("photocraft", &id).unwrap();
         let bytes: Vec<u8> = art.png.as_ref().to_vec();
-        lock(locks.path(), "photocraft", Some(&bytes)).unwrap();
+        lock(locks.path(), "photocraft", &bytes).unwrap();
         icon_packs::remove(packs.path(), &id).unwrap();
         let loaded = load(locks.path());
         assert_eq!(loaded.len(), 1);
@@ -111,7 +97,7 @@ mod tests {
     #[test]
     fn unlocking_deletes_the_picture() {
         let locks = tempfile::tempdir().unwrap();
-        lock(locks.path(), "photocraft", Some(&test_png(256, 256, [1, 2, 3]))).unwrap();
+        lock(locks.path(), "photocraft", &test_png(256, 256, [1, 2, 3])).unwrap();
         assert_eq!(load(locks.path()).len(), 1);
         unlock(locks.path(), "photocraft").unwrap();
         assert!(!locks.path().join("photocraft.png").exists());
@@ -123,7 +109,7 @@ mod tests {
     fn locking_the_own_icon_clears_an_old_picture() {
         let locks = tempfile::tempdir().unwrap();
         std::fs::write(locks.path().join("photocraft.png"), test_png(256, 256, [1, 2, 3])).unwrap();
-        lock(locks.path(), "photocraft", None).unwrap();
+        unlock(locks.path(), "photocraft").unwrap();
         assert!(!names(locks.path()).contains(&"photocraft.png".to_string()));
     }
 
@@ -132,9 +118,8 @@ mod tests {
         let parent = tempfile::tempdir().unwrap();
         let root = parent.path().join("icon-locks");
         for app in ["../photocraft", "photocraft/../x", "notanapp", ""] {
-            let text = lock(&root, app, Some(&test_png(256, 256, [1, 2, 3]))).unwrap_err();
+            let text = lock(&root, app, &test_png(256, 256, [1, 2, 3])).unwrap_err();
             assert_eq!(text, format!("{app}: not an app of the Craft suite"));
-            assert!(lock(&root, app, None).is_err());
             assert!(unlock(&root, app).is_err());
         }
         assert!(!root.exists());
@@ -184,7 +169,7 @@ mod tests {
         let bad =
             [b"not a png".to_vec(), test_png(300, 200, [1, 2, 3]), test_png(8, 8, [1, 2, 3]), test_png(MAX_SIDE + 1, MAX_SIDE + 1, [1, 2, 3]), cut];
         for bytes in &bad {
-            assert!(lock(&root, "photocraft", Some(bytes)).is_err());
+            assert!(lock(&root, "photocraft", bytes).is_err());
             assert!(!root.exists(), "nothing is written");
         }
     }

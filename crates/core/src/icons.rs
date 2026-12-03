@@ -168,12 +168,13 @@ impl Registry {
 
     /// The artwork of `app` in the pack `id`, or `None` where that pack holds none for it.
     pub fn artwork(&self, app: &str, id: &str) -> Option<Artwork> {
-        if let Some((_, _, png, svg)) = ARTWORK.iter().find(|(pack, drawn_for, _, _)| *pack == id && *drawn_for == app) {
-            return Some(Artwork { png: PngBytes::Static(png), svg: Some(svg) });
-        }
+        // No bundled pack takes this id (`build.rs` refuses the folder), so the table is skipped.
         if id == LOCKED_PACK {
             let (_, png) = self.locked.iter().find(|(locked_for, _)| locked_for == app)?;
             return Some(Artwork { png: PngBytes::Shared(Arc::clone(png)), svg: None });
+        }
+        if let Some((_, _, png, svg)) = ARTWORK.iter().find(|(pack, drawn_for, _, _)| *pack == id && *drawn_for == app) {
+            return Some(Artwork { png: PngBytes::Static(png), svg: Some(svg) });
         }
         let pack = self.imported.iter().find(|p| p.id == id)?;
         let (_, png) = pack.art.iter().find(|(drawn_for, _)| drawn_for == app)?;
@@ -593,11 +594,6 @@ mod tests {
         registry.replace_locked(Vec::new());
         assert!(!registry.has_artwork("photocraft", LOCKED_PACK));
         assert_eq!(registry.imported_packs().len(), 1);
-    }
-
-    #[test]
-    fn no_bundled_pack_takes_a_reserved_id() {
-        assert!(PACKS.iter().all(|p| p.id != LOCKED_PACK && !is_imported(p.id)));
     }
 
     #[test]

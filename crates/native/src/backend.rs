@@ -685,30 +685,36 @@ fn finish_pack_change(shared: &Shared, answer: Option<String>, apply_failure: Op
     answer
 }
 
-/// Answers a pack change when its thread ends, with an error if it ended without answering (a
-/// panic), so the window never waits for an answer that cannot come.
-struct PackAnswer<'a> {
+/// Answers a change that runs on its own thread. When the thread ends without [`ChangeAnswer::send`] (a
+/// panic), it sends `stopped` instead, so the window never waits for an answer that cannot come.
+struct ChangeAnswer<'a> {
     shared: &'a Shared,
-    request: u64,
-    answered: bool,
+    stopped: Option<Event>,
 }
 
-impl<'a> PackAnswer<'a> {
-    fn new(shared: &'a Shared, request: u64) -> Self {
-        Self { shared, request, answered: false }
+impl<'a> ChangeAnswer<'a> {
+    /// The answer of pack change `request`.
+    fn pack(shared: &'a Shared, request: u64) -> Self {
+        let stopped = Event::IconPacksChanged { request: Some(request), result: Err("The icon pack change stopped unexpectedly.".into()) };
+        Self { shared, stopped: Some(stopped) }
     }
 
-    fn send(mut self, result: Result<Option<String>, String>) {
-        self.answered = true;
-        self.shared.emit(Event::IconPacksChanged { request: Some(self.request), result });
+    /// The answer of a lock change of `app`.
+    fn lock(shared: &'a Shared, app: String) -> Self {
+        let stopped = Event::IconLocksChanged { app, result: Err("The icon lock change stopped unexpectedly.".into()) };
+        Self { shared, stopped: Some(stopped) }
+    }
+
+    fn send(mut self, answer: Event) {
+        self.stopped = None;
+        self.shared.emit(answer);
     }
 }
 
-impl Drop for PackAnswer<'_> {
+impl Drop for ChangeAnswer<'_> {
     fn drop(&mut self) {
-        if !self.answered {
-            self.shared
-                .emit(Event::IconPacksChanged { request: Some(self.request), result: Err("The icon pack change stopped unexpectedly.".into()) });
+        if let Some(stopped) = self.stopped.take() {
+            self.shared.emit(stopped);
         }
     }
 }
@@ -721,44 +727,16 @@ fn run_lock_change(paths: &Paths, app: &str, lock: Option<IconStyle>) -> Result<
     let root = paths.icon_locks();
     let _one_at_a_time = PACK_CHANGE.lock().unwrap_or_else(PoisonError::into_inner);
     let done = match lock {
-        Some(IconStyle::Default) => crate::icon_locks::lock(&root, app, None),
+        Some(IconStyle::Default) | None => crate::icon_locks::unlock(&root, app),
         Some(IconStyle::Pack(pack)) if &*pack == artcraft_launcher_core::icons::LOCKED_PACK => return Ok(()),
         Some(IconStyle::Pack(pack)) => match artcraft_launcher_core::icons::artwork(app, &pack) {
-            Some(art) => crate::icon_locks::lock(&root, app, Some(art.png.as_ref())),
+            Some(art) => crate::icon_locks::lock(&root, app, art.png.as_ref()),
             None => return Err(format!("{app}: the pack {pack} has no picture for this app")),
         },
-        None => crate::icon_locks::unlock(&root, app),
     };
     // The registry follows the disk after any write that was tried, also a failed one.
     artcraft_launcher_core::icons::set_locked(crate::icon_locks::load(&root));
     done
-}
-
-/// Answers a lock change when its thread ends, with an error if it ended without answering (a
-/// panic), so the window never waits for an answer that cannot come.
-struct LockAnswer<'a> {
-    shared: &'a Shared,
-    app: String,
-    answered: bool,
-}
-
-impl<'a> LockAnswer<'a> {
-    fn new(shared: &'a Shared, app: String) -> Self {
-        Self { shared, app, answered: false }
-    }
-
-    fn send(mut self, result: Result<(), String>) {
-        self.answered = true;
-        self.shared.emit(Event::IconLocksChanged { app: self.app.clone(), result });
-    }
-}
-
-impl Drop for LockAnswer<'_> {
-    fn drop(&mut self) {
-        if !self.answered {
-            self.shared.emit(Event::IconLocksChanged { app: self.app.clone(), result: Err("The icon lock change stopped unexpectedly.".into()) });
-        }
-    }
 }
 
 impl NativeBackend {
@@ -1793,9 +1771,9 @@ impl NativeBackend {
         let shared = self.shared.clone();
         let paths = self.paths.clone();
         (self.spawn)(Box::new(move || {
-            let answer = PackAnswer::new(&shared, request);
+            let answer = ChangeAnswer::pack(&shared, request);
             let result = run_pack_change(&shared, &paths, change);
-            answer.send(result);
+            answer.send(Event::IconPacksChanged { request: Some(request), result });
         }));
     }
 
@@ -1803,16 +1781,16 @@ impl NativeBackend {
     /// with [`Event::IconLocksChanged`]. Developer Builds keep their own icons: that backend
     /// refuses at once and touches nothing, so the main backend's locks stay as they are.
     fn change_icon_lock(&self, app: String, lock: Option<IconStyle>) {
-        if self.shared.channel != artcraft_launcher_core::nightly::InstallChannel::Stable {
+        if !self.shared.packs_changeable() {
             self.shared.emit(Event::IconLocksChanged { app, result: Err("Developer Builds keep their own icons.".into()) });
             return;
         }
         let shared = self.shared.clone();
         let paths = self.paths.clone();
         (self.spawn)(Box::new(move || {
-            let answer = LockAnswer::new(&shared, app.clone());
+            let answer = ChangeAnswer::lock(&shared, app.clone());
             let result = run_lock_change(&paths, &app, lock);
-            answer.send(result);
+            answer.send(Event::IconLocksChanged { app, result });
         }));
     }
 
@@ -5852,7 +5830,7 @@ prerelease = true
         let mut backend = backend(dir.path(), platform, None);
         let shared = backend.shared.clone();
         let thread = std::thread::spawn(move || {
-            let _answer = PackAnswer::new(&shared, 7);
+            let _answer = ChangeAnswer::pack(&shared, 7);
             panic!("the job broke");
         });
         assert!(thread.join().is_err());
@@ -6251,7 +6229,7 @@ prerelease = true
         let mut backend = backend(dir.path(), platform, None);
         let shared = backend.shared.clone();
         let thread = std::thread::spawn(move || {
-            let _answer = LockAnswer::new(&shared, "photocraft".into());
+            let _answer = ChangeAnswer::lock(&shared, "photocraft".into());
             panic!("the job broke");
         });
         assert!(thread.join().is_err());

@@ -1613,7 +1613,8 @@ impl LauncherUi {
                     // Only means something while the app is set apart from the rest.
                     if self.settings.app_icons.contains_key(entry.app.id) && !locked {
                         if ui.selectable_label(false, tl!("Follow the default")).clicked() {
-                            self.settings.app_icons.remove(entry.app.id);
+                            let suite_wide = self.settings.icon_style.clone();
+                            self.settings.set_app_icon(entry.app, suite_wide);
                             ui.close();
                         }
                         ui.separator();
