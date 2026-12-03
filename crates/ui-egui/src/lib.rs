@@ -25,6 +25,7 @@ mod catalog_layout;
 mod cjk_font;
 mod details;
 mod dialogs;
+mod extensions;
 #[cfg(not(target_arch = "wasm32"))]
 mod fonts;
 #[cfg(not(target_arch = "wasm32"))]
