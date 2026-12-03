@@ -1273,6 +1273,12 @@ impl LauncherUi {
         self.page = if cfg!(target_arch = "wasm32") && page == Page::Fonts { Page::Apps } else { page };
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn preview_font_library(&mut self, families: Vec<crate::font_grid::LibraryFamily>) {
+        self.settings.fonts.favourites = families.iter().filter(|f| f.favourite).map(|f| f.family.clone()).collect();
+        self.fonts.grid.fixture(families);
+    }
+
     /// Builds the Fonts page from `options` instead of the user's fonts and font store (tests).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn use_font_options(&mut self, options: craft_font_manager::Options) {
