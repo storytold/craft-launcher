@@ -176,7 +176,6 @@ struct Shared {
     nightly_detection_observer: Mutex<Option<ReviewDetectionHook>>,
     #[cfg(test)]
     nightly_catalog_fixture: Mutex<Option<Feed>>,
-    /// Every icon a test's stub machine was asked to apply, in order (app id, style).
     download_sizes: Mutex<HashMap<String, DownloadSize>>,
     installed: Mutex<HashMap<String, Installed>>,
     jobs: Mutex<HashMap<String, Arc<Stop>>>,
@@ -6254,6 +6253,8 @@ prerelease = true
             let dir = tempfile::tempdir().unwrap();
             let backend = icon_backend(dir.path(), pack_a());
             let id = store_pack(&backend.paths, "Waiting");
+            // APP uses the pack, so its removal applies APP's icon and must wait for the lock.
+            backend.shared.options.lock().unwrap().icon_styles.insert(APP.into(), IconStyle::Pack(id.as_str().into()));
             let held = ICON_APPLY.lock().unwrap();
             let (shared, paths) = (backend.shared.clone(), backend.paths.clone());
             let change = std::thread::spawn(move || run_pack_change(&shared, &paths, PackChange::Remove { pack: id }));
@@ -6264,6 +6265,7 @@ prerelease = true
             let result = change.join();
             assert!(free, "the pack change holds PACK_CHANGE while it waits to apply");
             assert!(result.is_ok_and(|r| r.is_ok()));
+            assert_eq!(applied(&backend.paths, APP).len(), 1, "the removal applied APP's icon");
             assert!(PACK_CHANGE.try_lock().is_ok() && ICON_APPLY.try_lock().is_ok(), "a lock is still held");
         }
 

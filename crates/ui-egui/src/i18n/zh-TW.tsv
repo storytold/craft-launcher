@@ -578,7 +578,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	卡典西德、模板與雷射�
 	Your own pictures for the app icons	用你自己的圖片作為應用程式圖示
 	Click an app to choose its PNG file, or drop PNG files on it. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	點擊某個應用程式來選擇它的 PNG 檔，或把 PNG 檔拖曳到它上面。以應用程式命名的檔案（例如 photocraft.png）會歸入該應用程式，裝有這類檔案的資料夾也一樣。
 	Not matched to an app: {files}	未對應到應用程式：{files}
-	Some files in this folder could not be read.	無法讀取此資料夾中的某些檔案。
+	Not every file in this folder was read.	此資料夾中並非所有檔案都已讀取。
 	Files added for: {apps}	已為以下應用程式加入檔案：{apps}
 	Icon pack	圖示包
 	New pack	新增圖示包
