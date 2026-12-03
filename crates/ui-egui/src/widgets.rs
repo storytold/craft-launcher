@@ -978,15 +978,14 @@ pub fn more_menu<R>(ui: &mut Ui, app_name: &str, size: f32, add_contents: impl F
     let t = Tokens::get(ui.ctx());
     let icon = egui::Image::new(egui::include_image!("../../../assets/ui-icons/ellipsis.svg")).fit_to_exact_size(vec2(16.0, 16.0)).tint(t.muted);
     let btn = egui::Button::image(icon).fill(Color32::TRANSPARENT).min_size(vec2(size, size));
-    let response = if size == theme::TABLE_CONTROL_H {
-        ui.scope(|ui| {
+    let response = ui
+        .scope(|ui| {
+            ui.spacing_mut().interact_size.y = size;
             ui.spacing_mut().button_padding = vec2(4.0, 4.0);
-            ui.add(btn.fill(t.table_action).stroke(Stroke::new(1.0, t.table_action_border)))
+            let btn = if size == theme::TABLE_CONTROL_H { btn.fill(t.table_action).stroke(Stroke::new(1.0, t.table_action_border)) } else { btn };
+            ui.add(btn)
         })
-        .inner
-    } else {
-        ui.add(btn)
-    };
+        .inner;
     let frame = egui::Frame::popup(ui.style()).fill(t.action_menu);
     egui::Popup::menu(&response).align(egui::RectAlign::BOTTOM_END).frame(frame).show(|ui| {
         ui.set_min_width(230.0_f32.min((ui.ctx().content_rect().width() - 16.0).max(1.0)));

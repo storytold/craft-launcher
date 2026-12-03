@@ -1298,7 +1298,7 @@ impl LauncherUi {
                                     let action = self.primary_action(&entry, &status);
                                     let regular = entry.job.is_none()
                                         && entry.paused.is_none()
-                                        && matches!(action, Primary::Open | Primary::Install | Primary::Update(_));
+                                        && matches!(action, Primary::Open | Primary::Install | Primary::Update(_) | Primary::Unavailable(_));
                                     body.row(row_height, |mut row| {
                                         row.col(|ui| {
                                             let row_rect = egui::Rect::from_x_y_ranges(left..=right, ui.max_rect().y_range());
@@ -1354,21 +1354,43 @@ impl LauncherUi {
                                                         self.install_app(id);
                                                     }
                                                 } else {
-                                                    ui.add_space(update_w + 8.0);
+                                                    let button_width = match action {
+                                                        Primary::Unavailable(label) => widgets::button_width(ui, label, open_w),
+                                                        _ => open_w,
+                                                    };
+                                                    ui.add_space((update_w + 8.0 + open_w - button_width).max(0.0));
                                                 }
-                                                let install = matches!(action, Primary::Install);
-                                                let label = if install { tl!("Install") } else { tl!("Open") };
-                                                let open_hint = matches!(action, Primary::Update(_)).then(|| open_labels(&entry, &status)).flatten();
-                                                let full = open_hint.as_ref().map_or(label, |(_, hint)| hint.as_str());
-                                                let button =
-                                                    widgets::sized_button(ui, label, full, Kind::TableAction, vec2(open_w, theme::TABLE_CONTROL_H));
-                                                let button = if open_hint.is_some() { button.on_hover_text(full) } else { button };
-                                                if install {
-                                                    if self.size_hint(button, &entry).clicked() {
-                                                        self.install_app(id);
+                                                if let Primary::Unavailable(label) = action {
+                                                    ui.add_enabled_ui(false, |ui| {
+                                                        widgets::sized_button(
+                                                            ui,
+                                                            label,
+                                                            label,
+                                                            Kind::TableAction,
+                                                            vec2(open_w, theme::TABLE_CONTROL_H),
+                                                        )
+                                                    });
+                                                } else {
+                                                    let install = matches!(action, Primary::Install);
+                                                    let label = if install { tl!("Install") } else { tl!("Open") };
+                                                    let open_hint =
+                                                        matches!(action, Primary::Update(_)).then(|| open_labels(&entry, &status)).flatten();
+                                                    let full = open_hint.as_ref().map_or(label, |(_, hint)| hint.as_str());
+                                                    let button = widgets::sized_button(
+                                                        ui,
+                                                        label,
+                                                        full,
+                                                        Kind::TableAction,
+                                                        vec2(open_w, theme::TABLE_CONTROL_H),
+                                                    );
+                                                    let button = if open_hint.is_some() { button.on_hover_text(full) } else { button };
+                                                    if install {
+                                                        if self.size_hint(button, &entry).clicked() {
+                                                            self.install_app(id);
+                                                        }
+                                                    } else if button.clicked() {
+                                                        self.launch_app(id);
                                                     }
-                                                } else if button.clicked() {
-                                                    self.launch_app(id);
                                                 }
                                                 if self.settings.hidden.contains(id) {
                                                     ui.add_space(pin_slot);
@@ -1741,7 +1763,7 @@ impl LauncherUi {
             width -= theme::CONTROL_H + gap;
         }
         let squares = 1.0 + if show_pin { 1.0 } else { 0.0 };
-        let main_w = (width - squares * (theme::CONTROL_H + gap) + gap).max(120.0);
+        let main_w = (width - squares * (theme::CONTROL_H + gap)).max(120.0);
         if entry.job.is_some() {
             self.job_actions(ui, entry, &id, main_w, width);
             return;
@@ -1916,7 +1938,7 @@ impl LauncherUi {
         // was already drawn and subtracted by `actions_in`; do not reserve or draw it again.
         let show_pin = !self.settings.hidden.contains(entry.app.id);
         let squares = 2.0 + if show_pin { 1.0 } else { 0.0 };
-        let resume_w = (width - squares * (theme::CONTROL_H + gap) + gap).max(90.0);
+        let resume_w = (width - squares * (theme::CONTROL_H + gap)).max(90.0);
         // Narrow (the table): just tl!("Resume"); the tooltip says how far it got.
         let label = match resume_w {
             _ if entry.interrupted => tl!("Retry").to_owned(),
