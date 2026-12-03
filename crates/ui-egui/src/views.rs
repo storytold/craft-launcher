@@ -194,7 +194,14 @@ impl LauncherUi {
         let logo_h = if wide { 16.5 } else { 14.0 };
         let logo = vec2(logo_h * crate::icons::ARTCRAFT_LOGO_ASPECT, logo_h);
         // The Settings gear and the announcements bell are each one h-wide cell.
-        let reserved = h
+        let right_inset = if bar == TitleBar::Custom {
+            0.0
+        } else {
+            let width = ui.available_width();
+            (width - crate::catalog_layout::CatalogLayout::new(width, self.settings.icon_size).rail) / 2.0
+        };
+        let reserved = right_inset
+            + h
             + h
             + channel_width.unwrap_or(0.0)
             + theme::PAD
@@ -247,6 +254,7 @@ impl LauncherUi {
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(right_inset);
                 if bar == TitleBar::Custom {
                     widgets::window_buttons(ui, h);
                     if wide {
@@ -1086,10 +1094,13 @@ impl LauncherUi {
         }
         let transfer = entry.job.is_some() || entry.paused.is_some();
         if !transfer && !compact {
-            let slot = Rect::from_min_size(rect.right_top() + vec2(-theme::CONTROL_H - 10.0, 10.0), vec2(theme::CONTROL_H, theme::CONTROL_H));
+            let menu_size = 32.0;
+            let slot = Rect::from_min_size(rect.right_top() + vec2(-13.0 - menu_size, 11.0), egui::Vec2::splat(menu_size));
             let mut menu =
                 ui.new_child(egui::UiBuilder::new().id_salt(("menu", id)).max_rect(slot).layout(egui::Layout::left_to_right(egui::Align::Center)));
-            self.menu(&mut menu, &entry, &status, true, true);
+            menu.spacing_mut().button_padding = egui::Vec2::splat(4.0);
+            menu.spacing_mut().interact_size.y = menu_size;
+            self.menu_sized(&mut menu, &entry, &status, true, true, menu_size);
         }
         let footer = Rect::from_min_size(rect.left_bottom() + vec2(20.0, -16.0 - theme::CONTROL_H), vec2(rect.width() - 40.0, theme::CONTROL_H));
         let mut actions =
@@ -1101,23 +1112,25 @@ impl LauncherUi {
             if self.settings.is_pinned(id) {
                 self.pin_grip(&mut actions, &entry);
             }
-            if !status.is_installed() {
-                let width = (actions.available_width() - 80.0 - actions.spacing().item_spacing.x).max(0.0);
-                actions.allocate_ui_with_layout(vec2(width, theme::CONTROL_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.set_min_width(width);
-                    let (message, _) = model::entry_status_text(&entry, &status, self.caps.manage_apps);
-                    if let Some((size, tip)) = self.card_size(&entry, &status) {
-                        if let Some(icon) = crate::icons::glyph("download") {
-                            ui.add(egui::Image::new(icon).fit_to_exact_size(vec2(12.0, 12.0)).tint(t.muted));
+            if status.is_installed() {
+                let width = actions.available_width();
+                self.primary_button(&mut actions, &entry, id, &status, width, Place::Card);
+            } else {
+                actions.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    self.primary_button(ui, &entry, id, &status, 80.0, Place::Card);
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        let (message, _) = model::entry_status_text(&entry, &status, self.caps.manage_apps);
+                        if let Some((size, tip)) = self.card_size(&entry, &status) {
+                            if let Some(icon) = crate::icons::glyph("download") {
+                                ui.add(egui::Image::new(icon).fit_to_exact_size(vec2(12.0, 12.0)).tint(t.muted));
+                            }
+                            ui.add(egui::Label::new(RichText::new(size).size(12.0).color(t.muted)).truncate().selectable(false)).on_hover_text(tip);
+                        } else {
+                            ui.add(egui::Label::new(RichText::new(message).size(12.0).color(t.muted)).truncate().selectable(false));
                         }
-                        ui.add(egui::Label::new(RichText::new(size).size(12.0).color(t.muted)).truncate().selectable(false)).on_hover_text(tip);
-                    } else {
-                        ui.add(egui::Label::new(RichText::new(message).size(12.0).color(t.muted)).truncate().selectable(false));
-                    }
+                    });
                 });
             }
-            let width = actions.available_width();
-            self.primary_button(&mut actions, &entry, id, &status, width, Place::Card);
         }
     }
 
@@ -1242,7 +1255,9 @@ impl LauncherUi {
                         let rows = group.len();
                         let open_w = widgets::button_width(ui, tl!("Open"), 76.0).max(widgets::button_width(ui, tl!("Install"), 76.0));
                         let update_w = widgets::button_width(ui, tl!("Update"), 132.0);
-                        let controls_w = update_w + open_w + 16.0 + theme::TABLE_CONTROL_H;
+                        let pin_slot = theme::CONTROL_H + 8.0;
+                        let grip_slot = if ids.iter().any(|id| self.settings.is_pinned(id)) { pin_slot } else { 0.0 };
+                        let controls_w = update_w + open_w + 16.0 + theme::TABLE_CONTROL_H + pin_slot + grip_slot;
                         TableBuilder::new(ui)
                             .vscroll(false)
                             .striped(false)
@@ -1296,12 +1311,6 @@ impl LauncherUi {
                                             if ui.add(egui::Button::new(widgets::wordmark_text(ui, entry.app, 15.0, true)).frame(false)).clicked() {
                                                 self.detail = Some(id.into());
                                             }
-                                            if regular && !self.settings.hidden.contains(id) {
-                                                self.pin_toggle_button(ui, &entry);
-                                                if self.settings.is_pinned(id) {
-                                                    self.pin_grip(ui, &entry);
-                                                }
-                                            }
                                         });
                                         row.col(|ui| {
                                             ui.add(
@@ -1321,6 +1330,11 @@ impl LauncherUi {
                                         row.col(|ui| {
                                             ui.spacing_mut().item_spacing.x = 8.0;
                                             if regular {
+                                                if self.settings.is_pinned(id) {
+                                                    self.pin_grip(ui, &entry);
+                                                } else {
+                                                    ui.add_space(grip_slot);
+                                                }
                                                 if let Primary::Update(version) = &action {
                                                     let update = fmt(tl!("Update to {v}"), &[("v", version)]);
                                                     let text = fitted(ui, &update, &[tl!("Update")], update_w);
@@ -1335,7 +1349,7 @@ impl LauncherUi {
                                                         self.install_app(id);
                                                     }
                                                 } else {
-                                                    ui.add_space((ui.available_width() - open_w - theme::TABLE_CONTROL_H - 16.0).max(0.0));
+                                                    ui.add_space(update_w + 8.0);
                                                 }
                                                 let install = matches!(action, Primary::Install);
                                                 let label = if install { tl!("Install") } else { tl!("Open") };
@@ -1350,6 +1364,11 @@ impl LauncherUi {
                                                     }
                                                 } else if button.clicked() {
                                                     self.launch_app(id);
+                                                }
+                                                if self.settings.hidden.contains(id) {
+                                                    ui.add_space(pin_slot);
+                                                } else {
+                                                    self.pin_toggle_button(ui, &entry);
                                                 }
                                                 self.menu_sized(ui, &entry, &status, true, true, theme::TABLE_CONTROL_H);
                                             } else {

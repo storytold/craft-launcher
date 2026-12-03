@@ -384,6 +384,7 @@ impl FontGrid {
                 ui.separator();
                 ui.add(
                     egui::TextEdit::singleline(&mut settings.sample)
+                        .align(egui::Align2::LEFT_CENTER)
                         .frame(egui::Frame::NONE)
                         .desired_width((ui.available_width() - 240.0).max(60.0))
                         .hint_text(tl!("Make every pixel yours")),

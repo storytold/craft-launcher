@@ -1655,7 +1655,8 @@ fn wide_table_keeps_update_open_and_menu_in_the_row() {
     let open = h.get_by_label(KEEP_PHOTOCRAFT).rect();
     let update = h.get_by_label("Update to 0.5.0").rect();
     let menu = h.get_by_label("More actions for PhotoCraft").rect();
-    assert!(update.right() < open.left() && open.right() < menu.left());
+    let pin = h.get_by_label("Pin PhotoCraft to top").rect();
+    assert!(update.right() < open.left() && open.right() < pin.left() && pin.right() < menu.left());
     assert!((open.center().y - menu.center().y).abs() < 1.0);
     h.get_by_label(KEEP_PHOTOCRAFT).click();
     h.run_steps(2);
@@ -4325,6 +4326,16 @@ fn assert_header_at_width(h: &mut Harness<'_, Option<LauncherUi>>, bar: artcraft
     if [720.0, 800.0, 1180.0].contains(&width) {
         snapshot(h, &format!("header-{theme:?}-{bar:?}-{width}"));
     }
+}
+
+#[test]
+fn mac_header_leaves_a_gutter_after_settings() {
+    let (mut h, _) = harness_with_title_bar(events(), ViewMode::Grid, egui::Theme::Dark, true, 1.0, artcraft_launcher_ui_egui::TitleBar::MacOs);
+    h.set_size(egui::vec2(1280.0, 900.0));
+    h.run_steps(6);
+    let settings = h.get_by_label("Settings").rect();
+    let view = h.get_by_label("View").rect();
+    assert!((settings.right() - view.right()).abs() <= 2.0, "header and catalog toolbar should share a right edge: {settings:?} {view:?}");
 }
 
 #[test]
