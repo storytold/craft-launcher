@@ -85,6 +85,7 @@ pub enum Page {
     Apps,
     /// Craft Font Manager (desktop only).
     Fonts,
+    Extensions,
 }
 
 pub(crate) struct Toast {
@@ -210,6 +211,7 @@ pub struct LauncherUi {
     pub(crate) bell_new: std::collections::BTreeSet<String>,
     /// Alerts from the signed notices file, shown as popups until acknowledged.
     pub(crate) alerts: Vec<artcraft_launcher_core::notices::Notice>,
+    extensions: crate::extensions::Extensions,
     pub(crate) search: String,
     pub(crate) toasts: Vec<Toast>,
     pub(crate) dialog: Option<Dialog>,
@@ -344,6 +346,7 @@ impl LauncherUi {
             bell_open: false,
             bell_new: std::collections::BTreeSet::new(),
             alerts: Vec::new(),
+            extensions: Default::default(),
             search: String::new(),
             toasts: Vec::new(),
             dialog: None,
@@ -1117,6 +1120,10 @@ impl LauncherUi {
             }
             #[cfg(not(target_arch = "wasm32"))]
             self.fonts.hidden();
+            if self.page == Page::Extensions {
+                egui::Frame::new().inner_margin(20).show(ui, |ui| self.extensions.show(ui, self.backend.as_ref()));
+                return;
+            }
             ui.add_space(18.0);
             egui::Frame::new().inner_margin(egui::Margin::symmetric(20, 0)).show(ui, |ui| self.apps_page(ui));
         });
@@ -1169,7 +1176,10 @@ impl LauncherUi {
     }
 
     pub fn set_page(&mut self, page: Page) {
-        self.page = if cfg!(target_arch = "wasm32") { Page::Apps } else { page };
+        if self.page != page && page == Page::Extensions {
+            self.extensions = Default::default();
+        }
+        self.page = if cfg!(target_arch = "wasm32") && page == Page::Fonts { Page::Apps } else { page };
     }
 
     /// Builds the Fonts page from `options` instead of the user's fonts and font store (tests).
