@@ -1726,6 +1726,21 @@ fn the_backends_installability_answer_decides_an_update() {
     h.get_by_label_contains(OUT_OF_REACH_TIP);
 }
 
+#[test]
+/// In the wide toolbar the button reads "Update all", so its accessible name starts with those
+/// words when one app has an update, and a voice-control user can say what they see.
+fn the_wide_update_all_button_is_named_by_its_visible_label() {
+    let ev = no_photocraft_download_here(events());
+    let (mut h, sent) = harness_with(ev, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+    h.set_size(egui::vec2(1440.0, 900.0));
+    h.run_steps(8);
+    assert!(h.query_by_label("Update 1 app").is_none(), "the wide toolbar shows Update all");
+    sent.borrow_mut().clear();
+    h.get_by_label("Update all (1)").click();
+    h.run_steps(2);
+    assert!(!sent.borrow().is_empty(), "the button starts the update");
+}
+
 /// The tooltip on the note beside a copy behind a release it can't take.
 const OUT_OF_REACH_TIP: &str = "0.5.0 is out, but ArtCraft Launcher can't install it over this copy.";
 
