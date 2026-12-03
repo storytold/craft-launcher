@@ -523,18 +523,18 @@ mod tests {
     /// The bundled body font is found by its own family, in any ASCII case, and not by a prefix.
     #[test]
     fn face_index_finds_a_family_by_name() {
-        assert_eq!(face_index(BODY_FONT, "Inter"), Some(0));
-        assert_eq!(face_index(BODY_FONT, "inter"), Some(0));
-        assert_eq!(face_index(BODY_FONT, "Inte"), None);
+        assert_eq!(face_index(BODY_FONT, "Figtree"), Some(0));
+        assert_eq!(face_index(BODY_FONT, "figtree"), Some(0));
+        assert_eq!(face_index(BODY_FONT, "Figtr"), None);
         assert_eq!(face_index(BODY_FONT, "PingFang SC"), None);
     }
 
-    /// The baseline nudge reads a face's ascent and height; the reference is Inter's.
+    /// The baseline nudge reads a face's ascent and height; the reference is Figtree's.
     #[test]
     fn face_metrics_reads_font_metrics() {
         let (ascent, height) = face_metrics(BODY_FONT, 0);
-        assert!((ascent - 0.9688).abs() < 0.005, "{ascent}");
-        assert!((height - 1.21).abs() < 0.005, "{height}");
+        assert!((ascent - 0.95).abs() < 0.005, "{ascent}");
+        assert!((height - 1.2).abs() < 0.005, "{height}");
         assert_eq!(face_metrics(b"not a font", 0), (0.0, 0.0));
     }
 
