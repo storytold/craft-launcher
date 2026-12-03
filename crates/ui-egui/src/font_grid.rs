@@ -286,16 +286,23 @@ impl FontGrid {
                 ui.small(self.families.len().to_string());
             });
         });
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            let label = ui.label(tl!("Preview"));
-            ui.add(
-                egui::TextEdit::singleline(&mut settings.sample)
-                    .desired_width((ui.available_width() - 210.0).max(80.0))
-                    .hint_text(tl!("Make every pixel yours")),
-            )
-            .labelled_by(label.id);
-            ui.add(egui::Slider::new(&mut settings.size, 14..=64).suffix(" pt")).accessible_name(tl!("Preview"));
+        ui.add_space(10.0);
+        let t = Tokens::get(ui.ctx());
+        egui::Frame::new().fill(t.surface).stroke(t.hairline()).inner_margin(egui::Margin::symmetric(13, 0)).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.set_min_height(34.0);
+                let label = ui.label(tl!("Preview"));
+                ui.separator();
+                ui.add(
+                    egui::TextEdit::singleline(&mut settings.sample)
+                        .frame(egui::Frame::NONE)
+                        .desired_width((ui.available_width() - 240.0).max(60.0))
+                        .hint_text(tl!("Make every pixel yours")),
+                )
+                .labelled_by(label.id);
+                ui.separator();
+                ui.add(egui::Slider::new(&mut settings.size, 14..=64).suffix(" pt")).accessible_name(tl!("Text size"));
+            });
         });
         if self.filters {
             ui.add(egui::TextEdit::singleline(&mut self.query).hint_text(tl!("Search fonts"))).accessible_name(tl!("Search fonts"));
@@ -323,7 +330,6 @@ impl FontGrid {
             return;
         }
         let columns = ((ui.available_width() + 20.0) / 440.0).floor().clamp(1.0, 6.0) as usize;
-        let t = Tokens::get(ui.ctx());
         let width = (ui.available_width() - (columns - 1) as f32 * 20.0) / columns as f32;
         let sample = if settings.sample.is_empty() { tl!("Make every pixel yours") } else { &settings.sample };
         ui.add_space(18.0);
@@ -352,17 +358,21 @@ impl FontGrid {
                         let w = (ui.available_width() - 44.0).max(1.0);
                         ui.allocate_ui_with_layout(egui::vec2(w, 72.0), egui::Layout::top_down(egui::Align::Min), |ui| {
                             ui.set_max_width(w);
-                            ui.add(egui::Label::new(RichText::new(sample).family(family).size(settings.size as f32)).wrap());
+                            ui.add(egui::Label::new(RichText::new(sample).family(family).size(settings.size as f32)).truncate())
+                                .on_hover_text(sample);
                         });
                         let active = settings.favourites.contains(&item.family);
                         let favourite = format!("{} · {}", tl!("Favourites"), item.family);
                         if let Some(star) = crate::icons::glyph("star")
                             && ui
-                                .add(egui::Button::image(egui::Image::new(star).fit_to_exact_size(egui::vec2(16.0, 16.0)).tint(if active {
-                                    t.accent_ink
-                                } else {
-                                    t.muted
-                                })))
+                                .add(
+                                    egui::Button::image(egui::Image::new(star).fit_to_exact_size(egui::vec2(16.0, 16.0)).tint(if active {
+                                        t.accent_ink
+                                    } else {
+                                        t.muted
+                                    }))
+                                    .frame(false),
+                                )
                                 .accessible_name(favourite.as_str())
                                 .clicked()
                         {

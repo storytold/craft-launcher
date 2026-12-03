@@ -325,30 +325,43 @@ impl LauncherUi {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 24.0;
                 ui.vertical(|ui| {
-                    ui.set_width((width * 0.60).floor());
-                    ui.strong(tl!("About this app"));
-                    ui.label(tr_ctx(current(), entry.app.id, details.headline));
+                    ui.set_width((width * 0.62).floor());
+                    ui.spacing_mut().item_spacing.y = 14.0;
+                    ui.label(widgets::heading(tl!("About this app"), 16.0, t.ink));
                     for paragraph in details.paragraphs() {
-                        ui.label(tr_ctx(current(), entry.app.id, paragraph));
+                        ui.add(egui::Label::new(RichText::new(tr_ctx(current(), entry.app.id, paragraph)).color(t.muted)).wrap());
                     }
                     if let Some(release) = entry.release() {
-                        ui.add_space(12.0);
-                        ui.strong(format!("{} · {}", tl!("Release notes"), release.tag));
+                        ui.add_space(8.0);
+                        ui.label(widgets::heading(&format!("{} · {}", tl!("Release notes"), release.version_label()), 16.0, t.ink));
+                        if let Some(at) = release.published_at {
+                            ui.small(date_text(at));
+                        }
                         crate::notes::show_in_details(ui, &release.notes);
                     }
                 });
                 ui.vertical(|ui| {
-                    ui.set_width((width * 0.40 - 24.0).floor());
-                    crate::sheet::panel(ui, tl!("Installation"), |ui| {
-                        ui.label(crate::views::version_line(entry, &entry.status(self.platform, self.caps.manage_apps)));
-                        if let Some((_, bytes)) = self.backend.download_size(entry.app.id) {
-                            ui.label(widgets::human_bytes(bytes));
+                    ui.set_width((width * 0.38 - 24.0).floor());
+                    ui.spacing_mut().item_spacing.y = 12.0;
+                    ui.label(widgets::heading(tl!("Installation"), 16.0, t.ink));
+                    let size = self.backend.download_size(entry.app.id).map(|(_, bytes)| widgets::human_bytes(bytes));
+                    let date = entry.release().and_then(|r| r.published_at).map(date_text);
+                    for (label, value) in [
+                        (tl!("Installed version"), entry.installed_label()),
+                        (tl!("Latest version"), entry.latest_label()),
+                        (tl!("Released"), date),
+                        (tl!("Download"), size),
+                    ] {
+                        if let Some(value) = value {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(label).color(t.muted));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(value));
+                            });
                         }
-                        ui.add_space(8.0);
-                        self.request_versions(entry.app.id);
-                        let label = ui.label(tl!("Choose version"));
-                        self.version_combo(ui, entry.app.id, entry.app, ui.available_width(), label.id);
-                    });
+                    }
+                    self.request_versions(entry.app.id);
+                    let label = ui.label(tl!("Choose version"));
+                    self.version_combo(ui, entry.app.id, entry.app, ui.available_width(), label.id);
                 });
             });
             ui.add_space(20.0);
@@ -500,7 +513,7 @@ impl LauncherUi {
             self.hero_top_row(&mut tools, around, t);
             let icon = Rect::from_min_size(area.min + vec2(28.0, 52.0), vec2(76.0, 76.0));
             if let Some(image) = crate::icons::app_image(ui.ctx(), entry.app.id, true) {
-                image.paint_at(ui, icon);
+                image.corner_radius(16).paint_at(ui, icon);
             }
             let identity = Rect::from_min_max(icon.right_top() + vec2(20.0, 0.0), area.right_bottom() - vec2(80.0, 85.0));
             let mut text = ui.new_child(egui::UiBuilder::new().max_rect(identity).layout(egui::Layout::top_down(egui::Align::Min)));
