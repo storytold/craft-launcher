@@ -611,14 +611,15 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 stencilcraft	Vinyl, stencil and laser cut studio	Студия винила, трафаретов и лазерной резки
 	Import icon pack…	Импортировать набор значков…
 	Import icon pack	Импорт набора значков
+	Edit icon pack	Изменение набора значков
+	Edit…	Изменить…
+	Remove…	Удалить…
 	Your own pictures for the app icons	Ваши собственные изображения для значков приложений
 	Click an app to choose its PNG file, or drop PNG files on it. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	Нажмите на приложение, чтобы выбрать его файл PNG, или перетащите на него файлы PNG. Файл с именем приложения, например photocraft.png, попадёт в это приложение, как и папка с такими файлами.
 	Not matched to an app: {files}	Не отнесено к приложению: {files}
 	Not every file in this folder was read.	Не все файлы в этой папке были прочитаны.
 	Files added for: {apps}	Файлы добавлены для: {apps}
-	Icon pack	Набор значков
 	Icon packs	Наборы значков
-	New pack	Новый набор
 	Pack name	Название набора
 	{name}: choose a PNG file	{name}: выбрать файл PNG
 	Clear the file for {name}	Убрать файл для {name}

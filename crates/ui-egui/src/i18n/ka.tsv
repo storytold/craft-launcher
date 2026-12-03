@@ -615,14 +615,15 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 stencilcraft	Vinyl, stencil and laser cut studio	ვინილის, ტრაფარეტებისა და ლაზერული ჭრის სტუდია
 	Import icon pack…	ხატულების პაკეტის იმპორტი…
 	Import icon pack	ხატულების პაკეტის იმპორტი
+	Edit icon pack	ხატულების პაკეტის რედაქტირება
+	Edit…	რედაქტირება…
+	Remove…	წაშლა…
 	Your own pictures for the app icons	შენი საკუთარი სურათები აპების ხატულებისთვის
 	Click an app to choose its PNG file, or drop PNG files on it. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	დააწკაპუნე აპზე მისი PNG ფაილის ასარჩევად ან გადაათრიე PNG ფაილები მასზე. აპის სახელის მქონე ფაილი, მაგალითად photocraft.png, ამ აპს მიეკუთვნება, ასევე ასეთი ფაილების საქაღალდეც.
 	Not matched to an app: {files}	აპს ვერ დაუკავშირდა: {files}
 	Not every file in this folder was read.	ამ საქაღალდის ყველა ფაილი არ წაკითხულა.
 	Files added for: {apps}	ფაილები დაემატა აპებს: {apps}
-	Icon pack	ხატულების პაკეტი
 	Icon packs	ხატულების პაკეტები
-	New pack	ახალი პაკეტი
 	Pack name	პაკეტის სახელი
 	{name}: choose a PNG file	{name}: აირჩიე PNG ფაილი
 	Clear the file for {name}	{name}-ის ფაილის გაუქმება

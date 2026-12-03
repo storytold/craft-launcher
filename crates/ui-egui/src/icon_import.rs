@@ -47,8 +47,6 @@ enum Pending {
     None,
     /// An import, by request number.
     Import(u64),
-    /// The removal of the chosen pack, by request number.
-    Remove(u64),
 }
 
 /// What an answer meant for the window that was waiting for it.
@@ -56,8 +54,6 @@ enum Pending {
 pub(crate) enum Outcome {
     /// The pack was stored.
     Saved,
-    /// The pack was deleted.
-    Removed,
     /// The backend refused; the window shows why.
     Failed,
 }
@@ -86,9 +82,6 @@ pub(crate) struct IconImport {
     last_request: u64,
     /// Counts the windows opened, so each starts with its own scroll position.
     opening: u64,
-    confirm_remove: bool,
-    /// The question just opened: its safe answer takes focus.
-    confirm_focus: bool,
     focus_first: bool,
 }
 
@@ -98,13 +91,26 @@ impl IconImport {
         *self = Self { focus_first: true, last_request: self.last_request, opening: self.opening + 1, ..Self::default() };
     }
 
+    /// A fresh window for the imported pack `pack`, with its name filled in.
+    pub(crate) fn open_edit(&mut self, pack: String) {
+        self.open();
+        self.label = icons::label(&pack).map(Cow::into_owned).unwrap_or_default();
+        self.pack = Some(pack);
+    }
+
+    /// Whether the window edits an existing pack (`false`: it makes a new one).
+    pub(crate) fn is_edit(&self) -> bool {
+        self.pack.is_some()
+    }
+
     /// Whether the window sent a command and waits for its answer.
     fn is_waiting(&self) -> bool {
         self.pending != Pending::None
     }
 
-    /// The number for the next command the window sends.
-    fn next_request(&mut self) -> u64 {
+    /// The number for the next import or removal. The settings panel sends its removals with
+    /// numbers from here too, so no two commands share one.
+    pub(crate) fn next_request(&mut self) -> u64 {
         self.last_request += 1;
         self.last_request
     }
@@ -114,31 +120,31 @@ impl IconImport {
     /// stays in the window as its error message.
     pub(crate) fn on_pack_answer(&mut self, request: Option<u64>, result: &Result<Option<String>, String>) -> Option<Outcome> {
         let own = match (&self.pending, request) {
-            (Pending::Import(sent) | Pending::Remove(sent), Some(answered)) => *sent == answered,
+            (Pending::Import(sent), Some(answered)) => *sent == answered,
             _ => false,
         };
         if !own {
             return None;
         }
-        Some(match (std::mem::take(&mut self.pending), result) {
-            (_, Err(why)) => {
+        self.pending = Pending::None;
+        Some(match result {
+            Err(why) => {
                 self.error = Some(why.clone());
                 Outcome::Failed
             }
-            (Pending::Remove(_), Ok(_)) => Outcome::Removed,
-            _ => Outcome::Saved,
+            Ok(_) => Outcome::Saved,
         })
     }
 
-    fn choose(&mut self, pack: Option<String>) {
-        self.label = pack.as_deref().and_then(icons::label).map(Cow::into_owned).unwrap_or_default();
-        self.pack = pack;
+    /// Turns the window into one for a new pack: what was typed and chosen for the old one goes.
+    fn start_new(&mut self) {
+        self.label.clear();
+        self.pack = None;
         self.files.clear();
         self.unmatched.clear();
         self.unreadable = false;
         self.added = None;
         self.error = None;
-        self.confirm_remove = false;
     }
 
     /// The tile under `pos`, as drawn last frame.
@@ -211,7 +217,7 @@ impl IconImport {
         let t = Tokens::get(&ctx);
         // A pack that is gone (removed elsewhere) leaves a new one to fill in.
         if self.pack.as_deref().is_some_and(|p| icons::pack(p).is_none()) {
-            self.choose(None);
+            self.start_new();
         }
         let hovering = !self.is_waiting() && ctx.input(|i| !i.raw.hovered_files.is_empty());
         let hover_tile = if hovering { ctx.input(|i| i.pointer.latest_pos()).and_then(|p| self.tile_at(p)) } else { None };
@@ -224,8 +230,13 @@ impl IconImport {
         let size = sheet::size(&ctx, vec2(900.0, 760.0));
         ui.set_width(size.x);
         ui.set_max_height(size.y);
-        let hero_h =
-            sheet::hero(ui, Some(crate::icons::artcraft_mark()), tl!("Import icon pack"), tl!("Your own pictures for the app icons"), |_| {});
+        let hero_h = sheet::hero(
+            ui,
+            Some(crate::icons::artcraft_mark()),
+            if self.is_edit() { tl!("Edit icon pack") } else { tl!("Import icon pack") },
+            tl!("Your own pictures for the app icons"),
+            |_| {},
+        );
         let footer_h = theme::CONTROL_H + 32.0 + 40.0;
         let body_h = (size.y - hero_h - footer_h - 2.0).max(0.0);
         let saved = sheet::accent_scroll(ui, &t, t.accent);
@@ -256,7 +267,7 @@ impl IconImport {
                 ui.ctx().accesskit_node_builder(line.id, |node| node.set_live(egui::accesskit::Live::Polite));
             }
             ui.add_space(6.0);
-            act = self.footer(ui, &t);
+            act = self.footer(ui);
         });
         match (act, pick) {
             (Act::None, Some(app)) => Act::Pick(app),
@@ -286,40 +297,15 @@ impl IconImport {
         lines
     }
 
-    /// The pack choice (when there are packs to edit) and the pack name.
+    /// The pack name.
     fn choice_fields(&mut self, ui: &mut Ui) {
-        let imported = icons::imported_packs();
         let focus = std::mem::take(&mut self.focus_first);
-        if !imported.is_empty() {
-            let label = ui.label(tl!("Icon pack"));
-            let mut choice = self.pack.clone();
-            let selected = choice.as_deref().and_then(icons::label).map_or_else(|| tl!("New pack").to_string(), Cow::into_owned);
-            // The answer for the pack that was sent would land on the pack shown next.
-            let combo = ui
-                .add_enabled_ui(!self.is_waiting(), |ui| {
-                    egui::ComboBox::from_id_salt("icon-import-pack").selected_text(selected).width(ui.available_width()).show_ui(ui, |ui| {
-                        ui.selectable_value(&mut choice, None, tl!("New pack"));
-                        for pack in &imported {
-                            ui.selectable_value(&mut choice, Some(pack.id.to_string()), pack.label.to_string());
-                        }
-                    })
-                })
-                .inner;
-            if focus {
-                combo.response.request_focus();
-            }
-            combo.response.labelled_by(label.id);
-            if choice != self.pack {
-                self.choose(choice);
-            }
-            ui.add_space(8.0);
-        }
         let label = ui.label(tl!("Pack name"));
         let waiting = self.is_waiting();
         let name = ui
             .add(egui::TextEdit::singleline(&mut self.label).id_salt("icon-import-name").desired_width(f32::INFINITY).interactive(!waiting))
             .labelled_by(label.id);
-        if focus && imported.is_empty() {
+        if focus {
             name.request_focus();
         }
     }
@@ -432,56 +418,13 @@ impl IconImport {
         }
     }
 
-    /// The question before a removal: Keep (focused first) or Remove, and Escape for Keep.
-    fn confirm_remove_row(&mut self, ui: &mut Ui, t: &Tokens, pack: String) -> Act {
+    fn footer(&mut self, ui: &mut Ui) -> Act {
         let mut act = Act::None;
-        let name = icons::label(&pack).map(Cow::into_owned).unwrap_or_default();
-        ui.add(
-            egui::Label::new(
-                RichText::new(fmt(tl!("Remove {name}? Apps that use it go back to the default icon."), &[("name", &name)])).color(t.ink),
-            )
-            .wrap(),
-        );
-        ui.add_space(6.0);
         let waiting = self.is_waiting();
         ui.horizontal(|ui| {
-            let keep = widgets::button(ui, tl!("Keep pack"), Kind::Secondary, 110.0);
-            if std::mem::take(&mut self.confirm_focus) {
-                keep.request_focus();
-            }
-            if keep.clicked() {
-                self.confirm_remove = false;
-            }
-            let remove = ui.add_enabled_ui(!waiting, |ui| widgets::button(ui, tl!("Remove pack"), Kind::Danger, 110.0)).inner;
-            if remove.clicked() {
-                let request = self.next_request();
-                self.pending = Pending::Remove(request);
-                self.confirm_remove = false;
-                act = Act::Send(Command::RemoveIconPack { request, pack });
-            }
-        });
-        // Escape cancels the question, not the window.
-        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-            self.confirm_remove = false;
-        }
-        act
-    }
-
-    fn footer(&mut self, ui: &mut Ui, t: &Tokens) -> Act {
-        let mut act = Act::None;
-        if self.confirm_remove
-            && let Some(pack) = self.pack.clone()
-        {
-            return self.confirm_remove_row(ui, t, pack);
-        }
-        let waiting = self.is_waiting();
-        ui.horizontal(|ui| {
-            if self.pack.is_some() && widgets::button(ui, tl!("Remove pack"), Kind::Secondary, 110.0).clicked() {
-                self.confirm_remove = true;
-                self.confirm_focus = true;
-            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let import = ui.add_enabled_ui(!waiting, |ui| widgets::button(ui, tl!("Import"), Kind::Primary, 110.0)).inner;
+                let primary = if self.is_edit() { tl!("Save") } else { tl!("Import") };
+                let import = ui.add_enabled_ui(!waiting, |ui| widgets::button(ui, primary, Kind::Primary, 110.0)).inner;
                 if import.clicked()
                     && let Some(command) = self.import_command()
                 {

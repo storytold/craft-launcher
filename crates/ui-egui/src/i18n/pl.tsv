@@ -617,14 +617,15 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 stencilcraft	Vinyl, stencil and laser cut studio	Studio winylu, szablonów i cięcia laserowego
 	Import icon pack…	Importuj zestaw ikon…
 	Import icon pack	Importuj zestaw ikon
+	Edit icon pack	Edytuj zestaw ikon
+	Edit…	Edytuj…
+	Remove…	Usuń…
 	Your own pictures for the app icons	Twoje własne obrazy ikon aplikacji
 	Click an app to choose its PNG file, or drop PNG files on it. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	Kliknij aplikację, aby wybrać jej plik PNG, albo upuść na nią pliki PNG. Plik nazwany jak aplikacja, na przykład photocraft.png, trafia do tej aplikacji, tak samo folder z takimi plikami.
 	Not matched to an app: {files}	Bez przypisanej aplikacji: {files}
 	Not every file in this folder was read.	Nie wszystkie pliki w tym folderze zostały odczytane.
 	Files added for: {apps}	Dodano pliki dla: {apps}
-	Icon pack	Zestaw ikon
 	Icon packs	Zestawy ikon
-	New pack	Nowy zestaw
 	Pack name	Nazwa zestawu
 	{name}: choose a PNG file	{name}: wybierz plik PNG
 	Clear the file for {name}	Usuń plik dla {name}

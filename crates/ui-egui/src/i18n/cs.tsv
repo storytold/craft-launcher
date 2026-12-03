@@ -583,14 +583,15 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 stencilcraft	Vinyl, stencil and laser cut studio	Studio pro vinyl, šablony a laserové řezání
 	Import icon pack…	Importovat sadu ikon…
 	Import icon pack	Importovat sadu ikon
+	Edit icon pack	Úprava sady ikon
+	Edit…	Upravit…
+	Remove…	Odebrat…
 	Your own pictures for the app icons	Vaše vlastní obrázky pro ikony aplikací
 	Click an app to choose its PNG file, or drop PNG files on it. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	Klepněte na aplikaci a vyberte její soubor PNG, nebo na ni přetáhněte soubory PNG. Soubor pojmenovaný podle aplikace, například photocraft.png, patří této aplikaci, stejně jako složka s takovými soubory.
 	Not matched to an app: {files}	Nepřiřazeno k žádné aplikaci: {files}
 	Not every file in this folder was read.	Ne všechny soubory v této složce byly načteny.
 	Files added for: {apps}	Soubory přidány pro: {apps}
-	Icon pack	Sada ikon
 	Icon packs	Sady ikon
-	New pack	Nová sada
 	Pack name	Název sady
 	{name}: choose a PNG file	{name}: vyberte soubor PNG
 	Clear the file for {name}	Zrušit soubor pro {name}

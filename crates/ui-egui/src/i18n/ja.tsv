@@ -618,14 +618,15 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 stencilcraft	Vinyl, stencil and laser cut studio	ビニール・ステンシル・レーザーカットスタジオ
 	Import icon pack…	アイコンパックをインポート…
 	Import icon pack	アイコンパックのインポート
+	Edit icon pack	アイコンパックの編集
+	Edit…	編集…
+	Remove…	削除…
 	Your own pictures for the app icons	アプリのアイコンに使う自分の画像
 	Click an app to choose its PNG file, or drop PNG files on it. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	アプリをクリックして PNG ファイルを選ぶか、PNG ファイルをアプリの上にドロップします。photocraft.png のようにアプリ名を付けたファイルはそのアプリに、そうしたファイルが入ったフォルダーも同様に割り当てられます。
 	Not matched to an app: {files}	どのアプリにも割り当てられません: {files}
 	Not every file in this folder was read.	このフォルダー内のファイルの一部は読み込まれていません。
 	Files added for: {apps}	ファイルを追加したアプリ: {apps}
-	Icon pack	アイコンパック
 	Icon packs	アイコンパック
-	New pack	新しいパック
 	Pack name	パック名
 	{name}: choose a PNG file	{name}: PNG ファイルを選ぶ
 	Clear the file for {name}	{name}のファイルを取り消す

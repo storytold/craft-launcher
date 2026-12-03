@@ -589,14 +589,15 @@ artcraft	AI image and video creation	Kreiranje slika i videa pomoću AI
 stencilcraft	Vinyl, stencil and laser cut studio	Studio za vinil, šablone i lasersko rezanje
 	Import icon pack…	Uvezi paket ikona…
 	Import icon pack	Uvoz paketa ikona
+	Edit icon pack	Uređivanje paketa ikona
+	Edit…	Uredi…
+	Remove…	Ukloni…
 	Your own pictures for the app icons	Vaše vlastite slike za ikone aplikacija
 	Click an app to choose its PNG file, or drop PNG files on it. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	Kliknite aplikaciju da odaberete njenu PNG datoteku ili prevucite PNG datoteke na nju. Datoteka nazvana po aplikaciji, na primjer photocraft.png, ide toj aplikaciji, kao i folder s takvim datotekama.
 	Not matched to an app: {files}	Nije povezano s aplikacijom: {files}
 	Not every file in this folder was read.	Nisu pročitane sve datoteke u ovoj mapi.
 	Files added for: {apps}	Datoteke dodane za: {apps}
-	Icon pack	Paket ikona
 	Icon packs	Paketi ikona
-	New pack	Novi paket
 	Pack name	Naziv paketa
 	{name}: choose a PNG file	{name}: odaberite PNG datoteku
 	Clear the file for {name}	Ukloni datoteku za {name}

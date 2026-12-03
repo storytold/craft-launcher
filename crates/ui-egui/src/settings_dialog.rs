@@ -3,7 +3,7 @@
 
 use artcraft_launcher_core::mcp_config::{McpConfigFormat, mcp_config};
 use artcraft_launcher_core::protocol::{Command, McpClientState};
-use artcraft_launcher_core::{IconStyle, Os, PackageKind};
+use artcraft_launcher_core::{IconStyle, Os, PackageKind, icons};
 use egui::{RichText, Ui, vec2};
 
 use crate::app::{Host, LauncherUi};
@@ -832,6 +832,7 @@ impl LauncherUi {
                     widgets::cells(ui, &mut icon_choice, &styles[row]);
                 });
             }
+            self.settings_pack_actions(ui, &icon_choice);
             if self.settings.has_icon_overrides() {
                 ui.add_space(6.0);
                 if widgets::button(ui, tl!("Use for every app"), Kind::Secondary, 0.0).clicked() {
@@ -842,7 +843,7 @@ impl LauncherUi {
             if self.caps.import_icon_packs {
                 ui.add_space(6.0);
                 let import = widgets::button(ui, tl!("Import icon pack…"), Kind::Secondary, 0.0);
-                if self.focus_return.take_if(|target| *target == crate::app::FocusTarget::ImportButton).is_some() {
+                if self.focus_return.take_if(|target| *target == crate::app::FocusTarget::Import).is_some() {
                     import.request_focus();
                 }
                 if import.clicked() {
@@ -852,6 +853,82 @@ impl LauncherUi {
             }
         });
         self.settings.icon_style = icon_choice;
+    }
+
+    /// "Edit…" and "Remove…" for the chosen style while it is an imported pack, or the question
+    /// that comes before a removal: "Keep pack" (focused first) or "Remove pack"; Escape means
+    /// Keep and does not close Settings. Both buttons wait while a removal of the pack is on its
+    /// way.
+    fn settings_pack_actions(&mut self, ui: &mut Ui, style: &IconStyle) {
+        let pack = match style {
+            IconStyle::Pack(id) if self.caps.import_icon_packs && icons::pack(id).is_some_and(|p| p.is_imported()) => Some(id.to_string()),
+            _ => None,
+        };
+        let Some(pack) = pack else {
+            // No such buttons now: a focus that was meant for them has nowhere to go.
+            if matches!(self.focus_return, Some(crate::app::FocusTarget::Edit | crate::app::FocusTarget::Remove)) {
+                self.focus_return = None;
+            }
+            self.icon_removal_ask = None;
+            return;
+        };
+        let t = Tokens::get(ui.ctx());
+        let removing = self.pack_removals.iter().any(|(_, sent)| *sent == pack);
+        if removing || self.icon_removal_ask.as_ref().is_some_and(|ask| *ask != pack) {
+            self.icon_removal_ask = None;
+        }
+        ui.add_space(6.0);
+        if self.icon_removal_ask.is_some() {
+            let name = icons::label(&pack).map(std::borrow::Cow::into_owned).unwrap_or_default();
+            ui.add(
+                egui::Label::new(
+                    RichText::new(fmt(tl!("Remove {name}? Apps that use it go back to the default icon."), &[("name", &name)])).color(t.ink),
+                )
+                .wrap(),
+            );
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let keep = widgets::button(ui, tl!("Keep pack"), Kind::Secondary, 110.0);
+                // The question just opened: its safe answer takes focus.
+                if self.focus_return.take_if(|target| *target == crate::app::FocusTarget::Remove).is_some() {
+                    keep.request_focus();
+                }
+                let remove = widgets::button(ui, tl!("Remove pack"), Kind::Danger, 110.0);
+                // Escape answers Keep; the question, not Settings, takes it.
+                let escaped = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+                if keep.clicked() || escaped {
+                    self.icon_removal_ask = None;
+                    self.focus_return = Some(crate::app::FocusTarget::Remove);
+                }
+                if remove.clicked() {
+                    let request = self.icon_import.next_request();
+                    self.pack_removals.push((request, pack.clone()));
+                    self.act_command(Command::RemoveIconPack { request, pack: pack.clone() });
+                    self.icon_removal_ask = None;
+                    self.focus_return = Some(crate::app::FocusTarget::Import);
+                }
+            });
+            return;
+        }
+        ui.horizontal(|ui| {
+            let edit = ui.add_enabled_ui(!removing, |ui| widgets::button(ui, tl!("Edit…"), Kind::Secondary, 0.0)).inner;
+            if self.focus_return.take_if(|target| *target == crate::app::FocusTarget::Edit).is_some() {
+                edit.request_focus();
+            }
+            if edit.clicked() {
+                self.icon_import.open_edit(pack.clone());
+                self.dialog = Some(crate::app::Dialog::IconPackImport);
+            }
+            let remove = ui.add_enabled_ui(!removing, |ui| widgets::button(ui, tl!("Remove…"), Kind::Secondary, 0.0)).inner;
+            if self.focus_return.take_if(|target| *target == crate::app::FocusTarget::Remove).is_some() {
+                remove.request_focus();
+            }
+            if remove.clicked() {
+                self.icon_removal_ask = Some(pack.clone());
+                // Next frame the question is there and Keep takes focus.
+                self.focus_return = Some(crate::app::FocusTarget::Remove);
+            }
+        });
     }
 
     /// AI agents: one switch that lets MCP clients reach every installed Craft app through the
