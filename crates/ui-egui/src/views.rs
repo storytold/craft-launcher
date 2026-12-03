@@ -1124,6 +1124,8 @@ impl LauncherUi {
     fn catalog_table(&mut self, ui: &mut Ui, ids: &[&'static str]) {
         use egui_extras::{Column, TableBuilder};
         let t = Tokens::get(ui.ctx());
+        // The scroll viewport; drops outside it are ignored.
+        let clip = ui.clip_rect();
         for (installed, title) in [(true, tl!("Installed")), (false, tl!("Not installed"))] {
             let mut group: Vec<_> = ids.iter().copied().filter(|id| self.is_installed(id) == installed).collect();
             if group.is_empty() {
@@ -1187,6 +1189,13 @@ impl LauncherUi {
                                             ui.max_rect().bottom() - 0.5,
                                             t.hairline(),
                                         );
+                                        // Full-row target, so a pinned row also takes a drop on its grip. A row
+                                        // cannot move between sections, so only its own section takes it.
+                                        let from_installed = self.pin_dragging.as_ref().is_some_and(|(from, _)| self.is_installed(from));
+                                        if installed == from_installed {
+                                            let row = Rect::from_x_y_ranges(left..=right, ui.max_rect().y_range());
+                                            self.pin_drop_target(ui, id, row, clip, PinDropAxis::Vertical);
+                                        }
                                         if let Some(icon) = crate::icons::app_image(ui.ctx(), id, true) {
                                             ui.add(icon.fit_to_exact_size(vec2(30.0, 30.0)));
                                         }
