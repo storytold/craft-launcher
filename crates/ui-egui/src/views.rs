@@ -152,7 +152,7 @@ const TABLE_ACTIONS_W: f32 = 204.0;
 const TABLE_ROW_H: f32 = 62.0;
 
 /// Height of the header bar (the site's nav).
-pub(crate) const HEADER_H: f32 = 62.0;
+pub(crate) const HEADER_H: f32 = 48.0;
 /// Height of the footer bar.
 pub(crate) const FOOTER_H: f32 = 34.0;
 
@@ -597,7 +597,7 @@ impl LauncherUi {
         let t = Tokens::get(ui.ctx());
         let app = entry.app;
         let hovered = ui.rect_contains_pointer(rect);
-        let wipe = ui.style().animation_time;
+        let wipe = if self.reduce_motion { 0.0 } else { 0.3 };
         let lift = ui.ctx().animate_bool_with_time(ui.scope_id().with(("card-hover", id)), hovered, wipe);
         // An app that is not installed is drawn in greys (icon, name, version, accent), and in its
         // colours while the pointer is over its card.

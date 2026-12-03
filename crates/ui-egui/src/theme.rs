@@ -264,7 +264,7 @@ pub fn apply(ctx: &egui::Context, choice: ThemeChoice) {
 }
 
 /// Height of buttons, inputs and filter cells (the site's medium button).
-pub const CONTROL_H: f32 = 36.0;
+pub const CONTROL_H: f32 = 34.0;
 
 /// The site's `.hud-label`: 11 px Geist Mono 500, upper case, 0.15 em apart.
 pub const HUD_SIZE: f32 = 11.0;
