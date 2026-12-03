@@ -14,7 +14,7 @@ use crate::widgets;
 /// The launcher header stays available while a sheet or picture is open.
 pub(crate) fn content_rect(ctx: &Context) -> egui::Rect {
     let mut rect = ctx.content_rect();
-    rect.min.y = (rect.min.y + crate::views::HEADER_H).min(rect.max.y);
+    rect.min.y = (rect.min.y + crate::views::header_height(ctx)).min(rect.max.y);
     rect
 }
 

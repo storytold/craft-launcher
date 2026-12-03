@@ -1093,7 +1093,7 @@ impl LauncherUi {
         // The bars' separator lines are the hairlines under the header and over the footer.
         egui::Panel::top("header")
             .frame(egui::Frame::new().fill(tokens.top_bar))
-            .exact_size(crate::views::HEADER_H)
+            .exact_size(crate::views::header_height(&ctx))
             .resizable(false)
             .show(ui, |ui| self.header(ui, host.title_bar()));
         let footer_padding = if self.nightly.active && ui.available_width() < 360.0 { 8 } else { 20 };

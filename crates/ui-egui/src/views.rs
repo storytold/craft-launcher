@@ -158,6 +158,14 @@ const TABLE_ROW_H: f32 = 54.0;
 
 /// Height of the header bar (the site's nav).
 pub(crate) const HEADER_H: f32 = 48.0;
+pub(crate) fn wide_header(ctx: &egui::Context) -> bool {
+    ctx.content_rect().width() >= 1200.0
+}
+
+pub(crate) fn header_height(ctx: &egui::Context) -> f32 {
+    if wide_header(ctx) { 62.0 } else { HEADER_H }
+}
+
 /// Height of the footer bar.
 pub(crate) const FOOTER_H: f32 = 34.0;
 
@@ -172,9 +180,11 @@ impl LauncherUi {
     /// The header bar; with a custom or macOS title bar it is also the window's title bar.
     pub(crate) fn header(&mut self, ui: &mut Ui, bar: TitleBar) {
         let t = Tokens::get(ui.ctx());
-        let h = HEADER_H;
+        let h = header_height(ui.ctx());
+        let wide = wide_header(ui.ctx());
         let channel_width = self.channel_navigation_width(ui);
-        let logo = vec2(14.0 * crate::icons::ARTCRAFT_LOGO_ASPECT, 14.0);
+        let logo_h = if wide { 20.0 } else { 14.0 };
+        let logo = vec2(logo_h * crate::icons::ARTCRAFT_LOGO_ASPECT, logo_h);
         // The Settings gear and the announcements bell are each one h-wide cell.
         let reserved = h
             + h
@@ -206,10 +216,11 @@ impl LauncherUi {
                 if bar == TitleBar::Custom {
                     widgets::window_buttons(ui, h);
                 }
-                if widgets::nav_icon(ui, crate::icons::settings(), tl!("Settings"), h, false).clicked() {
+                let utility = if wide { 36.0 } else { h };
+                if widgets::nav_icon(ui, crate::icons::settings(), tl!("Settings"), utility, false).clicked() {
                     self.dialog = Some(Dialog::Settings);
                 }
-                self.bell(ui, h);
+                self.bell(ui, utility);
                 if let Some(width) = channel_width {
                     ui.add_space(theme::PAD / 2.0);
                     ui.allocate_ui_with_layout(vec2(width, h), egui::Layout::left_to_right(egui::Align::Center), |ui| self.channel_navigation(ui));
@@ -217,7 +228,13 @@ impl LauncherUi {
                 }
                 // The controls reserve their actual widths before the secondary text gets space.
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    if ui.available_width() >= 17.0 + widgets::hud_galley(ui, tl!("Craft App Suite"), t.muted).size().x {
+                    if wide && !self.nightly.active {
+                        self.page_toggle(ui);
+                        ui.add_space(24.0);
+                        if self.page == Page::Apps {
+                            self.apps_search(ui);
+                        }
+                    } else if ui.available_width() >= 17.0 + widgets::hud_galley(ui, tl!("Craft App Suite"), t.muted).size().x {
                         widgets::rule(ui, h);
                         ui.add_space(16.0);
                         widgets::hud(ui, tl!("Craft App Suite"), t.muted);
@@ -243,12 +260,16 @@ impl LauncherUi {
         if compact {
             self.toolbar_compact_row(ui, &t, updates);
         }
-        if self.page == Page::Apps && !self.settings.hide_community_apps {
+        if !wide_header(ui.ctx()) && self.page == Page::Apps && !self.settings.hide_community_apps {
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                let options = [(None, tl!("All apps")), (Some(AppKind::Official), tl!("ArtCraft")), (Some(AppKind::Community), tl!("Community"))];
-                widgets::cells(ui, &mut self.origin_filter, &options.map(|(kind, label)| (kind, widgets::Cell { label, tip: label, count: None })));
-            });
+            ui.horizontal(|ui| self.origin_tabs(ui));
+        }
+    }
+
+    fn origin_tabs(&mut self, ui: &mut Ui) {
+        if !self.settings.hide_community_apps {
+            let options = [(None, tl!("All apps")), (Some(AppKind::Official), tl!("ArtCraft")), (Some(AppKind::Community), tl!("Community"))];
+            widgets::cells(ui, &mut self.origin_filter, &options.map(|(kind, label)| (kind, widgets::Cell { label, tip: label, count: None })));
         }
     }
 
@@ -328,12 +349,19 @@ impl LauncherUi {
     fn toolbar_row(&mut self, ui: &mut Ui, t: &Tokens, updates: usize) -> bool {
         let mut compact = false;
         ui.horizontal(|ui| {
-            self.page_toggle(ui);
+            let wide = wide_header(ui.ctx());
+            if !wide {
+                self.page_toggle(ui);
+            }
             // The rest of the row works on the apps; the Fonts page has its own search.
             if self.page != Page::Apps {
                 return;
             }
-            self.refresh_button(ui);
+            if wide {
+                self.origin_tabs(ui);
+            } else {
+                self.refresh_button(ui);
+            }
             // Hiding an app is only undone from here, so the way back to the hidden ones stays
             // while there are any: a toggle, lit while the hidden apps are what the page shows.
             if !self.settings.hidden.is_empty() {
@@ -351,7 +379,15 @@ impl LauncherUi {
                 // Right to left: the view switch at the far right, then the search.
                 crate::bar::view_toggle(ui, &mut self.settings.view, [tl!("Show apps as cards"), tl!("Show apps as a table")]);
                 ui.add_space(4.0);
-                self.apps_search(ui);
+                if wide {
+                    ui.add_space(4.0);
+                    self.refresh_button(ui);
+                    if self.caps.manage_apps && updates > 0 {
+                        self.update_all_button(ui, updates);
+                    }
+                } else {
+                    self.apps_search(ui);
+                }
                 if self.settings.view == ViewMode::Grid && !compact {
                     self.sort_picker(ui);
                     // The caption only where it fits beside the filters (longer in some languages).
@@ -360,7 +396,7 @@ impl LauncherUi {
                         widgets::hud(ui, sort, t.faint);
                     }
                 }
-                if !compact && self.caps.manage_apps && updates > 0 {
+                if !wide && !compact && self.caps.manage_apps && updates > 0 {
                     self.update_all_button(ui, updates);
                 }
             });
@@ -380,7 +416,7 @@ impl LauncherUi {
                 egui::TextEdit::singleline(&mut self.search)
                     .id(field_id)
                     .hint_text(tl!("Search apps"))
-                    .desired_width(200.0)
+                    .desired_width(if wide_header(ui.ctx()) { ui.available_width().min(480.0) - 20.0 } else { 200.0 })
                     .min_size(vec2(0.0, theme::CONTROL_H))
                     .align(egui::Align2::LEFT_CENTER)
                     .margin(vec2(10.0, 0.0)),
