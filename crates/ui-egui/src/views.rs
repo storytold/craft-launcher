@@ -27,6 +27,22 @@ fn kind_badge(ui: &mut Ui, app: &artcraft_launcher_core::CraftApp, t: &Tokens) {
     widgets::badge(ui, &text, color);
 }
 
+/// Prefix, word boundary, substring, then ordered subsequence. The query is normalized once by the caller.
+pub(crate) fn search_rank(name: &str, query: &str) -> Option<u8> {
+    let name = name.to_lowercase();
+    if name.starts_with(query) {
+        return Some(4);
+    }
+    if name.split_whitespace().any(|word| word.starts_with(query)) {
+        return Some(3);
+    }
+    if name.contains(query) {
+        return Some(2);
+    }
+    let mut chars = name.chars();
+    query.chars().all(|ch| chars.by_ref().any(|candidate| candidate == ch)).then_some(1)
+}
+
 /// Translate a relative timestamp ("just now", "5 min ago", …) into the current language.
 fn ago_text(secs: i64, now: i64) -> String {
     match time::ago_kind(secs, now) {
@@ -242,6 +258,13 @@ impl LauncherUi {
         if compact {
             self.toolbar_compact_row(ui, &t, updates);
         }
+        if self.page == Page::Apps && !self.settings.hide_community_apps {
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let options = [(None, tl!("All apps")), (Some(AppKind::Official), tl!("ArtCraft")), (Some(AppKind::Community), tl!("Community"))];
+                widgets::cells(ui, &mut self.origin_filter, &options.map(|(kind, label)| (kind, widgets::Cell { label, tip: label, count: None })));
+            });
+        }
     }
 
     /// A banner over the toolbar when a newer ArtCraft Launcher release is known: either the
@@ -343,15 +366,7 @@ impl LauncherUi {
                 // Right to left: the view switch at the far right, then the search.
                 crate::bar::view_toggle(ui, &mut self.settings.view, [tl!("Show apps as cards"), tl!("Show apps as a table")]);
                 ui.add_space(4.0);
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.search)
-                        .hint_text(tl!("Search apps"))
-                        .desired_width(200.0)
-                        .min_size(vec2(0.0, theme::CONTROL_H))
-                        .align(egui::Align2::LEFT_CENTER)
-                        .margin(vec2(10.0, 0.0)),
-                )
-                .accessible_name(tl!("Search apps"));
+                self.apps_search(ui);
                 if self.settings.view == ViewMode::Grid && !compact {
                     self.sort_picker(ui);
                     // The caption only where it fits beside the filters (longer in some languages).
@@ -366,6 +381,78 @@ impl LauncherUi {
             });
         });
         compact
+    }
+
+    fn apps_search(&mut self, ui: &mut Ui) {
+        let field_id = ui.make_persistent_id("apps-search");
+        let can_search = self.detail.is_none() && self.dialog.is_none() && !self.nightly.consent_open && !self.bell_open;
+        if can_search && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::K)) {
+            ui.memory_mut(|m| m.request_focus(field_id));
+            self.search_open = true;
+        }
+        let field = ui
+            .add(
+                egui::TextEdit::singleline(&mut self.search)
+                    .id(field_id)
+                    .hint_text(tl!("Search apps"))
+                    .desired_width(200.0)
+                    .min_size(vec2(0.0, theme::CONTROL_H))
+                    .align(egui::Align2::LEFT_CENTER)
+                    .margin(vec2(10.0, 0.0)),
+            )
+            .accessible_name(tl!("Search apps"));
+        if field.changed() || field.clicked() {
+            self.search_open = true;
+        }
+        if !can_search || self.search.trim().is_empty() {
+            self.search_open = false;
+        }
+        if !self.search_open {
+            return;
+        }
+        let query = self.search.trim().to_lowercase();
+        let mut matches: Vec<_> = self
+            .visible_ids()
+            .into_iter()
+            .filter_map(|id| {
+                let entry = self.entry(id)?;
+                AppDetails::by_id(id)?;
+                let rank = search_rank(entry.app.name, &query).unwrap_or(0);
+                Some((std::cmp::Reverse(rank * 10 + u8::from(entry.installed.is_some())), entry.app.name, id))
+            })
+            .collect();
+        matches.sort_unstable();
+        let mut open = self.search_open;
+        let mut selected = None;
+        let first = matches.first().map(|(_, _, id)| *id);
+        let focus_results = field.has_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown));
+        if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            selected = first;
+        }
+        egui::Popup::from_response(&field)
+            .open_bool(&mut open)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .align(egui::RectAlign::BOTTOM_START)
+            .width(field.rect.width())
+            .accessible_name(tl!("Search apps"))
+            .show(|ui| {
+                if matches.is_empty() {
+                    ui.label(tl!("No apps match"));
+                }
+                for (_, name, id) in matches.iter().take(8) {
+                    let response = ui.selectable_label(false, *name);
+                    if focus_results && Some(*id) == first {
+                        response.request_focus();
+                    }
+                    if response.clicked() {
+                        selected = Some(*id);
+                    }
+                }
+            });
+        self.search_open = open && selected.is_none();
+        if let Some(id) = selected {
+            self.detail = Some(id.to_string());
+        }
     }
 
     /// The toolbar's second row on narrow windows: the sort picker, then update-all.

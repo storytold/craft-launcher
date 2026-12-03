@@ -211,6 +211,8 @@ pub struct LauncherUi {
     /// Alerts from the signed notices file, shown as popups until acknowledged.
     pub(crate) alerts: Vec<artcraft_launcher_core::notices::Notice>,
     pub(crate) search: String,
+    pub(crate) search_open: bool,
+    pub(crate) origin_filter: Option<artcraft_launcher_core::catalog::AppKind>,
     pub(crate) toasts: Vec<Toast>,
     pub(crate) dialog: Option<Dialog>,
     /// Release-note text scale for this session, independent of the main UI zoom.
@@ -345,6 +347,8 @@ impl LauncherUi {
             bell_new: std::collections::BTreeSet::new(),
             alerts: Vec::new(),
             search: String::new(),
+            search_open: false,
+            origin_filter: None,
             toasts: Vec::new(),
             dialog: None,
             notes_zoom: 1.0,
@@ -1220,8 +1224,11 @@ impl LauncherUi {
             .filter(|(_, e)| {
                 self.in_filter(e, self.settings.filter)
                     && !(self.settings.hide_community_apps && e.app.kind == artcraft_launcher_core::catalog::AppKind::Community)
+                    && (self.settings.hide_community_apps || self.origin_filter.is_none_or(|kind| kind == e.app.kind))
                     && self.platform.is_none_or(|p| e.app.runs_on(p.os))
-                    && (needle.is_empty() || e.app.name.to_lowercase().contains(&needle) || e.app.tagline.to_lowercase().contains(&needle))
+                    && (needle.is_empty()
+                        || crate::views::search_rank(e.app.name, &needle).is_some()
+                        || e.app.tagline.to_lowercase().contains(&needle))
             })
             .collect();
         let platform = self.platform;

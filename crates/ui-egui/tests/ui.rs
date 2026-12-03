@@ -5355,3 +5355,19 @@ fn nightly_only_app_is_hidden_from_stable_even_when_nightly_enabled() {
     assert_eq!(h.query_all_by_label("Nightly only").count(), 0);
     assert_eq!(h.query_all_by_label("Available in Developer Builds").count(), 0);
 }
+
+#[test]
+fn search_shortcut_finds_an_app_by_subsequence() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    assert!(field.accesskit_node().is_focused());
+    field.type_text("txtur");
+    h.run_steps(3);
+    assert!(h.state().as_ref().unwrap().visible_ids_for_test().contains(&"texturecraft"));
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: TextureCraft");
+}
