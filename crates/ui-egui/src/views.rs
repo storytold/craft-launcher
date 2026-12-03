@@ -612,8 +612,8 @@ impl LauncherUi {
                         let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), if global { 52.0 } else { 34.0 }), Sense::click());
                         r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, name));
                         if active || r.hovered() {
-                            ui.painter().rect_filled(rect, 0.0, t.selected);
-                            ui.painter().rect_filled(rect.with_max_x(rect.left() + 2.0), 0.0, t.accent);
+                            ui.painter().rect_filled(rect, 0.0, if t.dark { t.action_menu } else { t.hover });
+                            ui.painter().rect_filled(rect.with_max_x(rect.left() + 3.0), 0.0, t.accent);
                         }
                         let mut text_rect = rect.shrink2(vec2(14.0, 4.0));
                         if let Hit::App(id) = hit
@@ -622,6 +622,13 @@ impl LauncherUi {
                             let icon = Rect::from_center_size(text_rect.left_center() + vec2(16.0, 0.0), vec2(32.0, 32.0));
                             image.corner_radius(7).paint_at(ui, icon);
                             text_rect.min.x += 42.0;
+                        }
+                        if global && active && text_rect.width() >= 220.0 {
+                            let hint = format!("{} ↵", tl!("Open"));
+                            let badge = ui.painter().layout_no_wrap(hint, egui::FontId::proportional(12.0), t.muted);
+                            let x = text_rect.right() - badge.size().x;
+                            ui.painter().galley(egui::pos2(x, rect.center().y - badge.size().y / 2.0), badge, t.muted);
+                            text_rect.max.x = x - 12.0;
                         }
                         let mut text = ui.new_child(egui::UiBuilder::new().max_rect(text_rect).layout(egui::Layout::top_down(egui::Align::Min)));
                         text.spacing_mut().interact_size.y = 0.0;
