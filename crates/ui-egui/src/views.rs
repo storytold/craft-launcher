@@ -697,7 +697,7 @@ impl LauncherUi {
                 .column(Column::remainder().at_least(220.0).clip(true))
                 .column(Column::exact(145.0))
                 .column(Column::exact(134.0))
-                .column(Column::exact(108.0))
+                .column(Column::exact(136.0))
                 .column(Column::exact(104.0))
                 .column(Column::exact(206.0 + grip_w + pin_w))
                 .header(42.0, |header| self.table_header(header, &mut sort_clicked, &t, span, clip))
