@@ -2409,6 +2409,145 @@ fn escape_cancels_pin_drag_and_restores_order() {
 }
 
 #[test]
+/// The search popup finds apps the page's filter leaves out: with Installed chosen, searching
+/// for an app that is not installed still offers it.
+fn search_popup_finds_apps_outside_the_page_filter() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    {
+        let ui = h.state_mut().as_mut().unwrap();
+        ui.settings.filter = artcraft_launcher_ui_egui::settings::Filter::Installed;
+        assert!(!ui.visible_ids_for_test().contains(&"deckcraft"));
+    }
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text("DeckCraft");
+    h.run_steps(3);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: DeckCraft");
+    // The query that found it does not hide the installed apps behind the drawer.
+    assert!(!h.state().as_ref().unwrap().visible_ids_for_test().is_empty());
+}
+
+#[test]
+/// An app the user hid stays out of search unless the Hidden list is the page's filter.
+fn search_popup_only_finds_hidden_apps_in_the_hidden_filter() {
+    use artcraft_launcher_ui_egui::settings::Filter;
+    for filter in [Filter::All, Filter::Installed, Filter::Updates, Filter::NotInstalled, Filter::Hidden] {
+        let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+        h.run_steps(4);
+        {
+            let ui = h.state_mut().as_mut().unwrap();
+            ui.settings.hidden.insert("deckcraft".into());
+            ui.settings.filter = filter;
+        }
+        h.run_steps(2);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+        h.run_steps(2);
+        h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text("DeckCraft");
+        h.run_steps(3);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(4);
+        assert_eq!(
+            h.query_all_by_role_and_label(egui::accesskit::Role::Dialog, "App details: DeckCraft").count(),
+            usize::from(filter == Filter::Hidden)
+        );
+    }
+}
+
+#[test]
+/// A drawer opened from search on an app outside the page's filter steps through the whole
+/// catalog, back and forth, until it closes; a drawer opened from the page steps through the page.
+fn search_popup_drawer_keeps_catalog_navigation_until_closed() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    let (outside, inside, visible) = {
+        let ui = h.state_mut().as_mut().unwrap();
+        let all = ui.visible_ids_for_test();
+        ui.settings.filter = artcraft_launcher_ui_egui::settings::Filter::Installed;
+        let visible = ui.visible_ids_for_test();
+        let apps: Vec<_> = artcraft_launcher_core::hosted_catalog::apps()
+            .iter()
+            .filter(|app| all.contains(&app.id) && AppDetails::by_id(app.id).is_some())
+            .collect();
+        let (outside, inside) = apps
+            .iter()
+            .zip(apps.iter().cycle().skip(1))
+            .find(|(a, b)| !visible.contains(&a.id) && visible.contains(&b.id))
+            .map(|(a, b)| (*a, *b))
+            .unwrap();
+        (outside, inside, visible)
+    };
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text(outside.name);
+    h.run_steps(3);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(12);
+    h.get_by_role_and_label(egui::accesskit::Role::Dialog, &format!("App details: {}", outside.name));
+    h.get_by_label("Next app").click();
+    h.run_steps(12);
+    h.get_by_role_and_label(egui::accesskit::Role::Dialog, &format!("App details: {}", inside.name));
+    h.get_by_label("Previous app").click();
+    h.run_steps(12);
+    h.get_by_role_and_label(egui::accesskit::Role::Dialog, &format!("App details: {}", outside.name));
+    h.get_by_label("Close (Esc)").click();
+    h.run_steps(30);
+    let first = artcraft_launcher_core::CraftApp::by_id(visible[0]).unwrap();
+    let second = artcraft_launcher_core::CraftApp::by_id(visible[1]).unwrap();
+    h.get_by_label(&format!("{} details", first.name)).click();
+    h.run_steps(12);
+    h.get_by_label("Next app").click();
+    h.run_steps(12);
+    h.get_by_role_and_label(egui::accesskit::Role::Dialog, &format!("App details: {}", second.name));
+}
+
+#[test]
+/// Hiding the app a search-opened drawer shows keeps Previous and Next, and neither offers the
+/// hidden app again.
+fn search_popup_drawer_keeps_neighbours_after_hiding_its_app() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    let (outside, inside) = {
+        let ui = h.state_mut().as_mut().unwrap();
+        let all = ui.visible_ids_for_test();
+        ui.settings.filter = artcraft_launcher_ui_egui::settings::Filter::Installed;
+        let visible = ui.visible_ids_for_test();
+        let apps: Vec<_> = artcraft_launcher_core::hosted_catalog::apps()
+            .iter()
+            .filter(|app| all.contains(&app.id) && AppDetails::by_id(app.id).is_some())
+            .collect();
+        apps.iter()
+            .zip(apps.iter().cycle().skip(1))
+            .find(|(a, b)| !visible.contains(&a.id) && visible.contains(&b.id))
+            .map(|(a, b)| (*a, *b))
+            .unwrap()
+    };
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text(outside.name);
+    h.run_steps(3);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(12);
+    h.get_by_role_and_label(egui::accesskit::Role::Dialog, &format!("App details: {}", outside.name));
+    h.state_mut().as_mut().unwrap().settings.hidden.insert(outside.id.to_string());
+    h.run_steps(4);
+    assert_eq!(h.query_all_by_label("Previous app").count(), 1);
+    assert_eq!(h.query_all_by_label("Next app").count(), 1);
+    h.get_by_label("Next app").click();
+    h.run_steps(12);
+    h.get_by_role_and_label(egui::accesskit::Role::Dialog, &format!("App details: {}", inside.name));
+    h.get_by_label("Previous app").click();
+    h.run_steps(12);
+    let outside_dialog = format!("App details: {}", outside.name);
+    assert_eq!(h.query_all_by_role_and_label(egui::accesskit::Role::Dialog, &outside_dialog).count(), 0);
+}
+
+#[test]
 /// Escape still restores pin order when search hides every app (grid/table never run).
 fn escape_cancels_pin_drag_with_empty_results() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);

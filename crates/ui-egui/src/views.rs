@@ -537,17 +537,7 @@ impl LauncherUi {
             return;
         }
         let query = self.search.trim().to_lowercase();
-        let mut matches: Vec<_> = self
-            .visible_ids()
-            .into_iter()
-            .filter_map(|id| {
-                let entry = self.entry(id)?;
-                AppDetails::by_id(id)?;
-                let rank = search_rank(entry.app.name, &query)?;
-                Some((std::cmp::Reverse(rank * 10 + u8::from(entry.installed.is_some())), entry.app.name, id))
-            })
-            .collect();
-        matches.sort_unstable();
+        let matches = self.search_app_matches(&query);
         #[derive(Clone)]
         enum Hit {
             App(&'static str),
@@ -560,9 +550,10 @@ impl LauncherUi {
             matches
                 .into_iter()
                 .take(4)
-                .map(|(_, name, id)| {
-                    let description = self.entry(id).map(|e| tr_ctx(current(), id, e.app.tagline).to_string()).unwrap_or_default();
-                    (name.to_owned(), description, Hit::App(id))
+                .filter_map(|id| {
+                    let entry = self.entry(id)?;
+                    let description = tr_ctx(current(), id, entry.app.tagline).to_string();
+                    Some((entry.app.name.to_owned(), description, Hit::App(id)))
                 })
                 .collect::<Vec<_>>(),
         )];
@@ -676,6 +667,11 @@ impl LauncherUi {
         match selected {
             Some(Hit::App(id)) => {
                 self.set_page(Page::Apps);
+                self.detail_catalog_navigation = !self.visible_ids().contains(&id);
+                // An app outside the page's filters would leave the query hiding every card.
+                if self.detail_catalog_navigation {
+                    self.search.clear();
+                }
                 self.detail = Some(id.to_owned());
             }
             #[cfg(not(target_arch = "wasm32"))]
@@ -721,6 +717,7 @@ impl LauncherUi {
         if widgets::cells_with_focus(ui, &mut active, &choices, 0.0, std::mem::take(&mut self.nightly.focus_tab), &sizes) {
             self.dialog = None;
             self.detail = None;
+            self.detail_catalog_navigation = false;
             self.nightly.active = active.is_none();
             if let Some(page) = active {
                 self.set_page(page);
@@ -1017,6 +1014,7 @@ impl LauncherUi {
             focused = open.has_focus();
             open.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, fmt(tl!("{name} details"), &[("name", app.name)])));
             if open.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.detail_catalog_navigation = false;
                 self.detail = Some(id.to_string());
             }
         }
@@ -1326,6 +1324,7 @@ impl LauncherUi {
                                                 ui.add_space(12.0);
                                             }
                                             if ui.add(egui::Button::new(widgets::wordmark_text(ui, entry.app, 15.0, true)).frame(false)).clicked() {
+                                                self.detail_catalog_navigation = false;
                                                 self.detail = Some(id.into());
                                             }
                                         });
@@ -1587,6 +1586,7 @@ impl LauncherUi {
             let open = ui.interact(row_rect, ui.scope_id().with(("row-open", id)), Sense::click());
             open.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, fmt(tl!("{name} details"), &[("name", entry.app.name)])));
             if open.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.detail_catalog_navigation = false;
                 self.detail = Some(id.to_string());
             }
         }
