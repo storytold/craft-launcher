@@ -427,7 +427,7 @@ impl Extensions {
                 .header(36.0, |mut row| {
                     for label in [tl!("Extensions"), tl!("Works with"), tl!("Version"), tl!("Actions")] {
                         row.col(|ui| {
-                            widgets::hud(ui, label, t.faint);
+                            widgets::hud(ui, label, t.table_heading());
                         });
                     }
                 })
