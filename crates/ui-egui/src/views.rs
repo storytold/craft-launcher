@@ -496,7 +496,8 @@ impl LauncherUi {
             self.settings.icon_size = next_size;
         }
         // Right-click still offers every view directly, for anyone who wants one without cycling. It
-        // opens under the button like the card menu (widgets::more_menu), in the same frame and rows.
+        // is drawn like the toolbar's Sort dropdown: an egui ComboBox list, which opens with the
+        // app's own style (`StyleModifier::default()`) rather than egui's compact menu style.
         let open = if response.secondary_clicked() {
             Some(egui::SetOpenCommand::Bool(true))
         } else if response.clicked() {
@@ -504,23 +505,26 @@ impl LauncherUi {
         } else {
             None
         };
-        let frame = egui::Frame::popup(ui.style()).fill(t.action_menu);
-        egui::Popup::menu(&response).open_memory(open).align(egui::RectAlign::BOTTOM_END).frame(frame).show(|ui| {
-            ui.set_min_width(160.0);
-            ui.spacing_mut().interact_size.y = crate::theme::CONTROL_H;
-            ui.spacing_mut().item_spacing.y = 0.0;
-            for (density, name) in [(IconSize::Small, tl!("Small")), (IconSize::Medium, tl!("Medium")), (IconSize::Large, tl!("Large"))] {
-                if ui.selectable_label(self.settings.view == ViewMode::Grid && self.settings.icon_size == density, name).clicked() {
-                    self.settings.icon_size = density;
-                    self.settings.view = ViewMode::Grid;
+        egui::Popup::menu(&response)
+            .open_memory(open)
+            .align(egui::RectAlign::BOTTOM_END)
+            .style(egui::style::StyleModifier::default())
+            .width(200.0)
+            .show(|ui| {
+                ui.set_min_width(ui.available_width());
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                for (density, name) in [(IconSize::Small, tl!("Small")), (IconSize::Medium, tl!("Medium")), (IconSize::Large, tl!("Large"))] {
+                    if ui.selectable_label(self.settings.view == ViewMode::Grid && self.settings.icon_size == density, name).clicked() {
+                        self.settings.icon_size = density;
+                        self.settings.view = ViewMode::Grid;
+                        ui.close();
+                    }
+                }
+                if ui.selectable_label(self.settings.view == ViewMode::Table, tl!("Table")).clicked() {
+                    self.settings.view = ViewMode::Table;
                     ui.close();
                 }
-            }
-            if ui.selectable_label(self.settings.view == ViewMode::Table, tl!("Table")).clicked() {
-                self.settings.view = ViewMode::Table;
-                ui.close();
-            }
-        });
+            });
     }
 
     fn apps_search(&mut self, ui: &mut Ui, width: f32) {
