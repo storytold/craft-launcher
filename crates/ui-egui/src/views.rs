@@ -408,6 +408,10 @@ impl LauncherUi {
             }
             if wide {
                 self.origin_tabs(ui);
+                // Beside the tabs, not over the "Not installed" list (Jeremy, 03/12): one place
+                // for it in both views.
+                ui.add_space(12.0);
+                self.sort_picker(ui);
             } else {
                 self.refresh_button(ui);
             }
@@ -923,7 +927,8 @@ impl LauncherUi {
                 let inactive = &mut ui.visuals_mut().widgets.inactive;
                 inactive.weak_bg_fill = t.sunken;
                 inactive.bg_fill = t.sunken;
-                ui.spacing_mut().interact_size.y = 32.0;
+                // As tall as the tabs beside it.
+                ui.spacing_mut().interact_size.y = 36.0;
             }
             egui::ComboBox::from_id_salt("sort")
                 .selected_text(RichText::new(caption).size(13.0))
@@ -1101,9 +1106,6 @@ impl LauncherUi {
             }
             ui.horizontal(|ui| {
                 ui.label(widgets::heading(tl!("Not installed"), 15.0, t.ink));
-                if wide_header(ui.ctx()) {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.sort_picker(ui));
-                }
             });
             ui.add_space(12.0);
         }
@@ -1412,7 +1414,8 @@ impl LauncherUi {
                 ui.spacing_mut().interact_size.y = 20.0;
                 ui.horizontal(|ui| {
                     ui.label(widgets::heading(title, 15.0, t.ink));
-                    if !installed {
+                    // The wide toolbar has it beside the tabs.
+                    if !installed && !wide_header(ui.ctx()) {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.sort_picker(ui));
                     }
                 });

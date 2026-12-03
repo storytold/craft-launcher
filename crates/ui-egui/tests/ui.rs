@@ -4172,6 +4172,21 @@ fn the_card_menu_rows_touch_and_its_rules_run_full_width() {
     assert!(rule.2 - version.bottom() > 4.0 && pin.top() - rule.2 > 4.0, "the rule has room each side: {rule:?}");
 }
 
+#[test]
+fn the_wide_sort_sits_beside_the_origin_tabs_in_both_views() {
+    for view in [ViewMode::Grid, ViewMode::Table] {
+        let (mut h, _) = harness(view, egui::Theme::Dark, true);
+        h.set_size(egui::vec2(1600.0, 900.0));
+        h.run_steps(8);
+        let community = h.get_by_label("Community").rect();
+        let sorts: Vec<egui::Rect> = h.query_all_by_role_and_label(egui::accesskit::Role::ComboBox, "Sort").map(|n| n.rect()).collect();
+        assert_eq!(sorts.len(), 1, "{view:?}: one sort control");
+        let sort = sorts[0];
+        assert!((sort.center().y - community.center().y).abs() < 2.0, "{view:?}: sort shares the tabs' row: {sort:?} vs {community:?}");
+        assert!(sort.left() >= community.right(), "{view:?}: sort follows the tabs");
+    }
+}
+
 fn fetches(sent: &Rc<RefCell<Vec<Command>>>, app: &str) -> usize {
     sent.borrow().iter().filter(|c| matches!(c, Command::FetchScreenshots { app: a } if a == app)).count()
 }
