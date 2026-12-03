@@ -5,9 +5,11 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+mod custom_icons;
 #[cfg(target_os = "macos")]
 mod hiding;
 mod logging;
+mod mock;
 mod motion;
 mod settings_file;
 #[cfg(target_os = "macos")]
@@ -40,6 +42,17 @@ fn main() -> ExitCode {
     // First, so the panic report and every start-up warning are recorded (`logging`).
     let logs = logging::install();
     logging::install_panic_hook();
+    let cli: Vec<_> = std::env::args_os().skip(1).collect();
+    if cli.iter().any(|arg| arg == "--mock-state" || arg == "--mock-route" || arg == "--mock-capture") {
+        let result = mock::run_cli(cli);
+        return match result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("ArtCraft Launcher: {message}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     // A copy of the launcher finishing a self-update: no window, log file or single-instance claim.
     #[cfg(windows)]
     if let Some(done) = artcraft_launcher_native::self_update::finish(&std::env::args_os().skip(1).collect::<Vec<_>>()) {
@@ -843,6 +856,15 @@ impl Host for DesktopHost {
         login::set_enabled(on)
     }
 
+    fn load_app_icon(&self, app: &artcraft_launcher_core::CraftApp) -> Result<Option<egui::ColorImage>, String> {
+        custom_icons::load(app)
+    }
+    fn change_app_icon(&mut self, app: &artcraft_launcher_core::CraftApp) -> Result<Option<egui::ColorImage>, String> {
+        custom_icons::change(app)
+    }
+    fn reset_app_icon(&mut self, app: &artcraft_launcher_core::CraftApp) -> Result<(), String> {
+        custom_icons::reset(app)
+    }
     fn pick_folder(&mut self, initial: Option<&str>) -> Option<String> {
         let mut dialog = rfd::FileDialog::new();
         if let Some(folder) = nearest_existing_folder(initial) {
