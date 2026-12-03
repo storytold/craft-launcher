@@ -1664,6 +1664,30 @@ fn wide_table_keeps_update_open_and_menu_in_the_row() {
 }
 
 #[test]
+fn unavailable_table_rows_keep_the_menu_inside_the_action_column() {
+    let mut ev = events();
+    for id in ["mailcraft", "notecraft"] {
+        let mut incompatible = release(id, "1.0", NOW);
+        incompatible.assets.clear();
+        ev.push(Event::Latest { app: id.into(), latest: LatestRelease::Found(incompatible), from: Origin::ArtCraftApi });
+    }
+    let (mut h, _) = harness_with(ev, ViewMode::Table, egui::Theme::Dark, true, 1.0);
+    h.set_size(egui::vec2(1280.0, 900.0));
+    h.run_steps(6);
+    let ctx = h.ctx.clone();
+    h.state_mut().as_mut().unwrap().preview_route(&ctx, "/apps?origin=community").unwrap();
+    h.run_steps(4);
+    let edge = h.get_all_by_label("Actions").next().unwrap().rect().right();
+    for app in ["MailCraft", "NoteCraft"] {
+        let menu = h.get_by_label(&format!("More actions for {app}")).rect();
+        let pin = h.get_by_label(&format!("Pin {app} to top")).rect();
+        let unavailable = h.get_all_by_label("Not available").find(|node| (node.rect().center().y - menu.center().y).abs() < 1.0).unwrap();
+        assert!(unavailable.rect().right() < pin.left() && pin.right() < menu.left());
+        assert!((menu.right() - edge).abs() <= 1.0, "{app}: {menu:?} extends past column edge {edge}");
+    }
+}
+
+#[test]
 /// Only an update offers the split: up-to-date apps keep their single Open, and an app not
 /// installed has nothing to open. An update whose download is already here (Retry update) is
 /// split too.
