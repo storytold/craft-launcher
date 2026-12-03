@@ -473,6 +473,8 @@ pub fn badge(ui: &mut Ui, text: &str, color: Color32) -> Response {
 /// Which of the site's button variants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
+    /// Explicit opt-in action.
+    Consent,
     /// Raised control surface.
     Primary,
     /// Card surface with a neutral border.
@@ -515,6 +517,7 @@ pub fn labelled_button(ui: &mut Ui, text: &str, label: &str, kind: Kind, width: 
         Kind::Danger => (t.surface, t.line_strong, t.bad),
         _ if pressed => (t.pressed, t.accent, t.ink),
         _ if hovered => (t.hover, t.hover_border, t.ink),
+        Kind::Consent => (t.consent_action, t.consent_action, Color32::WHITE),
         Kind::Primary => (t.control, t.line_strong, t.ink),
         Kind::Secondary => (t.surface, t.line_strong, t.ink),
     };
@@ -940,8 +943,13 @@ pub fn more_menu<R>(ui: &mut Ui, app_name: &str, add_contents: impl FnOnce(&mut 
     let icon = egui::Image::new(egui::include_image!("../../../assets/ui-icons/ellipsis.svg")).fit_to_exact_size(vec2(16.0, 16.0)).tint(t.muted);
     let btn = egui::Button::image(icon).fill(Color32::TRANSPARENT).min_size(vec2(theme::CONTROL_H, theme::CONTROL_H));
     let response = ui.add(btn);
-    egui::Popup::menu(&response).align(egui::RectAlign::BOTTOM_END).show(|ui| {
-        ui.set_min_width(232.0_f32.min((ui.ctx().content_rect().width() - 16.0).max(1.0)));
+    let frame = egui::Frame::popup(ui.style()).fill(t.action_menu);
+    egui::Popup::menu(&response).align(egui::RectAlign::BOTTOM_END).frame(frame).show(|ui| {
+        ui.set_min_width(230.0_f32.min((ui.ctx().content_rect().width() - 16.0).max(1.0)));
+        if ui.ctx().content_rect().height() >= 800.0 {
+            ui.spacing_mut().interact_size.y = theme::CONTROL_H;
+            ui.spacing_mut().item_spacing.y = 0.0;
+        }
         add_contents(ui)
     });
     #[cfg(not(target_arch = "wasm32"))]
@@ -1011,13 +1019,17 @@ fn icon_link(ui: &mut Ui, size: f32, link: &IconLink<'_>) {
     }
 }
 
-/// An app's name as the site sets it: Archivo, with "Craft" in the app's colour.
+/// An app name with its Craft suffix in the app colour.
 pub fn wordmark(ui: &mut Ui, app: &artcraft_launcher_core::CraftApp, size: f32) -> Response {
     wordmark_in(ui, app, size, true)
 }
 
 /// [`wordmark`], with "Craft" in the app's colour or, when `in_colour` is false, in grey.
 pub fn wordmark_in(ui: &mut Ui, app: &artcraft_launcher_core::CraftApp, size: f32, in_colour: bool) -> Response {
+    ui.add(egui::Label::new(wordmark_text(ui, app, size, in_colour)).selectable(false))
+}
+
+pub(crate) fn wordmark_text(ui: &Ui, app: &artcraft_launcher_core::CraftApp, size: f32, in_colour: bool) -> egui::text::LayoutJob {
     let t = Tokens::get(ui.ctx());
     let (prefix, craft) = app.name.strip_suffix("Craft").map_or((app.name, ""), |p| (p, "Craft"));
     let mut job = egui::text::LayoutJob::default();
@@ -1029,7 +1041,7 @@ pub fn wordmark_in(ui: &mut Ui, app: &artcraft_launcher_core::CraftApp, size: f3
     };
     job.append(prefix, 0.0, format(t.ink_strong));
     job.append(craft, 0.0, format(if in_colour { t.app_ink(app) } else { t.muted }));
-    ui.add(egui::Label::new(job).selectable(false))
+    job
 }
 
 /// A heading in the display face, tracked in like the site's (`tracking-[-0.02em]`).
