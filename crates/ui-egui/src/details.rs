@@ -15,7 +15,7 @@ use egui::{Color32, CornerRadius, Id, Margin, Order, Rect, RichText, Sense, Stro
 use crate::app::LauncherUi;
 use crate::i18n::{current, tr_ctx};
 use crate::model::AppEntry;
-use crate::theme::{self, Tokens, rgb, tint};
+use crate::theme::{self, Tokens, rgb};
 use crate::views::date_text;
 use crate::widgets::{self, Glyph, Kind};
 
@@ -23,13 +23,21 @@ use crate::widgets::{self, Glyph, Kind};
 const SHOT_ASPECT: f32 = 0.625;
 const PAD: f32 = theme::PAD;
 /// As tall as the name, headline, "Like …" and version lines beside it, so the icon fills the row.
-const ICON: f32 = 112.0;
+const ICON: f32 = 76.0;
 /// The previous / next buttons over a picture.
 const ARROW: f32 = 36.0;
 const SLIDE_SECS: f32 = 0.22;
 /// The width of the main button and its menu in the page's top, when the page is wide.
 const ACTION_W: f32 = 300.0;
 const PLATFORM_ICON_SIZE: f32 = 18.0;
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DetailTab {
+    #[default]
+    Overview,
+    Notes,
+    Manage,
+}
 
 fn platform_icons(ui: &mut Ui, platforms: &str, t: &Tokens) {
     ui.scope(|ui| {
@@ -119,6 +127,7 @@ impl LauncherUi {
         {
             self.detail_shown = Some(id.clone());
             self.detail_shot = 0;
+            self.detail_tab = DetailTab::Overview;
             self.detail_zoom = false;
             let app = id.clone();
             self.request_pictures(&app);
@@ -130,6 +139,7 @@ impl LauncherUi {
         let Some(id) = self.detail_shown.clone() else { return };
         let Some(details) = AppDetails::by_id(&id) else {
             self.detail = None;
+            self.detail_catalog_navigation = false;
             self.detail_shown = None;
             return;
         };
@@ -149,8 +159,8 @@ impl LauncherUi {
         let t = Tokens::get(ctx);
         // Keep both the page and its hit-blocking backdrop below the launcher header.
         let area = crate::sheet::content_rect(ctx);
-        let width = (area.width() - 64.0).clamp(480.0, 1280.0).min((area.width() - 16.0).max(1.0));
-        let height = (area.height() - 40.0).clamp(320.0, 1000.0).min((area.height() - 8.0).max(1.0));
+        let width = (area.width() - 32.0).clamp(320.0, 960.0).min(area.width());
+        let height = (area.height() - 16.0).clamp(1.0, 712.0);
         let panel = Rect::from_center_size(area.center() + vec2(0.0, (1.0 - k) * 24.0), vec2(width, height));
         self.details_scrim(ctx, area, k, &t);
         self.details_page(ctx, details, &id, panel, k, &t);
@@ -172,11 +182,13 @@ impl LauncherUi {
             .role(egui::Role::Dialog)
             .accessible_name(format!("{}: {}", tl!("App details"), entry.app.name))
             .show(ctx, |ui| {
+                ui.set_min_size(panel.size());
+                ui.set_max_size(panel.size());
                 ui.set_opacity(k.clamp(0.0, 1.0));
                 ui.set_clip_rect(ui.clip_rect().intersect(crate::sheet::content_rect(ctx)));
                 let painter = ui.painter();
                 painter.add(theme::shadow(t).as_shape(panel, CornerRadius::ZERO));
-                painter.rect_filled(panel, CornerRadius::ZERO, t.bg);
+                painter.rect_filled(panel, CornerRadius::ZERO, t.surface);
                 painter.rect_stroke(panel, CornerRadius::ZERO, Stroke::new(1.0, t.line_strong), egui::StrokeKind::Inside);
 
                 // Keep the scroll area inside the border, including when its contents request extra width.
@@ -197,23 +209,112 @@ impl LauncherUi {
                     scroll.dormant_background_opacity = 1.0;
                     scroll.active_background_opacity = 1.0;
                     scroll.interact_background_opacity = 1.0;
+                    let fixed = wide && interior.height() >= 480.0;
+                    let scroll_id = ("details-scroll", id, self.detail_tab as u8);
+                    let state = egui::scroll_area::State::load(ctx, ui.make_persistent_id(scroll_id));
+                    let compact = fixed && state.is_some_and(|s| s.clamped_offset().y > 32.0);
+                    if fixed {
+                        if compact {
+                            egui::Frame::new().inner_margin(16).show(ui, |ui| {
+                                ui.set_min_height(if entry.job.is_some() { 80.0 } else { 40.0 });
+                                ui.horizontal(|ui| {
+                                    widgets::wordmark(ui, entry.app, 18.0);
+                                    self.hero_top_row(ui, (previous.as_deref(), next.as_deref()), t);
+                                });
+                                if entry.job.is_some() {
+                                    ui.horizontal(|ui| {
+                                        self.actions_in(
+                                            ui,
+                                            &entry,
+                                            &entry.status(self.platform, self.caps.manage_apps),
+                                            ui.available_width(),
+                                            crate::views::Place::Details,
+                                        )
+                                    });
+                                }
+                            });
+                        } else {
+                            self.details_hero(ui, &entry, details, t, (previous.as_deref(), next.as_deref()), wide);
+                        }
+                    }
+                    let footer = if fixed { 72.0 } else { 0.0 };
                     egui::ScrollArea::vertical()
-                        .id_salt(("details-scroll", id))
+                        .id_salt(scroll_id)
                         .max_width(interior.width())
-                        .max_height(interior.height())
+                        .max_height((interior.bottom() - ui.cursor().top() - footer).max(1.0))
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
-                            // The bar's colours are for the bar alone.
                             *ui.visuals_mut() = page_visuals;
                             ui.set_width(ui.available_width());
                             ui.spacing_mut().item_spacing.y = 8.0;
-                            self.details_hero(ui, &entry, details, t, (previous.as_deref(), next.as_deref()), wide);
+                            if !fixed {
+                                self.details_hero(ui, &entry, details, t, (previous.as_deref(), next.as_deref()), wide);
+                            }
                             egui::Frame::new().inner_margin(Margin::same(PAD as i8)).show(ui, |ui| {
-                                self.details_body(ui, &entry, details, wide, t);
+                                use DetailTab::*;
+                                let tabs = [(Overview, tl!("Overview")), (Notes, tl!("Release notes")), (Manage, tl!("Manage"))];
+                                ui.horizontal_wrapped(|ui| {
+                                    widgets::cells(
+                                        ui,
+                                        &mut self.detail_tab,
+                                        &tabs.map(|(tab, label)| (tab, widgets::Cell { label, tip: label, count: None })),
+                                    );
+                                });
+                                ui.add_space(16.0);
+                                match self.detail_tab {
+                                    Overview => self.details_body(ui, &entry, details, wide, t),
+                                    Notes => self.detail_release_history(ui, &entry),
+                                    Manage => self.detail_management(ui, &entry),
+                                }
+                                if !fixed {
+                                    link_buttons(ui, entry.app);
+                                }
                             });
                         });
+                    if fixed {
+                        egui::Frame::new().inner_margin(Margin::symmetric(24, 12)).show(ui, |ui| link_buttons(ui, entry.app));
+                    }
                 });
             });
+    }
+
+    fn detail_release_history(&mut self, ui: &mut Ui, entry: &AppEntry) {
+        let id = entry.app.id;
+        self.request_versions(id);
+        let releases = match self.version_lists.get(id) {
+            Some(Ok(releases)) if !releases.is_empty() => releases.as_slice(),
+            Some(Err(error)) => {
+                ui.label(error);
+                return;
+            }
+            _ => entry.release().map(std::slice::from_ref).unwrap_or_default(),
+        };
+        if releases.is_empty() {
+            ui.label(tl!("No release published yet"));
+        }
+        for release in releases {
+            ui.heading(&release.tag);
+            if let Some(at) = release.published_at {
+                ui.label(date_text(at));
+            }
+            crate::notes::show_scaled(ui, &release.notes, 1.0);
+            ui.separator();
+        }
+    }
+
+    fn detail_management(&mut self, ui: &mut Ui, entry: &AppEntry) {
+        let id = entry.app.id;
+        if widgets::button(ui, tl!("Choose version"), Kind::Secondary, 0.0).clicked() {
+            self.open_versions(id);
+        }
+        if let Some(install) = &entry.installed {
+            ui.label(&install.location);
+            if self.caps.manage_apps {
+                let status = entry.status(self.platform, true);
+                self.menu_open(ui, id);
+                self.menu_installed(ui, entry, &status, self.caps.reveal_label);
+            }
+        }
     }
 
     /// The page below the hero: the story, pictures, features and release facts, in two columns
@@ -221,6 +322,57 @@ impl LauncherUi {
     /// and stacked when it isn't.
     fn details_body(&mut self, ui: &mut Ui, entry: &AppEntry, details: &AppDetails, wide: bool, t: &Tokens) {
         ui.set_width(ui.available_width());
+        if wide && ui.ctx().content_rect().width() >= 1200.0 {
+            let width = ui.available_width();
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 24.0;
+                ui.vertical(|ui| {
+                    ui.set_width((width * 0.62).floor());
+                    ui.spacing_mut().item_spacing.y = 14.0;
+                    ui.label(widgets::heading(tl!("About this app"), 16.0, t.ink));
+                    for paragraph in details.paragraphs() {
+                        ui.add(egui::Label::new(RichText::new(tr_ctx(current(), entry.app.id, paragraph)).color(t.muted)).wrap());
+                    }
+                    if let Some(release) = entry.release() {
+                        ui.add_space(8.0);
+                        ui.label(widgets::heading(&format!("{} · {}", tl!("Release notes"), release.version_label()), 16.0, t.ink));
+                        if let Some(at) = release.published_at {
+                            ui.small(date_text(at));
+                        }
+                        crate::notes::show_in_details(ui, &release.notes);
+                    }
+                });
+                ui.vertical(|ui| {
+                    ui.set_width((width * 0.38 - 24.0).floor());
+                    ui.spacing_mut().item_spacing.y = 12.0;
+                    ui.label(widgets::heading(tl!("Installation"), 16.0, t.ink));
+                    let size = self.backend.download_size(entry.app.id).map(|(_, bytes)| widgets::human_bytes(bytes));
+                    let date = entry.release().and_then(|r| r.published_at).map(date_text);
+                    for (label, value) in [
+                        (tl!("Installed version"), entry.installed_label()),
+                        (tl!("Latest version"), entry.latest_label()),
+                        (tl!("Released"), date),
+                        (tl!("Download"), size),
+                    ] {
+                        if let Some(value) = value {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(label).color(t.muted));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(value));
+                            });
+                        }
+                    }
+                    self.request_versions(entry.app.id);
+                    let label = ui.label(tl!("Choose version"));
+                    self.version_combo(ui, entry.app.id, entry.app, ui.available_width(), label.id);
+                });
+            });
+            ui.add_space(20.0);
+            features(ui, details, entry.app, t);
+            if !details.shots.is_empty() {
+                self.gallery(ui, details, t, rgb(entry.app.color));
+            }
+            return;
+        }
         let app_color = rgb(entry.app.color);
         if wide && details.shots.is_empty() {
             // No pictures to fill the left side: the story and features share it, and the
@@ -289,14 +441,24 @@ impl LauncherUi {
     /// The apps before and after `id` in the order the grid shows them (wrapping round), among
     /// those that have a page.
     fn neighbour_apps(&self, id: &str) -> (Option<String>, Option<String>) {
-        let mut ids: Vec<&str> = self.visible_ids().into_iter().filter(|i| AppDetails::by_id(i).is_some()).collect();
-        if !ids.contains(&id) {
-            ids = artcraft_launcher_core::hosted_catalog::apps()
-                .iter()
-                .filter(|a| self.platform.is_none_or(|p| a.runs_on(p.os)))
-                .map(|a| a.id)
-                .filter(|i| AppDetails::by_id(i).is_some())
-                .collect();
+        let ids: Vec<&str> = self.visible_ids().into_iter().filter(|i| AppDetails::by_id(i).is_some()).collect();
+        if self.detail_catalog_navigation || !ids.contains(&id) {
+            // The open app keeps its place in the catalog even when a filter now hides it (Hide
+            // App while the drawer is open); only the apps offered as neighbours must be searchable.
+            let catalog: Vec<&AppEntry> = self.entries.iter().filter(|e| AppDetails::by_id(e.app.id).is_some()).collect();
+            let Some(at) = catalog.iter().position(|e| e.app.id == id) else { return (None, None) };
+            let n = catalog.len();
+            let eligible = catalog.iter().filter(|e| self.searchable(e)).count() + usize::from(!self.searchable(catalog[at]));
+            if eligible < 2 {
+                return (None, None);
+            }
+            let step = |forward: bool| {
+                (1..n)
+                    .map(|k| catalog[if forward { (at + k) % n } else { (at + n - k) % n }])
+                    .find(|e| self.searchable(e))
+                    .map(|e| e.app.id.to_string())
+            };
+            return (step(false), step(true));
         }
         let Some(at) = ids.iter().position(|i| *i == id) else { return (None, None) };
         if ids.len() < 2 {
@@ -318,6 +480,7 @@ impl LauncherUi {
                 self.detail_zoom = false;
             } else {
                 self.detail = None;
+                self.detail_catalog_navigation = false;
             }
         }
         let shots = details.shots.len();
@@ -347,6 +510,7 @@ impl LauncherUi {
             ui.painter().rect_filled(rect, CornerRadius::ZERO, theme::scrim(t, k));
             if resp.on_hover_cursor(egui::CursorIcon::Default).clicked() {
                 self.detail = None;
+                self.detail_catalog_navigation = false;
             }
         });
     }
@@ -354,10 +518,36 @@ impl LauncherUi {
     /// The drawer's top: a wash of the app's colour under a 2 px rule, the close button, the name,
     /// version and main button, and the app's links.
     fn details_hero(&mut self, ui: &mut Ui, entry: &AppEntry, details: &AppDetails, t: &Tokens, around: (Option<&str>, Option<&str>), wide: bool) {
-        let app = entry.app;
-        let app_color = rgb(app.color);
         let status = entry.status(self.platform, self.caps.manage_apps);
-        let hero = egui::Frame::new().fill(tint(app_color, if t.dark { 0.09 } else { 0.07 })).inner_margin(Margin::same(PAD as i8)).show(ui, |ui| {
+        if wide && ui.ctx().content_rect().width() >= 1200.0 {
+            let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), 232.0), Sense::hover());
+            ui.painter().rect_filled(area, CornerRadius::ZERO, t.surface);
+            let close = Rect::from_min_size(area.right_top() + vec2(-172.0, 16.0), vec2(152.0, 36.0));
+            let mut tools = ui.new_child(egui::UiBuilder::new().max_rect(close).layout(egui::Layout::left_to_right(egui::Align::Center)));
+            self.hero_top_row(&mut tools, around, t);
+            let icon = Rect::from_min_size(area.min + vec2(28.0, 52.0), vec2(76.0, 76.0));
+            if let Some(image) = crate::icons::app_image(ui.ctx(), entry.app.id, self.settings.icon_for(entry.app), true) {
+                image.corner_radius(16).paint_at(ui, icon);
+            }
+            let identity = Rect::from_min_max(icon.right_top() + vec2(20.0, 0.0), area.right_bottom() - vec2(80.0, 85.0));
+            let mut text = ui.new_child(egui::UiBuilder::new().max_rect(identity).layout(egui::Layout::top_down(egui::Align::Min)));
+            widgets::wordmark(&mut text, entry.app, 24.0);
+            text.label(tr_ctx(current(), entry.app.id, entry.app.tagline));
+            text.small(crate::i18n::fmt(tl!("by {name}"), &[("name", entry.app.publisher)]));
+            let action = Rect::from_min_size(area.right_bottom() - vec2(340.0, 76.0), vec2(312.0, 36.0));
+            let mut actions = ui.new_child(egui::UiBuilder::new().max_rect(action).layout(egui::Layout::left_to_right(egui::Align::Center)));
+            self.actions_in(&mut actions, entry, &status, action.width(), crate::views::Place::Details);
+            if let Some(f) = entry.transfer_progress() {
+                ui.painter().rect_filled(
+                    Rect::from_min_size(area.left_bottom() - vec2(0.0, 2.0), vec2(f * area.width(), 2.0)),
+                    CornerRadius::ZERO,
+                    t.transfer_active,
+                );
+            }
+            ui.painter().hline(area.x_range(), area.bottom() - 0.5, t.hairline());
+            return;
+        }
+        let hero = egui::Frame::new().fill(t.surface).inner_margin(Margin::same(PAD as i8)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 widgets::hud(ui, tl!("App details"), t.faint);
@@ -370,10 +560,8 @@ impl LauncherUi {
                 let row_w = ui.available_width();
                 ui.horizontal(|ui| self.actions_in(ui, entry, &status, row_w, crate::views::Place::Details));
             }
-            link_buttons(ui, app);
         });
         let r = hero.response.rect;
-        ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(r.width(), 2.0)), CornerRadius::ZERO, app_color);
         ui.painter().hline(r.x_range(), r.bottom() - 0.5, t.hairline());
     }
 
@@ -383,6 +571,7 @@ impl LauncherUi {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if widgets::glyph_button(ui, Glyph::Close, tl!("Close (Esc)")).clicked() {
                 self.detail = None;
+                self.detail_catalog_navigation = false;
             }
             if let (_, Some(next)) = around
                 && step_button(ui, false, tl!("Next app"), t)

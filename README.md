@@ -54,11 +54,11 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/artcraft-launcher-grid.png" alt="ArtCraft Launcher on macOS in the grid view (dark theme): a card for each Craft App with its icon, status, version, release date and an Install or Open button" width="900">
+  <img src="docs/screenshots/artcraft-launcher-grid.png" alt="ArtCraft Launcher in dark mode showing installed and available apps in a grid" width="900">
 </p>
 <p align="center">
-  <img src="docs/screenshots/artcraft-launcher-table.png" alt="The same apps in the table view (light theme), with columns for each app's status, installed and latest versions, and release date" width="900"><br>
-  <sub>Switch between the grid and a sortable table.</sub>
+  <img src="docs/screenshots/artcraft-launcher-table.png" alt="ArtCraft Launcher in light mode showing app descriptions, publishers, versions and actions in a table" width="900"><br>
+  <sub>Grid and list views of the design preview catalog.</sub>
 </p>
 
 ## What it does
@@ -93,8 +93,8 @@ app reads. Font files download only after you allow font downloads in Settings o
 install. Previews come from a font preview server; Settings can change the server or turn previews
 off.
 
-The web version shows the same catalog in the browser, with the latest download for each app; the
-Fonts page is desktop only.
+The desktop Extensions page browses public projects on craft.ing. Open a listing to see the publisher’s project page.
+The browser build offers the app catalog, platform downloads and a link to craft.ing. The Fonts library runs on desktop.
 
 ## Interface languages
 

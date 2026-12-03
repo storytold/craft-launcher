@@ -26,6 +26,9 @@ impl LauncherUi {
             self.act_command(Command::McpState);
             self.mcp_requested = true;
         }
+        if matches!(dialog, Dialog::Settings) && crate::views::wide_header(ctx) {
+            return;
+        }
         let t = Tokens::get(ctx);
         // An area is laid out in the size it had last frame, so dialogs can't share one id: the
         // uninstall prompt would open as tall as Settings and never shrink (#88).

@@ -25,13 +25,14 @@ fn to_panel(settings: &FontSettings) -> FontsPanelSettings {
     panel
 }
 
-fn from_panel(panel: &FontsPanelSettings) -> FontSettings {
+fn from_panel(panel: &FontsPanelSettings, previous: &FontSettings) -> FontSettings {
     let preset = match panel.preset {
         Preset::Alphabet => "alphabet",
         Preset::Numerals => "numerals",
         _ => "sentence",
     };
     FontSettings {
+        favourites: previous.favourites.clone(),
         sample: panel.sample.clone(),
         preset: preset.into(),
         size: panel.size.clamp(8.0, 200.0).round() as u16,
@@ -63,6 +64,7 @@ struct PreviewField {
 }
 
 pub(crate) struct FontsTab {
+    pub grid: crate::font_grid::FontGrid,
     catalog: Arc<Catalog>,
     installer: Arc<dyn Installer>,
     /// Built when the page first shows: reading the index and scanning the installed fonts wait
@@ -85,6 +87,10 @@ fn with_launcher_defaults(store: SuiteStore) -> SuiteStore {
 }
 
 impl FontsTab {
+    pub fn search(&mut self, query: &str) -> Vec<(String, String)> {
+        self.grid.search(&self.catalog, &self.installer, query)
+    }
+
     /// The process's font catalog and the user's font store.
     pub(crate) fn new() -> FontsTab {
         let catalog = Arc::clone(Catalog::global());
@@ -92,12 +98,23 @@ impl FontsTab {
             Some(store) => Arc::new(with_launcher_defaults(store)),
             None => Arc::new(NoStore),
         };
-        FontsTab { catalog, installer, panel: None, options: None, consent: None, preview: None, watch: None, default_filters: false }
+        FontsTab {
+            grid: Default::default(),
+            catalog,
+            installer,
+            panel: None,
+            options: None,
+            consent: None,
+            preview: None,
+            watch: None,
+            default_filters: false,
+        }
     }
 
     /// A page built from `options` (tests: a font folder, a fake store and a small index).
     pub(crate) fn with_options(options: Options) -> FontsTab {
         FontsTab {
+            grid: Default::default(),
             catalog: Arc::clone(&options.catalog),
             installer: Arc::clone(&options.installer),
             panel: None,
@@ -280,13 +297,23 @@ impl FontsTab {
     /// Draws the page into `ui`.
     pub(crate) fn ui(&mut self, ui: &mut egui::Ui, host: &craft_host::Host, settings: &mut FontSettings, language: &str) {
         self.watch_catalog(ui.ctx());
+        if ui.ctx().content_rect().width() >= 1200.0 {
+            if !self.grid.full_library {
+                self.grid.show(ui, &self.catalog, &self.installer, settings);
+                return;
+            }
+            if ui.button(tl!("Grid")).clicked() {
+                self.grid.full_library = false;
+                return;
+            }
+        }
         let first = !std::mem::replace(&mut self.default_filters, true);
         let panel = self.panel_mut(host, settings);
         if first {
             panel.use_default_filters(language);
         }
         FontsPanelView::new(panel).show(ui);
-        let saved = from_panel(panel.settings());
+        let saved = from_panel(panel.settings(), settings);
         if saved != *settings {
             *settings = saved;
         }

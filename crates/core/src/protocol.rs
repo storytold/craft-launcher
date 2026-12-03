@@ -515,6 +515,11 @@ pub struct Capabilities {
 
 /// The UI's view of a backend.
 pub trait Backend {
+    /// Fetch one read-only marketplace page when the user opens Extensions.
+    fn extension_catalog(&self, _offset: u32) -> Result<crate::extensions::CatalogReply, String> {
+        Err("Marketplace browsing is unavailable.".to_owned())
+    }
+
     /// Admitted mutation/Open jobs, including the gap before their first progress event.
     /// Must be a cheap in-memory query; metadata discovery is not an active job.
     fn has_active_jobs(&self) -> bool {
