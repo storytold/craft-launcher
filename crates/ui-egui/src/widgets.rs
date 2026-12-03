@@ -1030,7 +1030,11 @@ pub fn filter_popover(button: &Response, add_contents: impl FnOnce(&mut Ui)) {
         |ctx: &egui::Context| ctx.data(|d| d.get_temp::<(egui::LayerId, u64)>(filter_dropdown_key())).filter(|(_, at)| at + 1 >= pass);
     let dropdown_open = was_open && dropdown_layer(ctx).is_some();
     let close_behavior = if dropdown_open { egui::PopupCloseBehavior::IgnoreClicks } else { egui::PopupCloseBehavior::CloseOnClickOutside };
+    let list_open = dropdown_open && dropdown_layer(ctx).is_some_and(|(layer, _)| egui::Popup::is_id_open(ctx, layer.id));
     let shown = egui::Popup::menu(button).id(id).open_bool(&mut open).close_behavior(close_behavior).show(add_contents);
+    if list_open && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        open = true;
+    }
     if was_open
         && egui::Popup::is_any_open(ctx)
         && !dropdown_layer(ctx).is_some_and(|(layer, at)| at == pass && egui::Popup::is_id_open(ctx, layer.id))
@@ -1053,8 +1057,8 @@ fn filter_dropdown_key() -> egui::Id {
 }
 
 /// A dropdown inside a [`filter_popover`]: while its list is open, clicks in the list do not close
-/// the popover. An entry picked with the keyboard or an accessibility action gives the keyboard focus back to
-/// the dropdown.
+/// the popover. Escape closes only the list. Closing the list with Escape, or picking an entry with
+/// the keyboard or an accessibility action, gives the keyboard focus back to the dropdown.
 pub fn filter_dropdown(ui: &mut Ui, combo: egui::ComboBox, add_contents: impl FnOnce(&mut Ui) -> Response) -> egui::InnerResponse<Option<Response>> {
     let mut picked_without_pointer = false;
     let shown = combo.show_ui(ui, |ui| {
@@ -1067,7 +1071,8 @@ pub fn filter_dropdown(ui: &mut Ui, combo: egui::ComboBox, add_contents: impl Fn
         }
         response
     });
-    if picked_without_pointer {
+    let dismissed = shown.inner.is_some() && ui.input(|i| i.key_pressed(egui::Key::Escape));
+    if picked_without_pointer || dismissed {
         shown.response.request_focus();
     }
     shown
