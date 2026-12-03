@@ -28,6 +28,21 @@ pub struct LibraryFamily {
     pub favourite: bool,
 }
 
+/// Records the family's "available to all apps" choice and copies it into the OS user font
+/// folder when that is the choice, as an install from the Fonts panel does.
+/// Returns `false` when the copy was refused, which leaves the family installed for the Craft apps only.
+fn share(installer: &dyn Installer, family: &str) -> Result<bool, String> {
+    if !installer.available_to_all_supported() {
+        return Ok(true);
+    }
+    let share = installer.shares(family, &[]);
+    installer.set_available_to_all_choice(family, &[], share).map_err(|e| e.to_string())?;
+    if share && let craft_font_manager::store::MadeAvailable::Refused(_) = installer.make_available(family, &[]).map_err(|e| e.to_string())? {
+        return Ok(false);
+    }
+    Ok(true)
+}
+
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Section {
     #[default]
@@ -56,7 +71,9 @@ pub(crate) struct FontGrid {
     filters: bool,
     variable_only: bool,
     pub full_library: bool,
-    job: Option<(String, mpsc::Receiver<Result<(), String>>)>,
+    /// The family being installed, and the install's result: `Ok(false)` when the copy into the
+    /// OS user font folder was refused.
+    job: Option<(String, mpsc::Receiver<Result<bool, String>>)>,
     message: Option<String>,
 }
 
@@ -228,7 +245,8 @@ impl FontGrid {
             let result = index
                 .family_from(&source, &name)
                 .ok_or_else(|| name.clone())
-                .and_then(|family| installer.install(&index, family, &mut |_| {}).map_err(|e| e.to_string()));
+                .and_then(|family| installer.install(&index, family, &mut |_| {}).map_err(|e| e.to_string()))
+                .and_then(|()| share(installer.as_ref(), &name));
             let _ = tx.send(result);
             ctx.request_repaint();
         }) {
@@ -243,7 +261,11 @@ impl FontGrid {
         if let Some((_, rx)) = &self.job {
             match rx.try_recv() {
                 Ok(result) => {
-                    self.message = result.err();
+                    self.message = match result {
+                        Ok(true) => None,
+                        Ok(false) => Some(tl!("Installed for the Craft apps only: fonts on the system already use its names").to_owned()),
+                        Err(error) => Some(error),
+                    };
                     self.job = None;
                     catalog.scan_in_background();
                 }
@@ -396,5 +418,59 @@ impl FontGrid {
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use craft_font_manager::store::FakeStore;
+
+    /// Installs Abel from the grid into a fake store in a folder named for `name`, after `prepare`
+    /// sets the store up, and returns the store and the job's result.
+    fn install_abel(name: &str, prepare: impl FnOnce(&FakeStore)) -> (Arc<FakeStore>, Result<bool, String>) {
+        let dir = std::env::temp_dir().join(format!("font-grid-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let index = craft_font_manager::index::bundled().unwrap();
+        let abel = index.family("Abel").unwrap().clone();
+        let files = abel.files.iter().map(|f| (f.path.clone(), epaint_default_fonts::UBUNTU_LIGHT.to_vec())).collect();
+        let fake = Arc::new(FakeStore::new(&dir, files));
+        fake.allow_downloads(true).unwrap();
+        prepare(&fake);
+        let store: Arc<dyn Installer> = fake.clone();
+        let mut grid = FontGrid { index: Some(Arc::new(index)), ..FontGrid::default() };
+        let item = LibraryFamily {
+            family: abel.family.clone(),
+            source_id: abel.source.clone(),
+            category: String::new(),
+            styles_count: abel.files.len(),
+            variable: false,
+            source: String::new(),
+            installed: false,
+            favourite: false,
+        };
+        grid.start(&item, &store, &egui::Context::default());
+        let (_, rx) = grid.job.take().unwrap();
+        let result = rx.recv().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        (fake, result)
+    }
+
+    #[test]
+    fn an_install_from_the_grid_makes_the_family_available_to_all_apps() {
+        let (fake, result) = install_abel("share", |_| {});
+        assert_eq!(result, Ok(true));
+        assert!(fake.is_available_to_all("Abel", &[]), "the grid's install skipped the copy into the OS font folder");
+    }
+
+    #[test]
+    fn a_refused_copy_from_the_grid_is_reported() {
+        let (fake, result) = install_abel("refused", |fake| {
+            let conflict = craft_font_manager::store::Conflict { postscript: Some("Abel-Regular".into()), path: "/fonts/Abel-Regular.ttf".into() };
+            fake.refuse_next(vec![conflict]);
+        });
+        assert_eq!(result, Ok(false), "the refused copy was not reported");
+        assert!(!fake.is_available_to_all("Abel", &[]));
     }
 }
