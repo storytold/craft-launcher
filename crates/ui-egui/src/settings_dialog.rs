@@ -803,32 +803,26 @@ impl LauncherUi {
             return;
         }
         let t = Tokens::get(ui.ctx());
+        let agents = self.mcp_agents.clone();
         sheet::panel(ui, tl!("AI agents"), |ui| {
+            if !agents.gateway_found {
+                ui.label(RichText::new(tl!("The Craft gateway (craft-ai-mcp) is not installed beside the launcher.")).size(12.0).color(t.muted));
+            }
+            let mut on = agents.enabled;
+            if ui.add_enabled(agents.gateway_found || on, egui::Checkbox::new(&mut on, tl!("Let AI agents use Craft apps"))).changed() {
+                self.act_command(Command::McpSetAgents { enabled: on });
+            }
             note(
                 ui,
                 tl!(
                     "While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no agent can reach them, and the entries added here are removed."
                 ),
             );
-            ui.add_space(8.0);
-            let agents = self.mcp_agents.clone();
-            if !agents.gateway_found {
-                ui.label(RichText::new(tl!("The Craft gateway (craft-ai-mcp) is not installed beside the launcher.")).size(12.0).color(t.muted));
-                // Turning on needs the gateway; turning off and removing entries never does.
-                if !agents.enabled {
-                    return;
-                }
-            }
-            let mut on = agents.enabled;
-            if ui.checkbox(&mut on, tl!("Let AI agents use Craft apps")).changed() && on != agents.enabled {
-                self.act_command(Command::McpSetAgents { enabled: on });
-            }
-            if !agents.enabled {
-                return;
-            }
-            ui.label(RichText::new(tl!("Apps agents can reach: {count}").replace("{count}", &agents.apps.to_string())).size(12.0).color(t.muted));
-            ui.add_space(10.0);
-            ui.label(RichText::new(tl!("Quick install")).strong());
+        });
+        if !agents.enabled {
+            return;
+        }
+        sheet::panel(ui, tl!("Quick install"), |ui| {
             note(ui, tl!("Adds the Craft apps to that client. Restart the client afterwards."));
             ui.add_space(4.0);
             for c in &agents.clients {
@@ -853,6 +847,9 @@ impl LauncherUi {
                     }
                 });
             }
+        });
+        sheet::panel(ui, tl!("App access"), |ui| {
+            ui.label(tl!("Apps agents can reach: {count}").replace("{count}", &agents.apps.to_string()));
         });
     }
 
