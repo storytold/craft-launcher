@@ -17,6 +17,7 @@ workspace = true
 local-mirror = ["artcraft-launcher-native/local-mirror"]
 
 [dependencies]
+jiff.workspace = true
 artcraft-launcher-core = { workspace = true }
 artcraft-launcher-ui-egui = { workspace = true }
 artcraft-launcher-native = { workspace = true }
@@ -30,6 +31,8 @@ notify-rust = "4"
 # Cargo.lock through eframe's "persistence" feature.
 ron = "0.12.2"
 serde = { workspace = true }
+serde_json = { workspace = true }
+tempfile = "3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = "5"

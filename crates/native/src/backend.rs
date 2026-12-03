@@ -3740,6 +3740,18 @@ impl NativeBackend {
 }
 
 impl Backend for NativeBackend {
+    fn extension_catalog(&self, offset: u32) -> Result<artcraft_launcher_core::extensions::CatalogReply, String> {
+        let http = self.http.clone().ok_or("Secure connections are unavailable.")?;
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("extension-catalog".into())
+            .spawn(move || {
+                let _ = tx.send(http.extension_catalog(offset));
+            })
+            .map_err(|error| error.to_string())?;
+        Ok(rx)
+    }
+
     fn has_active_jobs(&self) -> bool {
         !self.shared.jobs.lock().unwrap_or_else(PoisonError::into_inner).is_empty()
     }

@@ -178,6 +178,7 @@ craft-anything	Find out how any software works, then craft your own	Saznajte kak
 solidcraft	Parametric 3D CAD	Parametarsko 3D projektovanje
 cadcraft	Computer-aided design and drafting	Računarski potpomognuto projektovanje i crtanje
 soundcraft	Recording, editing and mixing audio	Snimanje, uređivanje i miješanje zvuka
+loopcraft	Pattern-based music workstation	Radna stanica za stvaranje muzike pomoću obrazaca
 figcraft	Interface design and prototyping	Dizajn interfejsa i prototipiranje
 month	Jan	jan
 month	Feb	feb
@@ -615,3 +616,90 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio za vinil, šablone i las
 	The pack name holds a control character.	Naziv paketa sadrži kontrolni znak.
 	Icon pack saved.	Paket ikona je spremljen.
 	Icon pack removed.	Paket ikona je uklonjen.
+	Icon size	Veličina ikona
+	Small	Mala
+	Medium	Srednja
+	Large	Velika
+	All apps	Sve aplikacije
+	Extensions	Proširenja
+	Filter extensions	Filtriraj proširenja
+	No matching extensions	Nema odgovarajućih proširenja
+	Retry	Pokušaj ponovo
+	Connection lost	Veza je prekinuta
+	Installed for the Craft apps only: the copy into the system font folder was refused	Instalirano samo za Craft aplikacije: kopiranje u sistemsku mapu fontova je odbijeno
+	The font is no longer installed, so it was not shared	Font više nije instaliran, pa nije podijeljen
+	Previous	Prethodno
+	Next	Sljedeće
+	General	Opće
+	Storage	Pohrana
+	Overview	Pregled
+	Manage	Upravljanje
+	Discover	Istraži
+	View	Prikaz
+	All fonts	Svi fontovi
+	Favourites	Omiljeni
+	Filters	Filteri
+	Search fonts	Pretraži fontove
+	Preview	Pregled
+	Make every pixel yours	Oblikuj svaki piksel po svom
+	Variable fonts	Varijabilni fontovi
+	No fonts found	Nema pronađenih fontova
+	Description	Opis
+	Publisher	Izdavač
+	Actions	Radnje
+	Search apps, fonts, extensions	Pretraži aplikacije, fontove i proširenja
+	About this app	O ovoj aplikaciji
+	Installation	Instalacija
+	Top rated	Najbolje ocijenjeno
+	Browse by Craft app	Pregledaj po Craft aplikaciji
+	New on craft.ing	Novo na craft.ing
+	Theme	Tema
+	Density	Gustoća
+	Compact	Zbijeno
+	Comfortable	Udobno
+	Text size	Veličina teksta
+	Unread	Nepročitano
+	Mark all read	Označi sve kao pročitano
+	View announcement	Prikaži objavu
+	Add a community app	Dodaj aplikaciju zajednice
+	Browse community projects on craft.ing.	Pregledaj projekte zajednice na craft.ing.
+	Open Extensions	Otvori proširenja
+	Custom app icons	Prilagođene ikone aplikacija
+	Change icon	Promijeni ikonu
+	Set icon	Postavi ikonu
+	Reset icon	Vrati izvornu ikonu
+	{count} downloads · {size}	{count} preuzimanja · {size}
+	All categories	Sve kategorije
+	Close matches for “{query}”	Slični rezultati za „{query}“
+	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Kretanje   Enter Otvori   Esc Zatvori
+	Works with	Works with
+	Mode	Mode
+	Themes and presets	Themes and presets
+	Show less	Show less
+	View all	View all
+	Update all	Ažuriraj sve
+	Sort available: {order}	Sort available: {order}
+	No stable release	No stable release
+	Featured	Featured
+	Follow the system or choose a mode.	Follow the system or choose a mode.
+	Launcher color palette.	Launcher color palette.
+	Comfortable gives controls more room.	Comfortable gives controls more room.
+	Scales interface text.	Scales interface text.
+	Sets the app icon size on catalog cards.	Sets the app icon size on catalog cards.
+	{count} styles	{count} styles
+	View details	View details
+	Catalog source	Catalog source
+	App access	App access
+	Reset filters	Reset filters
+	Script	Script
+	Any script	Any script
+	Any language	Any language
+	Source	Source
+	All sources	All sources
+	Catalog order	Catalog order
+	Styles	Styles
+	Category	Category
+	All types	All types
+	{count} extensions	{count} extensions
+	By {name}	Od {name}
+	Current Version	Instalirana verzija

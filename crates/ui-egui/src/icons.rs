@@ -94,9 +94,27 @@ fn icon_revision(id: &str) -> &'static str {
     artcraft_launcher_core::hosted_catalog::metadata(id).map_or("bundled", |m| m.icon_sha256.as_str())
 }
 
-/// A Craft App's icon in `style`: in colour, or in greys for an app that is not installed. The
-/// grey copy is made once per app and style from the same bundled picture and kept in the context.
+pub(crate) fn custom(ctx: &egui::Context, id: &str) -> Option<egui::TextureHandle> {
+    ctx.data(|data| data.get_temp(egui::Id::unique(("custom-app-icon", id))))
+}
+
+pub(crate) fn set_custom(ctx: &egui::Context, id: &str, image: Option<egui::ColorImage>) {
+    let key = egui::Id::unique(("custom-app-icon", id));
+    if let Some(image) = image {
+        let handle = ctx.load_texture(format!("custom-app-icon-{id}"), image, egui::TextureOptions::LINEAR);
+        ctx.data_mut(|data| data.insert_temp(key, handle));
+    } else {
+        ctx.data_mut(|data| data.remove::<egui::TextureHandle>(key));
+    }
+}
+
+/// A Craft App's icon in `style`: in colour, or in greys for an app that is not installed. A
+/// custom icon set in the launcher comes before the style. The grey copy is made once per app and
+/// style from the same bundled picture and kept in the context.
 pub fn app_image(ctx: &egui::Context, id: &str, style: &IconStyle, in_colour: bool) -> Option<egui::Image<'static>> {
+    if let Some(custom) = custom(ctx, id) {
+        return Some(egui::Image::new(&custom));
+    }
     let colour = app(id, style).map(egui::Image::new);
     if in_colour {
         return colour;
@@ -160,6 +178,37 @@ pub fn social(service: &str) -> Option<ImageSource<'static>> {
         "Discord" => egui::include_image!("../../../assets/social/discord.svg"),
         "Website" => egui::include_image!("../../../assets/social/globe.svg"),
         "LinkedIn" => egui::include_image!("../../../assets/social/linkedin.svg"),
+        _ => return None,
+    })
+}
+
+/// The Lucide glyphs specified for launcher controls. Tint at the point of use.
+pub fn glyph(name: &str) -> Option<ImageSource<'static>> {
+    Some(match name {
+        "arrow-right" => egui::include_image!("../../../assets/ui-icons/arrow-right.svg"),
+        "arrow-up-right" => egui::include_image!("../../../assets/ui-icons/arrow-up-right.svg"),
+        "bell" => egui::include_image!("../../../assets/ui-icons/bell.svg"),
+        "boxes" => egui::include_image!("../../../assets/ui-icons/boxes.svg"),
+        "check" => egui::include_image!("../../../assets/ui-icons/check.svg"),
+        "chevron-down" => egui::include_image!("../../../assets/ui-icons/chevron-down.svg"),
+        "download" => egui::include_image!("../../../assets/ui-icons/download.svg"),
+        "ellipsis" => egui::include_image!("../../../assets/ui-icons/ellipsis.svg"),
+        "grid-3x3" => egui::include_image!("../../../assets/ui-icons/grid-3x3.svg"),
+        "layout-grid" => egui::include_image!("../../../assets/ui-icons/layout-grid.svg"),
+        "list" => egui::include_image!("../../../assets/ui-icons/list.svg"),
+        "minus" => egui::include_image!("../../../assets/ui-icons/minus.svg"),
+        "paintbrush" => egui::include_image!("../../../assets/ui-icons/paintbrush.svg"),
+        "palette" => egui::include_image!("../../../assets/ui-icons/palette.svg"),
+        "plus" => egui::include_image!("../../../assets/ui-icons/plus.svg"),
+        "puzzle" => egui::include_image!("../../../assets/ui-icons/puzzle.svg"),
+        "refresh-cw" => egui::include_image!("../../../assets/ui-icons/refresh-cw.svg"),
+        "search" => egui::include_image!("../../../assets/ui-icons/search.svg"),
+        "settings" => egui::include_image!("../../../assets/ui-icons/settings.svg"),
+        "sliders" => egui::include_image!("../../../assets/ui-icons/sliders.svg"),
+        "sliders-horizontal" => egui::include_image!("../../../assets/ui-icons/sliders-horizontal.svg"),
+        "square" => egui::include_image!("../../../assets/ui-icons/square.svg"),
+        "star" => egui::include_image!("../../../assets/ui-icons/star.svg"),
+        "x" => egui::include_image!("../../../assets/ui-icons/x.svg"),
         _ => return None,
     })
 }

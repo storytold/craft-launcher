@@ -217,6 +217,7 @@ mailcraft	Mail, calendar and contacts	Почта, календарь и конт
 notecraft	Notes, notebooks and canvas pages	Заметки, блокноты и страницы-холсты
 cadcraft	Computer-aided design and drafting	Автоматизированное проектирование и черчение
 soundcraft	Recording, editing and mixing audio	Запись, редактирование и сведение звука
+loopcraft	Pattern-based music workstation	Музыкальная рабочая станция на основе паттернов
 figcraft	Interface design and prototyping	Дизайн интерфейсов и прототипирование
 
 # Contextual: month abbreviations for date rendering
@@ -637,3 +638,90 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студия винила, тр
 	The pack name holds a control character.	Название набора содержит управляющий символ.
 	Icon pack saved.	Набор значков сохранён.
 	Icon pack removed.	Набор значков удалён.
+	Icon size	Размер значков
+	Small	Маленький
+	Medium	Средний
+	Large	Большой
+	All apps	Все приложения
+	Extensions	Расширения
+	Filter extensions	Фильтр расширений
+	No matching extensions	Подходящих расширений нет
+	Retry	Повторить
+	Connection lost	Соединение потеряно
+	Installed for the Craft apps only: the copy into the system font folder was refused	Установлено только для приложений Craft: копирование в системную папку шрифтов было отклонено
+	The font is no longer installed, so it was not shared	Шрифт больше не установлен, поэтому общий доступ к нему не открыт
+	Previous	Назад
+	Next	Далее
+	General	Основные
+	Storage	Хранилище
+	Overview	Обзор
+	Manage	Управление
+	Discover	Обзор
+	View	Вид
+	All fonts	Все шрифты
+	Favourites	Избранное
+	Filters	Фильтры
+	Search fonts	Поиск шрифтов
+	Preview	Образец
+	Make every pixel yours	Придайте каждому пикселю свой стиль
+	Variable fonts	Вариативные шрифты
+	No fonts found	Шрифты не найдены
+	Description	Описание
+	Publisher	Издатель
+	Actions	Действия
+	Search apps, fonts, extensions	Поиск приложений, шрифтов и расширений
+	About this app	О приложении
+	Installation	Установка
+	Top rated	С высоким рейтингом
+	Browse by Craft app	По приложениям Craft
+	New on craft.ing	Новинки на craft.ing
+	Theme	Тема
+	Density	Плотность
+	Compact	Компактно
+	Comfortable	Свободно
+	Text size	Размер текста
+	Unread	Непрочитанные
+	Mark all read	Отметить все как прочитанные
+	View announcement	Открыть объявление
+	Add a community app	Добавить приложение сообщества
+	Browse community projects on craft.ing.	Найдите проекты сообщества на craft.ing.
+	Open Extensions	Открыть расширения
+	Custom app icons	Собственные значки приложений
+	Change icon	Изменить значок
+	Set icon	Выбрать значок
+	Reset icon	Сбросить значок
+	{count} downloads · {size}	Загрузок: {count} · {size}
+	All categories	Все категории
+	Close matches for “{query}”	Похожие результаты для «{query}»
+	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Выбор   Enter Открыть   Esc Закрыть
+	Works with	Works with
+	Mode	Mode
+	Themes and presets	Themes and presets
+	Show less	Show less
+	View all	View all
+	Update all	Обновить все
+	Sort available: {order}	Sort available: {order}
+	No stable release	No stable release
+	Featured	Featured
+	Follow the system or choose a mode.	Follow the system or choose a mode.
+	Launcher color palette.	Launcher color palette.
+	Comfortable gives controls more room.	Comfortable gives controls more room.
+	Scales interface text.	Scales interface text.
+	Sets the app icon size on catalog cards.	Sets the app icon size on catalog cards.
+	{count} styles	{count} styles
+	View details	View details
+	Catalog source	Catalog source
+	App access	App access
+	Reset filters	Reset filters
+	Script	Script
+	Any script	Any script
+	Any language	Any language
+	Source	Source
+	All sources	All sources
+	Catalog order	Catalog order
+	Styles	Styles
+	Category	Category
+	All types	All types
+	{count} extensions	{count} extensions
+	By {name}	От {name}
+	Current Version	Установленная версия

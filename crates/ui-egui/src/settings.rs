@@ -16,6 +16,14 @@ pub enum ViewMode {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum IconSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Filter {
     #[default]
     All,
@@ -89,6 +97,9 @@ impl CheckEvery {
 pub struct Settings {
     pub install_locations: artcraft_launcher_core::protocol::InstallLocations,
     pub view: ViewMode,
+    pub icon_size: IconSize,
+    pub compact_density: bool,
+    pub text_scale_pct: Option<u16>,
     pub filter: Filter,
     pub sort: SortKey,
     pub sort_descending: bool,
@@ -160,6 +171,7 @@ pub struct Settings {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FontSettings {
+    pub favourites: std::collections::BTreeSet<String>,
     /// The sample text; empty for the preset.
     pub sample: String,
     /// `sentence`, `alphabet` or `numerals`.
@@ -171,7 +183,7 @@ pub struct FontSettings {
 
 impl Default for FontSettings {
     fn default() -> Self {
-        FontSettings { sample: String::new(), preset: "sentence".into(), size: 36, hide_download_note: false }
+        FontSettings { favourites: Default::default(), sample: String::new(), preset: "sentence".into(), size: 28, hide_download_note: false }
     }
 }
 
@@ -185,6 +197,11 @@ impl Settings {
     pub fn icon_for(&self, app: &CraftApp) -> IconStyle {
         let style = self.app_icons.get(app.id).unwrap_or(&self.icon_style);
         if app.supports_icon_style(style) { style.clone() } else { IconStyle::Default }
+    }
+
+    /// [`Self::icon_for`] by app id: an id outside the catalogue keeps its own icon.
+    pub fn icon_for_id(&self, id: &str) -> IconStyle {
+        CraftApp::by_id(id).map_or(IconStyle::Default, |app| self.icon_for(app))
     }
 
     /// Every app's icon style, as the backend wants them (`BackendOptions::icon_styles`).
@@ -349,6 +366,9 @@ impl Default for Settings {
         Self {
             install_locations: Default::default(),
             view: ViewMode::Grid,
+            icon_size: IconSize::Medium,
+            compact_density: false,
+            text_scale_pct: None,
             filter: Filter::All,
             sort: SortKey::Suite,
             sort_descending: false,

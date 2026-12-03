@@ -306,6 +306,7 @@ dependencies = [
  "egui",
  "env_logger",
  "image",
+ "jiff",
  "log",
  "notify-rust",
  "objc2 0.6.5",
@@ -314,6 +315,8 @@ dependencies = [
  "rfd",
  "ron",
  "serde",
+ "serde_json",
+ "tempfile",
  "tray-icon",
  "winreg",
  "winresource",
@@ -7915,6 +7918,7 @@ dependencies = [
  "image",
  "jiff",
  "semver",
+ "serde_json",
  "tempfile",
 ]
 
