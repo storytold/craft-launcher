@@ -527,6 +527,7 @@ fn run(path: &Path, route: Option<String>, capture: Option<PathBuf>) -> Result<(
     backend.events.push(Event::Mcp { agents: backend.agents.clone() });
     let installed = fixture.extensions.iter().filter(|item| item.installed).map(|item| item.id.clone()).collect();
     let catalog = CatalogPage {
+        total: Some(fixture.extensions.len()),
         next_offset: None,
         items: fixture
             .extensions
@@ -534,6 +535,7 @@ fn run(path: &Path, route: Option<String>, capture: Option<PathBuf>) -> Result<(
             .map(|item| Listing {
                 details: artcraft_launcher_core::extensions::ListingDetails {
                     kind: item.kind,
+                    category: None,
                     official: item.official,
                     featured: item.featured,
                     size_label: item.size_label,

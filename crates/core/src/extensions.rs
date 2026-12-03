@@ -8,6 +8,7 @@ pub type CatalogReply = std::sync::mpsc::Receiver<Result<CatalogPage, String>>;
 pub struct CatalogPage {
     pub items: Vec<Listing>,
     pub next_offset: Option<u32>,
+    pub total: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -26,6 +27,7 @@ pub struct Listing {
 #[serde(default)]
 pub struct ListingDetails {
     pub kind: String,
+    pub category: Option<String>,
     pub official: bool,
     pub featured: bool,
     pub size_label: Option<String>,

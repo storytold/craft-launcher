@@ -13,8 +13,9 @@ pub(crate) struct Extensions {
     page: Option<Result<CatalogPage, String>>,
     offset: u32,
     pub(crate) filter: String,
-    filters_open: bool,
-    official_only: bool,
+    publisher: Option<bool>,
+    host: String,
+    category: String,
     list: bool,
     kind: String,
     expanded_shelves: [bool; 2],
@@ -27,9 +28,10 @@ impl Extensions {
     pub fn browse_themes(&mut self) {
         self.installed_only = false;
         self.filter.clear();
-        self.official_only = false;
+        self.publisher = None;
+        self.host.clear();
+        self.category.clear();
         self.kind = "theme".to_owned();
-        self.filters_open = true;
     }
 
     pub fn load(&mut self, ctx: &egui::Context, backend: &dyn Backend) {
@@ -73,6 +75,54 @@ impl Extensions {
         self.installed = Some(installed);
     }
 
+    fn filters(&mut self, ui: &mut Ui) {
+        ui.set_min_width(270.0);
+        ui.horizontal(|ui| {
+            ui.strong(tl!("Filters"));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button(tl!("Reset filters")).clicked() {
+                    self.filter.clear();
+                    self.kind.clear();
+                    self.host.clear();
+                    self.category.clear();
+                    self.publisher = None;
+                }
+            });
+        });
+        ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text(tl!("Filter extensions"))).accessible_name(tl!("Filter extensions"));
+        let items = self.page.as_ref().and_then(|page| page.as_ref().ok()).map_or(&[][..], |page| page.items.as_slice());
+        let hosts: std::collections::BTreeSet<_> = items.iter().flat_map(|item| item.compatibility.iter().map(|c| c.host.as_str())).collect();
+        let categories: std::collections::BTreeSet<_> =
+            items.iter().filter_map(|item| item.details.category.as_deref()).filter(|s| !s.is_empty()).collect();
+        for (label, choices, value) in [(tl!("Works with"), hosts, &mut self.host), (tl!("Category"), categories, &mut self.category)] {
+            if choices.is_empty() {
+                continue;
+            }
+            ui.horizontal(|ui| {
+                let heading = ui.label(label);
+                egui::ComboBox::from_id_salt(label)
+                    .selected_text(if value.is_empty() { tl!("All") } else { value.as_str() })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(value, String::new(), tl!("All"));
+                        for name in choices {
+                            ui.selectable_value(value, name.to_owned(), name);
+                        }
+                    })
+                    .response
+                    .labelled_by(heading.id);
+            });
+        }
+        ui.label(tl!("Publisher"));
+        ui.horizontal(|ui| {
+            for (value, label) in [(None, tl!("All")), (Some(true), tl!("ArtCraft")), (Some(false), tl!("Community"))] {
+                ui.selectable_value(&mut self.publisher, value, label);
+            }
+        });
+        if ui.button(tl!("Done")).clicked() {
+            ui.close();
+        }
+    }
+
     pub fn show(&mut self, ui: &mut Ui, backend: &dyn Backend) {
         let t = Tokens::get(ui.ctx());
         ui.horizontal_wrapped(|ui| {
@@ -91,9 +141,8 @@ impl Extensions {
                     {
                         self.list = !self.list;
                     }
-                    if widgets::button(ui, tl!("Filters"), widgets::Kind::Secondary, 88.0).clicked() {
-                        self.filters_open = !self.filters_open;
-                    }
+                    let filters = widgets::button(ui, tl!("Filters"), widgets::Kind::Secondary, 88.0);
+                    egui::Popup::menu(&filters).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| self.filters(ui));
                     let kinds: std::collections::BTreeSet<_> = self
                         .page
                         .as_ref()
@@ -104,7 +153,7 @@ impl Extensions {
                         .filter(|s| !s.is_empty())
                         .collect();
                     egui::ComboBox::from_id_salt("extension-kind")
-                        .selected_text(if self.kind.is_empty() { tl!("All") } else { &self.kind })
+                        .selected_text(if self.kind.is_empty() { tl!("All types") } else { &self.kind })
                         .show_ui(ui, |ui| {
                             ui.selectable_value(&mut self.kind, String::new(), tl!("All"));
                             for kind in kinds {
@@ -112,7 +161,13 @@ impl Extensions {
                             }
                         })
                         .response
-                        .accessible_name(tl!("Filters"));
+                        .accessible_name(tl!("All types"));
+                    if let Some(Ok(page)) = &self.page {
+                        let count = if self.installed_only { self.installed.as_ref().map(Vec::len) } else { page.total };
+                        if let Some(count) = count {
+                            ui.small(fmt(tl!("{count} extensions"), &[("count", &count.to_string())]));
+                        }
+                    }
                 });
             }
         });
@@ -133,10 +188,18 @@ impl Extensions {
             }
             return;
         };
-        if self.filters_open {
+        if self.publisher.is_some() || [&self.host, &self.category, &self.kind, &self.filter].iter().any(|s| !s.is_empty()) {
             ui.horizontal_wrapped(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text(tl!("Filter extensions"))).accessible_name(tl!("Filter extensions"));
-                ui.checkbox(&mut self.official_only, tl!("ArtCraft"));
+                for value in [&mut self.host, &mut self.category, &mut self.kind, &mut self.filter] {
+                    if !value.is_empty() && ui.button(format!("{value} ×")).clicked() {
+                        value.clear();
+                    }
+                }
+                if let Some(official) = self.publisher
+                    && ui.button(format!("{} ×", if official { tl!("ArtCraft") } else { tl!("Community") })).clicked()
+                {
+                    self.publisher = None;
+                }
             });
         }
         ui.add_space(if self.installed_only { 20.0 } else { 16.0 });
@@ -146,7 +209,9 @@ impl Extensions {
             .iter()
             .filter(|p| {
                 (!self.installed_only || self.installed.as_ref().is_some_and(|ids| ids.contains(&p.path_slug)))
-                    && (!self.official_only || p.details.official)
+                    && self.publisher.is_none_or(|official| official == p.details.official)
+                    && (self.category.is_empty() || p.details.category.as_deref() == Some(self.category.as_str()))
+                    && (self.host.is_empty() || p.compatibility.iter().any(|c| c.host.eq_ignore_ascii_case(&self.host)))
                     && (self.kind.is_empty() || self.kind.eq_ignore_ascii_case(&p.details.kind))
                     && (p.name.to_lowercase().contains(&filter)
                         || p.namespace.display_name.to_lowercase().contains(&filter)
@@ -192,7 +257,19 @@ impl Extensions {
             }
             ui.spacing_mut().item_spacing.x = 20.0;
             let cols = ((ui.available_width() + 20.0) / 420.0).floor().clamp(1.0, 6.0) as usize;
-            let spotlight = visible.iter().copied().find(|item| filter.is_empty() && cols > 1 && item.details.featured);
+            let browsing = filter.is_empty() && self.host.is_empty() && self.kind.is_empty() && self.category.is_empty() && self.publisher.is_none();
+            let spotlight = if cols > 1 && browsing {
+                visible.iter().copied().find(|item| item.details.featured).or_else(|| {
+                    visible
+                        .iter()
+                        .copied()
+                        .filter_map(|item| item.details.rating_average.map(|score| (item, score)))
+                        .max_by(|a, b| a.1.total_cmp(&b.1))
+                        .map(|(item, _)| item)
+                })
+            } else {
+                None
+            };
             if let Some(spotlight) = spotlight {
                 ui.horizontal_top(|ui| {
                     let width = ui.available_width() - 20.0;
@@ -223,6 +300,8 @@ impl Extensions {
                         });
                     });
                 });
+            }
+            if cols > 1 && browsing {
                 ui.add_space(12.0);
                 let hosts: std::collections::BTreeSet<_> = visible.iter().flat_map(|p| p.compatibility.iter().map(|c| c.host.as_str())).collect();
                 if !hosts.is_empty() {
@@ -233,12 +312,13 @@ impl Extensions {
                         let tile = ((ui.available_width() + 12.0) / count as f32 - 12.0).clamp(108.0, 160.0);
                         for host in hosts.iter().take(8) {
                             let app = artcraft_launcher_core::SUITE.iter().find(|app| app.name.eq_ignore_ascii_case(host));
-                            let mut button = egui::Button::new(*host);
+                            let label = app.map_or(*host, |app| app.name);
+                            let mut button = egui::Button::new(label);
                             if let Some(image) = app.and_then(|app| crate::icons::app_image(ui.ctx(), app.id, true)) {
-                                button = egui::Button::image_and_text(image.fit_to_exact_size(egui::vec2(26.0, 26.0)), *host);
+                                button = egui::Button::image_and_text(image.fit_to_exact_size(egui::vec2(26.0, 26.0)), label);
                             }
                             if ui.add_sized([tile, 52.0], button.fill(t.surface).stroke(t.hairline())).clicked() {
-                                self.filter = host.to_string();
+                                self.host = host.to_string();
                             }
                         }
                     });
@@ -257,7 +337,7 @@ impl Extensions {
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     ui.strong(heading);
-                    if items.len() > cols && filter.is_empty() {
+                    if items.len() > cols && browsing {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.link(if *expanded { tl!("Show less") } else { tl!("View all") }).clicked() {
                                 *expanded = !*expanded;
@@ -265,7 +345,7 @@ impl Extensions {
                         });
                     }
                 });
-                let count = if *expanded || !filter.is_empty() { items.len() } else { items.len().min(cols) };
+                let count = if *expanded || !browsing { items.len() } else { items.len().min(cols) };
                 for row in items[..count].chunks(cols) {
                     ui.columns(cols, |cells| {
                         for (cell, item) in cells.iter_mut().zip(row) {
@@ -427,7 +507,7 @@ impl Extensions {
         let frame = egui::Frame::new().fill(t.surface).stroke(t.hairline()).inner_margin(egui::Margin::symmetric(23, 15)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.set_min_height(164.0);
-            widgets::hud(ui, tl!("Featured"), t.accent_ink);
+            widgets::hud(ui, if item.details.featured { tl!("Featured") } else { tl!("Top rated") }, t.accent_ink);
             ui.add_space(6.0);
             ui.label(egui::RichText::new(&item.name).size(20.0).strong());
             ui.label(&item.summary);
