@@ -211,6 +211,10 @@ pub struct LauncherUi {
     /// empty reports after it. Resume installs these instead of repeating their `chosen_installs`
     /// request; a new request by name clears the mark.
     named_pause_replaced: std::collections::HashSet<String>,
+    /// Apps with a request by name sent and not yet answered by its job (progress, an end, a
+    /// block, or a paused report with its tag). A paused report for another tag that arrives in
+    /// this window was made before the request and does not replace it.
+    awaiting_named_job: std::collections::HashSet<String>,
     pub(crate) chosen_retry_allowed: std::collections::HashMap<String, Option<bool>>,
     install_results: std::collections::HashSet<String>,
     download_again: std::collections::HashMap<String, u64>,
@@ -370,6 +374,7 @@ impl LauncherUi {
             version_before: None,
             chosen_installs: std::collections::HashMap::new(),
             named_pause_replaced: std::collections::HashSet::new(),
+            awaiting_named_job: std::collections::HashSet::new(),
             chosen_retry_allowed: std::collections::HashMap::new(),
             install_results: std::collections::HashSet::new(),
             download_again: std::collections::HashMap::new(),
@@ -762,6 +767,7 @@ impl LauncherUi {
         let command = Command::InstallChosen { app: id.to_string(), tag, fallback };
         self.chosen_retry_allowed.remove(id);
         self.named_pause_replaced.remove(id);
+        self.awaiting_named_job.insert(id.to_string());
         self.chosen_installs.insert(id.to_string(), command.clone());
         self.act_command(command);
     }
@@ -771,6 +777,7 @@ impl LauncherUi {
         match self.chosen_installs.get(id).filter(|_| !self.named_pause_replaced.contains(id)).cloned() {
             Some(command) => {
                 self.chosen_retry_allowed.remove(id);
+                self.awaiting_named_job.insert(id.to_string());
                 self.act_command(command);
             }
             None => self.install_app(id),
@@ -797,6 +804,7 @@ impl LauncherUi {
         failure: Option<artcraft_launcher_core::protocol::InstallFailure>,
     ) {
         self.install_results.insert(app.clone());
+        self.awaiting_named_job.remove(&app);
         // An ordinary install of the same release is not the named attempt.
         let named_attempt = named && matches!(self.chosen_installs.get(&app), Some(Command::InstallChosen { tag, .. }) if *tag == release.tag);
         // The blocker of a named attempt this ordinary one replaced goes with its request.
@@ -996,6 +1004,16 @@ impl LauncherUi {
                 false
             }
             Event::Paused { app, download, chosen } => {
+                // A report with another tag than the held request's, while that newer request waits
+                // for its job, was made before the request: the card and the request stay as they
+                // are until the job's own reports arrive.
+                if download.is_some()
+                    && self.awaiting_named_job.contains(&app)
+                    && let Some(tag) = &chosen
+                    && !matches!(self.chosen_installs.get(&app), Some(Command::InstallChosen { tag: held, .. }) if held == tag)
+                {
+                    return false;
+                }
                 // The download on display picks what Resume sends: one without a tag is resumed as
                 // an ordinary install, even when no download by name was shown before it. A paused
                 // job by name is recorded before the backend reports it, so its own report carries
@@ -1007,11 +1025,15 @@ impl LauncherUi {
                         self.named_pause_replaced.insert(app.clone());
                     }
                 }
+                // A report with the held request's tag answers it.
                 if download.is_some()
                     && let Some(tag) = chosen
-                    && !matches!(self.chosen_installs.get(&app), Some(Command::InstallChosen { tag: held, .. }) if *held == tag)
                 {
-                    self.chosen_installs.insert(app.clone(), Command::InstallChosen { app: app.clone(), tag, fallback: None });
+                    if matches!(self.chosen_installs.get(&app), Some(Command::InstallChosen { tag: held, .. }) if *held == tag) {
+                        self.awaiting_named_job.remove(&app);
+                    } else {
+                        self.chosen_installs.insert(app.clone(), Command::InstallChosen { app: app.clone(), tag, fallback: None });
+                    }
                 }
                 if let Some(e) = self.entry_mut(&app) {
                     e.paused = download;
@@ -1064,6 +1086,7 @@ impl LauncherUi {
             }
             Event::Blocked { app, failure } => {
                 self.install_results.insert(app.clone());
+                self.awaiting_named_job.remove(&app);
                 self.chosen_installs.remove(&app);
                 self.chosen_retry_allowed.remove(&app);
                 if let Some(e) = self.entry_mut(&app) {
@@ -1140,6 +1163,7 @@ impl LauncherUi {
 
     // Routes a job phase to the launcher's own slot or to the app card it belongs to.
     fn on_progress(&mut self, app: String, phase: JobPhase) {
+        self.awaiting_named_job.remove(&app);
         if app == artcraft_launcher_core::catalog::LAUNCHER_ID {
             self.launcher_job = Some(phase);
             if matches!(self.dialog, Some(Dialog::LauncherUpdate(_))) {
@@ -1168,9 +1192,13 @@ impl LauncherUi {
             e.interrupted = matches!(&result, Err(reason) if reason == artcraft_launcher_core::protocol::PAUSED_BY_CONNECTION);
         }
         let kept = self.entry(&app).is_some_and(|e| e.ready);
-        // A failed or paused named install keeps the selected release for the next attempt.
-        if self.install_results.remove(&app) && (result.is_ok() || matches!(&result, Err(error) if error == CANCELLED || error == INSTALL_CANCELLED))
-        {
+        self.awaiting_named_job.remove(&app);
+        // A failed or paused named install keeps the selected release for the next attempt. A
+        // cancellation that left a partial download on display (its deletion failed) keeps it too;
+        // a discard, a new request or an ordinary install replaces it later.
+        let canceled = matches!(&result, Err(error) if error == CANCELLED || error == INSTALL_CANCELLED);
+        let partial_left = canceled && self.entry(&app).is_some_and(|e| e.paused.is_some());
+        if self.install_results.remove(&app) && (result.is_ok() || canceled) && !partial_left {
             self.chosen_installs.remove(&app);
             self.chosen_retry_allowed.remove(&app);
         }
@@ -1921,6 +1949,38 @@ mod tests {
         ui.resume_app(app);
         ui.flush_actions();
         assert!(!sent.borrow().iter().any(|command| matches!(command, Command::InstallChosen { .. })), "{:?}", sent.borrow());
+    }
+
+    #[test]
+    fn a_late_report_for_an_earlier_request_keeps_the_newer_one() {
+        use artcraft_launcher_core::protocol::PausedDownload;
+
+        let (mut ui, _, _) = launcher();
+        let app = "photocraft";
+        ui.install_chosen(app, "v0.3.0".into(), Some("v0.2.0".into()));
+        ui.install_chosen(app, "v0.4.0".into(), Some("v0.5.0".into()));
+        let newer = ui.chosen_installs.get(app).cloned();
+        ui.handle(Event::Paused { app: app.into(), download: Some(PausedDownload { done: 7, total: 64, id: 1 }), chosen: Some("v0.3.0".into()) });
+        assert_eq!(ui.chosen_installs.get(app).cloned(), newer, "a late report replaced the newer request");
+        assert!(ui.entry(app).is_some_and(|e| e.paused.is_none()), "a late report showed the earlier download");
+    }
+
+    #[test]
+    fn a_canceled_download_that_stays_keeps_its_request_until_it_is_gone() {
+        use artcraft_launcher_core::protocol::PausedDownload;
+
+        let (mut ui, _, _) = launcher();
+        let app = "photocraft";
+        ui.install_chosen(app, "v0.4.0".into(), Some("v0.5.0".into()));
+        let held = ui.chosen_installs.get(app).cloned();
+        ui.install_results.insert(app.into());
+        // The partial could not be deleted, so it is still shown when the job ends.
+        ui.handle(Event::Paused { app: app.into(), download: Some(PausedDownload { done: 7, total: 64, id: 1 }), chosen: Some("v0.4.0".into()) });
+        ui.handle(Event::JobFinished { app: app.into(), result: Err(CANCELLED.into()) });
+        assert_eq!(ui.chosen_installs.get(app).cloned(), held, "a canceled download still shown lost its request");
+        // Another package format with no partial hides the download without deleting it.
+        ui.handle(Event::Paused { app: app.into(), download: None, chosen: None });
+        assert_eq!(ui.chosen_installs.get(app).cloned(), held, "a hidden download lost its request");
     }
 
     /// A named install that stops before downloading leaves the ordinary partial on display, with
