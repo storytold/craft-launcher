@@ -1305,14 +1305,18 @@ impl LauncherUi {
                                         && matches!(action, Primary::Open | Primary::Install | Primary::Update(_) | Primary::Unavailable(_));
                                     body.row(row_height, |mut row| {
                                         row.col(|ui| {
-                                            let row_rect = egui::Rect::from_x_y_ranges(left..=right, ui.max_rect().y_range());
-                                            self.pin_drop_target(
-                                                ui,
-                                                id,
-                                                row_rect,
-                                                ui.clip_rect().with_min_x(left).with_max_x(right),
-                                                PinDropAxis::Vertical,
-                                            );
+                                            // A row cannot move between sections, so only its own section takes it.
+                                            let from_installed = self.pin_dragging.as_ref().is_some_and(|(from, _)| self.is_installed(from));
+                                            if installed == from_installed {
+                                                let row_rect = egui::Rect::from_x_y_ranges(left..=right, ui.max_rect().y_range());
+                                                self.pin_drop_target(
+                                                    ui,
+                                                    id,
+                                                    row_rect,
+                                                    ui.clip_rect().with_min_x(left).with_max_x(right),
+                                                    PinDropAxis::Vertical,
+                                                );
+                                            }
                                             if let Some(icon) = crate::icons::app_image(ui.ctx(), id, true) {
                                                 ui.add(icon.fit_to_exact_size(vec2(32.0, 32.0)));
                                                 ui.add_space(12.0);

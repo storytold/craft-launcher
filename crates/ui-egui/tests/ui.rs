@@ -2507,6 +2507,63 @@ fn pin_drag_accepts_the_table_grip_column() {
 }
 
 #[test]
+/// The wide table (a window 1200 points or wider) also reorders pinned apps by dragging a grip
+/// onto another pinned row.
+fn pin_drag_reorders_rows_in_the_wide_table() {
+    let (mut h, _) = harness(ViewMode::Table, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1300.0, 1200.0));
+    h.run_steps(6);
+    h.state_mut().as_mut().unwrap().settings.pinned = vec!["photocraft".into(), "lightcraft".into(), "wordcraft".into()];
+    h.run_steps(4);
+    h.get_by_label("Installed");
+    let from = h.get_by_label("Reorder PhotoCraft").rect().center();
+    let target = h.get_by_label("Reorder WordCraft").rect();
+    h.hover_at(from);
+    h.run_steps(2);
+    h.drag_at(from);
+    h.run_steps(2);
+    h.hover_at(from + egui::vec2(0.0, -8.0));
+    h.run_steps(2);
+    assert!(h.state().as_ref().unwrap().pin_dragging_for_test());
+    // Release in the lower half of WordCraft's row, on its grip.
+    h.drop_at(egui::pos2(target.center().x, target.bottom() - 2.0));
+    h.run_steps(2);
+    assert_eq!(h.state().as_ref().unwrap().settings.pinned, ["lightcraft", "wordcraft", "photocraft"]);
+    assert!(!h.state().as_ref().unwrap().pin_dragging_for_test());
+}
+
+#[test]
+/// A wide-table row cannot move between the Installed and Not installed sections, so a drop on the
+/// other section leaves the pins as they were, while a drop within Not installed reorders them.
+fn pin_drag_in_the_wide_table_stays_within_its_section() {
+    for (pins, from, onto, expected) in [
+        (["photocraft", "pdfcraft"], "PhotoCraft", "PdfCraft", ["photocraft", "pdfcraft"]),
+        (["pdfcraft", "photocraft"], "PdfCraft", "PhotoCraft", ["pdfcraft", "photocraft"]),
+        (["pdfcraft", "cadcraft"], "PdfCraft", "CADCraft", ["cadcraft", "pdfcraft"]),
+    ] {
+        let (mut h, _) = harness(ViewMode::Table, egui::Theme::Dark, true);
+        h.set_size(egui::vec2(1300.0, 1200.0));
+        h.run_steps(6);
+        let pins: Vec<String> = pins.iter().map(|p| p.to_string()).collect();
+        h.state_mut().as_mut().unwrap().settings.pinned = pins;
+        h.run_steps(4);
+        let start = h.get_by_label(&format!("Reorder {from}")).rect().center();
+        let target = h.get_by_label(&format!("Reorder {onto}")).rect();
+        h.hover_at(start);
+        h.run_steps(2);
+        h.drag_at(start);
+        h.run_steps(2);
+        h.hover_at(start + egui::vec2(0.0, -8.0));
+        h.run_steps(2);
+        assert!(h.state().as_ref().unwrap().pin_dragging_for_test(), "{from}: grip starts drag");
+        h.drop_at(egui::pos2(target.center().x, target.bottom() - 2.0));
+        h.run_steps(2);
+        assert_eq!(h.state().as_ref().unwrap().settings.pinned, expected, "{from} dropped on {onto}");
+        assert!(!h.state().as_ref().unwrap().pin_dragging_for_test());
+    }
+}
+
+#[test]
 /// The card pin button pins without opening the … menu, then offers Unpin {name}.
 fn pin_toggle_button_pins_and_unpins() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
