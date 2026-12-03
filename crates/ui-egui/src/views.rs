@@ -670,6 +670,9 @@ impl LauncherUi {
             self.search_focused = false;
             self.search_index = 0;
         }
+        if selected.is_some() {
+            self.nightly.active = false;
+        }
         match selected {
             Some(Hit::App(id)) => {
                 self.set_page(Page::Apps);
