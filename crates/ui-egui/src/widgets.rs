@@ -670,6 +670,24 @@ pub(crate) fn cells_with_focus<T: PartialEq + Copy>(
     focus_selected: bool,
     sizes: &[egui::Vec2],
 ) -> bool {
+    cells_styled(ui, value, options, gap, focus_selected, sizes, true)
+}
+
+/// Like [`cells`] at fixed `sizes`, the chosen cell marked by its fill alone, with no accent
+/// underline (the details card's tabs, Jeremy's mockup 03/12).
+pub(crate) fn cells_filled<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, Cell<'_>)], sizes: &[egui::Vec2]) -> bool {
+    cells_styled(ui, value, options, 0.0, false, sizes, false)
+}
+
+fn cells_styled<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    value: &mut T,
+    options: &[(T, Cell<'_>)],
+    gap: f32,
+    focus_selected: bool,
+    sizes: &[egui::Vec2],
+    underline: bool,
+) -> bool {
     let t = Tokens::get(ui.ctx());
     let mut changed = false;
     // In a right-to-left parent the row fills from the right: keep the options' order.
@@ -682,7 +700,7 @@ pub(crate) fn cells_with_focus<T: PartialEq + Copy>(
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
         for (index, (opt, cell)) in ordered {
-            let (rect, chosen) = paint_cell(ui, value, opt, cell, &t, focus_selected, sizes.get(index).copied());
+            let (rect, chosen) = paint_cell(ui, value, opt, cell, &t, (focus_selected, underline), sizes.get(index).copied());
             changed |= chosen;
             rects.push(rect);
         }
@@ -712,7 +730,7 @@ fn paint_cell<T: PartialEq + Copy>(
     opt: &T,
     cell: &Cell<'_>,
     t: &Tokens,
-    focus_selected: bool,
+    (focus_selected, underline): (bool, bool),
     minimum: Option<egui::Vec2>,
 ) -> (Rect, bool) {
     let mut changed = false;
@@ -743,7 +761,7 @@ fn paint_cell<T: PartialEq + Copy>(
         (false, false) => (t.sunken, t.muted),
     };
     ui.painter().rect_filled(rect, CornerRadius::ZERO, fill);
-    if on {
+    if on && underline {
         ui.painter().rect_filled(rect.with_min_y(rect.bottom() - 2.0).shrink2(vec2(1.0, 0.0)), CornerRadius::ZERO, t.accent);
     }
     paint_focus(ui, &resp, t);

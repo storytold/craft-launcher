@@ -676,3 +676,14 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студія вінілу, тр
 	{count} extensions	{count} extensions
 	By {name}	Від {name}
 	Current Version	Встановлена версія
+	Release	Release
+	App size	App size
+	Beta	Beta
+	Support	Support
+	Source code	Source code
+	App website	App website
+	Release history	Release history
+	What's new in {version}	What's new in {version}
+	Released {date} · {channel}	Released {date} · {channel}
+	Installing {version} keeps it pinned.	Installing {version} keeps it pinned.
+	Files saved by a newer version may not open in an older one.	Files saved by a newer version may not open in an older one.

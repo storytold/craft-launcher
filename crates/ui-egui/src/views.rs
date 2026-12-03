@@ -1931,6 +1931,43 @@ impl LauncherUi {
         self.menu(ui, entry, status, place.links_in_menu(), place.allows_reorder());
     }
 
+    /// The wide details header's actions (Jeremy's mockup, 03/12), in a right-to-left `ui`: plain
+    /// buttons 10 px apart, an update as "Open" then "Update to X" side by side rather than one
+    /// split button, and no pin or ⋯ (the Manage tab has them, [`Self::pin_and_menu`]).
+    pub(crate) fn hero_actions(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus) {
+        let id = entry.app.id;
+        ui.spacing_mut().item_spacing.x = 10.0;
+        let primary = self.primary_action(entry, status);
+        if matches!(primary, Primary::Retry(..) | Primary::Update(_))
+            && let Some(update) = UpdateLabels::of(primary)
+        {
+            // Right to left: the update at the right, Open before it.
+            let resp = widgets::button(ui, &update.label, Kind::Primary, 128.0);
+            let resp = match update.tip {
+                Some(tip) => resp.on_hover_text(tip),
+                None => resp,
+            };
+            if self.size_hint(resp, entry).clicked() {
+                self.install_app(id);
+            }
+            if let Some((_, about)) = open_labels(entry, status)
+                && widgets::labelled_button(ui, tl!("Open"), &about, Kind::Secondary, 117.0).on_hover_text(&about).clicked()
+            {
+                self.launch_app(id);
+            }
+            return;
+        }
+        self.primary_button(ui, entry, id, status, 117.0, Place::Details);
+    }
+
+    /// The pin toggle and the ⋯ menu (with the app's links), for the details card's Manage tab.
+    pub(crate) fn pin_and_menu(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus) {
+        if !self.settings.hidden.contains(entry.app.id) {
+            self.pin_toggle_button(ui, entry);
+        }
+        self.menu(ui, entry, status, true, false);
+    }
+
     /// The room a pin grip takes: one square and a gap while the list shows a pinned app (they come
     /// first), else none.
     fn grip_w(&self, ui: &Ui, ids: &[&'static str]) -> f32 {

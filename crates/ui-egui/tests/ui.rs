@@ -4245,6 +4245,52 @@ fn the_details_scroll_bar_runs_down_the_card_edge_from_its_top() {
 }
 
 #[test]
+/// The wide details card follows Jeremy's mockup (03/12): the close button alone at the top, plain
+/// Open and Update buttons, the website, source and support links in a footer bar under the page,
+/// and the pin and ⋯ menu moved to the Manage tab so they stay reachable.
+fn the_wide_details_card_keeps_its_header_plain_and_its_links_in_a_footer() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1600.0, 1000.0));
+    h.run_steps(8);
+    h.get_by_label("PhotoCraft details").click();
+    h.run_steps(30);
+    let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft");
+    for gone in ["Next app", "Previous app", "Pin PhotoCraft to top", "More actions for PhotoCraft", "Website ↗"] {
+        assert!(dialog.query_by_label(gone).is_none(), "{gone} is not on the wide card's Overview");
+    }
+    // Named in full ("Open 0.4.1 …"), it reads just "Open".
+    let open = dialog.get_by(|n| n.role() == egui::accesskit::Role::Button && n.label().is_some_and(|l| l.starts_with("Open"))).rect();
+    let update = dialog.get_by_role_and_label(egui::accesskit::Role::Button, "Update to 0.5.0").rect();
+    assert!(update.left() >= open.right() + 8.0, "two buttons apart: {open:?} {update:?}");
+    let close = dialog.get_by_label("Close (Esc)").rect();
+    let support = dialog.get_by_role_and_label(egui::accesskit::Role::Button, "Support").rect();
+    let website = dialog.get_by_role_and_label(egui::accesskit::Role::Button, "App website").rect();
+    dialog.get_by_role_and_label(egui::accesskit::Role::Button, "Source code");
+    assert!((support.center().y - website.center().y).abs() < 2.0 && support.top() > open.bottom(), "one footer row");
+    assert!(support.right() > website.right() && support.right() <= close.right() + 8.0, "Support at the right");
+    dialog.get_by_label("Manage").click();
+    h.run_steps(6);
+    let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft");
+    dialog.get_by_label("Pin PhotoCraft to top");
+    dialog.get_by_label("More actions for PhotoCraft");
+    // A pinned version says what that means, and Release history opens the notes.
+    assert!(h.query_by_label_contains("keeps it pinned").is_none());
+    h.state_mut()
+        .as_mut()
+        .unwrap()
+        .settings
+        .versions
+        .insert("photocraft".into(), artcraft_launcher_core::protocol::VersionTrack::Pinned("0.4.0".into()));
+    h.get_by_label("Overview").click();
+    h.run_steps(6);
+    h.get_by_label("Installing 0.4.0 keeps it pinned.");
+    h.get_by_label("Files saved by a newer version may not open in an older one.");
+    h.get_by_label("Release history").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Installing 0.4.0 keeps it pinned.").is_none(), "the notes tab is showing");
+}
+
+#[test]
 /// On the wide details page "Choose version" is one row like the facts above it: the label at the
 /// left, a dropdown only as wide as its version at the right (Jeremy's mockup, 03/12).
 fn the_details_version_dropdown_is_compact_and_beside_its_label() {
@@ -4258,10 +4304,10 @@ fn the_details_version_dropdown_is_compact_and_beside_its_label() {
     h.run_steps(4);
     let combo = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Choose version").rect();
     let label = h.get_by_role_and_label(egui::accesskit::Role::Label, "Choose version").rect();
-    let released = h.get_by_role_and_label(egui::accesskit::Role::Label, "Released").rect();
+    let release = h.get_by_role_and_label(egui::accesskit::Role::Label, "Release").rect();
     assert!((combo.center().y - label.center().y).abs() < 4.0, "one row: {combo:?} vs {label:?}");
     assert!(combo.left() > label.right() + 40.0, "the dropdown sits at the right: {combo:?} vs {label:?}");
-    assert!(combo.width() < (combo.right() - released.left()) / 2.0, "the dropdown is compact, not column-wide: {combo:?}");
+    assert!(combo.width() < (combo.right() - release.left()) / 2.0, "the dropdown is compact, not column-wide: {combo:?}");
 }
 
 #[test]

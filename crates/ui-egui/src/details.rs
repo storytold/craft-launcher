@@ -223,7 +223,7 @@ impl LauncherUi {
                     // Clear of the scroll bar, which the header is drawn over.
                     let header = Rect::from_min_size(pos2(interior.left(), top), vec2((interior.width() - gutter).max(1.0), 0.0));
                     let fold = fixed.then(|| crate::details_collapse::Fold::new(ui, header, offset, entry.job.is_some()));
-                    let footer = if fixed { 72.0 } else { 0.0 };
+                    let footer = if fixed { crate::details_wide::FOOTER_H } else { 0.0 };
                     // The scroll area starts at the card's top in both layouts, so its bar runs
                     // from just under the top border.
                     egui::ScrollArea::vertical()
@@ -247,12 +247,19 @@ impl LauncherUi {
                             egui::Frame::new().inner_margin(Margin::same(PAD as i8)).show(ui, |ui| {
                                 use DetailTab::*;
                                 let tabs = [(Overview, tl!("Overview")), (Notes, tl!("Release notes")), (Manage, tl!("Manage"))];
+                                let tabs = tabs.map(|(tab, label)| (tab, widgets::Cell { label, tip: label, count: None }));
                                 ui.horizontal_wrapped(|ui| {
-                                    widgets::cells(
-                                        ui,
-                                        &mut self.detail_tab,
-                                        &tabs.map(|(tab, label)| (tab, widgets::Cell { label, tip: label, count: None })),
-                                    );
+                                    if crate::details_wide::mockup_layout(ui.ctx()) {
+                                        // The mockup marks the chosen tab by its lighter fill alone.
+                                        widgets::cells_filled(
+                                            ui,
+                                            &mut self.detail_tab,
+                                            &tabs,
+                                            &[vec2(104.0, 34.0), vec2(133.0, 34.0), vec2(93.0, 34.0)],
+                                        );
+                                    } else {
+                                        widgets::cells(ui, &mut self.detail_tab, &tabs);
+                                    }
                                 });
                                 ui.add_space(16.0);
                                 match self.detail_tab {
@@ -265,7 +272,9 @@ impl LauncherUi {
                                 }
                             });
                         });
-                    if fixed {
+                    if fixed && crate::details_wide::mockup_layout(ctx) {
+                        self.details_footer(ui, entry.app, t);
+                    } else if fixed {
                         egui::Frame::new().inner_margin(Margin::symmetric(24, 12)).show(ui, |ui| link_buttons(ui, entry.app));
                     }
                     if let Some(fold) = &fold {
@@ -302,6 +311,13 @@ impl LauncherUi {
 
     fn detail_management(&mut self, ui: &mut Ui, entry: &AppEntry) {
         let id = entry.app.id;
+        // The wide header has no pin or ⋯ button (Jeremy's mockup, 03/12): they are here instead,
+        // the menu with the website, repository and releases links too.
+        if crate::details_wide::mockup_layout(ui.ctx()) {
+            let status = entry.status(self.platform, self.caps.manage_apps);
+            ui.horizontal(|ui| self.pin_and_menu(ui, entry, &status));
+            ui.add_space(8.0);
+        }
         if widgets::button(ui, tl!("Choose version"), Kind::Secondary, 0.0).clicked() {
             self.open_versions(id);
         }
@@ -320,58 +336,12 @@ impl LauncherUi {
     /// and stacked when it isn't.
     fn details_body(&mut self, ui: &mut Ui, entry: &AppEntry, details: &AppDetails, wide: bool, t: &Tokens) {
         ui.set_width(ui.available_width());
-        if wide && ui.ctx().content_rect().width() >= 1200.0 {
-            let width = ui.available_width();
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 24.0;
-                ui.vertical(|ui| {
-                    ui.set_width((width * 0.62).floor());
-                    ui.spacing_mut().item_spacing.y = 14.0;
-                    ui.label(widgets::heading(tl!("About this app"), 16.0, t.ink));
-                    for paragraph in details.paragraphs() {
-                        ui.add(egui::Label::new(RichText::new(tr_ctx(current(), entry.app.id, paragraph)).color(t.muted)).wrap());
-                    }
-                    if let Some(release) = entry.release() {
-                        ui.add_space(8.0);
-                        ui.label(widgets::heading(&format!("{} · {}", tl!("Release notes"), release.version_label()), 16.0, t.ink));
-                        if let Some(at) = release.published_at {
-                            ui.small(date_text(at));
-                        }
-                        crate::notes::show_in_details(ui, &release.notes);
-                    }
-                });
-                ui.vertical(|ui| {
-                    ui.set_width((width * 0.38 - 24.0).floor());
-                    ui.spacing_mut().item_spacing.y = 12.0;
-                    ui.label(widgets::heading(tl!("Installation"), 16.0, t.ink));
-                    let size = self.backend.download_size(entry.app.id).map(|(_, bytes)| widgets::human_bytes(bytes));
-                    let date = entry.release().and_then(|r| r.published_at).map(date_text);
-                    for (label, value) in [
-                        (tl!("Installed version"), entry.installed_label()),
-                        (tl!("Latest version"), entry.latest_label()),
-                        (tl!("Released"), date),
-                        (tl!("Download"), size),
-                    ] {
-                        if let Some(value) = value {
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new(label).color(t.muted));
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(value));
-                            });
-                        }
-                    }
-                    self.request_versions(entry.app.id);
-                    // One row like the facts above: the label left, a compact dropdown right
-                    // (Jeremy's mockup, 03/12).
-                    ui.horizontal(|ui| {
-                        let label = ui.label(RichText::new(tl!("Choose version")).color(t.muted));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            self.version_combo_compact(ui, entry.app.id, entry.app, label.id);
-                        });
-                    });
-                });
-            });
+        if wide && crate::details_wide::mockup_layout(ui.ctx()) {
+            self.wide_overview(ui, entry, details, t);
             ui.add_space(20.0);
-            features(ui, details, entry.app, t);
+            // A plain heading like the others on this layout, not the numbered eyebrow.
+            ui.label(widgets::heading(tl!("Features"), 16.0, t.ink));
+            feature_boxes(ui, details, entry.app, t);
             if !details.shots.is_empty() {
                 self.gallery(ui, details, t, rgb(entry.app.color));
             }
@@ -547,8 +517,15 @@ impl LauncherUi {
             text.label(tr_ctx(current(), entry.app.id, entry.app.tagline));
             text.small(crate::i18n::fmt(tl!("by {name}"), &[("name", entry.app.publisher)]));
             let action = Rect::from_min_size(area.right_bottom() - vec2(340.0, 76.0), vec2(312.0, 36.0));
-            let mut actions = ui.new_child(egui::UiBuilder::new().max_rect(action).layout(egui::Layout::left_to_right(egui::Align::Center)));
-            self.actions_in(&mut actions, entry, &status, action.width(), crate::views::Place::Details);
+            if entry.job.is_none() && entry.paused.is_none() {
+                // Plain buttons at the right, 10 px apart, with no pin or ⋯ (they are in Manage).
+                let action = action.with_min_x(area.left() + 28.0);
+                let mut actions = ui.new_child(egui::UiBuilder::new().max_rect(action).layout(egui::Layout::right_to_left(egui::Align::Center)));
+                self.hero_actions(&mut actions, entry, &status);
+            } else {
+                let mut actions = ui.new_child(egui::UiBuilder::new().max_rect(action).layout(egui::Layout::left_to_right(egui::Align::Center)));
+                self.actions_in(&mut actions, entry, &status, action.width(), crate::views::Place::Details);
+            }
             if let Some(f) = entry.transfer_progress() {
                 ui.painter().rect_filled(
                     Rect::from_min_size(area.left_bottom() - vec2(0.0, 2.0), vec2(f * area.width(), 2.0)),
@@ -580,6 +557,9 @@ impl LauncherUi {
     /// The close button and the previous / next pair, right-aligned in the hero's top row.
     pub(crate) fn hero_top_row(&mut self, ui: &mut Ui, around: (Option<&str>, Option<&str>), t: &Tokens) {
         // Right to left: next, then previous, so they read as a pair before the close.
+        // The wide card has the close button alone (Jeremy's mockup, 03/12): no keyboard shortcut
+        // moves between apps, so the arrows stay on narrower cards.
+        let around = if crate::details_wide::mockup_layout(ui.ctx()) { (None, None) } else { around };
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if widgets::glyph_button(ui, Glyph::Close, tl!("Close (Esc)")).clicked() {
                 self.detail = None;
@@ -882,6 +862,11 @@ fn link_buttons(ui: &mut Ui, app: &CraftApp) {
 fn features(ui: &mut Ui, details: &AppDetails, app: &CraftApp, t: &Tokens) {
     widgets::eyebrow(ui, "01", tl!("Features"));
     ui.add_space(4.0);
+    feature_boxes(ui, details, app, t);
+}
+
+/// The feature cells, one hairline box each.
+fn feature_boxes(ui: &mut Ui, details: &AppDetails, app: &CraftApp, t: &Tokens) {
     for (i, f) in details.features.iter().enumerate() {
         egui::Frame::new().stroke(t.hairline()).inner_margin(theme::BOX_MARGIN).show(ui, |ui| {
             ui.set_width(ui.available_width());
