@@ -3824,27 +3824,55 @@ impl NativeBackend {
             answer(&self.shared, app, false);
             return;
         }
-        let planning = self.shared.planning.lock().unwrap_or_else(PoisonError::into_inner);
-        let process = self.shared.lifecycle.jobs.lock().unwrap_or_else(PoisonError::into_inner);
-        let jobs = self.shared.jobs.lock().unwrap_or_else(PoisonError::into_inner);
-        if jobs.contains_key(&app) || process.contains_key(&self.shared.job_key(&app)) || self.shared.job_revision(&app) != generation {
+        // A report probing the Flatpak host holds `planning` for up to 3 s, so the deletion runs on
+        // a worker: the generation and job checks happen there, under the same locks.
+        let (shared, paths, platform, options, spawn) = (self.shared.clone(), self.paths.clone(), self.platform, self.options(), self.spawn.clone());
+        (self.spawn)(Box::new(move || discard_planned(shared, paths, platform, &options, &spawn, app, discard, reported, generation)));
+    }
+}
+
+/// The Stable channel's part of [`NativeBackend::cancel_or_discard`], run on a worker thread:
+/// deletes the download on display (`reported`, else the planned one), answers a `Discard`, and
+/// starts another worker that reports what remains.
+#[allow(clippy::too_many_arguments)]
+fn discard_planned(
+    shared: Arc<Shared>,
+    paths: Paths,
+    platform: Option<Platform>,
+    options: &BackendOptions,
+    spawn: &Spawn,
+    app: String,
+    discard: Option<u64>,
+    reported: Option<(std::path::PathBuf, u64)>,
+    generation: u64,
+) {
+    let answer = |app: String, deleted: bool| {
+        if let Some(download) = discard {
+            shared.emit(Event::DownloadDiscarded { app, download, deleted });
+        }
+    };
+    {
+        let planning = shared.planning.lock().unwrap_or_else(PoisonError::into_inner);
+        let process = shared.lifecycle.jobs.lock().unwrap_or_else(PoisonError::into_inner);
+        let jobs = shared.jobs.lock().unwrap_or_else(PoisonError::into_inner);
+        if jobs.contains_key(&app) || process.contains_key(&shared.job_key(&app)) || shared.job_revision(&app) != generation {
             drop(jobs);
             drop(process);
             drop(planning);
-            answer(&self.shared, app, false);
+            answer(app, false);
             return;
         }
         let shown = reported.or_else(|| {
             let def = CraftApp::by_id(&app)?;
-            let ((dest, _, size), _) = planned_download_from(def, &self.shared, &self.paths, self.platform, &self.options())?;
+            let ((dest, _, size), _) = planned_download_from(def, &shared, &paths, platform, options)?;
             Some((dest, size))
         });
         if let Some(file) = &shown {
             discard_shown(&file.0, file.1, discard.is_some());
             if discard.is_some() {
-                self.shared.forget_shown_download(&app, file);
+                shared.forget_shown_download(&app, file);
             } else {
-                self.shared.forget_shown(&app, &file.0);
+                shared.forget_shown(&app, &file.0);
             }
         }
         let deleted = shown
@@ -3854,7 +3882,7 @@ impl NativeBackend {
         // download and the file and its partial file are both gone. When deleting failed, the
         // record stays and the next report shows that download again.
         let named = {
-            let mut paused = self.shared.paused_named.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut paused = shared.paused_named.lock().unwrap_or_else(PoisonError::into_inner);
             let matched =
                 paused.get(&app).is_some_and(|record| shown.as_ref().is_some_and(|(file, size)| *file == record.file && *size == record.size));
             if matched && deleted {
@@ -3864,20 +3892,22 @@ impl NativeBackend {
         };
         if named {
             if deleted {
-                self.shared.invalidate_download_size(&app);
+                shared.invalidate_download_size(&app);
             }
         } else {
             // A report already queued for the deleted file must not show it again; a fresh one
             // puts back the planned download's size.
-            self.shared.invalidate_download_size(&app);
-            self.shared.emit(Event::Paused { app: app.clone(), download: None, chosen: None });
-            self.shared.emit(Event::ReadyToInstall { app: app.clone(), ready: false, id: 0 });
+            shared.invalidate_download_size(&app);
+            shared.emit(Event::Paused { app: app.clone(), download: None, chosen: None });
+            shared.emit(Event::ReadyToInstall { app: app.clone(), ready: false, id: 0 });
         }
-        answer(&self.shared, app.clone(), deleted);
+        answer(app.clone(), deleted);
         drop(jobs);
         drop(process);
         drop(planning);
-        report_again(&app);
+    }
+    if let Some(def) = CraftApp::by_id(&app) {
+        spawn(Box::new(move || report_partial(def, &shared, &paths, platform)));
     }
 }
 
@@ -6439,6 +6469,8 @@ prerelease = true
         backend.spawn = Arc::new(move |work| sent.send(work).unwrap());
 
         backend.send(Command::Cancel { app: APP.into() });
+        assert!(http::part_path(&named, 64).exists(), "the sending thread deleted the download");
+        received.try_recv().unwrap()();
         assert!(backend.poll().is_empty());
         assert!(backend.shared.paused_named.lock().unwrap().is_empty());
         assert!(!http::part_path(&named, 64).exists());
@@ -6473,6 +6505,7 @@ prerelease = true
         });
 
         backend.send(Command::Cancel { app: APP.into() });
+        received.try_recv().unwrap()();
 
         assert!(partial.is_dir());
         std::fs::remove_dir(&partial).unwrap();
@@ -6499,6 +6532,7 @@ prerelease = true
         assert!(other.exists());
         report_partial(CraftApp::by_id(APP).unwrap(), &backend.shared, &backend.paths, backend.platform);
         assert!(backend.poll().iter().any(|event| matches!(event, Event::Paused { app, download: Some(_), .. } if app == APP)));
+        backend.spawn = Arc::new(|work| work());
         backend.send(Command::Cancel { app: APP.into() });
         assert!(!http::part_path(&named, 64).exists());
         assert!(other.exists());
@@ -6815,6 +6849,46 @@ prerelease = true
         backend.send(Command::Discard { app: APP.into(), download: id });
         assert!(file.exists());
         assert_eq!(answers(&mut backend), [(APP.to_string(), id, false)], "a stale number is answered as kept");
+    }
+
+    /// A report probing the host holds `planning`, so a discard sent from the UI thread leaves the
+    /// deletion to a worker and returns at once.
+    #[test]
+    fn a_discard_deletes_on_a_worker_not_the_sending_thread() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        type Work = Box<dyn FnOnce() + Send>;
+        let queued: Arc<Mutex<Vec<Work>>> = Arc::default();
+        let queue = queued.clone();
+        backend.spawn = Arc::new(move |work| queue.lock().unwrap().push(work));
+        let file = dir.path().join("kept.msi");
+        std::fs::write(&file, b"kept").unwrap();
+        let revision = backend.shared.download_revision(APP);
+        assert!(backend.shared.report_download(APP, revision, DownloadReport { target: Some((file.clone(), 4)), ready: true, ..Default::default() }));
+        let id = backend.shared.download_sizes.lock().unwrap()[APP].shown.back().unwrap().0;
+        backend.poll();
+
+        backend.send(Command::Discard { app: APP.into(), download: id });
+
+        assert!(file.exists(), "the sending thread deleted the download");
+        let work: Vec<_> = std::mem::take(&mut *queued.lock().unwrap());
+        assert!(!work.is_empty(), "no worker was started for the discard");
+        for work in work {
+            work();
+        }
+        assert!(!file.exists(), "the worker kept the download");
+        let answers: Vec<_> = backend
+            .poll()
+            .into_iter()
+            .filter_map(|event| match event {
+                Event::DownloadDiscarded { app, download, deleted } => Some((app, download, deleted)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(answers, [(APP.to_string(), id, true)]);
     }
 
     #[test]
@@ -7245,6 +7319,7 @@ prerelease = true
         let dest = keep_file(&backend);
         assert_eq!(ready(&mut backend), Some(true));
 
+        backend.spawn = Arc::new(|work| work());
         backend.send(Command::Cancel { app: APP.to_string() });
         assert!(!dest.exists());
         assert_eq!(last_ready(backend.poll()), Some(false));

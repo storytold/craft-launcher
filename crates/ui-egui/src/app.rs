@@ -207,16 +207,17 @@ pub struct LauncherUi {
     /// The `InstallChosen` last sent for an app, while its job runs, pauses, or waits for retry, so
     /// Resume asks for the same release by name again rather than the track's.
     pub(crate) chosen_installs: std::collections::HashMap<String, Command>,
-    /// Apps whose paused download by name was replaced by an ordinary one: an [`Event::Paused`]
-    /// without a tag followed one with a tag, with or without empty reports between them. Resume
-    /// installs these instead of repeating their `chosen_installs` request.
+    /// Apps whose last [`Event::Paused`] with a download showed one without a tag, with or without
+    /// empty reports after it. Resume installs these instead of repeating their `chosen_installs`
+    /// request; a new request by name clears the mark.
     named_pause_replaced: std::collections::HashSet<String>,
-    /// Apps whose last [`Event::Paused`] with a download showed a download by name. An empty
-    /// report keeps the mark; a new request by name clears it.
-    paused_named: std::collections::HashSet<String>,
     pub(crate) chosen_retry_allowed: std::collections::HashMap<String, Option<bool>>,
     install_results: std::collections::HashSet<String>,
     download_again: std::collections::HashMap<String, u64>,
+    /// The download the card's Discard asked the backend to delete, per app, with the
+    /// `chosen_installs` request held at the click. That request is forgotten only when the answer
+    /// says the download was deleted and the app still holds it. Resume waits for the answer.
+    pub(crate) discarding: std::collections::HashMap<String, (u64, Option<Command>)>,
     /// The launcher's own update, while it downloads and installs.
     pub(crate) launcher_job: Option<artcraft_launcher_core::protocol::JobPhase>,
     /// The new launcher is in place: quit so it can start.
@@ -369,10 +370,10 @@ impl LauncherUi {
             version_before: None,
             chosen_installs: std::collections::HashMap::new(),
             named_pause_replaced: std::collections::HashSet::new(),
-            paused_named: std::collections::HashSet::new(),
             chosen_retry_allowed: std::collections::HashMap::new(),
             install_results: std::collections::HashSet::new(),
             download_again: std::collections::HashMap::new(),
+            discarding: std::collections::HashMap::new(),
             launcher_job: None,
             restart_requested: false,
             announcements: Vec::new(),
@@ -760,7 +761,6 @@ impl LauncherUi {
     pub(crate) fn install_chosen(&mut self, id: &str, tag: String, fallback: Option<String>) {
         let command = Command::InstallChosen { app: id.to_string(), tag, fallback };
         self.chosen_retry_allowed.remove(id);
-        self.paused_named.remove(id);
         self.named_pause_replaced.remove(id);
         self.chosen_installs.insert(id.to_string(), command.clone());
         self.act_command(command);
@@ -943,20 +943,16 @@ impl LauncherUi {
                 false
             }
             Event::Paused { app, download, chosen } => {
-                // An empty report (another track with no partial) keeps both marks, so an ordinary
-                // download shown after it still replaces the download by name. A repeated untagged
-                // report keeps the replacement.
-                match (download.is_some(), chosen.is_some()) {
-                    (true, true) => {
-                        self.paused_named.insert(app.clone());
+                // The download on display picks what Resume sends: one without a tag is resumed as
+                // an ordinary install, even when no download by name was shown before it. A paused
+                // job by name is recorded before the backend reports it, so its own report carries
+                // the tag. An empty report (another track with no partial) keeps the mark.
+                if download.is_some() {
+                    if chosen.is_some() {
                         self.named_pause_replaced.remove(&app);
+                    } else {
+                        self.named_pause_replaced.insert(app.clone());
                     }
-                    (true, false) => {
-                        if self.paused_named.remove(&app) {
-                            self.named_pause_replaced.insert(app.clone());
-                        }
-                    }
-                    (false, _) => {}
                 }
                 if download.is_some()
                     && let Some(tag) = chosen
@@ -982,6 +978,16 @@ impl LauncherUi {
             // A discard that left the download in place ends the wait without installing and says
             // so; the card shows what is there now, and "Download again" can be clicked again.
             Event::DownloadDiscarded { app, download, deleted } => {
+                // A kept download keeps the request by name, with its approved fallback, for Resume.
+                if self.discarding.get(&app).is_some_and(|(pending, _)| *pending == download)
+                    && let Some((_, held)) = self.discarding.remove(&app)
+                {
+                    if !deleted {
+                        self.toast(tl!("The download couldn't be discarded. Try again."), true);
+                    } else if held.is_some() && self.chosen_installs.get(&app) == held.as_ref() {
+                        self.chosen_installs.remove(&app);
+                    }
+                }
                 if self.download_again.get(&app) == Some(&download) {
                     self.download_again.remove(&app);
                     if deleted {
@@ -1878,6 +1884,51 @@ mod tests {
         ui.resume_app(app);
         ui.flush_actions();
         assert!(!sent.borrow().iter().any(|command| matches!(command, Command::InstallChosen { .. })), "{:?}", sent.borrow());
+    }
+
+    /// A named install that stops before downloading leaves the ordinary partial on display, with
+    /// no tagged report before it. The backend reports the partial before the job's end.
+    #[test]
+    fn resume_installs_an_ordinary_download_after_a_named_install_failed_early() {
+        use artcraft_launcher_core::protocol::PausedDownload;
+
+        let (mut ui, sent, _) = launcher();
+        let app = "photocraft";
+        // As `install_chosen` leaves it, without a command already sent this frame.
+        ui.chosen_installs.insert(app.into(), Command::InstallChosen { app: app.into(), tag: "v0.4.0".into(), fallback: None });
+        ui.handle(Event::Paused { app: app.into(), download: Some(PausedDownload { done: 7, total: 64, id: 1 }), chosen: None });
+        ui.handle(Event::JobFinished { app: app.into(), result: Err("The release has no package for this system.".into()) });
+        sent.borrow_mut().clear();
+        ui.resume_app(app);
+        ui.flush_actions();
+        assert!(!sent.borrow().iter().any(|command| matches!(command, Command::InstallChosen { .. })), "{:?}", sent.borrow());
+    }
+
+    /// Discard keeps the request by name, with its approved fallback, until the backend says the
+    /// download was deleted.
+    #[test]
+    fn a_kept_discard_keeps_the_named_request_for_resume() {
+        let (mut ui, sent, _) = launcher();
+        let app = "photocraft";
+        let agreed = Command::InstallChosen { app: app.into(), tag: "v0.4.0".into(), fallback: Some("v0.5.0".into()) };
+        ui.chosen_installs.insert(app.into(), agreed.clone());
+        ui.discarding.insert(app.into(), (9, Some(agreed.clone())));
+        ui.handle(Event::DownloadDiscarded { app: app.into(), download: 9, deleted: false });
+        assert_eq!(ui.chosen_installs.get(app), Some(&agreed), "a kept download lost its approved request");
+        ui.resume_app(app);
+        ui.flush_actions();
+        assert_eq!(sent.borrow().as_slice(), std::slice::from_ref(&agreed));
+
+        // A request by name made after the click is not the one the deleted download belonged to.
+        let newer = Command::InstallChosen { app: app.into(), tag: "v0.3.0".into(), fallback: None };
+        ui.discarding.insert(app.into(), (10, Some(agreed.clone())));
+        ui.chosen_installs.insert(app.into(), newer.clone());
+        ui.handle(Event::DownloadDiscarded { app: app.into(), download: 10, deleted: true });
+        assert_eq!(ui.chosen_installs.get(app), Some(&newer), "an earlier discard cleared a newer request");
+
+        ui.discarding.insert(app.into(), (11, Some(newer)));
+        ui.handle(Event::DownloadDiscarded { app: app.into(), download: 11, deleted: true });
+        assert!(!ui.chosen_installs.contains_key(app), "a deleted download kept its request");
     }
 
     #[test]

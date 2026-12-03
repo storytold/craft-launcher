@@ -1164,8 +1164,13 @@ fn a_stuck_copy_goes_back_to_the_latest_release_after_a_warning() {
     let agreed = Command::InstallChosen { app: "photocraft".into(), tag: "v0.23.1".into(), fallback: Some("v0.24.0-rc.1".into()) };
     assert_eq!(installs(&sent), std::slice::from_ref(&agreed), "{:?}", sent.borrow());
     // The connection drops mid-download: Resume asks for the same release by name, with the same answer.
+    // The backend records the paused download by name before it reports it, so the report is tagged.
     queue.borrow_mut().extend([
-        Event::Paused { app: "photocraft".into(), download: Some(PausedDownload { done: 10 << 20, total: 120 << 20, id: 1 }), chosen: None },
+        Event::Paused {
+            app: "photocraft".into(),
+            download: Some(PausedDownload { done: 10 << 20, total: 120 << 20, id: 1 }),
+            chosen: Some("v0.23.1".into()),
+        },
         Event::JobFinished { app: "photocraft".into(), result: Err(artcraft_launcher_core::protocol::PAUSED.into()) },
     ]);
     h.run_steps(6);
@@ -1207,8 +1212,13 @@ fn a_connection_caused_pause_keeps_the_agreed_version() {
     let agreed = Command::InstallChosen { app: "photocraft".into(), tag: "v0.23.1".into(), fallback: Some("v0.24.0-rc.1".into()) };
     assert_eq!(installs(&sent), std::slice::from_ref(&agreed), "{:?}", sent.borrow());
     // The connection keeps dropping: the download pauses, and the job ends as a pause that says so.
+    // The backend records the paused download by name before it reports it, so the report is tagged.
     queue.borrow_mut().extend([
-        Event::Paused { app: "photocraft".into(), download: Some(PausedDownload { done: 10 << 20, total: 120 << 20, id: 1 }), chosen: None },
+        Event::Paused {
+            app: "photocraft".into(),
+            download: Some(PausedDownload { done: 10 << 20, total: 120 << 20, id: 1 }),
+            chosen: Some("v0.23.1".into()),
+        },
         Event::JobFinished { app: "photocraft".into(), result: Err(artcraft_launcher_core::protocol::PAUSED_BY_CONNECTION.into()) },
     ]);
     h.run_steps(6);

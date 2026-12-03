@@ -1685,6 +1685,8 @@ impl LauncherUi {
                 (_, None) => Primary::Unavailable(tl!("Not available")),
             };
         }
+        // Set when a named retry gives way to the update: the cause on record is that retry's.
+        let mut named_failure = false;
         if let Some(Command::InstallChosen { tag, .. }) = self.chosen_installs.get(entry.app.id)
             && entry.job.is_none()
             && self.chosen_retry_allowed.contains_key(entry.app.id)
@@ -1694,6 +1696,7 @@ impl LauncherUi {
             if checked || *status != AppStatus::UpdateAvailable {
                 return Primary::SelectedVersion { tag: tag.clone(), checked, retry: true };
             }
+            named_failure = true;
         }
         // Once the pinned version is the installed one, the normal statuses (Open) take over again.
         if let Some(artcraft_launcher_core::protocol::VersionTrack::Pinned(tag)) = self.settings.versions.get(entry.app.id)
@@ -1707,7 +1710,7 @@ impl LauncherUi {
             return Primary::SelectedVersion { tag: tag.clone(), checked, retry: checked && entry.blocked.is_some() };
         }
         // A kept download, or a named cause of the last failure, makes the next try a retry.
-        let retry = entry.ready || entry.blocked.is_some();
+        let retry = entry.ready || (entry.blocked.is_some() && !named_failure);
         match status {
             AppStatus::Available if retry => Primary::Retry(tl!("Retry install").into(), retry_shorter(&[]), entry.ready),
             AppStatus::UpdateAvailable if retry => Primary::Retry(
@@ -1940,23 +1943,27 @@ impl LauncherUi {
             w if w < 220.0 => format!("{}{pct}", tl!("Resume")),
             _ => format!("{}{pct}", tl!("Resume download")),
         };
-        let resp = widgets::button(ui, &label, Kind::Primary, resume_w);
+        // Until the backend answers a Discard, Resume could reuse the file being deleted.
+        let discarding = self.discarding.contains_key(id);
+        let resp = ui.add_enabled_ui(!discarding, |ui| widgets::button(ui, &label, Kind::Primary, resume_w)).inner;
         let tip = if p.total > 0 {
             fmt(tl!("{done} of {total} downloaded"), &[("done", &widgets::human_bytes(p.done)), ("total", &widgets::human_bytes(p.total))])
         } else {
             fmt(tl!("{done} downloaded"), &[("done", &widgets::human_bytes(p.done))])
         };
-        if resp.on_hover_text(tip).clicked() {
+        if resp.on_hover_text(tip).clicked() && !discarding {
             self.resume_app(id);
         }
         if widgets::glyph_button(ui, widgets::Glyph::Close, tl!("Discard download")).clicked() {
-            self.chosen_installs.remove(id);
             // The download this card shows, not one the backend reported after it.
-            self.act_command(if p.id == 0 {
+            let command = if p.id == 0 {
+                self.chosen_installs.remove(id);
                 Command::Cancel { app: id.to_string() }
             } else {
+                self.discarding.insert(id.to_string(), (p.id, self.chosen_installs.get(id).cloned()));
                 Command::Discard { app: id.to_string(), download: p.id }
-            });
+            };
+            self.act_command(command);
         }
         if show_pin {
             self.pin_toggle_button(ui, entry);
@@ -2435,6 +2442,13 @@ mod tests {
         let status = entry.status(Some(platform()), true);
         assert_eq!(status, AppStatus::UpdateAvailable);
         assert!(matches!(ui.primary_action(&entry, &status), Primary::Update(_)), "a disabled named retry hides the update");
+
+        // The named retry's failure stays with it: the update is not offered as a retry of it.
+        use artcraft_launcher_core::protocol::{Blocker, InstallFailure};
+        let mut entry = entry;
+        entry.blocked = Some(InstallFailure { blocker: Blocker::AppOpen, details: "v0.4.0".into() });
+        assert!(matches!(ui.primary_action(&entry, &status), Primary::Update(_)), "the named failure made the update a retry");
+        assert!(ui.shown_blocker(&entry, &status).is_none(), "the card shows the named failure beside the update");
     }
 
     #[test]
