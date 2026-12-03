@@ -347,61 +347,64 @@ impl FontGrid {
                     let family = self.typeface(ui, catalog, &item);
                     let rect = egui::Rect::from_min_size(area.min + egui::vec2((width + 20.0) * column as f32, 0.0), egui::vec2(width, 168.0));
                     ui.painter().rect(rect, egui::CornerRadius::ZERO, t.surface, t.hairline(), egui::StrokeKind::Inside);
-                    let ui = &mut ui.new_child(
-                        egui::UiBuilder::new()
-                            .id_salt(("font-preview", &item.family, &item.source))
-                            .max_rect(rect.shrink(20.0))
-                            .layout(egui::Layout::top_down(egui::Align::Min)),
-                    );
-                    ui.spacing_mut().item_spacing.y = 5.0;
-                    ui.horizontal(|ui| {
-                        let w = (ui.available_width() - 44.0).max(1.0);
-                        ui.allocate_ui_with_layout(egui::vec2(w, 72.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                            ui.set_max_width(w);
-                            ui.add(egui::Label::new(RichText::new(sample).family(family).size(settings.size as f32)).truncate())
-                                .on_hover_text(sample);
-                        });
-                        let active = settings.favourites.contains(&item.family);
-                        let favourite = format!("{} · {}", tl!("Favourites"), item.family);
-                        if let Some(star) = crate::icons::glyph("star")
-                            && ui
-                                .add(
-                                    egui::Button::image(egui::Image::new(star).fit_to_exact_size(egui::vec2(16.0, 16.0)).tint(if active {
-                                        t.accent_ink
-                                    } else {
-                                        t.muted
-                                    }))
-                                    .frame(false),
-                                )
-                                .accessible_name(favourite.as_str())
-                                .clicked()
-                        {
+                    let mut card =
+                        ui.new_child(egui::UiBuilder::new().id_salt(("font-preview", &item.family, &item.source)).max_rect(rect.shrink(20.0)));
+                    let preview = egui::Rect::from_min_max(rect.min + egui::vec2(20.0, 20.0), rect.right_top() + egui::vec2(-64.0, 96.0));
+                    let mut specimen =
+                        egui::text::LayoutJob::simple(sample.to_owned(), egui::FontId::new(settings.size as f32, family), t.ink, preview.width());
+                    specimen.wrap.max_rows = 2;
+                    card.scope_builder(egui::UiBuilder::new().max_rect(preview), |ui| {
+                        ui.set_clip_rect(ui.clip_rect().intersect(preview));
+                        ui.add(egui::Label::new(specimen).wrap()).on_hover_text(sample);
+                    });
+                    let active = settings.favourites.contains(&item.family);
+                    if let Some(star) = crate::icons::glyph("star") {
+                        let button = egui::Button::image(egui::Image::new(star).fit_to_exact_size(egui::Vec2::splat(18.0)).tint(if active {
+                            t.accent_ink
+                        } else {
+                            t.muted
+                        }))
+                        .selected(active);
+                        let response = card
+                            .put(egui::Rect::from_min_size(rect.right_top() + egui::vec2(-45.0, 11.0), egui::Vec2::splat(32.0)), button)
+                            .accessible_name(format!("{} · {}", tl!("Favourites"), item.family));
+                        if response.clicked() {
                             if active {
                                 settings.favourites.remove(&item.family);
                             } else {
                                 settings.favourites.insert(item.family.clone());
                             }
                         }
+                    }
+                    let inner = rect.shrink(20.0);
+                    card.painter().rect_filled(
+                        egui::Rect::from_min_size(inner.left_top() + egui::vec2(0.0, 80.0), egui::vec2(inner.width(), 1.0)),
+                        0.0,
+                        t.table_divider,
+                    );
+                    let metadata = egui::Rect::from_min_max(rect.left_top() + egui::vec2(20.0, 111.0), rect.right_bottom() - egui::vec2(126.0, 10.0));
+                    card.scope_builder(egui::UiBuilder::new().max_rect(metadata), |ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.add(egui::Label::new(RichText::new(&item.family).strong()).truncate());
+                        let styles = crate::i18n::fmt(tl!("{count} styles"), &[("count", &item.styles_count.to_string())]);
+                        let info = format!("{} · {} · {}", item.category, styles, item.source);
+                        ui.add(egui::Label::new(RichText::new(&info).small().color(t.muted)).truncate()).on_hover_text(info);
                     });
-                    ui.separator();
-                    ui.strong(&item.family);
-                    ui.horizontal(|ui| {
-                        ui.small(format!("{} · {} · {}", item.category, item.styles_count, item.source));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if item.installed {
-                                ui.small(tl!("Installed"));
-                            } else if self.job.as_ref().is_some_and(|(name, _)| name == &item.family) {
-                                ui.spinner();
-                            } else if ui
-                                .add_enabled(
-                                    self.job.is_none() && self.index.is_some() && store.downloads_allowed(),
-                                    egui::Button::new(tl!("Install")),
-                                )
-                                .clicked()
-                            {
-                                self.start(&item, store, ui.ctx());
-                            }
-                        });
+                    let action = egui::Rect::from_min_size(rect.right_bottom() - egui::vec2(120.0, 50.0), egui::vec2(100.0, 34.0));
+                    card.scope_builder(egui::UiBuilder::new().max_rect(action).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
+                        if item.installed {
+                            ui.small(tl!("Installed"));
+                        } else if self.job.as_ref().is_some_and(|(name, _)| name == &item.family) {
+                            ui.spinner();
+                        } else if ui
+                            .add_enabled(
+                                self.job.is_none() && self.index.is_some() && store.downloads_allowed(),
+                                egui::Button::new(tl!("Install")).min_size(action.size()),
+                            )
+                            .clicked()
+                        {
+                            self.start(&item, store, ui.ctx());
+                        }
                     });
                 }
             }
