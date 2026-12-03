@@ -22,6 +22,7 @@ pub enum TransferState {
 #[derive(Clone, Debug)]
 pub struct AppEntry {
     pub app: &'static CraftApp,
+    pub(crate) downloads_label: Option<String>,
     pub latest: Option<LatestRelease>,
     pub installed: Option<Installed>,
     /// Detection has answered at least once.
@@ -64,6 +65,7 @@ impl AppEntry {
     pub fn new(app: &'static CraftApp) -> Self {
         Self {
             app,
+            downloads_label: None,
             latest: None,
             installed: None,
             detected: false,

@@ -829,7 +829,7 @@ impl LauncherUi {
         self.grid_block(ui, &installed, false);
         if !rest.is_empty() {
             let t = Tokens::get(ui.ctx());
-            ui.add_space(28.0);
+            ui.add_space(if wide_header(ui.ctx()) { 14.0 } else { 28.0 });
             ui.horizontal(|ui| {
                 ui.label(widgets::heading(tl!("Not installed"), 15.0, t.ink));
                 if wide_header(ui.ctx()) {
@@ -940,25 +940,41 @@ impl LauncherUi {
         let info = Rect::from_min_max(icon_rect.right_top() + vec2(16.0, 0.0), rect.right_bottom() - vec2(52.0, 54.0));
         let mut identity =
             ui.new_child(egui::UiBuilder::new().id_salt(("identity", id)).max_rect(info).layout(egui::Layout::top_down(egui::Align::Min)));
-        identity.spacing_mut().item_spacing.y = 3.0;
+        let compact = !wide_header(ui.ctx());
+        identity.spacing_mut().item_spacing.y = if compact { 3.0 } else { 8.0 };
         identity.spacing_mut().interact_size.y = 0.0;
         widgets::wordmark(&mut identity, app, if icon_size > 76.0 { 17.0 } else { 16.0 });
         crate::card_parts::blurb(&mut identity, tr_ctx(current(), app.id, app.tagline), t.muted, 1);
         let byline = fmt(tl!("by {name}"), &[("name", app.publisher)]);
-        identity.add(egui::Label::new(RichText::new(&byline).size(12.0).color(t.ink)).selectable(false).truncate()).on_hover_text(byline);
-        let behind = self.behind_latest(&entry);
-        let version = crate::card_parts::strip_version(&entry, &status, behind.as_deref());
-        identity.horizontal(|ui| {
-            self.version_lock(ui, id);
-            let spans: Vec<_> =
-                version.iter().map(|(text, highlighted)| (text.as_str(), if *highlighted { t.app_ink(app) } else { t.muted })).collect();
-            let r = widgets::hud_elided_spans(ui, &spans, ui.available_width());
-            if let Some(tip) = out_of_reach_tip(self.out_of_reach(&entry)).or_else(|| crate::card_parts::last_updated(&entry)) {
-                r.on_hover_text(tip);
-            }
-        });
-
-        let compact = !wide_header(ui.ctx());
+        if !compact && entry.installed.is_some() {
+            let meta_rect =
+                Rect::from_min_max(egui::pos2(info.left(), icon_rect.bottom() - 18.0), egui::pos2(rect.right() - 20.0, icon_rect.bottom()));
+            let mut meta = ui.new_child(
+                egui::UiBuilder::new().id_salt(("installed-meta", id)).max_rect(meta_rect).layout(egui::Layout::left_to_right(egui::Align::Center)),
+            );
+            meta.spacing_mut().interact_size.y = 0.0;
+            meta.add(egui::Label::new(RichText::new(&byline).size(12.0).color(t.muted)).truncate());
+            meta.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if let Some(version) = entry.installed_label() {
+                    ui.label(RichText::new(version).size(12.0).color(t.app_ink(app)));
+                    ui.label(RichText::new(tl!("Version")).size(11.0).color(t.muted));
+                }
+                self.version_lock(ui, id);
+            });
+        } else {
+            identity.add(egui::Label::new(RichText::new(&byline).size(12.0).color(t.ink)).selectable(false).truncate()).on_hover_text(byline);
+            let behind = self.behind_latest(&entry);
+            let version = crate::card_parts::strip_version(&entry, &status, behind.as_deref());
+            identity.horizontal(|ui| {
+                self.version_lock(ui, id);
+                let spans: Vec<_> =
+                    version.iter().map(|(text, highlighted)| (text.as_str(), if *highlighted { t.app_ink(app) } else { t.muted })).collect();
+                let r = widgets::hud_elided_spans(ui, &spans, ui.available_width());
+                if let Some(tip) = out_of_reach_tip(self.out_of_reach(&entry)).or_else(|| crate::card_parts::last_updated(&entry)) {
+                    r.on_hover_text(tip);
+                }
+            });
+        }
         if compact {
             let top = Rect::from_min_size(rect.right_top() + vec2(-88.0, 8.0), vec2(78.0, theme::CONTROL_H));
             let mut link = ui
@@ -1025,6 +1041,11 @@ impl LauncherUi {
             let (min, max) = sizes.iter().fold((*bytes, *bytes), |(min, max), (_, size)| (min.min(*size), max.max(*size)));
             let size =
                 if min == max { widgets::human_bytes(min) } else { format!("{} – {}", widgets::human_bytes(min), widgets::human_bytes(max)) };
+            let size = if let Some(count) = &entry.downloads_label {
+                fmt(tl!("{count} downloads · {size}"), &[("count", count), ("size", &size)])
+            } else {
+                size
+            };
             Some((size, Self::sizes_text(&sizes)))
         })
         .flatten()
@@ -1088,16 +1109,24 @@ impl LauncherUi {
                     (self.settings.pinned.iter().position(|p| p == id).unwrap_or(usize::MAX), self.entries.iter().position(|e| e.app.id == *id))
                 });
             }
-            ui.horizontal(|ui| {
-                ui.label(widgets::heading(title, 15.0, t.ink));
-                if !installed {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.sort_picker(ui));
-                }
+            ui.scope(|ui| {
+                ui.spacing_mut().interact_size.y = 20.0;
+                ui.horizontal(|ui| {
+                    ui.label(widgets::heading(title, 15.0, t.ink));
+                    if !installed {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.sort_picker(ui));
+                    }
+                });
             });
-            ui.add_space(8.0);
+            ui.add_space(6.0);
             ui.push_id(("table-section", installed), |ui| {
                 egui::Frame::new().fill(t.surface).stroke(t.hairline()).inner_margin(egui::Margin::symmetric(16, 0)).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
                     let w = ui.available_width();
+                    let left = ui.min_rect().left() - 16.0;
+                    let right = left + w + 32.0;
+                    let head = egui::Rect::from_min_size(egui::pos2(left, ui.cursor().top()), vec2(w + 32.0, 34.0));
+                    ui.painter().rect_filled(head, 0.0, t.sunken);
                     TableBuilder::new(ui)
                         .vscroll(false)
                         .striped(false)
@@ -1107,7 +1136,7 @@ impl LauncherUi {
                         .column(Column::exact(w * 0.16).clip(true))
                         .column(Column::exact(w * 0.10).clip(true))
                         .column(Column::exact(255.0))
-                        .header(36.0, |mut row| {
+                        .header(34.0, |mut row| {
                             for label in [
                                 tl!("App"),
                                 tl!("Description"),
@@ -1128,6 +1157,11 @@ impl LauncherUi {
                                 let status = entry.status(self.platform, self.caps.manage_apps);
                                 body.row(if self.settings.compact_density { 44.0 } else { TABLE_ROW_H }, |mut row| {
                                     row.col(|ui| {
+                                        ui.painter().with_clip_rect(ui.ctx().content_rect().intersect(ui.clip_rect().expand2(vec2(w, 0.0)))).hline(
+                                            left..=right,
+                                            ui.max_rect().bottom() - 0.5,
+                                            t.hairline(),
+                                        );
                                         if let Some(icon) = crate::icons::app_image(ui.ctx(), id, true) {
                                             ui.add(icon.fit_to_exact_size(vec2(30.0, 30.0)));
                                         }
@@ -1157,7 +1191,7 @@ impl LauncherUi {
                         });
                 })
             });
-            ui.add_space(20.0);
+            ui.add_space(14.0);
         }
     }
 

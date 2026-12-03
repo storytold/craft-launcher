@@ -426,6 +426,13 @@ impl LauncherUi {
         self.use_font_options(Options::new(Arc::new(catalog), Arc::new(NoStore), index));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn preview_download_labels(&mut self, labels: &std::collections::BTreeMap<String, String>) {
+        for entry in &mut self.entries {
+            entry.downloads_label = labels.get(entry.app.id).cloned();
+        }
+    }
+
     /// Select a documented visual-regression route in an isolated preview launcher.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn preview_route(&mut self, ctx: &egui::Context, route: &str) -> Result<(), String> {
@@ -1250,7 +1257,10 @@ impl LauncherUi {
                     });
                     return;
                 }
-                egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top: 24, bottom: 0 }).show(ui, |ui| self.toolbar(ui));
+                let library_page = self.page != Page::Apps && crate::views::wide_header(ui.ctx());
+                if !library_page {
+                    egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top: 24, bottom: 0 }).show(ui, |ui| self.toolbar(ui));
+                }
                 #[cfg(not(target_arch = "wasm32"))]
                 if self.page == Page::Fonts {
                     egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top: 24, bottom: 0 }).show(ui, |ui| {
@@ -1261,7 +1271,7 @@ impl LauncherUi {
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 self.fonts.hidden();
-                ui.add_space(18.0);
+                ui.add_space(if library_page { 24.0 } else { 18.0 });
                 if self.page == Page::Extensions {
                     self.extensions.show(ui, self.backend.as_ref());
                 } else {

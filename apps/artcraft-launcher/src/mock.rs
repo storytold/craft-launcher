@@ -97,6 +97,7 @@ struct Announcement {
 #[serde(rename_all = "camelCase")]
 struct Row {
     id: String,
+    downloads_label: Option<String>,
     installed: bool,
     installed_version: Option<String>,
     available_version: Option<String>,
@@ -381,6 +382,7 @@ fn run(path: &Path, route: Option<String>, capture: Option<PathBuf>) -> Result<(
     }
     let fixture: Fixture = serde_json::from_slice(&bytes).map_err(|error| format!("Invalid preview fixture: {error}"))?;
     let mut backend = PreviewBackend::default();
+    let labels = fixture.apps.iter().filter_map(|row| Some((row.id.clone(), row.downloads_label.clone()?))).collect();
     let ids: Vec<_> = fixture.apps.iter().map(|row| row.id.clone()).collect();
     for row in fixture.apps {
         backend.add(row)?;
@@ -397,6 +399,7 @@ fn run(path: &Path, route: Option<String>, capture: Option<PathBuf>) -> Result<(
         let version = format!("0.0.0-nightly.{}.1.1.g{}00000", date.strftime("%Y%m%d"), row.build_hash);
         nightly.add(Row {
             id: id.into(),
+            downloads_label: None,
             installed: row.installed,
             installed_version: row.installed.then(|| version.clone()),
             available_version: Some(version),
@@ -505,6 +508,7 @@ fn run(path: &Path, route: Option<String>, capture: Option<PathBuf>) -> Result<(
             framework::install(&cc.egui_ctx, "artcraft-launcher-preview")?;
             let mut ui = LauncherUi::new(&cc.egui_ctx, Box::new(backend), settings);
             ui.use_preview_catalog(&ids);
+            ui.preview_download_labels(&labels);
             ui.preview_font_library(fixture.fonts);
             ui.preview_extensions(catalog, installed);
             ui.preview_notice_pages(notice_pages);

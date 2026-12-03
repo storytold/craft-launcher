@@ -15,6 +15,7 @@ pub(crate) struct Extensions {
     pub(crate) filter: String,
     filters_open: bool,
     official_only: bool,
+    list: bool,
     kind: String,
     installed: Option<Vec<String>>,
     pub(crate) installed_only: bool,
@@ -73,12 +74,44 @@ impl Extensions {
     pub fn show(&mut self, ui: &mut Ui, backend: &dyn Backend) {
         let t = Tokens::get(ui.ctx());
         ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut self.installed_only, false, tl!("Discover"));
-            if self.installed.is_some() {
-                ui.selectable_value(&mut self.installed_only, true, tl!("Installed"));
+            let mut choices = vec![(false, widgets::Cell { label: tl!("Discover"), tip: tl!("Discover"), count: None })];
+            if let Some(installed) = &self.installed {
+                choices.push((true, widgets::Cell { label: tl!("Installed"), tip: tl!("Installed"), count: Some((installed.len(), None)) }));
             }
+            widgets::cells(ui, &mut self.installed_only, &choices);
             if ui.link("craft.ing ↗").clicked() {
                 widgets::open_external_link(ui.ctx(), MARKETPLACE);
+            }
+            if !cfg!(target_arch = "wasm32") {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if let Some(icon) = crate::icons::glyph(if self.list { "list" } else { "layout-grid" })
+                        && widgets::nav_icon(ui, icon, tl!("View"), 36.0, false).clicked()
+                    {
+                        self.list = !self.list;
+                    }
+                    if widgets::button(ui, tl!("Filters"), widgets::Kind::Secondary, 88.0).clicked() {
+                        self.filters_open = !self.filters_open;
+                    }
+                    let kinds: std::collections::BTreeSet<_> = self
+                        .page
+                        .as_ref()
+                        .and_then(|p| p.as_ref().ok())
+                        .into_iter()
+                        .flat_map(|page| &page.items)
+                        .map(|p| p.details.kind.as_str())
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    egui::ComboBox::from_id_salt("extension-kind")
+                        .selected_text(if self.kind.is_empty() { tl!("All") } else { &self.kind })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut self.kind, String::new(), tl!("All"));
+                            for kind in kinds {
+                                ui.selectable_value(&mut self.kind, kind.to_owned(), kind);
+                            }
+                        })
+                        .response
+                        .accessible_name(tl!("Filters"));
+                });
             }
         });
         if cfg!(target_arch = "wasm32") {
@@ -98,24 +131,13 @@ impl Extensions {
             }
             return;
         };
-        ui.horizontal_wrapped(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text(tl!("Filter extensions"))).accessible_name(tl!("Filter extensions"));
-            ui.toggle_value(&mut self.filters_open, tl!("Filters"));
-            if self.filters_open {
+        if self.filters_open {
+            ui.horizontal_wrapped(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text(tl!("Filter extensions"))).accessible_name(tl!("Filter extensions"));
                 ui.checkbox(&mut self.official_only, tl!("ArtCraft"));
-                let kinds: std::collections::BTreeSet<_> = page.items.iter().map(|p| p.details.kind.as_str()).filter(|s| !s.is_empty()).collect();
-                egui::ComboBox::from_id_salt("extension-kind")
-                    .selected_text(if self.kind.is_empty() { tl!("All") } else { &self.kind })
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.kind, String::new(), tl!("All"));
-                        for kind in kinds {
-                            ui.selectable_value(&mut self.kind, kind.to_string(), kind);
-                        }
-                    })
-                    .response
-                    .accessible_name(tl!("Filters"));
-            }
-        });
+            });
+        }
+        ui.add_space(16.0);
         let filter = self.filter.trim().to_lowercase();
         let visible: Vec<_> = page
             .items
@@ -123,7 +145,7 @@ impl Extensions {
             .filter(|p| {
                 (!self.installed_only || self.installed.as_ref().is_some_and(|ids| ids.contains(&p.path_slug)))
                     && (!self.official_only || p.details.official)
-                    && (self.kind.is_empty() || self.kind == p.details.kind)
+                    && (self.kind.is_empty() || self.kind.eq_ignore_ascii_case(&p.details.kind))
                     && (p.name.to_lowercase().contains(&filter)
                         || p.namespace.display_name.to_lowercase().contains(&filter)
                         || p.compatibility.iter().any(|c| c.host.to_lowercase().contains(&filter)))
@@ -136,7 +158,7 @@ impl Extensions {
                 ui.label(tl!("No matching extensions"));
                 return;
             }
-            if self.installed_only {
+            if self.installed_only || self.list {
                 for item in visible {
                     egui::Frame::new().fill(t.surface).stroke(t.hairline()).inner_margin(16).show(ui, |ui| {
                         ui.set_width(ui.available_width());
@@ -197,7 +219,12 @@ impl Extensions {
                     ui.strong(tl!("Browse by Craft app"));
                     ui.horizontal_wrapped(|ui| {
                         for host in hosts.iter().take(8) {
-                            if ui.button(*host).clicked() {
+                            let app = artcraft_launcher_core::SUITE.iter().find(|app| app.name.eq_ignore_ascii_case(host));
+                            let mut button = egui::Button::new(*host);
+                            if let Some(image) = app.and_then(|app| crate::icons::app_image(ui.ctx(), app.id, true)) {
+                                button = egui::Button::image_and_text(image.fit_to_exact_size(egui::vec2(26.0, 26.0)), *host);
+                            }
+                            if ui.add_sized([((ui.available_width() / 8.0).max(108.0)).min(154.0), 50.0], button).clicked() {
                                 self.filter = host.to_string();
                             }
                         }
@@ -233,8 +260,21 @@ impl Extensions {
         egui::Frame::new().fill(t.surface).stroke(t.hairline()).inner_margin(16).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.set_min_height(height);
-            ui.strong(&item.name);
-            ui.label(&item.summary);
+            ui.horizontal(|ui| {
+                let shape = match item.details.kind.to_lowercase().as_str() {
+                    "theme" => "palette",
+                    "brushes" => "paintbrush",
+                    "plugin" => "puzzle",
+                    _ => "boxes",
+                };
+                if let Some(icon) = crate::icons::glyph(shape) {
+                    ui.add(egui::Image::new(icon).fit_to_exact_size(egui::vec2(32.0, 32.0)).tint(t.accent_ink));
+                }
+                ui.vertical(|ui| {
+                    ui.strong(&item.name);
+                    ui.label(&item.summary);
+                });
+            });
             ui.small(fmt(tl!("by {name}"), &[("name", &item.namespace.display_name)]));
             ui.horizontal_wrapped(|ui| {
                 for host in &item.compatibility {
