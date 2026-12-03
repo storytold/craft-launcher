@@ -352,7 +352,7 @@ impl FontGrid {
                         let w = (ui.available_width() - 44.0).max(1.0);
                         ui.allocate_ui_with_layout(egui::vec2(w, 72.0), egui::Layout::top_down(egui::Align::Min), |ui| {
                             ui.set_max_width(w);
-                            ui.add(egui::Label::new(RichText::new(sample).family(family).size(settings.size as f32)).wrap().line_limit(2));
+                            ui.add(egui::Label::new(RichText::new(sample).family(family).size(settings.size as f32)).wrap());
                         });
                         let active = settings.favourites.contains(&item.family);
                         let favourite = format!("{} · {}", tl!("Favourites"), item.family);
@@ -363,7 +363,7 @@ impl FontGrid {
                                 } else {
                                     t.muted
                                 })))
-                                .accessible_name(&favourite)
+                                .accessible_name(favourite.as_str())
                                 .clicked()
                         {
                             if active {
