@@ -281,7 +281,7 @@ impl IconImport {
             lines.push((fmt(tl!("Not matched to an app: {files}"), &[("files", &self.unmatched.join(", "))]), t.bad));
         }
         if self.unreadable {
-            lines.push((tl!("Some files in this folder could not be read.").to_string(), t.bad));
+            lines.push((tl!("Not every file in this folder was read.").to_string(), t.bad));
         }
         lines
     }

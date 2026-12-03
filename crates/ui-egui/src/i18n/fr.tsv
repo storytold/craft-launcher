@@ -623,7 +623,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio de vinyle, pochoirs et d
 	Your own pictures for the app icons	Vos propres images pour les icônes des applications
 	Click an app to choose its PNG file, or drop PNG files on it. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	Cliquez sur une application pour choisir son fichier PNG, ou déposez des fichiers PNG dessus. Un fichier nommé d'après une application, par exemple photocraft.png, va à cette application, et un dossier de tels fichiers aussi.
 	Not matched to an app: {files}	Sans application correspondante : {files}
-	Some files in this folder could not be read.	Certains fichiers de ce dossier n’ont pas pu être lus.
+	Not every file in this folder was read.	Les fichiers de ce dossier n’ont pas tous été lus.
 	Files added for: {apps}	Fichiers ajoutés pour : {apps}
 	Icon pack	Pack d'icônes
 	New pack	Nouveau pack

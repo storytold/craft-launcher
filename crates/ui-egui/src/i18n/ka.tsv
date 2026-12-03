@@ -625,7 +625,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	ვინილის, ტრ�
 	Your own pictures for the app icons	შენი საკუთარი სურათები აპების ხატულებისთვის
 	Click an app to choose its PNG file, or drop PNG files on it. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	დააწკაპუნე აპზე მისი PNG ფაილის ასარჩევად ან გადაათრიე PNG ფაილები მასზე. აპის სახელის მქონე ფაილი, მაგალითად photocraft.png, ამ აპს მიეკუთვნება, ასევე ასეთი ფაილების საქაღალდეც.
 	Not matched to an app: {files}	აპს ვერ დაუკავშირდა: {files}
-	Some files in this folder could not be read.	ამ საქაღალდეში ზოგიერთი ფაილის წაკითხვა ვერ მოხერხდა.
+	Not every file in this folder was read.	ამ საქაღალდის ყველა ფაილი არ წაკითხულა.
 	Files added for: {apps}	ფაილები დაემატა აპებს: {apps}
 	Icon pack	ხატულების პაკეტი
 	New pack	ახალი პაკეტი
