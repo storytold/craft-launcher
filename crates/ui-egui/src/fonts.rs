@@ -297,15 +297,13 @@ impl FontsTab {
     /// Draws the page into `ui`.
     pub(crate) fn ui(&mut self, ui: &mut egui::Ui, host: &craft_host::Host, settings: &mut FontSettings, language: &str) {
         self.watch_catalog(ui.ctx());
-        if ui.ctx().content_rect().width() >= 1200.0 {
-            if !self.grid.full_library {
-                self.grid.show(ui, &self.catalog, &self.installer, settings);
-                return;
-            }
-            if ui.button(tl!("Grid")).clicked() {
-                self.grid.full_library = false;
-                return;
-            }
+        if !self.grid.full_library {
+            self.grid.show(ui, &self.catalog, &self.installer, settings);
+            return;
+        }
+        if ui.button(tl!("Grid")).clicked() {
+            self.grid.full_library = false;
+            return;
         }
         let first = !std::mem::replace(&mut self.default_filters, true);
         let panel = self.panel_mut(host, settings);

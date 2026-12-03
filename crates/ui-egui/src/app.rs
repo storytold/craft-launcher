@@ -1222,13 +1222,14 @@ impl LauncherUi {
         }
 
         // The bars' separator lines are the hairlines under the header and over the footer.
-        egui::Panel::top("header")
+        let header_has_search = egui::Panel::top("header")
             .frame(egui::Frame::new().fill(tokens.top_bar))
             .exact_size(crate::views::header_height(&ctx))
             .resizable(false)
-            .show(ui, |ui| self.header(ui, host.title_bar()));
+            .show(ui, |ui| self.header(ui, host.title_bar()))
+            .inner;
         let footer_padding = if self.nightly.active && ui.available_width() < 360.0 { 8 } else { 20 };
-        let show_footer = !crate::views::wide_header(&ctx) || self.nightly.active || self.checking;
+        let show_footer = self.nightly.active || self.checking || self.rate_limited_until.is_some_and(|until| until > self.backend.now());
         let footer = show_footer
             .then(|| {
                 egui::Panel::bottom("footer")
@@ -1242,7 +1243,7 @@ impl LauncherUi {
         egui::CentralPanel::default().frame(egui::Frame::new().fill(tokens.bg)).show(ui, |ui| {
             let room = ui.available_rect_before_wrap();
             let layout = crate::catalog_layout::CatalogLayout::new(room.width(), self.settings.icon_size);
-            let settings_page = crate::views::wide_header(&ctx) && matches!(self.dialog, Some(Dialog::Settings));
+            let settings_page = matches!(self.dialog, Some(Dialog::Settings));
             let width = if settings_page { layout.rail.min(1360.0) } else { layout.rail };
             let rail = egui::Rect::from_center_size(room.center(), egui::vec2(width, room.height()));
             ui.scope_builder(egui::UiBuilder::new().max_rect(rail), |ui| {
@@ -1264,13 +1265,20 @@ impl LauncherUi {
                     });
                     return;
                 }
-                let library_page = self.page != Page::Apps && crate::views::wide_header(ui.ctx());
+                if !header_has_search {
+                    egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top: 16, bottom: 0 }).show(ui, |ui| {
+                        self.apps_search(ui, ui.available_width());
+                    });
+                }
+                let library_page = self.page != Page::Apps;
                 if !library_page {
-                    egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top: 24, bottom: 0 }).show(ui, |ui| self.toolbar(ui));
+                    let top = if header_has_search { 24 } else { 12 };
+                    egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top, bottom: 0 }).show(ui, |ui| self.toolbar(ui));
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 if self.page == Page::Fonts {
-                    egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top: 24, bottom: 0 }).show(ui, |ui| {
+                    let top = if header_has_search { 24 } else { 12 };
+                    egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top, bottom: 0 }).show(ui, |ui| {
                         let language = drawable_lang(&self.settings.language, self.cjk_font).code();
                         self.fonts.ui(ui, &self.framework.host, &mut self.settings.fonts, language);
                     });
@@ -1278,7 +1286,7 @@ impl LauncherUi {
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 self.fonts.hidden();
-                ui.add_space(if library_page { 24.0 } else { 18.0 });
+                ui.add_space(if library_page { if header_has_search { 24.0 } else { 12.0 } } else { 18.0 });
                 if self.page == Page::Extensions {
                     self.extensions.show(ui, self.backend.as_ref());
                 } else {
@@ -1288,7 +1296,9 @@ impl LauncherUi {
         });
         // Draw the popup over the page but let any modal that opened this frame take precedence.
         self.nightly_check_details_popup(&ctx, footer);
-        self.details_drawer(&ctx);
+        if !matches!(self.dialog, Some(Dialog::Settings)) {
+            self.details_drawer(&ctx);
+        }
         self.dialogs(&ctx, host);
         self.nightly_consent_modal(&ctx);
         self.flush_actions();
@@ -1433,9 +1443,9 @@ impl LauncherUi {
             .collect();
         let platform = self.platform;
         let manage = self.caps.manage_apps;
-        // The grid offers its own few orders (`views::grid_sort_now`); the table sorts by its columns.
+        // Both grid and table use the catalog sort picker (`views::grid_sort_now`).
         let grid = self.settings.view == ViewMode::Grid;
-        let (sort, desc) = if grid { crate::views::grid_sort_now(&self.settings) } else { (self.settings.sort, self.settings.sort_descending) };
+        let (sort, desc) = crate::views::grid_sort_now(&self.settings);
         let dir = |o: std::cmp::Ordering| if desc { o.reverse() } else { o };
         // Empty cells (not installed, no release) go last whichever way the column sorts.
         let opt = |a: Option<std::cmp::Ordering>, a_some: bool, b_some: bool| match (a_some, b_some) {
@@ -2186,6 +2196,8 @@ mod tests {
         h.run_steps(2);
         {
             let launcher = h.state_mut().as_mut().expect("harness state");
+            #[cfg(not(target_arch = "wasm32"))]
+            launcher.preview_font_library(Vec::new());
             launcher.search = "craft".into();
             launcher.search_open = true;
         }
