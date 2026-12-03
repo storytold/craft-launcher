@@ -211,9 +211,7 @@ impl LauncherUi {
                         if active { t.ink } else { t.muted },
                     );
                     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, section.label()));
-                    if response.has_focus() {
-                        ui.painter().rect_stroke(rect.shrink(1.0), 0.0, egui::Stroke::new(1.0, t.focus), egui::StrokeKind::Inside);
-                    }
+                    crate::widgets::paint_focus(ui, &response, &t);
                     if active {
                         ui.painter().hline(response.rect.x_range(), response.rect.bottom() - 1.0, egui::Stroke::new(2.0, t.accent));
                     }
