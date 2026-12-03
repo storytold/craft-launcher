@@ -15,6 +15,8 @@ use crate::theme::Tokens;
 #[serde(rename_all = "camelCase")]
 pub struct LibraryFamily {
     pub family: String,
+    #[serde(skip)]
+    source_id: String,
     pub category: String,
     pub styles_count: usize,
     pub variable: bool,
@@ -58,7 +60,7 @@ impl FontGrid {
         self.fixture = true;
     }
 
-    fn refresh(&mut self, catalog: &Catalog, store: &Arc<dyn Installer>) {
+    fn refresh(&mut self, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>) {
         if self.fixture {
             return;
         }
@@ -72,6 +74,7 @@ impl FontGrid {
                         .iter()
                         .map(|f| LibraryFamily {
                             family: f.family.clone(),
+                            source_id: f.source.clone(),
                             category: f.categories.first().map(|s| s.replace('_', " ").to_lowercase()).unwrap_or_default(),
                             styles_count: f.files.len(),
                             variable: f.files.iter().any(|file| !file.axes.is_empty()),
@@ -102,6 +105,7 @@ impl FontGrid {
             if known.insert(f.name.clone()) {
                 self.families.push(LibraryFamily {
                     family: f.name,
+                    source_id: String::new(),
                     source: tl!("Installed").to_owned(),
                     category: String::new(),
                     styles_count: f.faces.len(),
@@ -113,7 +117,7 @@ impl FontGrid {
         }
     }
 
-    fn typeface(&mut self, ui: &Ui, catalog: &Catalog, item: &LibraryFamily) -> FontFamily {
+    fn typeface(&mut self, ui: &Ui, catalog: &Arc<Catalog>, item: &LibraryFamily) -> FontFamily {
         let key = format!("library-preview/{}", item.family);
         let family = FontFamily::Name(key.clone().into());
         if ui.ctx().fonts(|fonts| fonts.definitions().families.contains_key(&family)) {
@@ -143,12 +147,13 @@ impl FontGrid {
         }
         let name = item.family.clone();
         let label = name.clone();
+        let source = item.source_id.clone();
         let installer = Arc::clone(store);
         let ctx = ctx.clone();
         let (tx, rx) = mpsc::channel();
         match std::thread::Builder::new().name("font-library-install".into()).spawn(move || {
             let result = index
-                .family(&name)
+                .family_from(&source, &name)
                 .ok_or_else(|| name.clone())
                 .and_then(|family| installer.install(&index, family, &mut |_| {}).map_err(|e| e.to_string()));
             let _ = tx.send(result);
@@ -159,7 +164,7 @@ impl FontGrid {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, catalog: &Catalog, store: &Arc<dyn Installer>, settings: &mut FontSettings) {
+    pub fn show(&mut self, ui: &mut Ui, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>, settings: &mut FontSettings) {
         self.refresh(catalog, store);
         if let Some((_, rx)) = &self.job {
             match rx.try_recv() {
