@@ -386,6 +386,17 @@ impl LauncherUi {
         }
     }
 
+    /// Limit a preview session to its fixture's app IDs and use a font catalogue without a system installer.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn use_preview_catalog(&mut self, ids: &std::collections::BTreeSet<String>) {
+        use craft_font_manager::{Catalog, FontEnv, Options, craft_font_catalog::Os, store::NoStore};
+        use std::sync::Arc;
+        self.entries.retain(|e| ids.contains(e.app.id));
+        let catalog = Catalog::new(FontEnv { os: Os::None, ..Default::default() }).with_font_service(false);
+        let index = craft_font_manager::index::bundled().map_err(|error| error.to_string());
+        self.use_font_options(Options::new(Arc::new(catalog), Arc::new(NoStore), index));
+    }
+
     /// Moves the UI to another window's context: fonts, image loaders, the theme and the animation
     /// timings belong to a context, and toasts and the next look at the OS's animation setting are
     /// timed on its clock.

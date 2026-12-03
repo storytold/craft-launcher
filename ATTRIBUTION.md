@@ -102,3 +102,5 @@ licensed like those apps. Refresh them from the source path, never redraw them.
 | Dependency | Author | Source and version | License |
 |---|---|---|---|
 | `rustix` | The rustix project developers | <https://github.com/bytecodealliance/rustix>, 1.1.5 (already locked; now directly used for Nightly held-directory operations) | MIT, selected from upstream's offered license alternatives; permission notice in `NOTICE` |
+
+The design review fixture in `docs/mock-state.json` comes from the ArtCraft Launcher Design System v1.0 engineering handoff, `spec/mock-state.json` (ArtCraft, 2 December 2026).
