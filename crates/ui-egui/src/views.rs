@@ -980,9 +980,9 @@ impl LauncherUi {
             meta.spacing_mut().interact_size.y = 0.0;
             meta.add(egui::Label::new(RichText::new(&byline).size(12.0).color(t.muted)).truncate());
             meta.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if let Some(version) = entry.installed_label() {
-                    ui.label(RichText::new(version).size(12.0).color(t.app_ink(app)));
-                    ui.label(RichText::new(tl!("Version")).size(11.0).color(t.muted));
+                if let Some(version) = entry.installed.as_ref().and_then(|copy| copy.version.as_ref()) {
+                    ui.label(RichText::new(version.to_string()).size(12.0).color(t.app_ink(app)));
+                    ui.label(RichText::new(tl!("Installed version")).size(11.0).color(t.muted));
                 }
                 self.version_lock(ui, id);
             });
@@ -1150,8 +1150,10 @@ impl LauncherUi {
                     let w = ui.available_width();
                     let left = ui.min_rect().left() - 16.0;
                     let right = left + w + 32.0;
-                    let head = egui::Rect::from_min_size(egui::pos2(left, ui.cursor().top()), vec2(w + 32.0, 34.0));
+                    let head = egui::Rect::from_min_size(egui::pos2(left, ui.cursor().top()), vec2(w + 32.0, 33.0));
                     ui.painter().rect_filled(head, 0.0, t.sunken);
+                    let row_height = if self.settings.compact_density { 44.0 } else { TABLE_ROW_H };
+                    let rows = group.len();
                     TableBuilder::new(ui)
                         .vscroll(false)
                         .striped(false)
@@ -1161,7 +1163,7 @@ impl LauncherUi {
                         .column(Column::exact(w * 0.16).clip(true))
                         .column(Column::exact(w * 0.10).clip(true))
                         .column(Column::exact(255.0))
-                        .header(34.0, |mut row| {
+                        .header(head.height(), |mut row| {
                             for label in [
                                 tl!("App"),
                                 tl!("Description"),
@@ -1180,13 +1182,8 @@ impl LauncherUi {
                                     continue;
                                 };
                                 let status = entry.status(self.platform, self.caps.manage_apps);
-                                body.row(if self.settings.compact_density { 44.0 } else { TABLE_ROW_H }, |mut row| {
+                                body.row(row_height, |mut row| {
                                     row.col(|ui| {
-                                        ui.painter().with_clip_rect(ui.ctx().content_rect().intersect(ui.clip_rect().expand2(vec2(w, 0.0)))).hline(
-                                            left..=right,
-                                            ui.max_rect().bottom() - 0.5,
-                                            t.hairline(),
-                                        );
                                         if let Some(icon) = crate::icons::app_image(ui.ctx(), id, true) {
                                             ui.add(icon.fit_to_exact_size(vec2(30.0, 30.0)));
                                         }
@@ -1214,6 +1211,14 @@ impl LauncherUi {
                                 });
                             }
                         });
+                    // Draw in the table's parent so the first cell cannot clip the rules.
+                    let rule = |bottom: f32, color| {
+                        ui.painter().rect_filled(Rect::from_min_max(egui::pos2(left, bottom - 1.0), egui::pos2(right, bottom)), 0.0, color);
+                    };
+                    rule(head.bottom(), t.line);
+                    for row in 1..rows {
+                        rule(head.bottom() + row as f32 * row_height, t.table_divider);
+                    }
                 })
             });
             ui.add_space(14.0);
