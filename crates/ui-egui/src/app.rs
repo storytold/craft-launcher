@@ -1228,17 +1228,15 @@ impl LauncherUi {
             .resizable(false)
             .show(ui, |ui| self.header(ui, host.title_bar()));
         let footer_padding = if self.nightly.active && ui.available_width() < 360.0 { 8 } else { 20 };
-        let show_footer = !crate::views::wide_header(&ctx) || self.nightly.active || self.checking;
-        let footer = show_footer
-            .then(|| {
-                egui::Panel::bottom("footer")
-                    .frame(egui::Frame::new().fill(tokens.bg).inner_margin(egui::Margin::symmetric(footer_padding, 0)))
-                    .exact_size(crate::views::FOOTER_H)
-                    .resizable(false)
-                    .show(ui, |ui| self.footer(ui))
-                    .inner
-            })
-            .flatten();
+        // The footer (links, and check status while checking) stays at every width. 7a086ee hid it
+        // on the wide layout outside Nightly and checks, so it only flashed up during a refresh;
+        // Jeremy wants it kept (03/12), a departure from the v1.0 "no bottom bar on Ready" mockups.
+        let footer = egui::Panel::bottom("footer")
+            .frame(egui::Frame::new().fill(tokens.bg).inner_margin(egui::Margin::symmetric(footer_padding, 0)))
+            .exact_size(crate::views::FOOTER_H)
+            .resizable(false)
+            .show(ui, |ui| self.footer(ui))
+            .inner;
         egui::CentralPanel::default().frame(egui::Frame::new().fill(tokens.bg)).show(ui, |ui| {
             let room = ui.available_rect_before_wrap();
             let layout = crate::catalog_layout::CatalogLayout::new(room.width(), self.settings.icon_size);
