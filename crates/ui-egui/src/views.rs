@@ -1539,7 +1539,7 @@ impl LauncherUi {
 
     /// The menu items for an installed app: open, launch options, reveal in the file manager,
     /// reinstall (where an install would go ahead), and uninstall (which asks first).
-    fn menu_installed(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, reveal: &'static str) {
+    pub(crate) fn menu_installed(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, reveal: &'static str) {
         let id = entry.app.id;
         if ui.button(tl!("Open")).clicked() {
             self.launch_app(id);
