@@ -679,17 +679,17 @@ fn paint_cell<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, opt: &T, cell: &C
         let c = if on { t.muted } else { highlight.filter(|_| n > 0).unwrap_or(t.faint) };
         (hud_galley(ui, &n.to_string(), c), c)
     });
-    let w = label.size().x + count.as_ref().map_or(0.0, |(g, _)| g.size().x + 8.0) + 24.0;
+    let w = label.size().x + count.as_ref().map_or(0.0, |(g, _)| g.size().x + 8.0) + if crate::views::wide_header(ui.ctx()) { 54.0 } else { 24.0 };
     let (rect, resp) = ui.allocate_exact_size(vec2(w, theme::CONTROL_H), Sense::click());
     let hovered = resp.hovered();
     let (fill, ink) = match (on, hovered) {
         (true, _) => (t.selected, t.ink_strong),
         (false, true) => (t.sunken, t.ink_strong),
-        (false, false) => (Color32::TRANSPARENT, t.muted),
+        (false, false) => (t.control, t.muted),
     };
     ui.painter().rect_filled(rect, CornerRadius::ZERO, fill);
     if on {
-        ui.painter().rect_filled(rect.with_min_y(rect.bottom() - 3.0).shrink2(vec2(1.0, 0.0)), CornerRadius::ZERO, t.accent);
+        ui.painter().rect_filled(rect.with_min_y(rect.bottom() - 2.0).shrink2(vec2(1.0, 0.0)), CornerRadius::ZERO, t.accent);
     }
     paint_focus(ui, &resp, t);
     let text_rect = rect.shrink2(vec2(12.0, 0.0));

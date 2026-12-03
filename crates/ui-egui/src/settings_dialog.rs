@@ -134,7 +134,7 @@ impl LauncherUi {
         close
     }
 
-    fn settings_categories(&mut self, ui: &mut Ui, host: &mut dyn Host) -> bool {
+    pub(crate) fn settings_categories(&mut self, ui: &mut Ui, host: &mut dyn Host) -> bool {
         use Category::*;
         let size = sheet::content_rect(ui.ctx()).size();
         ui.set_width((size.x - 80.0).min(2880.0));

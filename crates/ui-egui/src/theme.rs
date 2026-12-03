@@ -175,7 +175,7 @@ pub fn shadow(t: &Tokens) -> egui::epaint::Shadow {
 
 /// The dim over the page behind a drawer; `amount` runs from 0 (none) to 1.
 pub fn scrim(t: &Tokens, amount: f32) -> Color32 {
-    let alpha = if t.dark { 170.0 } else { 105.0 } * amount.clamp(0.0, 1.0);
+    let alpha = if t.dark { 96.0 } else { 105.0 } * amount.clamp(0.0, 1.0);
     Color32::from_black_alpha(alpha.round() as u8)
 }
 

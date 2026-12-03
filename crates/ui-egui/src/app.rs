@@ -1163,16 +1163,30 @@ impl LauncherUi {
             .resizable(false)
             .show(ui, |ui| self.header(ui, host.title_bar()));
         let footer_padding = if self.nightly.active && ui.available_width() < 360.0 { 8 } else { 20 };
-        let footer = egui::Panel::bottom("footer")
-            .frame(egui::Frame::new().fill(tokens.bg).inner_margin(egui::Margin::symmetric(footer_padding, 0)))
-            .exact_size(crate::views::FOOTER_H)
-            .resizable(false)
-            .show(ui, |ui| self.footer(ui));
+        let show_footer = !crate::views::wide_header(&ctx) || self.nightly.active || self.checking;
+        let footer = show_footer
+            .then(|| {
+                egui::Panel::bottom("footer")
+                    .frame(egui::Frame::new().fill(tokens.bg).inner_margin(egui::Margin::symmetric(footer_padding, 0)))
+                    .exact_size(crate::views::FOOTER_H)
+                    .resizable(false)
+                    .show(ui, |ui| self.footer(ui))
+                    .inner
+            })
+            .flatten();
         egui::CentralPanel::default().frame(egui::Frame::new().fill(tokens.bg)).show(ui, |ui| {
             let room = ui.available_rect_before_wrap();
             let layout = crate::catalog_layout::CatalogLayout::new(room.width(), self.settings.icon_size);
             let rail = egui::Rect::from_center_size(room.center(), egui::vec2(layout.rail, room.height()));
             ui.scope_builder(egui::UiBuilder::new().max_rect(rail), |ui| {
+                if crate::views::wide_header(&ctx) && matches!(self.dialog, Some(Dialog::Settings)) {
+                    ui.add_space(20.0);
+                    let dismiss = self.settings_categories(ui, host);
+                    if dismiss || (!self.nightly.consent_open && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))) {
+                        self.dialog = None;
+                    }
+                    return;
+                }
                 // The Pre-Release channel has its own page; Apps and Fonts belong to Stable.
                 if self.nightly.active {
                     #[cfg(not(target_arch = "wasm32"))]
@@ -1203,7 +1217,7 @@ impl LauncherUi {
             });
         });
         // Draw the popup over the page but let any modal that opened this frame take precedence.
-        self.nightly_check_details_popup(&ctx, footer.inner);
+        self.nightly_check_details_popup(&ctx, footer);
         self.details_drawer(&ctx);
         self.dialogs(&ctx, host);
         self.nightly_consent_modal(&ctx);
@@ -1294,7 +1308,7 @@ impl LauncherUi {
     /// The ids to show, filtered and sorted. Pinned apps stay first in the user's pin order;
     /// the active sort (and the grid's installed / not-installed split) applies only to the rest.
     pub(crate) fn visible_ids(&self) -> Vec<&'static str> {
-        let needle = self.search.trim().to_lowercase();
+        let needle = if self.search_open { String::new() } else { self.search.trim().to_lowercase() };
         let mut list: Vec<(usize, &AppEntry)> = self
             .entries
             .iter()

@@ -15,7 +15,7 @@ use egui::{Color32, CornerRadius, Id, Margin, Order, Rect, RichText, Sense, Stro
 use crate::app::LauncherUi;
 use crate::i18n::{current, tr_ctx};
 use crate::model::AppEntry;
-use crate::theme::{self, Tokens, rgb, tint};
+use crate::theme::{self, Tokens, rgb};
 use crate::views::date_text;
 use crate::widgets::{self, Glyph, Kind};
 
@@ -181,11 +181,13 @@ impl LauncherUi {
             .role(egui::Role::Dialog)
             .accessible_name(format!("{}: {}", tl!("App details"), entry.app.name))
             .show(ctx, |ui| {
+                ui.set_min_size(panel.size());
+                ui.set_max_size(panel.size());
                 ui.set_opacity(k.clamp(0.0, 1.0));
                 ui.set_clip_rect(ui.clip_rect().intersect(crate::sheet::content_rect(ctx)));
                 let painter = ui.painter();
                 painter.add(theme::shadow(t).as_shape(panel, CornerRadius::ZERO));
-                painter.rect_filled(panel, CornerRadius::ZERO, t.bg);
+                painter.rect_filled(panel, CornerRadius::ZERO, t.surface);
                 painter.rect_stroke(panel, CornerRadius::ZERO, Stroke::new(1.0, t.line_strong), egui::StrokeKind::Inside);
 
                 // Keep the scroll area inside the border, including when its contents request extra width.
@@ -451,10 +453,8 @@ impl LauncherUi {
     /// The drawer's top: a wash of the app's colour under a 2 px rule, the close button, the name,
     /// version and main button, and the app's links.
     fn details_hero(&mut self, ui: &mut Ui, entry: &AppEntry, details: &AppDetails, t: &Tokens, around: (Option<&str>, Option<&str>), wide: bool) {
-        let app = entry.app;
-        let app_color = rgb(app.color);
         let status = entry.status(self.platform, self.caps.manage_apps);
-        let hero = egui::Frame::new().fill(tint(app_color, if t.dark { 0.09 } else { 0.07 })).inner_margin(Margin::same(PAD as i8)).show(ui, |ui| {
+        let hero = egui::Frame::new().fill(t.surface).inner_margin(Margin::same(PAD as i8)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 widgets::hud(ui, tl!("App details"), t.faint);
@@ -472,7 +472,6 @@ impl LauncherUi {
             }
         });
         let r = hero.response.rect;
-        ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(r.width(), 2.0)), CornerRadius::ZERO, app_color);
         ui.painter().hline(r.x_range(), r.bottom() - 0.5, t.hairline());
     }
 
