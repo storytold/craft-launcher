@@ -16,6 +16,14 @@ pub enum ViewMode {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum IconSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Filter {
     #[default]
     All,
@@ -89,6 +97,7 @@ impl CheckEvery {
 pub struct Settings {
     pub install_locations: artcraft_launcher_core::protocol::InstallLocations,
     pub view: ViewMode,
+    pub icon_size: IconSize,
     pub filter: Filter,
     pub sort: SortKey,
     pub sort_descending: bool,
@@ -318,6 +327,7 @@ impl Default for Settings {
         Self {
             install_locations: Default::default(),
             view: ViewMode::Grid,
+            icon_size: IconSize::Medium,
             filter: Filter::All,
             sort: SortKey::Suite,
             sort_descending: false,

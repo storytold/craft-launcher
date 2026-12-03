@@ -920,20 +920,21 @@ impl LauncherUi {
                 self.nightly_storage_notices(ui, false);
             }
             ui.add_space(12.0);
-            let (columns, card_width) = crate::views::app_grid_columns(ui.available_width());
+            let layout = crate::catalog_layout::CatalogLayout::new(ui.ctx().content_rect().width(), self.settings.icon_size);
+            let (columns, card_width) = layout.columns(ui.available_width());
             let content_spacing = ui.spacing().item_spacing;
-            ui.spacing_mut().item_spacing.y = -1.0;
+            ui.spacing_mut().item_spacing.y = layout.gap;
             let frame = egui::Frame::new().fill(tokens.surface).stroke(tokens.hairline()).inner_margin(16);
             for row in visible.chunks(columns) {
                 ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = -1.0;
+                    ui.spacing_mut().item_spacing.x = layout.gap;
                     let mut frames = Vec::with_capacity(row.len());
                     for entry in row {
                         let card = ui.allocate_ui_with_layout(egui::vec2(card_width, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
                             let mut card = frame.begin(ui);
                             card.content_ui.spacing_mut().item_spacing = content_spacing;
                             card.content_ui.set_width(card_width - frame.total_margin().sum().x);
-                            card.content_ui.push_id(entry.app.id, |ui| self.nightly_card(ui, entry, enabled, now, &tokens));
+                            card.content_ui.push_id(entry.app.id, |ui| self.nightly_card(ui, entry, enabled, now, &tokens, layout.icon));
                             card.allocate_space(ui);
                             card
                         });
@@ -952,7 +953,7 @@ impl LauncherUi {
         });
     }
 
-    fn nightly_card(&mut self, ui: &mut Ui, entry: &AppEntry, enabled: bool, now: i64, tokens: &Tokens) {
+    fn nightly_card(&mut self, ui: &mut Ui, entry: &AppEntry, enabled: bool, now: i64, tokens: &Tokens, icon_size: f32) {
         let status = enabled.then(|| self.nightly.statuses.get(entry.app.id)).flatten();
         let needs_verification = status.and_then(|status| status.current_verified_at(now)).is_none();
         let verification_held = status.and_then(|status| status.verification_retry_at).is_some_and(|until| now < until);
@@ -961,7 +962,7 @@ impl LauncherUi {
         let installed_version = entry.installed.as_ref().and_then(|copy| copy.version.as_ref()).map(ToString::to_string);
         let candidate = (enabled && (!installed || can_install)).then(|| nightly_release_version(entry)).flatten();
         ui.horizontal(|ui| {
-            crate::icons::nightly_icon(ui, entry.app.id, entry.app.name, 48.0);
+            crate::icons::nightly_icon(ui, entry.app.id, entry.app.name, icon_size);
             ui.horizontal_wrapped(|ui| {
                 ui.add(egui::Label::new(crate::widgets::heading(entry.app.name, crate::theme::DIALOG_TITLE, tokens.ink_strong)).wrap());
                 let badge =
