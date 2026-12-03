@@ -137,6 +137,14 @@ fn open_labels(entry: &AppEntry, status: &AppStatus) -> Option<(String, String)>
 /// by side, stacked in a table row, or `None` for the update alone.
 fn update_split<'a>(ui: &Ui, place: Place, main_w: f32, open: &'a str, update: &'a UpdateLabels) -> Option<widgets::Split<'a>> {
     let rights: Vec<&str> = std::iter::once(update.label.as_str()).chain(update.shorter.iter().copied()).collect();
+    if place == Place::Card && wide_header(ui.ctx()) {
+        let half = (main_w - 12.0) * 0.5;
+        if let Some(&right) = rights.iter().find(|label| widgets::button_width(ui, label, 0.0) <= half)
+            && widgets::button_width(ui, tl!("Open"), 0.0) <= half
+        {
+            return Some(widgets::Split::Side(widgets::SplitFit { left: tl!("Open"), right, left_w: half, right_w: half, gap: 12.0 }));
+        }
+    }
     widgets::split_layout(ui, main_w, &[open, tl!("Open")], &rights, place == Place::Row)
 }
 
@@ -271,7 +279,7 @@ impl LauncherUi {
             self.launcher_update_banner(ui, &t, &r);
             ui.add_space(14.0);
         }
-        let updates = self.count(Filter::Updates);
+        let updates = self.entries.iter().filter(|entry| self.toolbar_update_candidate(entry)).count();
         let compact = self.toolbar_row(ui, &t, updates);
         if compact {
             self.toolbar_compact_row(ui, &t, updates);
@@ -568,6 +576,8 @@ impl LauncherUi {
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .align(egui::RectAlign::BOTTOM_START)
             .width(field.rect.width())
+            .gap(4.0)
+            .frame(egui::Frame::new().fill(Tokens::get(ui.ctx()).surface).stroke(Tokens::get(ui.ctx()).hairline()).inner_margin(8))
             .accessible_name(tl!("Search apps"))
             .show(|ui| {
                 ui.set_min_width((field.rect.width() - 16.0).max(80.0));
@@ -586,23 +596,29 @@ impl LauncherUi {
                         ui.small(*label);
                     }
                     for (name, description, hit) in items {
-                        let r = ui
-                            .horizontal(|ui| {
-                                if let Hit::App(id) = hit
-                                    && let Some(image) = crate::icons::app_image(ui.ctx(), id, true)
-                                {
-                                    ui.add(image.fit_to_exact_size(vec2(32.0, 32.0)));
-                                }
-                                ui.vertical(|ui| {
-                                    let r = ui.selectable_label(self.search_focused && ordinal == self.search_index, name);
-                                    if global && !description.is_empty() {
-                                        ui.small(description);
-                                    }
-                                    r
-                                })
-                                .inner
-                            })
-                            .inner;
+                        let t = Tokens::get(ui.ctx());
+                        let active = ordinal == self.search_index;
+                        let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), if global { 52.0 } else { 34.0 }), Sense::click());
+                        r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, name));
+                        if active || r.hovered() {
+                            ui.painter().rect_filled(rect, 0.0, t.selected);
+                            ui.painter().rect_filled(rect.with_max_x(rect.left() + 2.0), 0.0, t.accent);
+                        }
+                        let mut text_rect = rect.shrink2(vec2(14.0, 4.0));
+                        if let Hit::App(id) = hit
+                            && let Some(image) = crate::icons::app_image(ui.ctx(), id, true)
+                        {
+                            let icon = Rect::from_center_size(text_rect.left_center() + vec2(16.0, 0.0), vec2(32.0, 32.0));
+                            image.corner_radius(7).paint_at(ui, icon);
+                            text_rect.min.x += 42.0;
+                        }
+                        let mut text = ui.new_child(egui::UiBuilder::new().max_rect(text_rect).layout(egui::Layout::top_down(egui::Align::Min)));
+                        text.spacing_mut().interact_size.y = 0.0;
+                        text.spacing_mut().item_spacing.y = 1.0;
+                        text.add(egui::Label::new(RichText::new(name).family(theme::semibold())).selectable(false).truncate());
+                        if global && !description.is_empty() {
+                            text.add(egui::Label::new(RichText::new(description).small().color(t.muted)).selectable(false).truncate());
+                        }
                         if self.search_focused && ordinal == self.search_index {
                             r.request_focus();
                         }
@@ -697,9 +713,12 @@ impl LauncherUi {
     /// The grid's sort combo box. It writes the chosen key and direction directly (not through the
     /// action queue) and carries an accessible "Sort" name.
     fn sort_picker(&mut self, ui: &mut Ui) {
+        let wide = wide_header(ui.ctx());
+        let order = grid_sort_label(grid_sort_now(&self.settings));
+        let caption = if wide { fmt(tl!("Sort available: {order}"), &[("order", order)]) } else { order.to_owned() };
         egui::ComboBox::from_id_salt("sort")
-            .selected_text(RichText::new(grid_sort_label(grid_sort_now(&self.settings))).size(13.0))
-            .width(190.0)
+            .selected_text(RichText::new(caption).size(13.0))
+            .width(if wide { 280.0 } else { 190.0 })
             .show_ui(ui, |ui| {
                 let current = grid_sort_now(&self.settings);
                 for choice in GRID_SORTS {
@@ -713,14 +732,25 @@ impl LauncherUi {
             .accessible_name(tl!("Sort"));
     }
 
+    fn toolbar_update_candidate(&self, entry: &AppEntry) -> bool {
+        self.in_filter(entry, Filter::Updates)
+            && entry.job.is_none()
+            && (self.settings.hide_community_apps || self.origin_filter.is_none_or(|kind| entry.app.kind == kind))
+            && !(self.settings.hide_community_apps && entry.app.kind == AppKind::Community)
+    }
+
     /// Update every eligible app; used in the compact and full-width toolbars. With batched
     /// updates on, one command installs them together: behind one permission prompt where the
     /// platform asks for one, instead of one prompt per app.
     fn update_all_button(&mut self, ui: &mut Ui, updates: usize) {
         let label = if updates == 1 { tl!("Update 1 app").to_string() } else { fmt(tl!("Update all ({count})"), &[("count", &updates.to_string())]) };
-        if widgets::button(ui, &label, Kind::Primary, 0.0).clicked() {
-            let ids: Vec<String> =
-                self.entries.iter().filter(|e| self.in_filter(e, Filter::Updates) && e.job.is_none()).map(|e| e.app.id.to_string()).collect();
+        let response = if wide_header(ui.ctx()) {
+            widgets::labelled_button(ui, tl!("Update all"), &label, Kind::Primary, 104.0)
+        } else {
+            widgets::button(ui, &label, Kind::Primary, 0.0)
+        };
+        if response.on_hover_text(label).clicked() {
+            let ids: Vec<String> = self.entries.iter().filter(|e| self.toolbar_update_candidate(e)).map(|e| e.app.id.to_string()).collect();
             if self.settings.updates_batched() {
                 self.act_command(Command::InstallAll { apps: ids });
             } else {
@@ -854,7 +884,9 @@ impl LauncherUi {
         self.grid_block(ui, &installed, false);
         if !rest.is_empty() {
             let t = Tokens::get(ui.ctx());
-            ui.add_space(if wide_header(ui.ctx()) { 14.0 } else { 28.0 });
+            if !top.is_empty() || !wide_header(ui.ctx()) {
+                ui.add_space(if wide_header(ui.ctx()) { 14.0 } else { 28.0 });
+            }
             ui.horizontal(|ui| {
                 ui.label(widgets::heading(tl!("Not installed"), 15.0, t.ink));
                 if wide_header(ui.ctx()) {
@@ -958,7 +990,12 @@ impl LauncherUi {
         identity.spacing_mut().item_spacing.y = if compact { 3.0 } else { 8.0 };
         identity.spacing_mut().interact_size.y = 0.0;
         widgets::wordmark(&mut identity, app, if icon_size > 76.0 { 17.0 } else { 16.0 });
-        crate::card_parts::blurb(&mut identity, tr_ctx(current(), app.id, app.tagline), t.muted, 1);
+        crate::card_parts::blurb(
+            &mut identity,
+            tr_ctx(current(), app.id, app.tagline),
+            t.muted,
+            if compact || entry.installed.is_some() { 1 } else { 2 },
+        );
         let byline = fmt(tl!("by {name}"), &[("name", app.publisher)]);
         if !compact && entry.installed.is_some() {
             let meta_rect =
@@ -977,17 +1014,19 @@ impl LauncherUi {
             });
         } else {
             identity.add(egui::Label::new(RichText::new(&byline).size(12.0).color(t.ink)).selectable(false).truncate()).on_hover_text(byline);
-            let behind = self.behind_latest(&entry);
-            let version = crate::card_parts::strip_version(&entry, &status, behind.as_deref());
-            identity.horizontal(|ui| {
-                self.version_lock(ui, id);
-                let spans: Vec<_> =
-                    version.iter().map(|(text, highlighted)| (text.as_str(), if *highlighted { t.app_ink(app) } else { t.muted })).collect();
-                let r = widgets::hud_elided_spans(ui, &spans, ui.available_width());
-                if let Some(tip) = out_of_reach_tip(self.out_of_reach(&entry)).or_else(|| crate::card_parts::last_updated(&entry)) {
-                    r.on_hover_text(tip);
-                }
-            });
+            if compact || self.pinned_version(id).is_some() {
+                let behind = self.behind_latest(&entry);
+                let version = crate::card_parts::strip_version(&entry, &status, behind.as_deref());
+                identity.horizontal(|ui| {
+                    self.version_lock(ui, id);
+                    let spans: Vec<_> =
+                        version.iter().map(|(text, highlighted)| (text.as_str(), if *highlighted { t.app_ink(app) } else { t.muted })).collect();
+                    let r = widgets::hud_elided_spans(ui, &spans, ui.available_width());
+                    if let Some(tip) = out_of_reach_tip(self.out_of_reach(&entry)).or_else(|| crate::card_parts::last_updated(&entry)) {
+                        r.on_hover_text(tip);
+                    }
+                });
+            }
         }
         if compact {
             let top = Rect::from_min_size(rect.right_top() + vec2(-88.0, 8.0), vec2(78.0, theme::CONTROL_H));
@@ -1026,7 +1065,7 @@ impl LauncherUi {
                 self.pin_grip(&mut actions, &entry);
             }
             if !status.is_installed() {
-                let width = (actions.available_width() - 96.0).max(0.0);
+                let width = (actions.available_width() - 80.0 - actions.spacing().item_spacing.x).max(0.0);
                 actions.allocate_ui_with_layout(vec2(width, theme::CONTROL_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     ui.set_min_width(width);
                     let (message, _) = model::entry_status_text(&entry, &status, self.caps.manage_apps);

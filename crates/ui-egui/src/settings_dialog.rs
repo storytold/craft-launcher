@@ -473,7 +473,9 @@ impl LauncherUi {
             if response.changed() {
                 if enabled {
                     self.open_nightly_consent(response.id);
-                    self.dialog = None;
+                    if !crate::views::wide_header(ui.ctx()) {
+                        self.dialog = None;
+                    }
                 } else {
                     self.act(crate::app::UiAction::NightlyConsent(false));
                 }

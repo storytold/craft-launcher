@@ -1488,10 +1488,6 @@ impl LauncherUi {
         }
     }
 
-    pub(crate) fn count(&self, filter: Filter) -> usize {
-        self.entries.iter().filter(|e| self.in_filter(e, filter)).count()
-    }
-
     /// Whether `entry` has no stable release (and is not installed on Stable), so it is
     /// Nightly-only and belongs in Developer Builds rather than the Stable tab.
     pub(crate) fn is_nightly_only(&self, entry: &AppEntry) -> bool {

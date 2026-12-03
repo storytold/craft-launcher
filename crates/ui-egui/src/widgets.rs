@@ -543,6 +543,7 @@ pub struct SplitFit<'a> {
     pub right: &'a str,
     pub left_w: f32,
     pub right_w: f32,
+    pub gap: f32,
 }
 
 /// How a [`split_button`] is laid out.
@@ -590,7 +591,7 @@ fn split_fit<'a>(ui: &Ui, width: f32, lefts: &[&'a str], rights: &[&'a str]) -> 
             } else {
                 continue;
             };
-            return Some(SplitFit { left, right, left_w, right_w: room - left_w });
+            return Some(SplitFit { left, right, left_w, right_w: room - left_w, gap: SPLIT_SEAM });
         }
     }
     None
@@ -601,7 +602,7 @@ fn split_fit<'a>(ui: &Ui, width: f32, lefts: &[&'a str], rights: &[&'a str]) -> 
 pub fn split_button(ui: &mut Ui, left: Half<'_>, right: Half<'_>, split: Split<'_>) -> (Response, Response) {
     ui.scope(|ui| match split {
         Split::Side(fit) => {
-            ui.spacing_mut().item_spacing.x = SPLIT_SEAM;
+            ui.spacing_mut().item_spacing.x = fit.gap;
             let l = ui.add_enabled_ui(left.enabled, |ui| labelled_button(ui, fit.left, left.label, left.kind, fit.left_w)).inner;
             let r = ui.add_enabled_ui(right.enabled, |ui| labelled_button(ui, fit.right, right.label, right.kind, fit.right_w)).inner;
             (l, r)
@@ -690,9 +691,9 @@ fn paint_cell<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, opt: &T, cell: &C
     }
     let hovered = resp.hovered();
     let (fill, ink) = match (on, hovered) {
-        (true, _) => (t.selected, t.ink_strong),
-        (false, true) => (t.sunken, t.ink_strong),
-        (false, false) => (t.control, t.muted),
+        (true, _) => (t.selected_tab, t.ink_strong),
+        (false, true) => (t.hover, t.ink_strong),
+        (false, false) => (t.sunken, t.muted),
     };
     ui.painter().rect_filled(rect, CornerRadius::ZERO, fill);
     if on {
