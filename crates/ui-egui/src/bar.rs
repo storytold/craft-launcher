@@ -75,7 +75,11 @@ pub fn refresh_button(ui: &mut Ui, tip: &str, busy: bool) -> egui::Response {
     if busy {
         egui::Spinner::new().size(16.0).color(t.muted).paint_at(ui, Rect::from_center_size(rect.center(), vec2(16.0, 16.0)));
     } else {
-        crate::widgets::paint_glyph(p, rect, crate::widgets::Glyph::Refresh, if hovered { t.ink_strong } else { t.muted });
+        if let Some(icon) = crate::icons::glyph("refresh-cw") {
+            egui::Image::new(icon)
+                .tint(if hovered { t.ink_strong } else { t.muted })
+                .paint_at(ui, Rect::from_center_size(rect.center(), vec2(16.0, 16.0)));
+        }
     }
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !busy, tip));
     let resp = resp.on_hover_text(tip);

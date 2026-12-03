@@ -77,6 +77,37 @@ pub fn social(service: &str) -> Option<ImageSource<'static>> {
     })
 }
 
+/// The Lucide glyphs specified for launcher controls. Tint at the point of use.
+pub fn glyph(name: &str) -> Option<ImageSource<'static>> {
+    Some(match name {
+        "arrow-right" => egui::include_image!("../../../assets/ui-icons/arrow-right.svg"),
+        "arrow-up-right" => egui::include_image!("../../../assets/ui-icons/arrow-up-right.svg"),
+        "bell" => egui::include_image!("../../../assets/ui-icons/bell.svg"),
+        "boxes" => egui::include_image!("../../../assets/ui-icons/boxes.svg"),
+        "check" => egui::include_image!("../../../assets/ui-icons/check.svg"),
+        "chevron-down" => egui::include_image!("../../../assets/ui-icons/chevron-down.svg"),
+        "download" => egui::include_image!("../../../assets/ui-icons/download.svg"),
+        "ellipsis" => egui::include_image!("../../../assets/ui-icons/ellipsis.svg"),
+        "grid-3x3" => egui::include_image!("../../../assets/ui-icons/grid-3x3.svg"),
+        "layout-grid" => egui::include_image!("../../../assets/ui-icons/layout-grid.svg"),
+        "list" => egui::include_image!("../../../assets/ui-icons/list.svg"),
+        "minus" => egui::include_image!("../../../assets/ui-icons/minus.svg"),
+        "paintbrush" => egui::include_image!("../../../assets/ui-icons/paintbrush.svg"),
+        "palette" => egui::include_image!("../../../assets/ui-icons/palette.svg"),
+        "plus" => egui::include_image!("../../../assets/ui-icons/plus.svg"),
+        "puzzle" => egui::include_image!("../../../assets/ui-icons/puzzle.svg"),
+        "refresh-cw" => egui::include_image!("../../../assets/ui-icons/refresh-cw.svg"),
+        "search" => egui::include_image!("../../../assets/ui-icons/search.svg"),
+        "settings" => egui::include_image!("../../../assets/ui-icons/settings.svg"),
+        "sliders" => egui::include_image!("../../../assets/ui-icons/sliders.svg"),
+        "sliders-horizontal" => egui::include_image!("../../../assets/ui-icons/sliders-horizontal.svg"),
+        "square" => egui::include_image!("../../../assets/ui-icons/square.svg"),
+        "star" => egui::include_image!("../../../assets/ui-icons/star.svg"),
+        "x" => egui::include_image!("../../../assets/ui-icons/x.svg"),
+        _ => return None,
+    })
+}
+
 /// The header's Settings gear (Lucide, white, for tinting).
 pub fn settings() -> ImageSource<'static> {
     egui::include_image!("../../../assets/ui-icons/settings.svg")
