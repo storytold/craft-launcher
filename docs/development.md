@@ -18,7 +18,7 @@ xtask/                                  cargo xtask ci | wasm | version | ico
 packaging/                              macOS, Windows, Linux, FreeBSD and web packaging scripts
 assets/app-icon/                        the launcher's own icon (master SVG, renders, tray icons)
 assets/app-icons/                       the Craft apps' icons, copied from each app's repo
-assets/fonts/                           Archivo, Inter, Geist Mono (OFL-1.1): getartcraft.com's faces
+assets/fonts/                           Figtree (OFL-1.1) and font assets for packaging and tests
 ```
 
 `core` depends on no other workspace crate and builds for `wasm32-unknown-unknown`. `native` uses `core`. `ui-egui` uses `core`, and `native` only behind `cfg(not(target_arch = "wasm32"))` or through a trait the desktop shell implements. Windows, tray icons and notifications are opened only in the apps. File-system, process and OS code is `cfg(not(target_arch = "wasm32"))`.
@@ -33,7 +33,7 @@ The product name in user-facing text is ArtCraft Launcher, and the suite is the 
 
 ## Look and feel
 
-The UI follows the apps page on getartcraft.com (`artcraft-website-next` in `artcraft-services`): square corners, 1 px hairlines instead of shadows, Archivo (620, 118 % width) for headings and app names, Inter for body text, upper-case Geist Mono labels and buttons, and the site's colour tokens by name (`theme::Tokens`). Widgets live in `widgets.rs`.
+The launcher uses the design system's square corners, 1 px hairlines and Figtree typography. Colours come from `theme::Tokens`. Widgets live in `widgets.rs`.
 
 Animations follow the OS: with Windows' "Animation effects" off, macOS' "Reduce motion" on, a Linux desktop's animations off or a browser's `prefers-reduced-motion`, nothing fades, wipes or glides (`Host::reduce_motion`, `crates/ui-egui/src/motion.rs`). Animations take their time from egui's `style.animation_time` or switch off on `LauncherUi::reduce_motion`. Progress bars and spinners keep moving.
 

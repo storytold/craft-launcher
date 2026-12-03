@@ -475,7 +475,7 @@ pub enum Kind {
 
 /// A button's label, laid out: [`button`] paints it, [`button_width`] measures it.
 fn button_label(ui: &Ui, text: &str) -> Arc<Galley> {
-    caps(ui, text, theme::HUD_SIZE, theme::mono_bold(), theme::BUTTON_SPACING, Tokens::get(ui.ctx()).ink)
+    ui.painter().layout_no_wrap(text.to_owned(), egui::FontId::new(theme::BUTTON_SIZE, theme::semibold()), Tokens::get(ui.ctx()).ink)
 }
 
 /// A button's width around its label: 16 px of padding each side, at least `minimum`.
@@ -674,7 +674,7 @@ pub fn cells_apart<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(
 fn paint_cell<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, opt: &T, cell: &Cell<'_>, t: &Tokens) -> (Rect, bool) {
     let mut changed = false;
     let on = *value == *opt;
-    let label = hud_galley(ui, cell.label, t.ink);
+    let label = button_label(ui, cell.label);
     let count = cell.count.map(|(n, highlight)| {
         let c = if on { t.muted } else { highlight.filter(|_| n > 0).unwrap_or(t.faint) };
         (hud_galley(ui, &n.to_string(), c), c)

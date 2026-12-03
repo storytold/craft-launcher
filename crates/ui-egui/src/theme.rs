@@ -1,6 +1,4 @@
-//! Colours, type and shapes, matching getartcraft.com: hard edges, hairline rules, Archivo
-//! display type, Inter body text and Geist Mono labels. Widgets read [`Tokens::get`]; nothing
-//! hard-codes a colour.
+//! Launcher colours, Figtree typography and square controls.
 
 use std::sync::Arc;
 
@@ -254,8 +252,8 @@ pub fn apply(ctx: &egui::Context, choice: ThemeChoice) {
         style.interaction.tooltip_delay = 0.5;
         style.text_styles = [
             (TextStyle::Heading, FontId::new(24.0, display())),
-            (TextStyle::Body, FontId::new(14.0, FontFamily::Proportional)),
-            (TextStyle::Button, FontId::new(13.5, medium())),
+            (TextStyle::Body, FontId::new(13.0, FontFamily::Proportional)),
+            (TextStyle::Button, FontId::new(13.0, semibold())),
             (TextStyle::Small, FontId::new(12.0, FontFamily::Proportional)),
             (TextStyle::Monospace, FontId::new(13.0, FontFamily::Monospace)),
         ]
@@ -266,11 +264,10 @@ pub fn apply(ctx: &egui::Context, choice: ThemeChoice) {
 /// Height of buttons, inputs and filter cells (the site's medium button).
 pub const CONTROL_H: f32 = 36.0;
 
-/// The site's `.hud-label`: 11 px Geist Mono 500, upper case, 0.15 em apart.
+/// Uppercase table and metadata labels.
 pub const HUD_SIZE: f32 = 11.0;
-pub const HUD_SPACING: f32 = HUD_SIZE * 0.15;
-/// Buttons: 11 px Geist Mono 700, upper case, 0.12 em apart.
-pub const BUTTON_SPACING: f32 = HUD_SIZE * 0.12;
+pub const HUD_SPACING: f32 = 0.6;
+pub const BUTTON_SIZE: f32 = 13.0;
 
 // ---- layout ------------------------------------------------------------------------------------
 // The app page and the large dialogs (Settings, release notes) share these, so they read as one
@@ -297,40 +294,37 @@ pub const DIALOG_TITLE: f32 = 22.0;
 pub const ICON_LINK_PAD: f32 = 6.0;
 pub const ICON_LINK_GAP: f32 = 2.0;
 
-/// Inter 500.
+/// Figtree 500.
 pub fn medium() -> FontFamily {
     FontFamily::Name("medium".into())
 }
 
-/// Inter 600.
+/// Figtree 600.
 pub fn semibold() -> FontFamily {
     FontFamily::Name("semibold".into())
 }
 
-/// Inter 700, for emphasis inside body prose.
+/// Figtree 700, for emphasis inside body prose.
 pub fn bold() -> FontFamily {
     FontFamily::Name("bold".into())
 }
 
-/// Archivo 620 at 118 % width: the site's `.font-display` headings and app wordmarks.
+/// Bold display text.
 pub fn display() -> FontFamily {
-    FontFamily::Name("display".into())
+    bold()
 }
 
-/// Geist Mono 500: labels and badges.
+/// Label and badge weight.
 pub fn mono() -> FontFamily {
-    FontFamily::Name("mono".into())
+    semibold()
 }
 
-/// Geist Mono 700: buttons and app number tabs.
+/// Emphasized label weight.
 pub fn mono_bold() -> FontFamily {
-    FontFamily::Name("mono-bold".into())
+    bold()
 }
 
-/// A font registered under `name`: its file, its variation coordinates and its family.
-type Face<'a> = (&'a str, &'static [u8], &'a [([u8; 4], f32)], FontFamily);
-
-/// Registers the site's three variable fonts, each at the weights (and width) it uses there.
+/// Installs Figtree for the launcher's UI text.
 /// `cjk`: the CJK language to draw, whose system font is added behind everything else, or `None`
 /// for a language that needs no CJK font.
 pub fn install_fonts(ctx: &egui::Context, cjk: Option<Lang>) {
@@ -351,27 +345,18 @@ pub fn install_fonts(ctx: &egui::Context, cjk: Option<Lang>) {
 /// added only when the desktop selected a CJK language; neither a CJK face nor a system-font
 /// provider is bundled.
 fn font_definitions(cjk: Option<Lang>) -> FontDefinitions {
-    const INTER: &[u8] = include_bytes!("../../../assets/fonts/Inter-Variable.ttf");
-    const ARCHIVO: &[u8] = include_bytes!("../../../assets/fonts/Archivo-Variable.ttf");
-    const GEIST_MONO: &[u8] = include_bytes!("../../../assets/fonts/GeistMono-Variable.ttf");
+    const FIGTREE: &[u8] = include_bytes!("../../../assets/fonts/Figtree-Variable.ttf");
     let mut fonts = FontDefinitions::default();
-    // egui's own Latin faces and the small monochrome icon face stay behind ours.
-    let fallback: Vec<String> = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
-    let faces: [Face<'_>; 8] = [
-        ("Inter", INTER, &[(*b"wght", 400.0), (*b"opsz", 14.0)], FontFamily::Proportional),
-        ("Inter-Medium", INTER, &[(*b"wght", 500.0), (*b"opsz", 14.0)], medium()),
-        ("Inter-SemiBold", INTER, &[(*b"wght", 600.0), (*b"opsz", 14.0)], semibold()),
-        ("Inter-Bold", INTER, &[(*b"wght", 700.0), (*b"opsz", 14.0)], bold()),
-        ("Archivo-Display", ARCHIVO, &[(*b"wght", 620.0), (*b"wdth", 118.0)], display()),
-        ("GeistMono", GEIST_MONO, &[(*b"wght", 400.0)], FontFamily::Monospace),
-        ("GeistMono-Medium", GEIST_MONO, &[(*b"wght", 500.0)], mono()),
-        ("GeistMono-Bold", GEIST_MONO, &[(*b"wght", 700.0)], mono_bold()),
-    ];
-    for (name, bytes, coords, family) in faces {
-        // No subpixel binning: these fonts carry no hinting instructions, so a glyph drawn at a
-        // fractional x smears each stem across two pixels, leaving small text blurry at 100 %.
-        let tweak = FontTweak { coords: VariationCoords::new(coords.iter().copied()), subpixel_binning: Some(false), ..Default::default() };
-        fonts.font_data.insert(name.to_owned(), Arc::new(FontData::from_static(bytes).tweak(tweak)));
+    let fallback = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    for (name, weight, family) in [
+        ("Figtree", 400.0, FontFamily::Proportional),
+        ("Figtree-Medium", 500.0, medium()),
+        ("Figtree-SemiBold", 600.0, semibold()),
+        ("Figtree-Bold", 700.0, bold()),
+    ] {
+        let coords = VariationCoords::new([(*b"wght", weight)]);
+        let face = FontData::from_static(FIGTREE).tweak(FontTweak { coords, ..Default::default() });
+        fonts.font_data.insert(name.to_owned(), Arc::new(face));
         let mut stack = vec![name.to_owned()];
         stack.extend(fallback.iter().cloned());
         fonts.families.insert(family, stack);
@@ -491,21 +476,19 @@ pub fn cjk_font_available(lang: Lang) -> bool {
 mod tests {
     use super::*;
 
-    /// The app's bundled font set is deliberate and bounded: our three families, egui's Latin
+    /// The app's bundled font set is deliberate and bounded: four Figtree weights, egui's Latin
     /// fallbacks, its small monochrome icon face and the two attributed monochrome emoji faces.
     /// The same function is used by the desktop and web builds, so this upper bound holds for both.
     #[test]
     fn production_fonts_are_latin_plus_attributed_monochrome_fallbacks() {
         let fonts = font_definitions(None);
-        for expected in
-            ["Inter", "Inter-Medium", "Inter-SemiBold", "Inter-Bold", "Archivo-Display", "GeistMono", "GeistMono-Medium", "GeistMono-Bold"]
-        {
+        for expected in ["Figtree", "Figtree-Medium", "Figtree-SemiBold", "Figtree-Bold"] {
             assert!(fonts.font_data.contains_key(expected), "missing bundled face {expected}: {:?}", fonts.font_data.keys().collect::<Vec<_>>());
         }
         for fallback in ["Ubuntu-Light", "Hack", "egui-icons", "NotoEmoji-Regular", "emoji-icon-font"] {
             assert!(fonts.font_data.contains_key(fallback), "missing egui fallback {fallback}");
         }
-        assert_eq!(fonts.font_data.len(), 13, "unexpected extra faces: {:?}", fonts.font_data.keys().collect::<Vec<_>>());
+        assert_eq!(fonts.font_data.len(), 9, "unexpected extra faces: {:?}", fonts.font_data.keys().collect::<Vec<_>>());
         for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace, medium(), semibold(), bold(), display(), mono(), mono_bold()] {
             let stack = fonts.families.get(&family).unwrap_or_else(|| panic!("family {family:?} missing"));
             assert_eq!(
@@ -530,7 +513,7 @@ mod tests {
         let fonts = font_definitions(None);
         assert_eq!(
             fonts.font_data.len(),
-            13,
+            9,
             "the coverage test is only meaningful for the bundled stack: {:?}",
             fonts.font_data.keys().collect::<Vec<_>>()
         );
