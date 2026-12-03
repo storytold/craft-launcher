@@ -9,6 +9,17 @@ use egui::{Color32, FontId, Ui};
 use crate::i18n::fmt;
 use crate::model::AppEntry;
 
+/// Keep the localized publisher credit one accessible label, with emphasis on the name.
+pub(crate) fn byline(publisher: &str, t: &crate::theme::Tokens) -> egui::text::LayoutJob {
+    let (before, after) = tl!("By {name}").split_once("{name}").unwrap_or(("", ""));
+    let regular = egui::TextFormat::simple(FontId::proportional(12.0), t.muted);
+    let mut job = egui::text::LayoutJob::default();
+    job.append(before, 0.0, regular.clone());
+    job.append(publisher, 0.0, egui::TextFormat::simple(FontId::new(12.0, crate::theme::semibold()), t.ink));
+    job.append(after, 0.0, regular);
+    job
+}
+
 /// The version in a card's top strip, as pieces `(text, highlight)`: only a highlighted piece takes
 /// the app's colour. "v0.4.0" for an app; "0.5.0 → 0.6.0" when an update is waiting, with only the
 /// new version highlighted; "v0.4.0 · latest 0.6.0" for a version kept on purpose (`behind`, the

@@ -311,6 +311,7 @@ impl LauncherUi {
                                         ui.add_space(6.0);
                                         if widgets::button(ui, tl!("App details"), Kind::Secondary, ui.available_width()).clicked() {
                                             self.dialog = None;
+                                            self.detail_catalog_navigation = false;
                                             self.detail = Some(app.id.to_owned());
                                         }
                                     });

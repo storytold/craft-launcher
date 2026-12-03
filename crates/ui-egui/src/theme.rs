@@ -198,6 +198,12 @@ impl Tokens {
     pub fn app_ink(&self, app: &artcraft_launcher_core::CraftApp) -> Color32 {
         rgb(if self.dark { app.ink_dark } else { app.ink_light })
     }
+
+    /// Column headings of the catalog (wide and narrow) and extension tables: the framework's muted text token,
+    /// which reads at WCAG AA (4.5:1) on `table_header`, `context_surface`, `bg` and `surface`.
+    pub fn table_heading(&self) -> Color32 {
+        self.muted
+    }
 }
 
 /// Mixes `c` into the background at `alpha` (0â€“1): tinted washes.
@@ -530,6 +536,30 @@ pub fn cjk_font_available(lang: Lang) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn relative_luminance(c: Color32) -> f32 {
+        let channel = |v: u8| {
+            let v = f32::from(v) / 255.0;
+            if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * channel(c.r()) + 0.7152 * channel(c.g()) + 0.0722 * channel(c.b())
+    }
+
+    fn contrast(a: Color32, b: Color32) -> f32 {
+        let (a, b) = (relative_luminance(a), relative_luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    /// Table column headings are text, so they need WCAG AA (4.5:1) on both header surfaces in both appearances.
+    #[test]
+    fn table_headings_read_at_aa_contrast() {
+        for t in [Tokens::DARK, Tokens::LIGHT] {
+            for (name, surface) in [("table_header", t.table_header), ("context_surface", t.context_surface), ("bg", t.bg), ("surface", t.surface)] {
+                let ratio = contrast(t.table_heading(), surface);
+                assert!(ratio >= 4.5, "table heading on {name} is {ratio:.2}:1 (dark: {})", t.dark);
+            }
+        }
+    }
 
     /// The app's bundled font set is deliberate and bounded: four Figtree weights, egui's Latin
     /// fallbacks, its small monochrome icon face and the two attributed monochrome emoji faces.
