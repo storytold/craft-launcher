@@ -318,6 +318,7 @@ impl Drop for JobGuard {
                 }
             });
         }
+        drop(events);
         #[cfg(test)]
         tests::note_slot_freed(&self.shared, &self.app_id);
     }
@@ -384,11 +385,16 @@ impl Shared {
     /// package and, for a downgrade, the package it would put back.
     fn discard_canceled_named_download(&self, app: &str, planned: &[(std::path::PathBuf, u64)], transfer: Option<&(std::path::PathBuf, u64)>) {
         let mut paused = self.paused_named.lock().unwrap_or_else(PoisonError::into_inner);
-        if paused.get(app).is_some_and(|record| planned.iter().chain(transfer).any(|(file, size)| *file == record.file && *size == record.size))
-            && let Some(record) = paused.remove(app)
+        if let Some(record) = paused.get(app)
+            && planned.iter().chain(transfer).any(|(file, size)| *file == record.file && *size == record.size)
         {
             http::discard(&record.file, record.size);
-            self.forget_shown(app, &record.file);
+            // A file that could not be deleted keeps its record, so it can still be resumed or discarded.
+            if matches!(http::part_path(&record.file, record.size).try_exists(), Ok(false)) && matches!(record.file.try_exists(), Ok(false)) {
+                let file = record.file.clone();
+                paused.remove(app);
+                self.forget_shown(app, &file);
+            }
         }
     }
 
@@ -3851,6 +3857,15 @@ fn discard_planned(
             shared.emit(Event::DownloadDiscarded { app, download, deleted });
         }
     };
+    // Planning can probe the host (Flatpak), so it runs before the locks that Install and Cancel
+    // wait on; the generation check under them still turns away a plan that a new job replaced.
+    let fallback = if reported.is_none() {
+        #[cfg(test)]
+        tests::observe_discard_plan(&shared);
+        CraftApp::by_id(&app).and_then(|def| planned_download_from(def, &shared, &paths, platform, options)).map(|((dest, _, size), _)| (dest, size))
+    } else {
+        None
+    };
     {
         let planning = shared.planning.lock().unwrap_or_else(PoisonError::into_inner);
         let process = shared.lifecycle.jobs.lock().unwrap_or_else(PoisonError::into_inner);
@@ -3862,11 +3877,7 @@ fn discard_planned(
             answer(app, false);
             return;
         }
-        let shown = reported.or_else(|| {
-            let def = CraftApp::by_id(&app)?;
-            let ((dest, _, size), _) = planned_download_from(def, &shared, &paths, platform, options)?;
-            Some((dest, size))
-        });
+        let shown = reported.or(fallback);
         if let Some(file) = &shown {
             discard_shown(&file.0, file.1, discard.is_some());
             if discard.is_some() {
@@ -4251,6 +4262,19 @@ mod tests {
         BEFORE_DISCARD.with(|observer| {
             if let Some(observer) = observer.borrow_mut().take() {
                 observer();
+            }
+        });
+    }
+
+    std::thread_local! {
+        /// For each discard planned on this thread, whether the admission lock was free while it planned.
+        static DISCARD_PLAN_UNLOCKED: std::cell::RefCell<Option<Vec<bool>>> = const { std::cell::RefCell::new(None) };
+    }
+
+    pub(super) fn observe_discard_plan(shared: &Shared) {
+        DISCARD_PLAN_UNLOCKED.with(|seen| {
+            if let Some(seen) = seen.borrow_mut().as_mut() {
+                seen.push(shared.lifecycle.jobs.try_lock().is_ok());
             }
         });
     }
@@ -6218,6 +6242,37 @@ prerelease = true
         assert_eq!(freed, [true]);
     }
 
+    /// Canceling with no reported download plans the download to delete without holding the
+    /// admission lock that Install and Cancel wait on.
+    #[test]
+    fn a_cancel_plans_its_download_outside_the_admission_lock() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        backend.spawn = Arc::new(|work| work());
+        DISCARD_PLAN_UNLOCKED.with(|seen| *seen.borrow_mut() = Some(Vec::new()));
+        backend.send(Command::Cancel { app: APP.into() });
+        let seen = DISCARD_PLAN_UNLOCKED.with(|seen| seen.borrow_mut().take()).unwrap();
+        assert_eq!(seen, [true]);
+    }
+
+    /// A job guard dropped with its completion queues that completion before the slot is
+    /// freed, and records it without holding the event queue's lock.
+    #[test]
+    fn a_dropped_job_queues_its_completion_before_freeing_its_slot() {
+        let shared = Arc::new(shared());
+        SLOT_FREED.with(|freed| *freed.borrow_mut() = Some(Vec::new()));
+        drop(JobGuard {
+            shared: shared.clone(),
+            app_id: APP.into(),
+            completion: Some(Event::JobFinished { app: APP.into(), result: Err(CANCELLED.into()) }),
+        });
+        let freed = SLOT_FREED.with(|freed| freed.borrow_mut().take()).unwrap();
+        assert_eq!(freed, [true]);
+    }
+
     /// A nightly update stopped by the running app hands its blocker to the worker, which sends
     /// it in `Blocked`.
     #[test]
@@ -6694,6 +6749,24 @@ prerelease = true
 
         assert!(backend.shared.paused_named.lock().unwrap().contains_key(APP));
         assert!(http::part_path(&named, 64).exists());
+    }
+
+    #[test]
+    fn canceling_a_named_download_whose_partial_cannot_be_deleted_keeps_the_record() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let backend = backend(dir.path(), platform, None);
+        let named = pause_named(&backend);
+        let part = http::part_path(&named, 64);
+        std::fs::remove_file(&part).unwrap();
+        std::fs::create_dir(&part).unwrap();
+
+        backend.shared.discard_canceled_named_download(APP, &[(named.clone(), 64)], None);
+
+        assert!(part.exists());
+        assert!(backend.shared.paused_named.lock().unwrap().contains_key(APP), "a partial that is still there lost its record");
     }
 
     #[test]
