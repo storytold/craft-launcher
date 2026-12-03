@@ -263,7 +263,7 @@ impl FontGrid {
                 Ok(result) => {
                     self.message = match result {
                         Ok(true) => None,
-                        Ok(false) => Some(tl!("Installed for the Craft apps only: fonts on the system already use its names").to_owned()),
+                        Ok(false) => Some(tl!("Installed for the Craft apps only: the copy into the system font folder was refused").to_owned()),
                         Err(error) => Some(error),
                     };
                     self.job = None;
@@ -324,7 +324,8 @@ impl FontGrid {
             ui.checkbox(&mut self.variable_only, tl!("Variable fonts"));
         }
         if let Some(message) = &self.message {
-            ui.label(message);
+            let response = ui.label(message);
+            ui.ctx().accesskit_node_builder(response.id, |node| node.set_live(egui::accesskit::Live::Polite));
         }
         let needle = self.query.trim().to_lowercase();
         let shown: Vec<_> = self
