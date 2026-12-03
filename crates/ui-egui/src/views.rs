@@ -1233,6 +1233,9 @@ impl LauncherUi {
                         ui.painter().rect_filled(head, 0.0, t.table_header);
                         let row_height = if self.settings.compact_density { 44.0 } else { TABLE_ROW_H };
                         let rows = group.len();
+                        let open_w = widgets::button_width(ui, tl!("Open"), 76.0).max(widgets::button_width(ui, tl!("Install"), 76.0));
+                        let update_w = widgets::button_width(ui, tl!("Update"), 132.0);
+                        let controls_w = update_w + open_w + 16.0 + theme::TABLE_CONTROL_H;
                         TableBuilder::new(ui)
                             .vscroll(false)
                             .striped(false)
@@ -1241,7 +1244,7 @@ impl LauncherUi {
                             .column(Column::remainder().at_least(100.0).clip(true))
                             .column(Column::exact(w * (252.0 / 1320.0)).clip(true))
                             .column(Column::exact(w * (174.0 / 1320.0)).clip(true))
-                            .column(Column::exact(274.0))
+                            .column(Column::exact(controls_w))
                             .header(head.height(), |mut row| {
                                 for label in [
                                     tl!("App"),
@@ -1265,6 +1268,10 @@ impl LauncherUi {
                                         continue;
                                     };
                                     let status = entry.status(self.platform, self.caps.manage_apps);
+                                    let action = self.primary_action(&entry, &status);
+                                    let regular = entry.job.is_none()
+                                        && entry.paused.is_none()
+                                        && matches!(action, Primary::Open | Primary::Install | Primary::Update(_));
                                     body.row(row_height, |mut row| {
                                         row.col(|ui| {
                                             let row_rect = egui::Rect::from_x_y_ranges(left..=right, ui.max_rect().y_range());
@@ -1282,9 +1289,17 @@ impl LauncherUi {
                                             if ui.add(egui::Button::new(widgets::wordmark_text(ui, entry.app, 15.0, true)).frame(false)).clicked() {
                                                 self.detail = Some(id.into());
                                             }
+                                            if regular && !self.settings.hidden.contains(id) {
+                                                self.pin_toggle_button(ui, &entry);
+                                                if self.settings.is_pinned(id) {
+                                                    self.pin_grip(ui, &entry);
+                                                }
+                                            }
                                         });
                                         row.col(|ui| {
-                                            ui.add(egui::Label::new(tr_ctx(current(), id, entry.app.tagline)).truncate());
+                                            ui.add(
+                                                egui::Label::new(RichText::new(tr_ctx(current(), id, entry.app.tagline)).color(t.muted)).truncate(),
+                                            );
                                         });
                                         row.col(|ui| {
                                             ui.label(fmt(tl!("by {name}"), &[("name", entry.app.publisher)]));
@@ -1297,23 +1312,39 @@ impl LauncherUi {
                                             }
                                         });
                                         row.col(|ui| {
-                                            ui.spacing_mut().item_spacing.x = 4.0;
-                                            let simple = entry.job.is_none()
-                                                && entry.paused.is_none()
-                                                && matches!(self.primary_action(&entry, &status), Primary::Open | Primary::Install);
-                                            if simple {
-                                                if self.settings.is_pinned(id) {
-                                                    self.pin_grip(ui, &entry);
+                                            ui.spacing_mut().item_spacing.x = 8.0;
+                                            if regular {
+                                                if let Primary::Update(version) = &action {
+                                                    let update = fmt(tl!("Update to {v}"), &[("v", version)]);
+                                                    let text = fitted(ui, &update, &[tl!("Update")], update_w);
+                                                    let response = widgets::sized_button(
+                                                        ui,
+                                                        text,
+                                                        &update,
+                                                        Kind::TableUpdate,
+                                                        vec2(update_w, theme::TABLE_CONTROL_H),
+                                                    );
+                                                    if self.size_hint(response, &entry).clicked() {
+                                                        self.install_app(id);
+                                                    }
+                                                } else {
+                                                    ui.add_space((ui.available_width() - open_w - theme::TABLE_CONTROL_H - 16.0).max(0.0));
                                                 }
-                                                if !self.settings.hidden.contains(id) {
-                                                    self.pin_toggle_button(ui, &entry);
+                                                let install = matches!(action, Primary::Install);
+                                                let label = if install { tl!("Install") } else { tl!("Open") };
+                                                let open_hint = matches!(action, Primary::Update(_)).then(|| open_labels(&entry, &status)).flatten();
+                                                let full = open_hint.as_ref().map_or(label, |(_, hint)| hint.as_str());
+                                                let button =
+                                                    widgets::sized_button(ui, label, full, Kind::TableAction, vec2(open_w, theme::TABLE_CONTROL_H));
+                                                let button = if open_hint.is_some() { button.on_hover_text(full) } else { button };
+                                                if install {
+                                                    if self.size_hint(button, &entry).clicked() {
+                                                        self.install_app(id);
+                                                    }
+                                                } else if button.clicked() {
+                                                    self.launch_app(id);
                                                 }
-                                                let action_w = widgets::button_width(ui, if installed { tl!("Open") } else { tl!("Install") }, 76.0);
-                                                ui.add_space(
-                                                    (ui.available_width() - action_w - theme::CONTROL_H - ui.spacing().item_spacing.x * 2.0).max(0.0),
-                                                );
-                                                self.primary_button(ui, &entry, id, &status, action_w, Place::Row);
-                                                self.menu(ui, &entry, &status, true, true);
+                                                self.menu_sized(ui, &entry, &status, true, true, theme::TABLE_CONTROL_H);
                                             } else {
                                                 self.actions_in(ui, &entry, &status, ui.available_width(), Place::Row);
                                             }
@@ -1525,8 +1556,7 @@ impl LauncherUi {
         }
     }
 
-    /// The version column: what is installed, with an arrow to the new one (only that in the app's
-    /// colour) when an update waits, or a quiet note of the newer release for a version kept on
+    /// The version column: what is installed, in the app's colour, with an arrow to the new one when an update waits, or a quiet note of the newer release for a version kept on
     /// purpose; the latest, for an app not installed yet.
     fn table_version_cell(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, t: &Tokens) {
         if entry.installed_without_stable_release() {
@@ -1534,17 +1564,18 @@ impl LauncherUi {
             self.version_lock(ui, entry.app.id);
             return;
         }
-        let mono = |text: String, color| RichText::new(text).family(egui::FontFamily::Monospace).color(color);
+        let version_text = |text: String, color| RichText::new(text).color(color);
         let (first, second) = match (*status == AppStatus::UpdateAvailable).then(|| entry.installed_label().zip(entry.latest_label())).flatten() {
-            Some((from, to)) => (mono(format!("{from} → "), t.ink), Some(mono(to, t.app_ink(entry.app)))),
+            Some((from, to)) => (version_text(from, t.app_ink(entry.app)), Some(version_text(format!(" → {to}"), t.muted))),
             None => match (entry.installed_label(), entry.latest_label()) {
                 (Some(installed), _) => {
-                    let note =
-                        self.behind_latest(entry).map(|newer| mono(format!(" · {}", fmt(tl!("latest {version}"), &[("version", &newer)])), t.faint));
-                    (mono(installed, t.ink), note)
+                    let note = self
+                        .behind_latest(entry)
+                        .map(|newer| version_text(format!(" · {}", fmt(tl!("latest {version}"), &[("version", &newer)])), t.faint));
+                    (version_text(installed, t.app_ink(entry.app)), note)
                 }
-                (None, Some(latest)) => (mono(latest, t.faint), None),
-                (None, None) => (mono("—".into(), t.faint), None),
+                (None, Some(latest)) => (version_text(latest, t.faint), None),
+                (None, None) => (version_text("—".into(), t.faint), None),
             },
         };
         // One label in two colours, so it reads as one piece of text ("0.4.1 → 0.5.0").
@@ -2010,10 +2041,14 @@ impl LauncherUi {
     /// `links` adds the website/repository/releases rows, which the details drawer omits because it
     /// shows them as buttons.
     fn menu(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, links: bool, allow_reorder: bool) {
+        self.menu_sized(ui, entry, status, links, allow_reorder, theme::CONTROL_H);
+    }
+
+    fn menu_sized(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, links: bool, allow_reorder: bool, size: f32) {
         let id = entry.app.id.to_string();
         let manage = self.caps.manage_apps;
         let reveal = self.caps.reveal_label;
-        widgets::more_menu(ui, entry.app.name, |ui| {
+        widgets::more_menu(ui, entry.app.name, size, |ui| {
             let installed = manage && status.is_installed();
             if installed {
                 self.menu_open(ui, &id);
