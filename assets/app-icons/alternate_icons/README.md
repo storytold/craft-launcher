@@ -1,6 +1,6 @@
 # Alternate Craft App icons
 
-The extra icon sets the launcher offers in **Settings → App icons** (and in an installed app's `…`
+The extra icon sets the launcher offers in **Settings → Icon packs** (and in an installed app's `…`
 menu): each Craft App's own mark on a flat tile, so the icon in the Dock, the taskbar, the Start
 menu and the application menu can be changed — one app at a time or all together.
 
@@ -91,7 +91,7 @@ its own — no error, and the picker still offers both. Finish the second pack w
 
 ## Your own packs
 
-Users import their own packs in the launcher under **Settings → App icons → Import icon pack…**.
+Users import their own packs in the launcher under **Settings → Icon packs → Import icon pack…**.
 The window shows one tile per app. A user drops a PNG onto an app's tile, types a path into its
 file field, or drops files named like the app (`photocraft.png`, case does not matter) anywhere in
 the window. A dropped folder works too, when it holds such files.
