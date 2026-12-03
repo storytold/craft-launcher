@@ -341,6 +341,15 @@ impl eframe::App for Preview {
         self.ui.raw_input(ctx, input);
     }
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        // Golden images use physical pixels. Render the capture at the reference
+        // scale even on a Retina display, leaving interactive previews at native scale.
+        if self.capture.is_some() {
+            if (ctx.pixels_per_point() - 1.0).abs() > 0.001 {
+                ctx.set_pixels_per_point(1.0);
+            } else if ctx.content_rect().size() != egui::vec2(1440.0, 900.0) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(1440.0, 900.0)));
+            }
+        }
         self.ui.logic(ctx, &mut PreviewHost);
         if let Some(auto) = self.auto_update.take() {
             self.ui.settings.auto_update = auto;
@@ -356,7 +365,13 @@ impl eframe::App for Preview {
         self.ui.ui(ui, &mut PreviewHost);
         ui.ctx().output_mut(|out| out.commands.retain(|command| !matches!(command, egui::OutputCommand::OpenUrl(_))));
         if self.capture.is_some() {
-            if self.started.elapsed() < Duration::from_millis(600) {
+            let at_reference_size = (ui.ctx().pixels_per_point() - 1.0).abs() <= 0.001 && ui.ctx().content_rect().size() == egui::vec2(1440.0, 900.0);
+            if !at_reference_size && self.started.elapsed() >= Duration::from_secs(10) {
+                let _ = self.result.send(Err("Display could not fit the 1440 × 900 reference viewport".into()));
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                return;
+            }
+            if !at_reference_size || self.started.elapsed() < Duration::from_millis(600) {
                 ui.ctx().request_repaint_after(Duration::from_millis(50));
             } else if let Some(path) = self.capture.take() {
                 self.waiting = Some(Instant::now());
