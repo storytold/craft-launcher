@@ -627,6 +627,12 @@ impl LauncherUi {
                     results = results.vertical_scroll_offset(0.0);
                 }
                 results.show(ui, |ui| {
+                    // Enter acts on the row that holds keyboard focus (Tab moves focus without
+                    // changing the index), and on the indexed row while the field has focus.
+                    let mut focus_target = None;
+                    let mut index_target = None;
+                    let mut index_row = None;
+                    let mut refocused = false;
                     for (label, items) in &groups {
                         if items.is_empty() {
                             continue;
@@ -665,23 +671,45 @@ impl LauncherUi {
                             if global && !description.is_empty() {
                                 text.add(egui::Label::new(RichText::new(description).small().color(t.muted)).selectable(false).truncate());
                             }
+                            // A row that Tab focuses becomes the active row, so the arrow keys
+                            // continue from it and focus is not pulled back to the old index.
+                            if r.gained_focus() && !arrowed {
+                                self.search_index = ordinal;
+                                self.search_focused = true;
+                                refocused = true;
+                            }
                             if self.search_focused && ordinal == self.search_index {
-                                r.request_focus();
+                                index_row = Some(r.clone());
                             }
                             if (active && arrowed) || r.gained_focus() {
                                 r.scroll_to_me(None);
                             }
-                            if active && entered {
-                                if ui.clip_rect().contains_rect(rect) {
+                            // Allow a pixel of rounding between the scrolled rows and the clip edge.
+                            let visible = ui.clip_rect().expand(1.0).contains_rect(rect);
+                            if entered && r.has_focus() {
+                                focus_target = Some((hit, visible, r.clone()));
+                            } else if entered && active {
+                                index_target = Some((hit, visible, r.clone()));
+                            }
+                            if r.clicked() && !entered {
+                                // Space on a focused row that was scrolled out of view reveals it first.
+                                if visible || !ui.input(|i| i.key_pressed(egui::Key::Space)) {
                                     selected = Some(hit.clone());
                                 } else {
                                     r.scroll_to_me(None);
                                 }
                             }
-                            if r.clicked() && !entered {
-                                selected = Some(hit.clone());
-                            }
                             ordinal += 1;
+                        }
+                    }
+                    if let Some(r) = index_row.filter(|_| !refocused) {
+                        r.request_focus();
+                    }
+                    if let Some((hit, visible, r)) = focus_target.or(index_target) {
+                        if visible {
+                            selected = Some((*hit).clone());
+                        } else {
+                            r.scroll_to_me(None);
                         }
                     }
                 });

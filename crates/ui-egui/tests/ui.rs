@@ -5366,6 +5366,46 @@ fn search_shortcut_finds_an_app_by_subsequence() {
     h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: TextureCraft");
 }
 
+/// Enter on a search result that Tab focused opens that result, not the highlighted first match.
+#[test]
+fn search_enter_opens_the_result_focused_with_tab() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    let field_rect = field.rect();
+    field.type_text("craft");
+    h.run_steps(4);
+    // Result rows are the toggle buttons under the field; the highlighted one is toggled on.
+    let rows = |h: &Harness<'static, Option<LauncherUi>>| {
+        h.query_all_by_role(egui::accesskit::Role::Button)
+            .filter(|n| n.accesskit_node().toggled().is_some() && n.rect().top() >= field_rect.bottom() && n.rect().left() >= field_rect.left() - 1.0)
+            .map(|n| {
+                let node = n.accesskit_node();
+                (node.label().unwrap_or_default(), node.toggled() == Some(egui::accesskit::Toggled::True), node.is_focused())
+            })
+            .collect::<Vec<_>>()
+    };
+    let before = rows(&h);
+    assert!(before.len() >= 2, "the query must list several results: {before:?}");
+    let highlighted = before.iter().find(|r| r.1).map(|r| r.0.clone()).expect("a highlighted result");
+    let mut focused = None;
+    for _ in 0..6 {
+        h.key_press(egui::Key::Tab);
+        h.run_steps(3);
+        focused = rows(&h).into_iter().find(|r| r.2).map(|r| r.0);
+        if focused.as_ref().is_some_and(|l| *l != highlighted) {
+            break;
+        }
+    }
+    let focused = focused.expect("Tab must focus a search result");
+    assert_ne!(focused, highlighted, "Tab must reach a result other than the highlighted one");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::Dialog, &format!("App details: {focused}"));
+}
+
 /// In the shortest window the global search keeps every result group below the field and the
 /// key hints inside the window: the results scroll, and arrow keys bring the active row into view.
 #[test]
