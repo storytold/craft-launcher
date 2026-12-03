@@ -18,7 +18,7 @@ xtask/                                  cargo xtask ci | wasm | version | ico
 packaging/                              macOS, Windows, Linux, FreeBSD and web packaging scripts
 assets/app-icon/                        the launcher's own icon (master SVG, renders, tray icons)
 assets/app-icons/                       the Craft apps' icons, copied from each app's repo
-assets/fonts/                           Archivo, Inter, Geist Mono (OFL-1.1): getartcraft.com's faces
+assets/fonts/                           Figtree (OFL-1.1) and font assets for packaging and tests
 ```
 
 `core` depends on no other workspace crate and builds for `wasm32-unknown-unknown`. `native` uses `core`. `ui-egui` uses `core`, and `native` only behind `cfg(not(target_arch = "wasm32"))` or through a trait the desktop shell implements. Windows, tray icons and notifications are opened only in the apps. File-system, process and OS code is `cfg(not(target_arch = "wasm32"))`.
@@ -33,7 +33,7 @@ The product name in user-facing text is ArtCraft Launcher, and the suite is the 
 
 ## Look and feel
 
-The UI follows the apps page on getartcraft.com (`artcraft-website-next` in `artcraft-services`): square corners, 1 px hairlines instead of shadows, Archivo (620, 118 % width) for headings and app names, Inter for body text, upper-case Geist Mono labels and buttons, and the site's colour tokens by name (`theme::Tokens`). Widgets live in `widgets.rs`.
+The launcher uses the design system's square corners, 1 px hairlines and Figtree typography. Colours come from `theme::Tokens`. Widgets live in `widgets.rs`.
 
 Animations follow the OS: with Windows' "Animation effects" off, macOS' "Reduce motion" on, a Linux desktop's animations off or a browser's `prefers-reduced-motion`, nothing fades, wipes or glides (`Host::reduce_motion`, `crates/ui-egui/src/motion.rs`). Animations take their time from egui's `style.animation_time` or switch off on `LauncherUi::reduce_motion`. Progress bars and spinners keep moving.
 
@@ -50,3 +50,11 @@ A CJK language is drawn with the system's own CJK font (`crates/ui-egui/src/cjk_
 ## Offline builds
 
 `crates/core/build.rs` fetches and verifies the signed catalog and app icons from getartcraft.com, and caches them under the Cargo target directory. For an offline or reproducible build, set `ARTCRAFT_CATALOG_DIR` to a pinned snapshot that includes the icons; see [releasing.md](releasing.md#signed-catalog-at-build-and-runtime).
+
+## Previewing launcher UI changes
+
+Run `cargo run -p artcraft-launcher -- --mock-state docs/mock-state.json` to open the shared UI at 1440 × 900 with the handoff's Stable app versions, transfers and notices. This session uses an in-memory app backend and temporary window settings. The fixture path can point to a modified copy for reviewing another state.
+
+Pass `--mock-route /settings/appearance` to select a route and `--mock-capture appearance.png` to save a PNG of the rendered window and exit. Capture mode requests a 1440 × 900 physical-pixel viewport at one pixel per UI point, including on Retina displays. The `goldenRoutes` array in the design handoff's `spec/acceptance-tests.json` lists all sixteen routes and reference PNGs.
+
+Run `cargo xtask design-verify <handoff-directory> <capture-directory>` on a graphical desktop to exercise every route. The command builds the native launcher, uses the supplied fixture, writes a PNG per route and reports scores in `comparison.tsv`. For this check a pixel matches when all three RGB channels differ by at most two levels. A size mismatch or a route below the handoff's threshold fails the command.

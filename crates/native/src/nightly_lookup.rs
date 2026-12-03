@@ -581,6 +581,11 @@ impl State {
         self.held_until = Some(until);
     }
 
+    /// A subsequent catalog request succeeded, so any earlier throttle hold no longer applies.
+    pub(crate) fn clear_catalog_hold(&mut self) {
+        self.held_until = None;
+    }
+
     /// The ArtCraft throttle's hold on catalog requests, while it lasts.
     pub(crate) fn catalog_hold(&self, now: i64) -> Option<i64> {
         self.held_until.filter(|until| *until > now)

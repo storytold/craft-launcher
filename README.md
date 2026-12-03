@@ -16,7 +16,7 @@
 <p align="center">
   <b>One place to install, update and open every app in the Craft App Suite, rebuilt in pure Rust.</b><br>
   PhotoCraft, LightCraft, FilmCraft, DesignCraft, VectorCraft, PdfCraft, EffectCraft, AniCraft, WordCraft,<br>
-  DeckCraft, GridCraft, CADCraft, SoundCraft, FigCraft, Craft Anything, TextureCraft, MaterialCraft and the community apps SolidCraft and MailCraft: the right build for your computer, kept up to date.
+  DeckCraft, GridCraft, CADCraft, SoundCraft, FigCraft, Craft Anything, TextureCraft, MaterialCraft and the community apps SolidCraft, MailCraft and NoteCraft: the right build for your computer, kept up to date.
 </p>
 
 <p align="center">
@@ -54,11 +54,11 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/artcraft-launcher-grid.png" alt="ArtCraft Launcher on macOS in the grid view (dark theme): a card for each Craft App with its icon, status, version, release date and an Install or Open button" width="900">
+  <img src="docs/screenshots/artcraft-launcher-grid.png" alt="ArtCraft Launcher in dark mode showing installed and available apps in a grid" width="900">
 </p>
 <p align="center">
-  <img src="docs/screenshots/artcraft-launcher-table.png" alt="The same apps in the table view (light theme), with columns for each app's status, installed and latest versions, and release date" width="900"><br>
-  <sub>Switch between the grid and a sortable table.</sub>
+  <img src="docs/screenshots/artcraft-launcher-table.png" alt="ArtCraft Launcher in light mode showing app descriptions, publishers, versions and actions in a table" width="900"><br>
+  <sub>Grid and list views of the design preview catalog.</sub>
 </p>
 
 ## What it does
@@ -93,8 +93,8 @@ app reads. Font files download only after you allow font downloads in Settings o
 install. Previews come from a font preview server; Settings can change the server or turn previews
 off.
 
-The web version shows the same catalog in the browser, with the latest download for each app; the
-Fonts page is desktop only.
+The desktop Extensions page browses public projects on craft.ing. Open a listing to see the publisher’s project page.
+The browser build offers the app catalog, platform downloads and a link to craft.ing. The Fonts library runs on desktop.
 
 ## Interface languages
 
@@ -293,6 +293,7 @@ stand on its own.
 | <img src="https://raw.githubusercontent.com/storytold/craft-anything/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.craft-anything.png" alt="" width="32" height="32">             | **Craft Anything**  | See how any software works, then build your own       | [GitHub](https://github.com/storytold/craft-anything) | [Website](https://getartcraft.com/apps/craft-anything)     |
 | <img src="https://raw.githubusercontent.com/tangency-labs/solidcraft/main/assets/icons/app/linux/exports/hicolor/64x64/apps/io.tangencylabs.solidcraft.png" alt="" width="32" height="32"> | **SolidCraft**      | Parametric 3D CAD by Tangency Labs (community app)    | [GitHub](https://github.com/tangency-labs/solidcraft) |                                                            |
 | <img src="https://raw.githubusercontent.com/UCS-Care-Group/mailcraft/main/assets/app-icon/hicolor/64x64/apps/io.github.billsecond.mailcraft.png" alt="" width="32" height="32"> | **MailCraft** | Mail, calendar and contacts by UCS Labs (community app) | [GitHub](https://github.com/UCS-Care-Group/mailcraft) | [Website](https://mailcraft.work) |
+| <img src="https://getartcraft.com/launcher-app-icons/notecraft-d0f570ddb8d9509760631a429bd14b2fa9ebc71bbfeb8321d6d11747cf4676c9.png" alt="" width="32" height="32"> | **NoteCraft** | Local-first notes with canvas pages and OneNote import by AlienTech Software (community app; macOS: open-only until Developer ID signed) | [GitHub](https://github.com/AlienTechSoftware/notecraft) | |
 
 <br>
 

@@ -8,9 +8,21 @@ use artcraft_launcher_core::{CraftApp, Installed};
 
 use crate::i18n::t;
 
+/// Stable UI states shared by the catalog and the details sheet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TransferState {
+    Available,
+    Downloading,
+    Paused,
+    Interrupted,
+    Installing,
+    Ready,
+}
+
 #[derive(Clone, Debug)]
 pub struct AppEntry {
     pub app: &'static CraftApp,
+    pub(crate) downloads_label: Option<String>,
     pub latest: Option<LatestRelease>,
     pub installed: Option<Installed>,
     /// Detection has answered at least once.
@@ -20,6 +32,7 @@ pub struct AppEntry {
     pub origin: Option<artcraft_launcher_core::protocol::Origin>,
     /// A download waiting to be resumed.
     pub paused: Option<PausedDownload>,
+    pub interrupted: bool,
     /// A finished download waiting for another try at installing it.
     pub ready: bool,
     /// The backend's word on whether an install of the latest release over the installed copy
@@ -30,8 +43,39 @@ pub struct AppEntry {
 }
 
 impl AppEntry {
+    pub fn transfer_state(&self) -> TransferState {
+        match self.job {
+            Some(JobPhase::Installing | JobPhase::Verifying | JobPhase::Waiting | JobPhase::Removing) => TransferState::Installing,
+            Some(_) => TransferState::Downloading,
+            None if self.interrupted => TransferState::Interrupted,
+            None if self.paused.is_some() => TransferState::Paused,
+            None if self.installed.is_some() => TransferState::Ready,
+            None => TransferState::Available,
+        }
+    }
+
+    pub fn transfer_progress(&self) -> Option<f32> {
+        let (done, total) = match self.job {
+            Some(JobPhase::Downloading { done, total } | JobPhase::Reconnecting { done, total }) => (done, total),
+            _ => self.paused.map(|p| (p.done, p.total))?,
+        };
+        (total > 0).then(|| (done as f32 / total as f32).clamp(0.0, 1.0))
+    }
+
     pub fn new(app: &'static CraftApp) -> Self {
-        Self { app, latest: None, installed: None, detected: false, job: None, origin: None, paused: None, ready: false, installable: None }
+        Self {
+            app,
+            downloads_label: None,
+            latest: None,
+            installed: None,
+            detected: false,
+            job: None,
+            origin: None,
+            paused: None,
+            interrupted: false,
+            ready: false,
+            installable: None,
+        }
     }
 
     pub fn release(&self) -> Option<&Release> {
@@ -83,6 +127,20 @@ impl AppEntry {
         status::status(self.installed.as_ref(), latest)
     }
 
+    /// Whether this app has a separate Nightly channel, is not installed on Stable, and the
+    /// release check confirmed there is no stable release available.
+    ///
+    /// Returns `false` before detection or release checking finishes, when offline or failed,
+    /// when a stable copy is already installed, or for community apps without a separate Nightly
+    /// channel.
+    pub fn is_nightly_only(&self, platform: Option<Platform>, manage_apps: bool) -> bool {
+        self.app.has_separate_nightly_channel() && self.status(platform, manage_apps) == AppStatus::NoRelease
+    }
+
+    pub fn installed_without_stable_release(&self) -> bool {
+        self.installed.is_some() && self.app.has_separate_nightly_channel() && matches!(self.latest, Some(LatestRelease::None))
+    }
+
     pub fn installed_label(&self) -> Option<String> {
         self.installed.as_ref().map(|i| i.version.as_ref().map(ToString::to_string).unwrap_or_else(|| t("Installed").to_string()))
     }
@@ -130,6 +188,7 @@ pub fn entry_status_text(e: &AppEntry, status: &AppStatus, manage_apps: bool) ->
         (Some(JobPhase::Downloading { .. }), _) => (t("Downloading…").to_string(), Tone::Info),
         (None, Some(_)) if status.is_installed() => (t("Update paused").to_string(), Tone::Warn),
         (None, Some(_)) => (t("Download paused").to_string(), Tone::Warn),
+        _ if *status == AppStatus::NoRelease && e.app.has_separate_nightly_channel() => (t("Nightly only").to_string(), Tone::Info),
         _ => status_text(status, manage_apps),
     }
 }

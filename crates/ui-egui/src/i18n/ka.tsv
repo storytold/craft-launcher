@@ -209,9 +209,11 @@ gridcraft	Spreadsheets and data	ელცხრილები და მონ�
 craft-anything	Find out how any software works, then craft your own	გაიგეთ, როგორ მუშაობს ნებისმიერი პროგრამა, და შექმენით საკუთარი
 cadcraft	Computer-aided design and drafting	დაპროექტება და ნახაზები
 soundcraft	Recording, editing and mixing audio	აუდიოს ჩაწერა, რედაქტირება და მიქსირება
+loopcraft	Pattern-based music workstation	მუსიკის შექმნა განმეორებადი მუსიკალური ფრაზებით
 figcraft	Interface design and prototyping	ინტერფეისის დიზაინი და პროტოტიპირება
 solidcraft	Parametric 3D CAD	პარამეტრული 3D დაპროექტება
 mailcraft	Mail, calendar and contacts	ფოსტა, კალენდარი და კონტაქტები
+notecraft	Notes, notebooks and canvas pages	შენიშვნები, ბლოკნოტები და ტილოს გვერდები
 
 # Contextual: month abbreviations for date rendering
 month	Jan	იან
@@ -307,6 +309,7 @@ filter	Installed	დაინსტალირებული
 	Close (Esc)	დახურვა (Esc)
 	Features	შესაძლებლობები
 	Latest release	უახლესი გამოშვება
+	What's Changed	რა შეიცვალა
 	Version	ვერსია
 	Platforms	პლატფორმები
 	Releases	გამოშვებები
@@ -597,3 +600,89 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Some apps couldn’t be checked.	Some apps couldn’t be checked.
 	Some apps still need to be checked.	Some apps still need to be checked.
 	Try checking again.	Try checking again.
+	Nightly only	მხოლოდ ღამის ვერსია
+	Available in Developer Builds	ხელმისაწვდომია Developer Builds-ში
+stencilcraft	Vinyl, stencil and laser cut studio	ვინილის, ტრაფარეტებისა და ლაზერული ჭრის სტუდია
+	Icon size	ხატულის ზომა
+	Small	პატარა
+	Medium	საშუალო
+	Large	დიდი
+	All apps	ყველა აპი
+	Extensions	გაფართოებები
+	Filter extensions	გაფართოებების გაფილტვრა
+	No matching extensions	შესაბამისი გაფართოებები ვერ მოიძებნა
+	Retry	ხელახლა ცდა
+	Connection lost	კავშირი გაწყდა
+	Previous	წინა
+	Next	შემდეგი
+	General	ზოგადი
+	Storage	საცავი
+	Overview	მიმოხილვა
+	Manage	მართვა
+	Discover	აღმოჩენა
+	View	ხედი
+	All fonts	ყველა შრიფტი
+	Favourites	რჩეულები
+	Filters	ფილტრები
+	Search fonts	შრიფტების ძიება
+	Preview	წინასწარი ხედი
+	Make every pixel yours	მიეცით ყოველ პიქსელს თქვენი სახე
+	Variable fonts	ცვლადი შრიფტები
+	No fonts found	შრიფტი ვერ მოიძებნა
+	Description	აღწერა
+	Publisher	გამომცემელი
+	Actions	მოქმედებები
+	Search apps, fonts, extensions	აპების, შრიფტებისა და გაფართოებების ძიება
+	About this app	ამ აპის შესახებ
+	Installation	ინსტალაცია
+	Top rated	მაღალი შეფასებით
+	Browse by Craft app	დათვალიერება Craft აპის მიხედვით
+	New on craft.ing	ახალი craft.ing-ზე
+	Theme	თემა
+	Density	სიმჭიდროვე
+	Compact	კომპაქტური
+	Comfortable	თავისუფალი
+	Text size	ტექსტის ზომა
+	Unread	წაუკითხავი
+	Mark all read	ყველას წაკითხულად მონიშვნა
+	View announcement	განცხადების ნახვა
+	Add a community app	თემის აპის დამატება
+	Browse community projects on craft.ing.	დაათვალიერეთ თემის პროექტები craft.ing-ზე.
+	Open Extensions	გაფართოებების გახსნა
+	Custom app icons	აპების მორგებული ხატულები
+	Change icon	ხატულის შეცვლა
+	Set icon	ხატულის დაყენება
+	Reset icon	ხატულის აღდგენა
+	{count} downloads · {size}	{count} ჩამოტვირთვა · {size}
+	All categories	ყველა კატეგორია
+	Close matches for “{query}”	„{query}“ — მსგავსი შედეგები
+	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ გადატანა   Enter გახსნა   Esc დახურვა
+	Works with	Works with
+	Mode	Mode
+	Themes and presets	Themes and presets
+	Show less	Show less
+	View all	View all
+	Update all	Update all
+	Sort available: {order}	Sort available: {order}
+	No stable release	No stable release
+	Featured	Featured
+	Follow the system or choose a mode.	Follow the system or choose a mode.
+	Launcher color palette.	Launcher color palette.
+	Comfortable gives controls more room.	Comfortable gives controls more room.
+	Scales interface text.	Scales interface text.
+	Sets the app icon size on catalog cards.	Sets the app icon size on catalog cards.
+	{count} styles	{count} styles
+	View details	View details
+	Catalog source	Catalog source
+	App access	App access
+	Reset filters	Reset filters
+	Script	Script
+	Any script	Any script
+	Any language	Any language
+	Source	Source
+	All sources	All sources
+	Catalog order	Catalog order
+	Styles	Styles
+	Category	Category
+	All types	All types
+	{count} extensions	{count} extensions

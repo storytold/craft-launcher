@@ -43,16 +43,16 @@
 	Download for {os}	הורדה עבור {os}
 	Download	הורדה
 	Coming soon	בקרוב
-	Checking…	בודק…
+	Checking…	בדיקה…
 	Not available	לא זמין
 	Offline	לא מקוון
-	Downloading {done} of {total}	מוריד {done} מתוך {total}
-	Downloading…	מוריד…
-	Reconnecting…	מתחבר מחדש…
-	Verifying…	מאמת…
-	Installing, then restarting…	מתקין ומפעיל מחדש…
-	Installing…	מתקין…
-	Removing…	מסיר…
+	Downloading {done} of {total}	הורדת {done} מתוך {total}
+	Downloading…	הורדה…
+	Reconnecting…	התחברות מחדש…
+	Verifying…	אימות…
+	Installing, then restarting…	התקנה והפעלה מחדש…
+	Installing…	התקנה…
+	Removing…	הסרה…
 	Pause download	השהיית הורדה
 	Cancel download	ביטול הורדה
 	Resume download	המשך הורדה
@@ -87,10 +87,10 @@
 	Only when I ask	רק כשאני מבקש
 	Automatically download and install updates	הורדה והתקנה אוטומטית של עדכונים
 	Ask for permission once when updating all apps	בקשת אישור פעם אחת בעת עדכון כל היישומים
-	Notify me when an installed app has an update	עדכון אותי כשיש עדכון ליישום מותקן
+	Notify me when an installed app has an update	שליחת התראה כשיש עדכון ליישום מותקן
 	Include pre-releases (betas and release candidates)	הכללת גרסאות קדם-שחרור (בטא ומועמדות לשחרור)
-	Installing on Linux	מתקין בלינוקס
-	Installing on Windows	מתקין ב-Windows
+	Installing on Linux	התקנה בלינוקס
+	Installing on Windows	התקנה ב-Windows
 	Install new apps as	התקנת יישומים חדשים בתור
 	System package (recommended)	חבילת מערכת (מומלץ)
 	Updates always use the format an app was installed with.	עדכונים משתמשים תמיד בתבנית שבה היישום הותקן.
@@ -107,10 +107,10 @@
 	Quit ArtCraft Launcher	יציאה מ-ArtCraft Launcher
 	Done	סיום
 	Uninstall {name}?	להסיר את ההתקנה של {name}?
-	The app will be moved to the Trash. Your documents and settings stay.	היישום יועבר לאשפה. המסמכים וההגדרות שלך יישארו.
-	Windows will remove it like any installed program. Your documents and settings stay.	Windows תסיר אותו כמו כל תוכנית מותקנת אחרת. המסמכים וההגדרות שלך יישארו.
-	Your system's package manager will remove it, and may ask for your password. Your documents and settings stay.	מנהל החבילות של המערכת יסיר אותו, ועשוי לבקש את הסיסמה שלך. המסמכים וההגדרות שלך יישארו.
-	The app will be removed. Your documents and settings stay.	היישום יוסר. המסמכים וההגדרות שלך יישארו.
+	The app will be moved to the Trash. Your documents and settings stay.	היישום יועבר לאשפה. המסמכים וההגדרות יישארו.
+	Windows will remove it like any installed program. Your documents and settings stay.	Windows תסיר אותו כמו כל תוכנית מותקנת אחרת. המסמכים וההגדרות יישארו.
+	Your system's package manager will remove it, and may ask for your password. Your documents and settings stay.	מנהל החבילות של המערכת יסיר אותו, ועשוי לבקש סיסמה. המסמכים וההגדרות יישארו.
+	The app will be removed. Your documents and settings stay.	היישום יוסר. המסמכים וההגדרות יישארו.
 	Uninstall	הסרת התקנה
 	Cancel	ביטול
 	Checked {ago}	נבדק {ago}
@@ -133,20 +133,20 @@
 	Hide App	הסתרת יישום
 	Unhide App	ביטול הסתרת יישום
 	Hidden Apps	יישומים מוסתרים
-	Apps you hid	יישומים שהסתרת
+	Apps you hid	יישומים שהוסתרו
 	Checked {ago} · using {sources}	נבדק {ago} · באמצעות {sources}
 	{a} and {b}	{a} ו-{b}
-	Join the Discord	הצטרפו ל-Discord
+	Join the Discord	הצטרפות ל-Discord
 	Learn more	מידע נוסף
-	Minimize	מזער
-	Maximize	הגדל
+	Minimize	מזעור
+	Maximize	הגדלה
 	Restore	שחזור
 	New	חדש
 	OK	אישור
 	Open link	פתיחת קישור
 	Update	עדכון
 	{name} icon	סמל {name}
-	Loading ArtCraft Launcher…	טוען את ArtCraft Launcher…
+	Loading ArtCraft Launcher…	טעינת ArtCraft Launcher…
 	Cancel update	ביטול עדכון
 	Stop waiting; the update can be started again later	הפסקת המתנה; ניתן להתחיל את העדכון שוב מאוחר יותר
 	Download again	הורדה מחדש
@@ -158,12 +158,12 @@
 	Retry update	ניסיון עדכון חוזר
 	Retry update to {version}	ניסיון עדכון חוזר לגרסה {version}
 	The download is still here. It's checked again, then installed.	ההורדה עדיין כאן. היא תיבדק שוב ולאחר מכן תותקן.
-	Waiting for another app…	ממתין ליישום אחר…
-	Waiting for another download…	ממתין להשלמת הורדה אחרת…
+	Waiting for another app…	המתנה ליישום אחר…
+	Waiting for another download…	המתנה להשלמת הורדה אחרת…
 	Simultaneous downloads	הורדות בו־זמניות
 	No limit	ללא הגבלה
 	Downloads running together share your connection, so each one is slower.	הורדות בו־זמניות חולקות את חיבור האינטרנט, ולכן כל אחת מהן איטית יותר.
-	Waiting for other installs…	ממתין להתקנות אחרות…
+	Waiting for other installs…	המתנה להתקנות אחרות…
 	Installer (.msi)	תוכנית התקנה (.msi)
 	Portable (.zip)	נייד (.zip)
 	Disk image (.dmg)	תמונת דיסק (.dmg)
@@ -204,10 +204,10 @@ month	Dec	דצמ׳
 	Not checked yet	טרם נבדק
 	Next GitHub check at {time}	הבדיקה הבאה ב־GitHub: {time}
 	Next check at {time}	הבדיקה הבאה: {time}
-	Installing for {platform}	מתקין עבור {platform}
+	Installing for {platform}	התקנה עבור {platform}
 	Downloads for {platform}	הורדות עבור {platform}
 	No downloads for this system	אין הורדות עבור מערכת זו
-	Join the ArtCraft community on Discord	הצטרפו לקהילת ArtCraft ב-Discord
+	Join the ArtCraft community on Discord	הצטרפות לקהילת ArtCraft ב-Discord
 	ArtCraft on {name}	ArtCraft ב-{name}
 	Couldn't open {name}: {e}	לא ניתן לפתוח את {name}: {e}
 	Download cancelled	ההורדה בוטלה
@@ -218,7 +218,7 @@ month	Dec	דצמ׳
 	Installed	מותקן
 	installed	מותקן
 	Not available here	לא זמין כאן
-	Updating…	מעדכן…
+	Updating…	עדכון…
 	Update paused	העדכון הושהה
 	Download paused	ההורדה הושהתה
 	{version} installed → {latest} released	{version} מותקנת ← {latest} פורסמה
@@ -240,12 +240,12 @@ month	Dec	דצמ׳
 	Click to sort by this column	לחיצה למיון לפי עמודה זו
 	Like {name}	כמו {name}
 	{done} of {total}	{done} מתוך {total}
-	Downloading	מוריד
-	Verifying checksum…	מאמת סכום ביקורת…
+	Downloading	הורדה
+	Verifying checksum…	אימות סכום ביקורת…
 	Resume	המשך
 	{done} of {total} downloaded	{done} מתוך {total} הורדו
 	{done} downloaded	{done} הורדו
-	Checking for updates…	בודק עדכונים…
+	Checking for updates…	בדיקת עדכונים…
 	Downloads the new version, replaces this one and opens it again	מוריד את הגרסה החדשה, מחליף את הנוכחית ופותח אותה מחדש
 	Couldn't check for updates: {f}	לא ניתן לבדוק עדכונים: {f}
 	GitHub repository	מאגר GitHub
@@ -266,7 +266,7 @@ month	Dec	דצמ׳
 	{name} {v} is available	{name} {v} זמין
 	{count} updates are available	{count} עדכונים זמינים
 	These notes weren't fetched (GitHub's request limit was reached). They're on the release page.	הערות אלו לא נטענו (מגבלת הבקשות של GitHub הושגה). הן זמינות בדף הגרסה.
-	When on, opening the launcher from the menu bar brings its window to the desktop you're on. When off, macOS switches you to the desktop the window was on.	כאשר אפשרות זו פעילה, פתיחת המשגר משורת התפריטים מביאה את החלון שלו לשולחן העבודה הנוכחי. כאשר היא כבויה, macOS מעבירה אותך לשולחן העבודה שבו החלון נמצא.
+	When on, opening the launcher from the menu bar brings its window to the desktop you're on. When off, macOS switches you to the desktop the window was on.	כאשר אפשרות זו פעילה, פתיחת המשגר משורת התפריטים מביאה את החלון שלו לשולחן העבודה הנוכחי. כאשר היא כבויה, macOS עוברת לשולחן העבודה שבו החלון נמצא.
 	Couldn't change the login item: {e}	לא ניתן לשנות את פריט ההפעלה בכניסה: {e}
 column	App	יישום
 column	Installed	מותקנת
@@ -287,10 +287,10 @@ filter	Installed	מותקנים
 @msg	{name} installed: {version} (this release publishes no checksum, so only its size was checked)	{name} הותקן: {version} (גרסה זו אינה מפרסמת סכום ביקורת, לכן רק הגודל שלה נבדק)
 @msg	{name} was removed	{name} הוסר
 @msg	{name} is running. Quit it, then try again.	{name} פועל כעת. יש לצאת ממנו ולנסות שוב.
-@msg	{name} was installed from the {repo} repository or the AUR ({pkg}). Update it with {cmd} or sudo pacman -Syu	{name} הותקן ממאגר {repo} או מ-AUR ({pkg}). עדכן אותו באמצעות {cmd} או sudo pacman -Syu
-@msg	{name} was installed from the {repo} repository or the AUR ({pkg}). Update it with your AUR helper (for example: yay -S {pkg}) or sudo pacman -Syu	{name} הותקן ממאגר {repo} או מ-AUR ({pkg}). עדכן אותו באמצעות כלי העזר של AUR (לדוגמה: yay -S {pkg}) או sudo pacman -Syu
-@msg	{name} was installed from the AUR ({pkg}). Update it with {cmd}	{name} הותקן מ-AUR ({pkg}). עדכן אותו באמצעות {cmd}
-@msg	{name} was installed from the AUR ({pkg}). Update it with your AUR helper (for example: yay -S {pkg})	{name} הותקן מ-AUR ({pkg}). עדכן אותו באמצעות כלי העזר של AUR (לדוגמה: yay -S {pkg})
+@msg	{name} was installed from the {repo} repository or the AUR ({pkg}). Update it with {cmd} or sudo pacman -Syu	{name} הותקן ממאגר {repo} או מ-AUR ({pkg}). יש לעדכן אותו באמצעות {cmd} או sudo pacman -Syu
+@msg	{name} was installed from the {repo} repository or the AUR ({pkg}). Update it with your AUR helper (for example: yay -S {pkg}) or sudo pacman -Syu	{name} הותקן ממאגר {repo} או מ-AUR ({pkg}). יש לעדכן אותו באמצעות כלי העזר של AUR (לדוגמה: yay -S {pkg}) או sudo pacman -Syu
+@msg	{name} was installed from the AUR ({pkg}). Update it with {cmd}	{name} הותקן מ-AUR ({pkg}). יש לעדכן אותו באמצעות {cmd}
+@msg	{name} was installed from the AUR ({pkg}). Update it with your AUR helper (for example: yay -S {pkg})	{name} הותקן מ-AUR ({pkg}). יש לעדכן אותו באמצעות כלי העזר של AUR (לדוגמה: yay -S {pkg})
 @id	app.install	התקנה
 @id	app.update	עדכון לגרסה {v}
 @id	app.open	פתיחה
@@ -337,7 +337,7 @@ filter	Installed	מותקנים
 	Check for Updates	בדיקת עדכונים
 	Visit getartcraft.com	מעבר אל getartcraft.com
 	ArtCraft on GitHub	ArtCraft ב-GitHub
-	Join the ArtCraft Discord	הצטרפו ל-Discord של ArtCraft
+	Join the ArtCraft Discord	הצטרפות ל-Discord של ArtCraft
 	App details	פרטי היישום
 	More actions for {name}	פעולות נוספות עבור {name}
 	Close (Esc)	סגירה (Esc)
@@ -350,7 +350,7 @@ filter	Installed	מותקנים
 	Click to enlarge	לחיצה להגדלה
 	Previous picture (←)	התמונה הקודמת (←)
 	Next picture (→)	התמונה הבאה (→)
-	Loading pictures…	טוען תמונות…
+	Loading pictures…	טעינת תמונות…
 	Pictures couldn't be loaded. Reopen this page to try again.	לא ניתן היה לטעון את התמונות. יש לפתוח עמוד זה מחדש כדי לנסות שוב.
 @plural	ArtCraft Launcher · {n} update available|ArtCraft Launcher · {n} updates available	ArtCraft Launcher · {n} עדכון זמין|ArtCraft Launcher · {n} עדכונים זמינים|ArtCraft Launcher · {n} עדכונים זמינים
 	Download size: {size}	גודל ההורדה: {size}
@@ -437,7 +437,7 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Configuration copied.	התצורה הועתקה.
 	{client} loads its MCP servers only when it starts, so the Craft apps appear after a restart. Restarting closes {client}, including a reply it is still writing.	{client} טוען את שרתי ה־MCP שלו רק בעת ההפעלה, ולכן יישומי Craft יופיעו לאחר הפעלה מחדש. הפעלה מחדש תסגור את {client}, לרבות תשובה שעדיין נמצאת בתהליך כתיבה.
 	Restart {client}	הפעלה מחדש של {client}
-	Restarting {client}…	מפעיל מחדש את {client}…
+	Restarting {client}…	הפעלה מחדש של {client}…
 	The Craft gateway (craft-ai-mcp) is not installed beside the launcher.	שער התקשורת של Craft (craft-ai-mcp) אינו מותקן לצד מפעיל היישומים.
 	Let AI agents use Craft apps	מתן אפשרות לסוכני בינה מלאכותית להשתמש ביישומי Craft
 	Apps agents can reach: {count}	יישומים הזמינים לסוכנים: {count}
@@ -504,30 +504,30 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.	ערוץ הפיתוח מתעדכן אוטומטית בכל לילה בקוד העדכני ביותר. {warning} לעבודה חשובה מומלץ להשתמש בערוץ היציב.
 	It may have bugs, performance and stability issues, and unfinished work.	הוא עשוי לכלול תקלות, בעיות ביצועים ויציבות ועבודה שטרם הושלמה.
 	Go back to {version}?	לחזור אל {version}?
-	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.	{app} {installed} אינה מפורסמת, ולכן אם החזרה אל {chosen} תיכשל, המשגר יתקין מחדש את {fallback} במקום זאת. זו כנראה הגרסה הקיימת אצלך.
+	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.	{app} {installed} אינה מפורסמת, ולכן אם החזרה אל {chosen} תיכשל, המשגר יתקין מחדש את {fallback} במקום זאת. זו כנראה הגרסה המותקנת.
 	Go back	חזרה
 	{app} {version} isn't published any more, so it couldn't be put back if going back fails.	{app} {version} אינה מפורסמת עוד, ולכן לא ניתן יהיה לשחזר אותה אם החזרה תיכשל.
 	Going back to an older version of {app} isn't available for this kind of install yet.	חזרה לגרסה ישנה יותר של {app} עדיין אינה זמינה לסוג התקנה זה.
 @msg	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.	אימות גרסת פיתוח זו ממתין למועד הניסיון החוזר של השרת. רענון הקטלוג אינו עוקף המתנה זו.
 	Available · {date}	זמינה · {date}
 	Available: {version}	זמינה: {version}
-	Build details	פרטי הבנייה
-	Build info is outdated.	פרטי הבנייה אינם עדכניים.
+	Build details	פרטי הגרסה
+	Build info is outdated.	פרטי הגרסה אינם עדכניים.
 	Check for updates.	יש לבדוק עדכונים.
 	Couldn’t check {app} for updates: {reason}	לא ניתן היה לבדוק עדכונים עבור {app}: {reason}
 	Couldn’t finish installing the {app} developer build: {reason}	לא ניתן היה להשלים את התקנת גרסת הפיתוח של {app}: {reason}
 	Couldn’t finish uninstalling the {app} developer build: {reason}	לא ניתן היה להשלים את הסרת גרסת הפיתוח של {app}: {reason}
 	Couldn’t open the {app} developer build: {reason}	לא ניתן היה לפתוח את גרסת הפיתוח של {app}: {reason}
 	Couldn’t show the {app} developer build: {reason}	לא ניתן היה להציג את גרסת הפיתוח של {app}: {reason}
-	Couldn’t verify the latest build.	לא ניתן היה לאמת את הבנייה העדכנית ביותר.
+	Couldn’t verify the latest build.	לא ניתן היה לאמת את הגרסה העדכנית ביותר.
 	Installed · {date}	מותקנת · {date}
 	Installed: {version}	מותקנת: {version}
 	Last seen	נראתה לאחרונה
 	Last seen · {date}	נראתה לאחרונה · {date}
 	Last seen: {version}	נראתה לאחרונה: {version}
-	No verified build information.	אין פרטי בנייה מאומתים.
+	No verified build information.	אין פרטי גרסה מאומתים.
 	Not checked yet.	טרם נבדק.
-	This build can’t be installed.	לא ניתן להתקין בנייה זו.
+	This build can’t be installed.	לא ניתן להתקין גרסה זו.
 	Update available · {date}	עדכון זמין · {date}
 	Wait for the next check.	יש להמתין לבדיקה הבאה.
 	{app} developer build: {reason}	גרסת הפיתוח של {app}: {reason}
@@ -540,3 +540,56 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Some apps couldn’t be checked.	לא ניתן היה לבדוק חלק מהיישומים.
 	Some apps still need to be checked.	חלק מהיישומים עדיין דורשים בדיקה.
 	Try checking again.	ניתן לנסות לבדוק שוב.
+	Available in Developer Builds	זמין בגרסאות פיתוח
+	Nightly only	Nightly בלבד
+stencilcraft	Vinyl, stencil and laser cut studio	סטודיו לחיתוך ויניל, שבלונות ולייזר
+	About this app	אודות יישום זה
+	Actions	פעולות
+	Add a community app	הוספת יישום קהילה
+	All apps	כל היישומים
+	App access	גישת יישומים
+	Browse community projects on craft.ing.	עיון בפרויקטי קהילה באתר craft.ing.
+	Change icon	שינוי סמל
+	Close matches for “{query}”	התאמות קרובות עבור “{query}”
+	Comfortable	מרווח
+	Comfortable gives controls more room.	תצוגה מרווחת מעניקה יותר מרווח לפקדים.
+	Compact	צפוף
+	Custom app icons	סמלי יישומים מותאמים אישית
+	Density	צפיפות
+	Description	תיאור
+	Extensions	הרחבות
+	Follow the system or choose a mode.	התאמה למערכת או בחירת מצב.
+	General	כללי
+	Icon size	גודל סמל
+	Installation	התקנה
+	Large	גדול
+	Launcher color palette.	ערכת הצבעים של המשגר.
+	Manage	ניהול
+	Mark all read	סימון הכול כנקרא
+	Medium	בינוני
+	Mode	מצב
+	No stable release	אין גרסה יציבה
+	Open Extensions	פתיחת הרחבות
+	Overview	סקירה כללית
+	Preview	תצוגה מקדימה
+	Publisher	מפרסם
+	Reset icon	איפוס סמל
+	Retry	ניסיון חוזר
+	Scales interface text.	שינוי קנה המידה של טקסט הממשק.
+	Search apps, fonts, extensions	חיפוש יישומים, גופנים והרחבות
+	Set icon	הגדרת סמל
+	Sets the app icon size on catalog cards.	קביעת גודל סמל היישום בכרטיסי הקטלוג.
+	Small	קטן
+	Sort available: {order}	מיון זמין: {order}
+	Storage	אחסון
+	Text size	גודל טקסט
+	Theme	ערכת נושא
+	Unread	לא נקראו
+	Update all	עדכון הכול
+	View	תצוגה
+	View announcement	הצגת הודעה
+	What's Changed	מה השתנה
+	{count} downloads · {size}	{count} הורדות · {size}
+	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ מעבר   Enter פתיחה   Esc סגירה
+loopcraft	Pattern-based music workstation	תחנת עבודה מוזיקלית מבוססת תבניות
+notecraft	Notes, notebooks and canvas pages	הערות, מחברות ודפי קנבס

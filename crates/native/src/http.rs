@@ -506,6 +506,17 @@ impl Http {
         Err(failed("Nightly redirect budget exhausted".into()))
     }
 
+    pub(crate) fn extension_catalog(&self, offset: u32) -> Result<artcraft_launcher_core::extensions::CatalogPage, String> {
+        let url = format!("https://craft.ing/api/v1/catalog?kind=plugin&limit=24&offset={offset}");
+        let bytes =
+            Self::get_bytes_with(&self.no_redirect, &url, 512 * 1024).map_err(|error| error.why)?.ok_or("The extension catalog was not found.")?;
+        let page: artcraft_launcher_core::extensions::CatalogPage = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+        if page.items.len() > 24 {
+            return Err("The extension catalog returned too many listings.".into());
+        }
+        Ok(page)
+    }
+
     /// Catalog resources remain on the pinned HTTPS website; redirect responses are refused.
     pub fn get_catalog_bytes(&self, url: &str, max: usize) -> Result<Option<Vec<u8>>, String> {
         self.get_catalog_feed_bytes(url, max).map_err(|e| e.why)
