@@ -623,7 +623,8 @@ impl LauncherUi {
         });
 
         let transfer = entry.job.is_some() || entry.paused.is_some();
-        if !transfer {
+        let compact = ui.ctx().content_rect().width() < 1200.0;
+        if !transfer && !compact {
             let slot = Rect::from_min_size(rect.right_top() + vec2(-theme::CONTROL_H - 10.0, 10.0), vec2(theme::CONTROL_H, theme::CONTROL_H));
             let mut menu = ui.new_child(egui::UiBuilder::new().max_rect(slot).layout(egui::Layout::left_to_right(egui::Align::Center)));
             self.menu(&mut menu, &entry, &status, true, true);
@@ -631,7 +632,7 @@ impl LauncherUi {
         let footer = Rect::from_min_size(rect.left_bottom() + vec2(20.0, -16.0 - theme::CONTROL_H), vec2(rect.width() - 40.0, theme::CONTROL_H));
         let mut actions = ui.new_child(egui::UiBuilder::new().max_rect(footer).layout(egui::Layout::left_to_right(egui::Align::Center)));
         actions.spacing_mut().item_spacing.x = 8.0;
-        if transfer {
+        if transfer || compact {
             self.actions_in(&mut actions, &entry, &status, footer.width(), Place::Card);
         } else {
             if self.settings.is_pinned(id) {
