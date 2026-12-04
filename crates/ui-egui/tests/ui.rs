@@ -2003,7 +2003,7 @@ fn a_narrow_toolbar_names_its_controls_and_passes_strict_accessibility() {
     h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
     h.get_by_role_and_label(egui::accesskit::Role::Button, "Check for updates");
     h.get_by_role_and_label(egui::accesskit::Role::Button, "Settings");
-    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Sort");
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort");
     h.get_by_role_and_label(egui::accesskit::Role::Button, "More actions for PhotoCraft");
     let unnamed = h.unnamed_widgets();
     assert!(unnamed.is_empty(), "narrow toolbar has unnamed input widgets: {unnamed:?}");
@@ -4179,11 +4179,25 @@ fn the_wide_sort_sits_beside_the_origin_tabs_in_both_views() {
         h.set_size(egui::vec2(1600.0, 900.0));
         h.run_steps(8);
         let community = h.get_by_label("Community").rect();
-        let sorts: Vec<egui::Rect> = h.query_all_by_role_and_label(egui::accesskit::Role::ComboBox, "Sort").map(|n| n.rect()).collect();
+        let sorts: Vec<egui::Rect> = h.query_all_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort").map(|n| n.rect()).collect();
         assert_eq!(sorts.len(), 1, "{view:?}: one sort control");
         let sort = sorts[0];
         assert!((sort.center().y - community.center().y).abs() < 2.0, "{view:?}: sort shares the tabs' row: {sort:?} vs {community:?}");
         assert!(sort.left() >= community.right(), "{view:?}: sort follows the tabs");
+    }
+}
+
+#[test]
+fn a_wide_toolbar_with_hidden_apps_has_only_one_sort_and_update_all() {
+    for view in [ViewMode::Grid, ViewMode::Table] {
+        let (mut h, _) = harness(view, egui::Theme::Dark, true);
+        h.set_size(egui::vec2(1220.0, 900.0));
+        h.run_steps(8);
+        h.state_mut().as_mut().unwrap().settings.hidden.insert("deckcraft".into());
+        h.run_steps(4);
+        h.get_by_label("Hidden Apps 1");
+        assert_eq!(h.query_all_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort").count(), 1, "{view:?}: one sort control");
+        assert_eq!(h.query_all_by_label("Update all (2)").count(), 1, "{view:?}: one update all button");
     }
 }
 
@@ -4567,7 +4581,7 @@ fn toolbar_keeps_navigation_refresh_search_and_view_on_one_unclipped_row() {
         let refresh = h.get_by_label("Check for updates").rect();
         let search = h.query_all_by_role(egui::accesskit::Role::TextInput).next().unwrap().rect();
         let view = h.get_by_label("Show apps as cards").rect();
-        let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Sort").rect();
+        let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort").rect();
         assert!(refresh.top() > 48.0, "{width}: refresh belongs in the toolbar, not the header: {refresh:?}");
         assert!((refresh.center().y - search.center().y).abs() < 2.0, "{width}: refresh and search must share a row");
         assert!(refresh.right() <= search.left() + 1.0, "{width}: refresh overlaps search: {refresh:?}, {search:?}");
@@ -4582,7 +4596,7 @@ fn toolbar_keeps_navigation_refresh_search_and_view_on_one_unclipped_row() {
         let refresh = h.get_by_label("Check for updates").rect();
         let search = h.query_all_by_role(egui::accesskit::Role::TextInput).next().unwrap().rect();
         let view = h.get_by_label("Show apps as cards").rect();
-        let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Sort").rect();
+        let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort").rect();
         assert!(refresh.top() > 48.0, "{width}: refresh belongs in the toolbar, not the header: {refresh:?}");
         assert!((refresh.center().y - search.center().y).abs() < 2.0, "{width}: refresh and search must share a row");
         assert!(refresh.right() <= search.left() + 1.0, "{width}: refresh overlaps search: {refresh:?}, {search:?}");
@@ -5265,7 +5279,7 @@ fn the_sort_offers_name_both_ways_recently_updated_and_frequently_used() {
     use artcraft_launcher_ui_egui::settings::SortKey;
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.run_steps(6);
-    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Sort").click();
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort").click();
     h.run_steps(3);
     for label in ["Name (A–Z)", "Name (Z–A)", "Recently updated", "Frequently used", "Not installed", "Installed"] {
         h.get_by_label(label);
@@ -5275,21 +5289,22 @@ fn the_sort_offers_name_both_ways_recently_updated_and_frequently_used() {
     let s = &h.state().as_ref().unwrap().settings;
     assert_eq!((s.sort, s.sort_descending), (SortKey::Name, true));
     // The button now shows the order chosen (Jeremy, 03/12), and keeps its width.
-    let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Sort");
+    let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Name (Z–A), Sort");
     let width = sort.rect().width();
+    assert_eq!(sort.value().as_deref(), Some("Name (Z–A)"));
     assert!(painted_text_in(&h, sort.rect(), "Name (Z–A)"), "the button reads the chosen order");
-    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Sort").click();
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Name (Z–A), Sort").click();
     h.run_steps(3);
     h.get_by_label("Frequently used").click();
     h.run_steps(4);
     assert_eq!(h.state().as_ref().unwrap().settings.sort, SortKey::Frequent);
-    let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Sort").rect();
+    let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Frequently used, Sort").rect();
     assert!(painted_text_in(&h, sort, "Frequently used"), "the button follows the new order");
     assert!((sort.width() - width).abs() < 0.5, "the button keeps its width: {width} vs {}", sort.width());
 }
 
 #[test]
-/// The Sort button is named "Sort", with the order as its value. "Not installed" and
+/// The Sort button names the visible order before "Sort", with the order also as its value. "Not installed" and
 /// "Installed" put that group first, in one list with no section headings, in the grid and the
 /// wide table alike (Jeremy, 03/12).
 fn the_sort_puts_either_group_first_in_one_list() {
@@ -5298,7 +5313,7 @@ fn the_sort_puts_either_group_first_in_one_list() {
         let (mut h, _) = harness(view, egui::Theme::Dark, true);
         h.set_size(egui::vec2(1600.0, 1400.0));
         h.run_steps(6);
-        let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Sort");
+        let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort");
         assert_eq!(sort.value().as_deref(), Some("Installed"), "{view:?}: the order is the value, Installed until one is chosen");
         let ui = h.state().as_ref().unwrap();
         let first = ui.visible_ids_for_test()[0];
@@ -5316,8 +5331,9 @@ fn the_sort_puts_either_group_first_in_one_list() {
             let switch = installed.windows(2).filter(|w| w[0] != w[1]).count();
             assert_eq!(switch, 1, "{view:?}: one group, then the other: {ids:?}");
             assert_eq!(installed[0], !not_first, "{view:?}: the chosen group leads: {ids:?}");
-            let value = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Sort").value();
-            assert_eq!(value.as_deref(), Some(if not_first { "Not installed" } else { "Installed" }));
+            let order = if not_first { "Not installed" } else { "Installed" };
+            let value = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, &format!("{order}, Sort")).value();
+            assert_eq!(value.as_deref(), Some(order));
         }
     }
 }
@@ -5340,7 +5356,7 @@ fn the_wide_sort_picker_preserves_narrow_table_orders() {
         let order = h.state().as_ref().unwrap().visible_ids_for_test();
         h.set_size(egui::vec2(1600.0, 1000.0));
         h.run_steps(4);
-        let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Sort");
+        let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, &format!("{label}, Sort"));
         assert_eq!(sort.value().as_deref(), Some(label));
         assert!(painted_text_in(&h, sort.rect(), label));
         assert_eq!(h.state().as_ref().unwrap().visible_ids_for_test(), order);

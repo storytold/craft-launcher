@@ -426,7 +426,7 @@ impl LauncherUi {
                     self.settings.filter = if showing { Filter::All } else { Filter::Hidden };
                 }
             }
-            compact = ui.available_width() < theme::TOOLBAR_COMPACT_BELOW;
+            compact = !wide && ui.available_width() < theme::TOOLBAR_COMPACT_BELOW;
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 // Right to left: the view switch at the far right, then the search.
                 if wide {
@@ -935,7 +935,7 @@ impl LauncherUi {
 
     /// The sort combo box, for the grid and the table. It shows the order in force (Jeremy, 03/12:
     /// choosing one changes the button to it), wide enough for the longest order so it never jumps;
-    /// its accessible name stays "Sort", with the order as its value. It writes the chosen key and
+    /// its accessible name starts with the visible order, which is also its value. It writes the chosen key and
     /// direction directly (not through the action queue).
     fn sort_picker(&mut self, ui: &mut Ui) {
         let wide = wide_header(ui.ctx());
@@ -976,12 +976,13 @@ impl LauncherUi {
                     }
                 })
                 .response;
+            let name = format!("{order}, {}", tl!("Sort"));
             response.widget_info(|| {
-                let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, tl!("Sort"));
+                let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, &name);
                 info.current_text_value = Some(order.to_owned());
                 info
             });
-            response.accessible_name(tl!("Sort")).on_hover_text(order);
+            response.accessible_name(&name).on_hover_text(order);
         });
     }
 
