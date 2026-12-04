@@ -57,6 +57,31 @@ pub fn decode(text: &str) -> Option<WindowSettings> {
 #[derive(Default)]
 pub struct WindowState {
     last_valid: Option<WindowSettings>,
+    observed: Option<WindowObservation>,
+}
+
+/// Geometry and window state already sampled by eframe for the current X11 viewport.
+#[derive(Clone, Copy, PartialEq)]
+struct WindowObservation {
+    inner_rect: egui::Rect,
+    outer_rect: Option<egui::Rect>,
+    native_scale: Option<f32>,
+    zoom_factor: f32,
+    maximized: Option<bool>,
+    fullscreen: Option<bool>,
+}
+
+impl WindowObservation {
+    fn new(info: &egui::ViewportInfo, zoom_factor: f32) -> Option<Self> {
+        Some(Self {
+            inner_rect: info.inner_rect?,
+            outer_rect: info.outer_rect,
+            native_scale: info.native_pixels_per_point,
+            zoom_factor,
+            maximized: info.maximized,
+            fullscreen: info.fullscreen,
+        })
+    }
 }
 
 fn can_record(visible: bool, minimized: Option<bool>, native_visible: Option<bool>, expanded: bool, has_normal: bool) -> bool {
@@ -66,12 +91,35 @@ fn can_record(visible: bool, minimized: Option<bool>, native_visible: Option<boo
 impl WindowState {
     pub fn new(storage: Option<&dyn Storage>) -> Self {
         let last_valid = storage.and_then(|storage| storage.get_string(WINDOW_KEY)).and_then(|text| decode(&text));
-        Self { last_valid }
+        Self { last_valid, observed: None }
     }
 
     /// Remember actual native geometry only while the window can be safely measured.
-    pub fn record(&mut self, frame: &eframe::Frame, zoom_factor: f32, visible: bool) {
+    pub fn record(&mut self, frame: &eframe::Frame, ctx: &egui::Context, visible: bool) {
+        if !visible {
+            self.observed = None;
+            return;
+        }
         let Some(window) = frame.winit_window() else { return };
+        let zoom_factor = ctx.zoom_factor();
+        let observed = if cfg!(target_os = "linux") {
+            // egui-winit has already collected these window properties. Wayland has no
+            // viewport position, so it falls back to sampling the native window.
+            let (minimized, observed) = ctx.input(|input| {
+                let info = input.viewport();
+                (info.minimized == Some(true), WindowObservation::new(info, zoom_factor))
+            });
+            if minimized {
+                self.observed = None;
+                return;
+            }
+            if observed.is_some() && self.observed == observed {
+                return;
+            }
+            observed
+        } else {
+            None
+        };
         let last_normal = self.last_valid.map(|settings| settings.normal_geometry());
         // A first frame that is already maximized has no trustworthy normal geometry to save.
         if !can_record(
@@ -89,6 +137,7 @@ impl WindowState {
         let geometry = WindowSettings::from_window(zoom_factor, window, last_normal);
         if is_valid(&geometry) {
             self.last_valid = Some(geometry);
+            self.observed = observed;
         }
     }
 
@@ -127,6 +176,29 @@ mod tests {
         }
 
         fn flush(&mut self) {}
+    }
+
+    #[test]
+    fn observation_tracks_window_changes_but_ignores_focus() {
+        let mut info = egui::ViewportInfo {
+            inner_rect: Some(egui::Rect::from_min_size(egui::pos2(30.0, 40.0), egui::vec2(1120.0, 760.0))),
+            native_pixels_per_point: Some(1.0),
+            maximized: Some(false),
+            ..Default::default()
+        };
+        let original = WindowObservation::new(&info, 1.0);
+        assert!(original.is_some());
+        info.focused = Some(true);
+        assert!(WindowObservation::new(&info, 1.0) == original);
+        assert!(WindowObservation::new(&info, 1.5) != original);
+
+        info.inner_rect = info.inner_rect.map(|rect| rect.translate(egui::vec2(-20.0, 45.0)));
+        let moved = WindowObservation::new(&info, 1.0);
+        assert!(moved != original);
+        info.maximized = Some(true);
+        assert!(WindowObservation::new(&info, 1.0) != moved);
+        info.inner_rect = None;
+        assert!(WindowObservation::new(&info, 1.0).is_none());
     }
 
     #[test]

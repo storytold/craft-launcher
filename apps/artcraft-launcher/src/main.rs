@@ -1238,7 +1238,7 @@ impl eframe::App for Shell<'_> {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         // eframe saves the native window (even if minimized) before calling App::save.
         // Remember only sane, visible geometry so save() can replace that snapshot.
-        self.window_state.record(frame, ctx.zoom_factor(), self.visible);
+        self.window_state.record(frame, ctx, self.visible);
         let requests = self.launcher.tick(ctx);
         #[cfg(target_os = "macos")]
         self.sync_tray_visibility();
