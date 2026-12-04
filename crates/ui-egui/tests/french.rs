@@ -133,4 +133,9 @@ fn french_ui_translates_labels_dates_and_messages() {
     snapshot(&mut table, "table-fr-dark");
     table.get_by_label("Version");
     assert!(table.query_all_by_label_contains("août 2026").count() >= 1);
+
+    // The wide toolbar's update button is named by the caption it shows, then the count.
+    h.set_size(egui::vec2(1440.0, 900.0));
+    h.run_steps(4);
+    h.get_by_label("Tout mettre à jour (1)");
 }

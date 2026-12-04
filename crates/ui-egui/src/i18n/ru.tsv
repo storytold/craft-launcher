@@ -609,6 +609,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студия винила, тр
 	No matching extensions	Подходящих расширений нет
 	Retry	Повторить
 	Connection lost	Соединение потеряно
+	Installed for the Craft apps only: the copy into the system font folder was refused	Установлено только для приложений Craft: копирование в системную папку шрифтов было отклонено
+	The font is no longer installed, so it was not shared	Шрифт больше не установлен, поэтому общий доступ к нему не открыт
 	Previous	Назад
 	Next	Далее
 	General	Основные
@@ -658,7 +660,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студия винила, тр
 	Themes and presets	Themes and presets
 	Show less	Show less
 	View all	View all
-	Update all	Update all
+	Update all	Обновить все
 	Sort available: {order}	Sort available: {order}
 	No stable release	No stable release
 	Featured	Featured
@@ -682,3 +684,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студия винила, тр
 	Category	Category
 	All types	All types
 	{count} extensions	{count} extensions
+	By {name}	От {name}
+	Current Version	Установленная версия
+	Search apps, fonts	Search apps, fonts
+	AI connections	AI connections
+	AI provider connections are not configurable in this build yet.	AI provider connections are not configurable in this build yet.

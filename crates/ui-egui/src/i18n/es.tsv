@@ -594,6 +594,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Estudio de vinilo, plantillas y
 	No matching extensions	No hay extensiones coincidentes
 	Retry	Reintentar
 	Connection lost	Se perdió la conexión
+	Installed for the Craft apps only: the copy into the system font folder was refused	Instalado solo para las aplicaciones Craft: se rechazó la copia en la carpeta de fuentes del sistema
+	The font is no longer installed, so it was not shared	La fuente ya no está instalada, por lo que no se compartió
 	Previous	Anterior
 	Next	Siguiente
 	General	General
@@ -643,7 +645,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Estudio de vinilo, plantillas y
 	Themes and presets	Themes and presets
 	Show less	Show less
 	View all	View all
-	Update all	Update all
+	Update all	Actualizar todas
 	Sort available: {order}	Sort available: {order}
 	No stable release	No stable release
 	Featured	Featured
@@ -667,3 +669,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Estudio de vinilo, plantillas y
 	Category	Category
 	All types	All types
 	{count} extensions	{count} extensions
+	By {name}	Por {name}
+	Current Version	Versión instalada
+	Search apps, fonts	Search apps, fonts
+	AI connections	AI connections
+	AI provider connections are not configurable in this build yet.	AI provider connections are not configurable in this build yet.

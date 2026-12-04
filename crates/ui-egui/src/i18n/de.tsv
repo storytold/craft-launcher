@@ -613,6 +613,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio für Vinyl, Schablonen u
 	No matching extensions	Keine passenden Erweiterungen
 	Retry	Erneut versuchen
 	Connection lost	Verbindung unterbrochen
+	Installed for the Craft apps only: the copy into the system font folder was refused	Nur für die Craft-Apps installiert: Das Kopieren in den Systemschriftartenordner wurde verweigert
+	The font is no longer installed, so it was not shared	Die Schriftart ist nicht mehr installiert und wurde daher nicht freigegeben
 	Previous	Zurück
 	Next	Weiter
 	General	Allgemein
@@ -662,7 +664,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio für Vinyl, Schablonen u
 	Themes and presets	Themes and presets
 	Show less	Show less
 	View all	View all
-	Update all	Update all
+	Update all	Alle aktualisieren
 	Sort available: {order}	Sort available: {order}
 	No stable release	No stable release
 	Featured	Featured
@@ -686,3 +688,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio für Vinyl, Schablonen u
 	Category	Category
 	All types	All types
 	{count} extensions	{count} extensions
+	By {name}	Von {name}
+	Current Version	Installierte Version
+	Search apps, fonts	Search apps, fonts
+	AI connections	AI connections
+	AI provider connections are not configurable in this build yet.	AI provider connections are not configurable in this build yet.

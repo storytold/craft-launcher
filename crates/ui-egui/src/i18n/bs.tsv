@@ -587,6 +587,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio za vinil, šablone i las
 	No matching extensions	Nema odgovarajućih proširenja
 	Retry	Pokušaj ponovo
 	Connection lost	Veza je prekinuta
+	Installed for the Craft apps only: the copy into the system font folder was refused	Instalirano samo za Craft aplikacije: kopiranje u sistemsku mapu fontova je odbijeno
+	The font is no longer installed, so it was not shared	Font više nije instaliran, pa nije podijeljen
 	Previous	Prethodno
 	Next	Sljedeće
 	General	Opće
@@ -636,7 +638,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio za vinil, šablone i las
 	Themes and presets	Themes and presets
 	Show less	Show less
 	View all	View all
-	Update all	Update all
+	Update all	Ažuriraj sve
 	Sort available: {order}	Sort available: {order}
 	No stable release	No stable release
 	Featured	Featured
@@ -660,3 +662,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio za vinil, šablone i las
 	Category	Category
 	All types	All types
 	{count} extensions	{count} extensions
+	By {name}	Od {name}
+	Current Version	Instalirana verzija
+	Search apps, fonts	Search apps, fonts
+	AI connections	AI connections
+	AI provider connections are not configurable in this build yet.	AI provider connections are not configurable in this build yet.

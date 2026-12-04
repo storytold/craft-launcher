@@ -507,7 +507,7 @@ pub fn button(ui: &mut Ui, text: &str, kind: Kind, width: f32) -> Response {
 
 /// [`button`], read out by assistive technology as `label` rather than its (shortened) `text`.
 pub fn labelled_button(ui: &mut Ui, text: &str, label: &str, kind: Kind, width: f32) -> Response {
-    sized_button(ui, text, label, kind, vec2(width, theme::CONTROL_H))
+    sized_button(ui, text, label, kind, vec2(width, theme::CONTROL_H.max(ui.spacing().interact_size.y)))
 }
 
 /// A button in a fixed-height catalog row, with the full label exposed to assistive technology.
@@ -978,15 +978,14 @@ pub fn more_menu<R>(ui: &mut Ui, app_name: &str, size: f32, add_contents: impl F
     let t = Tokens::get(ui.ctx());
     let icon = egui::Image::new(egui::include_image!("../../../assets/ui-icons/ellipsis.svg")).fit_to_exact_size(vec2(16.0, 16.0)).tint(t.muted);
     let btn = egui::Button::image(icon).fill(Color32::TRANSPARENT).min_size(vec2(size, size));
-    let response = if size == theme::TABLE_CONTROL_H {
-        ui.scope(|ui| {
+    let response = ui
+        .scope(|ui| {
+            ui.spacing_mut().interact_size.y = size;
             ui.spacing_mut().button_padding = vec2(4.0, 4.0);
-            ui.add(btn.fill(t.table_action).stroke(Stroke::new(1.0, t.table_action_border)))
+            let btn = if size == theme::TABLE_CONTROL_H { btn.fill(t.table_action).stroke(Stroke::new(1.0, t.table_action_border)) } else { btn };
+            ui.add(btn)
         })
-        .inner
-    } else {
-        ui.add(btn)
-    };
+        .inner;
     let frame = egui::Frame::popup(ui.style()).fill(t.action_menu);
     egui::Popup::menu(&response).align(egui::RectAlign::BOTTOM_END).frame(frame).show(|ui| {
         ui.set_min_width(230.0_f32.min((ui.ctx().content_rect().width() - 16.0).max(1.0)));
@@ -1003,6 +1002,79 @@ pub fn more_menu<R>(ui: &mut Ui, app_name: &str, size: f32, add_contents: impl F
         ui.ctx().request_repaint();
     }
     response.accessible_name(crate::i18n::fmt(tl!("More actions for {name}"), &[("name", app_name)]));
+}
+
+/// The filter popover under `button`, which opens and closes it. egui keeps one open popup per
+/// viewport, so the popover keeps its own open state: a dropdown inside it opens without closing it,
+/// and the click that picks a dropdown entry leaves it open. The dropdowns inside it are drawn with
+/// [`filter_dropdown`]. Opening the popover closes any other open popup. A click outside the
+/// popover and its open dropdown closes both, and the
+/// popover is closed when it comes back after a pass in which its button was not drawn.
+pub fn filter_popover(button: &Response, add_contents: impl FnOnce(&mut Ui)) {
+    let ctx = &button.ctx;
+    let id = button.id.with("filter-popover");
+    let pass = ctx.cumulative_pass_nr();
+    let (mut open, drawn) = ctx.data(|d| d.get_temp::<(bool, u64)>(id)).unwrap_or((false, 0));
+    if drawn + 1 < pass {
+        open = false;
+    }
+    let was_open = open;
+    if button.clicked() {
+        open = !open;
+        if open {
+            egui::Popup::close_all(ctx);
+        }
+    }
+    let dropdown_layer =
+        |ctx: &egui::Context| ctx.data(|d| d.get_temp::<(egui::LayerId, u64)>(filter_dropdown_key())).filter(|(_, at)| at + 1 >= pass);
+    let dropdown_open = was_open && dropdown_layer(ctx).is_some();
+    let close_behavior = if dropdown_open { egui::PopupCloseBehavior::IgnoreClicks } else { egui::PopupCloseBehavior::CloseOnClickOutside };
+    let list_open = dropdown_open && dropdown_layer(ctx).is_some_and(|(layer, _)| egui::Popup::is_id_open(ctx, layer.id));
+    let shown = egui::Popup::menu(button).id(id).open_bool(&mut open).close_behavior(close_behavior).show(add_contents);
+    if list_open && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        open = true;
+    }
+    if was_open
+        && egui::Popup::is_any_open(ctx)
+        && !dropdown_layer(ctx).is_some_and(|(layer, at)| at == pass && egui::Popup::is_id_open(ctx, layer.id))
+    {
+        open = false;
+    }
+    if dropdown_open && open && ctx.input(|i| i.pointer.any_click()) {
+        let popover = shown.map(|shown| shown.response.layer_id);
+        let dropdown = dropdown_layer(ctx).map(|(layer, _)| layer);
+        let under = ctx.input(|i| i.pointer.interact_pos()).and_then(|pos| ctx.layer_id_at(pos));
+        if under.is_none() || (under != popover && under != dropdown) {
+            open = false;
+        }
+    }
+    ctx.data_mut(|d| d.insert_temp(id, (open, pass)));
+}
+
+fn filter_dropdown_key() -> egui::Id {
+    egui::Id::unique("filter-popover-dropdown")
+}
+
+/// A dropdown inside a [`filter_popover`]: while its list is open, clicks in the list do not close
+/// the popover. Escape closes only the list. Closing the list with Escape, or picking an entry with
+/// the keyboard or an accessibility action, gives the keyboard focus back to the dropdown.
+pub fn filter_dropdown(ui: &mut Ui, combo: egui::ComboBox, add_contents: impl FnOnce(&mut Ui) -> Response) -> egui::InnerResponse<Option<Response>> {
+    let mut picked_without_pointer = false;
+    let shown = combo.show_ui(ui, |ui| {
+        let at = (ui.layer_id(), ui.ctx().cumulative_pass_nr());
+        ui.data_mut(|d| d.insert_temp(filter_dropdown_key(), at));
+        let response = add_contents(ui);
+        if response.clicked() {
+            picked_without_pointer = !response.clicked_by(egui::PointerButton::Primary);
+            ui.close();
+        }
+        response
+    });
+    let dismissed = shown.inner.is_some() && ui.input(|i| i.key_pressed(egui::Key::Escape));
+    if picked_without_pointer || dismissed {
+        shown.response.request_focus();
+    }
+    shown
 }
 
 /// ArtCraft's social accounts as a row of small monochrome icons (faint, brighter on hover).

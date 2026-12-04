@@ -611,6 +611,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio de vinyle, pochoirs et d
 	No matching extensions	Aucune extension correspondante
 	Retry	Réessayer
 	Connection lost	Connexion perdue
+	Installed for the Craft apps only: the copy into the system font folder was refused	Installation pour les applications Craft uniquement : la copie dans le dossier des polices système a été refusée
+	The font is no longer installed, so it was not shared	La police n'est plus installée ; elle n'a donc pas été partagée
 	Previous	Précédent
 	Next	Suivant
 	General	Général
@@ -660,7 +662,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio de vinyle, pochoirs et d
 	Themes and presets	Themes and presets
 	Show less	Show less
 	View all	View all
-	Update all	Update all
+	Update all	Tout mettre à jour
 	Sort available: {order}	Sort available: {order}
 	No stable release	No stable release
 	Featured	Featured
@@ -684,3 +686,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio de vinyle, pochoirs et d
 	Category	Category
 	All types	All types
 	{count} extensions	{count} extensions
+	By {name}	Par {name}
+	Current Version	Version installée
+	Search apps, fonts	Search apps, fonts
+	AI connections	AI connections
+	AI provider connections are not configurable in this build yet.	AI provider connections are not configurable in this build yet.
