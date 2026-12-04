@@ -330,6 +330,8 @@ pub(crate) enum FocusTarget {
     Edit,
     /// The Icon packs panel's "Remove…" button.
     Remove,
+    /// The removal question's "Keep pack" button, when the question opens.
+    Keep,
 }
 
 /// The language to draw in: the preference, or English where it needs a CJK font the system

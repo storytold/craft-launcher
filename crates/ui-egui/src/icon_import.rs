@@ -40,15 +40,6 @@ pub(crate) enum Act {
     Close,
 }
 
-/// The command the window sent and waits for the answer to.
-#[derive(Debug, Default, PartialEq, Eq)]
-enum Pending {
-    #[default]
-    None,
-    /// An import, by request number.
-    Import(u64),
-}
-
 /// What an answer meant for the window that was waiting for it.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Outcome {
@@ -75,8 +66,8 @@ pub(crate) struct IconImport {
     /// The apps the last drop filled, as a sentence.
     added: Option<String>,
     error: Option<String>,
-    /// The command that is on its way: its answer decides what happens next.
-    pending: Pending,
+    /// The request number of the import on its way: its answer decides what happens next.
+    pending: Option<u64>,
     /// The number of the last command sent. It survives [`IconImport::open`], so the answer to a
     /// command of a window that was closed is never taken for the answer of a later one.
     last_request: u64,
@@ -105,7 +96,7 @@ impl IconImport {
 
     /// Whether the window sent a command and waits for its answer.
     fn is_waiting(&self) -> bool {
-        self.pending != Pending::None
+        self.pending.is_some()
     }
 
     /// The number for the next import or removal. The settings panel sends its removals with
@@ -119,14 +110,10 @@ impl IconImport {
     /// answer to a command this window did not send (the start-up load has no request). A refusal
     /// stays in the window as its error message.
     pub(crate) fn on_pack_answer(&mut self, request: Option<u64>, result: &Result<Option<String>, String>) -> Option<Outcome> {
-        let own = match (&self.pending, request) {
-            (Pending::Import(sent), Some(answered)) => *sent == answered,
-            _ => false,
-        };
-        if !own {
+        if request.is_none() || self.pending != request {
             return None;
         }
-        self.pending = Pending::None;
+        self.pending = None;
         Some(match result {
             Err(why) => {
                 self.error = Some(why.clone());
@@ -202,7 +189,7 @@ impl IconImport {
         }
         self.error = None;
         let request = self.next_request();
-        self.pending = Pending::Import(request);
+        self.pending = Some(request);
         Some(Command::ImportIconPack { request, pack: self.pack.clone(), label, files })
     }
 
@@ -246,7 +233,7 @@ impl IconImport {
             *ui.visuals_mut() = saved;
             egui::Frame::new().inner_margin(egui::Margin::same(theme::PAD as i8)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                self.choice_fields(ui);
+                self.name_field(ui);
                 ui.add_space(10.0);
                 ui.add(egui::Label::new(RichText::new(tl!("Click an app to choose its PNG file, or drop PNG files on it. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.")).size(12.0).color(t.muted)).wrap());
                 ui.add_space(12.0);
@@ -298,7 +285,7 @@ impl IconImport {
     }
 
     /// The pack name.
-    fn choice_fields(&mut self, ui: &mut Ui) {
+    fn name_field(&mut self, ui: &mut Ui) {
         let focus = std::mem::take(&mut self.focus_first);
         let label = ui.label(tl!("Pack name"));
         let waiting = self.is_waiting();

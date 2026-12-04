@@ -303,9 +303,6 @@ impl LauncherUi {
                 false
             }
             crate::icon_import::Act::Send(command) => {
-                if let Command::RemoveIconPack { request, pack } = &command {
-                    self.pack_removals.push((*request, pack.clone()));
-                }
                 self.act_command(command);
                 false
             }

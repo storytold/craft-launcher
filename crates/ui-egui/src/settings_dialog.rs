@@ -6,7 +6,7 @@ use artcraft_launcher_core::protocol::{Command, McpClientState};
 use artcraft_launcher_core::{IconStyle, Os, PackageKind, icons};
 use egui::{RichText, Ui, vec2};
 
-use crate::app::{Host, LauncherUi};
+use crate::app::{FocusTarget, Host, LauncherUi};
 use crate::i18n::fmt;
 use crate::settings::{CheckEvery, Settings};
 use crate::sheet;
@@ -847,12 +847,7 @@ impl LauncherUi {
             if self.caps.import_icon_packs {
                 ui.add_space(6.0);
                 let import = widgets::button(ui, tl!("Import icon pack…"), Kind::Secondary, 0.0);
-                // Not in the frame of a click: egui gives focus up to the clicked spot then, and
-                // "Remove pack" hands focus here in the frame it is clicked.
-                let clicking = ui.input(|i| i.pointer.any_click());
-                if !clicking && self.focus_return.take_if(|target| *target == crate::app::FocusTarget::Import).is_some() {
-                    import.request_focus();
-                }
+                self.take_focus(ui, &import, FocusTarget::Import);
                 if import.clicked() {
                     self.icon_import.open();
                     self.dialog = Some(crate::app::Dialog::IconPackImport);
@@ -868,25 +863,25 @@ impl LauncherUi {
     /// way.
     fn settings_pack_actions(&mut self, ui: &mut Ui, style: &IconStyle) {
         let pack = match style {
-            IconStyle::Pack(id) if self.caps.import_icon_packs && icons::pack(id).is_some_and(|p| p.is_imported()) => Some(id.to_string()),
+            IconStyle::Pack(id) if self.caps.import_icon_packs && icons::pack(id).is_some_and(|p| p.is_imported()) => Some(&**id),
             _ => None,
         };
         let Some(pack) = pack else {
             // No such buttons now: a focus that was meant for them has nowhere to go.
-            if matches!(self.focus_return, Some(crate::app::FocusTarget::Edit | crate::app::FocusTarget::Remove)) {
+            if matches!(self.focus_return, Some(FocusTarget::Edit | FocusTarget::Remove | FocusTarget::Keep)) {
                 self.focus_return = None;
             }
             self.icon_removal_ask = None;
             return;
         };
-        let t = Tokens::get(ui.ctx());
-        let removing = self.pack_removals.iter().any(|(_, sent)| *sent == pack);
-        if removing || self.icon_removal_ask.as_ref().is_some_and(|ask| *ask != pack) {
+        let removing = self.pack_removals.iter().any(|(_, sent)| sent == pack);
+        if removing || self.icon_removal_ask.as_ref().is_some_and(|ask| ask != pack) {
             self.icon_removal_ask = None;
         }
         ui.add_space(6.0);
         if self.icon_removal_ask.is_some() {
-            let name = icons::label(&pack).map(std::borrow::Cow::into_owned).unwrap_or_default();
+            let t = Tokens::get(ui.ctx());
+            let name = icons::label(pack).map(std::borrow::Cow::into_owned).unwrap_or_default();
             ui.add(
                 egui::Label::new(
                     RichText::new(fmt(tl!("Remove {name}? Apps that use it go back to the default icon."), &[("name", &name)])).color(t.ink),
@@ -897,45 +892,50 @@ impl LauncherUi {
             ui.horizontal(|ui| {
                 let keep = widgets::button(ui, tl!("Keep pack"), Kind::Secondary, 110.0);
                 // The question just opened: its safe answer takes focus.
-                if self.focus_return.take_if(|target| *target == crate::app::FocusTarget::Remove).is_some() {
-                    keep.request_focus();
-                }
+                self.take_focus(ui, &keep, FocusTarget::Keep);
                 let remove = widgets::button(ui, tl!("Remove pack"), Kind::Danger, 110.0);
                 // Escape answers Keep; the question, not Settings, takes it.
                 let escaped = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
                 if keep.clicked() || escaped {
                     self.icon_removal_ask = None;
-                    self.focus_return = Some(crate::app::FocusTarget::Remove);
+                    self.focus_return = Some(FocusTarget::Remove);
                 }
                 if remove.clicked() {
                     let request = self.icon_import.next_request();
-                    self.pack_removals.push((request, pack.clone()));
-                    self.act_command(Command::RemoveIconPack { request, pack: pack.clone() });
+                    self.pack_removals.push((request, pack.to_string()));
+                    self.act_command(Command::RemoveIconPack { request, pack: pack.to_string() });
                     self.icon_removal_ask = None;
-                    self.focus_return = Some(crate::app::FocusTarget::Import);
+                    self.focus_return = Some(FocusTarget::Import);
                 }
             });
             return;
         }
         ui.horizontal(|ui| {
             let edit = ui.add_enabled_ui(!removing, |ui| widgets::button(ui, tl!("Edit…"), Kind::Secondary, 0.0)).inner;
-            if self.focus_return.take_if(|target| *target == crate::app::FocusTarget::Edit).is_some() {
-                edit.request_focus();
-            }
+            self.take_focus(ui, &edit, FocusTarget::Edit);
             if edit.clicked() {
-                self.icon_import.open_edit(pack.clone());
+                self.icon_import.open_edit(pack.to_string());
                 self.dialog = Some(crate::app::Dialog::IconPackImport);
             }
             let remove = ui.add_enabled_ui(!removing, |ui| widgets::button(ui, tl!("Remove…"), Kind::Secondary, 0.0)).inner;
-            if self.focus_return.take_if(|target| *target == crate::app::FocusTarget::Remove).is_some() {
-                remove.request_focus();
-            }
+            self.take_focus(ui, &remove, FocusTarget::Remove);
             if remove.clicked() {
-                self.icon_removal_ask = Some(pack.clone());
+                self.icon_removal_ask = Some(pack.to_string());
                 // Next frame the question is there and Keep takes focus.
-                self.focus_return = Some(crate::app::FocusTarget::Remove);
+                self.focus_return = Some(FocusTarget::Keep);
             }
         });
+    }
+
+    /// Gives `button` the focus that waits for `target`. Never in the frame of a click: egui gives
+    /// focus up to the clicked spot then, and "Remove pack" hands focus on in the frame it is
+    /// clicked. The focus waits for the next frame instead.
+    fn take_focus(&mut self, ui: &Ui, button: &egui::Response, target: FocusTarget) {
+        if self.focus_return != Some(target) || ui.input(|i| i.pointer.any_click()) {
+            return;
+        }
+        self.focus_return = None;
+        button.request_focus();
     }
 
     /// AI agents: one switch that lets MCP clients reach every installed Craft app through the
