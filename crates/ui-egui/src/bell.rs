@@ -31,7 +31,8 @@ impl LauncherUi {
         let unread = self.unread_announcements();
         let name =
             if unread == 0 { tl!("Announcements").to_owned() } else { tn(unread as u64, "Announcements, {n} unread", "Announcements, {n} unread") };
-        let bell = widgets::nav_icon(ui, crate::icons::bell(), &name, height, false);
+        // The Gear sits to the Bell's right; in the wide header they are one joined pair.
+        let bell = widgets::nav_icon_joined(ui, crate::icons::bell(), &name, height, false, true);
         // A polite live region: a screen reader says the new name when the count goes up while
         // the user is elsewhere, and nothing changes on screen but the badge.
         ui.ctx().accesskit_node_builder(bell.id, |node| node.set_live(egui::accesskit::Live::Polite));

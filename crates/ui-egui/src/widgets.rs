@@ -138,31 +138,45 @@ pub fn rule(ui: &mut Ui, height: f32) {
     ui.painter().vline(rect.center().x, rect.y_range(), t.hairline());
 }
 
-/// A square header cell with an icon (white, tinted here) and a hairline on its left; inverts on
-/// hover. While `busy` it shows a spinner and can't be clicked.
+/// The width a joined cell takes beyond its visible square: it overlaps the cell to its right by
+/// this much, so the two share one hairline instead of drawing two side by side (INV-07).
+pub(crate) const JOINED_OVERLAP: f32 = 1.0;
+
+/// A square header cell with a 16 px icon and a hairline on its left; on hover it takes the control
+/// hover fill (no inverted white). In the wide header (`height` 40) the Bell and Gear are joined
+/// 36 × 36 cells: pass `joined_left` for a cell with another joined cell on its right, which then
+/// overlaps it by [`JOINED_OVERLAP`] so the pair reads 72 × 36 with one divider. While `busy` it
+/// shows a spinner and can't be clicked.
 pub fn nav_icon(ui: &mut Ui, icon: egui::ImageSource<'static>, tip: &str, height: f32, busy: bool) -> Response {
+    nav_icon_joined(ui, icon, tip, height, busy, false)
+}
+
+pub(crate) fn nav_icon_joined(ui: &mut Ui, icon: egui::ImageSource<'static>, tip: &str, height: f32, busy: bool, joined_left: bool) -> Response {
     let t = Tokens::get(ui.ctx());
     let joined = crate::views::wide_header(ui.ctx()) && height == 40.0;
-    let (rect, resp) = ui.allocate_exact_size(vec2(height, if joined { 36.0 } else { height }), if busy { Sense::hover() } else { Sense::click() });
+    let size = if joined { vec2(36.0, 36.0) } else { vec2(height, height) };
+    if joined && joined_left {
+        ui.add_space(-JOINED_OVERLAP);
+    }
+    let (rect, resp) = ui.allocate_exact_size(size, if busy { Sense::hover() } else { Sense::click() });
     let p = ui.painter();
     let hovered = resp.hovered() && !busy;
+    // Fill first, then the edges, so the hover fill never hides a shared divider.
+    if joined || hovered {
+        p.rect_filled(rect, CornerRadius::ZERO, if hovered { t.hover } else { t.control });
+    }
     if joined {
-        p.rect_filled(rect, 0.0, t.control);
-        p.rect_stroke(rect, 0.0, t.hairline(), egui::StrokeKind::Inside);
+        p.rect_stroke(rect, CornerRadius::ZERO, t.hairline(), egui::StrokeKind::Inside);
+    } else {
+        p.vline(rect.left() + 0.5, rect.y_range(), t.hairline());
     }
-    if hovered {
-        p.rect_filled(rect, CornerRadius::ZERO, t.invert_bg);
-    }
-    p.vline(rect.left() + 0.5, rect.y_range(), t.hairline());
     if busy {
         egui::Spinner::new().size(16.0).color(t.muted).paint_at(ui, Rect::from_center_size(rect.center(), vec2(16.0, 16.0)));
     } else {
-        let tint = if hovered { t.invert_fg } else { t.muted };
-        egui::Image::new(icon).tint(tint).paint_at(ui, Rect::from_center_size(rect.center(), vec2(18.0, 18.0)));
+        let tint = if hovered { t.ink_strong } else { t.muted };
+        egui::Image::new(icon).tint(tint).paint_at(ui, Rect::from_center_size(rect.center(), vec2(16.0, 16.0)));
     }
-    if resp.has_focus() {
-        p.rect_stroke(rect.shrink(1.0), 0.0, Stroke::new(1.0, t.focus), egui::StrokeKind::Inside);
-    }
+    paint_focus(ui, &resp, &t);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !busy, tip));
     let resp = resp.on_hover_text(tip);
     if busy { resp } else { resp.on_hover_cursor(egui::CursorIcon::PointingHand) }
@@ -537,10 +551,21 @@ pub(crate) fn sized_button(ui: &mut Ui, text: &str, label: &str, kind: Kind, min
     if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
 }
 
-fn paint_focus(ui: &Ui, resp: &Response, t: &Tokens) {
+/// The house focus ring: 2 px, outside the control, square (#1803, P0-4). It is drawn on a sublayer
+/// kept just above the control's own layer, so a joined neighbour painted later (the Bell beside the
+/// Gear, "Update all" beside refresh) can't cover the side it shares.
+pub(crate) fn paint_focus(ui: &Ui, resp: &Response, t: &Tokens) {
     if resp.has_focus() {
-        ui.painter().rect_stroke(resp.rect.expand(1.0), CornerRadius::ZERO, Stroke::new(2.0, t.focus), egui::StrokeKind::Outside);
+        paint_focus_ring(ui, resp.rect, t);
     }
+}
+
+/// [`paint_focus`] around `rect`, for a control whose visible part is smaller than its hit area.
+pub(crate) fn paint_focus_ring(ui: &Ui, rect: Rect, t: &Tokens) {
+    let parent = ui.layer_id();
+    let ring = egui::LayerId::new(parent.order, parent.id.with("focus-ring"));
+    ui.ctx().set_sublayer(parent, ring);
+    ui.painter().clone().with_layer_id(ring).rect_stroke(rect.expand(1.0), CornerRadius::ZERO, Stroke::new(2.0, t.focus), egui::StrokeKind::Outside);
 }
 
 /// The gap between the halves of a [`split_button`]: a hairline of background, so a hovered
@@ -738,7 +763,7 @@ fn paint_cell<T: PartialEq + Copy>(
     }
     let hovered = resp.hovered();
     let (fill, ink) = match (on, hovered) {
-        (true, _) => (t.selected_tab, t.ink_strong),
+        (true, _) => (t.segment_selected, t.ink_strong),
         (false, true) => (t.hover, t.ink_strong),
         (false, false) => (t.sunken, t.muted),
     };
@@ -986,7 +1011,7 @@ pub fn more_menu<R>(ui: &mut Ui, app_name: &str, size: f32, add_contents: impl F
             ui.add(btn)
         })
         .inner;
-    let frame = egui::Frame::popup(ui.style()).fill(t.action_menu);
+    let frame = egui::Frame::popup(ui.style()).fill(t.popover);
     egui::Popup::menu(&response).align(egui::RectAlign::BOTTOM_END).frame(frame).show(|ui| {
         ui.set_min_width(230.0_f32.min((ui.ctx().content_rect().width() - 16.0).max(1.0)));
         if ui.ctx().content_rect().height() >= 800.0 {

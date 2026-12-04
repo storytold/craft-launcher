@@ -1778,6 +1778,50 @@ fn the_backends_installability_answer_decides_an_update() {
 }
 
 #[test]
+/// INV-07: joined controls share one divider. "Update all" meets the refresh square and the Bell
+/// meets the Gear with at most one pixel of overlap and no gap, and the Bell and Gear are the same
+/// size, so each pair reads as one control rather than two boxes side by side.
+fn joined_controls_share_one_divider() {
+    let ev = no_photocraft_download_here(events());
+    let (mut h, _) = harness_with(ev, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+    h.set_size(egui::vec2(1440.0, 900.0));
+    h.run_steps(8);
+    let pairs = [("Update all (1)", "Check for updates"), ("Announcements", "Settings")];
+    for (left, right) in pairs {
+        // The Bell's name gains ", n unread" when there are announcements, so match its start.
+        let (l, r) = (h.get_by_label_contains(left).rect(), h.get_by_label(right).rect());
+        let overlap = l.right() - r.left();
+        assert!((0.0..=1.5).contains(&overlap), "{left} and {right} should share one edge, overlap {overlap}: {l:?} {r:?}");
+        assert!((l.top() - r.top()).abs() < 0.5 && (l.bottom() - r.bottom()).abs() < 0.5, "{left} and {right} should line up: {l:?} {r:?}");
+
+        // The right cell is painted first in the right-to-left toolbar. Its keyboard focus
+        // ring must still be painted above the later left cell so the shared edge is visible.
+        h.get_by_label(right).focus();
+        h.run_steps(3);
+        assert!(h.get_by_label(right).accesskit_node().is_focused(), "{right}");
+        let focus = artcraft_launcher_ui_egui::theme::Tokens::get(&h.ctx).focus;
+        let shapes = &h.output().shapes;
+        let neighbour = shapes
+            .iter()
+            .rposition(|clipped| matches!(&clipped.shape, egui::Shape::Rect(shape) if shape.rect == l && shape.fill != egui::Color32::TRANSPARENT))
+            .expect("the left cell is filled");
+        let ring = shapes
+            .iter()
+            .rposition(|clipped| {
+                matches!(&clipped.shape, egui::Shape::Rect(shape) if shape.rect.contains_rect(r) && shape.rect.width() < r.width() + 10.0
+                && shape.stroke.color == focus && shape.stroke.width >= 2.0 && shape.rect.intersects(l))
+            })
+            .expect("the right cell's focus ring crosses the shared edge");
+        assert!(ring > neighbour, "{right}'s ring remains above {left}");
+    }
+    let (bell, gear) = (h.get_by_label_contains("Announcements").rect(), h.get_by_label("Settings").rect());
+    assert!(
+        (bell.height() - gear.height()).abs() < 0.5 && (gear.width() - gear.height()).abs() < 0.5,
+        "Gear should be square like the Bell: {bell:?} {gear:?}"
+    );
+}
+
+#[test]
 /// In the wide toolbar the button reads "Update all", so its accessible name starts with those
 /// words when one app has an update, and a voice-control user can say what they see.
 fn the_wide_update_all_button_is_named_by_its_visible_label() {
@@ -5585,7 +5629,7 @@ fn wide_settings_columns_are_about_the_same_height() {
 }
 
 /// Without app management (the web build) the right column would have nothing in it, so wide
-/// Settings is one column: every checkbox starts at the same left edge.
+/// Settings is one column: every switch starts at the same left edge.
 #[test]
 fn settings_without_app_management_is_one_column() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, false);
@@ -5596,11 +5640,11 @@ fn settings_without_app_management_is_one_column() {
     let mut edges: Vec<i64> = h
         .root()
         .children_recursive()
-        .filter(|node| node.accesskit_node().role() == egui::accesskit::Role::CheckBox)
+        .filter(|node| node.accesskit_node().role() == egui::accesskit::Role::Switch)
         .filter_map(|node| node.accesskit_node().bounding_box().map(|rect| rect.x0.round() as i64))
         .collect();
     edges.dedup();
-    assert!(!edges.is_empty() && edges.iter().all(|x| *x == edges[0]), "checkboxes start at {edges:?}");
+    assert!(!edges.is_empty() && edges.iter().all(|x| *x == edges[0]), "switches start at {edges:?}");
 }
 
 /// An official app with no stable release stays hidden from the Stable tab both while Developer
