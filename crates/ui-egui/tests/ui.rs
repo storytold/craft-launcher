@@ -1793,6 +1793,26 @@ fn joined_controls_share_one_divider() {
         let overlap = l.right() - r.left();
         assert!((0.0..=1.5).contains(&overlap), "{left} and {right} should share one edge, overlap {overlap}: {l:?} {r:?}");
         assert!((l.top() - r.top()).abs() < 0.5 && (l.bottom() - r.bottom()).abs() < 0.5, "{left} and {right} should line up: {l:?} {r:?}");
+
+        // The right cell is painted first in the right-to-left toolbar. Its keyboard focus
+        // ring must still be painted above the later left cell so the shared edge is visible.
+        h.get_by_label(right).focus();
+        h.run_steps(3);
+        assert!(h.get_by_label(right).accesskit_node().is_focused(), "{right}");
+        let focus = artcraft_launcher_ui_egui::theme::Tokens::get(&h.ctx).focus;
+        let shapes = &h.output().shapes;
+        let neighbour = shapes
+            .iter()
+            .rposition(|clipped| matches!(&clipped.shape, egui::Shape::Rect(shape) if shape.rect == l && shape.fill != egui::Color32::TRANSPARENT))
+            .expect("the left cell is filled");
+        let ring = shapes
+            .iter()
+            .rposition(|clipped| {
+                matches!(&clipped.shape, egui::Shape::Rect(shape) if shape.rect.contains_rect(r) && shape.rect.width() < r.width() + 10.0
+                && shape.stroke.color == focus && shape.stroke.width >= 2.0 && shape.rect.intersects(l))
+            })
+            .expect("the right cell's focus ring crosses the shared edge");
+        assert!(ring > neighbour, "{right}'s ring remains above {left}");
     }
     let (bell, gear) = (h.get_by_label_contains("Announcements").rect(), h.get_by_label("Settings").rect());
     assert!(
