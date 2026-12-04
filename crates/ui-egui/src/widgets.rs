@@ -1049,15 +1049,40 @@ pub fn more_menu<R>(ui: &mut Ui, app_name: &str, size: f32, add_contents: impl F
 /// The card menu's popup under `button`, which opens and closes it: the look every launcher
 /// menu shares (the card "…" menu, the Nightly settings menu).
 pub fn menu_popup<R>(button: &Response, add_contents: impl FnOnce(&mut Ui) -> R) {
-    let t = Tokens::get(&button.ctx);
+    styled_menu(egui::Popup::menu(button).align(egui::RectAlign::BOTTOM_END).gap(4.0), &button.ctx, add_contents);
+}
+
+/// The same menu without a button: it opens where `target` is right-clicked, or at its top-left
+/// corner on Shift+F10 while `target` has keyboard focus, so a pointer is never required.
+/// `target` needs a click sense.
+pub fn context_menu_popup<R>(target: &Response, add_contents: impl FnOnce(&mut Ui) -> R) {
+    let ctx = &target.ctx;
+    let at_id = egui::Popup::default_response_id(target).with("at");
+    let keyboard = target.has_focus() && ctx.input(|i| i.modifiers.shift && i.key_pressed(egui::Key::F10));
+    let open = if target.secondary_clicked() || keyboard {
+        let pointer = target.interact_pointer_pos().filter(|_| !keyboard);
+        let at = pointer.unwrap_or(target.rect.left_top() + vec2(16.0, 16.0));
+        ctx.data_mut(|d| d.insert_temp(at_id, at));
+        Some(egui::SetOpenCommand::Bool(true))
+    } else {
+        None
+    };
+    let at = ctx.data(|d| d.get_temp::<egui::Pos2>(at_id)).unwrap_or(target.rect.left_top());
+    // `Popup::menu` would also toggle on a primary click; only the right-click or key opens this.
+    let popup = egui::Popup::menu(target).open_memory(open).anchor(at).align(egui::RectAlign::BOTTOM_START);
+    styled_menu(popup, ctx, add_contents);
+}
+
+fn styled_menu<R>(popup: egui::Popup<'_>, ctx: &egui::Context, add_contents: impl FnOnce(&mut Ui) -> R) {
+    let t = Tokens::get(ctx);
     // Jeremy's mockup (03/12): a square card with a 1 px border, 8 px above and below the rows,
     // full-width rows whose text starts 20 px in, and full-width rules between groups.
-    let frame = egui::Frame::popup(&button.ctx.global_style())
+    let frame = egui::Frame::popup(&ctx.global_style())
         .fill(t.popover)
         .stroke(Stroke::new(1.0, t.line_strong))
         .corner_radius(CornerRadius::ZERO)
         .inner_margin(egui::Margin::symmetric(0, MENU_PAD_Y as i8));
-    egui::Popup::menu(button).align(egui::RectAlign::BOTTOM_END).gap(4.0).frame(frame).show(|ui| {
+    popup.frame(frame).show(|ui| {
         ui.set_min_width(MENU_W.min((ui.ctx().content_rect().width() - 16.0).max(1.0)));
         // Shorter windows keep the rows tighter, so the whole menu still fits.
         let row = if ui.ctx().content_rect().height() >= 800.0 { MENU_ROW_H } else { theme::CONTROL_H - 6.0 };

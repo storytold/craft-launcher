@@ -951,7 +951,51 @@ impl LauncherUi {
 
     /// One app on the Nightly page: a card (`list` false) or a list row (`list` true). Both show the
     /// same identity, build line and actions; only the arrangement differs.
+    ///
+    /// The rarer actions (Show in folder, Open stable, Uninstall…) have no button: they open from
+    /// a right-click on the card, or Shift+F10 while it has keyboard focus (Jeremy, 04/12). The
+    /// card is a focus stop only when it has such actions, so the keyboard can always reach them.
     fn nightly_card(&mut self, ui: &mut Ui, entry: &AppEntry, enabled: bool, now: i64, icon_size: f32, list: bool) {
+        let installed = entry.installed.is_some();
+        let stable_installed = self.is_installed(entry.app.id);
+        if !installed && !stable_installed {
+            self.nightly_card_body(ui, entry, enabled, now, icon_size, list);
+            return;
+        }
+        let card = ui.scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
+            self.nightly_card_body(ui, entry, enabled, now, icon_size, list);
+        });
+        let name = crate::i18n::fmt(tl!("More actions for {name}"), &[("name", entry.app.name)]);
+        let response = card.response;
+        if response.has_focus() {
+            let accent = Tokens::get(ui.ctx()).accent;
+            ui.painter().rect_stroke(response.rect.expand(4.0), 0.0, egui::Stroke::new(2.0, accent), egui::StrokeKind::Outside);
+        }
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Group, true, &name));
+        let mut uninstall = false;
+        crate::widgets::context_menu_popup(&response, |ui| {
+            if installed && ui.button(tl!("Show in folder")).clicked() {
+                self.act(UiAction::NightlyCommand(Command::Reveal { app: entry.app.id.into() }));
+                ui.close();
+            }
+            // Existing stable actions always go to the stable backend, never this context.
+            if stable_installed && ui.button(tl!("Open stable")).clicked() {
+                self.launch_app(entry.app.id);
+                ui.close();
+            }
+            if installed && ui.button(tl!("Uninstall…")).clicked() {
+                uninstall = true;
+                ui.close();
+            }
+        });
+        // Removal needs its own confirmation, independent of opt-in or stable records; the
+        // dialog gives focus back to the card whose menu opened it.
+        if uninstall {
+            self.nightly_uninstall_prompt(entry.app.id, response.id);
+        }
+    }
+
+    fn nightly_card_body(&mut self, ui: &mut Ui, entry: &AppEntry, enabled: bool, now: i64, icon_size: f32, list: bool) {
         let tokens = &Tokens::get(ui.ctx());
         let status = enabled.then(|| self.nightly.statuses.get(entry.app.id)).flatten();
         let needs_verification = status.and_then(|status| status.current_verified_at(now)).is_none();
@@ -1024,20 +1068,14 @@ impl LauncherUi {
         use crate::widgets::{Kind, button, button_width};
         let Footer { meta, full, can_install, installed } = footer;
         let (installed, offer_install) = (*installed, entry.job.is_none() && *can_install);
-        let stable_installed = self.is_installed(entry.app.id);
         let install_label = if installed { tl!("Update") } else { tl!("Install") };
-        let has_menu = installed || stable_installed;
         ui.horizontal(|ui| {
             let gap = ui.spacing().item_spacing.x;
-            let actions_w = [
-                offer_install.then(|| button_width(ui, install_label, 0.0)),
-                installed.then(|| button_width(ui, tl!("Open"), 0.0)),
-                has_menu.then_some(crate::theme::CONTROL_H),
-            ]
-            .into_iter()
-            .flatten()
-            .map(|w| w + gap)
-            .sum::<f32>();
+            let actions_w = [offer_install.then(|| button_width(ui, install_label, 0.0)), installed.then(|| button_width(ui, tl!("Open"), 0.0))]
+                .into_iter()
+                .flatten()
+                .map(|w| w + gap)
+                .sum::<f32>();
             let meta_w = (ui.available_width() - actions_w).max(0.0);
             let label = ui.add_sized(
                 egui::vec2(meta_w, crate::theme::CONTROL_H),
@@ -1058,29 +1096,6 @@ impl LauncherUi {
             }
             if installed && button(ui, tl!("Open"), Kind::Primary, 0.0).clicked() {
                 self.act(UiAction::NightlyCommand(Command::Launch { app: entry.app.id.into(), args: Vec::new() }));
-            }
-            if has_menu {
-                let mut uninstall = false;
-                let menu = crate::widgets::more_menu(ui, entry.app.name, crate::theme::CONTROL_H, |ui| {
-                    if installed && ui.button(tl!("Show in folder")).clicked() {
-                        self.act(UiAction::NightlyCommand(Command::Reveal { app: entry.app.id.into() }));
-                        ui.close();
-                    }
-                    // Existing stable actions always go to the stable backend, never this context.
-                    if stable_installed && ui.button(tl!("Open stable")).clicked() {
-                        self.launch_app(entry.app.id);
-                        ui.close();
-                    }
-                    if installed && ui.button(tl!("Uninstall…")).clicked() {
-                        uninstall = true;
-                        ui.close();
-                    }
-                });
-                // Removal needs its own confirmation, independent of opt-in or stable records;
-                // the dialog gives focus back to the menu button that opened it.
-                if uninstall {
-                    self.nightly_uninstall_prompt(entry.app.id, menu.id);
-                }
             }
         });
     }
@@ -2657,9 +2672,12 @@ mod polish_tests {
     struct Host;
     impl crate::Host for Host {}
 
-    /// Opens the card's "…" menu, where Show in folder and Uninstall… live.
+    /// Opens the card's menu, where Show in folder and Uninstall… live, the keyboard way: focus
+    /// the card, then Shift+F10.
     fn open_more_menu(harness: &mut Harness<'static, Option<LauncherUi>>) {
-        harness.get_by_label_contains("More actions for").click();
+        harness.get_by_label_contains("More actions for").focus();
+        harness.run_steps(2);
+        harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F10);
         harness.run_steps(3);
     }
 
@@ -3137,13 +3155,23 @@ mod polish_tests {
     }
 
     #[test]
-    fn card_keeps_show_in_folder_and_uninstall_in_its_more_menu() {
+    fn card_keeps_show_in_folder_and_uninstall_in_its_context_menu() {
         let sent: Commands = Rc::default();
         let mut harness = page(1180.0, ThemeChoice::Light, current(), sent.clone());
         harness.get_by_label("Open");
         assert!(harness.query_by_label("Show in folder").is_none(), "rarer actions stay out of the card row");
         assert!(harness.query_by_label("Uninstall…").is_none());
-        open_more_menu(&mut harness);
+        assert!(
+            harness
+                .query_all_by_role(egui::accesskit::Role::Button)
+                .all(|node| !node.accesskit_node().label().is_some_and(|label| label.starts_with("More actions for"))),
+            "no \"…\" button on Nightly cards"
+        );
+        harness.get_by_label_contains("More actions for").click();
+        harness.run_steps(3);
+        assert!(harness.query_by_label("Show in folder").is_none(), "a primary click on the card opens nothing");
+        harness.get_by_label_contains("More actions for").click_secondary();
+        harness.run_steps(3);
         harness.get_by_label("Show in folder").click();
         harness.run_steps(3);
         assert!(sent.borrow().iter().any(|cmd| matches!(cmd, Command::Reveal { app } if app == "photocraft")));
@@ -3154,7 +3182,7 @@ mod polish_tests {
         harness.get_by_label("Uninstall developer build?");
         harness.key_press(egui::Key::Escape);
         harness.run_steps(3);
-        assert!(harness.get_by_label_contains("More actions for").accesskit_node().is_focused(), "focus returns to the menu button");
+        assert!(harness.get_by_label_contains("More actions for").accesskit_node().is_focused(), "focus returns to the card");
         assert!(!sent.borrow().iter().any(|cmd| matches!(cmd, Command::Uninstall { .. })));
     }
 
@@ -3193,7 +3221,7 @@ mod polish_tests {
                         assert!(harness.state().as_ref().unwrap().nightly.uninstall.is_none());
                         assert!(
                             harness.get_by_label_contains("More actions for").accesskit_node().is_focused(),
-                            "focus returns to the menu button that opened the dialog"
+                            "focus returns to the card whose menu opened the dialog"
                         );
                         assert!(!sent.borrow().iter().any(|cmd| matches!(cmd, Command::Uninstall { .. })));
                         assert!(harness.state().as_ref().unwrap().nightly.entries.iter().any(|entry| entry.installed.is_some()));
