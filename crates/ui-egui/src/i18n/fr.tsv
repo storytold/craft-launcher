@@ -704,3 +704,5 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio de vinyle, pochoirs et d
 	Files saved by a newer version may not open in an older one.	Files saved by a newer version may not open in an older one.
 	Pause	Pause
 	Downloading {name} {version}	Downloading {name} {version}
+	Nightly settings	Réglages des versions nightly
+	Build {id}	Version {id}

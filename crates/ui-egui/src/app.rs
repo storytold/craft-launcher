@@ -1543,6 +1543,11 @@ impl LauncherUi {
             let ord = match sort {
                 SortKey::Suite => dir(ia.cmp(ib)),
                 SortKey::Name => dir(a.app.name.cmp(b.app.name)),
+                SortKey::Description => {
+                    let description = |e: &AppEntry| crate::i18n::tr_ctx(crate::i18n::current(), e.app.id, e.app.tagline);
+                    dir(description(a).cmp(description(b)))
+                }
+                SortKey::Publisher => dir(a.app.publisher.cmp(b.app.publisher)),
                 SortKey::Status => {
                     dir(crate::model::status_rank(&a.status(platform, manage)).cmp(&crate::model::status_rank(&b.status(platform, manage))))
                 }

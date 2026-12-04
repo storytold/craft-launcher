@@ -53,6 +53,8 @@ pub enum SortKey {
     #[serde(alias = "InspiredBy")]
     Suite,
     Name,
+    Description,
+    Publisher,
     Status,
     /// Installed version.
     Installed,

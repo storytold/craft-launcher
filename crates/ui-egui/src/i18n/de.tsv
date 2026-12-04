@@ -706,3 +706,5 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio für Vinyl, Schablonen u
 	Files saved by a newer version may not open in an older one.	Files saved by a newer version may not open in an older one.
 	Pause	Pause
 	Downloading {name} {version}	Downloading {name} {version}
+	Nightly settings	Nightly-Einstellungen
+	Build {id}	Build {id}

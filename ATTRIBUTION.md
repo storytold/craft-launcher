@@ -119,3 +119,9 @@ licensed like those apps. Refresh them from the source path, never redraw them.
 | `rustix` | The rustix project developers | <https://github.com/bytecodealliance/rustix>, 1.1.5 (already locked; now directly used for Nightly held-directory operations) | MIT, selected from upstream's offered license alternatives; permission notice in `NOTICE` |
 
 The design review fixture in `docs/mock-state.json` comes from the ArtCraft Launcher Design System v1.0 engineering handoff, `spec/mock-state.json` (ArtCraft, 2 December 2026).
+
+## Tabler pin in the native glyph renderer
+
+| Path | Title | Author | Source | Licence |
+|---|---|---|---|---|
+| `crates/ui-egui/src/widgets.rs`, `glyph_shapes` | Tabler outline pin, converted to native line geometry with round caps and joins | Paweł Kuna | Shared `craft-ui-contract/icons/tabler/pin.svg` at craft-libs `de994d8ddfbd4cb78a1b05d690bd86e41c680ca4`; Tabler v3.50.0, commit `6904efd245391ad396df17654738f52f6da8c40e`, `icons/outline/pin.svg` | MIT; full notice in `NOTICE` |

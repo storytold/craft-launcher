@@ -706,3 +706,5 @@ stencilcraft	Vinyl, stencil and laser cut studio	ვინილის, ტრ�
 	Files saved by a newer version may not open in an older one.	Files saved by a newer version may not open in an older one.
 	Pause	Pause
 	Downloading {name} {version}	Downloading {name} {version}
+	Nightly settings	ღამის აწყობების პარამეტრები
+	Build {id}	აწყობა {id}

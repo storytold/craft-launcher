@@ -702,3 +702,5 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студия винила, тр
 	Files saved by a newer version may not open in an older one.	Files saved by a newer version may not open in an older one.
 	Pause	Pause
 	Downloading {name} {version}	Downloading {name} {version}
+	Nightly settings	Настройки ночных сборок
+	Build {id}	Сборка {id}

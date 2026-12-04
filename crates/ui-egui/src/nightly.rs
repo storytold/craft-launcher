@@ -38,12 +38,30 @@ fn nightly_build_date(text: &str) -> Option<(i64, u32, u32)> {
     (artcraft_launcher_core::time::civil_from_unix(at) == (year, month, day)).then_some((year, month, day))
 }
 
-fn nightly_date_label(version: &str, language: crate::i18n::Lang) -> Option<String> {
+/// "Build ace4bfc · Nov 20, 2026": the tag's short revision and build day, written like every
+/// other date. None for a tag that is not a well-formed nightly.
+fn nightly_build_label(version: &str) -> Option<String> {
     let (year, month, day) = nightly_build_date(version)?;
-    Some(crate::i18n::fmt(
-        crate::i18n::tr(language, "{month}/{day}/{year}"),
-        &[("month", &month.to_string()), ("day", &day.to_string()), ("year", &year.to_string())],
-    ))
+    let parsed = artcraft_launcher_core::version::parse(version)?;
+    let revision = parsed.pre.as_str().rsplit('.').next()?.strip_prefix('g')?.get(..7)?.to_owned();
+    let build = crate::i18n::fmt(tl!("Build {id}"), &[("id", &revision)]);
+    Some(format!("{build} · {}", crate::views::civil_date_text(year, month, day)))
+}
+
+/// What a card's bottom row shows: the build line, its full version for hover, and which
+/// actions apply.
+struct Footer {
+    meta: String,
+    full: Option<String>,
+    can_install: bool,
+    installed: bool,
+}
+
+/// A card's bottom-left line: an optional state ("Installed"), the build, and its download size.
+fn build_meta(state: Option<&str>, version: Option<&str>, size: Option<u64>) -> String {
+    let build = version.map(|v| nightly_build_label(v).unwrap_or_else(|| v.to_owned()));
+    let size = size.filter(|size| *size > 0).map(crate::widgets::human_bytes);
+    state.map(str::to_owned).into_iter().chain(build).chain(size).collect::<Vec<_>>().join(" · ")
 }
 
 fn nightly_release_version(entry: &AppEntry) -> Option<String> {
@@ -154,7 +172,8 @@ pub(crate) const NIGHTLY_INTRO_TEMPLATE: &str =
     "The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.";
 pub(crate) const NIGHTLY_INTRO_WARNING: &str = "It may have bugs, performance and stability issues, and unfinished work.";
 
-fn nightly_intro(ui: &mut Ui, tokens: &Tokens) {
+/// The channel warning, shown in Settings beside the switch that turns the channel on.
+pub(crate) fn nightly_intro(ui: &mut Ui, tokens: &Tokens) {
     let paragraph = crate::i18n::t(NIGHTLY_INTRO_TEMPLATE);
     let warning = crate::i18n::t(NIGHTLY_INTRO_WARNING);
     let mut job = egui::text::LayoutJob::default();
@@ -188,20 +207,6 @@ fn nightly_status_times(ui: &mut Ui, status: &NightlyStatus, now: i64) {
     }
     if let Some(line) = retry_line(status.retry_at.into_iter().chain(status.verification_retry_at).max(), now) {
         ui.add(egui::Label::new(line).wrap());
-    }
-}
-
-fn build_identity(ui: &mut Ui, version: Option<&str>, date_key: &str, plain: &str, tokens: &Tokens) {
-    let label = version
-        .and_then(|version| nightly_date_label(version, crate::i18n::current()))
-        .map_or_else(|| plain.to_owned(), |date| crate::fmt(date_key, &[("date", &date)]));
-    ui.add(egui::Label::new(RichText::new(label).color(tokens.ink)).wrap());
-    if let Some(version) = version {
-        // A build identifier is not prose: use the available line instead of breaking
-        // at the first hyphen. Keep the entire value selectable and in the accessibility tree.
-        let mut job = egui::text::LayoutJob::simple(version.into(), egui::TextStyle::Small.resolve(ui.style()), tokens.muted, ui.available_width());
-        job.wrap.break_anywhere = true;
-        ui.add(egui::Label::new(job).wrap().selectable(true));
     }
 }
 
@@ -593,58 +598,42 @@ impl LauncherUi {
         true
     }
 
-    /// Align the actions to the title's right when their translated labels fit.
-    /// Allocate left to right so visual and keyboard order remain the same.
-    fn nightly_page_heading(&mut self, ui: &mut Ui, tokens: &Tokens) {
-        let intro = |ui: &mut Ui| {
-            ui.heading(tl!("Developer Builds"));
-            ui.add_space(crate::theme::PAD / 3.0);
-            nightly_intro(ui, tokens);
-        };
-        if !self.nightly.discovering(self.settings.nightly_enabled) {
-            intro(ui);
-            return;
-        }
-        let style = stock_button_style(ui).atom_layout;
-        let width = [tl!("Check for updates"), tl!("Turn off developer builds")]
-            .iter()
-            .map(|s| ui.painter().layout_no_wrap((*s).into(), style.text_style.font_id.clone(), tokens.ink).size().x)
-            .fold(0.0, f32::max)
-            + style.frame.total_margin().sum().x;
-        let gap = crate::theme::COLUMN_GAP;
-        let text_width = ui.available_width() - gap - width;
-        if text_width >= crate::views::CARD_MIN_W {
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                let text = ui.vertical(|ui| {
-                    ui.set_width(text_width);
-                    intro(ui);
-                });
-                ui.vertical(|ui| {
-                    ui.set_width(width);
-                    let stack = 2.0 * ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
-                    ui.add_space(((text.response.rect.height() - stack) / 2.0).max(0.0));
-                    self.nightly_page_actions(ui, width);
-                });
-            });
-        } else {
-            intro(ui);
-            self.nightly_page_actions(ui, width.min(ui.available_width()));
-        }
-    }
-
-    fn nightly_page_actions(&mut self, ui: &mut Ui, width: f32) {
+    /// The page has no title, only a toolbar laid out like the Apps page's: Sort on the left; on
+    /// the right the view button at the far edge, then refresh and Nightly settings. The channel
+    /// warning lives in Settings beside the switch that turns it on or off (Jeremy, 04/12).
+    fn nightly_toolbar(&mut self, ui: &mut Ui) {
+        let discovering = self.nightly.discovering(self.settings.nightly_enabled);
         let now = self.nightly.backend.as_ref().map_or(0, |backend| backend.now());
         let retry_allowed = self.nightly.statuses.values().all(|status| status.retry_at.is_none_or(|at| now >= at));
-        if ui
-            .add_enabled(!self.nightly.checking && retry_allowed, egui::Button::new(tl!("Check for updates")).min_size(egui::vec2(width, 0.0)))
-            .clicked()
-        {
-            self.act(UiAction::NightlyCommand(Command::CheckForUpdates { force: true }));
-        }
-        if ui.add(egui::Button::new(tl!("Turn off developer builds")).min_size(egui::vec2(width, 0.0))).clicked() {
-            self.act(UiAction::NightlyConsent(false));
-        }
+        ui.horizontal(|ui| {
+            // No column headers in the Nightly list, so Sort stays in both views.
+            self.sort_picker(ui);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                // Same place and spacing as on Apps (`views::toolbar_row`).
+                self.view_menu(ui);
+                ui.add_space((12.0 - ui.spacing().item_spacing.x).max(0.0));
+                if discovering {
+                    let check =
+                        ui.add_enabled_ui(retry_allowed, |ui| crate::bar::refresh_button(ui, tl!("Check for updates"), self.nightly.checking)).inner;
+                    if check.clicked() {
+                        self.act(UiAction::NightlyCommand(Command::CheckForUpdates { force: true }));
+                    }
+                }
+                let label = tl!("Nightly settings");
+                let size = egui::vec2(crate::widgets::button_width(ui, label, 0.0), 36.0);
+                if crate::widgets::sized_button(ui, label, label, crate::widgets::Kind::Secondary, size).clicked() {
+                    self.dialog = Some(crate::app::Dialog::Settings);
+                }
+            });
+        });
+    }
+
+    /// The offered build's download for this computer, in the formats Nightly prefers.
+    fn nightly_download_size(&self, entry: &AppEntry) -> Option<u64> {
+        let Some(LatestRelease::Found(release)) = &entry.latest else { return None };
+        let stems: Vec<_> = entry.app.stems().collect();
+        let (asset, _) = artcraft_launcher_core::platform::pick_asset(release, &stems, self.platform?, &self.settings.nightly_preferred_kinds())?;
+        Some(asset.size)
     }
 
     fn nightly_check_status(&self, now: i64) -> Option<String> {
@@ -874,7 +863,7 @@ impl LauncherUi {
 
     pub(crate) fn nightly_page(&mut self, ui: &mut Ui) {
         let tokens = Tokens::get(ui.ctx());
-        self.nightly_page_heading(ui, &tokens);
+        self.nightly_toolbar(ui);
         ui.add_space(8.0);
         if self.settings.nightly_enabled && !self.nightly.available() {
             egui::Frame::new().fill(tokens.sunken).inner_margin(12).show(ui, |ui| {
@@ -905,17 +894,33 @@ impl LauncherUi {
         let enabled = self.nightly.discovering(self.settings.nightly_enabled);
         let now = self.nightly.backend.as_ref().map_or(0, |backend| backend.now());
         let entries = self.nightly.entries.clone();
-        let visible: Vec<_> = entries.iter().filter(|e| NightlyState::entry_visible(e, enabled)).collect();
+        let mut visible: Vec<_> = entries.iter().filter(|e| NightlyState::entry_visible(e, enabled)).collect();
+        // The same order the toolbar's Sort caption names.
+        crate::nightly_sort::order(&mut visible, crate::views::effective_sort(&self.settings), &self.settings.launches);
         egui::ScrollArea::vertical().id_salt("pre-release-apps").show(ui, |ui| {
             if !enabled {
                 self.nightly_storage_notices(ui, false);
             }
             ui.add_space(12.0);
+            if self.settings.view == crate::settings::ViewMode::Table {
+                // One bordered row per app; rows overlap by their hairline so borders stay single.
+                let frame = egui::Frame::new().fill(tokens.surface).stroke(tokens.hairline()).inner_margin(egui::Margin::symmetric(16, 10));
+                ui.spacing_mut().item_spacing.y = -1.0;
+                let content_spacing = egui::vec2(ui.spacing().item_spacing.x, 4.0);
+                for entry in &visible {
+                    frame.show(ui, |ui| {
+                        ui.spacing_mut().item_spacing = content_spacing;
+                        ui.set_width(ui.available_width());
+                        ui.push_id(entry.app.id, |ui| self.nightly_card(ui, entry, enabled, now, 36.0, true));
+                    });
+                }
+                return;
+            }
             let layout = crate::catalog_layout::CatalogLayout::new(ui.ctx().content_rect().width(), self.settings.icon_size);
             let (columns, card_width) = layout.columns(ui.available_width());
             let content_spacing = ui.spacing().item_spacing;
             ui.spacing_mut().item_spacing.y = layout.gap;
-            let frame = egui::Frame::new().fill(tokens.surface).stroke(tokens.hairline()).inner_margin(16);
+            let frame = egui::Frame::new().fill(tokens.surface).stroke(tokens.hairline()).inner_margin(egui::Margin::symmetric(20, 24));
             for row in visible.chunks(columns) {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = layout.gap;
@@ -925,7 +930,7 @@ impl LauncherUi {
                             let mut card = frame.begin(ui);
                             card.content_ui.spacing_mut().item_spacing = content_spacing;
                             card.content_ui.set_width(card_width - frame.total_margin().sum().x);
-                            card.content_ui.push_id(entry.app.id, |ui| self.nightly_card(ui, entry, enabled, now, &tokens, layout.icon));
+                            card.content_ui.push_id(entry.app.id, |ui| self.nightly_card(ui, entry, enabled, now, layout.icon, false));
                             card.allocate_space(ui);
                             card
                         });
@@ -944,7 +949,10 @@ impl LauncherUi {
         });
     }
 
-    fn nightly_card(&mut self, ui: &mut Ui, entry: &AppEntry, enabled: bool, now: i64, tokens: &Tokens, icon_size: f32) {
+    /// One app on the Nightly page: a card (`list` false) or a list row (`list` true). Both show the
+    /// same identity, build line and actions; only the arrangement differs.
+    fn nightly_card(&mut self, ui: &mut Ui, entry: &AppEntry, enabled: bool, now: i64, icon_size: f32, list: bool) {
+        let tokens = &Tokens::get(ui.ctx());
         let status = enabled.then(|| self.nightly.statuses.get(entry.app.id)).flatten();
         let needs_verification = status.and_then(|status| status.current_verified_at(now)).is_none();
         let verification_held = status.and_then(|status| status.verification_retry_at).is_some_and(|until| now < until);
@@ -952,74 +960,129 @@ impl LauncherUi {
         let installed = entry.installed.is_some();
         let installed_version = entry.installed.as_ref().and_then(|copy| copy.version.as_ref()).map(ToString::to_string);
         let candidate = (enabled && (!installed || can_install)).then(|| nightly_release_version(entry)).flatten();
-        ui.horizontal(|ui| {
-            crate::icons::nightly_icon(ui, entry.app.id, entry.app.name, icon_size);
+        let blocked = !installed && !can_install && !needs_verification && !verification_held && candidate.is_some();
+        let (state, shown) = match candidate.as_deref() {
+            Some(candidate) if installed => (Some(tl!("Update available")), Some(candidate)),
+            Some(candidate) if can_install => (None, Some(candidate)),
+            Some(candidate) => (Some(tl!("Last seen")), Some(candidate)),
+            None if installed => (Some(tl!("Installed")), installed_version.as_deref()),
+            None => (None, None),
+        };
+        let size = shown.filter(|_| !installed || candidate.is_some()).and_then(|_| self.nightly_download_size(entry));
+        let footer = Footer { meta: build_meta(state, shown, size), full: shown.map(str::to_owned), can_install, installed };
+        let nightly_only = self.entry(entry.app.id).is_some_and(|stable| self.is_nightly_only(stable));
+        let name = |ui: &mut Ui, size: f32| {
             ui.horizontal_wrapped(|ui| {
-                ui.add(egui::Label::new(crate::widgets::heading(entry.app.name, crate::theme::DIALOG_TITLE, tokens.ink_strong)).wrap());
-                let badge =
-                    if self.entry(entry.app.id).is_some_and(|stable| self.is_nightly_only(stable)) { tl!("Nightly only") } else { tl!("Nightly") };
-                crate::widgets::badge(ui, badge, tokens.accent_ink);
-            });
-        });
-        if installed {
-            build_identity(ui, installed_version.as_deref(), tl!("Installed · {date}"), tl!("Installed"), tokens);
-        }
-        if let Some(candidate) = candidate.as_deref() {
-            if installed {
-                ui.add_space(2.0);
-                build_identity(ui, Some(candidate), tl!("Update available · {date}"), tl!("Update available"), tokens);
-            } else if can_install {
-                build_identity(ui, Some(candidate), tl!("Available · {date}"), tl!("Available"), tokens);
-            } else {
-                build_identity(ui, Some(candidate), tl!("Last seen · {date}"), tl!("Last seen"), tokens);
-            }
-        }
-        if !installed && !can_install && !needs_verification && !verification_held && candidate.is_some() {
-            ui.add(egui::Label::new(tl!("This build can’t be installed.")).wrap());
-        }
-        let stable_installed = self.is_installed(entry.app.id);
-        let offer_install = entry.job.is_none() && can_install;
-        if installed || offer_install || stable_installed {
-            ui.add_space(8.0);
-            ui.horizontal_wrapped(|ui| {
-                if installed && ui.add(egui::Button::new(RichText::new(tl!("Open")).color(tokens.invert_fg)).fill(tokens.invert_bg)).clicked() {
-                    self.act(UiAction::NightlyCommand(Command::Launch { app: entry.app.id.into(), args: Vec::new() }));
-                }
-                if offer_install {
-                    let label = if installed { tl!("Update") } else { tl!("Install") };
-                    let button = if installed {
-                        egui::Button::new(label)
-                    } else {
-                        egui::Button::new(RichText::new(label).color(tokens.invert_fg)).fill(tokens.invert_bg)
-                    };
-                    if ui.add(button).clicked()
-                        && let Some(LatestRelease::Found(offer)) = &entry.latest
-                    {
-                        // Bound to the build this card shows: Native refuses if its offer changed since.
-                        let offer = Box::new(offer.clone());
-                        self.act(UiAction::NightlyCommand(Command::InstallOffer { app: entry.app.id.into(), offer }));
-                    }
-                }
-                if installed {
-                    if ui.button(tl!("Show in folder")).clicked() {
-                        self.act(UiAction::NightlyCommand(Command::Reveal { app: entry.app.id.into() }));
-                    }
-                    // Removal needs its own confirmation, independent of opt-in or stable records.
-                    let uninstall = ui.button(tl!("Uninstall…"));
-                    if uninstall.clicked() {
-                        self.nightly_uninstall_prompt(entry.app.id, uninstall.id);
-                    }
-                }
-                // Existing stable actions always go to the stable backend, never this context.
-                if stable_installed && ui.button(tl!("Open stable")).clicked() {
-                    self.launch_app(entry.app.id);
+                crate::widgets::wordmark(ui, entry.app, size);
+                if nightly_only {
+                    crate::widgets::badge(ui, tl!("Nightly only"), tokens.accent_ink);
                 }
             });
+        };
+        let tagline = crate::i18n::tr_ctx(crate::i18n::current(), entry.app.id, entry.app.tagline);
+        if list {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 14.0;
+                crate::icons::nightly_icon(ui, entry.app.id, entry.app.name, icon_size);
+                let identity_w = (ui.available_width() * 0.38).max(160.0);
+                ui.allocate_ui_with_layout(egui::vec2(identity_w, icon_size), egui::Layout::top_down(egui::Align::Min), |ui| {
+                    ui.set_width(identity_w);
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    name(ui, 15.0);
+                    crate::card_parts::blurb(ui, tagline, tokens.muted, 1);
+                });
+                self.nightly_footer(ui, entry, &footer, tokens);
+            });
+        } else {
+            // Identity block: icon, two-tone name, tagline, publisher. Its height is fixed to the
+            // icon so every card's bottom row lines up across a row, whatever the tagline length.
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 18.0;
+                crate::icons::nightly_icon(ui, entry.app.id, entry.app.name, icon_size);
+                ui.vertical(|ui| {
+                    ui.set_min_height(icon_size);
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    name(ui, 17.0);
+                    crate::card_parts::blurb(ui, tagline, tokens.muted, 2);
+                    ui.add(egui::Label::new(crate::card_parts::byline(entry.app.publisher, tokens)).selectable(false).truncate());
+                });
+            });
+            ui.add_space(14.0);
+            self.nightly_footer(ui, entry, &footer, tokens);
+        }
+        if blocked {
+            ui.add(egui::Label::new(RichText::new(tl!("This build can’t be installed.")).small().color(tokens.muted)).wrap());
         }
         if let Some(phase) = entry.job {
             let (fraction, caption) = nightly_job_progress(phase);
             crate::widgets::progress(ui, fraction, &caption, tokens.accent, ui.available_width());
         }
+    }
+
+    /// The build line on the left, the actions on the right, in the rest of the row.
+    fn nightly_footer(&mut self, ui: &mut Ui, entry: &AppEntry, footer: &Footer, tokens: &Tokens) {
+        use crate::widgets::{Kind, button, button_width};
+        let Footer { meta, full, can_install, installed } = footer;
+        let (installed, offer_install) = (*installed, entry.job.is_none() && *can_install);
+        let stable_installed = self.is_installed(entry.app.id);
+        let install_label = if installed { tl!("Update") } else { tl!("Install") };
+        let has_menu = installed || stable_installed;
+        ui.horizontal(|ui| {
+            let gap = ui.spacing().item_spacing.x;
+            let actions_w = [
+                offer_install.then(|| button_width(ui, install_label, 0.0)),
+                installed.then(|| button_width(ui, tl!("Open"), 0.0)),
+                has_menu.then_some(crate::theme::CONTROL_H),
+            ]
+            .into_iter()
+            .flatten()
+            .map(|w| w + gap)
+            .sum::<f32>();
+            let meta_w = (ui.available_width() - actions_w).max(0.0);
+            let label = ui.add_sized(
+                egui::vec2(meta_w, crate::theme::CONTROL_H),
+                egui::Label::new(RichText::new(meta.as_str()).size(12.0).color(tokens.muted)).truncate().halign(egui::Align::Min),
+            );
+            if let Some(full) = full {
+                // The short build id is for reading; the full version stays one hover away.
+                label.on_hover_text(full);
+            }
+            // Left to right after the measured gap, so keyboard order matches what is seen.
+            if offer_install
+                && button(ui, install_label, Kind::Secondary, 0.0).clicked()
+                && let Some(LatestRelease::Found(offer)) = &entry.latest
+            {
+                // Bound to the build this card shows: Native refuses if its offer changed since.
+                let offer = Box::new(offer.clone());
+                self.act(UiAction::NightlyCommand(Command::InstallOffer { app: entry.app.id.into(), offer }));
+            }
+            if installed && button(ui, tl!("Open"), Kind::Primary, 0.0).clicked() {
+                self.act(UiAction::NightlyCommand(Command::Launch { app: entry.app.id.into(), args: Vec::new() }));
+            }
+            if has_menu {
+                let mut uninstall = false;
+                let menu = crate::widgets::more_menu(ui, entry.app.name, crate::theme::CONTROL_H, |ui| {
+                    if installed && ui.button(tl!("Show in folder")).clicked() {
+                        self.act(UiAction::NightlyCommand(Command::Reveal { app: entry.app.id.into() }));
+                        ui.close();
+                    }
+                    // Existing stable actions always go to the stable backend, never this context.
+                    if stable_installed && ui.button(tl!("Open stable")).clicked() {
+                        self.launch_app(entry.app.id);
+                        ui.close();
+                    }
+                    if installed && ui.button(tl!("Uninstall…")).clicked() {
+                        uninstall = true;
+                        ui.close();
+                    }
+                });
+                // Removal needs its own confirmation, independent of opt-in or stable records;
+                // the dialog gives focus back to the menu button that opened it.
+                if uninstall {
+                    self.nightly_uninstall_prompt(entry.app.id, menu.id);
+                }
+            }
+        });
     }
 
     pub(crate) fn nightly_consent_modal(&mut self, ctx: &egui::Context) {
@@ -1268,7 +1331,7 @@ mod keyboard_tests {
             );
         harness.run_steps(5);
         assert!(harness.query_by_label("Try nightly builds").is_none());
-        assert!(harness.query_by_label("Developer Builds").is_none(), "no first-run OFF destination");
+        assert!(harness.query_by_label("Nightly settings").is_none(), "no first-run OFF destination");
         harness.get_by_label("Settings").focus();
         harness.key_press(egui::Key::Enter);
         harness.run_steps(3);
@@ -1395,13 +1458,15 @@ mod build_date_tests {
             "0.23.1-nightly.20261120.1.1.gxxxxxxxxxxxx",
         ] {
             assert_eq!(nightly_build_date(bad), None, "{bad}");
-            assert_eq!(nightly_date_label(bad, crate::i18n::Lang::EN), None);
+            assert_eq!(nightly_build_label(bad), None);
         }
     }
     #[test]
-    fn build_day_uses_the_ui_languages_date_order() {
-        assert_eq!(nightly_date_label(VERSION, crate::i18n::Lang::EN).as_deref(), Some("11/20/2026"));
-        assert_eq!(nightly_date_label(VERSION, crate::i18n::Lang::DE).as_deref(), Some("20.11.2026"));
+    fn build_label_names_the_short_revision_and_the_tags_day() {
+        let label = nightly_build_label(VERSION).unwrap();
+        assert!(label.starts_with("Build ace4bfc ·") && label.contains("2026"), "{label}");
+        // An unrecognised tag is still shown, whole, rather than dropped.
+        assert!(build_meta(Some("Installed"), Some("v1.2.3"), Some(0)).ends_with("v1.2.3"));
     }
     #[test]
     fn build_day_comes_from_the_tag_not_publication_or_a_stale_parsed_version() {
@@ -1414,7 +1479,8 @@ mod build_date_tests {
         }));
         let full = nightly_release_version(&entry).unwrap();
         assert_eq!(full, VERSION);
-        assert_eq!(nightly_date_label(&full, crate::i18n::Lang::EN).as_deref(), Some("11/20/2026"));
+        assert_eq!(nightly_build_label(&full), nightly_build_label(VERSION));
+        assert!(nightly_build_label(&full).is_some_and(|label| label.contains("20")));
     }
 }
 
@@ -1437,6 +1503,7 @@ fn channel_label_font(ui: &Ui) -> egui::FontId {
 /// The stock style Button lays its label out with (this SDK's default uses Body, not
 /// TextStyle::Button), read without a widget id: `Ui::widget_style` asks for another frame
 /// whenever the id has no response yet, which for a measurement is every frame.
+#[cfg(test)]
 fn stock_button_style(ui: &Ui) -> egui::widget_style::ButtonStyle {
     ui.ctx().get_widget_style(&egui::widget_style::StyleArgs {
         classes: &Default::default(),
@@ -1550,39 +1617,37 @@ mod layout_tests {
         assert!(stable.width() < CHANNEL_LABEL_MAX, "a short label keeps its own width: {stable:?}");
     }
 
+    /// The Sort combobox: its name is "<order>, Sort", so it is found by role and suffix.
+    fn sort_rect(harness: &Harness<'static, Option<LauncherUi>>) -> egui::Rect {
+        harness
+            .get_all_by_role(egui::accesskit::Role::ComboBox)
+            .find(|node| node.accesskit_node().label().is_some_and(|label| label.ends_with(", Sort")))
+            .unwrap()
+            .rect()
+    }
+
     #[test]
-    fn page_actions_share_the_heading_row_when_they_fit_and_stack_when_narrow() {
+    fn toolbar_keeps_sort_left_and_actions_right_without_a_title_at_any_width() {
         for width in [1120.0, 432.0] {
             let harness = page(width);
-            let heading = harness
-                .get_all_by_label("Developer Builds")
-                .filter(|node| node.accesskit_node().role() == egui::accesskit::Role::Label)
-                .map(|node| node.rect())
-                .min_by(|a, b| a.top().total_cmp(&b.top()))
-                .unwrap();
+            let sort = sort_rect(&harness);
+            let settings = harness.get_by_label("Nightly settings").rect();
             let check = harness.get_by_label("Check for updates").rect();
-            let off = harness.get_by_label("Turn off developer builds").rect();
-            assert!(check.bottom() <= off.top() && (check.left() - off.left()).abs() <= 1.0);
-            if width > 1000.0 {
-                let intro = harness
-                    .get_all_by_role(egui::accesskit::Role::Label)
-                    .find(|node| node.accesskit_node().value().is_some_and(|text| text.contains(NIGHTLY_INTRO_WARNING)))
-                    .unwrap()
-                    .rect();
-                let header_center = (heading.top() + intro.bottom()) / 2.0;
-                assert!(
-                    ((check.top() + off.bottom()) / 2.0 - header_center).abs() <= 2.0,
-                    "header {heading:?} / {intro:?}; buttons {check:?} / {off:?}"
-                );
-                assert!(check.left() > heading.right(), "actions stay to the title's right");
-                assert!(
-                    off.right() >= width - 48.0 && off.right() <= width,
-                    "actions align to the content's right edge: heading={heading:?}, check={check:?}, off={off:?}, viewport={width}"
-                );
-            } else {
-                assert!(check.top() > heading.bottom(), "actions stack instead of squeezing the title");
-                assert!(off.right() <= width, "translated controls must remain within the viewport");
+            let view = harness.get_by_role_and_label(egui::accesskit::Role::Button, "View").rect();
+            // Laid out like Apps: Sort | ... | Nightly settings, refresh, view at the far edge.
+            assert!(sort.right() <= settings.left(), "{width}: Sort stays left of the actions: {sort:?} / {settings:?}");
+            assert!(settings.right() <= check.left() && check.right() <= view.left(), "{width}: {settings:?} {check:?} {view:?}");
+            assert!(view.right() <= width, "{width}: controls stay within the viewport: {view:?}");
+            for rect in [sort, settings, check] {
+                assert!((rect.center().y - view.center().y).abs() <= 1.0, "{width}: one toolbar row: {rect:?} / {view:?}");
             }
+            // No page title or intro: the channel warning now lives in Settings.
+            assert!(
+                harness
+                    .get_all_by_role(egui::accesskit::Role::Label)
+                    .all(|node| !node.accesskit_node().value().is_some_and(|text| text.contains(NIGHTLY_INTRO_WARNING))),
+                "{width}: the intro moved to Settings"
+            );
         }
     }
 
@@ -1606,25 +1671,32 @@ mod layout_tests {
     }
 
     #[test]
-    fn exact_version_is_visible_by_default_and_wraps_inside_the_card() {
-        let harness = page(432.0);
-        harness.get_by_label("Last seen · 11/20/2026");
-        let full = harness.get_by_label(VERSION);
-        assert_eq!(full.accesskit_node().value().as_deref(), Some(VERSION));
-        assert!(full.rect().right() < 432.0, "the technical identifier stays inside the card");
-        let first = full.children_recursive().find(|node| node.accesskit_node().role() == egui::accesskit::Role::TextRun).unwrap();
-        assert!(first.accesskit_node().value().unwrap().contains("nightly."), "do not wrap immediately before the first hyphen");
+    fn build_line_shows_the_short_build_inside_the_card_and_the_exact_version_on_hover() {
+        let mut harness = page(432.0);
+        let line = harness.get_by_label_contains("Build ace4bfc");
+        let text = line.accesskit_node().value().unwrap_or_default();
+        assert!(text.starts_with("Last seen · ") && text.contains("2026"), "state, build id and day read together: {text}");
+        assert!(line.rect().right() < 432.0, "the build line stays inside the card: {:?}", line.rect());
+        assert!(harness.query_by_label_contains(VERSION).is_none(), "the long identifier is one hover away, not on the card");
+        line.hover();
+        harness.run_steps(4);
+        harness.get_by_label_contains(VERSION);
     }
 
     #[test]
-    fn inline_actions_keep_visual_keyboard_order_and_can_turn_the_channel_off() {
+    fn toolbar_reaches_nightly_settings_by_keyboard_where_the_channel_turns_off() {
         let mut harness = page(1180.0);
-        harness.get_by_label("Check for updates").focus();
+        harness.get_by_label("Nightly settings").focus();
         harness.run_steps(2);
-        harness.key_press(egui::Key::Tab);
-        harness.run_steps(2);
-        assert!(harness.get_by_label("Turn off developer builds").accesskit_node().is_focused());
         harness.key_press(egui::Key::Enter);
+        harness.run_steps(3);
+        assert!(matches!(harness.state().as_ref().unwrap().dialog, Some(crate::app::Dialog::Settings)), "the button opens Settings");
+        // The channel switch is only in Settings now; turning it off there leaves the channel.
+        harness.get_by_role_and_label(egui::accesskit::Role::Button, "Advanced").click();
+        harness.run_steps(3);
+        harness.get_by_label("Discover nightly builds (Developer Builds page)").focus();
+        harness.run_steps(2);
+        harness.key_press(egui::Key::Space);
         harness.run_steps(3);
         assert!(!harness.state().as_ref().unwrap().settings.nightly_enabled);
     }
@@ -2439,7 +2511,7 @@ mod status_tests {
             },
         ]);
         harness.run_steps(6);
-        assert!(harness.query_by_label("Developer Builds").is_none(), "off with no copies leaves the destination");
+        assert!(harness.query_by_label("Nightly settings").is_none(), "off with no copies leaves the destination");
         harness.get_by_role(egui::accesskit::Role::Alert).get_by_label(REMOVE);
         assert_eq!(harness.get_all_by_label(REMOVE).count(), 1);
     }
@@ -2584,6 +2656,18 @@ mod polish_tests {
     type Commands = Rc<RefCell<Vec<Command>>>;
     struct Host;
     impl crate::Host for Host {}
+
+    /// Opens the card's "…" menu, where Show in folder and Uninstall… live.
+    fn open_more_menu(harness: &mut Harness<'static, Option<LauncherUi>>) {
+        harness.get_by_label_contains("More actions for").click();
+        harness.run_steps(3);
+    }
+
+    /// Hovers the card's build line (found by its start), so its full version shows.
+    fn hover_build_line(harness: &mut Harness<'static, Option<LauncherUi>>, start: &str) {
+        harness.get_by_label_contains(start).hover();
+        harness.run_steps(4);
+    }
 
     #[derive(Clone)]
     struct Card {
@@ -2751,6 +2835,7 @@ mod polish_tests {
                     }
                     if card.installed.is_some() {
                         harness.get_by_label("Open");
+                        open_more_menu(&mut harness);
                         harness.get_by_label("Show in folder");
                         harness.get_by_label("Uninstall…");
                     }
@@ -2773,10 +2858,10 @@ mod polish_tests {
             let mut harness = page(560.0, ThemeChoice::Dark, card, sent.clone());
             assert!(harness.query_by_label("Check for updates to see what’s available.").is_none());
             harness.get_by_role_and_label(egui::accesskit::Role::DisclosureTriangle, "Check details");
-            harness.get_by_label(CURRENT);
-            if installed.is_none() {
-                harness.get_by_label("Last seen · 11/21/2026");
-            }
+            // The card still names the build it last saw; its exact version is on hover.
+            let start = if installed.is_some() { "Installed · Build f0e5170" } else { "Last seen · Build f0e5170" };
+            hover_build_line(&mut harness, start);
+            harness.get_by_label_contains(CURRENT);
             assert!(harness.query_by_label("Not checked yet").is_none());
             assert!(harness.query_by_label("Last verified: just now").is_none());
             assert!(harness.query_by_label("Install").is_none());
@@ -2796,23 +2881,25 @@ mod polish_tests {
         let card = Card { installed: Some(Some(EARLIER_SAME_DAY)), installable: Some(true), ..current() };
         let sent = Rc::new(RefCell::new(Vec::new()));
         let mut harness = page(560.0, ThemeChoice::Dark, card, sent);
-        harness.get_by_label("Installed · 11/21/2026");
-        harness.get_by_label("Update available · 11/21/2026");
-        let installed = harness.get_by_label(EARLIER_SAME_DAY).rect();
-        let available = harness.get_by_label(CURRENT).rect();
-        assert!(installed.bottom() < available.top(), "both builds read in installed/available order");
+        // Same day, same short id: the exact version on hover tells the two builds apart.
+        hover_build_line(&mut harness, "Update available · Build f0e5170");
+        harness.get_by_label_contains(CURRENT);
+        assert!(harness.query_by_label_contains(EARLIER_SAME_DAY).is_none(), "the offer names the available build");
         harness.state_mut().as_mut().unwrap().nightly.statuses.get_mut("photocraft").unwrap().stale = true;
         harness.run_steps(5);
-        harness.get_by_label(EARLIER_SAME_DAY);
-        assert!(harness.query_by_label(CURRENT).is_none(), "don’t show a stale candidate next to an installed copy");
+        hover_build_line(&mut harness, "Installed · Build f0e5170");
+        harness.get_by_label_contains(EARLIER_SAME_DAY);
+        assert!(harness.query_by_label_contains(CURRENT).is_none(), "don’t show a stale candidate next to an installed copy");
         harness.state_mut().as_mut().unwrap().settings.nightly_enabled = false;
         harness.run_steps(5);
-        harness.get_by_label(EARLIER_SAME_DAY);
-        assert!(harness.query_by_label(CURRENT).is_none());
+        hover_build_line(&mut harness, "Installed · Build f0e5170");
+        harness.get_by_label_contains(EARLIER_SAME_DAY);
+        assert!(harness.query_by_label_contains(CURRENT).is_none());
         assert!(harness.query_by_label("Check details").is_none());
         assert!(harness.query_by_label("Check for updates").is_none());
         assert!(harness.query_by_label("Update").is_none());
         harness.get_by_label("Open");
+        open_more_menu(&mut harness);
         harness.get_by_label("Show in folder");
         harness.get_by_label("Uninstall…");
     }
@@ -3050,6 +3137,28 @@ mod polish_tests {
     }
 
     #[test]
+    fn card_keeps_show_in_folder_and_uninstall_in_its_more_menu() {
+        let sent: Commands = Rc::default();
+        let mut harness = page(1180.0, ThemeChoice::Light, current(), sent.clone());
+        harness.get_by_label("Open");
+        assert!(harness.query_by_label("Show in folder").is_none(), "rarer actions stay out of the card row");
+        assert!(harness.query_by_label("Uninstall…").is_none());
+        open_more_menu(&mut harness);
+        harness.get_by_label("Show in folder").click();
+        harness.run_steps(3);
+        assert!(sent.borrow().iter().any(|cmd| matches!(cmd, Command::Reveal { app } if app == "photocraft")));
+        assert!(harness.query_by_label("Show in folder").is_none(), "choosing an item closes the menu");
+        open_more_menu(&mut harness);
+        harness.get_by_label("Uninstall…").click();
+        harness.run_steps(3);
+        harness.get_by_label("Uninstall developer build?");
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(3);
+        assert!(harness.get_by_label_contains("More actions for").accesskit_node().is_focused(), "focus returns to the menu button");
+        assert!(!sent.borrow().iter().any(|cmd| matches!(cmd, Command::Uninstall { .. })));
+    }
+
+    #[test]
     fn uninstall_modal_keeps_safe_keyboard_confirmation_and_responsive_layout() {
         for theme in [ThemeChoice::Light, ThemeChoice::Dark] {
             for width in [560.0, 1180.0] {
@@ -3063,6 +3172,7 @@ mod polish_tests {
                     let sent = Rc::new(RefCell::new(Vec::new()));
                     let mut harness = page(width, theme, Card { enabled, ..current() }, sent.clone());
                     for cancel_key in [egui::Key::Escape, egui::Key::Enter] {
+                        open_more_menu(&mut harness);
                         harness.get_by_label("Uninstall…").focus();
                         harness.key_press(egui::Key::Enter);
                         harness.run_steps(3);
@@ -3081,10 +3191,14 @@ mod polish_tests {
                         harness.key_press(cancel_key);
                         harness.run_steps(3);
                         assert!(harness.state().as_ref().unwrap().nightly.uninstall.is_none());
-                        assert!(harness.get_by_label("Uninstall…").accesskit_node().is_focused());
+                        assert!(
+                            harness.get_by_label_contains("More actions for").accesskit_node().is_focused(),
+                            "focus returns to the menu button that opened the dialog"
+                        );
                         assert!(!sent.borrow().iter().any(|cmd| matches!(cmd, Command::Uninstall { .. })));
                         assert!(harness.state().as_ref().unwrap().nightly.entries.iter().any(|entry| entry.installed.is_some()));
                     }
+                    open_more_menu(&mut harness);
                     harness.get_by_label("Uninstall…").focus();
                     harness.key_press(egui::Key::Enter);
                     harness.run_steps(3);
@@ -3399,7 +3513,7 @@ mod trust_gate_tests {
         harness.run_steps(3);
         let state = harness.state().as_ref().unwrap();
         assert!(!state.settings.nightly_enabled && !state.nightly.consent_open);
-        assert!(harness.query_by_label("Developer Builds").is_none(), "no Developer Builds destination");
+        assert!(harness.query_by_label("Nightly settings").is_none(), "no Developer Builds destination");
     }
 
     #[test]

@@ -850,9 +850,9 @@ pub enum Glyph {
     Lock,
     /// Six-dot grip for reordering pinned apps.
     Grip,
-    /// Outline bookmark: pin an unpinned app to the top.
+    /// Tabler outline pin: pin an unpinned app to the top.
     Pin,
-    /// Filled bookmark: unpin a pinned app.
+    /// Tabler pin in a selected control: unpin a pinned app.
     PinFilled,
 }
 
@@ -908,26 +908,31 @@ fn glyph_shapes(rect: Rect, glyph: Glyph, color: Color32) -> Vec<egui::Shape> {
             shapes
         }
         Glyph::Pin | Glyph::PinFilled => {
-            // Bookmark ribbon with a V cut at the bottom — reads clearly at CONTROL_H.
-            let half_w = 4.2;
-            let top = m.y - 6.5;
-            let notch_y = m.y + 3.0;
-            let tip = egui::pos2(m.x, m.y + 6.5);
-            let left = m.x - half_w;
-            let right = m.x + half_w;
-            let tl = egui::pos2(left, top);
-            let tr = egui::pos2(right, top);
-            let bl = egui::pos2(left, notch_y);
-            let br = egui::pos2(right, notch_y);
-            if glyph == Glyph::PinFilled {
-                // Fill is convex-only: body rect + tip triangle (the outline path is concave).
+            // Tabler's MIT-licensed pin, from the shared UI icon set (see ATTRIBUTION.md).
+            // Keep its 24-unit geometry and round caps/joins; the control marks selection.
+            let scale = 16.0 / 24.0;
+            let point = |x: f32, y: f32| m + vec2(x - 12.0, y - 12.0) * scale;
+            let stroke = Stroke::new(2.0 * scale, color);
+            let paths = [
                 vec![
-                    egui::Shape::rect_filled(Rect::from_min_max(tl, br), CornerRadius::ZERO, color),
-                    egui::Shape::convex_polygon(vec![bl, br, tip], color, Stroke::NONE),
-                ]
-            } else {
-                vec![egui::Shape::closed_line(vec![tl, tr, br, tip, bl], Stroke::new(1.5, color))]
+                    point(15.0, 4.5),
+                    point(11.0, 8.5),
+                    point(7.0, 10.0),
+                    point(5.5, 11.5),
+                    point(12.5, 18.5),
+                    point(14.0, 17.0),
+                    point(15.5, 13.0),
+                    point(19.5, 9.0),
+                ],
+                vec![point(9.0, 15.0), point(4.5, 19.5)],
+                vec![point(14.5, 4.0), point(20.0, 9.5)],
+            ];
+            let mut shapes = Vec::with_capacity(15);
+            for path in paths {
+                shapes.extend(path.iter().map(|&center| egui::Shape::circle_filled(center, stroke.width / 2.0, color)));
+                shapes.push(egui::Shape::line(path, stroke));
             }
+            shapes
         }
     }
 }
@@ -967,7 +972,7 @@ pub fn glyph_button(ui: &mut Ui, glyph: Glyph, tip: &str) -> Response {
     resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// Pin toggle: outline bookmark when unpinned, filled accent bookmark when pinned.
+/// Tabler pin toggle: accent ink and border mark the pinned state.
 pub fn pin_button(ui: &mut Ui, pinned: bool, tip: &str) -> Response {
     let t = Tokens::get(ui.ctx());
     let (rect, resp) = ui.allocate_exact_size(vec2(theme::CONTROL_H, theme::CONTROL_H), Sense::click());

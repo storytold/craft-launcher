@@ -481,6 +481,8 @@ impl LauncherUi {
     /// Independent nightly discovery; the ordinary beta/RC filter stays in Updates.
     fn settings_nightly(&mut self, ui: &mut Ui) {
         sheet::panel(ui, tl!("Nightly builds"), |ui| {
+            // Moved here from the Nightly page header, which is now a toolbar only (04/12).
+            crate::nightly::nightly_intro(ui, &crate::theme::Tokens::get(ui.ctx()));
             let mut enabled = self.settings.nightly_enabled;
             // Where builds can't be verified yet, nothing is offered to download; a choice
             // already on can still be turned off.

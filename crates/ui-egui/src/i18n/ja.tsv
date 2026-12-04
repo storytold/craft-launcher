@@ -709,3 +709,5 @@ stencilcraft	Vinyl, stencil and laser cut studio	ビニール・ステンシル�
 	Files saved by a newer version may not open in an older one.	Files saved by a newer version may not open in an older one.
 	Pause	Pause
 	Downloading {name} {version}	Downloading {name} {version}
+	Nightly settings	ナイトリービルドの設定
+	Build {id}	ビルド {id}
