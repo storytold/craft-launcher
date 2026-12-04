@@ -158,16 +158,16 @@ fn preview_size_slider(ui: &mut Ui, size: &mut u16, tokens: Tokens) {
     let x = egui::lerp(left..=right, ratio.clamp(0.0, 1.0));
     let painter = ui.painter();
     let track = egui::Rect::from_min_max(egui::pos2(left, y - 1.0), egui::pos2(right, y + 1.0));
-    painter.rect_filled(track, 1.0, tokens.line_strong);
-    painter.rect_filled(track.with_max_x(x), 1.0, tokens.accent);
+    painter.rect_filled(track, 0.0, tokens.line_strong);
+    painter.rect_filled(track.with_max_x(x), 0.0, tokens.accent);
     let thumb = egui::Rect::from_center_size(egui::pos2(x, y), 2.0 * egui::vec2(thumb_x, thumb_y));
-    painter.rect_filled(thumb, 2.0, if tokens.dark { tokens.ink } else { tokens.surface });
+    painter.rect_filled(thumb, 0.0, if tokens.dark { tokens.ink } else { tokens.surface });
     if !tokens.dark {
         // The white thumb and preview bar share the same fill in light mode.
-        painter.rect_stroke(thumb, 2.0, egui::Stroke::new(1.0, tokens.muted), egui::StrokeKind::Inside);
+        painter.rect_stroke(thumb, 0.0, egui::Stroke::new(1.0, tokens.muted), egui::StrokeKind::Inside);
     }
     if response.has_focus() {
-        painter.rect_stroke(response.rect.expand(1.0), 2.0, egui::Stroke::new(1.0, tokens.focus), egui::StrokeKind::Inside);
+        painter.rect_stroke(response.rect.expand(1.0), 0.0, egui::Stroke::new(1.0, tokens.focus), egui::StrokeKind::Inside);
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand);
     ui.add_sized(
@@ -199,7 +199,7 @@ fn font_sort_row(ui: &mut Ui, sort: &mut FontOrder) {
         }
         let selected = *sort == order;
         let (fill, ink) = if selected {
-            (tokens.selected_tab, tokens.ink)
+            (tokens.segment_selected, tokens.ink)
         } else if response.hovered() {
             (tokens.hover, tokens.ink)
         } else {
@@ -292,7 +292,7 @@ fn variable_switch(ui: &mut Ui, value: &mut bool) {
     }
     let label = tl!("Variable fonts only");
     let painter = ui.painter();
-    painter.text(rect.left_top() + egui::vec2(0.0, 5.0), egui::Align2::LEFT_TOP, &label, egui::FontId::proportional(13.0), t.ink);
+    painter.text(rect.left_top() + egui::vec2(0.0, 5.0), egui::Align2::LEFT_TOP, label, egui::FontId::proportional(13.0), t.ink);
     painter.text(
         rect.left_top() + egui::vec2(0.0, 23.0),
         egui::Align2::LEFT_TOP,
@@ -301,9 +301,10 @@ fn variable_switch(ui: &mut Ui, value: &mut bool) {
         t.muted,
     );
     // The shared square switch (INV-01, `toggle_*` tokens), right-aligned in the row.
-    let track = egui::Rect::from_min_size(rect.right_center() - egui::vec2(crate::toggle::TRACK.x, crate::toggle::TRACK.y / 2.0), crate::toggle::TRACK);
+    let track =
+        egui::Rect::from_min_size(rect.right_center() - egui::vec2(crate::toggle::TRACK.x, crate::toggle::TRACK.y / 2.0), crate::toggle::TRACK);
     crate::toggle::paint_track(ui, &response, track, *value, &t);
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, ui.is_enabled(), *value, &label));
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, ui.is_enabled(), *value, label));
     response.on_hover_cursor(egui::CursorIcon::PointingHand);
 }
 
@@ -616,7 +617,13 @@ impl FontGrid {
 
     pub(crate) fn view_switch(&mut self, ui: &mut Ui) {
         let mut view = if self.full_library { ViewMode::Table } else { ViewMode::Grid };
-        crate::bar::view_toggle(ui, &mut view, [tl!("Show fonts as cards"), tl!("Show fonts as a table")]);
+        // Joined text cells, like the Details tabs. "Table" until the framed List layout lands (P4-5, #1803).
+        let options = [
+            (ViewMode::Grid, crate::widgets::Cell { label: tl!("Grid"), tip: tl!("Grid"), count: None }),
+            (ViewMode::Table, crate::widgets::Cell { label: tl!("Table"), tip: tl!("Table"), count: None }),
+        ];
+        let size = egui::vec2(64.0, crate::theme::CONTROL_H);
+        crate::widgets::cells_filled(ui, &mut view, &options, &[size, size]);
         self.full_library = view == ViewMode::Table;
     }
 
