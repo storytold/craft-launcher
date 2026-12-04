@@ -190,6 +190,8 @@ impl LauncherUi {
         let t = Tokens::get(ui.ctx());
         let h = header_height(ui.ctx());
         let wide = wide_header(ui.ctx());
+        let rtl = current().rtl();
+        let utility = if wide { 40.0 } else { h };
         let channel_width = self.channel_navigation_width(ui);
         let logo_h = if wide { 16.5 } else { 14.0 };
         let logo = vec2(logo_h * crate::icons::ARTCRAFT_LOGO_ASPECT, logo_h);
@@ -211,80 +213,117 @@ impl LauncherUi {
         if bar != TitleBar::Native {
             widgets::title_bar_drag(ui);
         }
-        ui.horizontal(|ui| {
+        ui.allocate_ui_with_layout(vec2(ui.available_width(), h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             if bar == TitleBar::MacOs {
                 ui.add_space(TRAFFIC_LIGHTS_W);
             }
-            // The ArtCraft wordmark exactly as supplied, in its own cell.
-            let (cell, _) = ui.allocate_exact_size(
-                vec2(
-                    if compact_brand {
-                        h
-                    } else if wide {
-                        258.0
-                    } else {
-                        logo.x + 40.0
-                    },
-                    h,
-                ),
-                Sense::hover(),
-            );
-            if compact_brand {
-                egui::Image::new(crate::icons::artcraft_mark())
-                    .alt_text(tl!("ArtCraft"))
-                    .paint_at(ui, Rect::from_center_size(cell.center(), vec2(28.0, 28.0)));
-            } else {
-                egui::Image::new(crate::icons::artcraft_logo(t.dark)).alt_text(tl!("ArtCraft")).paint_at(
-                    ui,
-                    Rect::from_center_size(if wide { egui::pos2(cell.left() + 40.0 + logo.x / 2.0, cell.center().y) } else { cell.center() }, logo),
-                );
-            }
-            if wide {
-                let home = ui.interact(cell, ui.scope_id().with("brand-home"), Sense::click());
-                home.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tl!("ArtCraft")));
-                if home.has_focus() {
-                    ui.painter().rect_stroke(cell.shrink(2.0), 0.0, Stroke::new(1.0, t.focus), egui::StrokeKind::Inside);
-                }
-                if home.clicked() {
-                    self.set_page(Page::Apps);
-                    self.nightly.active = false;
-                    self.detail = None;
-                    self.dialog = None;
-                }
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(right_inset);
-                if bar == TitleBar::Custom {
-                    widgets::window_buttons(ui, h);
-                    if wide {
-                        ui.add_space(16.0);
-                    }
-                }
-                let utility = if wide { 40.0 } else { h };
+            if rtl && !wide {
                 if widgets::nav_icon(ui, crate::icons::settings(), tl!("Settings"), utility, false).clicked() {
                     self.dialog = Some(Dialog::Settings);
                 }
                 self.bell(ui, utility);
-                if let Some(width) = channel_width.filter(|_| !wide) {
+                if let Some(width) = channel_width {
                     ui.add_space(theme::PAD / 2.0);
                     ui.allocate_ui_with_layout(vec2(width, h), egui::Layout::left_to_right(egui::Align::Center), |ui| self.channel_navigation(ui));
                     ui.add_space(theme::PAD / 2.0);
                 }
-                // The controls reserve their actual widths before the secondary text gets space.
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    if wide {
-                        self.header_pages(ui, channel_width.is_some());
-                        let gap = ((ui.available_width() - 480.0) * 0.5).max(12.0);
-                        ui.add_space(gap);
-                        self.apps_search(ui, (ui.available_width() - gap).clamp(0.0, 480.0));
-                    } else if ui.available_width() >= 17.0 + widgets::hud_galley(ui, tl!("Craft App Suite"), t.muted).size().x {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_space(right_inset);
+                    if bar == TitleBar::Custom {
+                        widgets::window_buttons(ui, h);
+                    }
+                    let (cell, _) = ui.allocate_exact_size(vec2(if compact_brand { h } else { logo.x + 40.0 }, h), Sense::hover());
+                    if compact_brand {
+                        egui::Image::new(crate::icons::artcraft_mark())
+                            .alt_text(tl!("ArtCraft"))
+                            .paint_at(ui, Rect::from_center_size(cell.center(), vec2(28.0, 28.0)));
+                    } else {
+                        egui::Image::new(crate::icons::artcraft_logo(t.dark))
+                            .alt_text(tl!("ArtCraft"))
+                            .paint_at(ui, Rect::from_center_size(cell.center(), logo));
+                    }
+                    if ui.available_width() >= 17.0 + widgets::hud_galley(ui, tl!("Craft App Suite"), t.muted).size().x {
                         widgets::rule(ui, h);
                         ui.add_space(16.0);
                         widgets::hud(ui, tl!("Craft App Suite"), t.muted);
                     }
                 });
-            });
+            } else {
+                // The ArtCraft wordmark exactly as supplied, in its own cell.
+                let (cell, _) = ui.allocate_exact_size(
+                    vec2(
+                        if compact_brand {
+                            h
+                        } else if wide {
+                            258.0
+                        } else {
+                            logo.x + 40.0
+                        },
+                        h,
+                    ),
+                    Sense::hover(),
+                );
+                if compact_brand {
+                    egui::Image::new(crate::icons::artcraft_mark())
+                        .alt_text(tl!("ArtCraft"))
+                        .paint_at(ui, Rect::from_center_size(cell.center(), vec2(28.0, 28.0)));
+                } else {
+                    egui::Image::new(crate::icons::artcraft_logo(t.dark)).alt_text(tl!("ArtCraft")).paint_at(
+                        ui,
+                        Rect::from_center_size(
+                            if wide { egui::pos2(cell.left() + 40.0 + logo.x / 2.0, cell.center().y) } else { cell.center() },
+                            logo,
+                        ),
+                    );
+                }
+                if wide {
+                    let home = ui.interact(cell, ui.scope_id().with("brand-home"), Sense::click());
+                    home.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tl!("ArtCraft")));
+                    if home.has_focus() {
+                        ui.painter().rect_stroke(cell.shrink(2.0), 0.0, Stroke::new(1.0, t.focus), egui::StrokeKind::Inside);
+                    }
+                    if home.clicked() {
+                        self.set_page(Page::Apps);
+                        self.nightly.active = false;
+                        self.detail = None;
+                        self.dialog = None;
+                    }
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_space(right_inset);
+                    if bar == TitleBar::Custom {
+                        widgets::window_buttons(ui, h);
+                        if wide {
+                            ui.add_space(16.0);
+                        }
+                    }
+                    if widgets::nav_icon(ui, crate::icons::settings(), tl!("Settings"), utility, false).clicked() {
+                        self.dialog = Some(Dialog::Settings);
+                    }
+                    self.bell(ui, utility);
+                    if let Some(width) = channel_width.filter(|_| !wide) {
+                        ui.add_space(theme::PAD / 2.0);
+                        ui.allocate_ui_with_layout(vec2(width, h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            self.channel_navigation(ui)
+                        });
+                        ui.add_space(theme::PAD / 2.0);
+                    }
+                    // The controls reserve their actual widths before the secondary text gets space.
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        if wide {
+                            self.header_pages(ui, channel_width.is_some());
+                            let gap = ((ui.available_width() - 480.0) * 0.5).max(12.0);
+                            ui.add_space(gap);
+                            self.apps_search(ui, (ui.available_width() - gap).clamp(0.0, 480.0));
+                        } else if ui.available_width() >= 17.0 + widgets::hud_galley(ui, tl!("Craft App Suite"), t.muted).size().x {
+                            widgets::rule(ui, h);
+                            ui.add_space(16.0);
+                            widgets::hud(ui, tl!("Craft App Suite"), t.muted);
+                        }
+                    });
+                });
+            }
         });
     }
 
@@ -397,8 +436,11 @@ impl LauncherUi {
     /// whether the window is narrow enough that a second row follows.
     fn toolbar_row(&mut self, ui: &mut Ui, t: &Tokens, updates: usize) -> bool {
         let mut compact = false;
-        ui.horizontal(|ui| {
-            let wide = wide_header(ui.ctx());
+        let rtl = current().rtl();
+        let wide = wide_header(ui.ctx());
+        let outer = if rtl { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) };
+        let inner = if rtl { egui::Layout::left_to_right(egui::Align::Center) } else { egui::Layout::right_to_left(egui::Align::Center) };
+        ui.allocate_ui_with_layout(vec2(ui.available_width(), theme::CONTROL_H), outer, |ui| {
             if !wide {
                 self.page_toggle(ui);
             }
@@ -424,8 +466,8 @@ impl LauncherUi {
                 }
             }
             compact = ui.available_width() < theme::TOOLBAR_COMPACT_BELOW;
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                // Right to left: the view switch at the far right, then the search.
+            ui.with_layout(inner, |ui| {
+                // Opposite side: the view switch at the far edge, then the search.
                 if wide {
                     self.view_menu(ui);
                     ui.add_space((12.0 - ui.spacing().item_spacing.x).max(0.0));
@@ -833,14 +875,17 @@ impl LauncherUi {
 
     /// The toolbar's second row on narrow windows: the sort picker, then update-all.
     fn toolbar_compact_row(&mut self, ui: &mut Ui, t: &Tokens, updates: usize) {
+        let rtl = current().rtl();
+        let outer = if rtl { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) };
+        let inner = if rtl { egui::Layout::left_to_right(egui::Align::Center) } else { egui::Layout::right_to_left(egui::Align::Center) };
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
+        ui.allocate_ui_with_layout(vec2(ui.available_width(), theme::CONTROL_H), outer, |ui| {
             if self.settings.view == ViewMode::Grid {
                 // "Sort" before the picker, as in the full-width row.
                 widgets::hud(ui, tl!("Sort"), t.faint);
                 self.sort_picker(ui);
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.with_layout(inner, |ui| {
                 if self.caps.manage_apps && updates > 0 {
                     self.update_all_button(ui, updates);
                 }
@@ -1025,12 +1070,15 @@ impl LauncherUi {
             let short = fmt(tl!("Next check at {time}"), &[("time", &time)]);
             (format!("· {full}"), format!("· {short}"))
         });
-        // The icons on the right keep their size; the status on the left gets what is left and
+        let rtl = current().rtl();
+        let outer = if rtl { egui::Layout::left_to_right(egui::Align::Center) } else { egui::Layout::right_to_left(egui::Align::Center) };
+        let inner = if rtl { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) };
+        // The icons on the opposite edge keep their size; the status gets what is left and
         // is cut short with "…", never drawn under them.
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.allocate_ui_with_layout(vec2(ui.available_width(), ui.spacing().interact_size.y), outer, |ui| {
             widgets::icon_links(ui, icon, &links);
             ui.add_space(8.0);
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.with_layout(inner, |ui| {
                 // While GitHub is rate limited, saying so matters more than when we last checked.
                 let avail = ui.available_width();
                 let text = |s: &str| RichText::new(s).size(12.0).color(t.warn);
@@ -1099,10 +1147,12 @@ impl LauncherUi {
         ui.add_space(24.0);
     }
 
+    /// Lays out one block of app cards in a grid, ordering columns right-to-left when the UI locale is RTL.
     fn grid_block(&mut self, ui: &mut Ui, ids: &[&'static str], bridge: bool) {
         if ids.is_empty() && !bridge {
             return;
         }
+        let rtl = current().rtl();
         let width = ui.available_width();
         let layout = crate::catalog_layout::CatalogLayout::new(ui.ctx().content_rect().width(), self.settings.icon_size);
         let (cols, card_w) = layout.columns(width);
@@ -1119,11 +1169,13 @@ impl LauncherUi {
             let height = if self.settings.compact_density { height - 12.0 } else { height };
             let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
             for (column, id) in row.iter().enumerate() {
-                let min = area.min + vec2(column as f32 * (card_w + layout.gap), 0.0);
+                let visual_col = if rtl { cols - 1 - column } else { column };
+                let min = area.min + vec2(visual_col as f32 * (card_w + layout.gap), 0.0);
                 self.card(ui, id, Rect::from_min_size(min, vec2(card_w, height)), layout.icon);
             }
             if rows.peek().is_none() && bridge && row.len() < cols {
-                let min = area.min + vec2(row.len() as f32 * (card_w + layout.gap), 0.0);
+                let visual_col = if rtl { cols - 1 - row.len() } else { row.len() };
+                let min = area.min + vec2(visual_col as f32 * (card_w + layout.gap), 0.0);
                 self.community_bridge(ui, Rect::from_min_size(min, vec2(card_w, height)));
             }
             if rows.peek().is_some() {
@@ -1135,7 +1187,9 @@ impl LauncherUi {
                 ui.add_space(8.0);
             }
             let (area, _) = ui.allocate_exact_size(vec2(width, 176.0), Sense::hover());
-            self.community_bridge(ui, Rect::from_min_size(area.min, vec2(card_w, 176.0)));
+            let visual_col = if rtl { cols - 1 } else { 0 };
+            let min = area.min + vec2(visual_col as f32 * (card_w + layout.gap), 0.0);
+            self.community_bridge(ui, Rect::from_min_size(min, vec2(card_w, 176.0)));
         }
     }
 
