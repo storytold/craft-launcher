@@ -1035,7 +1035,7 @@ impl LauncherUi {
                     name(ui, 15.0);
                     crate::card_parts::blurb(ui, tagline, tokens.muted, 1);
                 });
-                self.nightly_footer(ui, entry, &footer, tokens);
+                self.nightly_footer(ui, entry, &footer, tokens, true);
             });
         } else {
             // Identity block: icon, two-tone name, tagline, publisher. Its height is fixed to the
@@ -1052,7 +1052,7 @@ impl LauncherUi {
                 });
             });
             ui.add_space(14.0);
-            self.nightly_footer(ui, entry, &footer, tokens);
+            self.nightly_footer(ui, entry, &footer, tokens, false);
         }
         if blocked {
             ui.add(egui::Label::new(RichText::new(tl!("This build can’t be installed.")).small().color(tokens.muted)).wrap());
@@ -1063,12 +1063,36 @@ impl LauncherUi {
         }
     }
 
-    /// The build line on the left, the actions on the right, in the rest of the row.
-    fn nightly_footer(&mut self, ui: &mut Ui, entry: &AppEntry, footer: &Footer, tokens: &Tokens) {
-        use crate::widgets::{Kind, button, button_width};
+    /// The build line and the actions. A list row keeps them on one line: the build line, then the
+    /// actions in the rest of the row. A card gives the build line its own row, so the build, date
+    /// and size are never squeezed, and its buttons share the full width below, as the Apps cards'
+    /// Install and Open do (Jeremy, 04/12).
+    fn nightly_footer(&mut self, ui: &mut Ui, entry: &AppEntry, footer: &Footer, tokens: &Tokens, list: bool) {
+        use crate::widgets::button_width;
         let Footer { meta, full, can_install, installed } = footer;
         let (installed, offer_install) = (*installed, entry.job.is_none() && *can_install);
         let install_label = if installed { tl!("Update") } else { tl!("Install") };
+        let build_line = |ui: &mut Ui, width: f32| {
+            let label = ui.add_sized(
+                egui::vec2(width, crate::theme::CONTROL_H),
+                egui::Label::new(RichText::new(meta.as_str()).size(12.0).color(tokens.muted)).truncate().halign(egui::Align::Min),
+            );
+            if let Some(full) = full {
+                // The short build id is for reading; the full version stays one hover away.
+                label.on_hover_text(full);
+            }
+        };
+        if !list {
+            build_line(ui, ui.available_width());
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 12.0;
+                let count = usize::from(offer_install) + usize::from(installed);
+                let each = (ui.available_width() - 12.0 * count.saturating_sub(1) as f32) / count.max(1) as f32;
+                self.nightly_actions(ui, entry, offer_install, installed, install_label, each);
+            });
+            return;
+        }
         ui.horizontal(|ui| {
             let gap = ui.spacing().item_spacing.x;
             let actions_w = [offer_install.then(|| button_width(ui, install_label, 0.0)), installed.then(|| button_width(ui, tl!("Open"), 0.0))]
@@ -1076,28 +1100,26 @@ impl LauncherUi {
                 .flatten()
                 .map(|w| w + gap)
                 .sum::<f32>();
-            let meta_w = (ui.available_width() - actions_w).max(0.0);
-            let label = ui.add_sized(
-                egui::vec2(meta_w, crate::theme::CONTROL_H),
-                egui::Label::new(RichText::new(meta.as_str()).size(12.0).color(tokens.muted)).truncate().halign(egui::Align::Min),
-            );
-            if let Some(full) = full {
-                // The short build id is for reading; the full version stays one hover away.
-                label.on_hover_text(full);
-            }
-            // Left to right after the measured gap, so keyboard order matches what is seen.
-            if offer_install
-                && button(ui, install_label, Kind::Secondary, 0.0).clicked()
-                && let Some(LatestRelease::Found(offer)) = &entry.latest
-            {
-                // Bound to the build this card shows: Native refuses if its offer changed since.
-                let offer = Box::new(offer.clone());
-                self.act(UiAction::NightlyCommand(Command::InstallOffer { app: entry.app.id.into(), offer }));
-            }
-            if installed && button(ui, tl!("Open"), Kind::Primary, 0.0).clicked() {
-                self.act(UiAction::NightlyCommand(Command::Launch { app: entry.app.id.into(), args: Vec::new() }));
-            }
+            build_line(ui, (ui.available_width() - actions_w).max(0.0));
+            self.nightly_actions(ui, entry, offer_install, installed, install_label, 0.0);
         });
+    }
+
+    /// Install or Update, then Open, left to right so keyboard order matches what is seen; each at
+    /// least `width` wide.
+    fn nightly_actions(&mut self, ui: &mut Ui, entry: &AppEntry, offer_install: bool, installed: bool, install_label: &str, width: f32) {
+        use crate::widgets::{Kind, button};
+        if offer_install
+            && button(ui, install_label, Kind::Secondary, width).clicked()
+            && let Some(LatestRelease::Found(offer)) = &entry.latest
+        {
+            // Bound to the build this card shows: Native refuses if its offer changed since.
+            let offer = Box::new(offer.clone());
+            self.act(UiAction::NightlyCommand(Command::InstallOffer { app: entry.app.id.into(), offer }));
+        }
+        if installed && button(ui, tl!("Open"), Kind::Primary, width).clicked() {
+            self.act(UiAction::NightlyCommand(Command::Launch { app: entry.app.id.into(), args: Vec::new() }));
+        }
     }
 
     pub(crate) fn nightly_consent_modal(&mut self, ctx: &egui::Context) {
@@ -3152,6 +3174,27 @@ mod polish_tests {
         harness.state_mut().as_mut().unwrap().nightly.active = true;
         harness.run_steps(4);
         assert!(harness.query_by_label(&diagnostic).is_none());
+    }
+
+    #[test]
+    fn card_buttons_fill_the_row_below_their_own_build_line() {
+        // A first install: Install alone fills the card's width under the build line.
+        let card = Card { installed: None, installable: Some(true), ..current() };
+        let harness = page(1180.0, ThemeChoice::Light, card, Rc::default());
+        let line = harness.get_by_label_contains("Build f0e5170").rect();
+        let install = harness.get_by_label("Install").rect();
+        assert!(line.bottom() <= install.top(), "the build line has its own row: {line:?} / {install:?}");
+        assert!(install.width() >= line.width() - 1.0, "Install fills the row like Open on Apps cards: {install:?} / {line:?}");
+        // An update: Update and Open split the row evenly, in that order.
+        let card = Card { installed: Some(Some(OLDER)), installable: Some(true), ..current() };
+        let harness = page(1180.0, ThemeChoice::Light, card, Rc::default());
+        let line = harness.get_by_label_contains("Build f0e5170").rect();
+        let update = harness.get_by_label("Update").rect();
+        let open = harness.get_by_label("Open").rect();
+        assert!(line.bottom() <= update.top() && (update.top() - open.top()).abs() <= 1.0);
+        assert!(update.right() < open.left(), "Update, then Open: {update:?} / {open:?}");
+        assert!((update.width() - open.width()).abs() <= 1.0, "an even split: {update:?} / {open:?}");
+        assert!(update.width() + open.width() > line.width() * 0.9, "together they span the row: {update:?} {open:?} / {line:?}");
     }
 
     #[test]
