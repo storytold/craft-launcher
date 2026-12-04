@@ -3740,6 +3740,10 @@ impl Backend for NativeBackend {
         }
     }
 
+    fn feature_flags(&self) -> artcraft_launcher_core::protocol::FeatureFlags {
+        crate::flags::load()
+    }
+
     fn platform(&self) -> Option<Platform> {
         self.platform
     }
