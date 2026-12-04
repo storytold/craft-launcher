@@ -582,24 +582,15 @@ impl LauncherUi {
         self.nightly.return_settings = matches!(self.dialog, Some(crate::app::Dialog::Settings));
     }
 
-    /// Width reserved in the top bar, before decorative caption text gets space.
+    /// Whether the Nightly tab belongs in the top bar.
     /// Clearing stale active state here also handles removal of the final retained copy.
-    pub(crate) fn channel_navigation_width(&mut self, ui: &Ui) -> Option<f32> {
+    pub(crate) fn nightly_tab_visible(&mut self) -> bool {
         if !self.nightly.destination_visible(self.settings.nightly_enabled) {
             self.nightly.active = false;
             self.nightly.focus_tab = false;
-            return None;
+            return false;
         }
-        let width: f32 = [tl!("Stable"), tl!("Developer Builds")].iter().map(|label| channel_label_width(ui, label)).sum();
-        Some(width)
-    }
-
-    pub(crate) fn channel_navigation(&mut self, ui: &mut Ui) {
-        let tab = channel_switch(ui, &mut self.nightly.active, [tl!("Stable"), tl!("Developer Builds")]);
-        if self.nightly.focus_tab {
-            tab.request_focus();
-            self.nightly.focus_tab = false;
-        }
+        true
     }
 
     /// Align the actions to the title's right when their translated labels fit.
@@ -1281,13 +1272,17 @@ mod keyboard_tests {
         harness.get_by_label("Settings").focus();
         harness.key_press(egui::Key::Enter);
         harness.run_steps(3);
+        harness.get_by_role_and_label(egui::accesskit::Role::Button, "Updates").click();
+        harness.run_steps(3);
         harness.get_by_label("Include pre-releases (betas and release candidates)").focus();
         harness.key_press(egui::Key::Space);
         harness.run_steps(3);
         assert!(harness.state().as_ref().unwrap().settings.prereleases, "the existing beta/RC filter still changes independently");
         assert!(!harness.state().as_ref().unwrap().settings.nightly_enabled);
         assert!(!harness.state().as_ref().unwrap().nightly.consent_open);
-        assert!(harness.query_by_label("Developer Builds").is_none(), "the beta/RC filter never opts into nightly discovery");
+        assert!(harness.query_by_label("Nightly").is_none(), "the beta/RC filter never opts into nightly discovery");
+        harness.get_by_role_and_label(egui::accesskit::Role::Button, "Advanced").click();
+        harness.run_steps(3);
         harness.get_by_label("Discover nightly builds (Developer Builds page)").focus();
         harness.key_press(egui::Key::Space);
         harness.run_steps(3);
@@ -1315,7 +1310,7 @@ mod keyboard_tests {
         assert!(harness.state().as_ref().unwrap().settings.prereleases, "nightly confirmation does not alter the beta/RC filter");
         assert!(harness.state().as_ref().unwrap().nightly.active, "dedicated destination appears only after consent");
         assert!(!harness.state().as_ref().unwrap().nightly.consent_open);
-        assert!(harness.get_by_role_and_label(egui::accesskit::Role::Button, "Developer Builds").accesskit_node().is_focused());
+        assert!(harness.get_by_role_and_label(egui::accesskit::Role::Button, "Nightly").accesskit_node().is_focused());
     }
 }
 
@@ -1426,12 +1421,15 @@ mod build_date_tests {
 /// The widest a header switch label is drawn, in points before its padding. A longer
 /// translation is cut short with "…" so it can't push the gear and the bell out of the
 /// header; the full label stays in its tooltip and accessible name.
+#[cfg(test)]
 const CHANNEL_LABEL_MAX: f32 = 140.0;
 /// The switch buttons' horizontal padding on both sides, plus a point so a label that fits
 /// isn't cut by rounding.
+#[cfg(test)]
 const CHANNEL_LABEL_PAD: f32 = 25.0;
 
 /// The font a header switch button lays its label out in.
+#[cfg(test)]
 fn channel_label_font(ui: &Ui) -> egui::FontId {
     stock_button_style(ui).atom_layout.text_style.font_id
 }
@@ -1450,12 +1448,14 @@ fn stock_button_style(ui: &Ui) -> egui::widget_style::ButtonStyle {
 }
 
 /// The width one header switch button takes, its label capped at [`CHANNEL_LABEL_MAX`].
+#[cfg(test)]
 fn channel_label_width(ui: &Ui, label: &str) -> f32 {
     let natural = ui.painter().layout_no_wrap(label.into(), channel_label_font(ui), Tokens::get(ui.ctx()).ink).size().x;
     natural.min(CHANNEL_LABEL_MAX) + CHANNEL_LABEL_PAD
 }
 
 /// The Stable / Developer Builds switch; returns the Developer Builds tab.
+#[cfg(test)]
 fn channel_switch(ui: &mut Ui, active: &mut bool, [stable, nightly]: [&str; 2]) -> egui::Response {
     let tokens = Tokens::get(ui.ctx());
     ui.scope(|ui| {
@@ -1588,21 +1588,21 @@ mod layout_tests {
 
     #[test]
     fn opening_a_search_hit_leaves_the_nightly_page() {
-        let mut harness = page(1300.0);
-        {
-            let launcher = harness.state_mut().as_mut().unwrap();
-            launcher.preview_font_library(Vec::new());
-            launcher.search = "PhotoCraft".into();
-            launcher.search_open = true;
+        for width in [1300.0, 560.0] {
+            let mut harness = page(width);
+            harness.state_mut().as_mut().unwrap().preview_font_library(Vec::new());
+            harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+            harness.run_steps(2);
+            let field = harness.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+            assert!(field.accesskit_node().is_focused(), "{width}: shortcut focuses search on Nightly");
+            field.type_text("PhotoCraft");
+            harness.run_steps(2);
+            harness.key_press(egui::Key::Enter);
+            harness.run_steps(2);
+            let launcher = harness.state().as_ref().unwrap();
+            assert_eq!(launcher.detail.as_deref(), Some("photocraft"), "{width}: the search hit opens its app");
+            assert!(!launcher.nightly.active, "the opened app shows instead of the Nightly page");
         }
-        harness.run_steps(2);
-        harness.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").focus();
-        harness.run_steps(2);
-        harness.key_press(egui::Key::Enter);
-        harness.run_steps(2);
-        let launcher = harness.state().as_ref().unwrap();
-        assert_eq!(launcher.detail.as_deref(), Some("photocraft"), "the search hit opens its app");
-        assert!(!launcher.nightly.active, "the opened app shows instead of the Nightly page");
     }
 
     #[test]
@@ -2962,7 +2962,7 @@ mod polish_tests {
         let trigger = harness.get_by_role_and_label(Role::DisclosureTriangle, "Check details");
         let anchor = trigger.rect();
         assert!(anchor.right() < harness.get_by_label("Website").rect().left());
-        assert!(anchor.top() > card.bottom());
+        assert!(anchor.top() > card.bottom(), "card {card:?} must clear footer trigger {anchor:?}");
         assert_eq!(trigger.accesskit_node().data().is_expanded(), Some(false));
         trigger.focus();
         harness.key_press(egui::Key::Enter);
@@ -3043,7 +3043,7 @@ mod polish_tests {
         harness.run_steps(4);
         assert!(harness.query_by_label(&diagnostic).is_none());
         assert!(harness.query_by_label("Check details").is_none());
-        harness.get_by_label("Website");
+        harness.get_by_label("View");
         harness.state_mut().as_mut().unwrap().nightly.active = true;
         harness.run_steps(4);
         assert!(harness.query_by_label(&diagnostic).is_none());
@@ -3379,6 +3379,8 @@ mod trust_gate_tests {
         harness.key_press(egui::Key::Enter);
         harness.run_steps(3);
         assert!(matches!(harness.state().as_ref().unwrap().dialog, Some(crate::app::Dialog::Settings)));
+        harness.get_by_role_and_label(egui::accesskit::Role::Button, "Advanced").click();
+        harness.run_steps(3);
         harness
     }
 

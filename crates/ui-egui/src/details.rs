@@ -746,27 +746,27 @@ impl LauncherUi {
     fn gallery(&mut self, ui: &mut Ui, details: &AppDetails, t: &Tokens, app_color: Color32) {
         let Some(&current) = details.shots.get(self.detail_shot).or(details.shots.first()) else { return };
         let w = ui.available_width();
-        let pic = match self.picture_source(details.id, current.key) {
+        let (pic, enlarge) = match self.picture_source(details.id, current.key) {
             Some(lead) => {
                 let image = ui.add(egui::Image::new(lead).fit_to_exact_size(vec2(w, w * SHOT_ASPECT)).sense(Sense::click()));
                 image.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tl!("Enlarge picture")));
                 let rect = image.rect;
-                // The arrows below are added after the picture, so they keep their own clicks.
-                if image.on_hover_cursor(egui::CursorIcon::ZoomIn).on_hover_text(tl!("Click to enlarge")).clicked() {
-                    self.detail_zoom = true;
-                }
-                rect
+                let enlarge = image.on_hover_cursor(egui::CursorIcon::ZoomIn).on_hover_text(tl!("Click to enlarge"));
+                (rect, Some(enlarge))
             }
             None => {
                 let (rect, _) = ui.allocate_exact_size(vec2(w, w * SHOT_ASPECT), Sense::hover());
                 let failed = self.failure(details.id, current.key);
                 placeholder(ui, rect, Id::unique("lead-placeholder"), failed.as_deref(), t, false);
-                rect
+                (rect, None)
             }
         };
         ui.painter().rect_stroke(pic, CornerRadius::ZERO, t.hairline(), egui::StrokeKind::Inside);
         let count = details.shots.len();
         if count < 2 {
+            if enlarge.is_some_and(|image| image.clicked()) {
+                self.detail_zoom = true;
+            }
             widgets::hud(ui, current.caption, t.faint);
             return;
         }
@@ -774,11 +774,23 @@ impl LauncherUi {
         let y = pic.center().y - ARROW / 2.0;
         let prev = Rect::from_min_size(pos2(pic.left() + 10.0, y), vec2(ARROW, ARROW));
         let next = Rect::from_min_size(pos2(pic.right() - 10.0 - ARROW, y), vec2(ARROW, ARROW));
-        if arrow_button(ui, prev, Id::unique("shot-prev"), true, tl!("Previous picture (←)"), t) {
+        let previous = arrow_button(ui, prev, Id::unique("shot-prev"), true, tl!("Previous picture (←)"), t);
+        let following = arrow_button(ui, next, Id::unique("shot-next"), false, tl!("Next picture (→)"), t);
+        // The arrows overlay the clickable image. Give them precedence even if egui routes
+        // a click to the image from the preceding frame (e.g. when its layout just changed).
+        // Keyboard and accessibility activation of the image has no pointer position.
+        if previous {
             self.flip_shot(count, false);
-        }
-        if arrow_button(ui, next, Id::unique("shot-next"), false, tl!("Next picture (→)"), t) {
+        } else if following {
             self.flip_shot(count, true);
+        } else if let Some(image) = enlarge
+            && image.clicked()
+        {
+            match image.interact_pointer_pos().filter(|_| image.clicked_by(egui::PointerButton::Primary)) {
+                Some(pos) if prev.contains(pos) => self.flip_shot(count, false),
+                Some(pos) if next.contains(pos) => self.flip_shot(count, true),
+                _ => self.detail_zoom = true,
+            }
         }
         widgets::hud(ui, &format!("{} · {}/{count}", current.caption, self.detail_shot.min(count - 1) + 1), t.faint);
         let gap = 8.0;

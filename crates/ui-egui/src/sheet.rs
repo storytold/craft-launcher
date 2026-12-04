@@ -102,27 +102,6 @@ pub(crate) fn quiet_scroll(ui: &mut Ui, t: &Tokens) -> egui::Visuals {
     page
 }
 
-/// Two columns of equal width a `gap` apart when `wide`; otherwise `left` then `right`, stacked.
-pub(crate) fn columns(ui: &mut Ui, wide: bool, gap: f32, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut Ui)) {
-    if !wide {
-        left(ui);
-        right(ui);
-        return;
-    }
-    let w = ((ui.available_width() - gap) / 2.0).floor();
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = gap;
-        ui.vertical(|ui| {
-            ui.set_width(w);
-            left(ui);
-        });
-        ui.vertical(|ui| {
-            ui.set_width(w);
-            right(ui);
-        });
-    });
-}
-
 /// A titled box: a hairline frame with a small caps heading, for one group of settings.
 pub(crate) fn panel(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
     let t = Tokens::get(ui.ctx());
