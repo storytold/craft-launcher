@@ -8,9 +8,10 @@ use artcraft_launcher_core::protocol::{
 };
 use artcraft_launcher_core::release::Release;
 use artcraft_launcher_core::status::AppStatus;
-use artcraft_launcher_core::{Arch, PackageKind, Platform};
+use artcraft_launcher_core::{Arch, CraftApp, PackageKind, Platform};
 
 use crate::i18n::set_current;
+use crate::icon_import::Outcome;
 use crate::model::AppEntry;
 use crate::motion;
 use crate::settings::{Filter, Settings, SortKey, ViewMode};
@@ -69,6 +70,11 @@ pub trait Host {
         Ok(())
     }
     fn pick_folder(&mut self, _initial: Option<&str>) -> Option<String> {
+        None
+    }
+    /// Asks for one file whose extension is one of `extensions` (shown as `kind`), starting in
+    /// the folder of `initial`. `None` when the person cancels or the host has no file browser.
+    fn pick_file(&mut self, _initial: Option<&str>, _kind: &str, _extensions: &[&str]) -> Option<String> {
         None
     }
     /// The folder a new install of this format goes inside when the person hasn't chosen one, so
@@ -161,6 +167,8 @@ pub(crate) enum Dialog {
         app: String,
         flags: String,
     },
+    /// Build or edit an imported icon pack; its state is [`LauncherUi::icon_import`].
+    IconPackImport,
 }
 
 impl Dialog {
@@ -178,6 +186,17 @@ impl Dialog {
             Dialog::LauncherUpdate(r) => ("launcher-update", &r.tag),
             Dialog::Versions(id) => ("versions", id),
             Dialog::LaunchFlags { app, .. } => ("launch-flags", app),
+            Dialog::IconPackImport => ("icon-import", ""),
+        }
+    }
+
+    /// The dialog this one was opened from, and the control there that takes focus back when this
+    /// one closes. Closing a dialog with no parent leaves none open.
+    pub(crate) fn parent(&self) -> Option<(Dialog, Option<FocusTarget>)> {
+        match self {
+            Dialog::UnlockVersion { app, .. } if app == artcraft_launcher_core::catalog::LAUNCHER_ID => Some((Dialog::Settings, None)),
+            Dialog::IconPackImport => Some((Dialog::Settings, Some(FocusTarget::ImportButton))),
+            _ => None,
         }
     }
 }
@@ -231,6 +250,17 @@ pub struct LauncherUi {
     pub(crate) origin_filter: Option<artcraft_launcher_core::catalog::AppKind>,
     pub(crate) toasts: Vec<Toast>,
     pub(crate) dialog: Option<Dialog>,
+    /// The icon pack import window's state.
+    pub(crate) icon_import: crate::icon_import::IconImport,
+    /// Pack removals sent and not answered yet, by request number. Kept here, not in the window:
+    /// the answer resets the styles that named the pack even if the window closed meanwhile.
+    pub(crate) pack_removals: Vec<(u64, String)>,
+    /// Icon lock changes sent and not answered yet, by app id: `Some(style)` for a lock to the
+    /// style that was shown, `None` for an unlock. The settings change only when the backend
+    /// answers `Ok`, with what is kept here.
+    pub(crate) icon_lock_pending: std::collections::BTreeMap<String, Option<artcraft_launcher_core::IconStyle>>,
+    /// A dialog just closed into its parent: the control there that takes focus back.
+    pub(crate) focus_return: Option<FocusTarget>,
     /// Release-note text scale for this session, independent of the main UI zoom.
     pub(crate) notes_zoom: f32,
     /// The app whose details drawer is open (or closing: see `detail_shown`).
@@ -292,6 +322,13 @@ pub struct LauncherUi {
     /// While the user drags a pin handle: dragged catalog id and the pinned order at drag start
     /// (so Escape can restore it after live mid-drag reorders).
     pub(crate) pin_dragging: Option<(String, Vec<String>)>,
+}
+
+/// A control that takes focus back when the dialog that was opened from it closes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FocusTarget {
+    /// Settings' "Import icon pack" button.
+    ImportButton,
 }
 
 /// The language to draw in: the preference, or English where it needs a CJK font the system
@@ -380,6 +417,10 @@ impl LauncherUi {
             search_index: 0,
             origin_filter: None,
             toasts: Vec::new(),
+            icon_import: Default::default(),
+            pack_removals: Vec::new(),
+            icon_lock_pending: Default::default(),
+            focus_return: None,
             dialog: None,
             notes_zoom: 1.0,
             detail: None,
@@ -695,6 +736,7 @@ impl LauncherUi {
     /// Sends the backend the settings it needs and, when it changed, the order of the apps on
     /// screen. Runs every frame; only changes are sent.
     pub(crate) fn configure(&mut self) {
+        let icons = self.settings.icon_styles();
         let options = BackendOptions {
             kinds: self.settings.preferred_kinds.clone(),
             prereleases: self.settings.prereleases,
@@ -703,9 +745,25 @@ impl LauncherUi {
             launcher_version: self.settings.launcher_version.clone(),
             simultaneous_downloads: self.settings.simultaneous_downloads,
             install_locations: self.settings.install_locations.clone(),
+            icon_styles: icons.clone(),
         };
         if self.sent_options.as_ref() != Some(&options) {
+            // A style the user just picked belongs on the desktop too, not only in this grid. An
+            // app the backend has no style for yet (the hosted catalog added it) wears its own icon,
+            // as the backend assumes too.
+            let changed: Vec<String> = match &self.sent_options {
+                Some(old) => icons
+                    .iter()
+                    .filter(|(id, style)| old.icon_styles.get(*id).cloned().unwrap_or_default() != **style)
+                    .map(|(id, _)| id.to_string())
+                    .collect(),
+                None => Vec::new(),
+            };
+            // Configure first: the styles the backend is about to apply come with it.
             self.backend.send(Command::Configure(options.clone()));
+            if !changed.is_empty() {
+                self.backend.send(Command::ApplyIcons { apps: changed });
+            }
             self.sent_options = Some(options);
         }
         // Only the apps on screen: the backend puts any other app after them, in suite order.
@@ -817,6 +875,9 @@ impl LauncherUi {
         }
         let mut changed = false;
         for event in self.backend.poll() {
+            if matches!(event, Event::IconPacksChanged { .. } | Event::IconLocksChanged { .. }) {
+                crate::icons::forget_stale_imported(ctx);
+            }
             changed |= self.handle(event);
         }
         if changed {
@@ -926,6 +987,78 @@ impl LauncherUi {
                 self.on_notice(result);
                 true
             }
+            // The import window takes the answer to the request it sent and shows its failure
+            // itself (a toast would cover its buttons). An answer that no open window takes is
+            // told in a toast: a failure, or what was saved or removed. The start-up load has no
+            // request and is silent.
+            Event::IconPacksChanged { request, result } => {
+                let open = matches!(self.dialog, Some(Dialog::IconPackImport));
+                // A removal can write its row and then fail to delete the folder: the pack is gone
+                // from the registry (the backend sets it before it answers), so it is forgotten.
+                let removed = request
+                    .and_then(|answered| self.pack_removals.iter().position(|(sent, _)| *sent == answered))
+                    .map(|at| self.pack_removals.swap_remove(at).1);
+                if let Some(pack) = &removed
+                    && (result.is_ok() || artcraft_launcher_core::icons::label(pack).is_none())
+                {
+                    self.forget_pack(pack);
+                }
+                match self.icon_import.on_pack_answer(request, &result) {
+                    Some(Outcome::Saved) => {
+                        self.toast(tl!("Icon pack saved."), false);
+                        if open {
+                            self.close_dialog(&Dialog::IconPackImport);
+                        }
+                    }
+                    Some(Outcome::Removed) => {
+                        self.toast(tl!("Icon pack removed."), false);
+                        if open {
+                            self.close_dialog(&Dialog::IconPackImport);
+                        }
+                    }
+                    // An open window shows its own failure.
+                    Some(Outcome::Failed) if open => {}
+                    Some(Outcome::Failed) | None => match result {
+                        Err(why) => self.toast(why, true),
+                        // A success that no open window shows: the window was closed or opened
+                        // again. The start-up load has no request and stays silent.
+                        Ok(_) if request.is_none() => {}
+                        Ok(_) if removed.is_some() => self.toast(tl!("Icon pack removed."), false),
+                        Ok(Some(_)) => self.toast(tl!("Icon pack saved."), false),
+                        Ok(None) => {}
+                    },
+                }
+                true
+            }
+            // The change that waits for this answer happens now, or not at all. An answer nothing
+            // waits for (a change of another window of the launcher) changes nothing.
+            Event::IconLocksChanged { app, result } => {
+                let Some(change) = self.icon_lock_pending.remove(&app) else { return false };
+                let Some(def) = CraftApp::by_id(&app) else { return false };
+                match (result, change) {
+                    (Ok(()), Some(style)) => self.settings.lock_icon(def, &style),
+                    (Ok(()), None) => self.settings.unlock_icon(def),
+                    (Err(why), change) => {
+                        let text = if change.is_some() {
+                            tl!("Couldn't lock the icon of {name}: {e}")
+                        } else {
+                            tl!("Couldn't unlock the icon of {name}: {e}")
+                        };
+                        self.toast(crate::i18n::fmt(text, &[("name", def.name), ("e", &why)]), true);
+                    }
+                }
+                true
+            }
+            Event::IconsApplied { app, result } => {
+                if let Err(why) = result {
+                    let text = match app.as_deref().and_then(CraftApp::by_id) {
+                        Some(a) => crate::i18n::fmt(tl!("Couldn't change the icon of {name}: {e}"), &[("name", a.name), ("e", &why)]),
+                        None => crate::i18n::fmt(tl!("Couldn't change some app icons: {e}"), &[("e", &why)]),
+                    };
+                    self.toast(text, true);
+                }
+                true
+            }
             // Nightly never changes Stable scheduling or presentation.
             Event::NightlyStatus { .. }
             | Event::NightlyRevealFailed { .. }
@@ -953,6 +1086,24 @@ impl LauncherUi {
                 // user knows their toggle did not take effect.
                 self.toast(message, true);
                 false
+            }
+        }
+    }
+
+    /// A removed pack is no choice any more: every style that named it goes back to the default,
+    /// so the picker highlights something. (Not done for a pack that merely fails to load at
+    /// start-up: it may come back.)
+    fn forget_pack(&mut self, pack: &str) {
+        if self.settings.icon_style.pack() == Some(pack) {
+            self.settings.icon_style = artcraft_launcher_core::IconStyle::Default;
+        }
+        let named: Vec<String> = self.settings.app_icons.iter().filter(|(_, style)| style.pack() == Some(pack)).map(|(id, _)| id.clone()).collect();
+        for id in named {
+            match CraftApp::by_id(&id) {
+                Some(app) => self.settings.set_app_icon(app, artcraft_launcher_core::IconStyle::Default),
+                None => {
+                    self.settings.app_icons.remove(&id);
+                }
             }
         }
     }
@@ -1641,7 +1792,7 @@ mod tests {
         /// No install management, a neutral reveal label and no self-update, so UI paths needing them
         /// stay off.
         fn capabilities(&self) -> Capabilities {
-            Capabilities { manage_apps: false, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+            Capabilities { manage_apps: false, reveal_label: "Show", self_update: false, desktop_shortcuts: false, import_icon_packs: false }
         }
         /// Reports no platform, so the UI offers no OS-specific package format.
         fn platform(&self) -> Option<Platform> {
@@ -1750,6 +1901,39 @@ mod tests {
             Command::DownloadOrder(order) => Some(order.clone()),
             _ => None,
         })
+    }
+
+    /// The app lists of every `ApplyIcons` in `sent`, in the order they were sent.
+    fn icon_applies(sent: &RefCell<Vec<Command>>) -> Vec<Vec<String>> {
+        sent.borrow()
+            .iter()
+            .filter_map(|command| match command {
+                Command::ApplyIcons { apps } => Some(apps.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    /// An app the hosted catalog adds after the first frame is a new key in the icon styles. It
+    /// wears its own icon, so nothing is applied for it; a style the user really picks still is.
+    fn an_app_the_catalog_adds_on_its_own_icon_is_not_applied() {
+        let (mut launcher, sent, _ctx) = launcher();
+        launcher.configure();
+        let apps = artcraft_launcher_core::hosted_catalog::apps();
+        let added = apps.iter().find(|app| !app.has_alternate_icons()).expect("an app without alternates").id;
+        let drawn = apps.iter().find(|app| app.has_alternate_icons()).expect("an app with alternates");
+        // The backend was configured before the catalog knew `added`.
+        launcher.sent_options.as_mut().expect("configured on the first call").icon_styles.remove(added);
+        launcher.configure();
+        assert!(icon_applies(&sent).is_empty(), "{:?}", icon_applies(&sent));
+        let pack = artcraft_launcher_core::IconStyle::Pack(artcraft_launcher_core::icons::packs_for(drawn.id).into_iter().next().expect("a pack").id);
+        launcher.settings.icon_style = pack;
+        launcher.configure();
+        let applies = icon_applies(&sent);
+        assert_eq!(applies.len(), 1, "{applies:?}");
+        assert!(applies[0].iter().any(|id| id == drawn.id), "{applies:?}");
+        assert!(!applies[0].iter().any(|id| id == added), "{applies:?}");
     }
 
     #[test]

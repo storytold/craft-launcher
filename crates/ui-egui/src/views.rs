@@ -6,7 +6,7 @@ use artcraft_launcher_core::details::AppDetails;
 use artcraft_launcher_core::platform::pick_asset;
 use artcraft_launcher_core::protocol::{Command, JobPhase};
 use artcraft_launcher_core::status::AppStatus;
-use artcraft_launcher_core::{PackageKind, time};
+use artcraft_launcher_core::{IconStyle, PackageKind, time};
 use egui::{Color32, CornerRadius, Rect, RichText, Sense, Stroke, Ui, vec2};
 
 use crate::app::{Dialog, LauncherUi, Page, TitleBar};
@@ -669,7 +669,7 @@ impl LauncherUi {
                             }
                             let mut text_rect = rect.shrink2(vec2(14.0, 4.0));
                             if let Hit::App(id) = hit
-                                && let Some(image) = crate::icons::app_image(ui.ctx(), id, true)
+                                && let Some(image) = crate::icons::app_image(ui.ctx(), id, &self.settings.icon_for_id(id), true)
                             {
                                 let icon = Rect::from_center_size(text_rect.left_center() + vec2(16.0, 0.0), vec2(32.0, 32.0));
                                 image.corner_radius(7).paint_at(ui, icon);
@@ -1184,7 +1184,7 @@ impl LauncherUi {
         ui.painter().rect(rect, CornerRadius::ZERO, t.surface, border, egui::StrokeKind::Inside);
         Self::transfer_edge(ui.painter(), rect, &entry, &t);
         let icon_rect = Rect::from_min_size(rect.min + vec2(24.0, 24.0), vec2(icon_size, icon_size));
-        if let Some(icon) = crate::icons::app_image(ui.ctx(), id, true) {
+        if let Some(icon) = crate::icons::app_image(ui.ctx(), id, &self.settings.icon_for(app), true) {
             icon.corner_radius((icon_size * 0.21).round() as u8).paint_at(ui, icon_rect);
         }
         let icon = ui.interact(icon_rect, ui.scope_id().with(("card-icon", id)), Sense::hover());
@@ -1196,7 +1196,10 @@ impl LauncherUi {
         let compact = !wide_header(ui.ctx());
         identity.spacing_mut().item_spacing.y = if compact { 3.0 } else { 8.0 };
         identity.spacing_mut().interact_size.y = 0.0;
-        widgets::wordmark(&mut identity, app, if icon_size > 76.0 { 17.0 } else { 16.0 });
+        identity.horizontal(|ui| {
+            widgets::wordmark(ui, app, if icon_size > 76.0 { 17.0 } else { 16.0 });
+            self.lock_mark_for(ui, app);
+        });
         crate::card_parts::blurb(
             &mut identity,
             tr_ctx(current(), app.id, app.tagline),
@@ -1478,7 +1481,7 @@ impl LauncherUi {
                                                     PinDropAxis::Vertical,
                                                 );
                                             }
-                                            if let Some(icon) = crate::icons::app_image(ui.ctx(), id, true) {
+                                            if let Some(icon) = crate::icons::app_image(ui.ctx(), id, &self.settings.icon_for_id(id), true) {
                                                 ui.add(icon.fit_to_exact_size(vec2(32.0, 32.0)));
                                                 ui.add_space(12.0);
                                             }
@@ -1750,7 +1753,7 @@ impl LauncherUi {
             }
         }
         let installed = entry.status(self.platform, self.caps.manage_apps).is_installed();
-        if let Some(icon) = crate::icons::app_image(ui.ctx(), entry.app.id, installed) {
+        if let Some(icon) = crate::icons::app_image(ui.ctx(), entry.app.id, &self.settings.icon_for(entry.app), installed) {
             // Decorative: the wordmark beside it carries the app name.
             ui.add(icon.fit_to_exact_size(vec2(38.0, 38.0)));
         }
@@ -1760,10 +1763,32 @@ impl LauncherUi {
             ui.spacing_mut().item_spacing.y = GAP;
             // Name and tagline as one block, centred on the icon.
             let block = title_h + GAP + tagline_h;
+            let locked = self.settings.locked.contains(id);
+            // The mark is taller than the name: the block grows with it, so it stays centred.
+            let block = if locked { block.max(widgets::INLINE_GLYPH + GAP + tagline_h) } else { block };
             ui.add_space(((ui.available_height() - block) / 2.0).max(0.0));
-            widgets::wordmark_in(ui, entry.app, TITLE_SIZE, installed);
+            if locked {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().interact_size.y = 0.0;
+                    widgets::wordmark_in(ui, entry.app, TITLE_SIZE, installed);
+                    self.lock_mark_for(ui, entry.app);
+                });
+            } else {
+                widgets::wordmark_in(ui, entry.app, TITLE_SIZE, installed);
+            }
             ui.add(egui::Label::new(RichText::new(tr_ctx(current(), entry.app.id, entry.app.tagline)).size(TAGLINE_SIZE).color(t.muted)).truncate());
         });
+    }
+
+    /// The lock mark of `app`, when its icon is locked. The mark is the warning one while the
+    /// lock holds a saved picture that was not loaded (the app then shows its own icon).
+    fn lock_mark_for(&self, ui: &mut Ui, app: &artcraft_launcher_core::CraftApp) {
+        if !self.settings.locked.contains(app.id) {
+            return;
+        }
+        let held = IconStyle::Pack(artcraft_launcher_core::icons::LOCKED_PACK.into());
+        let broken = self.settings.app_icons.get(app.id) == Some(&held) && !app.supports_icon_style(&held);
+        widgets::lock_mark(ui, broken);
     }
 
     /// The status column: one badge, with the check failure (if any) in its tooltip.
@@ -1809,7 +1834,8 @@ impl LauncherUi {
             part.append_to(&mut job, &style, egui::FontSelection::Default, egui::Align::Center);
         }
         if self.pinned_version(entry.app.id).is_some() {
-            job.wrap = egui::text::TextWrapping::truncate_at_width((ui.available_width() - 20.0 - ui.spacing().item_spacing.x).max(0.0));
+            job.wrap =
+                egui::text::TextWrapping::truncate_at_width((ui.available_width() - widgets::INLINE_GLYPH - ui.spacing().item_spacing.x).max(0.0));
         }
         let r = ui
             .horizontal(|ui| {
@@ -2378,6 +2404,57 @@ impl LauncherUi {
         if *status == AppStatus::UpToDate && entry.installs_here(self.platform) && ui.button(tl!("Reinstall")).clicked() {
             self.install_app(id);
             ui.close();
+        }
+        // The icon the app wears outside the launcher too. Only the apps a pack was drawn for
+        // have a choice; the lock (the backend keeps a picture of the icon) is the desktop's.
+        // A window that can't lock icons offers the style choice only, as before the locks.
+        let offered = if self.caps.import_icon_packs { self.settings.offers_icon_choice(entry.app) } else { entry.app.has_alternate_icons() };
+        if offered {
+            let current = self.settings.icon_for(entry.app);
+            let locked = self.settings.locked.contains(entry.app.id);
+            // A lock change waits for the backend's answer: no second change meanwhile.
+            let waiting = self.icon_lock_pending.contains_key(entry.app.id);
+            ui.menu_button(tl!("App icon"), |ui| {
+                if self.caps.import_icon_packs {
+                    let label = if locked { tl!("Unlock icon") } else { tl!("Lock icon") };
+                    if ui.add_enabled(!waiting, egui::Button::new(label)).clicked() {
+                        let (change, command) = if locked {
+                            (None, Command::UnlockIcon { app: id.to_string() })
+                        } else {
+                            (Some(current.clone()), Command::LockIcon { app: id.to_string(), style: current.clone() })
+                        };
+                        self.icon_lock_pending.insert(id.to_string(), change);
+                        self.act_command(command);
+                        ui.close();
+                    }
+                    ui.separator();
+                }
+                // A locked app keeps its icon: its styles stay in view, off, until it is unlocked.
+                ui.add_enabled_ui(!waiting && !locked, |ui| {
+                    // Only means something while the app is set apart from the rest.
+                    if self.settings.app_icons.contains_key(entry.app.id) && !locked {
+                        if ui.selectable_label(false, tl!("Follow the default")).clicked() {
+                            let suite_wide = self.settings.icon_style.clone();
+                            self.settings.set_app_icon(entry.app, suite_wide);
+                            ui.close();
+                        }
+                        ui.separator();
+                    }
+                    // An unlocked app lists only the packs with a picture for it: another one would
+                    // change nothing. A locked app shows every style, off.
+                    let styles: Vec<IconStyle> =
+                        if locked { IconStyle::all() } else { std::iter::once(IconStyle::Default).chain(entry.app.icon_styles()).collect() };
+                    for style in styles {
+                        let selected = !locked && current == style;
+                        let item = ui.selectable_label(selected, crate::icons::icon_style_label(&style));
+                        let item = if locked { item.on_disabled_hover_text(tl!("Unlock to change")) } else { item };
+                        if item.clicked() && current != style {
+                            self.settings.set_app_icon(entry.app, style);
+                            ui.close();
+                        }
+                    }
+                });
+            });
         }
         ui.separator();
         if ui.button(RichText::new(tl!("Uninstall…")).color(Tokens::get(ui.ctx()).bad)).clicked() {

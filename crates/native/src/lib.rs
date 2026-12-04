@@ -8,6 +8,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 pub mod agents;
+pub mod app_icons;
 pub mod backend;
 #[cfg(any(windows, test))]
 mod claude_desktop;
@@ -19,6 +20,8 @@ pub mod flags;
 mod github_budget;
 pub mod hosted_catalog;
 pub mod http;
+pub mod icon_locks;
+pub mod icon_packs;
 pub mod install;
 pub mod login;
 pub mod manifest;

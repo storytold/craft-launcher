@@ -3,7 +3,7 @@
 
 use artcraft_launcher_core::mcp_config::{McpConfigFormat, mcp_config};
 use artcraft_launcher_core::protocol::{Command, McpClientState};
-use artcraft_launcher_core::{Os, PackageKind};
+use artcraft_launcher_core::{IconStyle, Os, PackageKind};
 use egui::{RichText, Ui, vec2};
 
 use crate::app::{Host, LauncherUi};
@@ -249,6 +249,7 @@ impl LauncherUi {
                         Updates => self.settings_updates(ui),
                         Appearance => {
                             self.settings_appearance(ui);
+                            self.settings_icon_styles(ui);
                             if self.caps.manage_apps {
                                 self.settings_app_icons(ui, host);
                             }
@@ -298,7 +299,7 @@ impl LauncherUi {
                                     egui::Frame::new().fill(t.surface).stroke(t.hairline()).inner_margin(14).show(ui, |ui| {
                                         ui.set_width(ui.available_width());
                                         ui.horizontal(|ui| {
-                                            if let Some(icon) = crate::icons::app_image(ui.ctx(), app.id, true) {
+                                            if let Some(icon) = crate::icons::app_image(ui.ctx(), app.id, &self.settings.icon_for(app), true) {
                                                 ui.add(icon.fit_to_exact_size(vec2(32.0, 32.0)));
                                             }
                                             ui.vertical(|ui| {
@@ -371,7 +372,8 @@ impl LauncherUi {
 
     fn settings_contents(&mut self, ui: &mut Ui, host: &mut dyn Host, wide: bool) {
         // The right column holds install, fonts and background settings, which need app
-        // management: without it (the web build) it would be empty, so one column is drawn.
+        // management, and App icons. Without app management (the web build) only App icons would
+        // be left there, so one column is drawn.
         let wide = wide && self.caps.manage_apps;
         // The columns are drawn from two closures that both need `self` and `host`: the pieces
         // are drawn one after the other, through a cell, never at the same time (were they ever,
@@ -401,6 +403,8 @@ impl LauncherUi {
                 #[cfg(not(target_arch = "wasm32"))]
                 this.settings_fonts(ui);
                 this.settings_background(ui, &mut **host);
+                // Here rather than under Appearance: the left column is already the longer one.
+                this.settings_icon_styles(ui);
                 this.settings_community(ui);
             },
         );
@@ -729,7 +733,7 @@ impl LauncherUi {
                 ui.push_id(app.id, |ui| {
                     ui.separator();
                     ui.horizontal(|ui| {
-                        if let Some(image) = crate::icons::app_image(ui.ctx(), app.id, true) {
+                        if let Some(image) = crate::icons::app_image(ui.ctx(), app.id, &self.settings.icon_for(app), true) {
                             ui.add(image.fit_to_exact_size(vec2(32.0, 32.0)));
                         }
                         ui.label(app.name);
@@ -832,6 +836,48 @@ impl LauncherUi {
             self.apply_text_scale(ui.ctx());
         }
         self.settings.theme = theme_choice;
+    }
+
+    /// The Craft Apps' icons, in the launcher and on the desktop alike: one style for every app,
+    /// and the way back to it once single apps were given their own (an installed app's menu).
+    fn settings_icon_styles(&mut self, ui: &mut Ui) {
+        let mut icon_choice = self.settings.icon_style.clone();
+        let labels: Vec<(IconStyle, std::borrow::Cow<'static, str>)> = IconStyle::all()
+            .into_iter()
+            .map(|style| {
+                let label = crate::icons::icon_style_label(&style);
+                (style, label)
+            })
+            .collect();
+        let styles: Vec<(IconStyle, Cell)> = labels.iter().map(|(style, label)| (style.clone(), Cell { label, tip: label, count: None })).collect();
+        sheet::panel(ui, tl!("App icons"), |ui| {
+            // Rows of whole cells: with up to 32 imported packs one row would pass the panel.
+            let room = ui.available_width();
+            for row in widgets::cell_rows(room, &styles.iter().map(|(_, cell)| widgets::cell_width(ui, cell)).collect::<Vec<_>>()) {
+                ui.horizontal(|ui| {
+                    widgets::cells(ui, &mut icon_choice, &styles[row]);
+                });
+            }
+            if self.settings.has_icon_overrides() {
+                ui.add_space(6.0);
+                if widgets::button(ui, tl!("Use for every app"), Kind::Secondary, 0.0).clicked() {
+                    self.settings.use_for_every_app();
+                }
+            }
+            note(ui, tl!("Apps without an ArtCraft alternate keep their own icon."));
+            if self.caps.import_icon_packs {
+                ui.add_space(6.0);
+                let import = widgets::button(ui, tl!("Import icon pack…"), Kind::Secondary, 0.0);
+                if self.focus_return.take_if(|target| *target == crate::app::FocusTarget::ImportButton).is_some() {
+                    import.request_focus();
+                }
+                if import.clicked() {
+                    self.icon_import.open();
+                    self.dialog = Some(crate::app::Dialog::IconPackImport);
+                }
+            }
+        });
+        self.settings.icon_style = icon_choice;
     }
 
     /// AI agents: one switch that lets MCP clients reach every installed Craft app through the

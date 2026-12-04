@@ -13,6 +13,7 @@ pub mod distro;
 pub mod extensions;
 pub mod feed;
 pub mod hosted_catalog;
+pub mod icons;
 pub mod mcp_config;
 pub mod nightly;
 pub mod notices;
@@ -24,7 +25,8 @@ pub mod status;
 pub mod time;
 pub mod version;
 
-pub use catalog::{CraftApp, SUITE};
+pub use catalog::{CraftApp, IconStyle, SUITE};
+pub use icons::{IMPORTED_PREFIX, IconPack, ImportedPack, LOCKED_PACK, PngBytes, Registry};
 pub use platform::{Arch, Os, PackageKind, Platform};
 pub use release::{Asset, Release};
 pub use status::{AppStatus, InstallSource, Installed, Latest};

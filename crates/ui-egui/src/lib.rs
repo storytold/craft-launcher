@@ -33,6 +33,7 @@ mod fonts;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod framework;
 pub mod i18n;
+mod icon_import;
 pub mod icons;
 mod install_target;
 mod local_time;

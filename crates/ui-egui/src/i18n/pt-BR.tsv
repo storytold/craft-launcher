@@ -106,6 +106,24 @@
 	Community	Comunidade
 	Questions, ideas and news from the ArtCraft team	Dúvidas, ideias e novidades da equipe ArtCraft
 	Appearance	Aparência
+# "Initial" is the name of the icon family and stays in English.
+	Default	Padrão
+	Initial dark	Initial escuro
+	Initial light	Initial claro
+	App icon	Ícone do app
+	Follow the default	Seguir o padrão
+	Lock icon	Bloquear ícone
+	Unlock icon	Desbloquear ícone
+	Icon locked	Ícone bloqueado
+	Icon locked. Its saved picture can't be read, so the app shows its own icon.	Ícone bloqueado. A imagem salva não pode ser lida, então o app mostra o próprio ícone.
+	Unlock to change	Desbloqueie para alterar
+	App icons	Ícones dos apps
+	Use for every app	Usar em todos os apps
+	Apps without an ArtCraft alternate keep their own icon.	Apps sem uma alternativa da ArtCraft mantêm o próprio ícone.
+	Couldn't change the icon of {name}: {e}	Não foi possível mudar o ícone de {name}: {e}
+	Couldn't change some app icons: {e}	Não foi possível mudar alguns ícones de apps: {e}
+	Couldn't lock the icon of {name}: {e}	Não foi possível bloquear o ícone de {name}: {e}
+	Couldn't unlock the icon of {name}: {e}	Não foi possível desbloquear o ícone de {name}: {e}
 	Quit ArtCraft Launcher	Sair do ArtCraft Launcher
 	Done	Concluído
 	Uninstall {name}?	Desinstalar {name}?
@@ -591,6 +609,34 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Nightly only	Somente noturna
 	Available in Developer Builds	Disponível em Developer Builds
 stencilcraft	Vinyl, stencil and laser cut studio	Estúdio de vinil, estêncil e corte a laser
+	Import icon pack…	Importar pacote de ícones…
+	Import icon pack	Importar pacote de ícones
+	Your own pictures for the app icons	Suas próprias imagens para os ícones dos aplicativos
+	Click an app to choose its PNG file, or drop PNG files on it. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	Clique em um aplicativo para escolher o arquivo PNG dele, ou solte arquivos PNG sobre ele. Um arquivo com o nome de um aplicativo, como photocraft.png, vai para esse aplicativo, e uma pasta com arquivos assim também.
+	Not matched to an app: {files}	Sem aplicativo correspondente: {files}
+	Not every file in this folder was read.	Nem todos os arquivos desta pasta foram lidos.
+	Files added for: {apps}	Arquivos adicionados para: {apps}
+	Icon pack	Pacote de ícones
+	New pack	Novo pacote
+	Pack name	Nome do pacote
+	{name}: choose a PNG file	{name}: escolher um arquivo PNG
+	Clear the file for {name}	Remover o arquivo de {name}
+	Drop to use for {name}	Solte para usar em {name}
+	Chosen: {file}	Escolhido: {file}
+	Not a PNG file	Não é um arquivo PNG
+	Keeps the picture from this pack	Mantém a imagem deste pacote
+	Keeps the app's own icon	Mantém o ícone próprio do aplicativo
+	Saving the icon pack…	Salvando o pacote de ícones…
+	Import	Importar
+	Keep pack	Manter o pacote
+	Remove pack	Remover o pacote
+	Remove {name}? Apps that use it go back to the default icon.	Remover {name}? Os aplicativos que o usam voltam ao ícone padrão.
+	Add at least one file.	Adicione pelo menos um arquivo.
+	The pack needs a name.	O pacote precisa de um nome.
+	The pack name is longer than 60 characters.	O nome do pacote tem mais de 60 caracteres.
+	The pack name holds a control character.	O nome do pacote contém um caractere de controle.
+	Icon pack saved.	Pacote de ícones salvo.
+	Icon pack removed.	Pacote de ícones removido.
 	Icon size	Tamanho dos ícones
 	Small	Pequeno
 	Medium	Médio

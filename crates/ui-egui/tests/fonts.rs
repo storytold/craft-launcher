@@ -31,7 +31,13 @@ impl Backend for Quiet {
         Vec::new()
     }
     fn capabilities(&self) -> Capabilities {
-        Capabilities { manage_apps: true, reveal_label: "Show in file manager", self_update: false, desktop_shortcuts: false }
+        Capabilities {
+            manage_apps: true,
+            reveal_label: "Show in file manager",
+            self_update: false,
+            desktop_shortcuts: false,
+            import_icon_packs: false,
+        }
     }
     fn platform(&self) -> Option<Platform> {
         Some(Platform { os: Os::Linux, arch: artcraft_launcher_core::Arch::X64 })

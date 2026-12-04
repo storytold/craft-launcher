@@ -33,7 +33,7 @@ impl LauncherUi {
         // An area is laid out in the size it had last frame, so dialogs can't share one id: the
         // uninstall prompt would open as tall as Settings and never shrink (#88).
         // The large dialogs run their header to the card's edges; the small prompts keep a margin.
-        let large = matches!(dialog, Dialog::Settings | Dialog::Notes(_));
+        let large = matches!(dialog, Dialog::Settings | Dialog::Notes(_) | Dialog::IconPackImport);
         let modal = crate::sheet::modal(egui::Id::unique("dialog").with(dialog.key())).frame(if large {
             crate::sheet::frame(&t)
         } else {
@@ -53,17 +53,14 @@ impl LauncherUi {
             Dialog::LauncherUpdate(r) => modal.show(ctx, |ui| close = self.launcher_update_dialog(ui, r)),
             Dialog::Versions(id) => modal.show(ctx, |ui| close = self.version_dialog(ui, id)),
             Dialog::LaunchFlags { app, flags } => modal.show(ctx, |ui| close = self.launch_flags_dialog(ui, app, flags)),
+            Dialog::IconPackImport => modal.show(ctx, |ui| close = self.icon_import_dialog(ui, host)),
         };
         if self.dialog.as_ref().is_some_and(|active| active.key() != dialog.key()) {
             // A control inside a dialog opened a different one; don't restore the old dialog.
             return;
         }
         if close || response.should_close() || self.nightly.consent_open {
-            self.dialog = if matches!(&dialog, Dialog::UnlockVersion { app, .. } if app == artcraft_launcher_core::catalog::LAUNCHER_ID) {
-                Some(Dialog::Settings)
-            } else {
-                None
-            };
+            self.close_dialog(&dialog);
             if matches!(dialog, Dialog::Versions(_)) {
                 // Close, Escape or a click outside: a version chosen there is dropped.
                 self.revert_version_choice();
@@ -139,7 +136,13 @@ impl LauncherUi {
         ui.set_width(size.x);
         ui.set_max_height(size.y);
         let date = release.published_at.map(|d| fmt(tl!("Released {date}"), &[("date", &crate::views::date_text(d))])).unwrap_or_default();
-        let hero_h = crate::sheet::hero(ui, crate::icons::app(id), &format!("{} {}", entry.app.name, release.version_label()), &date, |_| {});
+        let hero_h = crate::sheet::hero(
+            ui,
+            crate::icons::app(id, &self.settings.icon_for(entry.app)),
+            &format!("{} {}", entry.app.name, release.version_label()),
+            &date,
+            |_| {},
+        );
         let footer_h = theme::CONTROL_H + 32.0;
         let body_h = (size.y - hero_h - footer_h - 2.0).max(0.0);
         let saved = crate::sheet::accent_scroll(ui, &t, t.accent);
@@ -220,7 +223,7 @@ impl LauncherUi {
         let Some(entry) = self.entry(id).cloned() else { return true };
         let t = Tokens::get(ui.ctx());
         ui.set_width(420.0);
-        Self::title(ui, crate::icons::app(id), &fmt(tl!("Uninstall {name}?"), &[("name", entry.app.name)]), "");
+        Self::title(ui, crate::icons::app(id, &self.settings.icon_for(entry.app)), &fmt(tl!("Uninstall {name}?"), &[("name", entry.app.name)]), "");
         let how = match entry.installed.as_ref().map(|i| i.source) {
             Some(artcraft_launcher_core::InstallSource::MacApp) => tl!("The app will be moved to the Trash. Your documents and settings stay."),
             Some(artcraft_launcher_core::InstallSource::Msi) => {
@@ -256,7 +259,7 @@ impl LauncherUi {
         let Some(app) = self.entry(id).map(|e| e.app) else { return true };
         let t = Tokens::get(ui.ctx());
         ui.set_width(460.0f32.min(ui.ctx().content_rect().width() - 80.0));
-        Self::title(ui, crate::icons::app(id), &fmt(tl!("{name} launch options"), &[("name", app.name)]), "");
+        Self::title(ui, crate::icons::app(id, &self.settings.icon_for(app)), &fmt(tl!("{name} launch options"), &[("name", app.name)]), "");
         let label = ui.label(tl!("Flags added each time the app is opened"));
         ui.add(egui::TextEdit::singleline(flags).id_salt("launch_flags").hint_text("--flag \"…\"").desired_width(f32::INFINITY))
             .labelled_by(label.id);
@@ -286,6 +289,37 @@ impl LauncherUi {
         close
     }
 
+    /// The icon pack import window: sends what [`crate::icon_import::IconImport`] asks for, opens
+    /// the file browser for a tile, and returns `true` when the window should close.
+    fn icon_import_dialog(&mut self, ui: &mut egui::Ui, host: &mut dyn Host) -> bool {
+        match self.icon_import.show(ui) {
+            crate::icon_import::Act::None => false,
+            crate::icon_import::Act::Close => true,
+            crate::icon_import::Act::Pick(app) => {
+                let (kind, extensions) = crate::icon_import::PICK_FILTER;
+                if let Some(path) = host.pick_file(self.icon_import.pick_start(app), kind, extensions) {
+                    self.icon_import.picked(app, path);
+                }
+                false
+            }
+            crate::icon_import::Act::Send(command) => {
+                if let Command::RemoveIconPack { request, pack } = &command {
+                    self.pack_removals.push((*request, pack.clone()));
+                }
+                self.act_command(command);
+                false
+            }
+        }
+    }
+
+    /// Closes `dialog`: back to its parent, with focus back on the control that opened it, or to
+    /// no dialog at all.
+    pub(crate) fn close_dialog(&mut self, dialog: &Dialog) {
+        let parent = dialog.parent();
+        self.focus_return = parent.as_ref().and_then(|(_, focus)| *focus);
+        self.dialog = parent.map(|(parent, _)| parent);
+    }
+
     /// Warns that `path` already exists and asks whether to replace it, returning `true` when the
     /// dialog should close, including when the app entry is gone. `Replace` is queued at the action
     /// boundary, not sent inline.
@@ -293,7 +327,7 @@ impl LauncherUi {
         let Some(app) = self.entry(id).map(|e| e.app) else { return true };
         let t = Tokens::get(ui.ctx());
         ui.set_width(440.0f32.min(ui.ctx().content_rect().width() - 80.0));
-        Self::title(ui, crate::icons::app(id), tl!("Replace what's there?"), "");
+        Self::title(ui, crate::icons::app(id, &self.settings.icon_for(app)), tl!("Replace what's there?"), "");
         ui.label(
             RichText::new(fmt(tl!("{path} already exists. Installing {name} will overwrite it."), &[("path", path), ("name", app.name)]))
                 .color(t.muted),
@@ -322,7 +356,7 @@ impl LauncherUi {
         let t = Tokens::get(ui.ctx());
         let shown = |tag: &str| artcraft_launcher_core::version::parse(tag).map_or_else(|| tag.to_string(), |v| v.to_string());
         ui.set_width(440.0f32.min(ui.ctx().content_rect().width() - 80.0));
-        Self::title(ui, crate::icons::app(id), &fmt(tl!("Go back to {version}?"), &[("version", &shown(chosen))]), "");
+        Self::title(ui, crate::icons::app(id, &self.settings.icon_for(app)), &fmt(tl!("Go back to {version}?"), &[("version", &shown(chosen))]), "");
         ui.add(
             egui::Label::new(
                 RichText::new(fmt(

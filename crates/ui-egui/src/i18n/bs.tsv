@@ -91,6 +91,24 @@
 	Community	Zajednica
 	Questions, ideas and news from the ArtCraft team	Pitanja, ideje i novosti od ArtCraft tima
 	Appearance	Izgled
+# "Initial" is the name of the icon family and stays in English.
+	Default	Zadano
+	Initial dark	Initial tamna
+	Initial light	Initial svijetla
+	App icon	Ikona aplikacije
+	Follow the default	Prati zadano
+	Lock icon	Zaključaj ikonu
+	Unlock icon	Otključaj ikonu
+	Icon locked	Ikona zaključana
+	Icon locked. Its saved picture can't be read, so the app shows its own icon.	Ikona zaključana. Njena sačuvana slika se ne može pročitati, pa aplikacija prikazuje svoju ikonu.
+	Unlock to change	Otključaj da promijeniš
+	App icons	Ikone aplikacija
+	Use for every app	Koristi za sve aplikacije
+	Apps without an ArtCraft alternate keep their own icon.	Aplikacije bez ArtCraft alternative zadržavaju svoju ikonu.
+	Couldn't change the icon of {name}: {e}	Nije moguće promijeniti ikonu za {name}: {e}
+	Couldn't change some app icons: {e}	Nije moguće promijeniti neke ikone aplikacija: {e}
+	Couldn't lock the icon of {name}: {e}	Nije moguće zaključati ikonu za {name}: {e}
+	Couldn't unlock the icon of {name}: {e}	Nije moguće otključati ikonu za {name}: {e}
 	Quit ArtCraft Launcher	Zatvori ArtCraft Launcher
 	Done	Gotovo
 	Uninstall {name}?	Deinstalirati {name}?
@@ -577,6 +595,34 @@ artcraft	AI image and video creation	Kreiranje slika i videa pomoću AI
 	Nightly only	Samo noćna verzija
 	Available in Developer Builds	Dostupno u Developer Builds
 stencilcraft	Vinyl, stencil and laser cut studio	Studio za vinil, šablone i lasersko rezanje
+	Import icon pack…	Uvezi paket ikona…
+	Import icon pack	Uvoz paketa ikona
+	Your own pictures for the app icons	Vaše vlastite slike za ikone aplikacija
+	Click an app to choose its PNG file, or drop PNG files on it. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	Kliknite aplikaciju da odaberete njenu PNG datoteku ili prevucite PNG datoteke na nju. Datoteka nazvana po aplikaciji, na primjer photocraft.png, ide toj aplikaciji, kao i folder s takvim datotekama.
+	Not matched to an app: {files}	Nije povezano s aplikacijom: {files}
+	Not every file in this folder was read.	Nisu pročitane sve datoteke u ovoj mapi.
+	Files added for: {apps}	Datoteke dodane za: {apps}
+	Icon pack	Paket ikona
+	New pack	Novi paket
+	Pack name	Naziv paketa
+	{name}: choose a PNG file	{name}: odaberite PNG datoteku
+	Clear the file for {name}	Ukloni datoteku za {name}
+	Drop to use for {name}	Pustite da se koristi za {name}
+	Chosen: {file}	Odabrano: {file}
+	Not a PNG file	Nije PNG datoteka
+	Keeps the picture from this pack	Zadržava sliku iz ovog paketa
+	Keeps the app's own icon	Zadržava vlastitu ikonu aplikacije
+	Saving the icon pack…	Spremanje paketa ikona…
+	Import	Uvezi
+	Keep pack	Zadrži paket
+	Remove pack	Ukloni paket
+	Remove {name}? Apps that use it go back to the default icon.	Ukloniti {name}? Aplikacije koje ga koriste vraćaju se na zadanu ikonu.
+	Add at least one file.	Dodajte barem jednu datoteku.
+	The pack needs a name.	Paketu treba naziv.
+	The pack name is longer than 60 characters.	Naziv paketa je duži od 60 znakova.
+	The pack name holds a control character.	Naziv paketa sadrži kontrolni znak.
+	Icon pack saved.	Paket ikona je spremljen.
+	Icon pack removed.	Paket ikona je uklonjen.
 	Icon size	Veličina ikona
 	Small	Mala
 	Medium	Srednja

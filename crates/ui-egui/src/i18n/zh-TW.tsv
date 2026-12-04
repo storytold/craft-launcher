@@ -94,6 +94,24 @@
 	Community	社群
 	Questions, ideas and news from the ArtCraft team	來自 ArtCraft 團隊的提問、想法與最新消息
 	Appearance	外觀
+# "Initial" is the name of the icon family and stays in English.
+	Default	預設
+	Initial dark	Initial 深色
+	Initial light	Initial 淺色
+	App icon	應用程式圖示
+	Follow the default	跟隨預設
+	Lock icon	鎖定圖示
+	Unlock icon	解除鎖定圖示
+	Icon locked	圖示已鎖定
+	Icon locked. Its saved picture can't be read, so the app shows its own icon.	圖示已鎖定。無法讀取其儲存的圖片，因此應用程式顯示自己的圖示。
+	Unlock to change	解除鎖定後才能變更
+	App icons	應用程式圖示
+	Use for every app	套用到所有應用程式
+	Apps without an ArtCraft alternate keep their own icon.	沒有 ArtCraft 替代圖示的應用程式會保留原本的圖示。
+	Couldn't change the icon of {name}: {e}	無法變更 {name} 的圖示：{e}
+	Couldn't change some app icons: {e}	無法變更部分應用程式的圖示：{e}
+	Couldn't lock the icon of {name}: {e}	無法鎖定 {name} 的圖示：{e}
+	Couldn't unlock the icon of {name}: {e}	無法解除鎖定 {name} 的圖示：{e}
 	Quit ArtCraft Launcher	結束 ArtCraft Launcher
 	Done	完成
 	Uninstall {name}?	要解除安裝 {name} 嗎？
@@ -563,6 +581,34 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Nightly only	僅限 Nightly
 	Available in Developer Builds	可在 Developer Builds 中取得
 stencilcraft	Vinyl, stencil and laser cut studio	卡典西德、模板與雷射切割工作室
+	Import icon pack…	匯入圖示包…
+	Import icon pack	匯入圖示包
+	Your own pictures for the app icons	用你自己的圖片作為應用程式圖示
+	Click an app to choose its PNG file, or drop PNG files on it. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	點擊某個應用程式來選擇它的 PNG 檔，或把 PNG 檔拖曳到它上面。以應用程式命名的檔案（例如 photocraft.png）會歸入該應用程式，裝有這類檔案的資料夾也一樣。
+	Not matched to an app: {files}	未對應到應用程式：{files}
+	Not every file in this folder was read.	此資料夾中並非所有檔案都已讀取。
+	Files added for: {apps}	已為以下應用程式加入檔案：{apps}
+	Icon pack	圖示包
+	New pack	新增圖示包
+	Pack name	圖示包名稱
+	{name}: choose a PNG file	{name}：選擇 PNG 檔
+	Clear the file for {name}	清除 {name} 的檔案
+	Drop to use for {name}	放開以用於{name}
+	Chosen: {file}	已選擇：{file}
+	Not a PNG file	不是 PNG 檔
+	Keeps the picture from this pack	保留此圖示包中的圖片
+	Keeps the app's own icon	保留應用程式內建的圖示
+	Saving the icon pack…	正在儲存圖示包…
+	Import	匯入
+	Keep pack	保留圖示包
+	Remove pack	移除圖示包
+	Remove {name}? Apps that use it go back to the default icon.	移除{name}？使用它的應用程式會恢復為預設圖示。
+	Add at least one file.	請至少加入一個檔案。
+	The pack needs a name.	圖示包需要一個名稱。
+	The pack name is longer than 60 characters.	圖示包名稱超過 60 個字元。
+	The pack name holds a control character.	圖示包名稱包含控制字元。
+	Icon pack saved.	圖示包已儲存。
+	Icon pack removed.	圖示包已移除。
 	Icon size	圖示大小
 	Small	小
 	Medium	中

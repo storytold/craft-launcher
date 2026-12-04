@@ -4,6 +4,7 @@
 //! older than 1.4.350 (KhronosGroup/Vulkan-Loader#1863).
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
@@ -13,7 +14,7 @@ use artcraft_launcher_core::protocol::{
 };
 use artcraft_launcher_core::release::{Asset, Release};
 use artcraft_launcher_core::status::InstallSource;
-use artcraft_launcher_core::{Arch, Installed, Os, Platform, SUITE, version};
+use artcraft_launcher_core::{Arch, IconStyle, Installed, Os, Platform, SUITE, version};
 use artcraft_launcher_ui_egui::settings::ViewMode;
 use artcraft_launcher_ui_egui::{Host, LauncherUi, Settings};
 use egui_kittest::Harness;
@@ -95,7 +96,13 @@ impl Backend for Fake {
         out
     }
     fn capabilities(&self) -> Capabilities {
-        Capabilities { manage_apps: self.manage, reveal_label: "Show in Finder", self_update: self.manage, desktop_shortcuts: false }
+        Capabilities {
+            manage_apps: self.manage,
+            reveal_label: "Show in Finder",
+            self_update: self.manage,
+            desktop_shortcuts: false,
+            import_icon_packs: false,
+        }
     }
     fn platform(&self) -> Option<Platform> {
         Some(Platform { os: Os::MacOs, arch: Arch::Arm64 })
@@ -477,7 +484,7 @@ impl Backend for VersionsFake {
         self.launcher_kind
     }
     fn capabilities(&self) -> Capabilities {
-        Capabilities { manage_apps: true, reveal_label: "Show in Finder", self_update: true, desktop_shortcuts: false }
+        Capabilities { manage_apps: true, reveal_label: "Show in Finder", self_update: true, desktop_shortcuts: false, import_icon_packs: false }
     }
     fn platform(&self) -> Option<Platform> {
         Some(self.platform)
@@ -5672,6 +5679,530 @@ fn nightly_only_app_is_hidden_from_stable_even_when_nightly_enabled() {
     }
     assert_eq!(h.query_all_by_label("Nightly only").count(), 0);
     assert_eq!(h.query_all_by_label("Available in Developer Builds").count(), 0);
+}
+
+/// Picking an icon style has to reach the backend — that is what changes the icon on the desktop,
+/// outside the launcher — and it has to be told once, not once a frame.
+#[test]
+fn picking_an_icon_style_reaches_the_backend_for_the_apps_that_have_one() {
+    let (mut h, sent) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    let applied = |sent: &Rc<RefCell<Vec<Command>>>| -> Vec<Vec<String>> {
+        sent.borrow().iter().filter_map(|c| if let Command::ApplyIcons { apps } = c { Some(apps.clone()) } else { None }).collect()
+    };
+    let told = |sent: &Rc<RefCell<Vec<Command>>>| -> Option<BTreeMap<String, IconStyle>> {
+        sent.borrow().iter().rev().find_map(|c| if let Command::Configure(o) = c { Some(o.icon_styles.clone()) } else { None })
+    };
+
+    // Nothing has been chosen yet: the backend is configured, but there is nothing to apply.
+    h.run_steps(2);
+    assert!(applied(&sent).is_empty(), "nothing to apply before a choice is made");
+    assert!(told(&sent).is_some(), "the backend is configured on the first frame");
+
+    // FigCraft has artwork in both packs, so it follows a suite-wide choice like the classic apps.
+    let pack = IconStyle::Pack(artcraft_launcher_core::icons::packs_for("figcraft").into_iter().next().expect("FigCraft has an alternate").id);
+    h.state_mut().as_mut().unwrap().settings.icon_style = pack.clone();
+    h.run_steps(3);
+
+    let calls = applied(&sent);
+    assert_eq!(calls.len(), 1, "applied once, not once a frame: {calls:?}");
+    // Exactly the apps that pack was drawn for: an app with no artwork keeps its own icon, so it
+    // is not touched and not reported as changed.
+    let drawn_for: Vec<String> = SUITE
+        .iter()
+        .filter(|app| artcraft_launcher_core::icons::has_artwork(app.id, pack.pack().expect("a pack")))
+        .map(|app| app.id.to_string())
+        .collect();
+    assert!(drawn_for.contains(&"figcraft".to_string()), "the fixture assumes FigCraft has artwork");
+    // The styles travel in a `BTreeMap`, so the apps arrive sorted; compare the two as sets.
+    let (mut sorted, mut expected) = (calls[0].clone(), drawn_for);
+    sorted.sort();
+    expected.sort();
+    assert_eq!(sorted, expected);
+    // The styles themselves travel with the command that applies them, not after it.
+    assert_eq!(told(&sent).and_then(|s| s.get("figcraft").cloned()), Some(pack), "the style reaches the backend with it");
+    assert_eq!(told(&sent).and_then(|s| s.get("wordcraft").cloned()), Some(IconStyle::Default), "an app with no artwork is untouched");
+}
+
+/// A managing backend whose icon pack import can be switched on and off.
+struct ImportFake {
+    inner: Fake,
+    import: bool,
+    events: Rc<RefCell<Vec<Event>>>,
+}
+
+impl Backend for ImportFake {
+    fn send(&mut self, command: Command) {
+        self.inner.send(command);
+    }
+    fn poll(&mut self) -> Vec<Event> {
+        let mut out = self.inner.poll();
+        out.append(&mut self.events.borrow_mut());
+        out
+    }
+    fn capabilities(&self) -> Capabilities {
+        Capabilities { import_icon_packs: self.import, ..self.inner.capabilities() }
+    }
+    fn platform(&self) -> Option<Platform> {
+        self.inner.platform()
+    }
+    fn now(&self) -> i64 {
+        self.inner.now()
+    }
+}
+
+/// The harness, the commands sent, the events to tell, and the file the file browser hands out
+/// when it opens next (`None`: the user cancels it).
+type ImportHarness = (Harness<'static, Option<LauncherUi>>, Rc<RefCell<Vec<Command>>>, Rc<RefCell<Vec<Event>>>, Rc<RefCell<Option<String>>>);
+
+/// The number the window gave the last import it sent.
+fn last_import_request(sent: &Rc<RefCell<Vec<Command>>>) -> u64 {
+    let request = sent.borrow().iter().rev().find_map(|c| if let Command::ImportIconPack { request, .. } = c { Some(*request) } else { None });
+    request.expect("the window sent an import")
+}
+
+fn import_harness(import: bool) -> ImportHarness {
+    struct Picker(Rc<RefCell<Option<String>>>);
+    impl Host for Picker {
+        fn pick_file(&mut self, _initial: Option<&str>, _kind: &str, _extensions: &[&str]) -> Option<String> {
+            self.0.borrow_mut().take()
+        }
+    }
+    artcraft_launcher_ui_egui::i18n::set_test_lang(artcraft_launcher_ui_egui::i18n::Lang::EN);
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    let queue = Rc::new(RefCell::new(Vec::new()));
+    let inner = Fake {
+        events: events(),
+        sent: sent.clone(),
+        manage: true,
+        pictures: Rc::default(),
+        asked: vec![],
+        downloads: Default::default(),
+        clock: Rc::new(Cell::new(NOW)),
+    };
+    let mut backend = Some(ImportFake { inner, import, events: queue.clone() });
+    let picked = Rc::new(RefCell::new(None));
+    let mut host = Picker(picked.clone());
+    let harness = test_harness_builder(egui::Theme::Dark).with_size(egui::vec2(1180.0, 1200.0)).build_ui_state(
+        move |ui, state: &mut Option<LauncherUi>| {
+            if let Some(backend) = backend.take() {
+                *state = Some(LauncherUi::new(ui.ctx(), Box::new(backend), Settings { notify: false, ..Default::default() }));
+            }
+            if let Some(launcher) = state {
+                launcher.logic(ui.ctx(), &mut host);
+                launcher.ui(ui, &mut host);
+            }
+        },
+        None,
+    );
+    (harness, sent, queue, picked)
+}
+
+/// Clicks `app`'s tile; its file browser hands out `path`.
+fn choose_file(h: &mut Harness<'static, Option<LauncherUi>>, picked: &Rc<RefCell<Option<String>>>, app: &str, path: &str) {
+    *picked.borrow_mut() = Some(path.to_string());
+    h.get_by_role_and_label(egui::accesskit::Role::Button, &format!("{app}: choose a PNG file")).click();
+    h.run_steps(3);
+    assert!(picked.borrow().is_none(), "a click on the {app} tile opened the file browser");
+}
+
+/// What `app`'s tile says it will do on Import (its description).
+fn tile_status(h: &Harness<'static, Option<LauncherUi>>, app: &str) -> Option<String> {
+    h.get_by_role_and_label(egui::accesskit::Role::Button, &format!("{app}: choose a PNG file")).accesskit_node().description()
+}
+
+#[test]
+fn importing_a_pack_by_file_name_sends_it() {
+    use egui::accesskit::Role;
+    let (mut h, sent, _, picked) = import_harness(true);
+    h.run_steps(6);
+    h.get_by_label("Settings").click();
+    h.run_steps(4);
+    h.get_by_label("Import icon pack…").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("Import icon pack…").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::TextInput, "Pack name").click();
+    h.get_by_role_and_label(Role::TextInput, "Pack name").type_text("Neon");
+    h.run_steps(2);
+    choose_file(&mut h, &picked, "PhotoCraft", "C:/icons/photo.png");
+    h.get_by_label("Import").click();
+    h.run_steps(3);
+    assert!(
+        sent.borrow().iter().any(|c| matches!(
+            c,
+            Command::ImportIconPack { pack: None, label, files, .. }
+                if label == "Neon" && files == &[("photocraft".to_string(), "C:/icons/photo.png".to_string())]
+        )),
+        "{:?}",
+        sent.borrow()
+    );
+}
+
+#[test]
+fn the_import_button_needs_the_capability() {
+    let (mut with, _, _, _) = import_harness(true);
+    with.run_steps(6);
+    with.get_by_label("Settings").click();
+    with.run_steps(4);
+    with.get_by_label("Import icon pack…");
+    let (mut h, _, _, _) = import_harness(false);
+    h.run_steps(6);
+    h.get_by_label("Settings").click();
+    h.run_steps(4);
+    h.get_by_label("App icons");
+    assert!(h.query_by_label("Import icon pack…").is_none());
+}
+
+/// Opens Settings, then the icon pack import window.
+fn open_import_window(h: &mut Harness<'static, Option<LauncherUi>>) {
+    h.run_steps(6);
+    h.get_by_label("Settings").click();
+    h.run_steps(4);
+    h.get_by_label("Import icon pack…").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("Import icon pack…").click();
+    h.run_steps(4);
+}
+
+#[derive(Debug)]
+struct Dropped(std::path::PathBuf);
+
+impl egui::DroppedFile for Dropped {
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        Err("the window never reads a dropped file".into())
+    }
+}
+
+#[test]
+fn a_file_dropped_on_a_tile_goes_to_that_app_and_the_tile_says_so() {
+    use egui::accesskit::Role;
+    let (mut h, sent, _, _) = import_harness(true);
+    open_import_window(&mut h);
+    let tile = h.get_by_role_and_label(Role::Button, "VectorCraft: choose a PNG file").rect();
+    h.event(egui::Event::PointerMoved(tile.center()));
+    h.input_mut().hovered_files.push(egui::HoveredFile { path: None, mime: "image/png".into() });
+    h.run_steps(3);
+    h.get_by_label("Drop to use for VectorCraft");
+    h.input_mut().hovered_files.clear();
+    // The file's own name says PhotoCraft; the tile it landed on wins.
+    h.input_mut().dropped_files.push(std::sync::Arc::new(Dropped("C:/icons/photocraft.png".into())));
+    h.run_steps(3);
+    assert_eq!(tile_status(&h, "VectorCraft").as_deref(), Some("Chosen: photocraft.png"));
+    assert_eq!(tile_status(&h, "PhotoCraft").as_deref(), Some("Keeps the app's own icon"));
+    snapshot(&mut h, "icon-import-dropped");
+    h.get_by_role_and_label(Role::TextInput, "Pack name").type_text("Neon");
+    h.run_steps(2);
+    h.get_by_label("Import").click();
+    h.run_steps(3);
+    assert!(sent.borrow().iter().any(
+        |c| matches!(c, Command::ImportIconPack { files, .. } if files == &[("vectorcraft".to_string(), "C:/icons/photocraft.png".to_string())])
+    ));
+}
+
+#[test]
+fn a_refusal_stays_in_the_window_and_a_success_closes_it() {
+    use egui::accesskit::Role;
+    let (mut h, sent, events, picked) = import_harness(true);
+    open_import_window(&mut h);
+    // A name is required: the window says so in its own words and sends nothing.
+    h.get_by_label("Import").click();
+    h.run_steps(3);
+    // Only in the window, a live region of its own: a toast would cover its buttons.
+    assert_eq!(h.query_all_by_label("The pack needs a name.").count(), 1);
+    assert!(h.query_by_role(Role::Alert).is_none());
+    h.get_by_role_and_label(Role::TextInput, "Pack name").click();
+    h.get_by_role_and_label(Role::TextInput, "Pack name").type_text("Neon");
+    h.run_steps(2);
+    choose_file(&mut h, &picked, "PhotoCraft", "C:/icons/p.png");
+    h.get_by_label("Import").click();
+    h.run_steps(3);
+    let request = Some(last_import_request(&sent));
+    events.borrow_mut().push(Event::IconPacksChanged { request, result: Err("photocraft: not a PNG file".into()) });
+    h.run_steps(3);
+    assert_eq!(h.query_all_by_label("photocraft: not a PNG file").count(), 1);
+    assert!(h.query_by_role(Role::Alert).is_none());
+    h.get_by_role_and_label(Role::TextInput, "Pack name");
+    // A second try, and its answer.
+    h.get_by_label("Import").click();
+    h.run_steps(3);
+    let request = Some(last_import_request(&sent));
+    events.borrow_mut().push(Event::IconPacksChanged { request, result: Ok(Some("imported/neon".into())) });
+    h.run_steps(3);
+    assert!(h.query_by_role_and_label(Role::TextInput, "Pack name").is_none(), "the window closes on success");
+    h.get_by_label("Import icon pack…");
+    h.get_by_label("Icon pack saved.");
+}
+
+#[test]
+fn escape_closes_the_window_and_returns_focus_to_its_button() {
+    use egui::accesskit::Role;
+    let (mut h, _, _, _) = import_harness(true);
+    open_import_window(&mut h);
+    assert!(h.get_by_role_and_label(Role::TextInput, "Pack name").is_focused(), "the first field takes focus on open");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(h.query_by_role_and_label(Role::TextInput, "Pack name").is_none());
+    assert!(h.get_by_label("Import icon pack…").is_focused(), "focus returns to the button that opened the window");
+}
+
+#[test]
+fn the_import_window_exposes_its_controls_as_editable_until_it_waits() {
+    use egui::accesskit::Role;
+    let (mut h, _, _, picked) = import_harness(true);
+    open_import_window(&mut h);
+    let name_locked =
+        |h: &Harness<'static, Option<LauncherUi>>| h.get_by_role_and_label(Role::TextInput, "Pack name").accesskit_node().is_read_only_or_disabled();
+    let tiles_off = |h: &Harness<'static, Option<LauncherUi>>| {
+        SUITE
+            .iter()
+            .map(|app| h.get_by_role_and_label(Role::Button, &format!("{}: choose a PNG file", app.name)).accesskit_node().is_disabled())
+            .collect::<Vec<_>>()
+    };
+    let buttons = |h: &Harness<'static, Option<LauncherUi>>| {
+        ["Import", "Cancel"].map(|b| h.get_by_role_and_label(Role::Button, b).accesskit_node().is_disabled())
+    };
+    assert!(!name_locked(&h), "the name takes typing");
+    assert!(tiles_off(&h).iter().all(|off| !off), "every tile opens the file browser");
+    assert_eq!(buttons(&h), [false, false]);
+    assert!(h.query_by_label("Remove pack").is_none(), "a new pack has nothing to remove");
+    // Once the import is sent, the window waits for the answer: its name stops taking typing, its
+    // tiles and its Import button are off, so the state is not told by colour alone.
+    h.get_by_role_and_label(Role::TextInput, "Pack name").click();
+    h.get_by_role_and_label(Role::TextInput, "Pack name").type_text("Neon");
+    h.run_steps(2);
+    choose_file(&mut h, &picked, "PhotoCraft", "C:/icons/photo.png");
+    h.get_by_label("Import").click();
+    h.run_steps(3);
+    h.get_by_label("Saving the icon pack…");
+    assert!(name_locked(&h), "the name takes no typing while the pack is saved");
+    assert!(tiles_off(&h).iter().all(|off| *off), "no tile opens the file browser while the pack is saved");
+    assert_eq!(buttons(&h), [true, false], "Import is off, Cancel stays in reach");
+}
+
+/// Opens the "App icon" submenu in PhotoCraft's More actions menu.
+fn open_app_icon_menu(h: &mut Harness<'static, Option<LauncherUi>>) {
+    h.run_steps(6);
+    h.get_by_label("More actions for PhotoCraft").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("More actions for PhotoCraft").click();
+    h.run_steps(3);
+    h.get_by_label("App icon").click();
+    h.run_steps(3);
+}
+
+/// Closes the menus the last [`open_app_icon_menu`] opened.
+fn close_menus(h: &mut Harness<'static, Option<LauncherUi>>) {
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+}
+
+fn lock_commands(sent: &Rc<RefCell<Vec<Command>>>) -> Vec<Command> {
+    sent.borrow().iter().filter(|c| matches!(c, Command::LockIcon { .. } | Command::UnlockIcon { .. })).cloned().collect()
+}
+
+#[test]
+fn lock_icon_in_the_menu_sends_the_shown_style_and_locks_on_ok() {
+    let (mut h, sent, queue, _) = import_harness(true);
+    let pack = IconStyle::Pack(artcraft_launcher_core::icons::packs_for("photocraft").into_iter().next().expect("PhotoCraft has a pack").id);
+    h.run_steps(4);
+    h.state_mut().as_mut().unwrap().settings.icon_style = pack.clone();
+    open_app_icon_menu(&mut h);
+    assert!(h.query_by_label("Unlock icon").is_none(), "an unlocked app can't be unlocked");
+    h.get_by_label("Lock icon").click();
+    h.run_steps(3);
+    assert_eq!(lock_commands(&sent), [Command::LockIcon { app: "photocraft".into(), style: pack }], "the lock holds the style that was shown");
+
+    // Until the backend answers, the menu offers no second change.
+    open_app_icon_menu(&mut h);
+    assert!(h.query_by_label("Unlock icon").is_none(), "nothing is locked before the answer");
+    assert!(h.get_by_label("Lock icon").accesskit_node().is_disabled(), "the lock entry waits");
+    assert!(h.get_by_label("Default").accesskit_node().is_disabled(), "a style change waits");
+    assert!(h.state().as_ref().unwrap().settings.locked.is_empty(), "the settings change only on the answer");
+    close_menus(&mut h);
+
+    queue.borrow_mut().push(Event::IconLocksChanged { app: "photocraft".into(), result: Ok(()) });
+    h.run_steps(3);
+    assert!(h.state().as_ref().unwrap().settings.locked.contains("photocraft"));
+    open_app_icon_menu(&mut h);
+    assert!(h.query_by_label("Lock icon").is_none());
+    assert!(!h.get_by_label("Unlock icon").accesskit_node().is_disabled());
+    assert!(h.get_by_label("Default").accesskit_node().is_disabled(), "a locked app keeps its icon: the styles are off");
+    h.get_by_label("Unlock icon").click();
+    h.run_steps(3);
+    assert_eq!(lock_commands(&sent).last(), Some(&Command::UnlockIcon { app: "photocraft".into() }));
+    assert!(h.state().as_ref().unwrap().settings.locked.contains("photocraft"), "still locked until the answer");
+    queue.borrow_mut().push(Event::IconLocksChanged { app: "photocraft".into(), result: Ok(()) });
+    h.run_steps(3);
+    assert!(h.state().as_ref().unwrap().settings.locked.is_empty());
+}
+
+#[test]
+fn a_refused_lock_leaves_the_settings_and_tells_why() {
+    let (mut h, sent, queue, _) = import_harness(true);
+    open_app_icon_menu(&mut h);
+    h.get_by_label("Lock icon").click();
+    h.run_steps(3);
+    assert_eq!(lock_commands(&sent).len(), 1);
+    queue.borrow_mut().push(Event::IconLocksChanged { app: "photocraft".into(), result: Err("disk full".into()) });
+    h.run_steps(3);
+    h.get_by_label_contains("disk full");
+    assert!(h.state().as_ref().unwrap().settings.locked.is_empty(), "a refused lock changes nothing");
+    open_app_icon_menu(&mut h);
+    assert!(h.query_by_label("Unlock icon").is_none());
+    assert!(!h.get_by_label("Lock icon").accesskit_node().is_disabled(), "the app can be locked again");
+}
+
+#[test]
+fn a_refused_unlock_leaves_the_lock_and_tells_why() {
+    let (mut h, sent, queue, _) = import_harness(true);
+    h.run_steps(4);
+    lock_in_settings(&mut h, "photocraft", IconStyle::Default);
+    open_app_icon_menu(&mut h);
+    h.get_by_label("Unlock icon").click();
+    h.run_steps(3);
+    assert_eq!(lock_commands(&sent).last(), Some(&Command::UnlockIcon { app: "photocraft".into() }));
+    queue.borrow_mut().push(Event::IconLocksChanged { app: "photocraft".into(), result: Err("disk full".into()) });
+    h.run_steps(3);
+    h.get_by_label_contains("Couldn't unlock the icon of PhotoCraft: disk full");
+    assert!(h.state().as_ref().unwrap().settings.locked.contains("photocraft"), "a refused unlock changes nothing");
+    open_app_icon_menu(&mut h);
+    assert!(!h.get_by_label("Unlock icon").accesskit_node().is_disabled(), "the app can be unlocked again");
+}
+
+#[test]
+fn an_answer_nothing_waits_for_changes_nothing() {
+    let (mut h, _, queue, _) = import_harness(true);
+    h.run_steps(4);
+    queue.borrow_mut().push(Event::IconLocksChanged { app: "photocraft".into(), result: Ok(()) });
+    h.run_steps(3);
+    assert!(h.state().as_ref().unwrap().settings.locked.is_empty());
+}
+
+#[test]
+fn the_lock_entries_need_the_capability() {
+    let (mut h, _, _, _) = import_harness(false);
+    open_app_icon_menu(&mut h);
+    assert!(h.query_by_label("Lock icon").is_none() && h.query_by_label("Unlock icon").is_none());
+    h.get_by_label("Default");
+}
+
+/// Locks `app` (as the backend's answer would) with the icon it shows.
+fn lock_in_settings(h: &mut Harness<'static, Option<LauncherUi>>, app: &str, style: IconStyle) {
+    let settings = &mut h.state_mut().as_mut().unwrap().settings;
+    settings.locked.insert(app.to_string());
+    settings.app_icons.insert(app.to_string(), style);
+}
+
+fn lock_marks(h: &Harness<'static, Option<LauncherUi>>) -> usize {
+    h.query_all_by_role_and_label(egui::accesskit::Role::Image, "Icon locked").count()
+}
+
+#[test]
+fn a_locked_app_shows_the_lock_mark_in_grid_and_table() {
+    let (mut h, _, _, _) = import_harness(true);
+    h.run_steps(6);
+    assert_eq!(lock_marks(&h), 0, "no lock, no mark");
+    lock_in_settings(&mut h, "photocraft", IconStyle::Default);
+    h.run_steps(3);
+    assert_eq!(lock_marks(&h), 1, "the card of the locked app carries one mark");
+    h.get_by_label("Show apps as a table").click();
+    h.run_steps(4);
+    assert_eq!(h.state().as_ref().unwrap().settings.view, ViewMode::Table);
+    assert_eq!(lock_marks(&h), 1, "the row of the locked app carries one mark");
+}
+
+#[test]
+fn a_locked_apps_menu_offers_only_unlock() {
+    let (mut h, _, _, _) = import_harness(true);
+    h.run_steps(4);
+    lock_in_settings(&mut h, "photocraft", IconStyle::Default);
+    open_app_icon_menu(&mut h);
+    assert!(!h.get_by_label("Unlock icon").accesskit_node().is_disabled());
+    assert!(h.query_by_label("Lock icon").is_none());
+    assert!(h.query_by_label("Follow the default").is_none());
+    assert!(h.get_by_label("Default").accesskit_node().is_disabled());
+    for style in IconStyle::all().into_iter().filter(|s| s.pack().is_some()) {
+        let label = artcraft_launcher_ui_egui::icons::icon_style_label(&style);
+        assert!(h.get_by_label(&label).accesskit_node().is_disabled(), "{label} is off while locked");
+    }
+    h.get_by_label("Default").hover();
+    h.run_steps(5);
+    h.get_by_label("Unlock to change");
+}
+
+#[test]
+fn a_locked_pack_entry_says_how_to_change_it() {
+    let (mut h, _, _, _) = import_harness(true);
+    h.run_steps(4);
+    lock_in_settings(&mut h, "photocraft", IconStyle::Default);
+    open_app_icon_menu(&mut h);
+    let pack = IconStyle::all().into_iter().find(|s| s.pack().is_some()).unwrap();
+    let label = artcraft_launcher_ui_egui::icons::icon_style_label(&pack);
+    h.get_by_label(&label).hover();
+    h.run_steps(5);
+    h.get_by_label("Unlock to change");
+}
+
+#[test]
+fn a_lock_without_a_readable_picture_says_so() {
+    let (mut h, _, _, _) = import_harness(true);
+    h.run_steps(4);
+    lock_in_settings(&mut h, "photocraft", IconStyle::Pack(artcraft_launcher_core::icons::LOCKED_PACK.into()));
+    h.run_steps(3);
+    let mark = h.get_by_role_and_label(egui::accesskit::Role::Image, "Icon locked");
+    assert!(mark.accesskit_node().description().is_some_and(|d| d.contains("can't be read")));
+}
+
+#[test]
+fn a_readable_lock_has_no_broken_note() {
+    let (mut h, _, _, _) = import_harness(true);
+    h.run_steps(4);
+    lock_in_settings(&mut h, "photocraft", IconStyle::Default);
+    h.run_steps(3);
+    let mark = h.get_by_role_and_label(egui::accesskit::Role::Image, "Icon locked");
+    assert!(mark.accesskit_node().description().is_none_or(|d| !d.contains("can't be read")));
+}
+
+#[test]
+fn a_locked_app_without_packs_keeps_its_unlock_entry() {
+    let (mut h, _, _, _) = import_harness(true);
+    h.run_steps(4);
+    lock_in_settings(&mut h, "wordcraft", IconStyle::Default);
+    h.run_steps(6);
+    h.get_by_label("More actions for WordCraft").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("More actions for WordCraft").click();
+    h.run_steps(3);
+    h.get_by_label("App icon").click();
+    h.run_steps(3);
+    assert!(!h.get_by_label("Unlock icon").accesskit_node().is_disabled());
+}
+
+/// A window that can't lock icons offers the "App icon" menu only to the apps a pack was drawn
+/// for, as before the locks: a saved lock of an app without packs adds no menu of dead entries.
+#[test]
+fn without_the_capability_a_locked_app_without_packs_has_no_icon_menu() {
+    let (mut h, _, _, _) = import_harness(false);
+    h.run_steps(4);
+    lock_in_settings(&mut h, "wordcraft", IconStyle::Default);
+    h.run_steps(6);
+    h.get_by_label("More actions for WordCraft").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("More actions for WordCraft").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("App icon").is_none(), "no menu without the capability");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    h.get_by_label("More actions for PhotoCraft").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("More actions for PhotoCraft").click();
+    h.run_steps(3);
+    h.get_by_label("App icon").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Lock icon").is_none() && h.query_by_label("Unlock icon").is_none());
 }
 
 #[test]

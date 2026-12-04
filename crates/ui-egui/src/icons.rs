@@ -1,12 +1,107 @@
-//! Bundled images: each Craft App's icon and the launcher's own.
+//! Bundled images: each Craft App's icon (in the style the user picked) and the launcher's own.
 
+use std::borrow::Cow;
+use std::collections::HashSet;
+use std::sync::{Mutex, PoisonError};
+
+use artcraft_launcher_core::icons::PngBytes;
+use artcraft_launcher_core::{IconStyle, icons};
 use egui::ImageSource;
 
-/// The 128 px icon of a Craft App ([`catalog::app_icon_png`](artcraft_launcher_core::catalog::app_icon_png)).
-pub fn app(id: &str) -> Option<ImageSource<'static>> {
+/// A Craft App's icon: [`IconStyle::Default`] is the app's own 128 px icon
+/// ([`catalog::app_icon_png`](artcraft_launcher_core::catalog::app_icon_png)), a pack is the bundled
+/// artwork `assets/app-icons/alternate_icons/` holds or the PNGs the user imported. The URI carries
+/// the registry's generation, so replacing an imported pack never shows its old pictures.
+pub fn app(id: &str, style: &IconStyle) -> Option<ImageSource<'static>> {
+    let Some(pack) = style.pack() else { return own(id) };
+    // The generation first: a change that lands between the two reads then leaves an old picture
+    // under an old address, never an old picture under a new one.
+    let generation = icons::generation();
+    let art = icons::artwork(id, pack)?;
+    let bytes = match art.png {
+        PngBytes::Static(png) => egui::load::Bytes::Static(png),
+        PngBytes::Shared(png) => egui::load::Bytes::Shared(png),
+    };
+    let uri = pack_uri(pack, id, generation);
+    note_image(pack, generation, &uri);
+    Some(ImageSource::Bytes { uri: uri.into(), bytes })
+}
+
+/// What the UI keeps in the egui context for an imported pack's pictures, by the registry
+/// generation that made it.
+#[derive(PartialEq, Eq, Hash)]
+enum Shown {
+    /// An image address, its decoded texture cached by the image loaders.
+    Image(String),
+    /// The key of a grey copy in the context's data.
+    Grey(egui::Id),
+}
+
+static SHOWN: Mutex<Option<HashSet<(u64, Shown)>>> = Mutex::new(None);
+
+/// Records the address of a picture that changes at run time, so the next generation forgets it.
+fn note_image(pack: &str, generation: u64, uri: &str) {
+    if icons::changes_at_run_time(pack) {
+        note_shown(generation, Shown::Image(uri.to_string()));
+    }
+}
+
+/// The generation a grey copy's key carries: only for a pack whose pictures change at run time.
+fn grey_generation(pack: Option<&str>, generation: u64) -> Option<u64> {
+    pack.filter(|pack| icons::changes_at_run_time(pack)).map(|_| generation)
+}
+
+fn note_shown(generation: u64, what: Shown) {
+    SHOWN.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert_with(HashSet::new).insert((generation, what));
+}
+
+/// Frees the pictures of imported packs that an earlier registry generation made. Each change of
+/// the registry gives new addresses and keys, so the old ones are never asked for again.
+pub fn forget_stale_imported(ctx: &egui::Context) {
+    let current = icons::generation();
+    let stale: Vec<_> = {
+        let mut shown = SHOWN.lock().unwrap_or_else(PoisonError::into_inner);
+        let (stale, kept): (HashSet<_>, HashSet<_>) =
+            shown.take().unwrap_or_default().into_iter().partition(|(generation, _)| *generation != current);
+        *shown = Some(kept);
+        stale.into_iter().collect()
+    };
+    for (_, what) in stale {
+        match what {
+            Shown::Image(uri) => ctx.forget_image(&uri),
+            Shown::Grey(key) => ctx.data_mut(|d| {
+                d.remove::<egui::TextureHandle>(key);
+            }),
+        }
+    }
+}
+
+/// The image URI of an app's picture in a pack. Only an imported pack's pictures can change under
+/// one id (see `icons::changes_at_run_time`), so only its URI carries the registry's generation;
+/// the bundled packs' textures stay loaded when an import or a lock bumps it.
+fn pack_uri(pack: &str, id: &str, generation: u64) -> String {
+    if icons::changes_at_run_time(pack) {
+        format!("bytes://app-icons/{pack}/{id}.png?v={generation}")
+    } else {
+        format!("bytes://app-icons/{pack}/{id}.png")
+    }
+}
+
+/// The app's own icon, as its release ships it.
+fn own(id: &str) -> Option<ImageSource<'static>> {
     let png = artcraft_launcher_core::catalog::app_icon_png(id)?;
     let revision = icon_revision(id);
     Some(ImageSource::Bytes { uri: format!("bytes://app-icons/{id}/{revision}.png").into(), bytes: png.into() })
+}
+
+/// The label of an icon style, in the language the UI is drawn in: `Default`, or a bundled pack's
+/// English label from `packs.tsv`, translated like any other string. An imported pack's label is
+/// shown as the user typed it.
+pub fn icon_style_label(style: &IconStyle) -> Cow<'static, str> {
+    let Some((pack, label)) = style.pack().and_then(|pack| Some((pack, icons::label(pack)?))) else {
+        return Cow::Borrowed(crate::i18n::t("Default"));
+    };
+    if icons::is_imported(pack) { label } else { Cow::Owned(crate::i18n::t(&label).to_string()) }
 }
 
 fn icon_revision(id: &str) -> &'static str {
@@ -27,13 +122,14 @@ pub(crate) fn set_custom(ctx: &egui::Context, id: &str, image: Option<egui::Colo
     }
 }
 
-/// A Craft App's icon: in colour, or in greys for an app that is not installed. The grey copy is
-/// made once per app from the same bundled picture and kept in the context.
-pub fn app_image(ctx: &egui::Context, id: &str, in_colour: bool) -> Option<egui::Image<'static>> {
+/// A Craft App's icon in `style`: in colour, or in greys for an app that is not installed. A
+/// custom icon set in the launcher comes before the style. The grey copy is made once per app and
+/// style from the same bundled picture and kept in the context.
+pub fn app_image(ctx: &egui::Context, id: &str, style: &IconStyle, in_colour: bool) -> Option<egui::Image<'static>> {
     if let Some(custom) = custom(ctx, id) {
         return Some(egui::Image::new(&custom));
     }
-    let colour = app(id).map(egui::Image::new);
+    let colour = app(id, style).map(egui::Image::new);
     if in_colour {
         return colour;
     }
@@ -42,11 +138,17 @@ pub fn app_image(ctx: &egui::Context, id: &str, in_colour: bool) -> Option<egui:
     if let Some(colour) = &colour {
         let _ = colour.load_for_size(ctx, egui::Vec2::splat(64.0));
     }
-    let key = egui::Id::unique(("grey-app-icon", id, icon_revision(id)));
+    // Only an imported pack's or a lock's pictures change under one id, so only its key carries the
+    // generation: an import does not decode the bundled packs' grey textures again.
+    let generation = grey_generation(style.pack(), icons::generation());
+    let key = egui::Id::unique(("grey-app-icon", id, style.pack(), generation, icon_revision(id)));
+    if let Some(generation) = generation {
+        note_shown(generation, Shown::Grey(key));
+    }
     if let Some(texture) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(key)) {
         return Some(egui::Image::new(&texture));
     }
-    let ImageSource::Bytes { bytes, .. } = app(id)? else { return None };
+    let ImageSource::Bytes { bytes, .. } = app(id, style)? else { return None };
     let picture = image::load_from_memory(bytes.as_ref()).ok()?.to_rgba8();
     let size = [picture.width() as usize, picture.height() as usize];
     let mut pixels = picture.into_raw();
@@ -182,7 +284,8 @@ fn nightly_app(id: &str) -> Option<ImageSource<'static>> {
         "materialcraft" => egui::include_image!("../../../assets/nightly-icons/materialcraft.png"),
         "craft-anything" => egui::include_image!("../../../assets/nightly-icons/craft-anything.png"),
         artcraft_launcher_core::catalog::LAUNCHER_ID => egui::include_image!("../../../assets/nightly-icons/artcraft-launcher.png"),
-        _ => return app(id),
+        // Developer Builds keep their own artwork: the icon styles are for the stable apps.
+        _ => return app(id, &IconStyle::Default),
     })
 }
 
@@ -196,7 +299,8 @@ pub(crate) fn nightly_icon(ui: &mut egui::Ui, id: &str, name: &str, size: f32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{desaturate, nightly_app, nightly_icon_revision};
+    use super::{SHOWN, Shown, desaturate, forget_stale_imported, grey_generation, nightly_app, nightly_icon_revision, note_image, pack_uri};
+    use artcraft_launcher_core::LOCKED_PACK;
 
     #[test]
     fn nightly_icon_falls_back_to_bundled_or_app_icon_when_unactivated() {
@@ -215,5 +319,37 @@ mod tests {
         assert_eq!([px[3], px[7], px[11]], [200, 17, 255]);
         // Pure red is darker than pure white and pure grey stays put.
         assert!(px[0] < 255 && px[8] == 10);
+    }
+
+    #[test]
+    fn only_an_imported_packs_picture_changes_its_address_with_the_generation() {
+        assert_eq!(pack_uri("initial-icons/dark", "photocraft", 1), pack_uri("initial-icons/dark", "photocraft", 2));
+        assert_ne!(pack_uri("imported/neon", "photocraft", 1), pack_uri("imported/neon", "photocraft", 2));
+    }
+    #[test]
+    fn a_locked_picture_gets_a_new_uri_after_a_change() {
+        assert_ne!(pack_uri(LOCKED_PACK, "photocraft", 1), pack_uri(LOCKED_PACK, "photocraft", 2));
+    }
+    #[test]
+    fn a_locked_picture_is_noted_and_forgotten_with_its_generation() {
+        // A generation the process-wide registry never reaches, so it is always stale.
+        let stale = u64::MAX;
+        let uri = pack_uri(LOCKED_PACK, "photocraft", stale);
+        note_image(LOCKED_PACK, stale, &uri);
+        let noted = |uri: &str| SHOWN.lock().unwrap().as_ref().is_some_and(|set| set.contains(&(stale, Shown::Image(uri.to_string()))));
+        assert!(noted(&uri));
+        forget_stale_imported(&egui::Context::default());
+        assert!(!noted(&uri));
+        // A bundled pack's picture never changes, so nothing is noted for it.
+        let bundled = pack_uri("initial-icons/dark", "photocraft", stale);
+        note_image("initial-icons/dark", stale, &bundled);
+        assert!(!noted(&bundled));
+    }
+
+    #[test]
+    fn a_locked_grey_copy_gets_a_new_key_after_a_change() {
+        assert_ne!(grey_generation(Some(LOCKED_PACK), 1), grey_generation(Some(LOCKED_PACK), 2));
+        assert_eq!(grey_generation(Some("initial-icons/dark"), 1), grey_generation(Some("initial-icons/dark"), 2));
+        assert_eq!(grey_generation(None, 1), None);
     }
 }
