@@ -1223,25 +1223,30 @@ impl LauncherUi {
         }
 
         // The bars' separator lines are the hairlines under the header and over the footer.
-        egui::Panel::top("header")
+        let header_has_search = egui::Panel::top("header")
             .frame(egui::Frame::new().fill(tokens.top_bar))
             .exact_size(crate::views::header_height(&ctx))
             .resizable(false)
-            .show(ui, |ui| self.header(ui, host.title_bar()));
+            .show(ui, |ui| self.header(ui, host.title_bar()))
+            .inner;
         let footer_padding = if self.nightly.active && ui.available_width() < 360.0 { 8 } else { 20 };
         // The footer (links, and check status while checking) stays at every width. 7a086ee hid it
         // on the wide layout outside Nightly and checks, so it only flashed up during a refresh;
         // Jeremy wants it kept (03/12), a departure from the v1.0 "no bottom bar on Ready" mockups.
-        let footer = egui::Panel::bottom("footer")
-            .frame(egui::Frame::new().fill(tokens.bg).inner_margin(egui::Margin::symmetric(footer_padding, 0)))
-            .exact_size(crate::views::FOOTER_H)
-            .resizable(false)
-            .show(ui, |ui| self.footer(ui))
-            .inner;
+        let footer = (!matches!(self.dialog, Some(Dialog::Settings)))
+            .then(|| {
+                egui::Panel::bottom("footer")
+                    .frame(egui::Frame::new().fill(tokens.bg).inner_margin(egui::Margin::symmetric(footer_padding, 0)))
+                    .exact_size(crate::views::FOOTER_H)
+                    .resizable(false)
+                    .show(ui, |ui| self.footer(ui))
+                    .inner
+            })
+            .flatten();
         egui::CentralPanel::default().frame(egui::Frame::new().fill(tokens.bg)).show(ui, |ui| {
             let room = ui.available_rect_before_wrap();
             let layout = crate::catalog_layout::CatalogLayout::new(room.width(), self.settings.icon_size);
-            let settings_page = crate::views::wide_header(&ctx) && matches!(self.dialog, Some(Dialog::Settings));
+            let settings_page = matches!(self.dialog, Some(Dialog::Settings));
             let width = if settings_page { layout.rail.min(1360.0) } else { layout.rail };
             let rail = egui::Rect::from_center_size(room.center(), egui::vec2(width, room.height()));
             ui.scope_builder(egui::UiBuilder::new().max_rect(rail), |ui| {
@@ -1253,23 +1258,36 @@ impl LauncherUi {
                     }
                     return;
                 }
+                if !header_has_search {
+                    let top = if self.nightly.active { 8 } else { 16 };
+                    egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top, bottom: 0 }).show(ui, |ui| {
+                        self.apps_search(ui, ui.available_width());
+                    });
+                }
                 // The Pre-Release channel has its own page; Apps and Fonts belong to Stable.
                 if self.nightly.active {
                     #[cfg(not(target_arch = "wasm32"))]
                     self.fonts.hidden();
-                    egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top: 24, bottom: 0 }).show(ui, |ui| {
-                        ui.add_space(12.0);
+                    // The stacked search already separates the page from the header.
+                    // Avoid adding the desktop page's full top gap below it in short windows.
+                    let top = if header_has_search { 24 } else { 8 };
+                    egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top, bottom: 0 }).show(ui, |ui| {
+                        if header_has_search {
+                            ui.add_space(12.0);
+                        }
                         self.nightly_page(ui);
                     });
                     return;
                 }
-                let library_page = self.page != Page::Apps && crate::views::wide_header(ui.ctx());
+                let library_page = self.page != Page::Apps;
                 if !library_page {
-                    egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top: 24, bottom: 0 }).show(ui, |ui| self.toolbar(ui));
+                    let top = if header_has_search { 24 } else { 12 };
+                    egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top, bottom: 0 }).show(ui, |ui| self.toolbar(ui));
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 if self.page == Page::Fonts {
-                    egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top: 24, bottom: 0 }).show(ui, |ui| {
+                    let top = if header_has_search { 24 } else { 12 };
+                    egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top, bottom: 0 }).show(ui, |ui| {
                         let language = drawable_lang(&self.settings.language, self.cjk_font).code();
                         self.fonts.ui(ui, &self.framework.host, &mut self.settings.fonts, language);
                     });
@@ -1277,7 +1295,7 @@ impl LauncherUi {
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 self.fonts.hidden();
-                ui.add_space(if library_page { 24.0 } else { 18.0 });
+                ui.add_space(if library_page { if header_has_search { 24.0 } else { 12.0 } } else { 18.0 });
                 if self.page == Page::Extensions && self.flags.extensions {
                     self.extensions.show(ui, self.backend.as_ref());
                 } else {
@@ -1287,7 +1305,11 @@ impl LauncherUi {
         });
         // Draw the popup over the page but let any modal that opened this frame take precedence.
         self.nightly_check_details_popup(&ctx, footer);
-        self.details_drawer(&ctx);
+        if matches!(self.dialog, Some(Dialog::Settings)) {
+            self.detail_zoom = false;
+        } else {
+            self.details_drawer(&ctx);
+        }
         self.dialogs(&ctx, host);
         self.nightly_consent_modal(&ctx);
         self.flush_actions();
@@ -2200,6 +2222,8 @@ mod tests {
         h.run_steps(2);
         {
             let launcher = h.state_mut().as_mut().expect("harness state");
+            #[cfg(not(target_arch = "wasm32"))]
+            launcher.preview_font_library(Vec::new());
             launcher.search = "craft".into();
             launcher.search_open = true;
         }

@@ -154,6 +154,22 @@ fn fonts_page(h: &mut Harness<'_, Option<LauncherUi>>) {
     assert_eq!(h.state().as_ref().map(LauncherUi::page), Some(Page::Fonts));
 }
 
+fn fonts_table(h: &mut Harness<'_, Option<LauncherUi>>) {
+    fonts_page(h);
+    click(h, "Table");
+}
+
+fn open_font_settings(h: &mut Harness<'_, Option<LauncherUi>>) {
+    click(h, "Settings");
+    // Two "Fonts" buttons exist: the top-bar page tab and the Settings sidebar category.
+    // The Settings sidebar category sits lower than the 62 px top bar.
+    h.get_all_by_role_and_label(Role::Button, "Fonts")
+        .find(|n| n.rect().top() > 62.0)
+        .unwrap_or_else(|| panic!("no Fonts Settings category"))
+        .click();
+    settle(h);
+}
+
 fn results(h: &Harness<'_, Option<LauncherUi>>) -> Vec<String> {
     h.state().as_ref().and_then(|l| l.fonts_panel()).map(|p| p.results()).unwrap_or_default()
 }
@@ -163,11 +179,14 @@ fn the_page_toggle_switches_between_apps_and_fonts() {
     let (mut h, _) = launcher("page-toggle", "en");
     assert_eq!(h.state().as_ref().map(LauncherUi::page), Some(Page::Apps));
     assert!(h.state().as_ref().and_then(|l| l.fonts_panel()).is_none(), "the panel is built when the page first shows");
-    assert!(h.query_by_label("Show apps as cards").is_some());
+    assert!(h.query_by_label("View").is_some());
     fonts_page(&mut h);
-    // The apps' controls give way to the panel's own.
-    assert!(h.query_by_label("Show apps as cards").is_none());
+    // The redesigned font grid renders below 1200 px, and apps' toolbar controls give way.
+    assert!(h.query_by_label("View").is_none());
     assert!(h.query_by_label("Check for updates").is_none());
+    assert!(h.query_by_label("All fonts").is_some());
+    // Switching to Table opens the full library panel.
+    click(&mut h, "Table");
     // The page starts on sans-serif families in the system language: choosing all categories adds families.
     let filtered = results(&h).len();
     assert!(filtered > 100);
@@ -179,7 +198,7 @@ fn the_page_toggle_switches_between_apps_and_fonts() {
     h.get_by_role_and_label(Role::Button, "Apps").click();
     settle(&mut h);
     assert_eq!(h.state().as_ref().map(LauncherUi::page), Some(Page::Apps));
-    assert!(h.query_by_label("Show apps as cards").is_some());
+    assert!(h.query_by_label("View").is_some());
     assert!(h.query_by_label("Check for updates").is_some());
 }
 
@@ -187,7 +206,7 @@ fn the_page_toggle_switches_between_apps_and_fonts() {
 fn font_downloads_are_switched_in_settings() {
     let (mut h, store) = launcher("settings", "en");
     settle(&mut h);
-    click(&mut h, "Settings");
+    open_font_settings(&mut h);
     let switch = || "Allow font downloads";
     assert!(!craft_font_manager::store::Installer::downloads_allowed(&*store));
     click(&mut h, switch());
@@ -200,12 +219,13 @@ fn font_downloads_are_switched_in_settings() {
 fn sources_are_added_in_settings() {
     let (mut h, store) = launcher("sources", "en");
     craft_font_manager::store::Installer::allow_downloads(&*store, true).unwrap();
-    fonts_page(&mut h);
+    fonts_table(&mut h);
     let before = results(&h).len();
-    click(&mut h, "Settings");
+    open_font_settings(&mut h);
     add_source(&mut h);
-    assert_eq!(results(&h).len(), before + 1);
     assert!(h.query_all_by_label("Not curated").next().is_some());
+    click(&mut h, "Done");
+    assert_eq!(results(&h).len(), before + 1);
 }
 
 #[test]
@@ -216,14 +236,18 @@ fn preview_settings_are_set_in_settings() {
         h.query_all(By::new().predicate(|n| n.value().or(n.label()).is_some_and(|l| l.contains("Couldn't use this server")))).next().is_some()
     };
     settle(&mut h);
-    click(&mut h, "Settings");
+    open_font_settings(&mut h);
     assert_eq!(service(), None, "the fake store has no default server");
 
     // The server field is collapsed under "Advanced".
     assert!(h.query_all_by_label("Font preview server").next().is_none(), "the server field starts collapsed");
     assert!(h.query_all_by_label("Show font previews").next().is_some(), "the previews switch stays visible");
-    // The Fonts box can be below the dialog's fold, where a click wouldn't land.
-    h.get_by_label("Advanced").click_accesskit();
+    // Pick the collapsing header inside the Fonts pane, not the sidebar "Advanced" category.
+    let preview_x = h.get_by_role_and_label(Role::Switch, "Show font previews").rect().left();
+    h.get_all_by_label("Advanced")
+        .find(|n| n.rect().left() >= preview_x - 8.0)
+        .unwrap_or_else(|| panic!("no Font preview Advanced header"))
+        .click_accesskit();
     settle(&mut h);
     let field = "Font preview server";
     h.get_by_role_and_label(Role::TextInput, field).focus();

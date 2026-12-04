@@ -8,18 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use egui::{Color32, CornerRadius, Galley, Rect, Response, RichText, Sense, Stroke, Ui, vec2};
 
-use crate::model::Tone;
 use crate::theme::{self, Tokens};
-
-pub fn tone_color(t: &Tokens, tone: Tone) -> Color32 {
-    match tone {
-        Tone::Good => t.good,
-        Tone::Warn => t.warn,
-        Tone::Info => t.accent_ink,
-        Tone::Neutral => t.muted,
-        Tone::Faint => t.faint,
-    }
-}
 
 /// Whether the Georgian face in use draws Mtavruli (U+1C90–U+1CBF), the capitals Unicode maps
 /// Georgian letters to. Set when the face loads; until then, and without one, Georgian stays as
@@ -153,7 +142,7 @@ pub fn nav_icon(ui: &mut Ui, icon: egui::ImageSource<'static>, tip: &str, height
 
 pub(crate) fn nav_icon_joined(ui: &mut Ui, icon: egui::ImageSource<'static>, tip: &str, height: f32, busy: bool, joined_left: bool) -> Response {
     let t = Tokens::get(ui.ctx());
-    let joined = crate::views::wide_header(ui.ctx()) && height == 40.0;
+    let joined = ui.ctx().content_rect().width() >= 1200.0 && height == 40.0;
     let size = if joined { vec2(36.0, 36.0) } else { vec2(height, height) };
     if joined && joined_left {
         ui.add_space(-JOINED_OVERLAP);
@@ -500,7 +489,7 @@ pub enum Kind {
 }
 
 /// A button's label, laid out: [`button`] paints it, [`button_width`] measures it.
-fn button_label(ui: &Ui, text: &str) -> Arc<Galley> {
+pub(crate) fn button_label(ui: &Ui, text: &str) -> Arc<Galley> {
     ui.painter().layout_no_wrap(text.to_owned(), egui::FontId::new(theme::BUTTON_SIZE, theme::semibold()), Tokens::get(ui.ctx()).ink)
 }
 
@@ -755,7 +744,8 @@ fn paint_cell<T: PartialEq + Copy>(
     let size = if let Some(minimum) = minimum {
         vec2((content + 24.0).max(minimum.x), minimum.y)
     } else {
-        vec2(content + if crate::views::wide_header(ui.ctx()) { 54.0 } else { 24.0 }, theme::CONTROL_H)
+        let pad = if ui.ctx().content_rect().width() >= 1024.0 { 54.0 } else { 24.0 };
+        vec2(content + pad, theme::CONTROL_H)
     };
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     if on && focus_selected {

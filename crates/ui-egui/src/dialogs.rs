@@ -21,19 +21,20 @@ impl LauncherUi {
             self.alert_popup(ctx);
             return;
         };
-        // Opening the settings dialog (fresh): ask for current local-service state.
-        if matches!(dialog, Dialog::Settings) && !self.mcp_requested {
-            self.act_command(Command::McpState);
-            self.mcp_requested = true;
-        }
-        if matches!(dialog, Dialog::Settings) && crate::views::wide_header(ctx) {
+        // Opening Settings (fresh): ask for current local-service state.
+        // Settings always renders in-page (`settings_categories`), never as a modal dialog.
+        if matches!(dialog, Dialog::Settings) {
+            if !self.mcp_requested {
+                self.act_command(Command::McpState);
+                self.mcp_requested = true;
+            }
             return;
         }
         let t = Tokens::get(ctx);
         // An area is laid out in the size it had last frame, so dialogs can't share one id: the
-        // uninstall prompt would open as tall as Settings and never shrink (#88).
+        // uninstall prompt would open as tall as Release Notes and never shrink (#88).
         // The large dialogs run their header to the card's edges; the small prompts keep a margin.
-        let large = matches!(dialog, Dialog::Settings | Dialog::Notes(_));
+        let large = matches!(dialog, Dialog::Notes(_));
         let modal = crate::sheet::modal(egui::Id::unique("dialog").with(dialog.key())).frame(if large {
             crate::sheet::frame(&t)
         } else {
@@ -49,7 +50,7 @@ impl LauncherUi {
             Dialog::GoBackFallback { app, installed, chosen, fallback } => {
                 modal.show(ctx, |ui| close = self.go_back_fallback_dialog(ui, app, installed, chosen, fallback))
             }
-            Dialog::Settings => modal.show(ctx, |ui| close = self.settings_dialog(ui, host)),
+            Dialog::Settings => return,
             Dialog::LauncherUpdate(r) => modal.show(ctx, |ui| close = self.launcher_update_dialog(ui, r)),
             Dialog::Versions(id) => modal.show(ctx, |ui| close = self.version_dialog(ui, id)),
             Dialog::LaunchFlags { app, flags } => modal.show(ctx, |ui| close = self.launch_flags_dialog(ui, app, flags)),
