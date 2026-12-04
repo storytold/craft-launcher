@@ -185,11 +185,15 @@ RISC-V (riscv64): `artcraft-launcher-<ver>-linux-riscv64.{deb,rpm,tar.gz}`, buil
 
 The tray icon uses the StatusNotifierItem standard: KDE, Xfce, Cinnamon and most other desktops show it; on GNOME install the AppIndicator extension.
 
-**FreeBSD** (14, x86_64)
+**FreeBSD** (15.1+, x86_64 and aarch64)
+
+Prebuilt FreeBSD archives require FreeBSD 15.1 or later. They are built against
+FreeBSD 15.1-STABLE; older FreeBSD releases are not supported by these binaries.
 
 | File | What it is |
 |---|---|
 | `artcraft-launcher-<ver>-freebsd-x86_64.tar.gz` | A tree laid out like `/usr/local` |
+| `artcraft-launcher-<ver>-freebsd-aarch64.tar.gz` | A tree laid out like `/usr/local` (ARM64) |
 
 ```sh
 pkg install libxkbcommon wayland libX11 libXcursor libXrandr libXi libxcb mesa-libs vulkan-loader fontconfig freetype2
