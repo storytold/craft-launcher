@@ -3,11 +3,22 @@
 //!
 //! Invariants: nothing is drawn that has no content; dates come from `views::date_text`.
 
+use artcraft_launcher_core::catalog::AppKind;
 use artcraft_launcher_core::status::AppStatus;
+use artcraft_launcher_core::{CraftApp, Os, PackageKind};
 use egui::{Color32, FontId, Ui};
 
-use crate::i18n::fmt;
+use crate::i18n::{current, fmt, tr_ctx};
 use crate::model::AppEntry;
+
+/// Whether a community app can be opened but cannot be installed by the launcher on macOS.
+pub(crate) fn macos_launch_only(app: &CraftApp) -> bool {
+    app.kind == AppKind::Community && app.runs_on(Os::MacOs) && !app.installs(PackageKind::Dmg)
+}
+
+pub(crate) fn macos_launch_only_label() -> &'static str {
+    tr_ctx(current(), "platforms", "macOS: launch-only")
+}
 
 /// Keep the localized publisher credit one accessible label, with emphasis on the name.
 pub(crate) fn byline(publisher: &str, t: &crate::theme::Tokens) -> egui::text::LayoutJob {

@@ -1121,6 +1121,11 @@ impl LauncherUi {
             };
             let height = if wide_header(ui.ctx()) { height } else { height + 32.0 };
             let height = if self.settings.compact_density { height - 12.0 } else { height };
+            let height = if row.iter().any(|id| self.entry(id).is_some_and(|entry| crate::card_parts::macos_launch_only(entry.app))) {
+                height + 24.0
+            } else {
+                height
+            };
             let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
             for (column, id) in row.iter().enumerate() {
                 let min = area.min + vec2(column as f32 * (card_w + layout.gap), 0.0);
@@ -1203,6 +1208,10 @@ impl LauncherUi {
             t.muted,
             if compact || entry.installed.is_some() { 1 } else { 2 },
         );
+        if crate::card_parts::macos_launch_only(app) {
+            let note = crate::card_parts::macos_launch_only_label();
+            identity.add(egui::Label::new(RichText::new(note).size(12.5).color(t.muted)).truncate()).on_hover_text(note);
+        }
         let byline = crate::card_parts::byline(app.publisher, &t);
         if !compact && entry.installed.is_some() {
             let meta_rect = Rect::from_min_size(

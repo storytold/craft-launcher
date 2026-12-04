@@ -244,6 +244,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn commitcraft_has_community_identity_and_a_launcher_icon() {
+        let app = CraftApp::by_id("commitcraft").expect("CommitCraft is bundled");
+        assert_eq!(app.kind, AppKind::Community);
+        assert_eq!(app.repo, "srt8hellcat2-ui/commitcraft");
+        assert!(app.runs_on(crate::Os::MacOs));
+        assert!(!app.installs(crate::PackageKind::Dmg));
+        assert_eq!(app.tagline, "Visual Git for creatives — see your art's history");
+        let icon = app_icon_png(app.id).expect("CommitCraft icon is bundled");
+        assert_eq!(&icon[16..24], &[0, 0, 0, 128, 0, 0, 0, 128]);
+        let details = crate::details::AppDetails::by_id(app.id).expect("CommitCraft details are bundled");
+        assert!(details.about.contains("Apache-2.0"));
+    }
+
     /// Every official app in the signed catalog uses the separate Nightly channel, while
     /// community apps keep the ordinary version picker. Also cross-check against the checked-in
     /// `craft-nightly-registry/v1` fixture copied from `storytold/craft-common-actions`.
