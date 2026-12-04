@@ -4470,6 +4470,9 @@ fn the_compact_details_bar_keeps_primary_actions_while_scrolled() {
         let (mut h, _) = harness_with(ev, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
         h.set_size(egui::vec2(1180.0, 1200.0));
         h.run_steps(8);
+        // Without an installed copy, PhotoCraft moves down the catalog's Installed sort.
+        h.get_by_label("PhotoCraft details").scroll_to_me();
+        h.run_steps(8);
         h.get_by_label("PhotoCraft details").click();
         h.run_steps(30);
         let frame = details_frame(&h);
