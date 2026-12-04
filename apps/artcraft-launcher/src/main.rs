@@ -17,6 +17,7 @@ mod spaces;
 #[cfg(target_os = "linux")]
 mod system_theme;
 mod tray;
+mod window_state;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -35,6 +36,7 @@ use eframe::wgpu::rwh::{HasDisplayHandle, RawDisplayHandle};
 
 const APP_ID: &str = "ai.storyteller.artcraft-launcher";
 const SETTINGS_KEY: &str = "settings";
+const MIN_WINDOW_SIZE: [f32; 2] = [720.0, 500.0];
 
 type Wake = Arc<OnceLock<Box<dyn Fn() + Send + Sync>>>;
 
@@ -161,6 +163,13 @@ fn main() -> ExitCode {
     let _ = motion::reduced();
 
     let backend_waker = waker.clone();
+    if let Some(path) = settings_path.as_deref() {
+        match settings_file::discard_invalid_window(path) {
+            Ok(true) => log::warn!("discarded invalid persisted window geometry; starting with the default window size"),
+            Ok(false) => {}
+            Err(e) => log::warn!("couldn't repair persisted window geometry: {e}"),
+        }
+    }
     let mut launcher = Launcher::new(Box::new(NativeBackend::new(move || backend_waker.wake())), starts, settings_path.clone());
     #[cfg(target_os = "linux")]
     {
@@ -253,7 +262,7 @@ fn native_options(hidden: bool, backends: Option<eframe::wgpu::Backends>) -> efr
         .with_title("ArtCraft Launcher")
         .with_app_id(APP_ID)
         .with_inner_size([1120.0, 760.0])
-        .with_min_inner_size([720.0, 500.0])
+        .with_min_inner_size(MIN_WINDOW_SIZE)
         .with_visible(!hidden);
     // The header is the title bar (see `DesktopHost::title_bar`).
     viewport = if cfg!(target_os = "macos") {
@@ -1093,6 +1102,7 @@ struct Shell<'a> {
     /// the Dock, Finder, or ⌘Tab externally unhides the app and updates this state for tray toggles.
     visible: bool,
     quitting: bool,
+    window_state: window_state::WindowState,
     #[cfg(target_os = "macos")]
     /// Whether this process hid the app and should show its window after a system reopen.
     app_hidden_by_launcher: bool,
@@ -1123,6 +1133,7 @@ impl<'a> Shell<'a> {
             window_hides,
             visible: true,
             quitting: false,
+            window_state: window_state::WindowState::new(cc.storage),
             #[cfg(target_os = "macos")]
             app_hidden_by_launcher: false,
             #[cfg(target_os = "macos")]
@@ -1224,7 +1235,10 @@ impl<'a> Shell<'a> {
 
 impl eframe::App for Shell<'_> {
     /// Processes launcher requests, close requests, and macOS system-unhide state each frame.
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        // eframe saves the native window (even if minimized) before calling App::save.
+        // Remember only sane, visible geometry so save() can replace that snapshot.
+        self.window_state.record(frame, ctx, self.visible);
         let requests = self.launcher.tick(ctx);
         #[cfg(target_os = "macos")]
         self.sync_tray_visibility();
@@ -1291,6 +1305,7 @@ impl eframe::App for Shell<'_> {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, SETTINGS_KEY, &self.launcher.ui.settings);
+        self.window_state.save(storage);
     }
 
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
@@ -1613,6 +1628,7 @@ mod tests {
             window_hides: false,
             visible: true,
             quitting: false,
+            window_state: window_state::WindowState::default(),
             #[cfg(target_os = "macos")]
             app_hidden_by_launcher: false,
             #[cfg(target_os = "macos")]
@@ -1634,6 +1650,7 @@ mod tests {
             window_hides: true,
             visible: true,
             quitting: false,
+            window_state: window_state::WindowState::default(),
             #[cfg(target_os = "macos")]
             app_hidden_by_launcher: false,
             #[cfg(target_os = "macos")]

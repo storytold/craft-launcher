@@ -8,6 +8,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use eframe::Storage;
+
 /// Where the settings file is. In portable mode it is inside `ArtCraftLauncherData`, so a suite
 /// carried on a stick keeps its settings when it is plugged into another computer. Without
 /// `portable.txt` it is eframe's own folder, which is in the user's profile and cannot travel.
@@ -25,6 +27,20 @@ fn portable_settings(root: &Path) -> PathBuf {
 /// The value stored under `key`, if the file has one that still reads.
 pub fn load<T: serde::de::DeserializeOwned>(path: &Path, key: &str) -> Option<T> {
     eframe::get_value(&RonFile::read(path), key)
+}
+
+/// Remove window geometry that cannot safely be restored by eframe, without touching user
+/// settings or egui memory. Called before eframe opens the window on each launch.
+pub fn discard_invalid_window(path: &Path) -> Result<bool, String> {
+    const WINDOW_KEY: &str = "window";
+    let mut file = RonFile::read(path);
+    let Some(text) = file.get_string(WINDOW_KEY) else { return Ok(false) };
+    if crate::window_state::decode(&text, crate::window_state::saved_zoom(&file)).is_some() {
+        return Ok(false);
+    }
+    file.remove_string(WINDOW_KEY);
+    file.write(path)?;
+    Ok(true)
 }
 
 /// Stores `value` under `key`, keeping what else the file holds.
@@ -142,6 +158,73 @@ mod tests {
         save(&dir.file(), "settings", &settings).unwrap();
         assert_eq!(load::<Settings>(&dir.file(), "settings"), Some(settings));
         assert_eq!(std::fs::read(&tmp).unwrap(), b"another writer's data");
+    }
+
+    #[test]
+    fn discards_minimized_window_but_keeps_other_settings() {
+        let dir = Scratch::new("invalid-window");
+        let window = "(normal_geometry:(outer_position_pixels:Some((x:-32000.0,y:-32000.0)),scale_factor:1.0,inner_size_points:(x:0.0,y:0.0)),fullscreen:false,maximized:false)";
+        let mut file = RonFile::default();
+        file.set_string("window", window.to_owned());
+        file.set_string("settings", "(notify:true)".to_owned());
+        file.set_string("egui", "remember my layout".to_owned());
+        assert_eq!(file.write(&dir.file()), Ok(()));
+        assert_eq!(discard_invalid_window(&dir.file()), Ok(true));
+        let restored = RonFile::read(&dir.file());
+        assert_eq!(restored.get_string("window"), None);
+        assert_eq!(restored.get_string("settings").as_deref(), Some("(notify:true)"));
+        assert_eq!(restored.get_string("egui").as_deref(), Some("remember my layout"));
+    }
+
+    #[test]
+    fn startup_keeps_rounded_minimum_using_saved_egui_zoom() {
+        let dir = Scratch::new("rounded-window");
+        let mut file = RonFile::default();
+        let scale = 1.25_f32;
+        let zoom = 1.25_f32;
+        let height = (500.0 * scale * zoom).round() / (scale * zoom);
+        let window = format!(
+            "(normal_geometry:(outer_position_pixels:None,scale_factor:{scale:?},inner_size_points:(x:720.0,y:{height:?})),fullscreen:false,maximized:false)"
+        );
+        file.set_string("window", window.clone());
+        let mut memory = egui::Memory::default();
+        memory.options.zoom_factor = zoom;
+        eframe::set_value(&mut file, "egui", &memory);
+        std::fs::create_dir_all(&dir.0).unwrap();
+        file.write(&dir.file()).unwrap();
+        assert_eq!(discard_invalid_window(&dir.file()), Ok(false));
+        assert_eq!(RonFile::read(&dir.file()).get_string("window"), Some(window));
+    }
+
+    #[test]
+    fn keeps_valid_window_geometry_unchanged() {
+        let dir = Scratch::new("valid-window");
+        let window = "(normal_geometry:(outer_position_pixels:Some((x:-150.0,y:80.0)),scale_factor:1.0,inner_size_points:(x:1120.0,y:760.0)),fullscreen:false,maximized:false)";
+        let mut file = RonFile::default();
+        file.set_string("window", window.to_owned());
+        assert_eq!(file.write(&dir.file()), Ok(()));
+        assert_eq!(discard_invalid_window(&dir.file()), Ok(false));
+        assert_eq!(RonFile::read(&dir.file()).get_string("window").as_deref(), Some(window));
+    }
+
+    #[test]
+    fn invalid_scale_is_removed_without_touching_other_settings() {
+        let dir = Scratch::new("invalid-window-scale");
+        let mut file = RonFile::default();
+        file.set_string("window", "(normal_geometry:(outer_position_pixels:Some((x:-150.0,y:80.0)),scale_factor:0.0,inner_size_points:(x:1120.0,y:760.0)),fullscreen:false,maximized:false)".to_owned());
+        file.set_string("settings", "keep settings".to_owned());
+        assert_eq!(file.write(&dir.file()), Ok(()));
+        assert_eq!(discard_invalid_window(&dir.file()), Ok(true));
+        let restored = RonFile::read(&dir.file());
+        assert_eq!(restored.get_string("window"), None);
+        assert_eq!(restored.get_string("settings").as_deref(), Some("keep settings"));
+    }
+
+    #[test]
+    fn no_window_state_does_not_create_storage_file() {
+        let dir = Scratch::new("no-window");
+        assert_eq!(discard_invalid_window(&dir.file()), Ok(false));
+        assert!(!dir.0.exists());
     }
 
     #[test]
