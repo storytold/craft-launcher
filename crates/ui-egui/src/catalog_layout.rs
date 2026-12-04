@@ -32,11 +32,23 @@ impl CatalogLayout {
 
     /// Use the space inside the scroll area, which may reserve room for a scrollbar.
     pub fn columns(&self, available: f32) -> (usize, f32) {
+        self.columns_wider_by(available, 0.0)
+    }
+
+    /// [`columns`](Self::columns) for Nightly cards, whose build line ("Update available · Build
+    /// e3feeac · Dec 4, 2026") shares a row with the buttons: each card is 50 px wider at least, so
+    /// at awkward widths the grid drops a column rather than cutting that line short (Jeremy, 04/12).
+    pub fn nightly_columns(&self, available: f32) -> (usize, f32) {
+        self.columns_wider_by(available, 50.0)
+    }
+
+    fn columns_wider_by(&self, available: f32, extra: f32) -> (usize, f32) {
         let (minimum, limit) = match self.density {
             IconSize::Small => (312.0, 7),
             IconSize::Medium => (360.0, 6),
             IconSize::Large => (420.0, 5),
         };
+        let minimum = minimum + extra;
         let n = (((available + self.gap) / (minimum + self.gap)).floor() as usize).clamp(1, limit);
         (n, (available - (n - 1) as f32 * self.gap) / n as f32)
     }
@@ -45,6 +57,15 @@ impl CatalogLayout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nightly_cards_take_fewer_wider_columns_than_app_cards() {
+        let layout = CatalogLayout::new(1700.0, IconSize::Small);
+        let (apps, _) = layout.columns(1700.0);
+        let (nightly, width) = layout.nightly_columns(1700.0);
+        assert!(nightly < apps, "{nightly} / {apps}");
+        assert!(width >= 362.0, "room for the build line beside the buttons: {width}");
+    }
     #[test]
     fn catalogue_matches_design_viewports() {
         use IconSize::*;

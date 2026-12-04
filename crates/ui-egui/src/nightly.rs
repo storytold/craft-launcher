@@ -924,7 +924,7 @@ impl LauncherUi {
                 return;
             }
             let layout = crate::catalog_layout::CatalogLayout::new(ui.ctx().content_rect().width(), self.settings.icon_size);
-            let (columns, card_width) = layout.columns(ui.available_width());
+            let (columns, card_width) = layout.nightly_columns(ui.available_width());
             let content_spacing = ui.spacing().item_spacing;
             ui.spacing_mut().item_spacing.y = layout.gap;
             let frame = egui::Frame::new().fill(tokens.surface).stroke(tokens.hairline()).inner_margin(egui::Margin::symmetric(20, 24));
@@ -3085,7 +3085,8 @@ mod polish_tests {
 
     #[test]
     fn mixed_height_cards_share_grid_tracks_on_the_last_row() {
-        let mut harness = page(840.0, ThemeChoice::Dark, current(), Rc::default());
+        // Wide enough for two Nightly columns, which are wider than Apps columns (`nightly_columns`).
+        let mut harness = page(960.0, ThemeChoice::Dark, current(), Rc::default());
         let state = &mut harness.state_mut().as_mut().unwrap().nightly;
         let mut names = vec!["PhotoCraft"];
         for entry in state.entries.iter_mut().filter(|entry| entry.app.id != "photocraft").take(2) {
