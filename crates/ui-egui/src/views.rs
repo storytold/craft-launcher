@@ -246,7 +246,8 @@ impl LauncherUi {
         };
         let utility = 40.0;
         let win_gap = if wide_desktop { 16.0 } else { 8.0 };
-        let right_w = right_inset + utility * 2.0 + if bar == TitleBar::Custom { widgets::window_buttons_width() + win_gap } else { 0.0 };
+        let utility_w = if wide_desktop { 36.0 * 2.0 - widgets::JOINED_OVERLAP } else { utility * 2.0 };
+        let right_w = right_inset + utility_w + if bar == TitleBar::Custom { widgets::window_buttons_width() + win_gap } else { 0.0 };
         let mac_w = if bar == TitleBar::MacOs { TRAFFIC_LIGHTS_W } else { 0.0 };
         let full_brand_w = if wide_desktop { 258.0 } else { side_pad + logo.x + 16.0 };
         let compact_brand = !wide_desktop && mac_w + full_brand_w + tabs_w + 12.0 + right_w > width;
@@ -262,24 +263,24 @@ impl LauncherUi {
             }
             // The ArtCraft wordmark (or compact mark when narrow) in its own clickable home cell.
             let (cell, _) = ui.allocate_exact_size(vec2(brand_w, h), Sense::hover());
-            if compact_brand {
-                egui::Image::new(crate::icons::artcraft_mark())
-                    .alt_text(tl!("ArtCraft"))
-                    .paint_at(ui, Rect::from_center_size(cell.center(), vec2(28.0, 28.0)));
+            let logo_rect = if compact_brand {
+                let rect = Rect::from_center_size(cell.center(), vec2(28.0, 28.0));
+                egui::Image::new(crate::icons::artcraft_mark()).alt_text(tl!("ArtCraft")).paint_at(ui, rect);
+                rect
             } else {
                 let logo_center = if wide_desktop {
                     egui::pos2(cell.left() + 40.0 + logo.x / 2.0, cell.center().y)
                 } else {
                     egui::pos2(cell.left() + side_pad + logo.x / 2.0, cell.center().y)
                 };
-                egui::Image::new(crate::icons::artcraft_logo(t.dark))
-                    .alt_text(tl!("ArtCraft"))
-                    .paint_at(ui, Rect::from_center_size(logo_center, logo));
-            }
+                let rect = Rect::from_center_size(logo_center, logo);
+                egui::Image::new(crate::icons::artcraft_logo(t.dark)).alt_text(tl!("ArtCraft")).paint_at(ui, rect);
+                rect
+            };
             let home = ui.interact(cell, ui.scope_id().with("brand-home"), Sense::click());
             home.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tl!("ArtCraft")));
             if home.has_focus() {
-                ui.painter().rect_stroke(cell.shrink(2.0), 0.0, Stroke::new(1.0, t.focus), egui::StrokeKind::Inside);
+                widgets::paint_focus_ring(ui, logo_rect.expand(4.0), &t);
             }
             if home.clicked() {
                 self.set_page(Page::Apps);
@@ -451,6 +452,7 @@ impl LauncherUi {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     self.refresh_button(ui);
                     if show_update && !compact {
+                        ui.add_space(-widgets::JOINED_OVERLAP);
                         self.update_all_button(ui, updates);
                     }
                 });
@@ -922,7 +924,7 @@ impl LauncherUi {
         let label = if updates == 1 { tl!("Update 1 app").to_string() } else { fmt(tl!("Update all ({count})"), &[("count", &updates.to_string())]) };
         // The button shows "Update all", so its accessible name starts with that caption.
         let name = fmt(tl!("Update all ({count})"), &[("count", &updates.to_string())]);
-        let response = widgets::sized_button(ui, tl!("Update all"), &name, Kind::Primary, vec2(104.0, 36.0));
+        let response = widgets::sized_button(ui, tl!("Update all"), &name, Kind::Primary, vec2(104.0 + widgets::JOINED_OVERLAP, 36.0));
         if response.on_hover_text(label).clicked() {
             let ids: Vec<String> = self.entries.iter().filter(|e| self.toolbar_update_candidate(e)).map(|e| e.app.id.to_string()).collect();
             if self.settings.updates_batched() {
