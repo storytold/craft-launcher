@@ -6578,6 +6578,19 @@ fn font_grid_filter_survives_closing_the_popover_and_can_be_cleared() {
     h.get_by_label("Reset filters").click();
     h.run_steps(3);
     h.get_by_label("Favourites · Example Fixed");
+    h.get_by_label("Filters").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search fonts").focus();
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search fonts").type_text("Fixed");
+    h.run_steps(3);
+    h.get_by_label("Done").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Favourites · Example Variable").is_none());
+    h.get_by_label("Favourites · Example Fixed");
+    h.get_by_label("Fixed ×").click();
+    h.run_steps(3);
+    h.get_by_label("Favourites · Example Variable");
 }
 
 #[test]

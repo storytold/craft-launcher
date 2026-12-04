@@ -203,6 +203,63 @@ fn the_page_toggle_switches_between_apps_and_fonts() {
 }
 
 #[test]
+fn preview_size_is_shared_when_switching_between_grid_and_table() {
+    let (mut h, _) = launcher("preview-size-switch", "en");
+    h.set_size(egui::vec2(1348.0, 844.0));
+    // Build the table first, so returning to it must update its existing panel.
+    fonts_table(&mut h);
+    let size = |h: &Harness<'_, Option<LauncherUi>>| h.state().as_ref().unwrap().settings.fonts.size;
+    let panel_size = |h: &Harness<'_, Option<LauncherUi>>| h.state().as_ref().unwrap().fonts_panel().unwrap().settings().size;
+    let initial = size(&h);
+    assert_eq!(panel_size(&h), f32::from(initial));
+
+    click(&mut h, "Grid");
+    h.get_by_role_and_label(Role::Slider, "Size").focus();
+    settle(&mut h);
+    h.key_press(egui::Key::ArrowRight);
+    settle(&mut h);
+    let grid_size = size(&h);
+    assert!(grid_size > initial, "the grid slider changes the preview size");
+    click(&mut h, "Table");
+    assert_eq!(size(&h), grid_size, "returning to the table does not overwrite the grid's edit");
+    assert_eq!(panel_size(&h), f32::from(grid_size), "the existing table uses the grid's size");
+
+    // Pick a large size in the table (above the grid's old 64 pt limit).
+    let rail = h.get_by_role_and_label(Role::Slider, "Size").rect();
+    let at = egui::pos2(egui::lerp(rail.left()..=rail.right(), 0.8), rail.center().y);
+    h.event(egui::Event::PointerMoved(at));
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+        settle(&mut h);
+    }
+    let table_size = size(&h);
+    assert!(table_size > 64, "the table slider sets a large preview size, got {table_size}");
+    click(&mut h, "Grid");
+    h.get_by_label(&format!("{table_size} pt"));
+    assert_eq!(size(&h), table_size, "returning to the grid does not clamp the table's size");
+    click(&mut h, "Table");
+    assert_eq!(panel_size(&h), f32::from(table_size), "the large size survives another switch");
+
+    // The same settings bridge must let choosing a preset clear the custom sample
+    // even when the old table's sample was empty.
+    click(&mut h, "Grid");
+    h.get_by_role_and_label(Role::TextInput, "Preview").focus();
+    settle(&mut h);
+    h.get_by_role_and_label(Role::TextInput, "Preview").type_text("Custom specimen");
+    settle(&mut h);
+    assert_eq!(h.state().as_ref().unwrap().settings.fonts.sample, "Custom specimen");
+    click(&mut h, "Table");
+    assert_eq!(h.state().as_ref().unwrap().fonts_panel().unwrap().settings().sample, "Custom specimen");
+    h.get_by_role_and_label(Role::ComboBox, "Sample").click();
+    settle(&mut h);
+    click(&mut h, "Alphabet");
+    click(&mut h, "Grid");
+    let settings = &h.state().as_ref().unwrap().settings.fonts;
+    assert_eq!(settings.preset, "alphabet");
+    assert!(settings.sample.is_empty(), "choosing a preset in the table clears the custom grid sample");
+}
+
+#[test]
 fn font_downloads_are_switched_in_settings() {
     let (mut h, store) = launcher("settings", "en");
     settle(&mut h);

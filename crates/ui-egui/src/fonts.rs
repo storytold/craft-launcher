@@ -40,31 +40,6 @@ fn from_panel(panel: &FontsPanelSettings, previous: &FontSettings) -> FontSettin
     }
 }
 
-/// Copies into `settings` only the fields the panel changed since `seen`, its previous output.
-/// The panel reads the launcher's settings once, when it is built, so a field changed elsewhere
-/// since then (the grid's preview size) must not be overwritten by the panel's stale copy.
-///
-/// shortcut: the table still shows its own stale size until it is rebuilt, because
-/// `craft_font_manager::FontsPanel` has no settings setter; add one in craft-libs and push
-/// `settings` into the panel each frame instead.
-fn merge_panel_changes(settings: &mut FontSettings, seen: Option<&FontSettings>, now: &FontSettings) {
-    let Some(seen) = seen else {
-        return;
-    };
-    if now.sample != seen.sample {
-        settings.sample.clone_from(&now.sample);
-    }
-    if now.preset != seen.preset {
-        settings.preset.clone_from(&now.preset);
-    }
-    if now.size != seen.size {
-        settings.size = now.size;
-    }
-    if now.hide_download_note != seen.hide_download_note {
-        settings.hide_download_note = now.hide_download_note;
-    }
-}
-
 /// How often the consent is read again from the font store's settings file, which every Craft
 /// app shares.
 const CONSENT_RECHECK_SECS: f64 = 3.0;
@@ -103,8 +78,6 @@ pub(crate) struct FontsTab {
     watch: Option<Watch>,
     /// Whether the panel has been given the launcher's default filters.
     default_filters: bool,
-    /// The panel's settings as last copied back, so only what the panel itself changed is saved.
-    panel_seen: Option<FontSettings>,
 }
 
 /// The launcher's defaults for the shared store: previews from the default server, and downloads
@@ -135,7 +108,6 @@ impl FontsTab {
             preview: None,
             watch: None,
             default_filters: false,
-            panel_seen: None,
         }
     }
 
@@ -151,7 +123,6 @@ impl FontsTab {
             preview: None,
             watch: None,
             default_filters: false,
-            panel_seen: None,
         }
     }
 
@@ -315,8 +286,10 @@ impl FontsTab {
                 let index = self.installer.indexes().map_err(|e| e.to_string());
                 Options::new(Arc::clone(&self.catalog), Arc::clone(&self.installer), index)
             });
-            host.set_setting(&to_panel(settings));
+            let initial = to_panel(settings);
+            host.set_setting(&initial);
             let mut panel = FontsPanel::new(options);
+            panel.set_settings(initial);
             // The launcher's Settings has the download switch.
             panel.show_downloads_switch(false);
             panel
@@ -343,10 +316,17 @@ impl FontsTab {
         if first {
             panel.use_default_filters(language);
         }
+        // The grid and the table share the launcher's preview settings. Apply an external
+        // edit in place, keeping the panel's filters, selected family and pending jobs.
+        let current = to_panel(settings);
+        if panel.settings() != &current {
+            panel.set_settings(current);
+        }
         FontsPanelView::new(panel).show(ui);
-        let now = from_panel(panel.settings(), settings);
-        let seen = self.panel_seen.replace(now.clone());
-        merge_panel_changes(settings, seen.as_ref(), &now);
+        let saved = from_panel(panel.settings(), settings);
+        if saved != *settings {
+            *settings = saved;
+        }
     }
 
     /// The font sources, for the Settings dialog.
@@ -364,17 +344,6 @@ impl FontsTab {
 mod tests {
     use super::*;
     use craft_font_manager::FontEnv;
-
-    #[test]
-    fn a_size_changed_in_the_grid_survives_the_table_panels_stale_copy() {
-        let mut settings = FontSettings { size: 29, ..FontSettings::default() };
-        let seen = FontSettings { size: 28, ..FontSettings::default() };
-        merge_panel_changes(&mut settings, Some(&seen), &seen.clone());
-        assert_eq!(settings.size, 29, "an unchanged panel must not write its stale size back");
-        let edited = FontSettings { size: 40, ..seen.clone() };
-        merge_panel_changes(&mut settings, Some(&seen), &edited);
-        assert_eq!(settings.size, 40, "a size changed in the table is saved");
-    }
 
     fn store_in(dir: &std::path::Path) -> Option<SuiteStore> {
         let env = FontEnv { font_store: Some(dir.to_path_buf()), ..FontEnv::default() };

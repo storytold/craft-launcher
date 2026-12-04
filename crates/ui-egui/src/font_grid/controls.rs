@@ -15,6 +15,7 @@ use crate::widgets::{self, Kind};
 
 pub(super) fn font_preview_bar(ui: &mut Ui, settings: &mut FontSettings) {
     let tokens = Tokens::get(ui.ctx());
+    let preset_sample = super::preset_sample(&settings.preset);
     egui::Frame::new().fill(tokens.surface).stroke(tokens.hairline()).inner_margin(egui::Margin::symmetric(13, 0)).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.set_min_height(34.0);
@@ -27,7 +28,7 @@ pub(super) fn font_preview_bar(ui: &mut Ui, settings: &mut FontSettings) {
                     .align(egui::Align2::LEFT_CENTER)
                     .frame(egui::Frame::NONE)
                     .desired_width(text_width)
-                    .hint_text(tl!("Make every pixel yours")),
+                    .hint_text(preset_sample),
             )
             .labelled_by(preview_label.id);
             let (divider, _) = ui.allocate_exact_size(egui::vec2(1.0, 34.0), egui::Sense::hover());
@@ -39,8 +40,10 @@ pub(super) fn font_preview_bar(ui: &mut Ui, settings: &mut FontSettings) {
 }
 
 fn preview_size_slider(ui: &mut Ui, size: &mut u16, tokens: Tokens) {
-    const MIN: u16 = 14;
-    const MAX: u16 = 64;
+    // The shared FontsPanel toolbar uses the same bounds, so changing views never clamps
+    // a legitimate preview size.
+    const MIN: u16 = 12;
+    const MAX: u16 = 120;
     const THUMB_ASPECT: f32 = 0.55;
     const VALUE_WIDTH: f32 = 40.0;
     let label = ui.label(RichText::new(tl!("Size")).size(11.0).color(tokens.muted));
@@ -265,6 +268,11 @@ impl FontGrid {
         });
         filter_rule(ui, t);
         egui::Frame::new().inner_margin(egui::Margin::symmetric(FILTER_PANEL_INSET, 14)).show(ui, |ui| {
+            let heading = ui.label(RichText::new(tl!("Search fonts")).size(FILTER_LABEL_SIZE).color(t.muted));
+            ui.add_space(4.0);
+            ui.add(egui::TextEdit::singleline(&mut self.query).desired_width(ui.available_width()).hint_text(tl!("Search fonts")))
+                .labelled_by(heading.id);
+            ui.add_space(10.0);
             self.filter_choices(ui);
             ui.add_space(10.0);
             filter_rule(ui, t);

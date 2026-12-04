@@ -124,6 +124,16 @@ pub(crate) struct FontGrid {
     message: Option<String>,
 }
 
+/// The grid keeps its own sentence, but the table's explicit alphabet and numeral presets
+/// apply here too whenever the user has not supplied a custom sample.
+fn preset_sample(preset: &str) -> &'static str {
+    match preset {
+        "alphabet" => "ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz",
+        "numerals" => "0123456789 & ? ! @ # % ( ) [ ] { } $ € £ ¥",
+        _ => tl!("Make every pixel yours"),
+    }
+}
+
 impl FontGrid {
     pub fn fixture(&mut self, families: Vec<LibraryFamily>) {
         self.families = families;
@@ -392,7 +402,7 @@ impl FontGrid {
                 let filters = widgets::button(ui, tl!("Filters"), Kind::Secondary, 90.0);
                 let frame = egui::Frame::new().fill(t.sunken).stroke(egui::Stroke::new(1.0, t.line_strong)).corner_radius(2.0);
                 widgets::filter_popover_with_frame(&filters, Some((frame, FILTER_GAP)), |ui| self.filter_panel(ui, settings));
-                let filtered = self.variable_only || [&self.source, &self.script, &self.language].iter().any(|value| !value.is_empty());
+                let filtered = self.variable_only || [&self.source, &self.script, &self.language, &self.query].iter().any(|value| !value.is_empty());
                 if filtered {
                     ui.painter().rect_stroke(filters.rect, 0.0, egui::Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
                 }
@@ -449,7 +459,7 @@ impl FontGrid {
         }
         let columns = ((ui.available_width() + CARD_GAP) / (MIN_CARD_WIDTH + CARD_GAP)).floor().clamp(1.0, 6.0) as usize;
         let width = (ui.available_width() - (columns - 1) as f32 * CARD_GAP) / columns as f32;
-        let sample = if settings.sample.is_empty() { tl!("Make every pixel yours") } else { &settings.sample };
+        let sample = if settings.sample.trim().is_empty() { preset_sample(&settings.preset) } else { &settings.sample };
         ui.add_space(18.0);
         ui.spacing_mut().item_spacing.y = CARD_GAP;
         egui::ScrollArea::vertical().id_salt("font-library").show_rows(ui, CARD_HEIGHT, shown.len().div_ceil(columns), |ui, range| {
