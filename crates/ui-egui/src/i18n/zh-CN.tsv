@@ -581,6 +581,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	贴纸、镂空模板与激光�
 	No matching extensions	没有匹配的扩展
 	Retry	重试
 	Connection lost	连接已断开
+	Installed for the Craft apps only: the copy into the system font folder was refused	已安装，仅供 Craft 应用使用：复制到系统字体文件夹的操作被拒绝
+	The font is no longer installed, so it was not shared	该字体已不再安装，因此未共享
 	Previous	上一页
 	Next	下一页
 	General	通用
@@ -630,7 +632,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	贴纸、镂空模板与激光�
 	Themes and presets	Themes and presets
 	Show less	Show less
 	View all	View all
-	Update all	Update all
+	Update all	全部更新
 	Sort available: {order}	Sort available: {order}
 	No stable release	No stable release
 	Featured	Featured

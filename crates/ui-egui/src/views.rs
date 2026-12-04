@@ -498,6 +498,8 @@ impl LauncherUi {
             ui.memory_mut(|m| m.request_focus(field_id));
             self.search_open = true;
         }
+        // Read before the field is drawn: a single-line field gives up its focus on the Enter it handles.
+        let field_had_focus = ui.memory(|m| m.has_focus(field_id));
         let global = wide_header(ui.ctx());
         let margin = if global { egui::Margin { left: 32, right: 54, top: 0, bottom: 0 } } else { egui::Margin::symmetric(10, 0) };
         let search_hint = if !global {
@@ -542,21 +544,21 @@ impl LauncherUi {
         if !can_search {
             self.search_open = false;
         }
-        if !self.search_open || self.search.trim().is_empty() {
+        let shown_id = field_id.with("results-shown");
+        let rows_id = field_id.with("results-rows");
+        // Keyboard focus that moves past the field and its results (Tab from the last row) hides the
+        // results until focus returns to the field, so they stop handling Enter and the arrow keys.
+        let focus_left = {
+            let rows = ui.data(|d| d.get_temp::<Vec<egui::Id>>(rows_id).unwrap_or_default());
+            ui.memory(|m| m.focused()).is_some_and(|id| id != field_id && !rows.contains(&id))
+        };
+        if !self.search_open || focus_left || self.search.trim().is_empty() {
+            ui.data_mut(|d| d.insert_temp(shown_id, false));
             return;
         }
+        let shown_before = ui.data(|d| d.get_temp::<bool>(shown_id).unwrap_or(false));
         let query = self.search.trim().to_lowercase();
-        let mut matches: Vec<_> = self
-            .visible_ids()
-            .into_iter()
-            .filter_map(|id| {
-                let entry = self.entry(id)?;
-                AppDetails::by_id(id)?;
-                let rank = search_rank(entry.app.name, &query)?;
-                Some((std::cmp::Reverse(rank * 10 + u8::from(entry.installed.is_some())), entry.app.name, id))
-            })
-            .collect();
-        matches.sort_unstable();
+        let matches = self.search_app_matches(&query);
         #[derive(Clone)]
         enum Hit {
             App(&'static str),
@@ -569,9 +571,10 @@ impl LauncherUi {
             matches
                 .into_iter()
                 .take(4)
-                .map(|(_, name, id)| {
-                    let description = self.entry(id).map(|e| tr_ctx(current(), id, e.app.tagline).to_string()).unwrap_or_default();
-                    (name.to_owned(), description, Hit::App(id))
+                .filter_map(|id| {
+                    let entry = self.entry(id)?;
+                    let description = tr_ctx(current(), id, entry.app.tagline).to_string();
+                    Some((entry.app.name.to_owned(), description, Hit::App(id)))
                 })
                 .collect::<Vec<_>>(),
         )];
@@ -597,16 +600,23 @@ impl LauncherUi {
             self.search_index = 0;
         }
         self.search_index = self.search_index.min(hits.len().saturating_sub(1));
-        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)) {
-            self.search_index = if self.search_focused { self.search_index.saturating_add(1).min(hits.len().saturating_sub(1)) } else { 0 };
-            self.search_focused = true;
+        // Focus that returns to the field (Cmd+K or a click) ends row navigation, so the next Down
+        // starts from the highlighted row.
+        if field.has_focus() {
+            self.search_focused = false;
         }
-        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)) {
-            self.search_index = self.search_index.saturating_sub(1);
-            self.search_focused = true;
-        }
-        let mut selected = if ui.input(|i| i.key_pressed(egui::Key::Enter)) { hits.get(self.search_index).map(|hit| hit.2.clone()) } else { None };
+        // A new query or a reopened popup starts the results at the top.
+        let restart = field.changed() || !shown_before;
+        // Enter opens the selected hit only from the search field; a focused hit row opens through
+        // its own click, and a control outside the search keeps its own Enter.
+        let field_enter = field_had_focus && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let mut selected = None;
         let mut ordinal = 0;
+        let mut row_ids = Vec::new();
+        // The rows scroll inside the room between the field and the window's bottom edge, less the
+        // popup's gap, frame margins and (on the wide header) its heading and key hints.
+        let chrome = 4.0 + 16.0 + 8.0 + if global { 64.0 } else { 0.0 };
+        let rows_height = (ui.ctx().content_rect().bottom() - field.rect.bottom() - chrome).max(60.0);
         egui::Popup::from_response(&field)
             .open_bool(&mut open)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
@@ -624,66 +634,186 @@ impl LauncherUi {
                 if hits.is_empty() {
                     ui.label(tl!("No apps match"));
                 }
-                for (label, items) in &groups {
-                    if items.is_empty() {
-                        continue;
-                    }
-                    if global {
-                        ui.small(*label);
-                    }
-                    for (name, description, hit) in items {
-                        let t = Tokens::get(ui.ctx());
-                        let active = ordinal == self.search_index;
-                        let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), if global { 52.0 } else { 34.0 }), Sense::click());
-                        r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, name));
-                        if active || r.hovered() {
-                            ui.painter().rect_filled(rect, 0.0, if t.dark { t.action_menu } else { t.hover });
-                            ui.painter().rect_filled(rect.with_max_x(rect.left() + 3.0), 0.0, t.accent);
-                        }
-                        let mut text_rect = rect.shrink2(vec2(14.0, 4.0));
-                        if let Hit::App(id) = hit
-                            && let Some(image) = crate::icons::app_image(ui.ctx(), id, true)
-                        {
-                            let icon = Rect::from_center_size(text_rect.left_center() + vec2(16.0, 0.0), vec2(32.0, 32.0));
-                            image.corner_radius(7).paint_at(ui, icon);
-                            text_rect.min.x += 42.0;
-                        }
-                        if global && active && text_rect.width() >= 220.0 {
-                            let hint = format!("{} ↵", tl!("Open"));
-                            let badge = ui.painter().layout_no_wrap(hint, egui::FontId::proportional(12.0), t.muted);
-                            let x = text_rect.right() - badge.size().x;
-                            ui.painter().galley(egui::pos2(x, rect.center().y - badge.size().y / 2.0), badge, t.muted);
-                            text_rect.max.x = x - 12.0;
-                        }
-                        let mut text = ui.new_child(egui::UiBuilder::new().max_rect(text_rect).layout(egui::Layout::top_down(egui::Align::Min)));
-                        text.spacing_mut().interact_size.y = 0.0;
-                        text.spacing_mut().item_spacing.y = 1.0;
-                        text.add(egui::Label::new(RichText::new(name).family(theme::semibold())).selectable(false).truncate());
-                        if global && !description.is_empty() {
-                            text.add(egui::Label::new(RichText::new(description).small().color(t.muted)).selectable(false).truncate());
-                        }
-                        if self.search_focused && ordinal == self.search_index {
-                            r.request_focus();
-                        }
-                        if r.clicked() {
-                            selected = Some(hit.clone());
-                        }
-                        ordinal += 1;
-                    }
+                let mut results = egui::ScrollArea::vertical()
+                    .id_salt("apps-search-results")
+                    .min_scrolled_height(rows_height)
+                    .max_height(rows_height)
+                    .auto_shrink([false, true]);
+                if restart {
+                    results = results.vertical_scroll_offset(0.0);
                 }
+                results.show(ui, |ui| {
+                    let mut rows = Vec::with_capacity(hits.len());
+                    let mut in_view = Vec::with_capacity(hits.len());
+                    // The highlighted hit when Enter in the field would open it, with whether it is in view.
+                    let mut field_target = None;
+                    for (label, items) in &groups {
+                        if items.is_empty() {
+                            continue;
+                        }
+                        if global {
+                            ui.small(*label);
+                        }
+                        for (name, description, hit) in items {
+                            let t = Tokens::get(ui.ctx());
+                            let active = ordinal == self.search_index;
+                            let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), if global { 52.0 } else { 34.0 }), Sense::click());
+                            r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, name));
+                            if active || r.hovered() {
+                                ui.painter().rect_filled(rect, 0.0, if t.dark { t.action_menu } else { t.hover });
+                                ui.painter().rect_filled(rect.with_max_x(rect.left() + 3.0), 0.0, t.accent);
+                            }
+                            let mut text_rect = rect.shrink2(vec2(14.0, 4.0));
+                            if let Hit::App(id) = hit
+                                && let Some(image) = crate::icons::app_image(ui.ctx(), id, true)
+                            {
+                                let icon = Rect::from_center_size(text_rect.left_center() + vec2(16.0, 0.0), vec2(32.0, 32.0));
+                                image.corner_radius(7).paint_at(ui, icon);
+                                text_rect.min.x += 42.0;
+                            }
+                            if global && active && text_rect.width() >= 220.0 {
+                                let hint = tl!("Open").to_owned();
+                                let badge = ui.painter().layout_no_wrap(hint, egui::FontId::proportional(12.0), t.muted);
+                                let x = text_rect.right() - badge.size().x;
+                                ui.painter().galley(egui::pos2(x, rect.center().y - badge.size().y / 2.0), badge, t.muted);
+                                text_rect.max.x = x - 12.0;
+                            }
+                            let mut text = ui.new_child(egui::UiBuilder::new().max_rect(text_rect).layout(egui::Layout::top_down(egui::Align::Min)));
+                            text.spacing_mut().interact_size.y = 0.0;
+                            text.spacing_mut().item_spacing.y = 1.0;
+                            text.add(egui::Label::new(RichText::new(name).family(theme::semibold())).selectable(false).truncate());
+                            if global && !description.is_empty() {
+                                text.add(egui::Label::new(RichText::new(description).small().color(t.muted)).selectable(false).truncate());
+                            }
+                            if r.gained_focus() {
+                                r.scroll_to_me(None);
+                            }
+                            // Allow a pixel of rounding between the scrolled rows and the clip edge.
+                            let visible = ui.clip_rect().expand(1.0).contains_rect(rect);
+                            if active && field_enter {
+                                field_target = Some((hit.clone(), visible, r.clone()));
+                            }
+                            if r.clicked() {
+                                // Enter or Space on a focused row that was scrolled out of view reveals it first.
+                                let key = ui.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Space));
+                                if visible || !key {
+                                    selected = Some(hit.clone());
+                                } else {
+                                    r.scroll_to_me(None);
+                                }
+                            }
+                            rows.push(r);
+                            in_view.push(visible);
+                            ordinal += 1;
+                        }
+                    }
+                    row_ids.extend(rows.iter().map(|r| r.id));
+                    if let Some((hit, visible, r)) = field_target {
+                        if visible {
+                            selected = Some(hit);
+                        } else {
+                            r.scroll_to_me(None);
+                            // Focus goes back to the field, so the next Enter opens the revealed row.
+                            ui.memory_mut(|m| m.request_focus(field_id));
+                        }
+                    }
+                    let focused_hit = rows.iter().position(|r| r.has_focus());
+                    if let Some(ordinal) = focused_hit {
+                        // Tab moved the focus to this hit: the arrow keys continue from it.
+                        self.search_index = ordinal;
+                        self.search_focused = true;
+                    }
+                    // The selected hit takes the keyboard focus only on the frame an arrow key moves the
+                    // selection, so Tab can move the focus on afterward.
+                    let mut focus_hit = false;
+                    // Each arrow key press applies in the order it was pressed, with the same modifier rule
+                    // as `consume_key`. `enter_index` is the hit an Enter in this frame opens: the selection
+                    // after only the arrow keys pressed before that Enter. The first Down from the field
+                    // focuses the highlighted hit.
+                    let (enter_index, moved) = ui.input(|i| {
+                        let mut index = self.search_index;
+                        let mut focused = self.search_focused;
+                        let mut enter_index = None;
+                        let mut moved = None;
+                        for e in &i.events {
+                            let egui::Event::Key { key, pressed: true, modifiers, .. } = e else { continue };
+                            match key {
+                                egui::Key::Enter if enter_index.is_none() => enter_index = Some(index),
+                                egui::Key::ArrowDown | egui::Key::ArrowUp if modifiers.matches_logically(egui::Modifiers::NONE) => {
+                                    index = if *key == egui::Key::ArrowUp {
+                                        index.saturating_sub(1)
+                                    } else if focused {
+                                        index.saturating_add(1).min(hits.len().saturating_sub(1))
+                                    } else {
+                                        index
+                                    };
+                                    focused = true;
+                                    moved = Some(index);
+                                }
+                                _ => {}
+                            }
+                        }
+                        (enter_index, moved)
+                    });
+                    if (field_had_focus || field.has_focus() || focused_hit.is_some())
+                        && let Some(index) = moved
+                    {
+                        ui.input_mut(|i| {
+                            i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown);
+                            i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp);
+                        });
+                        self.search_index = index;
+                        self.search_focused = true;
+                        focus_hit = true;
+                    }
+                    // An Enter after an arrow key in the same frame opens the hit the arrow key selected,
+                    // not the one the rows above were drawn with.
+                    // A hit still scrolled out of view is revealed first. The Enter counts even when the
+                    // previously focused hit was out of view and so produced no click.
+                    if focus_hit && let Some(index) = enter_index {
+                        selected = if in_view.get(index).copied().unwrap_or(true) {
+                            hits.get(index).map(|hit| hit.2.clone())
+                        } else {
+                            if let Some(row) = rows.get(index) {
+                                row.scroll_to_me(None);
+                            }
+                            None
+                        };
+                    }
+                    if focus_hit && let Some(row) = rows.get(self.search_index) {
+                        // egui read the arrow key as a focus move before it was consumed above.
+                        ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+                        row.request_focus();
+                        row.scroll_to_me(None);
+                        // The rows above were drawn with the old selection.
+                        ui.ctx().request_repaint();
+                    }
+                });
                 if global {
                     ui.separator();
                     ui.small(tl!("↑ ↓ Move   Enter Open   Esc Close"));
                 }
             });
         self.search_open = open && selected.is_none();
+        ui.data_mut(|d| {
+            d.insert_temp(shown_id, self.search_open);
+            d.insert_temp(rows_id, row_ids);
+        });
         if !self.search_open {
             self.search_focused = false;
             self.search_index = 0;
         }
+        if selected.is_some() {
+            self.nightly.active = false;
+        }
         match selected {
             Some(Hit::App(id)) => {
                 self.set_page(Page::Apps);
+                self.detail_catalog_navigation = !self.visible_ids().contains(&id);
+                // An app outside the page's filters would leave the query hiding every card.
+                if self.detail_catalog_navigation {
+                    self.search.clear();
+                }
                 self.detail = Some(id.to_owned());
             }
             #[cfg(not(target_arch = "wasm32"))]
@@ -742,6 +872,7 @@ impl LauncherUi {
         if widgets::cells_with_focus(ui, &mut active, &choices, 0.0, std::mem::take(&mut self.nightly.focus_tab), &sizes) {
             self.dialog = None;
             self.detail = None;
+            self.detail_catalog_navigation = false;
             self.nightly.active = active.is_none();
             if let Some(page) = active {
                 self.set_page(page);
@@ -812,7 +943,9 @@ impl LauncherUi {
     fn update_all_button(&mut self, ui: &mut Ui, updates: usize) {
         let label = if updates == 1 { tl!("Update 1 app").to_string() } else { fmt(tl!("Update all ({count})"), &[("count", &updates.to_string())]) };
         let response = if wide_header(ui.ctx()) {
-            widgets::sized_button(ui, tl!("Update all"), &label, Kind::Primary, vec2(104.0, 36.0))
+            // The button shows "Update all", so its accessible name starts with that caption.
+            let name = fmt(tl!("Update all ({count})"), &[("count", &updates.to_string())]);
+            widgets::sized_button(ui, tl!("Update all"), &name, Kind::Primary, vec2(104.0, 36.0))
         } else {
             widgets::button(ui, &label, Kind::Primary, 0.0)
         };
@@ -1036,6 +1169,7 @@ impl LauncherUi {
             focused = open.has_focus();
             open.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, fmt(tl!("{name} details"), &[("name", app.name)])));
             if open.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.detail_catalog_navigation = false;
                 self.detail = Some(id.to_string());
             }
         }
@@ -1307,9 +1441,11 @@ impl LauncherUi {
                                 ] {
                                     row.col(|ui| {
                                         if label == tl!("Actions") {
-                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| widgets::hud(ui, label, t.faint));
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                widgets::hud(ui, label, t.table_heading())
+                                            });
                                         } else {
-                                            widgets::hud(ui, label, t.faint);
+                                            widgets::hud(ui, label, t.table_heading());
                                         }
                                     });
                                 }
@@ -1326,19 +1462,24 @@ impl LauncherUi {
                                         && matches!(action, Primary::Open | Primary::Install | Primary::Update(_) | Primary::Unavailable(_));
                                     body.row(row_height, |mut row| {
                                         row.col(|ui| {
-                                            let row_rect = egui::Rect::from_x_y_ranges(left..=right, ui.max_rect().y_range());
-                                            self.pin_drop_target(
-                                                ui,
-                                                id,
-                                                row_rect,
-                                                ui.clip_rect().with_min_x(left).with_max_x(right),
-                                                PinDropAxis::Vertical,
-                                            );
+                                            // A row cannot move between sections, so only its own section takes it.
+                                            let from_installed = self.pin_dragging.as_ref().is_some_and(|(from, _)| self.is_installed(from));
+                                            if installed == from_installed {
+                                                let row_rect = egui::Rect::from_x_y_ranges(left..=right, ui.max_rect().y_range());
+                                                self.pin_drop_target(
+                                                    ui,
+                                                    id,
+                                                    row_rect,
+                                                    ui.clip_rect().with_min_x(left).with_max_x(right),
+                                                    PinDropAxis::Vertical,
+                                                );
+                                            }
                                             if let Some(icon) = crate::icons::app_image(ui.ctx(), id, true) {
                                                 ui.add(icon.fit_to_exact_size(vec2(32.0, 32.0)));
                                                 ui.add_space(12.0);
                                             }
                                             if ui.add(egui::Button::new(widgets::wordmark_text(ui, entry.app, 15.0, true)).frame(false)).clicked() {
+                                                self.detail_catalog_navigation = false;
                                                 self.detail = Some(id.into());
                                             }
                                         });
@@ -1481,7 +1622,7 @@ impl LauncherUi {
         let Some(k) = key else {
             // A column that is not sorted still names itself.
             if !label.is_empty() {
-                widgets::hud(ui, label, t.faint);
+                widgets::hud(ui, label, t.table_heading());
             }
             return None;
         };
@@ -1490,7 +1631,7 @@ impl LauncherUi {
         // Measure first so the whole header cell (label + arrow) is the target.
         let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click());
         let hovered = resp.hovered();
-        let color = if active || hovered { t.ink_strong } else { t.faint };
+        let color = if active || hovered { t.ink_strong } else { t.table_heading() };
         let galley = widgets::hud_galley(ui, label, color);
         let text_pos = egui::pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
         let arrow_x = text_pos.x + galley.size().x + 4.0;
@@ -1600,6 +1741,7 @@ impl LauncherUi {
             let open = ui.interact(row_rect, ui.scope_id().with(("row-open", id)), Sense::click());
             open.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, fmt(tl!("{name} details"), &[("name", entry.app.name)])));
             if open.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.detail_catalog_navigation = false;
                 self.detail = Some(id.to_string());
             }
         }

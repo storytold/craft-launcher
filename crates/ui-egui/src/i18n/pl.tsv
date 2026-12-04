@@ -615,6 +615,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio winylu, szablonów i ci�
 	No matching extensions	Brak pasujących rozszerzeń
 	Retry	Spróbuj ponownie
 	Connection lost	Utracono połączenie
+	Installed for the Craft apps only: the copy into the system font folder was refused	Zainstalowano tylko dla aplikacji Craft: kopiowanie do systemowego folderu czcionek zostało odrzucone
+	The font is no longer installed, so it was not shared	Czcionka nie jest już zainstalowana, więc nie została udostępniona
 	Previous	Poprzednia
 	Next	Następna
 	General	Ogólne
@@ -664,7 +666,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio winylu, szablonów i ci�
 	Themes and presets	Themes and presets
 	Show less	Show less
 	View all	View all
-	Update all	Update all
+	Update all	Zaktualizuj wszystkie
 	Sort available: {order}	Sort available: {order}
 	No stable release	No stable release
 	Featured	Featured
