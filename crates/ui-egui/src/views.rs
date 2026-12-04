@@ -173,8 +173,8 @@ const TRAFFIC_LIGHTS_W: f32 = 72.0;
 /// Minimum inline width needed to keep global search inside the top header bar.
 const MIN_HEADER_SEARCH_W: f32 = 200.0;
 
-fn header_page_choices(nightly_visible: bool) -> Vec<(Option<Page>, widgets::Cell<'static>)> {
-    let mut choices: Vec<_> = pages().into_iter().map(|(page, cell)| (Some(page), cell)).collect();
+fn header_page_choices(nightly_visible: bool, extensions: bool) -> Vec<(Option<Page>, widgets::Cell<'static>)> {
+    let mut choices: Vec<_> = pages(extensions).into_iter().map(|(page, cell)| (Some(page), cell)).collect();
     if nightly_visible {
         choices.insert(1, (None, widgets::Cell { label: tl!("Nightly"), tip: tl!("Developer Builds"), count: None }));
     }
@@ -225,7 +225,7 @@ impl LauncherUi {
         let width = ui.available_width();
         let wide_desktop = width >= 1200.0;
         let nightly_visible = self.nightly_tab_visible();
-        let choices = header_page_choices(nightly_visible);
+        let choices = header_page_choices(nightly_visible, self.flags.extensions);
         let tab_sizes = header_page_sizes(&choices, nightly_visible, wide_desktop);
         let tabs_w = header_pages_width(ui, &choices, &tab_sizes);
         let logo_h = 16.5;
@@ -488,7 +488,7 @@ impl LauncherUi {
 
     pub(crate) fn apps_search(&mut self, ui: &mut Ui, width: f32) {
         // The field moves between header and page body as the window narrows.
-        let field_id = egui::Id::new("apps-search");
+        let field_id = egui::Id::unique("apps-search");
         let can_search = self.detail.is_none() && self.dialog.is_none() && !self.nightly.consent_open && !self.bell_open;
         if can_search && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::K)) {
             ui.memory_mut(|m| m.request_focus(field_id));
@@ -498,11 +498,18 @@ impl LauncherUi {
         let field_had_focus = ui.memory(|m| m.has_focus(field_id));
         let show_shortcut = width >= 220.0;
         let margin = egui::Margin { left: 32, right: if show_shortcut { 54 } else { 10 }, top: 0, bottom: 0 };
+        let search_hint = if self.flags.extensions {
+            tl!("Search apps, fonts, extensions")
+        } else if cfg!(not(target_arch = "wasm32")) {
+            tl!("Search apps, fonts")
+        } else {
+            tl!("Search apps")
+        };
         let field = ui
             .add(
                 egui::TextEdit::singleline(&mut self.search)
                     .id(field_id)
-                    .hint_text(tl!("Search apps, fonts, extensions"))
+                    .hint_text(search_hint)
                     .desired_width(width)
                     .min_size(vec2(0.0, 38.0))
                     .align(egui::Align2::LEFT_CENTER)
@@ -570,13 +577,15 @@ impl LauncherUi {
             let fonts = self.fonts.search(&query);
             groups.push((tl!("Fonts"), fonts.into_iter().map(|(name, description)| (name.clone(), description, Hit::Font(name))).collect()));
         }
-        if !cfg!(target_arch = "wasm32") {
-            self.extensions.load(ui.ctx(), self.backend.as_ref());
+        if self.flags.extensions {
+            if !cfg!(target_arch = "wasm32") {
+                self.extensions.load(ui.ctx(), self.backend.as_ref());
+            }
+            groups.push((
+                tl!("Extensions"),
+                self.extensions.search(&query).into_iter().map(|(name, description)| (name.clone(), description, Hit::Extension(name))).collect(),
+            ));
         }
-        groups.push((
-            tl!("Extensions"),
-            self.extensions.search(&query).into_iter().map(|(name, description)| (name.clone(), description, Hit::Extension(name))).collect(),
-        ));
         let mut open = self.search_open;
         let hits: Vec<_> = groups.iter().flat_map(|(_, items)| items.iter()).collect();
         if field.changed() {
@@ -799,12 +808,12 @@ impl LauncherUi {
                 self.fonts.grid.query = name;
                 self.fonts.grid.full_library = false;
             }
-            Some(Hit::Extension(name)) => {
+            Some(Hit::Extension(name)) if self.flags.extensions => {
                 self.set_page(Page::Extensions);
                 self.extensions.installed_only = false;
                 self.extensions.filter = name;
             }
-            None => {}
+            Some(Hit::Extension(_)) | None => {}
         }
     }
 
@@ -1089,7 +1098,7 @@ impl LauncherUi {
         content.strong(tl!("Add a community app"));
         content.label(RichText::new(tl!("Browse community projects on craft.ing.")).size(12.0).color(t.muted));
         content.add_space(6.0);
-        if widgets::button(&mut content, tl!("Open Extensions"), Kind::Secondary, 0.0).clicked() {
+        if self.flags.extensions && widgets::button(&mut content, tl!("Open Extensions"), Kind::Secondary, 0.0).clicked() {
             self.set_page(Page::Extensions);
         }
     }
@@ -2142,13 +2151,16 @@ enum PinDropAxis {
     Vertical,
 }
 
-/// The pages the toolbar's toggle offers, in order: the Craft App Suite, then Fonts (desktop only).
-fn pages() -> Vec<(Page, widgets::Cell<'static>)> {
+/// The pages the toolbar's toggle offers, in order: the Craft App Suite, Fonts (desktop only),
+/// and Extensions when its feature flag is enabled.
+fn pages(extensions: bool) -> Vec<(Page, widgets::Cell<'static>)> {
     let mut pages = vec![(Page::Apps, widgets::Cell { label: tl!("Apps"), tip: tl!("Craft App Suite"), count: None })];
     if cfg!(not(target_arch = "wasm32")) {
         pages.push((Page::Fonts, widgets::Cell { label: tl!("Fonts"), tip: tl!("Fonts for every Craft app"), count: None }));
     }
-    pages.push((Page::Extensions, widgets::Cell { label: tl!("Extensions"), tip: tl!("Extensions"), count: None }));
+    if extensions {
+        pages.push((Page::Extensions, widgets::Cell { label: tl!("Extensions"), tip: tl!("Extensions"), count: None }));
+    }
     pages
 }
 
