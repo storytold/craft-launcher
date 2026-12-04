@@ -94,6 +94,8 @@ pub enum Page {
     Apps,
     /// Craft Font Manager (desktop only).
     Fonts,
+    /// OCR engines and language packs every Craft app shares (desktop only).
+    Ocr,
     Extensions,
 }
 
@@ -279,6 +281,8 @@ pub struct LauncherUi {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fonts: crate::fonts::FontsTab,
     #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) ocr: crate::ocr::OcrTab,
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) framework: crate::framework::Framework,
     /// UI actions drawn in this pass, not sent yet.
     pending: Vec<UiAction>,
@@ -408,6 +412,8 @@ impl LauncherUi {
             #[cfg(not(target_arch = "wasm32"))]
             fonts: crate::fonts::FontsTab::new(),
             #[cfg(not(target_arch = "wasm32"))]
+            ocr: crate::ocr::OcrTab::default(),
+            #[cfg(not(target_arch = "wasm32"))]
             framework: crate::framework::Framework::new(),
             pending: Vec::new(),
             frame: None,
@@ -483,6 +489,7 @@ impl LauncherUi {
                 };
             }
             "/fonts?view=grid" => self.set_page(Page::Fonts),
+            "/ocr" => self.set_page(Page::Ocr),
             "/extensions/discover" | "/extensions/installed" => {
                 self.flags.extensions = true;
                 self.set_page(Page::Extensions);
@@ -1302,6 +1309,19 @@ impl LauncherUi {
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 self.fonts.hidden();
+                #[cfg(not(target_arch = "wasm32"))]
+                if self.page == Page::Ocr {
+                    let top = if header_has_search { 24 } else { 12 };
+                    let action = egui::Frame::new()
+                        .inner_margin(egui::Margin { left: 0, right: 0, top, bottom: 0 })
+                        .show(ui, |ui| self.ocr.ui(ui, self.backend.as_ref(), self.flags.ai_connections))
+                        .inner;
+                    if action == Some(crate::ocr::OcrAction::OpenAiConnections) {
+                        self.dialog = Some(Dialog::Settings);
+                        self.settings_category = crate::settings_dialog::Category::AiConnections;
+                    }
+                    return;
+                }
                 ui.add_space(if library_page { if header_has_search { 24.0 } else { 12.0 } } else { 18.0 });
                 // Apps left above and Fonts returned. Respect the feature flag here too.
                 if self.page == Page::Extensions && self.flags.extensions {
@@ -1414,11 +1434,12 @@ impl LauncherUi {
     }
 
     pub fn set_page(&mut self, page: Page) {
-        self.page = if (cfg!(target_arch = "wasm32") && page == Page::Fonts) || (page == Page::Extensions && !self.flags.extensions) {
-            Page::Apps
-        } else {
-            page
-        };
+        self.page =
+            if (cfg!(target_arch = "wasm32") && matches!(page, Page::Fonts | Page::Ocr)) || (page == Page::Extensions && !self.flags.extensions) {
+                Page::Apps
+            } else {
+                page
+            };
     }
 
     /// Override evaluated launcher feature flags (used by preview routes and UI tests).
