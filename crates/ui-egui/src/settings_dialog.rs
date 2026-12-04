@@ -21,6 +21,7 @@ pub(crate) enum Category {
     Appearance,
     Storage,
     Agents,
+    AiConnections,
     Fonts,
     Extensions,
     Advanced,
@@ -34,6 +35,7 @@ impl Category {
             Self::Appearance => tl!("Appearance"),
             Self::Storage => tl!("Storage"),
             Self::Agents => tl!("AI agents"),
+            Self::AiConnections => tl!("AI connections"),
             Self::Fonts => tl!("Fonts"),
             Self::Extensions => tl!("Extensions"),
             Self::Advanced => tl!("Advanced"),
@@ -165,8 +167,22 @@ impl LauncherUi {
         close
     }
 
+    fn settings_category_visible(&self, section: Category) -> bool {
+        use Category::*;
+        match section {
+            General | Updates | Appearance => true,
+            Storage | Fonts | Advanced => self.caps.manage_apps,
+            Agents => self.caps.manage_apps && self.mcp_agents.flag_on,
+            AiConnections => self.caps.manage_apps && self.flags.ai_connections,
+            Extensions => self.flags.extensions,
+        }
+    }
+
     pub(crate) fn settings_categories(&mut self, ui: &mut Ui, host: &mut dyn Host) -> bool {
         use Category::*;
+        if !self.settings_category_visible(self.settings_category) {
+            self.settings_category = General;
+        }
         let size = sheet::content_rect(ui.ctx()).size();
         ui.set_width(ui.available_width());
         let icon = egui::Image::new(egui::include_image!("../../../assets/ui-icons/arrow-right.svg"))
@@ -186,10 +202,8 @@ impl LauncherUi {
             ui.vertical(|ui| {
                 ui.set_width(sidebar);
                 ui.spacing_mut().item_spacing.y = 0.0;
-                for section in [General, Updates, Appearance, Storage, Agents, Fonts, Extensions, Advanced] {
-                    if (section == Agents && !self.mcp_agents.flag_on)
-                        || (matches!(section, Storage | Agents | Fonts | Advanced) && !self.caps.manage_apps)
-                    {
+                for section in [General, Updates, Appearance, Storage, Agents, AiConnections, Fonts, Extensions, Advanced] {
+                    if !self.settings_category_visible(section) {
                         continue;
                     }
                     let active = self.settings_category == section;
@@ -241,6 +255,9 @@ impl LauncherUi {
                         }
                         Storage => self.settings_install(ui, host),
                         Agents => self.settings_agents(ui),
+                        AiConnections => sheet::panel(ui, tl!("AI connections"), |ui| {
+                            note(ui, tl!("AI provider connections are not configurable in this build yet."));
+                        }),
                         Fonts => {
                             #[cfg(not(target_arch = "wasm32"))]
                             self.settings_fonts(ui);
@@ -328,7 +345,7 @@ impl LauncherUi {
                                     ui.painter().rect(rect, 0.0, fill, t.hairline(), egui::StrokeKind::Inside);
                                 }
                             });
-                            if widgets::button(ui, tl!("Open Extensions"), Kind::Secondary, ui.available_width()).clicked() {
+                            if self.flags.extensions && widgets::button(ui, tl!("Open Extensions"), Kind::Secondary, ui.available_width()).clicked() {
                                 self.extensions.browse_themes();
                                 self.dialog = None;
                                 self.set_page(crate::Page::Extensions);
@@ -761,8 +778,19 @@ impl LauncherUi {
                 appearance_row(ui, tl!("Mode"), tl!("Follow the system or choose a mode."), |ui, _| {
                     widgets::cells(ui, &mut theme_choice, &modes);
                 });
-                appearance_row(ui, tl!("Theme"), tl!("Launcher color palette."), |ui, _| {
-                    ui.label("ArtCraft");
+                appearance_row(ui, tl!("Theme"), tl!("Launcher color palette."), |ui, label| {
+                    if self.flags.themecraft_sync {
+                        let mut selected = "ArtCraft";
+                        egui::ComboBox::from_id_salt("appearance-theme")
+                            .selected_text(selected)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut selected, "ArtCraft", "ArtCraft");
+                            })
+                            .response
+                            .labelled_by(label);
+                    } else {
+                        ui.label("ArtCraft");
+                    }
                 });
                 appearance_row(ui, tl!("Density"), tl!("Comfortable gives controls more room."), |ui, _| {
                     widgets::cells(

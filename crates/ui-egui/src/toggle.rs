@@ -72,6 +72,11 @@ fn paint_track(ui: &Ui, response: &Response, track: Rect, on: bool, t: &Tokens) 
     let x = egui::lerp(track.left() + INSET..=track.right() - INSET - knob_side, travel);
     let knob = Rect::from_min_size(egui::pos2(x, track.top() + INSET), vec2(knob_side, knob_side));
     painter.rect_filled(knob, CornerRadius::ZERO, t.toggle_knob);
+    // The light off-state track and knob are both pale. Outline the knob with a
+    // contrasting token so its position is discernible without changing the fills.
+    if !t.dark && !on && ui.is_enabled() {
+        painter.rect_stroke(knob, CornerRadius::ZERO, Stroke::new(1.0, t.muted), egui::StrokeKind::Inside);
+    }
     crate::widgets::paint_focus(ui, response, t);
 }
 

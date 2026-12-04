@@ -112,114 +112,71 @@ const fn hex(rgb: u32) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
-impl Tokens {
-    pub const DARK: Self = Self {
-        dark: true,
-        bg: hex(0x0d0e11),
-        sunken: hex(0x161920),
-        ink: hex(0xf2f3f5),
-        ink_strong: hex(0xf2f3f5),
-        muted: hex(0xa0a3ac),
-        faint: hex(0x6e7380),
-        line: hex(0x2b3039),
-        line_strong: hex(0x404957),
-        table_divider: hex(0x222630),
-        table_header: hex(0x181b22),
-        table_action: hex(0x181b22),
-        table_action_border: hex(0x333947),
-        table_update: hex(0x1c2130),
-        table_update_border: hex(0x3f4c6e),
-        table_outline: hex(0x2b3039),
-        context_surface: hex(0x111318),
-        action_menu: hex(0x1c1e24),
-        consent_action: hex(0x5468ff),
-        accent: hex(0x5468ff),
-        accent_ink: hex(0x8ea2ff),
-        invert_bg: hex(0xffffff),
-        invert_fg: hex(0x0b0b0c),
-        surface: hex(0x14161b),
-        top_bar: hex(0x111216),
-        control: hex(0x1b1f27),
-        popover: hex(0x151820),
-        hover: hex(0x222733),
-        hover_border: hex(0x525d70),
-        pressed: hex(0x161922),
-        focus: hex(0x8ea2ff),
-        selected: hex(0x1e222d),
-        segment_selected: hex(0x1e222d),
-        border_top_bar_edge: hex(0x292e37),
-        border_nav: hex(0x303641),
-        border_popover: hex(0x363e4d),
-        table_row_hover: hex(0x181b22),
-        menu_item_hover: hex(0x1f2430),
-        surface_button_hover: hex(0x1b1f27),
-        toggle_track_on: hex(0x5468ff),
-        toggle_track_off: hex(0x2b3039),
-        toggle_knob: hex(0xf2f3f5),
-        card_hover_border: hex(0x3a4252),
-        transfer_active: hex(0x8ea2ff),
-        transfer_paused: hex(0x818894),
-        transfer_interrupted: hex(0xf58f99),
-        danger_hover: hex(0x2a181c),
-        danger_border: hex(0x6b2e37),
-        good: hex(0x3fd6b8),
-        warn: hex(0xffbe4f),
-        bad: hex(0xf58f99),
-    };
+const fn appearance_color(dark: bool, dark_rgb: u32, light_rgb: u32) -> Color32 {
+    hex(if dark { dark_rgb } else { light_rgb })
+}
 
-    pub const LIGHT: Self = Self {
-        dark: false,
-        bg: hex(0xf5f6f8),
-        sunken: hex(0xf7f8fa),
-        ink: hex(0x1a1d24),
-        ink_strong: hex(0x1a1d24),
-        muted: hex(0x5b5f69),
-        faint: hex(0x7b818e),
-        line: hex(0xd3d8e2),
-        line_strong: hex(0xc9d0dd),
-        table_divider: hex(0xe7ebf1),
-        table_header: hex(0xf7f8fa),
-        table_action: hex(0xffffff),
-        table_action_border: hex(0xcfd5e0),
-        table_update: hex(0xf2f5fc),
-        table_update_border: hex(0xb8c6e8),
-        table_outline: hex(0xd6dbe4),
-        context_surface: hex(0xfafbfc),
-        action_menu: hex(0xffffff),
-        consent_action: hex(0x3b55e6),
-        accent: hex(0x3b55e6),
-        accent_ink: hex(0x2a44b8),
-        invert_bg: hex(0x101014),
-        invert_fg: hex(0xf2f1ee),
-        surface: hex(0xffffff),
-        top_bar: hex(0xffffff),
-        control: hex(0xf7f8fa),
-        popover: hex(0xffffff),
-        hover: hex(0xeef1f6),
-        hover_border: hex(0xaeb7c8),
-        pressed: hex(0xe4e8f0),
-        focus: hex(0x3b55e6),
-        selected: hex(0xffffff),
-        segment_selected: hex(0xffffff),
-        border_top_bar_edge: hex(0xe1e5ec),
-        border_nav: hex(0xd4d9e2),
-        border_popover: hex(0xc2cad8),
-        table_row_hover: hex(0xf8f9fb),
-        menu_item_hover: hex(0xf0f3f8),
-        surface_button_hover: hex(0xf5f7fa),
-        toggle_track_on: hex(0x3b55e6),
-        toggle_track_off: hex(0xcfd5e0),
-        toggle_knob: hex(0xffffff),
-        card_hover_border: hex(0xb8c1d1),
-        transfer_active: hex(0x4c5fe6),
-        transfer_paused: hex(0x818894),
-        transfer_interrupted: hex(0xb42335),
-        danger_hover: hex(0xfdf2f3),
-        danger_border: hex(0xe5b4bc),
-        good: hex(0x0a7563),
-        warn: hex(0x9a6100),
-        bad: hex(0xb42335),
-    };
+impl Tokens {
+    pub const DARK: Self = Self::for_appearance(true);
+    pub const LIGHT: Self = Self::for_appearance(false);
+
+    /// Keep light and dark values for each token together so the palettes stay in sync.
+    const fn for_appearance(dark: bool) -> Self {
+        Self {
+            dark,
+            bg: appearance_color(dark, 0x0d0e11, 0xf5f6f8),
+            sunken: appearance_color(dark, 0x161920, 0xf7f8fa),
+            ink: appearance_color(dark, 0xf2f3f5, 0x1a1d24),
+            ink_strong: appearance_color(dark, 0xf2f3f5, 0x1a1d24),
+            muted: appearance_color(dark, 0xa0a3ac, 0x5b5f69),
+            faint: appearance_color(dark, 0x6e7380, 0x7b818e),
+            line: appearance_color(dark, 0x2b3039, 0xd3d8e2),
+            line_strong: appearance_color(dark, 0x404957, 0xc9d0dd),
+            table_divider: appearance_color(dark, 0x222630, 0xe7ebf1),
+            table_header: appearance_color(dark, 0x181b22, 0xf7f8fa),
+            table_action: appearance_color(dark, 0x181b22, 0xffffff),
+            table_action_border: appearance_color(dark, 0x333947, 0xcfd5e0),
+            table_update: appearance_color(dark, 0x1c2130, 0xf2f5fc),
+            table_update_border: appearance_color(dark, 0x3f4c6e, 0xb8c6e8),
+            table_outline: appearance_color(dark, 0x2b3039, 0xd6dbe4),
+            context_surface: appearance_color(dark, 0x111318, 0xfafbfc),
+            action_menu: appearance_color(dark, 0x1c1e24, 0xffffff),
+            // A slightly deeper blue keeps the consent action’s white label at AA contrast.
+            consent_action: appearance_color(dark, 0x4f5eff, 0x3b55e6),
+            accent: appearance_color(dark, 0x5468ff, 0x3b55e6),
+            accent_ink: appearance_color(dark, 0x8ea2ff, 0x2a44b8),
+            invert_bg: appearance_color(dark, 0xffffff, 0x101014),
+            invert_fg: appearance_color(dark, 0x0b0b0c, 0xf2f1ee),
+            surface: appearance_color(dark, 0x14161b, 0xffffff),
+            top_bar: appearance_color(dark, 0x111216, 0xffffff),
+            control: appearance_color(dark, 0x1b1f27, 0xf7f8fa),
+            popover: appearance_color(dark, 0x151820, 0xffffff),
+            hover: appearance_color(dark, 0x222733, 0xeef1f6),
+            hover_border: appearance_color(dark, 0x525d70, 0xaeb7c8),
+            pressed: appearance_color(dark, 0x161922, 0xe4e8f0),
+            focus: appearance_color(dark, 0x8ea2ff, 0x3b55e6),
+            selected: appearance_color(dark, 0x1e222d, 0xffffff),
+            segment_selected: appearance_color(dark, 0x1e222d, 0xffffff),
+            border_top_bar_edge: appearance_color(dark, 0x292e37, 0xe1e5ec),
+            border_nav: appearance_color(dark, 0x303641, 0xd4d9e2),
+            border_popover: appearance_color(dark, 0x363e4d, 0xc2cad8),
+            table_row_hover: appearance_color(dark, 0x181b22, 0xf8f9fb),
+            menu_item_hover: appearance_color(dark, 0x1f2430, 0xf0f3f8),
+            surface_button_hover: appearance_color(dark, 0x1b1f27, 0xf5f7fa),
+            toggle_track_on: appearance_color(dark, 0x5468ff, 0x3b55e6),
+            toggle_track_off: appearance_color(dark, 0x2b3039, 0xcfd5e0),
+            toggle_knob: appearance_color(dark, 0xf2f3f5, 0xffffff),
+            card_hover_border: appearance_color(dark, 0x3a4252, 0xb8c1d1),
+            transfer_active: appearance_color(dark, 0x8ea2ff, 0x4c5fe6),
+            transfer_paused: appearance_color(dark, 0x818894, 0x818894),
+            transfer_interrupted: appearance_color(dark, 0xf58f99, 0xb42335),
+            danger_hover: appearance_color(dark, 0x2a181c, 0xfdf2f3),
+            danger_border: appearance_color(dark, 0x6b2e37, 0xe5b4bc),
+            good: appearance_color(dark, 0x3fd6b8, 0x0a7563),
+            warn: appearance_color(dark, 0xffbe4f, 0x9a6100),
+            bad: appearance_color(dark, 0xf58f99, 0xb42335),
+        }
+    }
 
     pub fn get(ctx: &egui::Context) -> Self {
         if ctx.theme() == egui::Theme::Dark { Self::DARK } else { Self::LIGHT }
@@ -592,6 +549,32 @@ mod tests {
             for (name, surface) in [("table_header", t.table_header), ("context_surface", t.context_surface), ("bg", t.bg), ("surface", t.surface)] {
                 let ratio = contrast(t.table_heading(), surface);
                 assert!(ratio >= 4.5, "table heading on {name} is {ratio:.2}:1 (dark: {})", t.dark);
+            }
+        }
+    }
+
+    /// The idle consent action paints a white label on its own blue token.
+    #[test]
+    fn consent_action_text_reads_at_aa_contrast() {
+        for t in [Tokens::DARK, Tokens::LIGHT] {
+            let ratio = contrast(Color32::WHITE, t.consent_action);
+            assert!(ratio >= 4.5, "consent action is {ratio:.2}:1 (dark: {})", t.dark);
+        }
+    }
+
+    /// The visible boundary of each enabled switch state must distinguish the knob from the track.
+    #[test]
+    fn enabled_toggle_knob_has_non_text_contrast() {
+        for dark in [false, true] {
+            // Exercise the palette factory for each appearance, not just the precomputed constants.
+            let t = Tokens::for_appearance(dark);
+            assert_eq!(t.dark, dark);
+            assert!(contrast(t.toggle_knob, t.toggle_track_on) >= 3.0, "on-state knob");
+            if dark {
+                assert!(contrast(t.toggle_knob, t.toggle_track_off) >= 3.0, "dark off-state knob");
+            } else {
+                assert!(contrast(t.muted, t.toggle_track_off) >= 3.0, "light off-state outline against track");
+                assert!(contrast(t.muted, t.toggle_knob) >= 3.0, "light off-state outline against knob");
             }
         }
     }

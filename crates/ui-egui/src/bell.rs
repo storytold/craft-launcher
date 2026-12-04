@@ -127,9 +127,10 @@ impl LauncherUi {
                 ui.label(RichText::new(&n.body).color(t.muted));
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if (n.link.is_some() || self.notice_pages.contains_key(&n.id)) && ui.button(tl!("View announcement")).clicked() {
+                    let target_page = self.notice_pages.get(&n.id).copied().filter(|&page| page != crate::Page::Extensions || self.flags.extensions);
+                    if (n.link.is_some() || target_page.is_some()) && ui.button(tl!("View announcement")).clicked() {
                         self.settings.read_notices.insert(n.id.clone());
-                        if let Some(page) = self.notice_pages.get(&n.id).copied() {
+                        if let Some(page) = target_page {
                             self.set_page(page);
                             *close = true;
                         } else if let Some(url) = &n.link {
