@@ -4181,9 +4181,11 @@ fn clicking_a_card_opens_its_details_drawer() {
     h.get_by_label("Previous picture (←)").click();
     h.run_steps(3);
     h.get_by_label_contains("Selections and masked adjustments · 4/4");
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Dialog, "Enlarge picture: PhotoCraft").is_none());
     h.get_by_label("Next picture (→)").click();
     h.run_steps(3);
     h.get_by_label_contains("Curves and type layers · 1/4");
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Dialog, "Enlarge picture: PhotoCraft").is_none());
     // Esc closes it and the page is gone once it has slid out.
     h.key_press(egui::Key::Escape);
     h.run_steps(10);
@@ -4233,12 +4235,16 @@ fn the_details_header_and_scrollbar_stay_inside_the_drawer_after_resize() {
             .min_by(|a, b| a.top().total_cmp(&b.top()))
             .expect("the details pane has a visible scrollbar");
         assert!(frame.contains_rect(scrollbar), "the scrollbar crosses the drawer frame at width {width}: {scrollbar:?} vs {frame:?}");
+        // Jeremy's mockup (03/12) drops the track: the handle alone is painted, inside the bar.
         assert!(
             h.output().shapes.iter().any(|clipped| match &clipped.shape {
-                egui::Shape::Rect(shape) => shape.rect.intersect(clipped.clip_rect) == scrollbar && shape.fill != egui::Color32::TRANSPARENT,
+                egui::Shape::Rect(shape) => {
+                    let painted = shape.rect.intersect(clipped.clip_rect);
+                    painted.height() > 0.0 && scrollbar.expand(0.5).contains_rect(painted) && shape.fill != egui::Color32::TRANSPARENT
+                }
                 _ => false,
             }),
-            "the scrollbar track is painted at width {width}"
+            "the scrollbar handle is painted at width {width}"
         );
     }
     h.check_accessibility();
@@ -4285,6 +4291,296 @@ fn the_wide_sort_sits_beside_the_origin_tabs_in_both_views() {
         assert!((sort.center().y - community.center().y).abs() < 2.0, "{view:?}: sort shares the tabs' row: {sort:?} vs {community:?}");
         assert!(sort.left() >= community.right(), "{view:?}: sort follows the tabs");
     }
+}
+
+/// The tallest vertical scroll bar among `nodes`.
+fn tallest_bar<'a>(nodes: impl Iterator<Item = egui_kittest::Node<'a>>) -> Option<egui::Rect> {
+    nodes.map(|node| node.rect()).filter(|rect| rect.height() > rect.width()).max_by(|a, b| a.height().total_cmp(&b.height()))
+}
+
+/// The details card's frame: the stroked rect round the close button.
+fn details_frame(h: &Harness<'_, Option<LauncherUi>>) -> egui::Rect {
+    let close = h.get_by_label("Close (Esc)").rect();
+    h.output()
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Rect(shape) if !shape.stroke.is_empty() && shape.rect.contains_rect(close) && shape.rect.height() > 400.0 => {
+                Some(shape.rect)
+            }
+            _ => None,
+        })
+        .expect("the drawer has a frame")
+}
+
+#[test]
+fn the_catalog_scroll_bar_runs_down_the_window_edge_from_under_the_header() {
+    let mut h = short_window(Rc::new(Cell::new(true)));
+    // Wider than the cards' rail, so a bar at the rail's edge would sit well inside the window.
+    h.set_size(egui::vec2(2000.0, 500.0));
+    h.run_steps(8);
+    // kittest's root panel keeps an 8 px margin that the launcher's own window does not.
+    let edge = h.ctx.content_rect().right() - 8.0;
+    let bar = tallest_bar(h.query_all_by_role(egui::accesskit::Role::ScrollBar)).expect("the short window's catalog scrolls");
+    assert!(edge - bar.right() <= 2.0, "the bar is at the window's edge: {bar:?}, edge {edge}");
+    let card = h.get_by_label("Image editing").rect();
+    assert!(bar.left() - card.right() > 40.0, "the bar is clear of the cards' rail: {bar:?} vs {card:?}");
+    let toolbar = h.get_by_label("All apps").rect();
+    assert!(bar.top() <= toolbar.top(), "the bar starts above the toolbar, under the header: {bar:?} vs {toolbar:?}");
+}
+
+#[test]
+fn the_narrow_catalog_table_scrolls_sideways_under_its_fixed_toolbar() {
+    let (mut h, _) = harness(ViewMode::Table, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(560.0, 900.0));
+    h.run_steps(8);
+    let status = h.get_by_role_and_label(egui::accesskit::Role::Label, "Version").rect();
+    let refresh = h.get_by_label("Check for updates").rect();
+    h.event(egui::Event::PointerMoved(egui::pos2(300.0, 400.0)));
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(-150.0, 0.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run_steps(30);
+    let moved = h.get_by_role_and_label(egui::accesskit::Role::Label, "Version").rect();
+    assert!(moved.left() < status.left() - 20.0, "the table follows the horizontal scroll: {status:?} -> {moved:?}");
+    assert_eq!(h.get_by_label("Check for updates").rect(), refresh, "the toolbar stays fixed");
+}
+
+#[test]
+fn the_details_scroll_bar_runs_down_the_card_edge_from_its_top() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(8);
+    h.get_by_label("PhotoCraft details").click();
+    h.run_steps(30);
+    let frame = details_frame(&h);
+    let close = h.get_by_label("Close (Esc)").rect();
+    let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft");
+    let bar = tallest_bar(dialog.query_all_by_role(egui::accesskit::Role::ScrollBar)).expect("the details page scrolls");
+    assert!(frame.contains_rect(bar), "{bar:?} in {frame:?}");
+    // Jeremy's mockup (03/12) sets the thin handle 5 px in from the border; it still runs down
+    // the card's right edge rather than beside the content.
+    assert!(frame.right() - bar.right() <= 8.0, "the bar is at the card's edge: {bar:?} in {frame:?}");
+    assert!(bar.top() <= close.top(), "the bar runs beside the header from the card's top: {bar:?} vs {close:?}");
+}
+
+#[test]
+/// The wide details card follows Jeremy's mockup (03/12): the close button alone at the top, plain
+/// Open and Update buttons, the website, source and support links in a footer bar under the page,
+/// and the pin and ⋯ menu moved to the Manage tab so they stay reachable.
+fn the_wide_details_card_keeps_its_header_plain_and_its_links_in_a_footer() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1600.0, 1000.0));
+    h.run_steps(8);
+    h.get_by_label("PhotoCraft details").click();
+    h.run_steps(30);
+    let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft");
+    for gone in ["Next app", "Previous app", "Pin PhotoCraft to top", "More actions for PhotoCraft", "Website ↗"] {
+        assert!(dialog.query_by_label(gone).is_none(), "{gone} is not on the wide card's Overview");
+    }
+    // Named in full ("Open 0.4.1 …"), it reads just "Open".
+    let open = dialog.get_by(|n| n.role() == egui::accesskit::Role::Button && n.label().is_some_and(|l| l.starts_with("Open"))).rect();
+    let update = dialog.get_by_role_and_label(egui::accesskit::Role::Button, "Update to 0.5.0").rect();
+    assert!(update.left() >= open.right() + 8.0, "two buttons apart: {open:?} {update:?}");
+    let close = dialog.get_by_label("Close (Esc)").rect();
+    let support = dialog.get_by_role_and_label(egui::accesskit::Role::Button, "Support").rect();
+    let website = dialog.get_by_role_and_label(egui::accesskit::Role::Button, "App website").rect();
+    dialog.get_by_role_and_label(egui::accesskit::Role::Button, "Source code");
+    assert!((support.center().y - website.center().y).abs() < 2.0 && support.top() > open.bottom(), "one footer row");
+    assert!(support.right() > website.right() && support.right() <= close.right() + 8.0, "Support at the right");
+    dialog.get_by_label("Manage").click();
+    h.run_steps(6);
+    let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft");
+    dialog.get_by_label("Pin PhotoCraft to top");
+    dialog.get_by_label("More actions for PhotoCraft");
+    // A pinned version says what that means, and Release history opens the notes.
+    assert!(h.query_by_label_contains("keeps it pinned").is_none());
+    h.state_mut()
+        .as_mut()
+        .unwrap()
+        .settings
+        .versions
+        .insert("photocraft".into(), artcraft_launcher_core::protocol::VersionTrack::Pinned("0.4.0".into()));
+    h.get_by_label("Overview").click();
+    h.run_steps(6);
+    h.get_by_label("Installing 0.4.0 keeps it pinned.");
+    h.get_by_label("Files saved by a newer version may not open in an older one.");
+    h.get_by_label("Release history").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Installing 0.4.0 keeps it pinned.").is_none(), "the notes tab is showing");
+}
+
+#[test]
+/// On the wide details page "Choose version" is one row like the facts above it: the label at the
+/// left, a dropdown only as wide as its version at the right (Jeremy's mockup, 03/12).
+fn the_details_version_dropdown_is_compact_and_beside_its_label() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1600.0, 1000.0));
+    h.run_steps(8);
+    h.get_by_label("PhotoCraft details").click();
+    h.run_steps(30);
+    snapshot(&mut h, "details-wide");
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Choose version").scroll_to_me();
+    h.run_steps(4);
+    let combo = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Choose version").rect();
+    let label = h.get_by_role_and_label(egui::accesskit::Role::Label, "Choose version").rect();
+    let release = h.get_by_role_and_label(egui::accesskit::Role::Label, "Release").rect();
+    assert!((combo.center().y - label.center().y).abs() < 4.0, "one row: {combo:?} vs {label:?}");
+    assert!(combo.left() > label.right() + 40.0, "the dropdown sits at the right: {combo:?} vs {label:?}");
+    assert!(combo.width() < (combo.right() - release.left()) / 2.0, "the dropdown is compact, not column-wide: {combo:?}");
+}
+
+#[test]
+fn scrolling_the_details_page_folds_its_header_into_a_bar_and_back() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(8);
+    h.get_by_label("PhotoCraft details").click();
+    h.run_steps(30);
+    let headline = "The image editor you already know how to use";
+    let frame = details_frame(&h);
+    let close = h.get_by_label("Close (Esc)").rect();
+    // The grid card behind the page carries the same line, so count against the open page.
+    let open = h.query_all_by_label_contains(headline).count();
+    assert!(open > 0, "the full header shows at the top");
+
+    // Over the header: lower down, the pictures' own sideways strip would take the wheel.
+    let over_header = egui::pos2(frame.center().x, frame.top() + 60.0);
+    turn_wheel_at(&mut h, over_header, 10.0);
+    h.run_steps(60);
+    assert_eq!(h.query_all_by_label_contains(headline).count(), open - 1, "scrolled, the header folds to the bar");
+    let folded = h.get_by_label("Close (Esc)").rect();
+    assert!(frame.contains_rect(folded) && folded.top() - frame.top() < 40.0, "the bar stays at the card's top: {folded:?} in {frame:?}");
+    assert!(folded.top() <= close.top(), "{folded:?} vs {close:?}");
+
+    turn_wheel_at(&mut h, over_header, -10.0);
+    h.run_steps(60);
+    assert_eq!(h.query_all_by_label_contains(headline).count(), open, "back at the top, the full header returns");
+}
+
+#[test]
+fn the_compact_details_bar_keeps_primary_actions_while_scrolled() {
+    for installed in [true, false] {
+        let mut ev = events();
+        if !installed {
+            ev.push(Event::Detected { app: "photocraft".into(), installed: None });
+        }
+        let (mut h, _) = harness_with(ev, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+        h.set_size(egui::vec2(1180.0, 1200.0));
+        h.run_steps(8);
+        // Without an installed copy, PhotoCraft moves down the catalog's Installed sort.
+        h.get_by_label("PhotoCraft details").scroll_to_me();
+        h.run_steps(8);
+        h.get_by_label("PhotoCraft details").click();
+        h.run_steps(30);
+        let frame = details_frame(&h);
+        turn_wheel_at(&mut h, egui::pos2(frame.center().x, frame.top() + 60.0), 10.0);
+        h.run_steps(60);
+        let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft");
+        let close = dialog.get_by_role_and_label(egui::accesskit::Role::Button, "Close (Esc)").rect();
+        assert!(close.top() - frame.top() < 40.0, "the bar has folded");
+        let labels = if installed { "Update to 0.5.0" } else { "Install" };
+        let primary = dialog.get_by_role_and_label(egui::accesskit::Role::Button, labels).rect();
+        assert!(primary.top() >= close.bottom() && primary.bottom() <= frame.top() + 112.0, "primary action fits in folded bar: {primary:?}");
+        if installed {
+            let open = dialog.get_by(|n| n.role() == egui::accesskit::Role::Button && n.label().is_some_and(|l| l.starts_with("Open"))).rect();
+            assert!(open.top() >= close.bottom() && open.bottom() <= frame.top() + 112.0, "Open fits in folded bar: {open:?}");
+        }
+    }
+}
+
+#[test]
+fn the_details_header_crossfade_has_only_one_active_update_button() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1600.0, 1000.0));
+    h.run_steps(8);
+    h.get_by_label("PhotoCraft details").click();
+    h.run_steps(30);
+    let frame = details_frame(&h);
+    let over_header = egui::pos2(frame.center().x, frame.top() + 60.0);
+    h.hover_at(over_header);
+    h.run_steps(2);
+    for early in [true, false] {
+        // Stop in the middle of the scroll-driven crossfade: 24 px then 48 px of the 80 px
+        // transition. Neither endpoint is reached, so both visual headers are painted.
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -24.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.run_steps(60);
+        let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft");
+        let active: Vec<_> = dialog
+            .query_all_by_role_and_label(egui::accesskit::Role::Button, "Update to 0.5.0")
+            .filter(|node| !node.accesskit_node().is_disabled())
+            .collect();
+        assert_eq!(active.len(), 1, "one actionable Update while the header crossfades");
+        let y = active[0].rect().center().y - frame.top();
+        assert_eq!(y > 80.0, early, "the dominant header owns the action: {y}");
+    }
+}
+
+/// Opens PhotoCraft's details on a wide window and scrolls until the header folds to its bar.
+fn fold_wide_details(mut h: Harness<'static, Option<LauncherUi>>) -> (Harness<'static, Option<LauncherUi>>, egui::Rect) {
+    h.set_size(egui::vec2(1600.0, 1000.0));
+    h.run_steps(8);
+    h.get_by_label("PhotoCraft details").click();
+    h.run_steps(30);
+    let frame = details_frame(&h);
+    turn_wheel_at(&mut h, egui::pos2(frame.center().x, frame.top() + 60.0), 10.0);
+    h.run_steps(60);
+    let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft");
+    assert_eq!(dialog.query_all_by_label_contains("The image editor you already know how to use").count(), 0, "the header has folded");
+    (h, frame)
+}
+
+#[test]
+/// Folded, the wide card's header is Jeremy's one-row bar (03/12): the wordmark at the left, plain
+/// Open and Update then the close at the right, and no arrows, pin or ⋯; a download swaps the
+/// buttons for Cancel, Open and Pause and adds its line under the row.
+fn the_wide_details_bar_folds_to_one_row_of_plain_buttons() {
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        let (h, _) = harness(ViewMode::Grid, theme, true);
+        let (mut h, frame) = fold_wide_details(h);
+        snapshot(&mut h, &format!("details-wide-folded-{theme:?}"));
+        let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft");
+        let close = dialog.get_by_label("Close (Esc)").rect();
+        assert!(close.top() - frame.top() < 40.0, "{theme:?}: the bar is at the card's top");
+        let open = dialog.get_by(|n| n.role() == egui::accesskit::Role::Button && n.label().is_some_and(|l| l.starts_with("Open"))).rect();
+        let update = dialog.get_by_role_and_label(egui::accesskit::Role::Button, "Update to 0.5.0").rect();
+        for (name, r) in [("Open", open), ("Update", update)] {
+            assert!((r.center().y - close.center().y).abs() < 2.0, "{theme:?}: {name} shares the close's row: {r:?} vs {close:?}");
+        }
+        assert!(open.right() < update.left() && update.right() < close.left(), "{theme:?}: Open, Update, then close");
+        for gone in ["Next app", "Previous app", "Pin PhotoCraft to top", "More actions for PhotoCraft"] {
+            assert!(dialog.query_by_label(gone).is_none(), "{theme:?}: no {gone} in the bar");
+        }
+        let mark = dialog.get_by_role_and_label(egui::accesskit::Role::Label, "PhotoCraft").rect();
+        assert!(mark.right() < open.left() && (mark.center().y - close.center().y).abs() < 4.0, "{theme:?}: the wordmark leads the row");
+        dialog.get_by_role_and_label(egui::accesskit::Role::Button, "App website");
+    }
+
+    let mut events = events();
+    events.push(Event::Progress { app: "photocraft".into(), phase: JobPhase::Downloading { done: 40 << 20, total: 100 << 20 } });
+    let (h, sent) = harness_with(events, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+    let (mut h, _) = fold_wide_details(h);
+    snapshot(&mut h, "details-wide-folded-download");
+    let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft");
+    let close = dialog.get_by_label("Close (Esc)").rect();
+    let row: Vec<egui::Rect> =
+        ["Cancel", "Open", "Pause"].iter().map(|l| dialog.get_by_role_and_label(egui::accesskit::Role::Button, l).rect()).collect();
+    assert!(row.windows(2).all(|w| w[0].right() < w[1].left()) && row[2].right() < close.left(), "Cancel, Open, Pause, close: {row:?}");
+    assert!(row.iter().all(|r| (r.center().y - close.center().y).abs() < 2.0), "one row");
+    let line = dialog.get_by_label("Downloading PhotoCraft 0.5.0").rect();
+    assert!(line.top() > close.bottom(), "the download's line sits under the row");
+    assert!(dialog.query_by_label("Update to 0.5.0").is_none());
+    dialog.get_by_role_and_label(egui::accesskit::Role::Button, "Pause").click();
+    h.run_steps(2);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::Pause { app } if app == "photocraft")), "Pause pauses the download");
 }
 
 #[test]
@@ -4872,7 +5168,12 @@ fn grid_top(h: &Harness<'_, Option<LauncherUi>>) -> f32 {
 /// Turns the mouse wheel `lines` down over the grid, by way of the shell's `raw_input_hook`. The
 /// next frame takes it in.
 fn turn_wheel(h: &mut Harness<'_, Option<LauncherUi>>, lines: f32) {
-    h.hover_at(egui::pos2(590.0, 300.0));
+    turn_wheel_at(h, egui::pos2(590.0, 300.0), lines);
+}
+
+/// [`turn_wheel`] with the pointer at `at`.
+fn turn_wheel_at(h: &mut Harness<'_, Option<LauncherUi>>, at: egui::Pos2, lines: f32) {
+    h.hover_at(at);
     h.run_steps(2);
     let wheel = egui::Event::MouseWheel {
         unit: egui::MouseWheelUnit::Line,
@@ -6476,6 +6777,51 @@ fn font_filter_dropdown_picks_a_source_inside_the_filters_popover() {
     h.run_steps(3);
     assert!(h.query_by_label("Favourites · Example Local").is_none());
     h.get_by_label("Favourites · Example Remote");
+}
+
+/// The toolbar is pinned over the top of the catalog's scroll area (item 8). At scroll 0 the
+/// first row (the cards, or the table's header band) must start below the toolbar and clear of the
+/// clip that hides scrolled content under it, so its top border is never cut. A row lying exactly
+/// on that clip edge lost its border to pixel rounding at fractional scales (Jeremy, 03/12: "the
+/// tops get cut off" on Community). Both views, every origin tab, whole and fractional scales.
+#[test]
+fn at_scroll_zero_the_first_row_starts_whole_below_the_toolbar() {
+    for scale in [1.0, 1.25, 1.5] {
+        for view in [ViewMode::Grid, ViewMode::Table] {
+            for tab in ["All apps", "ArtCraft", "Community"] {
+                let (mut h, _) = harness_at(view, egui::Theme::Dark, true, scale);
+                h.set_size(egui::vec2(1600.0, 900.0));
+                h.run_steps(8);
+                // "ArtCraft" also names the header's wordmark: take the tab on the All apps row.
+                let row = h.get_by_label("All apps").rect().center().y;
+                h.query_all_by_label(tab).find(|n| (n.rect().center().y - row).abs() < 2.0).expect("the origin tab").click();
+                h.run_steps(8);
+                let toolbar = ["All apps", "Community"]
+                    .iter()
+                    .map(|l| h.get_by_label(l).rect())
+                    .chain(h.query_all_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort").map(|n| n.rect()))
+                    .fold(egui::Rect::NOTHING, |a, b| a.union(b));
+                snapshot(&mut h, &format!("first-row-{scale}-{view:?}-{}", tab.replace(' ', "-")));
+                // The catalog's shapes are the ones clipped below the toolbar's top; the toolbar's
+                // own shapes keep the panel's clip.
+                let first = h
+                    .output()
+                    .shapes
+                    .iter()
+                    .filter(|c| c.clip_rect.top() > toolbar.top())
+                    .map(|c| (c.shape.visual_bounding_rect(), c.clip_rect))
+                    .filter(|(r, _)| r.is_positive())
+                    .min_by(|a, b| a.0.top().total_cmp(&b.0.top()))
+                    .unwrap_or_else(|| panic!("{scale} {view:?} {tab}: the catalog paints"));
+                let (shape, clip) = first;
+                assert!(shape.top() >= toolbar.bottom(), "{scale} {view:?} {tab}: the first row starts below the toolbar: {shape:?} vs {toolbar:?}");
+                assert!(
+                    shape.top() > clip.top(),
+                    "{scale} {view:?} {tab}: the first row's top border is clear of the clip edge: {shape:?} vs {clip:?}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

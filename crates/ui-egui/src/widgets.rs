@@ -684,6 +684,24 @@ pub(crate) fn cells_with_focus<T: PartialEq + Copy>(
     focus_selected: bool,
     sizes: &[egui::Vec2],
 ) -> bool {
+    cells_styled(ui, value, options, gap, focus_selected, sizes, true)
+}
+
+/// Like [`cells`] at fixed `sizes`, the chosen cell marked by its fill alone, with no accent
+/// underline (the details card's tabs, Jeremy's mockup 03/12).
+pub(crate) fn cells_filled<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, Cell<'_>)], sizes: &[egui::Vec2]) -> bool {
+    cells_styled(ui, value, options, 0.0, false, sizes, false)
+}
+
+fn cells_styled<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    value: &mut T,
+    options: &[(T, Cell<'_>)],
+    gap: f32,
+    focus_selected: bool,
+    sizes: &[egui::Vec2],
+    underline: bool,
+) -> bool {
     let t = Tokens::get(ui.ctx());
     let mut changed = false;
     // In a right-to-left parent the row fills from the right: keep the options' order.
@@ -696,7 +714,7 @@ pub(crate) fn cells_with_focus<T: PartialEq + Copy>(
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
         for (index, (opt, cell)) in ordered {
-            let (rect, chosen) = paint_cell(ui, value, opt, cell, &t, focus_selected, sizes.get(index).copied());
+            let (rect, chosen) = paint_cell(ui, value, opt, cell, &t, (focus_selected, underline), sizes.get(index).copied());
             changed |= chosen;
             rects.push(rect);
         }
@@ -726,7 +744,7 @@ fn paint_cell<T: PartialEq + Copy>(
     opt: &T,
     cell: &Cell<'_>,
     t: &Tokens,
-    focus_selected: bool,
+    (focus_selected, underline): (bool, bool),
     minimum: Option<egui::Vec2>,
 ) -> (Rect, bool) {
     let mut changed = false;
@@ -758,7 +776,7 @@ fn paint_cell<T: PartialEq + Copy>(
         (false, false) => (t.sunken, t.muted),
     };
     ui.painter().rect_filled(rect, CornerRadius::ZERO, fill);
-    if on {
+    if on && underline {
         ui.painter().rect_filled(rect.with_min_y(rect.bottom() - 2.0).shrink2(vec2(1.0, 0.0)), CornerRadius::ZERO, t.accent);
     }
     paint_focus(ui, &resp, t);
@@ -1000,7 +1018,8 @@ pub fn menu_separator(ui: &mut Ui) {
 
 /// The "…" button that opens an app's menu: an outlined square like [`glyph_button`]. The visible
 /// dots are not a name a screen reader can use, so the button is named after the app.
-pub fn more_menu<R>(ui: &mut Ui, app_name: &str, size: f32, add_contents: impl FnOnce(&mut Ui) -> R) {
+/// Returns the "…" button, so a dialog opened from the menu can give focus back to it.
+pub fn more_menu<R>(ui: &mut Ui, app_name: &str, size: f32, add_contents: impl FnOnce(&mut Ui) -> R) -> Response {
     let t = Tokens::get(ui.ctx());
     let icon = egui::Image::new(egui::include_image!("../../../assets/ui-icons/ellipsis.svg")).fit_to_exact_size(vec2(16.0, 16.0)).tint(t.muted);
     let btn = egui::Button::image(icon).fill(Color32::TRANSPARENT).min_size(vec2(size, size));
@@ -1012,14 +1031,28 @@ pub fn more_menu<R>(ui: &mut Ui, app_name: &str, size: f32, add_contents: impl F
             ui.add(btn)
         })
         .inner;
+    menu_popup(&response, add_contents);
+    #[cfg(not(target_arch = "wasm32"))]
+    if ui.data(|d| d.get_temp::<String>(egui::Id::unique("preview-menu"))).as_deref() == Some(app_name) {
+        ui.data_mut(|d| d.remove::<String>(egui::Id::unique("preview-menu")));
+        egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&response));
+        ui.ctx().request_repaint();
+    }
+    response.accessible_name(crate::i18n::fmt(tl!("More actions for {name}"), &[("name", app_name)]))
+}
+
+/// The card menu's popup under `button`, which opens and closes it: the look every launcher
+/// menu shares (the card "…" menu, the Nightly settings menu).
+pub fn menu_popup<R>(button: &Response, add_contents: impl FnOnce(&mut Ui) -> R) {
+    let t = Tokens::get(&button.ctx);
     // Jeremy's mockup (03/12): a square card with a 1 px border, 8 px above and below the rows,
     // full-width rows whose text starts 20 px in, and full-width rules between groups.
-    let frame = egui::Frame::popup(ui.style())
+    let frame = egui::Frame::popup(&button.ctx.global_style())
         .fill(t.popover)
         .stroke(Stroke::new(1.0, t.line_strong))
         .corner_radius(CornerRadius::ZERO)
         .inner_margin(egui::Margin::symmetric(0, MENU_PAD_Y as i8));
-    egui::Popup::menu(&response).align(egui::RectAlign::BOTTOM_END).gap(4.0).frame(frame).show(|ui| {
+    egui::Popup::menu(button).align(egui::RectAlign::BOTTOM_END).gap(4.0).frame(frame).show(|ui| {
         ui.set_min_width(MENU_W.min((ui.ctx().content_rect().width() - 16.0).max(1.0)));
         // Shorter windows keep the rows tighter, so the whole menu still fits.
         let row = if ui.ctx().content_rect().height() >= 800.0 { MENU_ROW_H } else { theme::CONTROL_H - 6.0 };
@@ -1034,13 +1067,6 @@ pub fn more_menu<R>(ui: &mut Ui, app_name: &str, size: f32, add_contents: impl F
         }
         add_contents(ui)
     });
-    #[cfg(not(target_arch = "wasm32"))]
-    if ui.data(|d| d.get_temp::<String>(egui::Id::unique("preview-menu"))).as_deref() == Some(app_name) {
-        ui.data_mut(|d| d.remove::<String>(egui::Id::unique("preview-menu")));
-        egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&response));
-        ui.ctx().request_repaint();
-    }
-    response.accessible_name(crate::i18n::fmt(tl!("More actions for {name}"), &[("name", app_name)]));
 }
 
 /// The filter popover under `button`, which opens and closes it. egui keeps one open popup per

@@ -553,6 +553,23 @@ mod tests {
         }
     }
 
+    /// The details scrollbar has a transparent track, so its handle must contrast with the page.
+    #[test]
+    fn details_scrollbar_handle_has_non_text_contrast() {
+        for t in [Tokens::DARK, Tokens::LIGHT] {
+            egui::Context::default()
+                .run_ui(egui::RawInput::default(), |ui| {
+                    crate::sheet::quiet_scroll(ui, &t);
+                    let widgets = &ui.visuals().widgets;
+                    for state in [&widgets.inactive, &widgets.hovered, &widgets.active] {
+                        let ratio = contrast(state.bg_fill, t.surface);
+                        assert!(ratio >= 3.0, "details scrollbar is {ratio:.2}:1 (dark: {})", t.dark);
+                    }
+                })
+                .drop_without_applying_deltas();
+        }
+    }
+
     /// The idle consent action paints a white label on its own blue token.
     #[test]
     fn consent_action_text_reads_at_aa_contrast() {

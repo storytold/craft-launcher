@@ -256,6 +256,34 @@ impl LauncherUi {
     }
 
     pub(crate) fn version_combo(&mut self, ui: &mut Ui, id: &str, app: &CraftApp, width: f32, label: egui::Id) -> bool {
+        self.version_combo_in(ui, id, app, Some(width), label)
+    }
+
+    /// The details page's version dropdown (Jeremy's mockup, 03/12): as wide as its version, about
+    /// 84 px, square, outlined like the buttons above it, with an outline chevron. It shows only the
+    /// version; the list beside it still names the latest release.
+    pub(crate) fn version_combo_compact(&mut self, ui: &mut Ui, id: &str, app: &CraftApp, label: egui::Id) -> bool {
+        let t = Tokens::get(ui.ctx());
+        ui.scope(|ui| {
+            let widgets = &mut ui.visuals_mut().widgets;
+            for (state, fill) in
+                [(&mut widgets.inactive, egui::Color32::TRANSPARENT), (&mut widgets.hovered, t.hover), (&mut widgets.active, t.pressed)]
+            {
+                state.weak_bg_fill = fill;
+                state.bg_fill = fill;
+                state.bg_stroke = t.hairline();
+                state.corner_radius = egui::CornerRadius::ZERO;
+                state.expansion = 0.0;
+            }
+            widgets.open = widgets.hovered;
+            ui.spacing_mut().interact_size.y = 30.0;
+            self.version_combo_in(ui, id, app, None, label)
+        })
+        .inner
+    }
+
+    /// [`Self::version_combo`] at `width`, or the compact details style when `width` is `None`.
+    fn version_combo_in(&mut self, ui: &mut Ui, id: &str, app: &CraftApp, width: Option<f32>, label: egui::Id) -> bool {
         let t = Tokens::get(ui.ctx());
         let choice =
             if id == LAUNCHER_ID { self.settings.launcher_version.clone() } else { self.settings.versions.get(id).cloned().unwrap_or_default() };
@@ -265,16 +293,34 @@ impl LauncherUi {
         // follows new releases. Until the list is in, a plain "Latest release" row keeps that choice.
         let latest = self.listed_latest(app);
         let latest_label = |tag: &str| crate::fmt(tl!("{version} (latest release)"), &[("version", tag)]);
+        let compact = width.is_none();
         let summary = match &choice {
+            VersionTrack::Stable if compact => latest.clone().unwrap_or_else(|| tl!("Latest release").to_string()),
             VersionTrack::Stable => latest.as_deref().map_or_else(|| tl!("Latest release").to_string(), latest_label),
             VersionTrack::Nightly => tl!("Nightly").to_string(),
             VersionTrack::Pinned(tag) => tag.clone(),
         };
-        egui::ComboBox::from_id_salt(("version", id))
-            .selected_text(summary)
-            .width(width)
-            .height(390.0)
+        // Compact: the version, 12 px either side and room for the chevron, never under 84 px.
+        let width = width.unwrap_or_else(|| {
+            let text = ui.painter().layout_no_wrap(summary.clone(), egui::TextStyle::Button.resolve(ui.style()), t.ink).size().x;
+            (text + 24.0 + ui.spacing().icon_width + ui.spacing().icon_spacing).max(84.0)
+        });
+        let mut combo = egui::ComboBox::from_id_salt(("version", id)).selected_text(summary).width(width).height(390.0);
+        if compact {
+            let muted = t.muted;
+            combo = combo.icon(move |ui, rect, _, _| {
+                if let Some(icon) = crate::icons::glyph("chevron-down") {
+                    egui::Image::new(icon).tint(muted).paint_at(ui, egui::Rect::from_center_size(rect.center(), egui::vec2(14.0, 14.0)));
+                }
+            });
+        }
+        combo
             .show_ui(ui, |ui| {
+                // The compact button is narrower than "0.5.0 (latest release)": the list keeps its
+                // own width so each row's highlight spans the row.
+                if compact {
+                    ui.set_min_width(220.0);
+                }
                 // The combo already scrolls its entire menu. Keep every ordinary choice
                 // in that one scroll region. Rows touch: with a gap, the selected row's
                 // highlight covers only part of its slot and the spacing looks uneven around it.

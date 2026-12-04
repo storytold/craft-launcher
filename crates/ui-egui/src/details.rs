@@ -197,7 +197,7 @@ impl LauncherUi {
                 ui.scope_builder(egui::UiBuilder::new().max_rect(interior), |ui| {
                     ui.set_clip_rect(clip);
                     // One scroll position per app, so the next app opens at its top.
-                    let page_visuals = crate::sheet::accent_scroll(ui, t, t.app_ink(entry.app));
+                    let page_visuals = crate::sheet::quiet_scroll(ui, t);
                     // Anchor the track to the drawer edge even when a child needs extra width.
                     // Reserve a gutter so the track never paints over the controls.
                     let scroll = &mut ui.spacing_mut().scroll;
@@ -206,59 +206,60 @@ impl LauncherUi {
                     scroll.floating_allocated_width = scroll.bar_width + scroll.bar_inner_margin;
                     scroll.dormant_handle_opacity = 1.0;
                     scroll.active_handle_opacity = 1.0;
-                    scroll.dormant_background_opacity = 1.0;
-                    scroll.active_background_opacity = 1.0;
-                    scroll.interact_background_opacity = 1.0;
+                    // No track behind the handle (the mockup shows the handle alone).
+                    scroll.dormant_background_opacity = 0.0;
+                    scroll.active_background_opacity = 0.0;
+                    scroll.interact_background_opacity = 0.0;
+                    let gutter = scroll.floating_allocated_width;
+                    // Wide and tall: the header stays at the top and folds as the page scrolls
+                    // under it (details_collapse.rs). Otherwise it scrolls away with the page.
                     let fixed = wide && interior.height() >= 480.0;
                     let scroll_id = ("details-scroll", id, self.detail_tab as u8);
-                    let state = egui::scroll_area::State::load(ctx, ui.make_persistent_id(scroll_id));
-                    let compact = fixed && state.is_some_and(|s| s.clamped_offset().y > 32.0);
-                    if fixed {
-                        if compact {
-                            egui::Frame::new().inner_margin(16).show(ui, |ui| {
-                                ui.set_min_height(if entry.job.is_some() { 80.0 } else { 40.0 });
-                                ui.horizontal(|ui| {
-                                    widgets::wordmark(ui, entry.app, 18.0);
-                                    self.hero_top_row(ui, (previous.as_deref(), next.as_deref()), t);
-                                });
-                                if entry.job.is_some() {
-                                    ui.horizontal(|ui| {
-                                        self.actions_in(
-                                            ui,
-                                            &entry,
-                                            &entry.status(self.platform, self.caps.manage_apps),
-                                            ui.available_width(),
-                                            crate::views::Place::Details,
-                                        )
-                                    });
-                                }
-                            });
-                        } else {
-                            self.details_hero(ui, &entry, details, t, (previous.as_deref(), next.as_deref()), wide);
-                        }
-                    }
-                    let footer = if fixed { 72.0 } else { 0.0 };
+                    // The id the scroll area files its state under: `id_salt` wraps the salt in an
+                    // `IdSalt`, so loading by the bare tuple found nothing and the header never folded.
+                    let state = egui::scroll_area::State::load(ctx, ui.make_persistent_id(egui::IdSalt::new(scroll_id)));
+                    let offset = state.map_or(0.0, |s| s.clamped_offset().y);
+                    let top = ui.cursor().top();
+                    // Clear of the scroll bar, which the header is drawn over.
+                    let header = Rect::from_min_size(pos2(interior.left(), top), vec2((interior.width() - gutter).max(1.0), 0.0));
+                    let fold = fixed.then(|| crate::details_collapse::Fold::new(ui, header, offset, &entry, self.caps.manage_apps));
+                    let footer = if fixed { crate::details_wide::FOOTER_H } else { 0.0 };
+                    // The scroll area starts at the card's top in both layouts, so its bar runs
+                    // from just under the top border.
                     egui::ScrollArea::vertical()
                         .id_salt(scroll_id)
                         .max_width(interior.width())
-                        .max_height((interior.bottom() - ui.cursor().top() - footer).max(1.0))
+                        .max_height((interior.bottom() - top - footer).max(1.0))
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             *ui.visuals_mut() = page_visuals;
                             ui.set_width(ui.available_width());
                             ui.spacing_mut().item_spacing.y = 8.0;
-                            if !fixed {
+                            if let Some(fold) = &fold {
+                                // Under the header the page neither shows nor takes the pointer.
+                                let mut clip = ui.clip_rect();
+                                clip.min.y = clip.min.y.max(top + fold.height);
+                                ui.set_clip_rect(clip);
+                                ui.add_space(fold.full);
+                            } else {
                                 self.details_hero(ui, &entry, details, t, (previous.as_deref(), next.as_deref()), wide);
                             }
                             egui::Frame::new().inner_margin(Margin::same(PAD as i8)).show(ui, |ui| {
                                 use DetailTab::*;
                                 let tabs = [(Overview, tl!("Overview")), (Notes, tl!("Release notes")), (Manage, tl!("Manage"))];
+                                let tabs = tabs.map(|(tab, label)| (tab, widgets::Cell { label, tip: label, count: None }));
                                 ui.horizontal_wrapped(|ui| {
-                                    widgets::cells(
-                                        ui,
-                                        &mut self.detail_tab,
-                                        &tabs.map(|(tab, label)| (tab, widgets::Cell { label, tip: label, count: None })),
-                                    );
+                                    if crate::details_wide::mockup_layout(ui.ctx()) {
+                                        // The mockup marks the chosen tab by its lighter fill alone.
+                                        widgets::cells_filled(
+                                            ui,
+                                            &mut self.detail_tab,
+                                            &tabs,
+                                            &[vec2(104.0, 34.0), vec2(133.0, 34.0), vec2(93.0, 34.0)],
+                                        );
+                                    } else {
+                                        widgets::cells(ui, &mut self.detail_tab, &tabs);
+                                    }
                                 });
                                 ui.add_space(16.0);
                                 match self.detail_tab {
@@ -271,8 +272,14 @@ impl LauncherUi {
                                 }
                             });
                         });
-                    if fixed {
+                    if fixed && crate::details_wide::mockup_layout(ctx) {
+                        self.details_footer(ui, entry.app, t);
+                    } else if fixed {
                         egui::Frame::new().inner_margin(Margin::symmetric(24, 12)).show(ui, |ui| link_buttons(ui, entry.app));
+                    }
+                    if let Some(fold) = &fold {
+                        // Drawn after the page, so it lies above it.
+                        self.folding_header(ui, fold, &entry, details, (previous.as_deref(), next.as_deref()), t);
                     }
                 });
             });
@@ -304,6 +311,13 @@ impl LauncherUi {
 
     fn detail_management(&mut self, ui: &mut Ui, entry: &AppEntry) {
         let id = entry.app.id;
+        // The wide header has no pin or ⋯ button (Jeremy's mockup, 03/12): they are here instead,
+        // the menu with the website, repository and releases links too.
+        if crate::details_wide::mockup_layout(ui.ctx()) {
+            let status = entry.status(self.platform, self.caps.manage_apps);
+            ui.horizontal(|ui| self.pin_and_menu(ui, entry, &status));
+            ui.add_space(8.0);
+        }
         if widgets::button(ui, tl!("Choose version"), Kind::Secondary, 0.0).clicked() {
             self.open_versions(id);
         }
@@ -322,52 +336,12 @@ impl LauncherUi {
     /// and stacked when it isn't.
     fn details_body(&mut self, ui: &mut Ui, entry: &AppEntry, details: &AppDetails, wide: bool, t: &Tokens) {
         ui.set_width(ui.available_width());
-        if wide && ui.ctx().content_rect().width() >= 1200.0 {
-            let width = ui.available_width();
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 24.0;
-                ui.vertical(|ui| {
-                    ui.set_width((width * 0.62).floor());
-                    ui.spacing_mut().item_spacing.y = 14.0;
-                    ui.label(widgets::heading(tl!("About this app"), 16.0, t.ink));
-                    for paragraph in details.paragraphs() {
-                        ui.add(egui::Label::new(RichText::new(tr_ctx(current(), entry.app.id, paragraph)).color(t.muted)).wrap());
-                    }
-                    if let Some(release) = entry.release() {
-                        ui.add_space(8.0);
-                        ui.label(widgets::heading(&format!("{} · {}", tl!("Release notes"), release.version_label()), 16.0, t.ink));
-                        if let Some(at) = release.published_at {
-                            ui.small(date_text(at));
-                        }
-                        crate::notes::show_in_details(ui, &release.notes);
-                    }
-                });
-                ui.vertical(|ui| {
-                    ui.set_width((width * 0.38 - 24.0).floor());
-                    ui.spacing_mut().item_spacing.y = 12.0;
-                    ui.label(widgets::heading(tl!("Installation"), 16.0, t.ink));
-                    let size = self.backend.download_size(entry.app.id).map(|(_, bytes)| widgets::human_bytes(bytes));
-                    let date = entry.release().and_then(|r| r.published_at).map(date_text);
-                    for (label, value) in [
-                        (tl!("Installed version"), entry.installed_label()),
-                        (tl!("Latest version"), entry.latest_label()),
-                        (tl!("Released"), date),
-                        (tl!("Download"), size),
-                    ] {
-                        if let Some(value) = value {
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new(label).color(t.muted));
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(value));
-                            });
-                        }
-                    }
-                    self.request_versions(entry.app.id);
-                    let label = ui.label(tl!("Choose version"));
-                    self.version_combo(ui, entry.app.id, entry.app, ui.available_width(), label.id);
-                });
-            });
+        if wide && crate::details_wide::mockup_layout(ui.ctx()) {
+            self.wide_overview(ui, entry, details, t);
             ui.add_space(20.0);
-            features(ui, details, entry.app, t);
+            // A plain heading like the others on this layout, not the numbered eyebrow.
+            ui.label(widgets::heading(tl!("Features"), 16.0, t.ink));
+            feature_boxes(ui, details, entry.app, t);
             if !details.shots.is_empty() {
                 self.gallery(ui, details, t, rgb(entry.app.color));
             }
@@ -517,7 +491,15 @@ impl LauncherUi {
 
     /// The drawer's top: a wash of the app's colour under a 2 px rule, the close button, the name,
     /// version and main button, and the app's links.
-    fn details_hero(&mut self, ui: &mut Ui, entry: &AppEntry, details: &AppDetails, t: &Tokens, around: (Option<&str>, Option<&str>), wide: bool) {
+    pub(crate) fn details_hero(
+        &mut self,
+        ui: &mut Ui,
+        entry: &AppEntry,
+        details: &AppDetails,
+        t: &Tokens,
+        around: (Option<&str>, Option<&str>),
+        wide: bool,
+    ) {
         let status = entry.status(self.platform, self.caps.manage_apps);
         if wide && ui.ctx().content_rect().width() >= 1200.0 {
             let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), 232.0), Sense::hover());
@@ -535,8 +517,15 @@ impl LauncherUi {
             text.label(tr_ctx(current(), entry.app.id, entry.app.tagline));
             text.small(crate::i18n::fmt(tl!("by {name}"), &[("name", entry.app.publisher)]));
             let action = Rect::from_min_size(area.right_bottom() - vec2(340.0, 76.0), vec2(312.0, 36.0));
-            let mut actions = ui.new_child(egui::UiBuilder::new().max_rect(action).layout(egui::Layout::left_to_right(egui::Align::Center)));
-            self.actions_in(&mut actions, entry, &status, action.width(), crate::views::Place::Details);
+            if entry.job.is_none() && entry.paused.is_none() {
+                // Plain buttons at the right, 10 px apart, with no pin or ⋯ (they are in Manage).
+                let action = action.with_min_x(area.left() + 28.0);
+                let mut actions = ui.new_child(egui::UiBuilder::new().max_rect(action).layout(egui::Layout::right_to_left(egui::Align::Center)));
+                self.hero_actions(&mut actions, entry, &status);
+            } else {
+                let mut actions = ui.new_child(egui::UiBuilder::new().max_rect(action).layout(egui::Layout::left_to_right(egui::Align::Center)));
+                self.actions_in(&mut actions, entry, &status, action.width(), crate::views::Place::Details);
+            }
             if let Some(f) = entry.transfer_progress() {
                 ui.painter().rect_filled(
                     Rect::from_min_size(area.left_bottom() - vec2(0.0, 2.0), vec2(f * area.width(), 2.0)),
@@ -566,8 +555,11 @@ impl LauncherUi {
     }
 
     /// The close button and the previous / next pair, right-aligned in the hero's top row.
-    fn hero_top_row(&mut self, ui: &mut Ui, around: (Option<&str>, Option<&str>), t: &Tokens) {
+    pub(crate) fn hero_top_row(&mut self, ui: &mut Ui, around: (Option<&str>, Option<&str>), t: &Tokens) {
         // Right to left: next, then previous, so they read as a pair before the close.
+        // The wide card has the close button alone (Jeremy's mockup, 03/12): no keyboard shortcut
+        // moves between apps, so the arrows stay on narrower cards.
+        let around = if crate::details_wide::mockup_layout(ui.ctx()) { (None, None) } else { around };
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if widgets::glyph_button(ui, Glyph::Close, tl!("Close (Esc)")).clicked() {
                 self.detail = None;
@@ -754,27 +746,27 @@ impl LauncherUi {
     fn gallery(&mut self, ui: &mut Ui, details: &AppDetails, t: &Tokens, app_color: Color32) {
         let Some(&current) = details.shots.get(self.detail_shot).or(details.shots.first()) else { return };
         let w = ui.available_width();
-        let pic = match self.picture_source(details.id, current.key) {
+        let (pic, enlarge) = match self.picture_source(details.id, current.key) {
             Some(lead) => {
                 let image = ui.add(egui::Image::new(lead).fit_to_exact_size(vec2(w, w * SHOT_ASPECT)).sense(Sense::click()));
                 image.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tl!("Enlarge picture")));
                 let rect = image.rect;
-                // The arrows below are added after the picture, so they keep their own clicks.
-                if image.on_hover_cursor(egui::CursorIcon::ZoomIn).on_hover_text(tl!("Click to enlarge")).clicked() {
-                    self.detail_zoom = true;
-                }
-                rect
+                let enlarge = image.on_hover_cursor(egui::CursorIcon::ZoomIn).on_hover_text(tl!("Click to enlarge"));
+                (rect, Some(enlarge))
             }
             None => {
                 let (rect, _) = ui.allocate_exact_size(vec2(w, w * SHOT_ASPECT), Sense::hover());
                 let failed = self.failure(details.id, current.key);
                 placeholder(ui, rect, Id::unique("lead-placeholder"), failed.as_deref(), t, false);
-                rect
+                (rect, None)
             }
         };
         ui.painter().rect_stroke(pic, CornerRadius::ZERO, t.hairline(), egui::StrokeKind::Inside);
         let count = details.shots.len();
         if count < 2 {
+            if enlarge.is_some_and(|image| image.clicked()) {
+                self.detail_zoom = true;
+            }
             widgets::hud(ui, current.caption, t.faint);
             return;
         }
@@ -782,11 +774,23 @@ impl LauncherUi {
         let y = pic.center().y - ARROW / 2.0;
         let prev = Rect::from_min_size(pos2(pic.left() + 10.0, y), vec2(ARROW, ARROW));
         let next = Rect::from_min_size(pos2(pic.right() - 10.0 - ARROW, y), vec2(ARROW, ARROW));
-        if arrow_button(ui, prev, Id::unique("shot-prev"), true, tl!("Previous picture (←)"), t) {
+        let previous = arrow_button(ui, prev, Id::unique("shot-prev"), true, tl!("Previous picture (←)"), t);
+        let following = arrow_button(ui, next, Id::unique("shot-next"), false, tl!("Next picture (→)"), t);
+        // The arrows overlay the clickable image. Give them precedence even if egui routes
+        // a click to the image from the preceding frame (e.g. when its layout just changed).
+        // Keyboard and accessibility activation of the image has no pointer position.
+        if previous {
             self.flip_shot(count, false);
-        }
-        if arrow_button(ui, next, Id::unique("shot-next"), false, tl!("Next picture (→)"), t) {
+        } else if following {
             self.flip_shot(count, true);
+        } else if let Some(image) = enlarge
+            && image.clicked()
+        {
+            match image.interact_pointer_pos().filter(|_| image.clicked_by(egui::PointerButton::Primary)) {
+                Some(pos) if prev.contains(pos) => self.flip_shot(count, false),
+                Some(pos) if next.contains(pos) => self.flip_shot(count, true),
+                _ => self.detail_zoom = true,
+            }
         }
         widgets::hud(ui, &format!("{} · {}/{count}", current.caption, self.detail_shot.min(count - 1) + 1), t.faint);
         let gap = 8.0;
@@ -870,6 +874,11 @@ fn link_buttons(ui: &mut Ui, app: &CraftApp) {
 fn features(ui: &mut Ui, details: &AppDetails, app: &CraftApp, t: &Tokens) {
     widgets::eyebrow(ui, "01", tl!("Features"));
     ui.add_space(4.0);
+    feature_boxes(ui, details, app, t);
+}
+
+/// The feature cells, one hairline box each.
+fn feature_boxes(ui: &mut Ui, details: &AppDetails, app: &CraftApp, t: &Tokens) {
     for (i, f) in details.features.iter().enumerate() {
         egui::Frame::new().stroke(t.hairline()).inner_margin(theme::BOX_MARGIN).show(ui, |ui| {
             ui.set_width(ui.available_width());
