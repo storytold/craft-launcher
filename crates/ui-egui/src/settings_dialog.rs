@@ -220,6 +220,10 @@ impl LauncherUi {
                         ui.painter().hline(response.rect.x_range(), response.rect.bottom() - 1.0, egui::Stroke::new(2.0, t.accent));
                     }
                     if response.clicked() {
+                        // Another category answers an open removal question with Keep.
+                        if section != self.settings_category {
+                            self.icon_removal_ask = None;
+                        }
                         self.settings_category = section;
                     }
                 }
@@ -843,7 +847,10 @@ impl LauncherUi {
             if self.caps.import_icon_packs {
                 ui.add_space(6.0);
                 let import = widgets::button(ui, tl!("Import icon pack…"), Kind::Secondary, 0.0);
-                if self.focus_return.take_if(|target| *target == crate::app::FocusTarget::Import).is_some() {
+                // Not in the frame of a click: egui gives focus up to the clicked spot then, and
+                // "Remove pack" hands focus here in the frame it is clicked.
+                let clicking = ui.input(|i| i.pointer.any_click());
+                if !clicking && self.focus_return.take_if(|target| *target == crate::app::FocusTarget::Import).is_some() {
                     import.request_focus();
                 }
                 if import.clicked() {

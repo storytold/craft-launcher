@@ -360,6 +360,8 @@ fn a_removal_waits_for_its_answer_in_the_panel() {
     let _turn = serial();
     let (mut h, sent, told) = harness_neon();
     let removal = start_removal(&mut h, &sent);
+    // The pack's own buttons go away with it: focus waits on the import button.
+    assert!(h.get_by_label("Import icon pack…").is_focused(), "after Remove pack focus is on Import icon pack…");
     // Success is told once, and the buttons wait until then.
     assert!(h.get_by_label("Edit…").accesskit_node().is_disabled(), "Edit… waits for the answer");
     assert!(h.get_by_label("Remove…").accesskit_node().is_disabled(), "Remove… waits for the answer");
@@ -379,6 +381,67 @@ fn a_refused_removal_is_a_toast_with_its_reason_and_frees_the_buttons() {
     assert!(h.query_by_role(Role::Alert).is_some(), "the reason is a toast");
     assert!(!h.get_by_label("Edit…").accesskit_node().is_disabled());
     assert!(!h.get_by_label("Remove…").accesskit_node().is_disabled());
+}
+
+#[test]
+fn a_removal_after_a_cancelled_import_is_not_taken_for_the_imports_answer() {
+    let _turn = serial();
+    let (mut h, sent, told) = harness_neon();
+    open_import(&mut h);
+    start_import(&mut h, "Probe");
+    let import = last_request(&sent);
+    // The user stops waiting for the import, then removes a pack from the panel.
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    assert!(!import_is_open(&h));
+    let removal = start_removal(&mut h, &sent);
+    assert_ne!(removal, import, "the panel and the window number their requests together");
+    told.borrow_mut().push(Event::IconPacksChanged { request: Some(removal), result: Ok(None) });
+    h.run_steps(4);
+    h.get_by_label("Icon pack removed.");
+    assert!(h.query_by_label("Icon pack saved.").is_none(), "the removal's answer is not the import's");
+}
+
+/// Opens the removal question in the panel.
+fn ask_removal(h: &mut H) {
+    h.get_by_label("Remove…").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("Remove…").click();
+    h.run_steps(4);
+    h.get_by_label("Keep pack");
+}
+
+#[test]
+fn closing_settings_answers_the_remove_question_with_keep() {
+    let _turn = serial();
+    let (mut h, sent, _told) = harness_neon();
+    ask_removal(&mut h);
+    h.get_by_label("Done").click();
+    h.run_steps(4);
+    assert!(!settings_is_open(&h));
+    h.get_by_label("Settings").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Keep pack").is_none(), "the question does not come back unasked");
+    h.get_by_label("Remove…");
+    assert!(!sent.borrow().iter().any(|c| matches!(c, Command::RemoveIconPack { .. })), "nothing was removed");
+}
+
+#[test]
+fn another_settings_category_answers_the_remove_question_with_keep() {
+    let _turn = serial();
+    let (mut h, sent, _told) = harness_neon();
+    h.set_size(egui::vec2(1300.0, 1200.0));
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::Button, "Icon packs").click();
+    h.run_steps(4);
+    ask_removal(&mut h);
+    h.get_by_role_and_label(Role::Button, "Appearance").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::Button, "Icon packs").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Keep pack").is_none(), "the question does not come back unasked");
+    h.get_by_label("Remove…");
+    assert!(!sent.borrow().iter().any(|c| matches!(c, Command::RemoveIconPack { .. })), "nothing was removed");
 }
 
 /// The number the window gave the last import or removal it sent.
