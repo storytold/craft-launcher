@@ -15,6 +15,7 @@ pub mod desktop_entry;
 pub mod detect;
 pub mod downloads;
 pub mod feed_throttle;
+pub mod flags;
 mod github_budget;
 pub mod hosted_catalog;
 pub mod http;

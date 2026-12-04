@@ -555,14 +555,18 @@ mod tests {
     /// The visible boundary of each enabled switch state must distinguish the knob from the track.
     #[test]
     fn enabled_toggle_knob_has_non_text_contrast() {
-        for t in [Tokens::DARK, Tokens::LIGHT] {
+        for dark in [false, true] {
+            // Exercise the palette factory for each appearance, not just the precomputed constants.
+            let t = Tokens::for_appearance(dark);
+            assert_eq!(t.dark, dark);
             assert!(contrast(t.toggle_knob, t.toggle_track_on) >= 3.0, "on-state knob");
+            if dark {
+                assert!(contrast(t.toggle_knob, t.toggle_track_off) >= 3.0, "dark off-state knob");
+            } else {
+                assert!(contrast(t.muted, t.toggle_track_off) >= 3.0, "light off-state outline against track");
+                assert!(contrast(t.muted, t.toggle_knob) >= 3.0, "light off-state outline against knob");
+            }
         }
-        let dark = Tokens::DARK;
-        assert!(contrast(dark.toggle_knob, dark.toggle_track_off) >= 3.0, "dark off-state knob");
-        let light = Tokens::LIGHT;
-        assert!(contrast(light.muted, light.toggle_track_off) >= 3.0, "light off-state outline against track");
-        assert!(contrast(light.muted, light.toggle_knob) >= 3.0, "light off-state outline against knob");
     }
 
     /// The app's bundled font set is deliberate and bounded: four Figtree weights, egui's Latin
