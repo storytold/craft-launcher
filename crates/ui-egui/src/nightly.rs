@@ -2962,7 +2962,7 @@ mod polish_tests {
         let trigger = harness.get_by_role_and_label(Role::DisclosureTriangle, "Check details");
         let anchor = trigger.rect();
         assert!(anchor.right() < harness.get_by_label("Website").rect().left());
-        assert!(anchor.top() > card.bottom());
+        assert!(anchor.top() > card.bottom(), "card {card:?} must clear footer trigger {anchor:?}");
         assert_eq!(trigger.accesskit_node().data().is_expanded(), Some(false));
         trigger.focus();
         harness.key_press(egui::Key::Enter);

@@ -1260,7 +1260,8 @@ impl LauncherUi {
                     return;
                 }
                 if !header_has_search {
-                    egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top: 16, bottom: 0 }).show(ui, |ui| {
+                    let top = if self.nightly.active { 8 } else { 16 };
+                    egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top, bottom: 0 }).show(ui, |ui| {
                         self.apps_search(ui, ui.available_width());
                     });
                 }
@@ -1268,8 +1269,13 @@ impl LauncherUi {
                 if self.nightly.active {
                     #[cfg(not(target_arch = "wasm32"))]
                     self.fonts.hidden();
-                    egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top: 24, bottom: 0 }).show(ui, |ui| {
-                        ui.add_space(12.0);
+                    // The stacked search already separates the page from the header.
+                    // Avoid adding the desktop page's full top gap below it in short windows.
+                    let top = if header_has_search { 24 } else { 8 };
+                    egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top, bottom: 0 }).show(ui, |ui| {
+                        if header_has_search {
+                            ui.add_space(12.0);
+                        }
                         self.nightly_page(ui);
                     });
                     return;
