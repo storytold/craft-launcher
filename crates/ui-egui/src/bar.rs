@@ -25,7 +25,7 @@ pub fn refresh_button(ui: &mut Ui, tip: &str, busy: bool) -> egui::Response {
             .paint_at(ui, Rect::from_center_size(rect.center(), vec2(16.0, 16.0)));
     }
     crate::widgets::paint_focus(ui, &resp, &t);
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !busy, tip));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !busy && ui.is_enabled(), tip));
     let resp = resp.on_hover_text(tip);
     if busy { resp } else { resp.on_hover_cursor(egui::CursorIcon::PointingHand) }
 }
