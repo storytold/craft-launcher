@@ -6569,7 +6569,7 @@ fn font_grid_filter_survives_closing_the_popover_and_can_be_cleared() {
     h.run_steps(4);
     h.get_by_label("Filters").click();
     h.run_steps(3);
-    h.get_by_label("Variable fonts only").click();
+    h.get_by_role_and_label(egui::accesskit::Role::Switch, "Variable fonts only").click();
     h.run_steps(3);
     h.get_by_label("Done").click();
     h.run_steps(3);

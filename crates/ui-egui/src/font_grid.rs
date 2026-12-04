@@ -162,13 +162,20 @@ fn preview_size_slider(ui: &mut Ui, size: &mut u16, tokens: Tokens) {
     painter.rect_filled(track.with_max_x(x), 1.0, tokens.accent);
     let thumb = egui::Rect::from_center_size(egui::pos2(x, y), 2.0 * egui::vec2(thumb_x, thumb_y));
     painter.rect_filled(thumb, 2.0, if tokens.dark { tokens.ink } else { tokens.surface });
+    if !tokens.dark {
+        // The white thumb and preview bar share the same fill in light mode.
+        painter.rect_stroke(thumb, 2.0, egui::Stroke::new(1.0, tokens.muted), egui::StrokeKind::Inside);
+    }
     if response.has_focus() {
         painter.rect_stroke(response.rect.expand(1.0), 2.0, egui::Stroke::new(1.0, tokens.focus), egui::StrokeKind::Inside);
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand);
     ui.add_sized(
         [VALUE_WIDTH, 18.0],
-        egui::Label::new(RichText::new(format!("{size} pt")).monospace().size(11.0).color(tokens.muted)).selectable(false),
+        egui::Label::new(
+            RichText::new(crate::i18n::fmt(tl!("{size} pt"), &[("size", &size.to_string())])).monospace().size(11.0).color(tokens.muted),
+        )
+        .selectable(false),
     );
 }
 
