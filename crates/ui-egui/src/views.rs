@@ -1218,7 +1218,9 @@ impl LauncherUi {
         identity.spacing_mut().interact_size.y = 0.0;
         widgets::wordmark(&mut identity, app, if icon_size > 76.0 { 17.0 } else { 16.0 });
         crate::card_parts::blurb(&mut identity, tr_ctx(current(), app.id, app.tagline), t.muted, if entry.installed.is_some() { 1 } else { 2 });
-        let byline = crate::card_parts::byline(app.publisher, entry.downloads, &t);
+        // The lifetime total helps someone choose an app, so only cards not yet installed show it
+        // (Jeremy, 04/12).
+        let byline = crate::card_parts::byline(app.publisher, entry.downloads.filter(|_| entry.installed.is_none()), &t);
         if entry.installed.is_some() {
             let meta_rect = Rect::from_min_size(
                 egui::pos2(info.left(), (rect.top() + 80.0).min(rect.bottom() - 74.0).max(identity.min_rect().bottom() + 2.0)),

@@ -7113,18 +7113,20 @@ fn catalog_table_adapts_columns_below_1200_px_without_legacy_table() {
 }
 
 #[test]
-fn apps_cards_show_a_download_total_only_once_the_backend_sends_one() {
+fn apps_cards_not_installed_show_a_download_total_once_the_backend_sends_one() {
     let (mut quiet, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     quiet.run_steps(4);
     assert!(quiet.query_by_label_contains("downloads").is_none(), "nothing shows before a total is known");
 
     let mut with_counts = events();
-    with_counts.push(Event::DownloadCount { app: "photocraft".into(), total: 48_213 });
+    with_counts.push(Event::DownloadCount { app: "photocraft".into(), total: 2_750_000 });
+    with_counts.push(Event::DownloadCount { app: "cadcraft".into(), total: 48_213 });
     with_counts.push(Event::DownloadCount { app: "vectorcraft".into(), total: 1 });
     let (mut harness, _) = harness_with(with_counts, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
     harness.run_steps(4);
-    // An installed card (the meta line under the tagline) and one not installed (the byline).
+    // Cards not installed show the total in their byline; PhotoCraft is installed, so it doesn't.
     harness.get_by_label_contains("48k downloads");
     harness.get_by_label_contains("1 download");
     assert!(harness.query_by_label_contains("1 downloads").is_none(), "one download reads in the singular");
+    assert!(harness.query_by_label_contains("M downloads").is_none(), "an installed app's card leaves the total out");
 }
