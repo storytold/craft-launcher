@@ -16,6 +16,25 @@ pub enum ViewMode {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum IconSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+/// The catalog View button's single-click cycle (#1803, P1-1): Small, Medium, Large, Table, then
+/// Small again. The table keeps the icon size it was given; the next click starts again at Small.
+pub fn next_view(view: ViewMode, size: IconSize) -> (ViewMode, IconSize) {
+    match (view, size) {
+        (ViewMode::Table, _) => (ViewMode::Grid, IconSize::Small),
+        (ViewMode::Grid, IconSize::Small) => (ViewMode::Grid, IconSize::Medium),
+        (ViewMode::Grid, IconSize::Medium) => (ViewMode::Grid, IconSize::Large),
+        (ViewMode::Grid, IconSize::Large) => (ViewMode::Table, IconSize::Large),
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Filter {
     #[default]
     All,
@@ -43,6 +62,8 @@ pub enum SortKey {
     Released,
     /// How often the app has been opened from here, most first.
     Frequent,
+    /// Installed apps first (ascending) or the ones not installed first (descending), then by name.
+    Installation,
 }
 
 impl SortKey {
@@ -89,6 +110,9 @@ impl CheckEvery {
 pub struct Settings {
     pub install_locations: artcraft_launcher_core::protocol::InstallLocations,
     pub view: ViewMode,
+    pub icon_size: IconSize,
+    pub compact_density: bool,
+    pub text_scale_pct: Option<u16>,
     pub filter: Filter,
     pub sort: SortKey,
     pub sort_descending: bool,
@@ -156,6 +180,7 @@ pub struct Settings {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FontSettings {
+    pub favourites: std::collections::BTreeSet<String>,
     /// The sample text; empty for the preset.
     pub sample: String,
     /// `sentence`, `alphabet` or `numerals`.
@@ -167,7 +192,7 @@ pub struct FontSettings {
 
 impl Default for FontSettings {
     fn default() -> Self {
-        FontSettings { sample: String::new(), preset: "sentence".into(), size: 36, hide_download_note: false }
+        FontSettings { favourites: Default::default(), sample: String::new(), preset: "sentence".into(), size: 28, hide_download_note: false }
     }
 }
 
@@ -318,6 +343,9 @@ impl Default for Settings {
         Self {
             install_locations: Default::default(),
             view: ViewMode::Grid,
+            icon_size: IconSize::Medium,
+            compact_density: false,
+            text_scale_pct: None,
             filter: Filter::All,
             sort: SortKey::Suite,
             sort_descending: false,

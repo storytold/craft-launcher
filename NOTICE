@@ -18,6 +18,9 @@ Social service icons (assets/social/*.svg) — GitHub logo from Simple Icons, CC
 globe from Lucide, ISC. They link to the Mirai community on the fork owner's GitHub and to the
 fork's credit page for the upstream project. The GitHub logo is a trademark of GitHub, Inc.;
 see assets/social/README.md.
+Platform icons (assets/ui-icons/apple.svg, windows.svg, linux.svg, freebsd.svg) are from Simple Icons
+11.10.0, CC0 1.0. See assets/ui-icons/README.md.
+Figtree font (assets/fonts/Figtree-Variable.ttf) — SIL Open Font License 1.1. See assets/fonts/OFL-Figtree.txt.
 Inter font (assets/fonts/Inter-Variable.ttf) — SIL Open Font License 1.1. See assets/fonts/OFL-Inter.txt.
 Archivo font (assets/fonts/Archivo-Variable.ttf) — SIL Open Font License 1.1. See assets/fonts/OFL-Archivo.txt.
 Geist Mono font (assets/fonts/GeistMono-Variable.ttf) — SIL Open Font License 1.1. See assets/fonts/OFL-GeistMono.txt.

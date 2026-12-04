@@ -1134,6 +1134,13 @@ fn remove_appimage(app: &CraftApp, path: &Path, record: Option<&Record>) -> Resu
 
 /// Starts an installed app with `args` (the user's launch flags) on its command line.
 pub fn launch(app: &CraftApp, installed: &Installed, paths: &Paths, args: &[String]) -> Result<(), String> {
+    if let Some(notice) = launch_with_notice(app, installed, paths, args)? {
+        log::warn!("{notice}");
+    }
+    Ok(())
+}
+
+pub(crate) fn launch_with_notice(app: &CraftApp, installed: &Installed, paths: &Paths, args: &[String]) -> Result<Option<&'static str>, String> {
     let _ = paths;
     let path = Path::new(&installed.location);
     // Every app is told where the shared version-choice file is (see `craft_update::pins`), so
@@ -1141,11 +1148,23 @@ pub fn launch(app: &CraftApp, installed: &Installed, paths: &Paths, args: &[Stri
     // or a launcher whose data folder moved.
     let pins = craft_update::pins::Pins::default_path();
     let env: Vec<(&str, &std::ffi::OsStr)> = pins.iter().map(|p| (craft_update::pins::PATH_ENV, p.as_os_str())).collect();
+    #[cfg(target_os = "linux")]
+    let mut notice = None;
+    #[cfg(not(target_os = "linux"))]
+    let notice = None;
     match installed.source {
         InstallSource::Flatpak => {
             let mut cmd = process::flatpak_command();
             cmd.arg("run");
+            cmd.arg(crate::packages::flatpak_scope(installed.installation.as_deref()));
             cmd.args(process::env_args(&env));
+            #[cfg(target_os = "linux")]
+            match crate::agents::flatpak_agent_args(app) {
+                Ok(agent_args) => {
+                    cmd.args(agent_args);
+                }
+                Err(message) => notice = Some(message),
+            }
             // The id detection found it under, which may be one of the app's older ones.
             cmd.arg(installed.package.clone().unwrap_or_else(|| app.bundle_id()));
             // After the app's id: flags before it would go to `flatpak run` itself.
@@ -1190,6 +1209,7 @@ pub fn launch(app: &CraftApp, installed: &Installed, paths: &Paths, args: &[Stri
             process::launch_binary_with_env(path, args, &env)
         }
     }
+    .map(|()| notice)
     .map_err(|e| format!("Couldn't open {}: {e}", app.name))
 }
 

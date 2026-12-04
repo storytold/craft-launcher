@@ -3453,6 +3453,18 @@ impl NativeBackend {
 }
 
 impl Backend for NativeBackend {
+    fn extension_catalog(&self, offset: u32) -> Result<artcraft_launcher_core::extensions::CatalogReply, String> {
+        let http = self.http.clone().ok_or("Secure connections are unavailable.")?;
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("extension-catalog".into())
+            .spawn(move || {
+                let _ = tx.send(http.extension_catalog(offset));
+            })
+            .map_err(|error| error.to_string())?;
+        Ok(rx)
+    }
+
     fn has_active_jobs(&self) -> bool {
         !self.shared.jobs.lock().unwrap_or_else(PoisonError::into_inner).is_empty()
     }
@@ -3594,11 +3606,13 @@ impl Backend for NativeBackend {
                     return;
                 };
                 let result = match self.installed(&app) {
-                    Some(inst) => install::launch(def, &inst, &self.paths, &args),
+                    Some(inst) => install::launch_with_notice(def, &inst, &self.paths, &args),
                     None => Err(format!("{} isn't installed", def.name)),
                 };
-                if let Err(e) = result {
-                    self.shared.emit(Event::JobFinished { app, result: Err(e) });
+                match result {
+                    Ok(Some(message)) => self.shared.emit(Event::Notice { app, result: Err(message.into()) }),
+                    Ok(None) => {}
+                    Err(e) => self.shared.emit(Event::JobFinished { app, result: Err(e) }),
                 }
             }
             Command::Reveal { app } => {
@@ -3726,6 +3740,10 @@ impl Backend for NativeBackend {
         }
     }
 
+    fn feature_flags(&self) -> artcraft_launcher_core::protocol::FeatureFlags {
+        crate::flags::load()
+    }
+
     fn platform(&self) -> Option<Platform> {
         self.platform
     }
@@ -3745,7 +3763,7 @@ fn mcp_state(shared: &Shared) -> Event {
 }
 
 /// [`mcp_state`] for apps already detected.
-fn mcp_state_for(detected: &[crate::agents::InstalledApp]) -> Event {
+fn mcp_state_for(detected: &[crate::agents::AppEntry]) -> Event {
     Event::Mcp { agents: crate::agents::state(detected) }
 }
 
@@ -3770,8 +3788,8 @@ fn run_mcp(shared: &Shared, cmd: Command) {
     shared.emit(mcp_state_for(&apps));
 }
 
-/// The installed apps with their CLIs, from a fresh detection snapshot.
-fn detected_apps(shared: &Shared) -> Vec<crate::agents::InstalledApp> {
+/// The installed apps with their MCP commands, from a fresh detection snapshot.
+fn detected_apps(shared: &Shared) -> Vec<crate::agents::AppEntry> {
     let manifest = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).clone();
     let snapshot = shared.host.snapshot();
     crate::agents::installed_apps(|app| shared.host.detect(app, &manifest, &snapshot))

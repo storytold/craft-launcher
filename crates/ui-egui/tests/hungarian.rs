@@ -133,22 +133,23 @@ fn hungarian_ui_translates_labels_dates_and_messages() {
     snapshot(&mut h, "grid-hu-dark");
     // Product names stay in English.
     assert!(h.query_by_label("Launcher").is_none());
-    h.get_by_label("Craft App Suite");
+    assert!(h.query_all_by_label("ArtCraft").count() >= 1);
     h.get_by_label("Képszerkesztés");
     h.get_by_label("Frissítés: 0.5.0");
     h.get_by_label_contains("Ellenőrzőösszeg ellenőrzése…");
-    h.get_by_label_contains("Ellenőrizve: 3 perce · ArtCraft API");
     h.get_by_label("LightCraft frissítve. Verzió: 0.5.0");
 
     let mut table = harness(ViewMode::Table);
     table.run_steps(8);
     snapshot(&mut table, "table-hu-dark");
     table.get_by_label("Verzió");
+    table.get_by_label("PhotoCraft – részletek").click();
+    table.run_steps(8);
     assert!(table.query_all_by_label_contains("2026. aug.").count() >= 1);
     check_settings_layout();
 }
 
-/// Checks the actual modal after resizing it while open, including Linux's extra controls.
+/// Checks the categorized Settings page after resizing it while open, including Linux's extra controls.
 fn check_settings_layout() {
     let mut h = harness_on(ViewMode::Grid, Os::Linux);
     h.run_steps(8);
@@ -159,23 +160,23 @@ fn check_settings_layout() {
         h.run_steps(8);
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
         let done = h.get_by_label("Kész").rect();
-        let quit = h.get_by_label("Kilépés az Mirai Launcherből").rect();
         assert!(screen.contains_rect(done), "{width}x{height}: Done is clipped: {done:?}");
-        assert!(screen.contains_rect(quit), "{width}x{height}: Quit is clipped: {quit:?}");
-        assert!(!done.intersects(quit));
-        let title = h.get_all_by_label("Beállítások").last().unwrap().rect();
-        assert!(screen.contains_rect(title), "{width}x{height}: title is clipped: {title:?}");
-        // The community links and the appearance choices sit in different columns (stacked, one
-        // under the other), so each is scrolled to in turn.
+        // Switch to Appearance and check the mode selector stays inside the screen.
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Megjelenés").click();
+        h.run_steps(8);
         h.get_by_label("Rendszerbeállítás szerint").scroll_to_me();
         h.run_steps(8);
         let theme = h.get_by_label("Rendszerbeállítás szerint").rect();
-        assert!(theme.bottom() < done.top(), "appearance controls must scroll above the fixed actions");
-        // The community buttons and the credit's links sit in different rows of one panel, so the
-        // panel is scrolled into view from its first button and from its last link (the footer's
-        // upstream-credit icon shares its label with the settings button, so only unique labels
-        // anchor a scroll), and every link is checked wherever it lands on screen. The footer's
-        // icons and the cards behind the modal sit below the fixed actions and never qualify.
+        assert!(screen.contains_rect(theme), "{width}x{height}: appearance control clipped: {theme:?}");
+        // General holds the Mirai community links and Quit. The runtime rebrand renames the launcher.
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Általános").click();
+        h.run_steps(8);
+        let quit_label = "Kilépés az Mirai Launcherből";
+        h.get_by_label(quit_label).scroll_to_me();
+        h.run_steps(8);
+        let quit = h.get_by_label(quit_label).rect();
+        assert!(screen.contains_rect(quit), "{width}x{height}: Quit is clipped: {quit:?}");
+        assert!(!done.intersects(quit));
         let links = ["Csatlakozz a Mirai közösségéhez", "Hiba bejelentése", "Az eredeti projekt", "getartcraft.com — az eredeti ArtCraft-projekt"];
         let mut seen = vec![false; links.len()];
         for anchor in ["Csatlakozz a Mirai közösségéhez", "getartcraft.com — az eredeti ArtCraft-projekt"] {
@@ -186,7 +187,7 @@ fn check_settings_layout() {
                 let candidates: Vec<egui::Rect> = h
                     .query_all_by_label(label)
                     .map(|n| n.rect())
-                    .filter(|r| r.bottom() < done.top() && r.height() > 20.0 && screen.contains_rect(*r))
+                    .filter(|r| r.height() > 20.0 && screen.contains_rect(*r))
                     .collect();
                 assert!(candidates.len() <= 1, "{width}x{height}: settings link {label} appears twice on screen: {candidates:?}");
                 if let Some(rect) = candidates.first() {
@@ -212,5 +213,5 @@ fn check_settings_layout() {
     }
     h.get_by_label("Kész").click();
     h.run_steps(4);
-    assert!(h.query_by_label("Kész").is_none(), "Done must still close the resized dialog");
+    assert!(h.query_by_label("Kész").is_none(), "Done must still close the resized settings page");
 }
