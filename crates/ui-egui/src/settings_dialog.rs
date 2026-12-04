@@ -52,26 +52,19 @@ impl LauncherUi {
         let size = sheet::size(ui.ctx(), vec2(1000.0, 820.0));
         ui.set_width(size.x);
         ui.set_max_height(size.y);
-        let mut open_about = false;
         let hero_h = sheet::hero(
             ui,
             Some(crate::icons::artcraft_mark()),
             tl!("Settings"),
             &format!("ArtCraft Launcher {}", env!("CARGO_PKG_VERSION")),
-            |ui| {
-                if widgets::button(ui, crate::i18n::tr(crate::i18n::current(), "About"), Kind::Secondary, 0.0).clicked() {
-                    open_about = true;
-                }
-            },
+            |_| {},
         );
-        if open_about {
-            self.dialog = Some(crate::app::Dialog::About);
-            return false;
-        }
 
-        let quit_width = widgets::button_width(ui, tl!("Quit ArtCraft Launcher"), 0.0);
+        let quit_width = if self.caps.manage_apps { widgets::button_width(ui, tl!("Quit ArtCraft Launcher"), 0.0) } else { 0.0 };
+        let about_label = crate::i18n::tr(crate::i18n::current(), "About");
+        let about_width = widgets::button_width(ui, about_label, 0.0);
         let done_width = widgets::button_width(ui, tl!("Done"), 90.0);
-        let stack_actions = self.caps.manage_apps && quit_width + done_width + ui.spacing().item_spacing.x + 48.0 > size.x;
+        let stack_actions = quit_width + about_width + done_width + 2.0 * ui.spacing().item_spacing.x + 48.0 > size.x;
         let footer_h = if stack_actions { 2.0 * theme::CONTROL_H + ui.spacing().item_spacing.y } else { theme::CONTROL_H } + 32.0;
         let body_h = (size.y - hero_h - footer_h - 2.0).max(0.0);
 
@@ -88,27 +81,37 @@ impl LauncherUi {
         let rule_y = ui.cursor().top();
         ui.painter().hline(ui.max_rect().x_range(), rule_y, t.hairline());
         let mut close = false;
+        let mut open_about = false;
         egui::Frame::new().inner_margin(egui::Margin::symmetric(theme::PAD as i8, 16)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            let quit = |ui: &mut Ui, host: &mut dyn Host| {
-                if self.caps.manage_apps && widgets::button(ui, tl!("Quit ArtCraft Launcher"), Kind::Secondary, 0.0).clicked() {
-                    host.quit();
-                }
+            let left_actions = |ui: &mut Ui, host: &mut dyn Host, open_about: &mut bool| {
+                ui.horizontal(|ui| {
+                    if self.caps.manage_apps && widgets::button(ui, tl!("Quit ArtCraft Launcher"), Kind::Secondary, 0.0).clicked() {
+                        host.quit();
+                    }
+                    if widgets::button(ui, about_label, Kind::Secondary, 0.0).clicked() {
+                        *open_about = true;
+                    }
+                });
             };
             if stack_actions {
-                quit(ui, host);
+                left_actions(ui, host, &mut open_about);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     close = widgets::button(ui, tl!("Done"), Kind::Primary, 90.0).clicked();
                 });
             } else {
                 ui.horizontal(|ui| {
-                    quit(ui, host);
+                    left_actions(ui, host, &mut open_about);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         close = widgets::button(ui, tl!("Done"), Kind::Primary, 90.0).clicked();
                     });
                 });
             }
         });
+        if open_about {
+            self.dialog = Some(crate::app::Dialog::About);
+            return false;
+        }
         close
     }
 
