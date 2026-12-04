@@ -187,8 +187,10 @@ gridcraft	Spreadsheets and data	Tabulky a data
 craft-anything	Find out how any software works, then craft your own	Zjistěte, jak funguje jakýkoli software, a vytvořte si vlastní
 solidcraft	Parametric 3D CAD	Parametrické 3D CAD
 mailcraft	Mail, calendar and contacts	Pošta, kalendář a kontakty
+notecraft	Notes, notebooks and canvas pages	Poznámky, poznámkové bloky a plátna
 cadcraft	Computer-aided design and drafting	Počítačem podporované navrhování a kreslení
 soundcraft	Recording, editing and mixing audio	Nahrávání, úpravy a mixování zvuku
+loopcraft	Pattern-based music workstation	Hudební pracovní stanice pro tvorbu pomocí patternů
 figcraft	Interface design and prototyping	Návrh rozhraní a prototypování
 month	Jan	1.
 month	Feb	2.
@@ -280,6 +282,7 @@ filter	Installed	Nainstalováno
 	Close (Esc)	Zavřít (Esc)
 	Features	Funkce
 	Latest release	Nejnovější verze
+	What's Changed	Co se změnilo
 	Version	Verze
 	Platforms	Platformy
 	Releases	Vydání
@@ -565,3 +568,96 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Some apps couldn’t be checked.	Some apps couldn’t be checked.
 	Some apps still need to be checked.	Some apps still need to be checked.
 	Try checking again.	Try checking again.
+	Nightly only	Pouze noční sestavení
+	Available in Developer Builds	Dostupné v Developer Builds
+stencilcraft	Vinyl, stencil and laser cut studio	Studio pro vinyl, šablony a laserové řezání
+	Icon size	Velikost ikon
+	Small	Malá
+	Medium	Střední
+	Large	Velká
+	All apps	Všechny aplikace
+	Extensions	Rozšíření
+	Filter extensions	Filtrovat rozšíření
+	No matching extensions	Žádná odpovídající rozšíření
+	Retry	Zkusit znovu
+	Connection lost	Spojení bylo přerušeno
+	Installed for the Craft apps only: the copy into the system font folder was refused	Nainstalováno pouze pro aplikace Craft: kopírování do systémové složky písem bylo odmítnuto
+	The font is no longer installed, so it was not shared	Písmo již není nainstalováno, proto nebylo sdíleno
+	Previous	Předchozí
+	Next	Další
+	General	Obecné
+	Storage	Úložiště
+	Overview	Přehled
+	Manage	Správa
+	Discover	Objevovat
+	View	Zobrazení
+	All fonts	Všechna písma
+	Favourites	Oblíbené
+	Filters	Filtry
+	Search fonts	Hledat písma
+	Preview	Náhled
+	Make every pixel yours	Tvořte každý pixel po svém
+	Variable fonts	Variabilní písma
+	No fonts found	Žádná písma nenalezena
+	Description	Popis
+	Publisher	Vydavatel
+	Actions	Akce
+	Search apps, fonts, extensions	Hledat aplikace, písma a rozšíření
+	About this app	O této aplikaci
+	Installation	Instalace
+	Top rated	Nejlépe hodnocené
+	Browse by Craft app	Procházet podle aplikace Craft
+	New on craft.ing	Novinky na craft.ing
+	Theme	Motiv
+	Density	Hustota
+	Compact	Kompaktní
+	Comfortable	Pohodlná
+	Text size	Velikost textu
+	Unread	Nepřečtené
+	Mark all read	Označit vše jako přečtené
+	View announcement	Zobrazit oznámení
+	Add a community app	Přidat komunitní aplikaci
+	Browse community projects on craft.ing.	Procházejte komunitní projekty na craft.ing.
+	Open Extensions	Otevřít rozšíření
+	Custom app icons	Vlastní ikony aplikací
+	Change icon	Změnit ikonu
+	Set icon	Nastavit ikonu
+	Reset icon	Obnovit ikonu
+	{count} downloads · {size}	Počet stažení: {count} · {size}
+	All categories	Všechny kategorie
+	Close matches for “{query}”	Podobné výsledky pro „{query}“
+	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Pohyb   Enter Otevřít   Esc Zavřít
+	Works with	Works with
+	Mode	Mode
+	Themes and presets	Themes and presets
+	Show less	Show less
+	View all	View all
+	Update all	Aktualizovat vše
+	Sort available: {order}	Sort available: {order}
+	No stable release	No stable release
+	Featured	Featured
+	Follow the system or choose a mode.	Follow the system or choose a mode.
+	Launcher color palette.	Launcher color palette.
+	Comfortable gives controls more room.	Comfortable gives controls more room.
+	Scales interface text.	Scales interface text.
+	Sets the app icon size on catalog cards.	Sets the app icon size on catalog cards.
+	{count} styles	{count} styles
+	View details	View details
+	Catalog source	Catalog source
+	App access	App access
+	Reset filters	Reset filters
+	Script	Script
+	Any script	Any script
+	Any language	Any language
+	Source	Source
+	All sources	All sources
+	Catalog order	Catalog order
+	Styles	Styles
+	Category	Category
+	All types	All types
+	{count} extensions	{count} extensions
+	By {name}	Od {name}
+	Current Version	Nainstalovaná verze
+	Search apps, fonts	Search apps, fonts
+	AI connections	AI connections
+	AI provider connections are not configurable in this build yet.	AI provider connections are not configurable in this build yet.

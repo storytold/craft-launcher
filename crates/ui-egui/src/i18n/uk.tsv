@@ -199,8 +199,10 @@ gridcraft	Spreadsheets and data	Електронні таблиці та дан�
 craft-anything	Find out how any software works, then craft your own	Дізнайтеся, як працює будь-яка програма, і створіть свою
 solidcraft	Parametric 3D CAD	Параметричний 3D CAD
 mailcraft	Mail, calendar and contacts	Пошта, календар і контакти
+notecraft	Notes, notebooks and canvas pages	Нотатки, записники та сторінки-полотна
 cadcraft	Computer-aided design and drafting	Комп’ютерне проєктування та креслення
 soundcraft	Recording, editing and mixing audio	Запис, редагування та зведення звуку
+loopcraft	Pattern-based music workstation	Музична робоча станція на основі патернів
 figcraft	Interface design and prototyping	Дизайн інтерфейсів та прототипування
 
 # Contextual: month abbreviations for date rendering
@@ -370,6 +372,7 @@ filter	Installed	Встановлені
 	Close (Esc)	Закрити (Esc)
 	Features	Можливості
 	Latest release	Останній випуск
+	What's Changed	Що змінилося
 	Version	Версія
 	Platforms	Платформи
 	Releases	Випуски
@@ -583,3 +586,96 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Some apps couldn’t be checked.	Some apps couldn’t be checked.
 	Some apps still need to be checked.	Some apps still need to be checked.
 	Try checking again.	Try checking again.
+	Nightly only	Лише нічна збірка
+	Available in Developer Builds	Доступно в Developer Builds
+stencilcraft	Vinyl, stencil and laser cut studio	Студія вінілу, трафаретів і лазерного різання
+	Icon size	Розмір піктограм
+	Small	Малий
+	Medium	Середній
+	Large	Великий
+	All apps	Усі програми
+	Extensions	Розширення
+	Filter extensions	Фільтрувати розширення
+	No matching extensions	Відповідних розширень немає
+	Retry	Спробувати ще раз
+	Connection lost	З’єднання втрачено
+	Installed for the Craft apps only: the copy into the system font folder was refused	Установлено лише для застосунків Craft: копіювання до системної папки шрифтів було відхилено
+	The font is no longer installed, so it was not shared	Шрифт більше не встановлено, тому спільний доступ до нього не надано
+	Previous	Назад
+	Next	Далі
+	General	Загальні
+	Storage	Сховище
+	Overview	Огляд
+	Manage	Керування
+	Discover	Огляд
+	View	Вигляд
+	All fonts	Усі шрифти
+	Favourites	Обрані
+	Filters	Фільтри
+	Search fonts	Пошук шрифтів
+	Preview	Зразок
+	Make every pixel yours	Надайте кожному пікселю свого стилю
+	Variable fonts	Варіативні шрифти
+	No fonts found	Шрифтів не знайдено
+	Description	Опис
+	Publisher	Видавець
+	Actions	Дії
+	Search apps, fonts, extensions	Пошук програм, шрифтів і розширень
+	About this app	Про цю програму
+	Installation	Встановлення
+	Top rated	Найвищі оцінки
+	Browse by Craft app	Перегляд за програмою Craft
+	New on craft.ing	Новинки на craft.ing
+	Theme	Тема
+	Density	Щільність
+	Compact	Компактно
+	Comfortable	Просторо
+	Text size	Розмір тексту
+	Unread	Непрочитані
+	Mark all read	Позначити всі як прочитані
+	View announcement	Переглянути оголошення
+	Add a community app	Додати програму спільноти
+	Browse community projects on craft.ing.	Переглядайте проєкти спільноти на craft.ing.
+	Open Extensions	Відкрити розширення
+	Custom app icons	Власні піктограми програм
+	Change icon	Змінити піктограму
+	Set icon	Вибрати піктограму
+	Reset icon	Скинути піктограму
+	{count} downloads · {size}	Завантажень: {count} · {size}
+	All categories	Усі категорії
+	Close matches for “{query}”	Схожі результати для «{query}»
+	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Вибір   Enter Відкрити   Esc Закрити
+	Works with	Works with
+	Mode	Mode
+	Themes and presets	Themes and presets
+	Show less	Show less
+	View all	View all
+	Update all	Оновити всі
+	Sort available: {order}	Sort available: {order}
+	No stable release	No stable release
+	Featured	Featured
+	Follow the system or choose a mode.	Follow the system or choose a mode.
+	Launcher color palette.	Launcher color palette.
+	Comfortable gives controls more room.	Comfortable gives controls more room.
+	Scales interface text.	Scales interface text.
+	Sets the app icon size on catalog cards.	Sets the app icon size on catalog cards.
+	{count} styles	{count} styles
+	View details	View details
+	Catalog source	Catalog source
+	App access	App access
+	Reset filters	Reset filters
+	Script	Script
+	Any script	Any script
+	Any language	Any language
+	Source	Source
+	All sources	All sources
+	Catalog order	Catalog order
+	Styles	Styles
+	Category	Category
+	All types	All types
+	{count} extensions	{count} extensions
+	By {name}	Від {name}
+	Current Version	Встановлена версія
+	Search apps, fonts	Search apps, fonts
+	AI connections	AI connections
+	AI provider connections are not configurable in this build yet.	AI provider connections are not configurable in this build yet.

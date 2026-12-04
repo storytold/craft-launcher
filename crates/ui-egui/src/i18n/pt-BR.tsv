@@ -193,8 +193,10 @@ gridcraft	Spreadsheets and data	Planilhas e dados
 craft-anything	Find out how any software works, then craft your own	Descubra como qualquer software funciona e crie o seu
 solidcraft	Parametric 3D CAD	CAD 3D paramétrico
 mailcraft	Mail, calendar and contacts	E-mail, agenda e contatos
+notecraft	Notes, notebooks and canvas pages	Notas, cadernos e páginas de tela
 cadcraft	Computer-aided design and drafting	Desenho técnico e projeto assistido por computador (CAD)
 soundcraft	Recording, editing and mixing audio	Gravação, edição e mixagem de áudio
+loopcraft	Pattern-based music workstation	Estação de produção musical baseada em padrões
 figcraft	Interface design and prototyping	Design de interfaces e prototipagem
 
 # Contextual: month abbreviations for date rendering
@@ -365,6 +367,7 @@ filter	Installed	Instalados
 	Close (Esc)	Fechar (Esc)
 	Features	Recursos
 	Latest release	Último lançamento
+	What's Changed	O que mudou
 	Version	Versão
 	Platforms	Plataformas
 	Releases	Lançamentos
@@ -585,3 +588,96 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Some apps couldn’t be checked.	Some apps couldn’t be checked.
 	Some apps still need to be checked.	Some apps still need to be checked.
 	Try checking again.	Try checking again.
+	Nightly only	Somente noturna
+	Available in Developer Builds	Disponível em Developer Builds
+stencilcraft	Vinyl, stencil and laser cut studio	Estúdio de vinil, estêncil e corte a laser
+	Icon size	Tamanho dos ícones
+	Small	Pequeno
+	Medium	Médio
+	Large	Grande
+	All apps	Todos os aplicativos
+	Extensions	Extensões
+	Filter extensions	Filtrar extensões
+	No matching extensions	Nenhuma extensão correspondente
+	Retry	Tentar novamente
+	Connection lost	Conexão perdida
+	Installed for the Craft apps only: the copy into the system font folder was refused	Instalado apenas para os aplicativos Craft: a cópia para a pasta de fontes do sistema foi recusada
+	The font is no longer installed, so it was not shared	A fonte não está mais instalada, então não foi compartilhada
+	Previous	Anterior
+	Next	Próxima
+	General	Geral
+	Storage	Armazenamento
+	Overview	Visão geral
+	Manage	Gerenciar
+	Discover	Descobrir
+	View	Visualização
+	All fonts	Todas as fontes
+	Favourites	Favoritas
+	Filters	Filtros
+	Search fonts	Pesquisar fontes
+	Preview	Prévia
+	Make every pixel yours	Dê seu toque a cada pixel
+	Variable fonts	Fontes variáveis
+	No fonts found	Nenhuma fonte encontrada
+	Description	Descrição
+	Publisher	Publicador
+	Actions	Ações
+	Search apps, fonts, extensions	Pesquisar aplicativos, fontes e extensões
+	About this app	Sobre este aplicativo
+	Installation	Instalação
+	Top rated	Mais bem avaliadas
+	Browse by Craft app	Explorar por aplicativo Craft
+	New on craft.ing	Novidades no craft.ing
+	Theme	Tema
+	Density	Densidade
+	Compact	Compacta
+	Comfortable	Confortável
+	Text size	Tamanho do texto
+	Unread	Não lidas
+	Mark all read	Marcar todas como lidas
+	View announcement	Ver anúncio
+	Add a community app	Adicionar um aplicativo da comunidade
+	Browse community projects on craft.ing.	Explore projetos da comunidade em craft.ing.
+	Open Extensions	Abrir extensões
+	Custom app icons	Ícones personalizados de aplicativos
+	Change icon	Alterar ícone
+	Set icon	Definir ícone
+	Reset icon	Restaurar ícone
+	{count} downloads · {size}	{count} downloads · {size}
+	All categories	Todas as categorias
+	Close matches for “{query}”	Resultados próximos a “{query}”
+	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Navegar   Enter Abrir   Esc Fechar
+	Works with	Works with
+	Mode	Mode
+	Themes and presets	Themes and presets
+	Show less	Show less
+	View all	View all
+	Update all	Atualizar todos
+	Sort available: {order}	Sort available: {order}
+	No stable release	No stable release
+	Featured	Featured
+	Follow the system or choose a mode.	Follow the system or choose a mode.
+	Launcher color palette.	Launcher color palette.
+	Comfortable gives controls more room.	Comfortable gives controls more room.
+	Scales interface text.	Scales interface text.
+	Sets the app icon size on catalog cards.	Sets the app icon size on catalog cards.
+	{count} styles	{count} styles
+	View details	View details
+	Catalog source	Catalog source
+	App access	App access
+	Reset filters	Reset filters
+	Script	Script
+	Any script	Any script
+	Any language	Any language
+	Source	Source
+	All sources	All sources
+	Catalog order	Catalog order
+	Styles	Styles
+	Category	Category
+	All types	All types
+	{count} extensions	{count} extensions
+	By {name}	Por {name}
+	Current Version	Versão instalada
+	Search apps, fonts	Search apps, fonts
+	AI connections	AI connections
+	AI provider connections are not configurable in this build yet.	AI provider connections are not configurable in this build yet.

@@ -204,6 +204,15 @@ fn complete_catalogs_translate_every_tagline() {
 }
 
 #[test]
+fn update_all_accessible_name_starts_with_visible_caption_in_every_language() {
+    for lang in Lang::all() {
+        let caption = tr(lang, "Update all");
+        let accessible_name = tr(lang, "Update all ({count})");
+        assert!(accessible_name.starts_with(caption), "{}: {accessible_name:?} must start with {caption:?}", lang.code());
+    }
+}
+
+#[test]
 fn product_names_stay_in_english() {
     for lang in Lang::all() {
         for name in ["ArtCraft Launcher", "Craft App Suite", "Launcher"] {

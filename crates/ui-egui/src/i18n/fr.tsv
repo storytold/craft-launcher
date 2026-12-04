@@ -203,8 +203,10 @@ gridcraft	Spreadsheets and data	Tableurs et données
 craft-anything	Find out how any software works, then craft your own	Découvrez comment fonctionne n'importe quel logiciel, puis créez le vôtre
 solidcraft	Parametric 3D CAD	CAO paramétrique 3D
 mailcraft	Mail, calendar and contacts	Courrier, calendrier et contacts
+notecraft	Notes, notebooks and canvas pages	Notes, carnets et pages de canevas
 cadcraft	Computer-aided design and drafting	Conception et dessin assistés par ordinateur
 soundcraft	Recording, editing and mixing audio	Enregistrement, édition et mixage audio
+loopcraft	Pattern-based music workstation	Station de travail musicale basée sur des motifs
 figcraft	Interface design and prototyping	Design d'interfaces et prototypage
 
 # Contextual: month abbreviations for date rendering
@@ -375,6 +377,7 @@ filter	Installed	Installées
 	Close (Esc)	Fermer (Esc)
 	Features	Fonctionnalités
 	Latest release	Dernière version
+	What's Changed	Nouveautés
 	Version	Version
 	Platforms	Plateformes
 	Releases	Versions
@@ -595,3 +598,96 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Some apps couldn’t be checked.	Some apps couldn’t be checked.
 	Some apps still need to be checked.	Some apps still need to be checked.
 	Try checking again.	Try checking again.
+	Nightly only	Nocturne uniquement
+	Available in Developer Builds	Disponible dans Developer Builds
+stencilcraft	Vinyl, stencil and laser cut studio	Studio de vinyle, pochoirs et découpe laser
+	Icon size	Taille des icônes
+	Small	Petite
+	Medium	Moyenne
+	Large	Grande
+	All apps	Toutes les applications
+	Extensions	Extensions
+	Filter extensions	Filtrer les extensions
+	No matching extensions	Aucune extension correspondante
+	Retry	Réessayer
+	Connection lost	Connexion perdue
+	Installed for the Craft apps only: the copy into the system font folder was refused	Installation pour les applications Craft uniquement : la copie dans le dossier des polices système a été refusée
+	The font is no longer installed, so it was not shared	La police n'est plus installée ; elle n'a donc pas été partagée
+	Previous	Précédent
+	Next	Suivant
+	General	Général
+	Storage	Stockage
+	Overview	Vue d’ensemble
+	Manage	Gérer
+	Discover	Découvrir
+	View	Affichage
+	All fonts	Toutes les polices
+	Favourites	Favoris
+	Filters	Filtres
+	Search fonts	Rechercher des polices
+	Preview	Aperçu
+	Make every pixel yours	Faites de chaque pixel le vôtre
+	Variable fonts	Polices variables
+	No fonts found	Aucune police trouvée
+	Description	Description
+	Publisher	Éditeur
+	Actions	Actions
+	Search apps, fonts, extensions	Rechercher des applications, polices et extensions
+	About this app	À propos de cette application
+	Installation	Installation
+	Top rated	Les mieux notées
+	Browse by Craft app	Parcourir par application Craft
+	New on craft.ing	Nouveautés sur craft.ing
+	Theme	Thème
+	Density	Densité
+	Compact	Compacte
+	Comfortable	Confortable
+	Text size	Taille du texte
+	Unread	Non lues
+	Mark all read	Tout marquer comme lu
+	View announcement	Voir l’annonce
+	Add a community app	Ajouter une application communautaire
+	Browse community projects on craft.ing.	Découvrez les projets de la communauté sur craft.ing.
+	Open Extensions	Ouvrir les extensions
+	Custom app icons	Icônes d’application personnalisées
+	Change icon	Changer l’icône
+	Set icon	Définir l’icône
+	Reset icon	Rétablir l’icône
+	{count} downloads · {size}	{count} téléchargements · {size}
+	All categories	Toutes les catégories
+	Close matches for “{query}”	Résultats proches de « {query} »
+	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Parcourir   Entrée Ouvrir   Échap Fermer
+	Works with	Works with
+	Mode	Mode
+	Themes and presets	Themes and presets
+	Show less	Show less
+	View all	View all
+	Update all	Tout mettre à jour
+	Sort available: {order}	Sort available: {order}
+	No stable release	No stable release
+	Featured	Featured
+	Follow the system or choose a mode.	Follow the system or choose a mode.
+	Launcher color palette.	Launcher color palette.
+	Comfortable gives controls more room.	Comfortable gives controls more room.
+	Scales interface text.	Scales interface text.
+	Sets the app icon size on catalog cards.	Sets the app icon size on catalog cards.
+	{count} styles	{count} styles
+	View details	View details
+	Catalog source	Catalog source
+	App access	App access
+	Reset filters	Reset filters
+	Script	Script
+	Any script	Any script
+	Any language	Any language
+	Source	Source
+	All sources	All sources
+	Catalog order	Catalog order
+	Styles	Styles
+	Category	Category
+	All types	All types
+	{count} extensions	{count} extensions
+	By {name}	Par {name}
+	Current Version	Version installée
+	Search apps, fonts	Search apps, fonts
+	AI connections	AI connections
+	AI provider connections are not configurable in this build yet.	AI provider connections are not configurable in this build yet.

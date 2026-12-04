@@ -11,9 +11,21 @@ use egui::{Color32, Context, CornerRadius, Frame, ImageSource, Margin, Ui, Vec2,
 use crate::theme::{self, Tokens, tint};
 use crate::widgets;
 
+/// The launcher header stays available while a sheet or picture is open.
+pub(crate) fn content_rect(ctx: &Context) -> egui::Rect {
+    let mut rect = ctx.content_rect();
+    rect.min.y = (rect.min.y + crate::views::header_height(ctx)).min(rect.max.y);
+    rect
+}
+
+/// Center modal content below the header, using egui's modal backdrop and focus behavior.
+pub(crate) fn modal(id: egui::Id) -> egui::Modal {
+    egui::Modal::new(id).area(egui::Modal::default_area(id).anchor(egui::Align2::CENTER_CENTER, vec2(0.0, crate::views::HEADER_H / 2.0)))
+}
+
 /// The size of a large dialog: the window less a margin all round, no larger than `max`.
 pub(crate) fn size(ctx: &Context, max: Vec2) -> Vec2 {
-    let screen = ctx.content_rect();
+    let screen = content_rect(ctx);
     vec2((screen.width() - 64.0).clamp(1.0, max.x), (screen.height() - 48.0).clamp(1.0, max.y))
 }
 
@@ -92,7 +104,7 @@ pub(crate) fn columns(ui: &mut Ui, wide: bool, gap: f32, left: impl FnOnce(&mut 
 /// A titled box: a hairline frame with a small caps heading, for one group of settings.
 pub(crate) fn panel(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
     let t = Tokens::get(ui.ctx());
-    Frame::new().stroke(t.hairline()).inner_margin(theme::BOX_MARGIN).show(ui, |ui| {
+    Frame::new().fill(t.surface).stroke(t.hairline()).inner_margin(theme::BOX_MARGIN).show(ui, |ui| {
         ui.set_width(ui.available_width());
         widgets::hud(ui, title, t.faint);
         ui.add_space(8.0);
@@ -105,7 +117,7 @@ pub(crate) fn panel(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
 /// visible heading (egui 0.37's `Response::labelled_by`), without adding a second identical label.
 pub(crate) fn panel_with_heading(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui, egui::Id)) {
     let t = Tokens::get(ui.ctx());
-    Frame::new().stroke(t.hairline()).inner_margin(theme::BOX_MARGIN).show(ui, |ui| {
+    Frame::new().fill(t.surface).stroke(t.hairline()).inner_margin(theme::BOX_MARGIN).show(ui, |ui| {
         ui.set_width(ui.available_width());
         let heading = widgets::hud(ui, title, t.faint);
         ui.add_space(8.0);

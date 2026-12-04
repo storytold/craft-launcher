@@ -806,3 +806,131 @@ mailcraft	Files	File
 mailcraft	.eml, .mbox, .ics and .vcf in and out, and the mail and contacts of an Outlook .pst file in.	.eml, .mbox, .ics e .vcf in entrata e in uscita, e la posta e i contatti di un file .pst di Outlook in entrata.
 mailcraft	Desktop, web and agents	Desktop, web e agenti
 mailcraft	A desktop app, a browser app, a CLI and an MCP server, all running the same commands.	Un'app desktop, un'app per browser, una CLI e un server MCP, tutti con gli stessi comandi.
+
+# Strings added on main since the first Italian catalog.
+notecraft	Notes, notebooks and canvas pages	Note, blocchi appunti e pagine libere
+loopcraft	Pattern-based music workstation	Workstation musicale basata su pattern
+stencilcraft	Vinyl, stencil and laser cut studio	Studio per taglio vinile, stencil e laser
+	What's Changed	Novità
+	Nightly only	Solo nightly
+	Available in Developer Builds	Disponibile nelle build per sviluppatori
+	Icon size	Dimensione delle icone
+	Small	Piccole
+	Medium	Medie
+	Large	Grandi
+	All apps	Tutte le app
+	Extensions	Estensioni
+	Filter extensions	Filtra estensioni
+	No matching extensions	Nessuna estensione corrispondente
+	Retry	Riprova
+	Connection lost	Connessione persa
+	Installed for the Craft apps only: the copy into the system font folder was refused	Installato solo per le app Craft: la copia nella cartella dei caratteri di sistema è stata rifiutata
+	The font is no longer installed, so it was not shared	Il carattere non è più installato, quindi non è stato condiviso
+	Previous	Precedente
+	Next	Successivo
+	General	Generali
+	Storage	Archiviazione
+	Overview	Panoramica
+	Manage	Gestisci
+	Discover	Scopri
+	View	Vista
+	All fonts	Tutti i caratteri
+	Favourites	Preferiti
+	Filters	Filtri
+	Search fonts	Cerca caratteri
+	Preview	Anteprima
+	Make every pixel yours	Rendi tuo ogni pixel
+	Variable fonts	Caratteri variabili
+	No fonts found	Nessun carattere trovato
+	Description	Descrizione
+	Publisher	Editore
+	Actions	Azioni
+	Search apps, fonts, extensions	Cerca app, caratteri, estensioni
+	About this app	Informazioni sull'app
+	Installation	Installazione
+	Top rated	Più apprezzate
+	Browse by Craft app	Sfoglia per app Craft
+	New on craft.ing	Novità su craft.ing
+	Theme	Tema
+	Density	Densità
+	Compact	Compatta
+	Comfortable	Comoda
+	Text size	Dimensione del testo
+	Unread	Non letti
+	Mark all read	Segna tutti come letti
+	View announcement	Visualizza annuncio
+	Add a community app	Aggiungi un'app della community
+	Browse community projects on craft.ing.	Sfoglia i progetti della community su craft.ing.
+	Open Extensions	Apri Estensioni
+	Custom app icons	Icone personalizzate delle app
+	Change icon	Cambia icona
+	Set icon	Imposta icona
+	Reset icon	Ripristina icona
+	{count} downloads · {size}	{count} download · {size}
+	All categories	Tutte le categorie
+	Close matches for “{query}”	Risultati simili a “{query}”
+	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Sposta   Invio Apri   Esc Chiudi
+	Works with	Funziona con
+	Mode	Modalità
+	Themes and presets	Temi e preset
+	Show less	Mostra meno
+	View all	Mostra tutto
+	Update all	Aggiorna tutte
+	Sort available: {order}	Ordinamento disponibile: {order}
+	No stable release	Nessun rilascio stabile
+	Featured	In evidenza
+	Follow the system or choose a mode.	Segui il sistema o scegli una modalità.
+	Launcher color palette.	Tavolozza dei colori del launcher.
+	Comfortable gives controls more room.	Comoda lascia più spazio ai controlli.
+	Scales interface text.	Ridimensiona il testo dell'interfaccia.
+	Sets the app icon size on catalog cards.	Imposta la dimensione delle icone delle app nelle schede del catalogo.
+	{count} styles	{count} stili
+	View details	Visualizza dettagli
+	Catalog source	Fonte del catalogo
+	App access	Accesso delle app
+	Reset filters	Azzera filtri
+	Script	Scrittura
+	Any script	Qualsiasi scrittura
+	Any language	Qualsiasi lingua
+	Source	Fonte
+	All sources	Tutte le fonti
+	Catalog order	Ordine del catalogo
+	Styles	Stili
+	Category	Categoria
+	All types	Tutti i tipi
+	{count} extensions	{count} estensioni
+	By {name}	Di {name}
+	Current Version	Versione attuale
+	Search apps, fonts	Cerca app, caratteri
+	AI connections	Connessioni IA
+	AI provider connections are not configurable in this build yet.	Le connessioni ai fornitori di IA non sono ancora configurabili in questa build.
+stencilcraft	Prepare vector paths, kerf offsets, tiling, and machine jobs for vinyl cutters and lasers.	Prepara tracciati vettoriali, compensazione del taglio, suddivisione in riquadri e lavori macchina per plotter da taglio e laser.
+stencilcraft	Design and prepare cut jobs for vinyl cutters, stencils, and lasers in a fast, native app. Open source, offline, and yours.	Progetta e prepara lavori di taglio per plotter da vinile, stencil e laser in un'app nativa e veloce. Open source, offline e tua.
+stencilcraft	Cut-ready paths	Tracciati pronti per il taglio
+stencilcraft	SVG, DXF, and native vector editing with bridged stencils and kerf compensation.	Modifica vettoriale nativa, SVG e DXF, con ponti per stencil e compensazione del taglio.
+stencilcraft	Tiling and layout	Suddivisione e impaginazione
+stencilcraft	Nesting, mat layout, and multi-tile splitting for large vinyl and laser jobs.	Annidamento, disposizione sul tappetino e divisione in più riquadri per grandi lavori su vinile e laser.
+stencilcraft	Machine output	Uscita verso la macchina
+stencilcraft	Direct job preparation for hobby and studio cutters and laser engravers.	Preparazione diretta dei lavori per plotter da taglio hobbistici e professionali e incisori laser.
+loopcraft	Sequence beats, piano roll melodies, synths, and effects in a fast native workstation.	Sequenzia ritmi, melodie in piano roll, sintetizzatori ed effetti in una workstation nativa e veloce.
+loopcraft	Build beats, patterns, and full songs with built-in synths, samplers, effects, mixer routing, and CLAP/VST3 plugin hosting. Open source, offline, and yours.	Crea ritmi, pattern e brani completi con sintetizzatori, campionatori ed effetti integrati, instradamento del mixer e supporto per plug-in CLAP/VST3. Open source, offline e tua.
+loopcraft	Patterns and beats	Pattern e ritmi
+loopcraft	Step sequencer, piano roll, and playlist arrangement built around fast pattern workflows.	Step sequencer, piano roll e arrangiamento a playlist, pensati per lavorare velocemente con i pattern.
+loopcraft	Instruments and plugins	Strumenti e plug-in
+loopcraft	Built-in synthesizers, drum pads, sampler, and effects plus native CLAP and VST3 hosting.	Sintetizzatori, pad di batteria, campionatore ed effetti integrati, più supporto nativo per CLAP e VST3.
+loopcraft	Mix and export	Mixa ed esporta
+loopcraft	Multi-track mixer with automation, audio recording, MIDI input, and WAV/FLAC/MP3 export.	Mixer multitraccia con automazione, registrazione audio, ingresso MIDI ed esportazione WAV/FLAC/MP3.
+notecraft	Local-first notes and canvas pages as plain files.	Note e pagine libere in locale, come semplici file.
+notecraft	A local-first note-taking app written in pure Rust: notebooks, sections and pages are plain folders on your disk. Sync them with any tool you already use, with no server, no account and no database. Write on a page in its finished look, with free-form canvas layouts, import your .one notebooks, and keep everything yours.	Un'app per appunti che lavora in locale, scritta in puro Rust: blocchi appunti, sezioni e pagine sono semplici cartelle sul tuo disco. Sincronizzale con lo strumento che usi già, senza server, senza account e senza database. Scrivi su una pagina già nel suo aspetto finale, con layout liberi, importa i tuoi blocchi appunti .one e tieni tutto per te.
+notecraft	Your files, your folders	I tuoi file, le tue cartelle
+notecraft	Notebooks and pages are plain folders and files on your disk, synced by any tool you choose.	Blocchi appunti e pagine sono semplici cartelle e file sul tuo disco, sincronizzati con lo strumento che preferisci.
+notecraft	Two page formats	Due formati di pagina
+notecraft	HTML for rich layouts and canvas pages, or CommonMark for simple Markdown text, per page or per notebook.	HTML per layout ricchi e pagine libere, o CommonMark per semplice testo Markdown, per pagina o per blocco appunti.
+notecraft	Import .one notebooks	Importa blocchi appunti .one
+notecraft	Read and import .one section files: import from your old notebook into NoteCraft's open format.	Leggi e importa file di sezione .one: porta il tuo vecchio blocco appunti nel formato aperto di NoteCraft.
+notecraft	Free-form pages	Pagine libere
+notecraft	Positioned text boxes, images and tables on a canvas, with move and resize by mouse.	Caselle di testo, immagini e tabelle posizionate su un'area libera, da spostare e ridimensionare con il mouse.
+notecraft	Write in its look	Scrivi nel suo aspetto finale
+notecraft	Headings, bold, italic, links, lists, tables, equations, diagrams and tags: see them as you write.	Titoli, grassetto, corsivo, link, elenchi, tabelle, equazioni, diagrammi e tag: li vedi mentre scrivi.
+notecraft	Drivable by agents	Pilotabile dagli agenti
+notecraft	A command line and an MCP server let you and your AI read and write notes without the window.	Una riga di comando e un server MCP permettono a te e alla tua IA di leggere e scrivere note senza aprire la finestra.

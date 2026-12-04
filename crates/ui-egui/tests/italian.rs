@@ -154,18 +154,15 @@ fn snapshot(h: &mut Harness<'_, Option<LauncherUi>>, name: &str) {
 }
 
 // One test: the UI language is process-wide.
-
-// One test: the UI language is process-wide.
 #[test]
-fn italian_cards_show_translated_app_descriptions() {
+fn italian_cards_and_app_pages_are_translated() {
     let (mut h, _sent) = harness_language(ViewMode::Grid, egui::Theme::Light, true, "it", Vec::new());
     h.run();
-    // A card's one-line description comes from the app's page and is translated by app id.
-    let Some(page) = artcraft_launcher_core::details::AppDetails::by_id("photocraft") else { return };
     let lang = artcraft_launcher_ui_egui::i18n::Lang::IT;
-    let translated = artcraft_launcher_ui_egui::i18n::tr_ctx(lang, "photocraft", page.headline);
-    assert_ne!(translated, page.headline, "the Italian catalog has a row for PhotoCraft's headline");
-    h.get_by_label(translated);
-    assert!(h.query_by_label(page.headline).is_none(), "the English headline is no longer drawn");
+    // A card's tagline is translated by app id.
+    let tagline = artcraft_launcher_ui_egui::i18n::tr_ctx(lang, "photocraft", "Image editing");
+    assert_ne!(tagline, "Image editing", "the Italian catalog has a row for PhotoCraft's tagline");
+    h.get_by_label(tagline);
+    assert!(h.query_by_label("Image editing").is_none(), "the English tagline is no longer drawn");
     snapshot(&mut h, "italian-grid");
 }

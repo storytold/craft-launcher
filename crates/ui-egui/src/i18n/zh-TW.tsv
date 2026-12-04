@@ -269,8 +269,10 @@ gridcraft	Spreadsheets and data	試算表與資料
 craft-anything	Find out how any software works, then craft your own	了解任何軟體如何運作，然後打造屬於你自己的版本
 solidcraft	Parametric 3D CAD	參數式 3D CAD
 mailcraft	Mail, calendar and contacts	郵件、行事曆與聯絡人
+notecraft	Notes, notebooks and canvas pages	筆記、筆記本與畫布頁面
 cadcraft	Computer-aided design and drafting	電腦輔助設計與製圖
 soundcraft	Recording, editing and mixing audio	錄音、剪輯與混音
+loopcraft	Pattern-based music workstation	以樂段編排的音樂工作站
 figcraft	Interface design and prototyping	介面設計與原型製作
 	Show in Files	在檔案管理員中顯示
 	Loading ArtCraft Launcher…	正在載入 ArtCraft Launcher…
@@ -329,6 +331,7 @@ figcraft	Interface design and prototyping	介面設計與原型製作
 	Close (Esc)	關閉（Esc）
 	Features	功能
 	Latest release	最新發行版
+	What's Changed	更新內容
 	Version	版本
 	Platforms	平台
 	Releases	發行版本
@@ -557,3 +560,96 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Some apps couldn’t be checked.	Some apps couldn’t be checked.
 	Some apps still need to be checked.	Some apps still need to be checked.
 	Try checking again.	Try checking again.
+	Nightly only	僅限 Nightly
+	Available in Developer Builds	可在 Developer Builds 中取得
+stencilcraft	Vinyl, stencil and laser cut studio	卡典西德、模板與雷射切割工作室
+	Icon size	圖示大小
+	Small	小
+	Medium	中
+	Large	大
+	All apps	所有應用程式
+	Extensions	擴充功能
+	Filter extensions	篩選擴充功能
+	No matching extensions	沒有符合條件的擴充功能
+	Retry	重試
+	Connection lost	連線中斷
+	Installed for the Craft apps only: the copy into the system font folder was refused	已安裝，僅供 Craft 應用程式使用：複製到系統字型資料夾的操作遭到拒絕
+	The font is no longer installed, so it was not shared	該字型已不再安裝，因此未共用
+	Previous	上一頁
+	Next	下一頁
+	General	一般
+	Storage	儲存空間
+	Overview	總覽
+	Manage	管理
+	Discover	探索
+	View	檢視
+	All fonts	所有字型
+	Favourites	收藏
+	Filters	篩選
+	Search fonts	搜尋字型
+	Preview	預覽
+	Make every pixel yours	讓每個像素展現你的風格
+	Variable fonts	可變字型
+	No fonts found	找不到字型
+	Description	說明
+	Publisher	發行者
+	Actions	動作
+	Search apps, fonts, extensions	搜尋應用程式、字型與擴充功能
+	About this app	關於此應用程式
+	Installation	安裝
+	Top rated	評分最高
+	Browse by Craft app	依 Craft 應用程式瀏覽
+	New on craft.ing	craft.ing 最新上架
+	Theme	佈景主題
+	Density	密度
+	Compact	精簡
+	Comfortable	舒適
+	Text size	文字大小
+	Unread	未讀
+	Mark all read	全部標示為已讀
+	View announcement	檢視公告
+	Add a community app	新增社群應用程式
+	Browse community projects on craft.ing.	在 craft.ing 瀏覽社群專案。
+	Open Extensions	開啟擴充功能
+	Custom app icons	自訂應用程式圖示
+	Change icon	變更圖示
+	Set icon	設定圖示
+	Reset icon	重設圖示
+	{count} downloads · {size}	下載 {count} 次 · {size}
+	All categories	所有類別
+	Close matches for “{query}”	與「{query}」相近的結果
+	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ 移動   Enter 開啟   Esc 關閉
+	Works with	Works with
+	Mode	Mode
+	Themes and presets	Themes and presets
+	Show less	Show less
+	View all	View all
+	Update all	全部更新
+	Sort available: {order}	Sort available: {order}
+	No stable release	No stable release
+	Featured	Featured
+	Follow the system or choose a mode.	Follow the system or choose a mode.
+	Launcher color palette.	Launcher color palette.
+	Comfortable gives controls more room.	Comfortable gives controls more room.
+	Scales interface text.	Scales interface text.
+	Sets the app icon size on catalog cards.	Sets the app icon size on catalog cards.
+	{count} styles	{count} styles
+	View details	View details
+	Catalog source	Catalog source
+	App access	App access
+	Reset filters	Reset filters
+	Script	Script
+	Any script	Any script
+	Any language	Any language
+	Source	Source
+	All sources	All sources
+	Catalog order	Catalog order
+	Styles	Styles
+	Category	Category
+	All types	All types
+	{count} extensions	{count} extensions
+	By {name}	由 {name} 製作
+	Current Version	已安裝版本
+	Search apps, fonts	Search apps, fonts
+	AI connections	AI connections
+	AI provider connections are not configurable in this build yet.	AI provider connections are not configurable in this build yet.

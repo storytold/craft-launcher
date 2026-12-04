@@ -207,8 +207,10 @@ gridcraft	Spreadsheets and data	表計算とデータ
 craft-anything	Find out how any software works, then craft your own	あらゆるソフトウェアの仕組みを知り、自分だけのものを作る
 solidcraft	Parametric 3D CAD	パラメトリック3D CAD
 mailcraft	Mail, calendar and contacts	メール、カレンダー、連絡先
+notecraft	Notes, notebooks and canvas pages	ノート、ノートブック、キャンバスページ
 cadcraft	Computer-aided design and drafting	コンピューター支援設計と製図
 soundcraft	Recording, editing and mixing audio	オーディオの録音、編集、ミックス
+loopcraft	Pattern-based music workstation	パターンを組み合わせて作曲する音楽制作ワークステーション
 figcraft	Interface design and prototyping	インターフェースデザインとプロトタイピング
 
 # Contextual: month abbreviations for date rendering
@@ -306,6 +308,7 @@ filter	Installed	インストール済み
 	Close (Esc)	閉じる (Esc)
 	Features	機能
 	Latest release	最新リリース
+	What's Changed	変更点
 	Version	バージョン
 	Platforms	対応プラットフォーム
 	Releases	リリース
@@ -600,3 +603,96 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Some apps couldn’t be checked.	Some apps couldn’t be checked.
 	Some apps still need to be checked.	Some apps still need to be checked.
 	Try checking again.	Try checking again.
+	Nightly only	ナイトリーのみ
+	Available in Developer Builds	Developer Builds で利用可能
+stencilcraft	Vinyl, stencil and laser cut studio	ビニール・ステンシル・レーザーカットスタジオ
+	Icon size	アイコンのサイズ
+	Small	小
+	Medium	中
+	Large	大
+	All apps	すべてのアプリ
+	Extensions	拡張機能
+	Filter extensions	拡張機能を絞り込む
+	No matching extensions	一致する拡張機能はありません
+	Retry	再試行
+	Connection lost	接続が切れました
+	Installed for the Craft apps only: the copy into the system font folder was refused	Craft アプリ専用としてインストールしました：システムのフォントフォルダーへのコピーが拒否されました
+	The font is no longer installed, so it was not shared	フォントがインストールされていないため、共有しませんでした
+	Previous	前へ
+	Next	次へ
+	General	一般
+	Storage	ストレージ
+	Overview	概要
+	Manage	管理
+	Discover	見つける
+	View	表示
+	All fonts	すべてのフォント
+	Favourites	お気に入り
+	Filters	フィルター
+	Search fonts	フォントを検索
+	Preview	プレビュー
+	Make every pixel yours	すべてのピクセルを自分らしく
+	Variable fonts	可変フォント
+	No fonts found	フォントが見つかりません
+	Description	説明
+	Publisher	公開元
+	Actions	操作
+	Search apps, fonts, extensions	アプリ、フォント、拡張機能を検索
+	About this app	このアプリについて
+	Installation	インストール
+	Top rated	評価の高い順
+	Browse by Craft app	Craft アプリ別に表示
+	New on craft.ing	craft.ing の新着
+	Theme	テーマ
+	Density	表示密度
+	Compact	コンパクト
+	Comfortable	ゆったり
+	Text size	文字サイズ
+	Unread	未読
+	Mark all read	すべて既読にする
+	View announcement	お知らせを表示
+	Add a community app	コミュニティアプリを追加
+	Browse community projects on craft.ing.	craft.ing でコミュニティのプロジェクトを探せます。
+	Open Extensions	拡張機能を開く
+	Custom app icons	カスタムアプリアイコン
+	Change icon	アイコンを変更
+	Set icon	アイコンを設定
+	Reset icon	アイコンを元に戻す
+	{count} downloads · {size}	{count} ダウンロード · {size}
+	All categories	すべてのカテゴリ
+	Close matches for “{query}”	「{query}」に近い検索結果
+	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ 移動   Enter 開く   Esc 閉じる
+	Works with	Works with
+	Mode	Mode
+	Themes and presets	Themes and presets
+	Show less	Show less
+	View all	View all
+	Update all	すべて更新
+	Sort available: {order}	Sort available: {order}
+	No stable release	No stable release
+	Featured	Featured
+	Follow the system or choose a mode.	Follow the system or choose a mode.
+	Launcher color palette.	Launcher color palette.
+	Comfortable gives controls more room.	Comfortable gives controls more room.
+	Scales interface text.	Scales interface text.
+	Sets the app icon size on catalog cards.	Sets the app icon size on catalog cards.
+	{count} styles	{count} styles
+	View details	View details
+	Catalog source	Catalog source
+	App access	App access
+	Reset filters	Reset filters
+	Script	Script
+	Any script	Any script
+	Any language	Any language
+	Source	Source
+	All sources	All sources
+	Catalog order	Catalog order
+	Styles	Styles
+	Category	Category
+	All types	All types
+	{count} extensions	{count} extensions
+	By {name}	{name} 提供
+	Current Version	インストール済みバージョン
+	Search apps, fonts	Search apps, fonts
+	AI connections	AI connections
+	AI provider connections are not configurable in this build yet.	AI provider connections are not configurable in this build yet.

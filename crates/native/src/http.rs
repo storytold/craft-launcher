@@ -506,6 +506,25 @@ impl Http {
         Err(failed("Nightly redirect budget exhausted".into()))
     }
 
+    pub(crate) fn extension_catalog(&self, offset: u32) -> Result<artcraft_launcher_core::extensions::CatalogPage, String> {
+        let url = format!("https://craft.ing/api/v1/catalog?limit=24&offset={offset}");
+        #[cfg(any(test, feature = "test-support"))]
+        let fetched = if let Some(transport) = &self.test_transport {
+            transport.requests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(url.clone());
+            (transport.get)(&url, 512 * 1024)
+        } else {
+            Self::get_bytes_with(&self.no_redirect, &url, 512 * 1024)
+        };
+        #[cfg(not(any(test, feature = "test-support")))]
+        let fetched = Self::get_bytes_with(&self.no_redirect, &url, 512 * 1024);
+        let bytes = fetched.map_err(|error| error.why)?.ok_or("The extension catalog was not found.")?;
+        let page: artcraft_launcher_core::extensions::CatalogPage = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+        if page.items.len() > 24 {
+            return Err("The extension catalog returned too many listings.".into());
+        }
+        Ok(page)
+    }
+
     /// Catalog resources remain on the pinned HTTPS website; redirect responses are refused.
     pub fn get_catalog_bytes(&self, url: &str, max: usize) -> Result<Option<Vec<u8>>, String> {
         self.get_catalog_feed_bytes(url, max).map_err(|e| e.why)
@@ -1016,6 +1035,26 @@ fn read_bytes_capped(resp: &mut ureq::http::Response<ureq::Body>, max: usize) ->
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// The Extensions view filters by kind and opens on themes from the theme picker, so the
+    /// catalog request must not narrow the listings to a single kind.
+    #[test]
+    fn the_extension_catalog_requests_every_kind() {
+        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let http = Http::new().unwrap().with_test_transport(requests.clone(), |url, _| {
+            if url.contains("kind=") {
+                return Ok(Some(br#"{"items":[],"next_offset":null}"#.to_vec()));
+            }
+            let listing = |kind: &str| {
+                format!(r#"{{"kind":"{kind}","name":"{kind}","summary":"","namespace":{{"handle":"studio","display_name":"Studio"}},"path_slug":"{kind}"}}"#)
+            };
+            Ok(Some(format!(r#"{{"items":[{},{},{}],"next_offset":null}}"#, listing("plugin"), listing("theme"), listing("app")).into_bytes()))
+        });
+        let page = http.extension_catalog(48).unwrap();
+        let kinds: Vec<_> = page.items.iter().map(|item| item.details.kind.as_str()).collect();
+        assert_eq!(kinds, ["plugin", "theme", "app"], "every listing kind reaches the Extensions view");
+        assert_eq!(*requests.lock().unwrap(), ["https://craft.ing/api/v1/catalog?limit=24&offset=48"]);
+    }
 
     /// The launcher's own budget holding back nightly discovery isn't a server backoff: it isn't
     /// saved as one, so the user's own check on the Developer Builds page still runs (#713).

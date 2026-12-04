@@ -205,8 +205,10 @@ gridcraft	Spreadsheets and data	Táblázatok és adatok
 craft-anything	Find out how any software works, then craft your own	Ismerd meg, hogyan működik bármely szoftver, majd készítsd el a sajátodat
 solidcraft	Parametric 3D CAD	Paraméteres 3D CAD
 mailcraft	Mail, calendar and contacts	Levelezés, naptár és névjegyek
+notecraft	Notes, notebooks and canvas pages	Jegyzetek, jegyzetfüzetek és vászonoldalak
 cadcraft	Computer-aided design and drafting	Számítógépes tervezés és műszaki rajz
 soundcraft	Recording, editing and mixing audio	Hangrögzítés, hangszerkesztés és keverés
+loopcraft	Pattern-based music workstation	Zenei munkaállomás ismétlődő motívumokhoz
 figcraft	Interface design and prototyping	Felülettervezés és prototípus-készítés
 
 # Contextual: month abbreviations for date rendering
@@ -304,6 +306,7 @@ filter	Installed	Telepítve
 	Close (Esc)	Bezárás (Esc)
 	Features	Funkciók
 	Latest release	Legújabb kiadás
+	What's Changed	Változások
 	Version	Verzió
 	Platforms	Platformok
 	Releases	Kiadások
@@ -598,3 +601,96 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Some apps couldn’t be checked.	Some apps couldn’t be checked.
 	Some apps still need to be checked.	Some apps still need to be checked.
 	Try checking again.	Try checking again.
+	Nightly only	Csak éjszakai kiadás
+	Available in Developer Builds	Elérhető a Developer Builds részben
+stencilcraft	Vinyl, stencil and laser cut studio	Vinil-, sablon- és lézervágó stúdió
+	Icon size	Ikonméret
+	Small	Kicsi
+	Medium	Közepes
+	Large	Nagy
+	All apps	Összes alkalmazás
+	Extensions	Bővítmények
+	Filter extensions	Bővítmények szűrése
+	No matching extensions	Nincs megfelelő bővítmény
+	Retry	Újra
+	Connection lost	Megszakadt a kapcsolat
+	Installed for the Craft apps only: the copy into the system font folder was refused	Csak a Craft alkalmazásokhoz telepítve: a rendszer betűtípusmappájába való másolás el lett utasítva
+	The font is no longer installed, so it was not shared	A betűtípus már nincs telepítve, ezért nem lett megosztva
+	Previous	Előző
+	Next	Következő
+	General	Általános
+	Storage	Tárhely
+	Overview	Áttekintés
+	Manage	Kezelés
+	Discover	Felfedezés
+	View	Nézet
+	All fonts	Összes betűtípus
+	Favourites	Kedvencek
+	Filters	Szűrők
+	Search fonts	Betűtípusok keresése
+	Preview	Előnézet
+	Make every pixel yours	Alkoss saját képpontokat
+	Variable fonts	Változó betűtípusok
+	No fonts found	Nincs találat
+	Description	Leírás
+	Publisher	Kiadó
+	Actions	Műveletek
+	Search apps, fonts, extensions	Alkalmazások, betűtípusok és bővítmények keresése
+	About this app	Az alkalmazásról
+	Installation	Telepítés
+	Top rated	Legjobbra értékelt
+	Browse by Craft app	Böngészés Craft-alkalmazás szerint
+	New on craft.ing	Újdonságok a craft.ing oldalon
+	Theme	Téma
+	Density	Sűrűség
+	Compact	Tömör
+	Comfortable	Kényelmes
+	Text size	Szövegméret
+	Unread	Olvasatlan
+	Mark all read	Összes megjelölése olvasottként
+	View announcement	Közlemény megtekintése
+	Add a community app	Közösségi alkalmazás hozzáadása
+	Browse community projects on craft.ing.	Böngésszen a közösségi projektek között a craft.ing oldalon.
+	Open Extensions	Bővítmények megnyitása
+	Custom app icons	Egyéni alkalmazásikonok
+	Change icon	Ikon módosítása
+	Set icon	Ikon beállítása
+	Reset icon	Ikon visszaállítása
+	{count} downloads · {size}	{count} letöltés · {size}
+	All categories	Minden kategória
+	Close matches for “{query}”	Hasonló találatok erre: „{query}”
+	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Mozgás   Enter Megnyitás   Esc Bezárás
+	Works with	Works with
+	Mode	Mode
+	Themes and presets	Themes and presets
+	Show less	Show less
+	View all	View all
+	Update all	Összes frissítése
+	Sort available: {order}	Sort available: {order}
+	No stable release	No stable release
+	Featured	Featured
+	Follow the system or choose a mode.	Follow the system or choose a mode.
+	Launcher color palette.	Launcher color palette.
+	Comfortable gives controls more room.	Comfortable gives controls more room.
+	Scales interface text.	Scales interface text.
+	Sets the app icon size on catalog cards.	Sets the app icon size on catalog cards.
+	{count} styles	{count} styles
+	View details	View details
+	Catalog source	Catalog source
+	App access	App access
+	Reset filters	Reset filters
+	Script	Script
+	Any script	Any script
+	Any language	Any language
+	Source	Source
+	All sources	All sources
+	Catalog order	Catalog order
+	Styles	Styles
+	Category	Category
+	All types	All types
+	{count} extensions	{count} extensions
+	By {name}	Készítette: {name}
+	Current Version	Telepített verzió
+	Search apps, fonts	Search apps, fonts
+	AI connections	AI connections
+	AI provider connections are not configurable in this build yet.	AI provider connections are not configurable in this build yet.
