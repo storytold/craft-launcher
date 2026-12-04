@@ -537,7 +537,7 @@ pub(crate) fn sized_button(ui: &mut Ui, text: &str, label: &str, kind: Kind, min
     if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
 }
 
-fn paint_focus(ui: &Ui, resp: &Response, t: &Tokens) {
+pub(crate) fn paint_focus(ui: &Ui, resp: &Response, t: &Tokens) {
     if resp.has_focus() {
         ui.painter().rect_stroke(resp.rect.expand(1.0), CornerRadius::ZERO, Stroke::new(2.0, t.focus), egui::StrokeKind::Outside);
     }
@@ -738,7 +738,7 @@ fn paint_cell<T: PartialEq + Copy>(
     }
     let hovered = resp.hovered();
     let (fill, ink) = match (on, hovered) {
-        (true, _) => (t.selected_tab, t.ink_strong),
+        (true, _) => (t.segment_selected, t.ink_strong),
         (false, true) => (t.hover, t.ink_strong),
         (false, false) => (t.sunken, t.muted),
     };
@@ -986,7 +986,7 @@ pub fn more_menu<R>(ui: &mut Ui, app_name: &str, size: f32, add_contents: impl F
             ui.add(btn)
         })
         .inner;
-    let frame = egui::Frame::popup(ui.style()).fill(t.action_menu);
+    let frame = egui::Frame::popup(ui.style()).fill(t.popover);
     egui::Popup::menu(&response).align(egui::RectAlign::BOTTOM_END).frame(frame).show(|ui| {
         ui.set_min_width(230.0_f32.min((ui.ctx().content_rect().width() - 16.0).max(1.0)));
         if ui.ctx().content_rect().height() >= 800.0 {
