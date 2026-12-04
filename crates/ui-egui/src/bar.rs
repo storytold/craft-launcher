@@ -62,7 +62,7 @@ pub fn view_toggle(ui: &mut Ui, view: &mut ViewMode, tips: [&str; 2]) {
 
 /// The refresh control: a square in the same hairline box as the grid/table switch, and lit the
 /// same way on hover (sunken; the switch keeps inverted for the chosen view). While `busy` it shows
-/// a spinner and ignores clicks.
+/// a spinner and ignores clicks. In a disabled `ui` it reports itself disabled too.
 pub fn refresh_button(ui: &mut Ui, tip: &str, busy: bool) -> egui::Response {
     let t = Tokens::get(ui.ctx());
     let wide = crate::views::wide_header(ui.ctx());
@@ -84,7 +84,7 @@ pub fn refresh_button(ui: &mut Ui, tip: &str, busy: bool) -> egui::Response {
         }
     }
     crate::widgets::paint_focus(ui, &resp, &t);
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !busy, tip));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !busy && ui.is_enabled(), tip));
     let resp = resp.on_hover_text(tip);
     if busy { resp } else { resp.on_hover_cursor(egui::CursorIcon::PointingHand) }
 }

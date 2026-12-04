@@ -997,6 +997,17 @@ pub fn inline_glyph_button(ui: &mut Ui, glyph: Glyph, tip: &str) -> Response {
     resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// An app menu's width, row height, text inset and padding above and below its rows.
+const MENU_W: f32 = 250.0;
+const MENU_ROW_H: f32 = 38.0;
+const MENU_TEXT_X: f32 = 20.0;
+const MENU_PAD_Y: f32 = 8.0;
+
+/// The rule between groups in an app menu: the menu's full width, 8 px clear above and below.
+pub fn menu_separator(ui: &mut Ui) {
+    ui.add(egui::Separator::default().horizontal().spacing(2.0 * MENU_PAD_Y));
+}
+
 /// The "…" button that opens an app's menu: an outlined square like [`glyph_button`]. The visible
 /// dots are not a name a screen reader can use, so the button is named after the app.
 pub fn more_menu<R>(ui: &mut Ui, app_name: &str, size: f32, add_contents: impl FnOnce(&mut Ui) -> R) {
@@ -1011,12 +1022,25 @@ pub fn more_menu<R>(ui: &mut Ui, app_name: &str, size: f32, add_contents: impl F
             ui.add(btn)
         })
         .inner;
-    let frame = egui::Frame::popup(ui.style()).fill(t.popover);
-    egui::Popup::menu(&response).align(egui::RectAlign::BOTTOM_END).frame(frame).show(|ui| {
-        ui.set_min_width(230.0_f32.min((ui.ctx().content_rect().width() - 16.0).max(1.0)));
-        if ui.ctx().content_rect().height() >= 800.0 {
-            ui.spacing_mut().interact_size.y = theme::CONTROL_H;
-            ui.spacing_mut().item_spacing.y = 0.0;
+    // Jeremy's mockup (03/12): a square card with a 1 px border, 8 px above and below the rows,
+    // full-width rows whose text starts 20 px in, and full-width rules between groups.
+    let frame = egui::Frame::popup(ui.style())
+        .fill(t.popover)
+        .stroke(Stroke::new(1.0, t.line_strong))
+        .corner_radius(CornerRadius::ZERO)
+        .inner_margin(egui::Margin::symmetric(0, MENU_PAD_Y as i8));
+    egui::Popup::menu(&response).align(egui::RectAlign::BOTTOM_END).gap(4.0).frame(frame).show(|ui| {
+        ui.set_min_width(MENU_W.min((ui.ctx().content_rect().width() - 16.0).max(1.0)));
+        // Shorter windows keep the rows tighter, so the whole menu still fits.
+        let row = if ui.ctx().content_rect().height() >= 800.0 { MENU_ROW_H } else { theme::CONTROL_H - 6.0 };
+        let s = ui.style_mut();
+        s.spacing.interact_size.y = row;
+        s.spacing.item_spacing.y = 0.0;
+        s.spacing.button_padding = vec2(MENU_TEXT_X, 0.0);
+        for w in [&mut s.visuals.widgets.inactive, &mut s.visuals.widgets.hovered, &mut s.visuals.widgets.active] {
+            w.corner_radius = CornerRadius::ZERO;
+            w.expansion = 0.0;
+            w.bg_stroke = Stroke::NONE;
         }
         add_contents(ui)
     });

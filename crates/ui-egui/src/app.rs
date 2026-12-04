@@ -1148,29 +1148,26 @@ impl LauncherUi {
         let notes_open = matches!(self.dialog, Some(Dialog::Notes(_)));
         // The interface's zoom keys are egui's own in the browser; the desktop's runtime turns those off.
         let keys = notes_open || cfg!(not(target_arch = "wasm32"));
-        let (delta, zoom_in, zoom_out, reset) = ctx.input_mut(|i| {
-            let delta = i.zoom_delta();
+        // Keys only: Ctrl (Cmd) with the wheel does not zoom (Jeremy, 03/12). egui turns that
+        // wheel into `zoom_delta`, which is left unread, so it neither zooms nor scrolls.
+        let (zoom_in, zoom_out, reset) = ctx.input_mut(|i| {
             let reset = keys && i.consume_shortcut(&kb_shortcuts::ZOOM_RESET);
             let zoom_in = keys && (i.consume_shortcut(&kb_shortcuts::ZOOM_IN) || i.consume_shortcut(&kb_shortcuts::ZOOM_IN_SECONDARY));
             let zoom_out = keys && i.consume_shortcut(&kb_shortcuts::ZOOM_OUT);
-            (delta, zoom_in, zoom_out, reset)
+            (zoom_in, zoom_out, reset)
         });
-        let delta = if delta.is_finite() && delta > 0.0 { delta } else { 1.0 };
         let step = match (zoom_in, zoom_out) {
             (true, false) => 0.1,
             (false, true) => -0.1,
             _ => 0.0,
         };
         if notes_open {
-            self.notes_zoom = if reset { 1.0 } else { ((self.notes_zoom + step) * delta).clamp(0.5, 3.0) };
+            self.notes_zoom = if reset { 1.0 } else { (self.notes_zoom + step).clamp(0.5, 3.0) };
         } else if reset {
             self.set_zoom(ctx, 1.0);
-        } else if step != 0.0 || delta != 1.0 {
-            let mut zoom = self.zoom(ctx);
-            if step != 0.0 {
-                zoom = ((zoom + step) * 10.0).round() / 10.0;
-            }
-            self.set_zoom(ctx, (zoom * delta).clamp(0.2, 5.0));
+        } else if step != 0.0 {
+            let zoom = ((self.zoom(ctx) + step) * 10.0).round() / 10.0;
+            self.set_zoom(ctx, zoom.clamp(0.2, 5.0));
         }
     }
 
@@ -1232,17 +1229,15 @@ impl LauncherUi {
             .resizable(false)
             .show(ui, |ui| self.header(ui, host.title_bar()));
         let footer_padding = if self.nightly.active && ui.available_width() < 360.0 { 8 } else { 20 };
-        let show_footer = !crate::views::wide_header(&ctx) || self.nightly.active || self.checking;
-        let footer = show_footer
-            .then(|| {
-                egui::Panel::bottom("footer")
-                    .frame(egui::Frame::new().fill(tokens.bg).inner_margin(egui::Margin::symmetric(footer_padding, 0)))
-                    .exact_size(crate::views::FOOTER_H)
-                    .resizable(false)
-                    .show(ui, |ui| self.footer(ui))
-                    .inner
-            })
-            .flatten();
+        // The footer (links, and check status while checking) stays at every width. 7a086ee hid it
+        // on the wide layout outside Nightly and checks, so it only flashed up during a refresh;
+        // Jeremy wants it kept (03/12), a departure from the v1.0 "no bottom bar on Ready" mockups.
+        let footer = egui::Panel::bottom("footer")
+            .frame(egui::Frame::new().fill(tokens.bg).inner_margin(egui::Margin::symmetric(footer_padding, 0)))
+            .exact_size(crate::views::FOOTER_H)
+            .resizable(false)
+            .show(ui, |ui| self.footer(ui))
+            .inner;
         egui::CentralPanel::default().frame(egui::Frame::new().fill(tokens.bg)).show(ui, |ui| {
             let room = ui.available_rect_before_wrap();
             let layout = crate::catalog_layout::CatalogLayout::new(room.width(), self.settings.icon_size);
@@ -1387,6 +1382,11 @@ impl LauncherUi {
         self.visible_ids()
     }
 
+    /// Test hook: whether the app under `id` counts as installed on this computer.
+    pub fn is_installed_for_test(&self, id: &str) -> bool {
+        self.is_installed(id)
+    }
+
     /// Whether search and the details drawer's catalog-wide navigation may offer `entry`: it runs
     /// here, it is not a Nightly-only app outside the Hidden list, and it is not a community app
     /// while community apps are hidden. The page's status and publisher filters do not apply.
@@ -1430,7 +1430,7 @@ impl LauncherUi {
     }
 
     /// The ids to show, filtered and sorted. Pinned apps stay first in the user's pin order;
-    /// the active sort (and the grid's installed / not-installed split) applies only to the rest.
+    /// the active sort applies only to the rest, installed or not, in one list (Jeremy, 03/12).
     pub(crate) fn visible_ids(&self) -> Vec<&'static str> {
         let needle = if self.search_open { String::new() } else { self.search.trim().to_lowercase() };
         let mut list: Vec<(usize, &AppEntry)> = self
@@ -1449,9 +1449,8 @@ impl LauncherUi {
             .collect();
         let platform = self.platform;
         let manage = self.caps.manage_apps;
-        // The grid offers its own few orders (`views::grid_sort_now`); the table sorts by its columns.
-        let grid = self.settings.view == ViewMode::Grid;
-        let (sort, desc) = if grid { crate::views::grid_sort_now(&self.settings) } else { (self.settings.sort, self.settings.sort_descending) };
+        // Use the same effective order as the toolbar caption.
+        let (sort, desc) = crate::views::effective_sort(&self.settings);
         let dir = |o: std::cmp::Ordering| if desc { o.reverse() } else { o };
         // Empty cells (not installed, no release) go last whichever way the column sorts.
         let opt = |a: Option<std::cmp::Ordering>, a_some: bool, b_some: bool| match (a_some, b_some) {
@@ -1489,15 +1488,14 @@ impl LauncherUi {
                     let (x, y) = (at(a), at(b));
                     opt(x.zip(y).map(|(x, y)| x.cmp(&y)), x.is_some(), y.is_some())
                 }
+                SortKey::Installation => {
+                    let missing = |e: &AppEntry| !e.status(platform, manage).is_installed();
+                    dir(missing(a).cmp(&missing(b))).then(a.app.name.cmp(b.app.name))
+                }
             };
             // Ties keep suite order.
             ord.then(ia.cmp(ib))
         });
-        // The grid shows installed apps first among the unpinned set, then the rest under
-        // "Not installed" (the sort holds within each group; the sort is stable).
-        if grid {
-            rest.sort_by_key(|(_, e)| !e.status(platform, manage).is_installed());
-        }
         list = pinned;
         list.append(&mut rest);
         list.into_iter().map(|(_, e)| e.app.id).collect()

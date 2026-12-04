@@ -23,6 +23,17 @@ pub enum IconSize {
     Large,
 }
 
+/// The catalog View button's single-click cycle (#1803, P1-1): Small, Medium, Large, Table, then
+/// Small again. The table keeps the icon size it was given; the next click starts again at Small.
+pub fn next_view(view: ViewMode, size: IconSize) -> (ViewMode, IconSize) {
+    match (view, size) {
+        (ViewMode::Table, _) => (ViewMode::Grid, IconSize::Small),
+        (ViewMode::Grid, IconSize::Small) => (ViewMode::Grid, IconSize::Medium),
+        (ViewMode::Grid, IconSize::Medium) => (ViewMode::Grid, IconSize::Large),
+        (ViewMode::Grid, IconSize::Large) => (ViewMode::Table, IconSize::Large),
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Filter {
     #[default]
@@ -51,6 +62,8 @@ pub enum SortKey {
     Released,
     /// How often the app has been opened from here, most first.
     Frequent,
+    /// Installed apps first (ascending) or the ones not installed first (descending), then by name.
+    Installation,
 }
 
 impl SortKey {
