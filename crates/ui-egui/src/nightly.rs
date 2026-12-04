@@ -1588,21 +1588,21 @@ mod layout_tests {
 
     #[test]
     fn opening_a_search_hit_leaves_the_nightly_page() {
-        let mut harness = page(1300.0);
-        {
-            let launcher = harness.state_mut().as_mut().unwrap();
-            launcher.preview_font_library(Vec::new());
-            launcher.search = "PhotoCraft".into();
-            launcher.search_open = true;
+        for width in [1300.0, 560.0] {
+            let mut harness = page(width);
+            harness.state_mut().as_mut().unwrap().preview_font_library(Vec::new());
+            harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+            harness.run_steps(2);
+            let field = harness.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+            assert!(field.accesskit_node().is_focused(), "{width}: shortcut focuses search on Nightly");
+            field.type_text("PhotoCraft");
+            harness.run_steps(2);
+            harness.key_press(egui::Key::Enter);
+            harness.run_steps(2);
+            let launcher = harness.state().as_ref().unwrap();
+            assert_eq!(launcher.detail.as_deref(), Some("photocraft"), "{width}: the search hit opens its app");
+            assert!(!launcher.nightly.active, "the opened app shows instead of the Nightly page");
         }
-        harness.run_steps(2);
-        harness.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").focus();
-        harness.run_steps(2);
-        harness.key_press(egui::Key::Enter);
-        harness.run_steps(2);
-        let launcher = harness.state().as_ref().unwrap();
-        assert_eq!(launcher.detail.as_deref(), Some("photocraft"), "the search hit opens its app");
-        assert!(!launcher.nightly.active, "the opened app shows instead of the Nightly page");
     }
 
     #[test]

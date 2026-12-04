@@ -1255,6 +1255,11 @@ impl LauncherUi {
                     }
                     return;
                 }
+                if !header_has_search {
+                    egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top: 16, bottom: 0 }).show(ui, |ui| {
+                        self.apps_search(ui, ui.available_width());
+                    });
+                }
                 // The Pre-Release channel has its own page; Apps and Fonts belong to Stable.
                 if self.nightly.active {
                     #[cfg(not(target_arch = "wasm32"))]
@@ -1264,11 +1269,6 @@ impl LauncherUi {
                         self.nightly_page(ui);
                     });
                     return;
-                }
-                if !header_has_search {
-                    egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top: 16, bottom: 0 }).show(ui, |ui| {
-                        self.apps_search(ui, ui.available_width());
-                    });
                 }
                 let library_page = self.page != Page::Apps;
                 if !library_page {

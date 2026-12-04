@@ -1247,13 +1247,10 @@ impl eframe::App for Shell<'_> {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if !self.startup_size_clamped {
             let viewport = ctx.input(|i| i.viewport().clone());
-            if let Some(monitor) = viewport.monitor_size {
+            if let (Some(monitor), Some(inner)) = (viewport.monitor_size, viewport.inner_rect) {
                 self.startup_size_clamped = true;
                 let normal = viewport.maximized != Some(true) && viewport.fullscreen != Some(true);
-                if normal
-                    && let Some(inner) = viewport.inner_rect
-                    && let Some(clamped) = clamp_window_to_monitor(inner.size(), monitor)
-                {
+                if normal && let Some(clamped) = clamp_window_to_monitor(inner.size(), monitor) {
                     ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(clamped));
                 }
             }
