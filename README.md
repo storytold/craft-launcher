@@ -57,8 +57,8 @@
   <img src="docs/screenshots/artcraft-launcher-design-grid-dark.png" alt="Design mock-up of ArtCraft Launcher in dark mode: installed and available apps as cards in a grid, each with its icon, description, publisher, version and an Open, Update or Install button" width="900">
 </p>
 <p align="center">
-  <img src="docs/screenshots/artcraft-launcher-design-list-light.png" alt="Design mock-up of ArtCraft Launcher in light mode: the same apps in a table with columns for description, publisher, version and actions" width="900"><br>
-  <sub>Design mock-ups of the grid and list views. The current build doesn't match them yet.</sub>
+  <img src="docs/screenshots/artcraft-launcher-design-grid-light.png" alt="The same grid view design mock-up in light mode" width="900"><br>
+  <sub>Design mock-ups of the grid view in dark and light mode. The current build doesn't match them yet.</sub>
 </p>
 
 ## What it does
