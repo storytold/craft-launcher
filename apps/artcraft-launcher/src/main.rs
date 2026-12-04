@@ -245,13 +245,13 @@ fn main() -> ExitCode {
 }
 
 /// The native window and renderer setup. `hidden` only sets the initial visibility; the shell
-/// shows the window after a tray start. `backends` overrides wgpu's backend list for this attempt
-/// (`StartupBackends`). Non-macOS windows are undecorated because the header draws the title bar,
+/// shows the window after a tray start. `attempt` picks the renderer, and for wgpu may override
+/// its backend list (`StartupBackends`). Non-macOS windows are undecorated because the header draws the title bar,
 /// while macOS keeps its bundle icon and hides the system title. Window state persists to the
 /// portable-aware settings path, system font fallback is off so the deliberate bundled faces stay
 /// in charge, and wgpu limits are clamped to the adapter so a short adapter cannot fail device
 /// creation.
-fn native_options(hidden: bool, backends: Option<eframe::wgpu::Backends>) -> eframe::NativeOptions {
+fn native_options(hidden: bool, attempt: Attempt) -> eframe::NativeOptions {
     let icon =
         eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/app-icon/hicolor/256x256/apps/ai.storyteller.artcraft-launcher.png")).ok();
     let mut viewport = egui::ViewportBuilder::default()
@@ -281,7 +281,8 @@ fn native_options(hidden: bool, backends: Option<eframe::wgpu::Backends>) -> efr
         viewport,
         persist_window: true,
         persistence_path: settings_file::path(APP_ID),
-        wgpu_options: within_adapter_limits(wgpu_options(backends)),
+        renderer: attempt.renderer(),
+        wgpu_options: within_adapter_limits(wgpu_options(attempt.wgpu_backends())),
         // The launcher's typography is deliberate (its bundled Latin and monochrome emoji faces
         // plus, for a CJK language, the one system face read by `theme`). eframe's system-font
         // provider would enumerate and select fonts asynchronously, changing which face draws Han
@@ -313,20 +314,54 @@ fn fit_limits(requested: eframe::wgpu::Limits, adapter: &eframe::wgpu::Limits) -
     requested.or_worse_values_from(adapter)
 }
 
-/// The backends a start tries for its window, in order, before it gives up.
+/// One try at drawing the window: which renderer, and for wgpu which backends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Attempt {
+    /// wgpu on these backends, or on its own list ([`wgpu_options`]) for `None`.
+    Wgpu(Option<eframe::wgpu::Backends>),
+    /// eframe's OpenGL renderer (glow), which draws through the system's CGL rather than wgpu.
+    #[cfg(target_os = "macos")]
+    Glow,
+}
+
+impl Attempt {
+    /// The first try on every platform: wgpu on its own backend list.
+    const FIRST: Self = Self::Wgpu(None);
+
+    fn renderer(self) -> eframe::Renderer {
+        match self {
+            Self::Wgpu(_) => eframe::Renderer::Wgpu,
+            #[cfg(target_os = "macos")]
+            Self::Glow => eframe::Renderer::Glow,
+        }
+    }
+
+    /// The backends to ask wgpu for, or `None` for its own list (which glow leaves unused).
+    fn wgpu_backends(self) -> Option<eframe::wgpu::Backends> {
+        match self {
+            Self::Wgpu(backends) => backends,
+            #[cfg(target_os = "macos")]
+            Self::Glow => None,
+        }
+    }
+}
+
+/// The renderers a start tries for its window, in order, before it gives up.
 ///
 /// The first attempt uses wgpu's own backend list. If the renderer can't be created on it — the
-/// driver refuses the UI pipeline — the next attempt uses [`fallback_backends`] instead. Without
-/// this the launcher exits before its window appears and looks like it never started at all:
-/// Direct3D 12 fails to create `egui_pipeline` on some drivers (#111, #1081), and a 32-bit build
-/// fails it on every Direct3D 12 adapter even where the 64-bit build of the same commit draws
-/// fine (reproduced here: `windows-x86` from v0.14.0 on Windows 10 22H2, NVIDIA 32.0.16.1742 and
-/// the AMD integrated GPU alike).
+/// driver refuses the UI pipeline, or there is no adapter at all — the next attempt is
+/// [`fallback`] instead. Without this the launcher exits before its window appears and looks like
+/// it never started at all: Direct3D 12 fails to create `egui_pipeline` on some drivers (#111,
+/// #1081), and a 32-bit build fails it on every Direct3D 12 adapter even where the 64-bit build of
+/// the same commit draws fine (reproduced here: `windows-x86` from v0.14.0 on Windows 10 22H2,
+/// NVIDIA 32.0.16.1742 and the AMD integrated GPU alike). On macOS, Metal finds no adapter on a
+/// GPU without Metal support, in a virtual machine without Metal passthrough, and in some remote
+/// sessions (#841).
 ///
 /// `WGPU_BACKEND` is the user's own choice, so a start that names one tries that alone.
 struct StartupBackends {
-    /// What to try next, in order. An entry of `None` means wgpu's own backend list.
-    remaining: Vec<Option<eframe::wgpu::Backends>>,
+    /// What to try next, in order.
+    remaining: Vec<Attempt>,
 }
 
 impl StartupBackends {
@@ -335,14 +370,14 @@ impl StartupBackends {
         Self { remaining: startup_plan(named_by_env) }
     }
 
-    /// The backends to start with, or `None` for wgpu's own list.
-    fn current(&self) -> Option<eframe::wgpu::Backends> {
-        self.remaining.first().copied().flatten()
+    /// The attempt to start with.
+    fn current(&self) -> Attempt {
+        self.remaining.first().copied().unwrap_or(Attempt::FIRST)
     }
 
-    /// The backends to try after `error` ended the attempt, or `None` when there is nothing left
-    /// to try and the launcher should report the failure and exit.
-    fn after_failure(&mut self, error: &eframe::Error) -> Option<eframe::wgpu::Backends> {
+    /// The attempt to make after `error` ended the current one, or `None` when there is nothing
+    /// left to try and the launcher should report the failure and exit.
+    fn after_failure(&mut self, error: &eframe::Error) -> Option<Attempt> {
         // Only a renderer that couldn't be created is worth another backend. A window that failed
         // for another reason — no event loop, no display — fails the same way on all of them, and
         // retrying would only hide the first error.
@@ -353,7 +388,7 @@ impl StartupBackends {
         if !self.remaining.is_empty() {
             self.remaining.remove(0);
         }
-        self.current()
+        self.remaining.first().copied()
     }
 }
 
@@ -470,8 +505,8 @@ fn startup_language(saved: Option<Settings>) -> i18n::Lang {
 /// (#1081). The log file says the same thing, but someone whose launcher only ever fails to start
 /// never sees a log, and a silent exit code 1 reads as "the launcher is broken" with nothing to
 /// act on.
-fn report_startup_failure(backend: Option<eframe::wgpu::Backends>, error: &eframe::Error, lang: i18n::Lang) {
-    let message = startup_failure_message(lang, &backend_label(backend), &error.to_string());
+fn report_startup_failure(attempt: Attempt, error: &eframe::Error, lang: i18n::Lang) {
+    let message = startup_failure_message(lang, &backend_label(attempt), &error.to_string());
     log::error!("{message}");
     rfd::MessageDialog::new()
         .set_title("ArtCraft Launcher")
@@ -488,9 +523,15 @@ fn startup_failure_message(lang: i18n::Lang, backend: &str, error: &str) -> Stri
     i18n::message(lang, &english)
 }
 
-/// Names the backend set a start asked wgpu for, for the dialog. `WGPU_BACKEND` outranks the
-/// fallback, so a start that names one is described by it.
-fn backend_label(backends: Option<eframe::wgpu::Backends>) -> String {
+/// Names what an attempt drew with, for the dialog: OpenGL for glow, otherwise the backend set it
+/// asked wgpu for. `WGPU_BACKEND` outranks the fallback, so a start that names one is described
+/// by it.
+fn backend_label(attempt: Attempt) -> String {
+    let backends = match attempt {
+        Attempt::Wgpu(backends) => backends,
+        #[cfg(target_os = "macos")]
+        Attempt::Glow => return name_backends(eframe::wgpu::Backends::GL),
+    };
     match backends.or_else(eframe::wgpu::Backends::from_env) {
         Some(backends) => name_backends(backends),
         None => DEFAULT_BACKENDS_LABEL.to_owned(),
@@ -517,32 +558,31 @@ const DEFAULT_BACKENDS_LABEL: &str = "Direct3D 12 and OpenGL";
 const DEFAULT_BACKENDS_LABEL: &str = "Vulkan and OpenGL";
 /// macOS leaves egui-wgpu's `PRIMARY | GL` mask alone, but that doesn't put OpenGL in reach: wgpu's
 /// GL backend loads `libEGL.dylib`, which macOS doesn't ship, so it finds no OpenGL adapter to pick
-/// and Metal is what a start there can use. The label names what can actually be tried.
+/// and Metal is what wgpu can use there. The label names what can actually be tried; the fallback
+/// to eframe's own OpenGL renderer ([`fallback`]) names itself.
 #[cfg(target_os = "macos")]
 const DEFAULT_BACKENDS_LABEL: &str = "Metal";
 
 /// [`StartupBackends`]' order: wgpu's own list, then the fallback.
-fn startup_plan(named_by_env: bool) -> Vec<Option<eframe::wgpu::Backends>> {
-    match (named_by_env, fallback_backends()) {
-        (true, _) | (false, None) => vec![None],
-        (false, Some(fallback)) => vec![None, Some(fallback)],
-    }
+fn startup_plan(named_by_env: bool) -> Vec<Attempt> {
+    if named_by_env { vec![Attempt::FIRST] } else { vec![Attempt::FIRST, fallback()] }
 }
 
-/// The backend a start falls back to when wgpu's own list can't create the UI pipeline, if the
-/// platform has one to offer.
+/// What a start falls back to when wgpu's own list can't create the renderer: eframe's OpenGL
+/// renderer (glow). Metal is the only backend wgpu has on macOS, and wgpu's OpenGL backend can't
+/// stand in for it (see [`DEFAULT_BACKENDS_LABEL`]), but glow draws through the system's own CGL,
+/// which macOS still ships, so it can draw where Metal can't.
 #[cfg(target_os = "macos")]
-fn fallback_backends() -> Option<eframe::wgpu::Backends> {
-    // Metal is the only backend macOS has; a Metal failure has no second backend to fall back to.
-    None
+fn fallback() -> Attempt {
+    Attempt::Glow
 }
 
-/// OpenGL, which draws the launcher everywhere else: it needs no vendor ICDs and no overlay
-/// layers, and on Windows it is already the launcher's second choice (`wgpu_options`). Vulkan is
-/// deliberately not tried, for the reason given there.
+/// wgpu's OpenGL backend, which draws the launcher everywhere else: it needs no vendor ICDs and no
+/// overlay layers, and on Windows it is already the launcher's second choice (`wgpu_options`).
+/// Vulkan is deliberately not tried, for the reason given there.
 #[cfg(not(target_os = "macos"))]
-fn fallback_backends() -> Option<eframe::wgpu::Backends> {
-    Some(eframe::wgpu::Backends::GL)
+fn fallback() -> Attempt {
+    Attempt::Wgpu(Some(eframe::wgpu::Backends::GL))
 }
 
 /// wgpu's backend list. On Windows that is Direct3D 12 with GL as the fallback, not Vulkan:
@@ -1679,7 +1719,7 @@ mod tests {
 
     #[test]
     fn default_startup_window_uses_redesigned_size_and_clamps_to_active_monitor() {
-        let opts = native_options(false, None);
+        let opts = native_options(false, Attempt::FIRST);
         assert_eq!(opts.viewport.inner_size, Some(egui::vec2(1280.0, 820.0)));
         assert_eq!(opts.viewport.clamp_size_to_monitor_size, Some(true));
 
@@ -1739,29 +1779,39 @@ mod tests {
         assert_eq!(name_backends(Backends::VULKAN | Backends::GL), "Vulkan and OpenGL");
         // An attempt that names no backend is the platform's own list (`wgpu_options`).
         if Backends::from_env().is_none() {
-            assert_eq!(backend_label(None), DEFAULT_BACKENDS_LABEL);
+            assert_eq!(backend_label(Attempt::FIRST), DEFAULT_BACKENDS_LABEL);
         }
         // The fallback names itself.
-        assert_eq!(backend_label(Some(Backends::GL)), "OpenGL");
+        assert_eq!(backend_label(fallback()), "OpenGL");
     }
 
     /// A renderer that couldn't be created is retried once, on the fallback, and then the
-    /// launcher reports the failure. macOS has no second backend, so it retries nothing.
+    /// launcher reports the failure.
     #[test]
     fn a_renderer_that_cannot_start_is_retried_on_the_fallback() {
         // What eframe returns when the driver refuses the UI pipeline (#111, #1081).
         let failure = || eframe::Error::Wgpu(eframe::egui_wgpu::WgpuError::NoSurfaceFormatsAvailable);
         let mut backends = StartupBackends::new(false);
-        assert_eq!(backends.current(), None, "the first attempt uses wgpu's own backend list");
-        match fallback_backends() {
-            Some(fallback) => {
-                assert_eq!(backends.after_failure(&failure()), Some(fallback));
-                // The fallback is the last try: a driver that fails it too ends the launcher.
-                assert_eq!(backends.after_failure(&failure()), None);
-            }
-            // Metal is the only backend macOS has.
-            None => assert_eq!(backends.after_failure(&failure()), None),
-        }
+        assert_eq!(backends.current(), Attempt::FIRST, "the first attempt uses wgpu's own backend list");
+        assert_eq!(backends.after_failure(&failure()), Some(fallback()));
+        assert_ne!(fallback(), Attempt::FIRST, "the fallback is not the attempt that just failed");
+        // The fallback is the last try: a driver that fails it too ends the launcher.
+        assert_eq!(backends.after_failure(&failure()), None);
+    }
+
+    /// On macOS a Metal failure falls back to eframe's OpenGL renderer, and `native_options`
+    /// hands that renderer to `run_native`, so a regression that drops it retries Metal instead
+    /// of drawing with OpenGL (#841).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_metal_failure_falls_back_to_the_opengl_renderer() {
+        // Any renderer failure on Metal; no adapter at all takes the same path.
+        let failure = eframe::Error::Wgpu(eframe::egui_wgpu::WgpuError::NoSurfaceFormatsAvailable);
+        let mut backends = StartupBackends::new(false);
+        assert_eq!(native_options(false, backends.current()).renderer, eframe::Renderer::Wgpu);
+        let next = backends.after_failure(&failure);
+        assert_eq!(next, Some(Attempt::Glow));
+        assert_eq!(native_options(false, Attempt::Glow).renderer, eframe::Renderer::Glow);
     }
 
     /// `WGPU_BACKEND` is the user's own choice, so a failure on it ends the start rather than
@@ -1769,7 +1819,7 @@ mod tests {
     #[test]
     fn a_start_that_names_a_backend_is_not_overruled() {
         // `WGPU_BACKEND` is the user's own choice, so a failure on it ends the start.
-        assert_eq!(startup_plan(true), vec![None]);
+        assert_eq!(startup_plan(true), vec![Attempt::FIRST]);
         let mut backends = StartupBackends::new(true);
         let failure = eframe::Error::Wgpu(eframe::egui_wgpu::WgpuError::NoSurfaceFormatsAvailable);
         assert_eq!(backends.after_failure(&failure), None);
@@ -1848,7 +1898,7 @@ mod tests {
     fn the_fallback_backend_is_opengl() {
         // Direct3D 12 and Vulkan both fail the UI pipeline on drivers where OpenGL draws fine
         // (#111, #1081), and Vulkan is deliberately not a Windows backend (see `wgpu_options`).
-        assert_eq!(fallback_backends(), Some(eframe::wgpu::Backends::GL));
+        assert_eq!(fallback(), Attempt::Wgpu(Some(eframe::wgpu::Backends::GL)));
     }
 
     /// A fallback attempt configures wgpu with GL alone, rather than the default list — read
@@ -1860,7 +1910,7 @@ mod tests {
         use eframe::egui_wgpu::WgpuSetup;
         /// The backend list `native_options` asks wgpu for: the path a start actually takes.
         fn backends(requested: Option<eframe::wgpu::Backends>) -> eframe::wgpu::Backends {
-            match native_options(false, requested).wgpu_options.wgpu_setup {
+            match native_options(false, Attempt::Wgpu(requested)).wgpu_options.wgpu_setup {
                 WgpuSetup::CreateNew(setup) => setup.instance_descriptor.backends,
                 WgpuSetup::Existing(_) => panic!("the launcher creates its own wgpu instance"),
             }
