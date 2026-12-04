@@ -1067,10 +1067,10 @@ impl LauncherUi {
         }
     }
 
-    /// The build line and the actions. A list row keeps them on one line: the build line, then the
-    /// actions in the rest of the row. A card gives the build line its own row, so the build, date
-    /// and size are never squeezed, and its buttons share the full width below, as the Apps cards'
-    /// Install and Open do (Jeremy, 04/12).
+    /// The build line and the actions, on one line. A list row gives the build line the room the
+    /// actions leave. A card sizes the build line to its text and lets the buttons share the rest of
+    /// the row, so no empty gap opens between them on narrow cards; the text is cut short only
+    /// when the buttons would otherwise fall below their natural width (Jeremy, 04/12).
     fn nightly_footer(&mut self, ui: &mut Ui, entry: &AppEntry, footer: &Footer, tokens: &Tokens, list: bool) {
         use crate::widgets::button_width;
         let Footer { meta, full, can_install, installed } = footer;
@@ -1087,12 +1087,16 @@ impl LauncherUi {
             }
         };
         if !list {
-            build_line(ui, ui.available_width());
-            ui.add_space(8.0);
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 12.0;
-                let count = usize::from(offer_install) + usize::from(installed);
-                let each = (ui.available_width() - 12.0 * count.saturating_sub(1) as f32) / count.max(1) as f32;
+                const GAP: f32 = 12.0;
+                ui.spacing_mut().item_spacing.x = GAP;
+                let labels = [offer_install.then_some(install_label), installed.then(|| tl!("Open"))];
+                let count = labels.iter().flatten().count();
+                let buttons = labels.iter().flatten().map(|label| button_width(ui, label, 0.0) + GAP).sum::<f32>();
+                let text = ui.painter().layout_no_wrap(meta.clone(), egui::FontId::proportional(12.0), tokens.muted).size().x.ceil();
+                let width = if count == 0 { ui.available_width() } else { text.min((ui.available_width() - buttons).max(0.0)) };
+                build_line(ui, width);
+                let each = (ui.available_width() - GAP * count.saturating_sub(1) as f32) / count.max(1) as f32;
                 self.nightly_actions(ui, entry, offer_install, installed, install_label, each);
             });
             return;
@@ -3192,24 +3196,27 @@ mod polish_tests {
     }
 
     #[test]
-    fn card_buttons_fill_the_row_below_their_own_build_line() {
-        // A first install: Install alone fills the card's width under the build line.
+    fn card_buttons_fill_the_rest_of_the_build_lines_row() {
+        // A first install: the build line, then Install filling the rest of the same row.
         let card = Card { installed: None, installable: Some(true), ..current() };
-        let harness = page(1180.0, ThemeChoice::Light, card, Rc::default());
-        let line = harness.get_by_label_contains("Build f0e5170").rect();
-        let install = harness.get_by_label("Install").rect();
-        assert!(line.bottom() <= install.top(), "the build line has its own row: {line:?} / {install:?}");
-        assert!(install.width() >= line.width() - 1.0, "Install fills the row like Open on Apps cards: {install:?} / {line:?}");
-        // An update: Update and Open split the row evenly, in that order.
+        for width in [1180.0, 760.0] {
+            let harness = page(width, ThemeChoice::Light, card.clone(), Rc::default());
+            let line = harness.get_by_label_contains("Build f0e5170").rect();
+            let install = harness.get_by_label("Install").rect();
+            assert!((line.center().y - install.center().y).abs() <= 2.0, "{width}: one row: {line:?} / {install:?}");
+            assert!(line.right() <= install.left() && install.left() - line.right() <= 13.0, "{width}: no gap between them: {line:?} / {install:?}");
+            assert!(install.width() > line.width() * 0.3, "{width}: Install takes the room the text leaves: {install:?} / {line:?}");
+        }
+        // An update: build line, Update, Open on one row; the two buttons split the rest evenly.
         let card = Card { installed: Some(Some(OLDER)), installable: Some(true), ..current() };
         let harness = page(1180.0, ThemeChoice::Light, card, Rc::default());
         let line = harness.get_by_label_contains("Build f0e5170").rect();
         let update = harness.get_by_label("Update").rect();
         let open = harness.get_by_label("Open").rect();
-        assert!(line.bottom() <= update.top() && (update.top() - open.top()).abs() <= 1.0);
+        assert!((line.center().y - update.center().y).abs() <= 2.0 && (update.top() - open.top()).abs() <= 1.0, "one row");
+        assert!(line.right() <= update.left() && update.left() - line.right() <= 13.0, "no gap after the build line: {line:?} / {update:?}");
         assert!(update.right() < open.left(), "Update, then Open: {update:?} / {open:?}");
         assert!((update.width() - open.width()).abs() <= 1.0, "an even split: {update:?} / {open:?}");
-        assert!(update.width() + open.width() > line.width() * 0.9, "together they span the row: {update:?} {open:?} / {line:?}");
     }
 
     #[test]
