@@ -2362,7 +2362,15 @@ fn pinning_an_app_keeps_it_on_top_until_unpinned() {
     h.state_mut().as_mut().unwrap().settings.reorder_pinned_to("photocraft", 2);
     h.run_steps(2);
     assert_eq!(h.state().as_ref().unwrap().settings.pinned, vec!["filmcraft".to_string(), "photocraft".to_string()]);
-    assert_eq!(&h.state().as_ref().unwrap().visible_ids_for_test()[..2], &["filmcraft", "photocraft"]);
+    // The grouped table still shows installed apps first, even when an uninstalled pin was
+    // moved ahead of them. Pins within each section keep the saved order.
+    let ids = h.state().as_ref().unwrap().visible_ids_for_test();
+    assert_eq!(ids.first().copied(), Some("photocraft"));
+    assert!(ids.iter().position(|id| *id == "filmcraft").unwrap() > ids.iter().position(|id| *id == "wordcraft").unwrap());
+    h.state_mut().as_mut().unwrap().settings.pin_app("wordcraft");
+    h.state_mut().as_mut().unwrap().settings.reorder_pinned_to("photocraft", 3);
+    h.run_steps(2);
+    assert_eq!(&h.state().as_ref().unwrap().visible_ids_for_test()[..2], &["wordcraft", "photocraft"]);
     h.get_all_by_label_contains("Reorder").next().expect("pinned rows expose reorder handles");
 }
 
@@ -3870,6 +3878,7 @@ fn settings_opens_over_the_drawer_and_receives_input_after_enlarging_a_picture()
     click_at(&mut h, done);
     assert!(h.query_by_label("Done").is_none(), "the mouse can activate a control inside Settings");
     h.get_by_label("Enlarge picture");
+    assert_eq!(h.query_all_by_label("Close (Esc)").count(), 1, "the enlarged picture must stay dismissed");
 }
 
 /// Maximized, the window's top-right pixel is the screen's corner: there is no resize band there,
@@ -5275,16 +5284,26 @@ fn an_apps_page_is_a_card_in_the_middle_with_next_and_previous_arrows_and_closes
     h.run_steps(6);
     let headline = |id: &str| AppDetails::by_id(id).unwrap().headline;
     let showing = |h: &Harness<'_, Option<LauncherUi>>, id: &str| h.query_all_by_label_contains(headline(id)).count() == 1;
+    let mut displayed: Vec<_> = ["photocraft", "wordcraft", "lightcraft", "effectcraft"]
+        .into_iter()
+        .map(|id| {
+            let name = artcraft_launcher_core::CraftApp::by_id(id).unwrap().name;
+            (id, h.get_by_label(&format!("{name} details")).rect())
+        })
+        .collect();
+    displayed.sort_by(|a, b| a.1.top().total_cmp(&b.1.top()).then_with(|| a.1.left().total_cmp(&b.1.left())));
+    let photo_index = displayed.iter().position(|(id, _)| *id == "photocraft").unwrap();
+    let next = displayed[photo_index + 1].0;
     h.get_by_label("PhotoCraft details").click();
     h.run_steps(12);
     assert!(showing(&h, "photocraft"));
     // A card with a margin of window all round, not a panel against one edge.
     let close = h.get_by_label("Close (Esc)").rect();
     assert!(close.right() < 1180.0 - 24.0 && close.left() > 24.0, "{close:?}");
-    // Next goes to the following app in the grid's order (Word after Photo), and back again.
+    // Next follows the order that was actually painted before the drawer appeared.
     h.get_by_label("Next app").click();
     h.run_steps(12);
-    assert!(showing(&h, "wordcraft"));
+    assert!(showing(&h, next));
     h.get_by_label("Previous app").click();
     h.run_steps(12);
     assert!(showing(&h, "photocraft"));
@@ -5621,7 +5640,7 @@ fn wide_settings_columns_are_about_the_same_height() {
 }
 
 /// Without app management (the web build) the right column would have nothing in it, so wide
-/// Settings is one column: every checkbox starts at the same left edge.
+/// Settings is one column: every switch starts at the same left edge.
 #[test]
 fn settings_without_app_management_is_one_column() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, false);
@@ -5632,11 +5651,11 @@ fn settings_without_app_management_is_one_column() {
     let mut edges: Vec<i64> = h
         .root()
         .children_recursive()
-        .filter(|node| node.accesskit_node().role() == egui::accesskit::Role::CheckBox)
+        .filter(|node| node.accesskit_node().role() == egui::accesskit::Role::Switch)
         .filter_map(|node| node.accesskit_node().bounding_box().map(|rect| rect.x0.round() as i64))
         .collect();
     edges.dedup();
-    assert!(!edges.is_empty() && edges.iter().all(|x| *x == edges[0]), "checkboxes start at {edges:?}");
+    assert!(!edges.is_empty() && edges.iter().all(|x| *x == edges[0]), "switches start at {edges:?}");
 }
 
 /// An official app with no stable release stays hidden from the Stable tab both while Developer
@@ -6297,7 +6316,7 @@ fn search_keeps_keyboard_focus_when_resized_between_header_and_body() {
 fn hidden_installed_apps_keep_the_sort_picker_in_grid_and_table() {
     use artcraft_launcher_ui_egui::settings::{Filter, SortKey};
     for view in [ViewMode::Grid, ViewMode::Table] {
-        let (mut h, _) = harness(view, egui::Theme::Dark, true);
+        let (mut h, sent) = harness(view, egui::Theme::Dark, true);
         h.run_steps(4);
         let settings = &mut h.state_mut().as_mut().unwrap().settings;
         settings.hidden.insert("photocraft".into());
@@ -6309,7 +6328,104 @@ fn hidden_installed_apps_keep_the_sort_picker_in_grid_and_table() {
         h.get_by_label("Frequently used").click();
         h.run_steps(3);
         assert_eq!(h.state().as_ref().unwrap().settings.sort, SortKey::Frequent);
+        h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Sort").click();
+        h.run_steps(3);
+        h.get_by_label("Name (Z–A)").click();
+        h.run_steps(4);
+        assert_eq!(h.state().as_ref().unwrap().visible_ids_for_test(), ["wordcraft", "photocraft"]);
+        let order = sent.borrow().iter().rev().find_map(|command| match command {
+            Command::DownloadOrder(order) => Some(order.clone()),
+            _ => None,
+        });
+        assert_eq!(order.unwrap(), ["wordcraft", "photocraft"]);
+        let (word, photo) = match view {
+            ViewMode::Grid => (h.get_by_label("WordCraft details").rect(), h.get_by_label("PhotoCraft details").rect()),
+            ViewMode::Table => (
+                h.get_by_role_and_label(egui::accesskit::Role::Label, "WordCraft").rect(),
+                h.get_by_role_and_label(egui::accesskit::Role::Label, "PhotoCraft").rect(),
+            ),
+        };
+        assert!(word.top() < photo.top() || (word.top() == photo.top() && word.left() < photo.left()));
     }
+}
+
+#[test]
+fn grouped_table_download_order_matches_display_even_with_an_uninstalled_pin() {
+    let (mut h, sent) = harness(ViewMode::Table, egui::Theme::Dark, true);
+    h.run_steps(4);
+    h.state_mut().as_mut().unwrap().settings.pin_app("vectorcraft");
+    h.run_steps(4);
+    let order = sent
+        .borrow()
+        .iter()
+        .rev()
+        .find_map(|command| match command {
+            Command::DownloadOrder(order) => Some(order.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let photo = order.iter().position(|id| id == "photocraft").unwrap();
+    let vector = order.iter().position(|id| id == "vectorcraft").unwrap();
+    assert!(photo < vector);
+    let photo = h.get_by_role_and_label(egui::accesskit::Role::Label, "PhotoCraft").rect();
+    let vector = h.get_by_role_and_label(egui::accesskit::Role::Label, "VectorCraft").rect();
+    assert!(photo.bottom() < vector.top(), "the visible table follows the sent ordering");
+}
+
+#[test]
+fn compact_header_menu_keeps_all_pages_and_window_controls_reachable() {
+    use artcraft_launcher_ui_egui::TitleBar;
+    let (mut h, _) = harness_with_title_bar(events(), ViewMode::Grid, egui::Theme::Dark, true, 1.0, TitleBar::Custom);
+    h.run_steps(4);
+    let launcher = h.state_mut().as_mut().unwrap();
+    launcher.settings.nightly_enabled = true;
+    launcher.set_feature_flags(artcraft_launcher_core::protocol::FeatureFlags { extensions: true, ..Default::default() });
+    h.set_size(egui::vec2(360.0, 800.0));
+    h.run_steps(6);
+    let controls = ["Browse…", "Settings", "Announcements", "Minimize", "Maximize", "Close"];
+    let rects: Vec<_> = controls.iter().map(|label| h.get_by_label(label).rect()).collect();
+    for (i, rect) in rects.iter().enumerate() {
+        assert!(rect.left() >= 0.0 && rect.right() <= 360.5, "{} {rect:?}", controls[i]);
+        for other in rects.iter().skip(i + 1) {
+            assert!(!rect.shrink(0.5).intersects(other.shrink(0.5)), "{rect:?} {other:?}");
+        }
+    }
+    h.get_by_label("Browse…").click();
+    h.run_steps(3);
+    for label in ["Apps", "Nightly", "Fonts", "Extensions"] {
+        h.get_by_label(label);
+    }
+    h.get_by_label("Nightly").click();
+    h.run_steps(4);
+    h.get_by_label("Developer Builds");
+    h.get_by_label("Browse…").click();
+    h.run_steps(3);
+    h.get_by_label("Apps").click();
+    h.run_steps(4);
+    h.get_by_label("View");
+}
+
+#[test]
+fn settings_sidebar_scrolls_to_a_focused_category_in_a_short_window() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    h.state_mut().as_mut().unwrap().set_feature_flags(artcraft_launcher_core::protocol::FeatureFlags {
+        extensions: true,
+        ai_connections: true,
+        ..Default::default()
+    });
+    h.set_size(egui::vec2(960.0, 450.0));
+    h.run_steps(4);
+    h.get_by_label("Settings").click();
+    h.run_steps(4);
+    h.get_by_label("Advanced").focus();
+    h.run_steps(4);
+    let advanced = h.get_by_label("Advanced");
+    assert!(advanced.is_focused());
+    assert!(advanced.rect().bottom() <= 450.0);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    h.get_by_label("Discover nightly builds (Developer Builds page)");
 }
 
 #[test]

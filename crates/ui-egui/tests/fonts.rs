@@ -273,7 +273,7 @@ fn preview_settings_are_set_in_settings() {
     let enabled = || store.previews_enabled();
     assert!(enabled(), "previews are on by default");
     let switch = "Show font previews";
-    h.get_by_role_and_label(Role::CheckBox, switch).focus();
+    h.get_by_role_and_label(Role::Switch, switch).focus();
     h.step();
     h.key_press(egui::Key::Space);
     settle(&mut h);

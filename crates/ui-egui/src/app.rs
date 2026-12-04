@@ -1306,7 +1306,9 @@ impl LauncherUi {
         });
         // Draw the popup over the page but let any modal that opened this frame take precedence.
         self.nightly_check_details_popup(&ctx, footer);
-        if !matches!(self.dialog, Some(Dialog::Settings)) {
+        if matches!(self.dialog, Some(Dialog::Settings)) {
+            self.detail_zoom = false;
+        } else {
             self.details_drawer(&ctx);
         }
         self.dialogs(&ctx, host);
@@ -1509,13 +1511,21 @@ impl LauncherUi {
             // Ties keep suite order.
             ord.then(ia.cmp(ib))
         });
-        // The grid shows installed apps first among the unpinned set, then the rest under
-        // "Not installed" (the sort holds within each group; the sort is stable).
-        if grid {
-            rest.sort_by_key(|(_, e)| !e.status(platform, manage).is_installed());
-        }
+        // In mixed lists, preserve the catalog's canonical installed order unless Frequent is
+        // selected. In installed-only lists the sort picker controls the installed section itself.
+        // Sort the sections here so rendering and the download queue consume the same order.
+        let any_uninstalled = rest.iter().any(|(_, e)| !e.status(platform, manage).is_installed())
+            || (!grid && pinned.iter().any(|(_, e)| !e.status(platform, manage).is_installed()));
+        rest.sort_by_key(|(index, e)| {
+            let installed = e.status(platform, manage).is_installed();
+            (!installed, if installed && any_uninstalled && sort != SortKey::Frequent { *index } else { 0 })
+        });
         list = pinned;
         list.append(&mut rest);
+        // Grid pins are a separate section; table pins retain order within each installed group.
+        if !grid {
+            list.sort_by_key(|(_, e)| !e.status(platform, manage).is_installed());
+        }
         list.into_iter().map(|(_, e)| e.app.id).collect()
     }
 

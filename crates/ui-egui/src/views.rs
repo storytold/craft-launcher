@@ -298,12 +298,17 @@ impl LauncherUi {
                 }
                 self.bell(ui, utility);
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    self.header_pages(ui, &choices, &tab_sizes);
+                    if ui.available_width() + 0.5 < tabs_w {
+                        self.header_page_menu(ui, &choices);
+                    } else {
+                        self.header_pages(ui, &choices, &tab_sizes);
+                    }
                     let remaining = ui.available_width();
-                    if remaining >= MIN_HEADER_SEARCH_W {
-                        let gap = ((remaining - 480.0) * 0.5).max(12.0);
+                    let gap = ((remaining - 480.0) * 0.5).max(12.0);
+                    let field_width = (remaining - gap).min(480.0);
+                    if field_width >= MIN_HEADER_SEARCH_W {
                         ui.add_space(gap);
-                        self.apps_search(ui, (ui.available_width() - gap).clamp(0.0, 480.0));
+                        self.apps_search(ui, field_width);
                         header_has_search = true;
                     }
                 });
@@ -435,8 +440,10 @@ impl LauncherUi {
                 }
             }
             let show_update = self.caps.manage_apps && updates > 0;
-            // View (36) + gap (12) + Refresh (36) + Update all (104) = 188 px on the right.
-            compact = show_update && ui.available_width() < 196.0;
+            // View (36) + gap (12) + Refresh (36), plus the measured localized Update all
+            // caption and an allowance for the layout spacing.
+            let update_width = widgets::button_width(ui, tl!("Update all"), 104.0);
+            compact = show_update && ui.available_width() < 92.0 + update_width;
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.view_menu(ui);
                 ui.add_space((12.0 - ui.spacing().item_spacing.x).max(0.0));
@@ -832,13 +839,35 @@ impl LauncherUi {
     fn header_pages(&mut self, ui: &mut Ui, choices: &[(Option<Page>, widgets::Cell<'static>)], sizes: &[egui::Vec2]) {
         let mut active = (!self.nightly.active).then_some(self.page);
         if widgets::cells_with_focus(ui, &mut active, choices, 0.0, std::mem::take(&mut self.nightly.focus_tab), sizes) {
-            self.dialog = None;
-            self.detail = None;
-            self.detail_catalog_navigation = false;
-            self.nightly.active = active.is_none();
-            if let Some(page) = active {
-                self.set_page(page);
+            self.open_header_page(active);
+        }
+    }
+
+    /// In windows too narrow for the measured tabs, keep every destination reachable from a menu.
+    fn header_page_menu(&mut self, ui: &mut Ui, choices: &[(Option<Page>, widgets::Cell<'static>)]) {
+        let Some(icon) = crate::icons::glyph("list") else { return };
+        let response = widgets::nav_icon(ui, icon, tl!("Browse…"), 36.0, false);
+        if std::mem::take(&mut self.nightly.focus_tab) {
+            response.request_focus();
+        }
+        let active = (!self.nightly.active).then_some(self.page);
+        egui::Popup::menu(&response).show(|ui| {
+            for (page, cell) in choices {
+                if ui.selectable_label(active == *page, cell.label).clicked() {
+                    self.open_header_page(*page);
+                    ui.close();
+                }
             }
+        });
+    }
+
+    fn open_header_page(&mut self, active: Option<Page>) {
+        self.dialog = None;
+        self.detail = None;
+        self.detail_catalog_navigation = false;
+        self.nightly.active = active.is_none();
+        if let Some(page) = active {
+            self.set_page(page);
         }
     }
 
@@ -1027,11 +1056,7 @@ impl LauncherUi {
             });
             ui.add_space(12.0);
         }
-        let mut installed = top.to_vec();
-        if self.settings.sort != SortKey::Frequent {
-            installed.sort_by_key(|id| self.entries.iter().position(|e| e.app.id == *id));
-        }
-        self.grid_block(ui, &installed, false);
+        self.grid_block(ui, top, false);
         if !rest.is_empty() {
             let t = Tokens::get(ui.ctx());
             if !top.is_empty() {
@@ -1290,14 +1315,9 @@ impl LauncherUi {
         use egui_extras::{Column, TableBuilder};
         let t = Tokens::get(ui.ctx());
         for (installed, title) in [(true, tl!("Installed")), (false, tl!("Not installed"))] {
-            let mut group: Vec<_> = ids.iter().copied().filter(|id| self.is_installed(id) == installed).collect();
+            let group: Vec<_> = ids.iter().copied().filter(|id| self.is_installed(id) == installed).collect();
             if group.is_empty() {
                 continue;
-            }
-            if installed && self.settings.sort != SortKey::Frequent {
-                group.sort_by_key(|id| {
-                    (self.settings.pinned.iter().position(|p| p == id).unwrap_or(usize::MAX), self.entries.iter().position(|e| e.app.id == *id))
-                });
             }
             ui.scope(|ui| {
                 ui.spacing_mut().interact_size.y = 20.0;
