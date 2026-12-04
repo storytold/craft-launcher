@@ -16,6 +16,44 @@ pub fn is_valid(settings: &WindowSettings) -> bool {
     size.x.is_finite() && size.y.is_finite() && size.x >= min_width && size.y >= min_height
 }
 
+// egui-winit keeps these fields private. Read just the fields needed to validate a stored
+// position before eframe uses its scale factor to restore it.
+#[derive(serde::Deserialize)]
+struct SavedWindow {
+    normal_geometry: SavedGeometry,
+}
+
+#[derive(serde::Deserialize)]
+struct SavedGeometry {
+    scale_factor: f32,
+    outer_position_pixels: Option<SavedPosition>,
+}
+
+#[derive(serde::Deserialize)]
+struct SavedPosition {
+    x: f32,
+    y: f32,
+}
+
+fn usable_scale(scale: f32) -> bool {
+    scale.is_finite() && scale > 0.0
+}
+
+/// Decode the actual eframe value and reject unsafe normal geometry before it is restored.
+pub fn decode(text: &str) -> Option<WindowSettings> {
+    let saved: SavedWindow = ron::from_str(text).ok()?;
+    let geometry = saved.normal_geometry;
+    if !usable_scale(geometry.scale_factor)
+        || geometry.outer_position_pixels.is_some_and(|p| {
+            !p.x.is_finite() || !p.y.is_finite() || !(p.x / geometry.scale_factor).is_finite() || !(p.y / geometry.scale_factor).is_finite()
+        })
+    {
+        return None;
+    }
+    let settings = ron::from_str::<WindowSettings>(text).ok()?;
+    is_valid(&settings).then_some(settings)
+}
+
 #[derive(Default)]
 pub struct WindowState {
     last_valid: Option<WindowSettings>,
@@ -27,7 +65,7 @@ fn can_record(visible: bool, minimized: Option<bool>, native_visible: Option<boo
 
 impl WindowState {
     pub fn new(storage: Option<&dyn Storage>) -> Self {
-        let last_valid = storage.and_then(|storage| eframe::get_value(storage, WINDOW_KEY)).filter(is_valid);
+        let last_valid = storage.and_then(|storage| storage.get_string(WINDOW_KEY)).and_then(|text| decode(&text));
         Self { last_valid }
     }
 
@@ -36,7 +74,16 @@ impl WindowState {
         let Some(window) = frame.winit_window() else { return };
         let last_normal = self.last_valid.map(|settings| settings.normal_geometry());
         // A first frame that is already maximized has no trustworthy normal geometry to save.
-        if !can_record(visible, window.is_minimized(), window.is_visible(), window.is_maximized() || window.fullscreen().is_some(), last_normal.is_some()) {
+        if !can_record(
+            visible,
+            window.is_minimized(),
+            window.is_visible(),
+            window.is_maximized() || window.fullscreen().is_some(),
+            last_normal.is_some(),
+        ) {
+            return;
+        }
+        if !usable_scale(window.scale_factor() as f32) || !usable_scale(zoom_factor) {
             return;
         }
         let geometry = WindowSettings::from_window(zoom_factor, window, last_normal);
@@ -93,7 +140,9 @@ mod tests {
             (720.0, 499.0, false),
             (-1.0, 760.0, false),
         ] {
-            let serialized = format!("(normal_geometry:(outer_position_pixels:None,scale_factor:1.0,inner_size_points:(x:{width:?},y:{height:?})),fullscreen:false,maximized:false)");
+            let serialized = format!(
+                "(normal_geometry:(outer_position_pixels:None,scale_factor:1.0,inner_size_points:(x:{width:?},y:{height:?})),fullscreen:false,maximized:false)"
+            );
             let candidate = ron::from_str::<WindowSettings>(&serialized);
             assert_eq!(candidate.as_ref().ok().map(is_valid), Some(expected), "{serialized}");
         }
@@ -101,7 +150,8 @@ mod tests {
 
     #[test]
     fn a_valid_size_without_saved_coordinates_is_accepted() {
-        let window = "(normal_geometry:(outer_position_pixels:None,scale_factor:1.0,inner_size_points:(x:1120.0,y:760.0)),fullscreen:false,maximized:false)";
+        let window =
+            "(normal_geometry:(outer_position_pixels:None,scale_factor:1.0,inner_size_points:(x:1120.0,y:760.0)),fullscreen:false,maximized:false)";
         let mut storage = TestStorage::default();
         storage.set_string(WINDOW_KEY, window.to_owned());
         let state = WindowState::new(Some(&storage));
@@ -109,9 +159,35 @@ mod tests {
     }
 
     #[test]
+    fn stored_scale_and_position_must_be_finite_and_scale_positive() {
+        let window = |scale: &str, position: &str| {
+            format!(
+                "(normal_geometry:(outer_position_pixels:{position},scale_factor:{scale},inner_size_points:(x:1120.0,y:760.0)),fullscreen:false,maximized:false)"
+            )
+        };
+        assert!(decode(&window("1.0", "Some((x:-150.0,y:-80.0))")).is_some());
+        assert!(decode(&window("0.0", "None")).is_none());
+        assert!(decode(&window("-1.0", "None")).is_none());
+        assert!(decode(&window("1e-40", "Some((x:150.0,y:80.0))")).is_none());
+        for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let value = ron::to_string(&value).unwrap();
+            assert!(decode(&window(&value, "None")).is_none());
+            assert!(decode(&window("1.0", &format!("Some((x:{value},y:1.0))"))).is_none());
+            assert!(decode(&window("1.0", &format!("Some((x:1.0,y:{value}))"))).is_none());
+        }
+        assert!(!usable_scale(0.0));
+        assert!(!usable_scale(f32::NAN));
+        assert!(!usable_scale(f32::INFINITY));
+    }
+
+    #[test]
     fn ignores_invalid_geometry_already_in_storage() {
         let mut storage = TestStorage::default();
-        storage.set_string(WINDOW_KEY, "(normal_geometry:(outer_position_pixels:None,scale_factor:1.0,inner_size_points:(x:0.0,y:0.0)),fullscreen:false,maximized:false)".to_owned());
+        storage.set_string(
+            WINDOW_KEY,
+            "(normal_geometry:(outer_position_pixels:None,scale_factor:1.0,inner_size_points:(x:0.0,y:0.0)),fullscreen:false,maximized:false)"
+                .to_owned(),
+        );
         let state = WindowState::new(Some(&storage));
         state.save(&mut storage);
         assert_eq!(storage.get_string(WINDOW_KEY), None);
@@ -152,7 +228,9 @@ mod tests {
     #[test]
     fn expanded_window_keeps_normal_geometry_and_window_flags() {
         for (fullscreen, maximized) in [(true, false), (false, true)] {
-            let window = format!("(normal_geometry:(outer_position_pixels:Some((x:-150.0,y:80.0)),scale_factor:1.0,inner_size_points:(x:1120.0,y:760.0)),fullscreen:{fullscreen},maximized:{maximized})");
+            let window = format!(
+                "(normal_geometry:(outer_position_pixels:Some((x:-150.0,y:80.0)),scale_factor:1.0,inner_size_points:(x:1120.0,y:760.0)),fullscreen:{fullscreen},maximized:{maximized})"
+            );
             let mut storage = TestStorage::default();
             storage.set_string(WINDOW_KEY, window);
             let state = WindowState::new(Some(&storage));

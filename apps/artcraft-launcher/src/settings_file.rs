@@ -34,11 +34,8 @@ pub fn load<T: serde::de::DeserializeOwned>(path: &Path, key: &str) -> Option<T>
 pub fn discard_invalid_window(path: &Path) -> Result<bool, String> {
     const WINDOW_KEY: &str = "window";
     let mut file = RonFile::read(path);
-    if file.get_string(WINDOW_KEY).is_none() {
-        return Ok(false);
-    }
-    let valid = eframe::get_value::<egui_winit::WindowSettings>(&file, WINDOW_KEY).is_some_and(|settings| crate::window_state::is_valid(&settings));
-    if valid {
+    let Some(text) = file.get_string(WINDOW_KEY) else { return Ok(false) };
+    if crate::window_state::decode(&text).is_some() {
         return Ok(false);
     }
     file.remove_string(WINDOW_KEY);
@@ -188,6 +185,19 @@ mod tests {
         assert_eq!(file.write(&dir.file()), Ok(()));
         assert_eq!(discard_invalid_window(&dir.file()), Ok(false));
         assert_eq!(RonFile::read(&dir.file()).get_string("window").as_deref(), Some(window));
+    }
+
+    #[test]
+    fn invalid_scale_is_removed_without_touching_other_settings() {
+        let dir = Scratch::new("invalid-window-scale");
+        let mut file = RonFile::default();
+        file.set_string("window", "(normal_geometry:(outer_position_pixels:Some((x:-150.0,y:80.0)),scale_factor:0.0,inner_size_points:(x:1120.0,y:760.0)),fullscreen:false,maximized:false)".to_owned());
+        file.set_string("settings", "keep settings".to_owned());
+        assert_eq!(file.write(&dir.file()), Ok(()));
+        assert_eq!(discard_invalid_window(&dir.file()), Ok(true));
+        let restored = RonFile::read(&dir.file());
+        assert_eq!(restored.get_string("window"), None);
+        assert_eq!(restored.get_string("settings").as_deref(), Some("keep settings"));
     }
 
     #[test]
