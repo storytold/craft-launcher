@@ -200,8 +200,10 @@ craft-anything	Find out how any software works, then craft your own	Дізнай
 solidcraft	Parametric 3D CAD	Параметричний 3D CAD
 mailcraft	Mail, calendar and contacts	Пошта, календар і контакти
 commitcraft	Visual Git for creatives — see your art's history	Візуальний Git для творчих людей — переглядайте історію своїх робіт
+notecraft	Notes, notebooks and canvas pages	Нотатки, записники та сторінки-полотна
 cadcraft	Computer-aided design and drafting	Комп’ютерне проєктування та креслення
 soundcraft	Recording, editing and mixing audio	Запис, редагування та зведення звуку
+loopcraft	Pattern-based music workstation	Музична робоча станція на основі патернів
 figcraft	Interface design and prototyping	Дизайн інтерфейсів та прототипування
 
 # Contextual: month abbreviations for date rendering
@@ -371,6 +373,7 @@ filter	Installed	Встановлені
 	Close (Esc)	Закрити (Esc)
 	Features	Можливості
 	Latest release	Останній випуск
+	What's Changed	Що змінилося
 	Version	Версія
 	Platforms	Платформи
 	Releases	Випуски
@@ -517,6 +520,8 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Could not check for developer builds.	Could not check for developer builds.
 	No developer builds are available yet.	No developer builds are available yet.
 	The developer channel is updated automatically every night with the latest code. It may have bugs, performance and stability issues, and unfinished work. Please use the stable channel for important work.	Канал попередніх версій автоматично оновлюється щоночі найновішим кодом. У ньому можуть бути помилки, проблеми з продуктивністю та стабільністю, а також незавершені функції. Для важливої роботи користуйтеся стабільним каналом.
+	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.
+	It may have bugs, performance and stability issues, and unfinished work.	It may have bugs, performance and stability issues, and unfinished work.
 
 # Approved consent Copy A: translated paragraphs. The translations predate the rename to Developer Builds
 # and are kept unchanged until storytold/craft-i18n updates their wording.
@@ -548,3 +553,130 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Go back	Go back
 	{app} {version} isn't published any more, so it couldn't be put back if going back fails.	{app} {version} isn't published any more, so it couldn't be put back if going back fails.
 	Going back to an older version of {app} isn't available for this kind of install yet.	Going back to an older version of {app} isn't available for this kind of install yet.
+@msg	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.
+
+# Developer Builds card and operation feedback
+	Available · {date}	Available · {date}
+	Available: {version}	Available: {version}
+	Build details	Build details
+	Build info is outdated.	Build info is outdated.
+	Check for updates.	Check for updates.
+	Couldn’t check {app} for updates: {reason}	Couldn’t check {app} for updates: {reason}
+	Couldn’t finish installing the {app} developer build: {reason}	Couldn’t finish installing the {app} developer build: {reason}
+	Couldn’t finish uninstalling the {app} developer build: {reason}	Couldn’t finish uninstalling the {app} developer build: {reason}
+	Couldn’t open the {app} developer build: {reason}	Couldn’t open the {app} developer build: {reason}
+	Couldn’t show the {app} developer build: {reason}	Couldn’t show the {app} developer build: {reason}
+	Couldn’t verify the latest build.	Couldn’t verify the latest build.
+	Installed · {date}	Installed · {date}
+	Installed: {version}	Installed: {version}
+	Last seen	Last seen
+	Last seen · {date}	Last seen · {date}
+	Last seen: {version}	Last seen: {version}
+	No verified build information.	No verified build information.
+	Not checked yet.	Not checked yet.
+	This build can’t be installed.	This build can’t be installed.
+	Update available · {date}	Update available · {date}
+	Wait for the next check.	Wait for the next check.
+	{app} developer build: {reason}	{app} developer build: {reason}
+	Check for updates to install.	Check for updates to install.
+	Show in folder	Show in folder
+	Check details	Check details
+	Couldn’t check for developer builds.	Couldn’t check for developer builds.
+	Developer builds need attention.	Developer builds need attention.
+	No developer builds available · checked {ago}	No developer builds available · checked {ago}
+	Some apps couldn’t be checked.	Some apps couldn’t be checked.
+	Some apps still need to be checked.	Some apps still need to be checked.
+	Try checking again.	Try checking again.
+	Nightly only	Лише нічна збірка
+	Available in Developer Builds	Доступно в Developer Builds
+stencilcraft	Vinyl, stencil and laser cut studio	Студія вінілу, трафаретів і лазерного різання
+	Icon size	Розмір піктограм
+	Small	Малий
+	Medium	Середній
+	Large	Великий
+	All apps	Усі програми
+	Extensions	Розширення
+	Filter extensions	Фільтрувати розширення
+	No matching extensions	Відповідних розширень немає
+	Retry	Спробувати ще раз
+	Connection lost	З’єднання втрачено
+	Installed for the Craft apps only: the copy into the system font folder was refused	Установлено лише для застосунків Craft: копіювання до системної папки шрифтів було відхилено
+	The font is no longer installed, so it was not shared	Шрифт більше не встановлено, тому спільний доступ до нього не надано
+	Previous	Назад
+	Next	Далі
+	General	Загальні
+	Storage	Сховище
+	Overview	Огляд
+	Manage	Керування
+	Discover	Огляд
+	View	Вигляд
+	All fonts	Усі шрифти
+	Favourites	Обрані
+	Filters	Фільтри
+	Search fonts	Пошук шрифтів
+	Preview	Зразок
+	Make every pixel yours	Надайте кожному пікселю свого стилю
+	Variable fonts	Варіативні шрифти
+	No fonts found	Шрифтів не знайдено
+	Description	Опис
+	Publisher	Видавець
+	Actions	Дії
+	Search apps, fonts, extensions	Пошук програм, шрифтів і розширень
+	About this app	Про цю програму
+	Installation	Встановлення
+	Top rated	Найвищі оцінки
+	Browse by Craft app	Перегляд за програмою Craft
+	New on craft.ing	Новинки на craft.ing
+	Theme	Тема
+	Density	Щільність
+	Compact	Компактно
+	Comfortable	Просторо
+	Text size	Розмір тексту
+	Unread	Непрочитані
+	Mark all read	Позначити всі як прочитані
+	View announcement	Переглянути оголошення
+	Add a community app	Додати програму спільноти
+	Browse community projects on craft.ing.	Переглядайте проєкти спільноти на craft.ing.
+	Open Extensions	Відкрити розширення
+	Custom app icons	Власні піктограми програм
+	Change icon	Змінити піктограму
+	Set icon	Вибрати піктограму
+	Reset icon	Скинути піктограму
+	{count} downloads · {size}	Завантажень: {count} · {size}
+	All categories	Усі категорії
+	Close matches for “{query}”	Схожі результати для «{query}»
+	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Вибір   Enter Відкрити   Esc Закрити
+	Works with	Works with
+	Mode	Mode
+	Themes and presets	Themes and presets
+	Show less	Show less
+	View all	View all
+	Update all	Оновити всі
+	Sort available: {order}	Sort available: {order}
+	No stable release	No stable release
+	Featured	Featured
+	Follow the system or choose a mode.	Follow the system or choose a mode.
+	Launcher color palette.	Launcher color palette.
+	Comfortable gives controls more room.	Comfortable gives controls more room.
+	Scales interface text.	Scales interface text.
+	Sets the app icon size on catalog cards.	Sets the app icon size on catalog cards.
+	{count} styles	{count} styles
+	View details	View details
+	Catalog source	Catalog source
+	App access	App access
+	Reset filters	Reset filters
+	Script	Script
+	Any script	Any script
+	Any language	Any language
+	Source	Source
+	All sources	All sources
+	Catalog order	Catalog order
+	Styles	Styles
+	Category	Category
+	All types	All types
+	{count} extensions	{count} extensions
+	By {name}	Від {name}
+	Current Version	Встановлена версія
+	Search apps, fonts	Search apps, fonts
+	AI connections	AI connections
+	AI provider connections are not configurable in this build yet.	AI provider connections are not configurable in this build yet.

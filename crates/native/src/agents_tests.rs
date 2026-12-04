@@ -1,11 +1,9 @@
-use std::path::PathBuf;
-
 use serde_json::{Value, json};
 
 use super::*;
 
-fn service(id: &str, name: &str, cli: Option<PathBuf>) -> InstalledApp {
-    InstalledApp { id: id.into(), name: name.into(), location: String::new(), cli_path: cli }
+fn app(id: &str) -> &'static CraftApp {
+    artcraft_launcher_core::SUITE.iter().find(|app| app.id == id).unwrap()
 }
 
 fn read(p: &Path) -> Value {
@@ -16,26 +14,167 @@ fn read(p: &Path) -> Value {
 fn the_app_list_has_every_app_with_a_cli_started_as_plain_mcp() {
     let dir = tempfile::tempdir().unwrap();
     let cli = |name: &str| dir.path().join(name);
-    let services = [
-        service("photocraft", "PhotoCraft", Some(cli("photocraft-cli.exe"))),
-        service("vectorcraft", "VectorCraft", Some(cli("vectorcraft-cli.exe"))),
-        service("wordcraft", "WordCraft", None),
-        service("relcraft", "RelCraft", Some(PathBuf::from("relative/cli"))),
-    ];
-    let apps = app_entries(&services);
-    assert_eq!(apps.len(), 2, "apps without an absolute CLI are left out");
+    std::fs::write(cli("photocraft-cli.exe"), []).unwrap();
+    std::fs::write(cli("vectorcraft-cli.exe"), []).unwrap();
+    let apps: Vec<_> =
+        ["photocraft", "vectorcraft", "wordcraft"].into_iter().filter_map(|id| native_entry(app(id), cli(id).to_str().unwrap())).collect();
+    assert_eq!(apps.len(), 2, "apps without a CLI are left out");
     assert_eq!((apps[0].id.as_str(), apps[0].name.as_str()), ("photocraft", "PhotoCraft"));
     assert_eq!(apps[0].command, cli("photocraft-cli.exe"));
     // Every app's plain `mcp` works in its open window when it may: no per-app arguments.
     assert!(apps.iter().all(|a| a.args == ["mcp"]), "{apps:?}");
     // Written in the gateway's format, which the gateway reads back the same.
     let list = dir.path().join("list");
-    write_apps(&list, &services).unwrap();
+    write_apps(&list, &apps).unwrap();
     let (back, skipped) = craft_ai_agents::load(&list).unwrap().unwrap();
     assert!(skipped.is_empty(), "{skipped:?}");
     assert_eq!(back, apps);
     let v = read(&list.join(APPS_FILE));
     assert_eq!(v["version"], 1);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn flatpak_apps_use_the_bundled_cli_in_the_detected_installation() {
+    use artcraft_launcher_core::{InstallSource, Installed};
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let flatpak = dir.path().join("flatpak");
+    std::fs::write(
+        &flatpak,
+        r#"#!/bin/sh
+if [ "$*" = 'info --installation=extra --show-location ai.storyteller.photocraft' ]; then
+    printf '%s\n' "${0%/*}/deployed app"
+else
+    exit 1
+fi
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&flatpak, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let bin = dir.path().join("deployed app/files/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+
+    let app = app("photocraft");
+    let installed = Installed {
+        version: None,
+        source: InstallSource::Flatpak,
+        location: "ai.storyteller.photocraft".into(),
+        package: Some("ai.storyteller.photocraft".into()),
+        externally_managed: false,
+        origin: None,
+        installation: Some("extra".into()),
+    };
+    let probe = |cmd| crate::process::run_command(cmd, "flatpak", std::time::Duration::from_secs(3));
+    assert!(flatpak_entry(app, &installed, flatpak.clone(), Vec::new(), None, probe).is_none(), "a GUI-only package is left out");
+
+    std::fs::write(bin.join("photocraft-cli"), []).unwrap();
+    let entry = flatpak_entry(app, &installed, flatpak.clone(), Vec::new(), None, probe).unwrap();
+    let list = dir.path().join("list");
+    write_apps(&list, &[entry]).unwrap();
+    let (apps, skipped) = craft_ai_agents::load(&list).unwrap().unwrap();
+    assert!(skipped.is_empty());
+    let entry = &apps[0];
+    assert_eq!(entry.id, "photocraft");
+    assert_eq!(entry.command, flatpak);
+    assert_eq!(entry.args, ["run", "--installation=extra", "--command=photocraft-cli", "ai.storyteller.photocraft", "mcp"]);
+
+    let fail = |_| Err("flatpak timed out".into());
+    let current_args = vec!["--env=CRAFT_FLAGS=AI-MCP,AI-MODELS".into()];
+    let retried = flatpak_entry(app, &installed, flatpak.clone(), current_args.clone(), Some(entry), fail).unwrap();
+    assert_eq!(retried.args[..3], entry.args[..3]);
+    assert_eq!(retried.args[3..4], current_args);
+    assert_eq!(retried.args[4..], entry.args[3..]);
+
+    let other_installation = Installed { installation: Some("user".into()), ..installed.clone() };
+    assert!(flatpak_entry(app, &other_installation, flatpak.clone(), Vec::new(), Some(entry), fail).is_none());
+    std::fs::remove_file(bin.join("photocraft-cli")).unwrap();
+    assert!(flatpak_entry(app, &installed, flatpak, Vec::new(), Some(entry), probe).is_none(), "a successful probe proves the CLI is gone");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn flatpak_launches_read_the_live_registry_without_write_access() {
+    let temp = tempfile::tempdir().unwrap();
+    let config = temp.path().join("XDG config");
+    let dir = config.join("ArtCraft/mcp");
+    let args = flatpak_consent_args(&config, &dir, None).unwrap();
+    let canonical = dir.canonicalize().unwrap();
+    let path = canonical.to_str().unwrap();
+    assert_eq!(args, [format!("--filesystem={path}:ro"), format!("--env={DIR_ENV}={path}"), "--env=CRAFT_FLAGS=AI-MCP".into()]);
+    assert!(dir.is_dir(), "the directory can be mounted before the switch is turned on");
+    assert!(!enabled(&dir), "mounting the directory does not grant consent");
+    write_apps(&dir, &[]).unwrap();
+    assert!(enabled(&dir));
+    remove_apps(&dir).unwrap();
+    assert!(!enabled(&dir), "the same mount sees consent removed");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn flatpak_agent_args_preserve_ordinary_feature_overrides() {
+    let temp = tempfile::tempdir().unwrap();
+    let config = temp.path();
+    let dir = config.join("ArtCraft/mcp");
+    let models = craft_flags::AI_MODELS.id;
+    let mcp = craft_flags::AI_MCP.id;
+    let prefix = format!("--env={}=", craft_flags::ENV);
+    for (inherited, expected) in [(models.to_owned(), true), (format!("-{models}"), false), (format!("{mcp},-{models}"), false)] {
+        let args = flatpak_consent_args(config, &dir, Some(&inherited)).unwrap();
+        let value = args.iter().find_map(|arg| arg.strip_prefix(&prefix)).unwrap();
+        let flags = craft_flags::Flags::from_parts(None, Some(value));
+        assert!(flags.enabled(&craft_flags::AI_MCP));
+        assert_eq!(flags.forced(models), Some(expected));
+    }
+    assert!(!enabled(&dir));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn flatpak_does_not_share_an_overridden_registry() {
+    let temp = tempfile::tempdir().unwrap();
+    let config = temp.path().join("config");
+    let dir = temp.path().join("other/ArtCraft/mcp");
+    assert!(flatpak_consent_args(&config, &dir, None).is_none());
+    assert!(flatpak_registry_args(&config, &dir, None).unwrap_err().contains(DIR_ENV));
+    assert!(!dir.exists(), "the override is left alone");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn flatpak_does_not_follow_symlinks_below_the_config_root() {
+    use std::os::unix::fs::symlink;
+
+    for component in ["ArtCraft", "ArtCraft/mcp"] {
+        let temp = tempfile::tempdir().unwrap();
+        let config = temp.path().join("config");
+        let outside = temp.path().join("outside");
+        let link = config.join(component);
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::fs::create_dir(&outside).unwrap();
+        symlink(&outside, &link).unwrap();
+
+        let result = flatpak_registry_args(&config, &config.join("ArtCraft/mcp"), None);
+        assert_eq!(result, Err(FLATPAK_REGISTRY_SETUP_FAILED), "{component} points outside the registry");
+        assert_eq!(std::fs::read_dir(outside).unwrap().count(), 0, "the target is left alone");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn flatpak_can_share_the_registry_under_a_relocated_config_root() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let config = temp.path().join("config");
+    let target = temp.path().join("settings");
+    std::fs::create_dir(&target).unwrap();
+    symlink(&target, &config).unwrap();
+
+    let args = flatpak_consent_args(&config, &config.join("ArtCraft/mcp"), None).unwrap();
+    let registry = target.join("ArtCraft/mcp").canonicalize().unwrap();
+    assert!(args.contains(&format!("--filesystem={}:ro", registry.display())));
 }
 
 #[test]
@@ -261,4 +400,19 @@ fn a_gateway_of_the_same_size_but_other_bytes_replaces_the_copy() {
     drop(old);
     install_gateway(&src, dir.path()).unwrap();
     assert_eq!(std::fs::read(&copy).unwrap(), b"bbbb");
+}
+
+#[test]
+fn ai_agents_are_on_by_default_and_respect_explicit_opt_out() {
+    let default_flags = craft_flags::Flags::from_parts(None, None);
+    assert!(flag_on_in(&default_flags), "AI agents stay visible on Stable without flags.toml (#1654)");
+
+    let file_off = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = false\n"), None);
+    assert!(!flag_on_in(&file_off), "explicit AI-MCP = false hides AI agents");
+
+    let env_off = craft_flags::Flags::from_parts(None, Some("-AI-MCP"));
+    assert!(!flag_on_in(&env_off), "CRAFT_FLAGS=-AI-MCP hides AI agents");
+
+    let env_re_enables = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = false\n"), Some("AI-MCP"));
+    assert!(flag_on_in(&env_re_enables), "CRAFT_FLAGS=AI-MCP overrides file opt-out");
 }

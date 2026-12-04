@@ -20,10 +20,14 @@ mod app;
 mod bar;
 mod bell;
 mod card_parts;
+mod catalog_layout;
 #[cfg(not(target_arch = "wasm32"))]
 mod cjk_font;
 mod details;
 mod dialogs;
+mod extensions;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod font_grid;
 #[cfg(not(target_arch = "wasm32"))]
 mod fonts;
 #[cfg(not(target_arch = "wasm32"))]
@@ -40,6 +44,7 @@ pub mod settings;
 mod settings_dialog;
 mod sheet;
 pub mod theme;
+mod toggle;
 mod versions;
 mod views;
 mod widgets;
