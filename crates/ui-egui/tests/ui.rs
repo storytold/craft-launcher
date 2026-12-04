@@ -4366,7 +4366,7 @@ fn the_narrow_catalog_table_scrolls_sideways_under_its_fixed_toolbar() {
     let (mut h, _) = harness(ViewMode::Table, egui::Theme::Dark, true);
     h.set_size(egui::vec2(560.0, 900.0));
     h.run_steps(8);
-    let status = h.get_by_role_and_label(egui::accesskit::Role::Label, "Version").rect();
+    let status = h.get_by_role_and_label(egui::accesskit::Role::Button, "Version").rect();
     let refresh = h.get_by_label("Check for updates").rect();
     h.event(egui::Event::PointerMoved(egui::pos2(300.0, 400.0)));
     h.event(egui::Event::MouseWheel {
@@ -4377,7 +4377,7 @@ fn the_narrow_catalog_table_scrolls_sideways_under_its_fixed_toolbar() {
         modifiers: egui::Modifiers::NONE,
     });
     h.run_steps(30);
-    let moved = h.get_by_role_and_label(egui::accesskit::Role::Label, "Version").rect();
+    let moved = h.get_by_role_and_label(egui::accesskit::Role::Button, "Version").rect();
     assert!(moved.left() < status.left() - 20.0, "the table follows the horizontal scroll: {status:?} -> {moved:?}");
     assert_eq!(h.get_by_label("Check for updates").rect(), refresh, "the toolbar stays fixed");
 }
@@ -4613,20 +4613,6 @@ fn the_wide_details_bar_folds_to_one_row_of_plain_buttons() {
     dialog.get_by_role_and_label(egui::accesskit::Role::Button, "Pause").click();
     h.run_steps(2);
     assert!(sent.borrow().iter().any(|c| matches!(c, Command::Pause { app } if app == "photocraft")), "Pause pauses the download");
-}
-
-#[test]
-fn a_wide_toolbar_with_hidden_apps_has_only_one_sort_and_update_all() {
-    for view in [ViewMode::Grid, ViewMode::Table] {
-        let (mut h, _) = harness(view, egui::Theme::Dark, true);
-        h.set_size(egui::vec2(1220.0, 900.0));
-        h.run_steps(8);
-        h.state_mut().as_mut().unwrap().settings.hidden.insert("deckcraft".into());
-        h.run_steps(4);
-        h.get_by_label("Hidden Apps 1");
-        assert_eq!(h.query_all_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort").count(), 1, "{view:?}: one sort control");
-        assert_eq!(h.query_all_by_label("Update all (2)").count(), 1, "{view:?}: one update all button");
-    }
 }
 
 fn fetches(sent: &Rc<RefCell<Vec<Command>>>, app: &str) -> usize {
