@@ -915,7 +915,9 @@ impl LauncherUi {
     /// direction directly (not through the action queue).
     fn sort_picker(&mut self, ui: &mut Ui) {
         let wide = wide_header(ui.ctx());
-        let order = grid_sort_label(grid_sort_now(&self.settings));
+        let current = effective_sort(&self.settings);
+        let order = grid_sort_label(current);
+        let choices = GRID_SORTS.iter().chain((self.settings.view == ViewMode::Table).then_some(TABLE_SORTS.iter()).into_iter().flatten());
         ui.scope(|ui| {
             if wide {
                 let t = Tokens::get(ui.ctx());
@@ -926,8 +928,8 @@ impl LauncherUi {
                 ui.spacing_mut().interact_size.y = 36.0;
             }
             // Room for the chevron and the button's padding beside the longest order.
-            let longest = GRID_SORTS
-                .iter()
+            let longest = choices
+                .clone()
                 .map(|&choice| {
                     // Laid out as the combo box lays out its caption, so the measure is exact.
                     egui::WidgetText::from(RichText::new(grid_sort_label(choice)).size(13.0))
@@ -942,8 +944,7 @@ impl LauncherUi {
                 .show_ui(ui, |ui| {
                     // The list is wider than the button: its rows keep to one line.
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                    let current = grid_sort_now(&self.settings);
-                    for choice in GRID_SORTS {
+                    for &choice in choices {
                         if ui.selectable_label(current == choice, grid_sort_label(choice)).clicked() {
                             self.settings.sort = choice.0;
                             self.settings.sort_descending = choice.1;
@@ -2442,6 +2443,25 @@ const GRID_SORTS: [(SortKey, bool); 6] = [
     (SortKey::Installation, false),
 ];
 
+/// Additional table orders, including legacy saved version sorts and either direction of the
+/// narrow table's sortable columns. The wide picker can display and select them without losing
+/// the user's order when resizing.
+const TABLE_SORTS: [(SortKey, bool); 8] = [
+    (SortKey::Status, false),
+    (SortKey::Status, true),
+    (SortKey::Released, false),
+    (SortKey::Installed, false),
+    (SortKey::Installed, true),
+    (SortKey::Latest, false),
+    (SortKey::Latest, true),
+    (SortKey::Frequent, false),
+];
+
+/// The visible order (excluding pinned apps) and the picker must agree at every width.
+pub(crate) fn effective_sort(s: &crate::settings::Settings) -> (SortKey, bool) {
+    if s.view == ViewMode::Grid || s.sort == SortKey::Suite { grid_sort_now(s) } else { (s.sort, s.sort_descending) }
+}
+
 /// The Sort button's narrowest width; it grows to fit the longest order in the language shown.
 const SORT_W: f32 = 120.0;
 
@@ -2461,8 +2481,16 @@ pub(crate) fn grid_sort_now(s: &crate::settings::Settings) -> (SortKey, bool) {
 
 fn grid_sort_label((key, descending): (SortKey, bool)) -> &'static str {
     match (key, descending) {
-        (SortKey::Released, _) => tl!("Recently updated"),
-        (SortKey::Frequent, _) => tl!("Frequently used"),
+        (SortKey::Released, true) => tl!("Recently updated"),
+        (SortKey::Released, false) => tl!("Oldest releases"),
+        (SortKey::Frequent, true) => tl!("Frequently used"),
+        (SortKey::Frequent, false) => tl!("Least used"),
+        (SortKey::Status, false) => tl!("Status (ascending)"),
+        (SortKey::Status, true) => tl!("Status (descending)"),
+        (SortKey::Installed, false) => tl!("Installed version (ascending)"),
+        (SortKey::Installed, true) => tl!("Installed version (descending)"),
+        (SortKey::Latest, false) => tl!("Latest version (ascending)"),
+        (SortKey::Latest, true) => tl!("Latest version (descending)"),
         (SortKey::Installation, true) => tl!("Not installed"),
         (SortKey::Installation, false) => tl!("Installed"),
         (_, true) => tl!("Name (Z–A)"),

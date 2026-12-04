@@ -1433,10 +1433,8 @@ impl LauncherUi {
             .collect();
         let platform = self.platform;
         let manage = self.caps.manage_apps;
-        // The grid offers its own few orders (`views::grid_sort_now`); the table sorts by its columns.
-        // A sort never chosen reads the grid's way in both, so the Sort's value matches the table.
-        let grid = self.settings.view == ViewMode::Grid || self.settings.sort == SortKey::Suite;
-        let (sort, desc) = if grid { crate::views::grid_sort_now(&self.settings) } else { (self.settings.sort, self.settings.sort_descending) };
+        // Use the same effective order as the toolbar caption.
+        let (sort, desc) = crate::views::effective_sort(&self.settings);
         let dir = |o: std::cmp::Ordering| if desc { o.reverse() } else { o };
         // Empty cells (not installed, no release) go last whichever way the column sorts.
         let opt = |a: Option<std::cmp::Ordering>, a_some: bool, b_some: bool| match (a_some, b_some) {

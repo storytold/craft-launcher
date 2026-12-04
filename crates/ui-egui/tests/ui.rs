@@ -5323,6 +5323,31 @@ fn the_sort_puts_either_group_first_in_one_list() {
 }
 
 #[test]
+fn the_wide_sort_picker_preserves_narrow_table_orders() {
+    use artcraft_launcher_ui_egui::settings::SortKey;
+    let (mut h, _) = harness(ViewMode::Table, egui::Theme::Dark, true);
+    for (key, descending, label) in [
+        (SortKey::Status, false, "Status (ascending)"),
+        (SortKey::Status, true, "Status (descending)"),
+        (SortKey::Released, false, "Oldest releases"),
+    ] {
+        h.set_size(egui::vec2(1100.0, 1000.0));
+        h.run_steps(4);
+        let settings = &mut h.state_mut().as_mut().unwrap().settings;
+        settings.sort = key;
+        settings.sort_descending = descending;
+        h.run_steps(4);
+        let order = h.state().as_ref().unwrap().visible_ids_for_test();
+        h.set_size(egui::vec2(1600.0, 1000.0));
+        h.run_steps(4);
+        let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Sort");
+        assert_eq!(sort.value().as_deref(), Some(label));
+        assert!(painted_text_in(&h, sort.rect(), label));
+        assert_eq!(h.state().as_ref().unwrap().visible_ids_for_test(), order);
+    }
+}
+
+#[test]
 fn opening_an_app_counts_and_frequently_used_puts_the_most_opened_first() {
     use artcraft_launcher_ui_egui::settings::SortKey;
     let (mut h, sent) = harness(ViewMode::Grid, egui::Theme::Dark, true);
