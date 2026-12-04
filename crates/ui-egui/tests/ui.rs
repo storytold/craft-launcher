@@ -5332,7 +5332,8 @@ fn the_sort_puts_either_group_first_in_one_list() {
             assert_eq!(switch, 1, "{view:?}: one group, then the other: {ids:?}");
             assert_eq!(installed[0], !not_first, "{view:?}: the chosen group leads: {ids:?}");
             let order = if not_first { "Not installed" } else { "Installed" };
-            let value = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, &format!("{order}, Sort")).value();
+            let name = format!("{order}, Sort");
+            let value = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, &name).value();
             assert_eq!(value.as_deref(), Some(order));
         }
     }
@@ -5356,7 +5357,8 @@ fn the_wide_sort_picker_preserves_narrow_table_orders() {
         let order = h.state().as_ref().unwrap().visible_ids_for_test();
         h.set_size(egui::vec2(1600.0, 1000.0));
         h.run_steps(4);
-        let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, &format!("{label}, Sort"));
+        let name = format!("{label}, Sort");
+        let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, &name);
         assert_eq!(sort.value().as_deref(), Some(label));
         assert!(painted_text_in(&h, sort.rect(), label));
         assert_eq!(h.state().as_ref().unwrap().visible_ids_for_test(), order);
@@ -5756,7 +5758,7 @@ fn wide_settings_columns_are_about_the_same_height() {
 }
 
 /// Without app management (the web build) the right column would have nothing in it, so wide
-/// Settings is one column: every checkbox starts at the same left edge.
+/// Settings is one column: every switch starts at the same left edge.
 #[test]
 fn settings_without_app_management_is_one_column() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, false);
@@ -5767,11 +5769,11 @@ fn settings_without_app_management_is_one_column() {
     let mut edges: Vec<i64> = h
         .root()
         .children_recursive()
-        .filter(|node| node.accesskit_node().role() == egui::accesskit::Role::CheckBox)
+        .filter(|node| node.accesskit_node().role() == egui::accesskit::Role::Switch)
         .filter_map(|node| node.accesskit_node().bounding_box().map(|rect| rect.x0.round() as i64))
         .collect();
     edges.dedup();
-    assert!(!edges.is_empty() && edges.iter().all(|x| *x == edges[0]), "checkboxes start at {edges:?}");
+    assert!(!edges.is_empty() && edges.iter().all(|x| *x == edges[0]), "switches start at {edges:?}");
 }
 
 /// An official app with no stable release stays hidden from the Stable tab both while Developer

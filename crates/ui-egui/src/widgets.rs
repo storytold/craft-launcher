@@ -537,7 +537,7 @@ pub(crate) fn sized_button(ui: &mut Ui, text: &str, label: &str, kind: Kind, min
     if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
 }
 
-fn paint_focus(ui: &Ui, resp: &Response, t: &Tokens) {
+pub(crate) fn paint_focus(ui: &Ui, resp: &Response, t: &Tokens) {
     if resp.has_focus() {
         ui.painter().rect_stroke(resp.rect.expand(1.0), CornerRadius::ZERO, Stroke::new(2.0, t.focus), egui::StrokeKind::Outside);
     }
@@ -738,7 +738,7 @@ fn paint_cell<T: PartialEq + Copy>(
     }
     let hovered = resp.hovered();
     let (fill, ink) = match (on, hovered) {
-        (true, _) => (t.selected_tab, t.ink_strong),
+        (true, _) => (t.segment_selected, t.ink_strong),
         (false, true) => (t.hover, t.ink_strong),
         (false, false) => (t.sunken, t.muted),
     };
@@ -1000,7 +1000,7 @@ pub fn more_menu<R>(ui: &mut Ui, app_name: &str, size: f32, add_contents: impl F
     // Jeremy's mockup (03/12): a square card with a 1 px border, 8 px above and below the rows,
     // full-width rows whose text starts 20 px in, and full-width rules between groups.
     let frame = egui::Frame::popup(ui.style())
-        .fill(t.action_menu)
+        .fill(t.popover)
         .stroke(Stroke::new(1.0, t.line_strong))
         .corner_radius(CornerRadius::ZERO)
         .inner_margin(egui::Margin::symmetric(0, MENU_PAD_Y as i8));
