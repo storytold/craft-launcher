@@ -293,16 +293,26 @@ impl LauncherUi {
         }
         let avail = ui.available_width();
         let height = (size.y - 104.0).max(80.0);
-        if avail >= 1040.0 {
-            let (gap, sidebar, aside) = if avail >= 1160.0 { (46.0, 240.0, 268.0) } else { (28.0, 200.0, 240.0) };
-            let center = (avail - sidebar - aside - 2.0 * gap).max(260.0);
+        if avail >= 640.0 {
+            let (gap, sidebar, aside) = if avail >= 1160.0 {
+                (46.0, 240.0, Some(268.0))
+            } else if avail >= 1040.0 {
+                (28.0, 200.0, Some(240.0))
+            } else {
+                (24.0, 188.0, None)
+            };
+            let center = match aside {
+                Some(aside) => (avail - sidebar - aside - 2.0 * gap).max(260.0),
+                None => (avail - sidebar - gap).max(240.0),
+            };
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
                 ui.vertical(|ui| {
                     ui.set_width(sidebar);
                     ui.spacing_mut().item_spacing.y = 0.0;
+                    let row_height = if aside.is_some() { 42.0 } else { 40.0 };
                     for section in categories {
-                        self.settings_nav_button(ui, section, vec2(sidebar, 42.0));
+                        self.settings_nav_button(ui, section, vec2(sidebar, row_height));
                     }
                 });
                 ui.vertical(|ui| {
@@ -311,40 +321,22 @@ impl LauncherUi {
                     egui::ScrollArea::vertical().id_salt(("settings-category", self.settings_category as u8)).max_height(height).show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         self.settings_category_body(ui, host);
+                        if aside.is_none() {
+                            ui.add_space(12.0);
+                            self.settings_context_cards(ui, host);
+                        }
                     });
                 });
-                ui.vertical(|ui| {
-                    ui.set_width(aside);
-                    egui::ScrollArea::vertical().id_salt(("settings-context", self.settings_category as u8)).max_height(height).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        self.settings_context_cards(ui, host);
+                if let Some(aside) = aside {
+                    ui.vertical(|ui| {
+                        ui.set_width(aside);
+                        egui::ScrollArea::vertical().id_salt(("settings-context", self.settings_category as u8)).max_height(height).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            self.settings_context_cards(ui, host);
+                        });
                     });
-                });
-            });
-        } else if avail >= 640.0 {
-            let gap = 24.0;
-            let sidebar = 188.0;
-            let center = (avail - sidebar - gap).max(240.0);
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                ui.vertical(|ui| {
-                    ui.set_width(sidebar);
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    for section in categories {
-                        self.settings_nav_button(ui, section, vec2(sidebar, 40.0));
-                    }
-                });
-                ui.vertical(|ui| {
-                    ui.set_width(center);
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    egui::ScrollArea::vertical().id_salt(("settings-category", self.settings_category as u8)).max_height(height).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        self.settings_category_body(ui, host);
-                        ui.add_space(12.0);
-                        self.settings_context_cards(ui, host);
-                    });
-                });
+                }
             });
         } else {
             ui.horizontal_wrapped(|ui| {
