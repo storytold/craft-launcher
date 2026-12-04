@@ -31,7 +31,8 @@ impl LauncherUi {
         let unread = self.unread_announcements();
         let name =
             if unread == 0 { tl!("Announcements").to_owned() } else { tn(unread as u64, "Announcements, {n} unread", "Announcements, {n} unread") };
-        let bell = widgets::nav_icon(ui, crate::icons::bell(), &name, height, false);
+        // The Gear sits to the Bell's right; in the wide header they are one joined pair.
+        let bell = widgets::nav_icon_joined(ui, crate::icons::bell(), &name, height, false, true);
         // A polite live region: a screen reader says the new name when the count goes up while
         // the user is elsewhere, and nothing changes on screen but the badge.
         ui.ctx().accesskit_node_builder(bell.id, |node| node.set_live(egui::accesskit::Live::Polite));
@@ -126,9 +127,10 @@ impl LauncherUi {
                 ui.label(RichText::new(&n.body).color(t.muted));
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if (n.link.is_some() || self.notice_pages.contains_key(&n.id)) && ui.button(tl!("View announcement")).clicked() {
+                    let target_page = self.notice_pages.get(&n.id).copied().filter(|&page| page != crate::Page::Extensions || self.flags.extensions);
+                    if (n.link.is_some() || target_page.is_some()) && ui.button(tl!("View announcement")).clicked() {
                         self.settings.read_notices.insert(n.id.clone());
-                        if let Some(page) = self.notice_pages.get(&n.id).copied() {
+                        if let Some(page) = target_page {
                             self.set_page(page);
                             *close = true;
                         } else if let Some(url) = &n.link {

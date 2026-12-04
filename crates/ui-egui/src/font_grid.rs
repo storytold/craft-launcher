@@ -347,7 +347,7 @@ impl FontGrid {
         filter_choice(ui, tl!("Language"), tl!("Any language"), &mut self.language, languages);
         let sources: BTreeSet<_> = self.families.iter().map(|family| family.source.clone()).collect();
         filter_choice(ui, tl!("Source"), tl!("All sources"), &mut self.source, sources.into_iter().map(|s| (s.clone(), s)));
-        ui.checkbox(&mut self.variable_only, tl!("Variable fonts"));
+        ui.add(crate::toggle::Toggle::new(&mut self.variable_only, tl!("Variable fonts")));
         ui.horizontal_wrapped(|ui| {
             ui.label(tl!("Sort"));
             for (order, label) in

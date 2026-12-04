@@ -690,6 +690,9 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio für Vinyl, Schablonen u
 	{count} extensions	{count} extensions
 	By {name}	Von {name}
 	Current Version	Installierte Version
+	Search apps, fonts	Search apps, fonts
+	AI connections	AI connections
+	AI provider connections are not configurable in this build yet.	AI provider connections are not configurable in this build yet.
 	Release	Release
 	App size	App size
 	Beta	Beta

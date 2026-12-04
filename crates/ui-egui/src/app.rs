@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use artcraft_launcher_core::protocol::{
-    Backend, BackendOptions, CANCELLED, Capabilities, Command, Event, INSTALL_CANCELLED, JobPhase, LatestRelease, McpAgents, PAUSED, Source,
-    is_paused,
+    Backend, BackendOptions, CANCELLED, Capabilities, Command, Event, FeatureFlags, INSTALL_CANCELLED, JobPhase, LatestRelease, McpAgents, PAUSED,
+    Source, is_paused,
 };
 use artcraft_launcher_core::release::Release;
 use artcraft_launcher_core::status::AppStatus;
@@ -195,6 +195,7 @@ pub struct LauncherUi {
     /// to restart it until that is done or the entry is removed.
     pub(crate) mcp_restart_offer: Option<artcraft_launcher_core::protocol::McpClient>,
     pub(crate) caps: Capabilities,
+    pub(crate) flags: FeatureFlags,
     pub(crate) platform: Option<Platform>,
     pub(crate) checking: bool,
     pub(crate) last_source: Option<Source>,
@@ -336,6 +337,7 @@ impl LauncherUi {
         theme::install_fonts(ctx, cjk_font);
         egui_extras::install_image_loaders(ctx);
         let caps = backend.capabilities();
+        let flags = backend.feature_flags();
         let platform = backend.platform();
         let mut settings = settings;
         settings.migrate();
@@ -353,6 +355,7 @@ impl LauncherUi {
             mcp_requested: false,
             mcp_restart_offer: None,
             caps,
+            flags,
             platform,
             checking: false,
             last_source: None,
@@ -481,6 +484,7 @@ impl LauncherUi {
             }
             "/fonts?view=grid" => self.set_page(Page::Fonts),
             "/extensions/discover" | "/extensions/installed" => {
+                self.flags.extensions = true;
                 self.set_page(Page::Extensions);
                 self.extensions.installed_only = route.ends_with("installed");
             }
@@ -1240,7 +1244,8 @@ impl LauncherUi {
             let settings_page = crate::views::wide_header(&ctx) && matches!(self.dialog, Some(Dialog::Settings));
             let width = if settings_page { layout.rail.min(1360.0) } else { layout.rail };
             let rail = egui::Rect::from_center_size(room.center(), egui::vec2(width, room.height()));
-            if !settings_page && !self.nightly.active && self.page == Page::Apps {
+            if !settings_page && !self.nightly.active && (self.page == Page::Apps || (self.page == Page::Extensions && !self.flags.extensions)) {
+                self.set_page(Page::Apps);
                 #[cfg(not(target_arch = "wasm32"))]
                 self.fonts.hidden();
                 self.apps_page(ui, room, rail);
@@ -1280,8 +1285,10 @@ impl LauncherUi {
                 #[cfg(not(target_arch = "wasm32"))]
                 self.fonts.hidden();
                 ui.add_space(if library_page { 24.0 } else { 18.0 });
-                // The Apps page left above; Fonts returned. Only Extensions is left.
-                self.extensions.show(ui, self.backend.as_ref());
+                // Apps left above and Fonts returned. Respect the feature flag here too.
+                if self.page == Page::Extensions && self.flags.extensions {
+                    self.extensions.show(ui, self.backend.as_ref());
+                }
             });
         });
         // Draw the popup over the page but let any modal that opened this frame take precedence.
@@ -1326,7 +1333,10 @@ impl LauncherUi {
                 clip.min.y = clip.min.y.max(cards_top);
                 ui.set_clip_rect(clip);
                 ui.add_space(content_h);
-                let column = egui::Rect::from_min_size(egui::pos2(rail.left(), ui.cursor().top()), egui::vec2(rail.width(), f32::INFINITY));
+                // Position the centred rail relative to the scroll content, not the window.
+                // Its x origin moves with horizontal scrolling (the narrow table can overflow).
+                let left = ui.max_rect().left() + rail.left() - room.left();
+                let column = egui::Rect::from_min_size(egui::pos2(left, ui.cursor().top()), egui::vec2(rail.width(), f32::INFINITY));
                 ui.scope_builder(egui::UiBuilder::new().max_rect(column), |ui| self.apps_page_body(ui, &ids, &tokens));
             });
         });
@@ -1376,7 +1386,19 @@ impl LauncherUi {
     }
 
     pub fn set_page(&mut self, page: Page) {
-        self.page = if cfg!(target_arch = "wasm32") && page == Page::Fonts { Page::Apps } else { page };
+        self.page = if (cfg!(target_arch = "wasm32") && page == Page::Fonts) || (page == Page::Extensions && !self.flags.extensions) {
+            Page::Apps
+        } else {
+            page
+        };
+    }
+
+    /// Override evaluated launcher feature flags (used by preview routes and UI tests).
+    pub fn set_feature_flags(&mut self, flags: FeatureFlags) {
+        self.flags = flags;
+        if self.page == Page::Extensions && !self.flags.extensions {
+            self.page = Page::Apps;
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -1474,10 +1496,8 @@ impl LauncherUi {
             .collect();
         let platform = self.platform;
         let manage = self.caps.manage_apps;
-        // The grid offers its own few orders (`views::grid_sort_now`); the table sorts by its columns.
-        // A sort never chosen reads the grid's way in both, so the Sort's value matches the table.
-        let grid = self.settings.view == ViewMode::Grid || self.settings.sort == SortKey::Suite;
-        let (sort, desc) = if grid { crate::views::grid_sort_now(&self.settings) } else { (self.settings.sort, self.settings.sort_descending) };
+        // Use the same effective order as the toolbar caption.
+        let (sort, desc) = crate::views::effective_sort(&self.settings);
         let dir = |o: std::cmp::Ordering| if desc { o.reverse() } else { o };
         // Empty cells (not installed, no release) go last whichever way the column sorts.
         let opt = |a: Option<std::cmp::Ordering>, a_some: bool, b_some: bool| match (a_some, b_some) {

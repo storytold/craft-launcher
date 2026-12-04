@@ -230,21 +230,21 @@ impl LauncherUi {
                 ),
                 Sense::hover(),
             );
+            let logo_rect =
+                Rect::from_center_size(if wide { egui::pos2(cell.left() + 40.0 + logo.x / 2.0, cell.center().y) } else { cell.center() }, logo);
             if compact_brand {
                 egui::Image::new(crate::icons::artcraft_mark())
                     .alt_text(tl!("ArtCraft"))
                     .paint_at(ui, Rect::from_center_size(cell.center(), vec2(28.0, 28.0)));
             } else {
-                egui::Image::new(crate::icons::artcraft_logo(t.dark)).alt_text(tl!("ArtCraft")).paint_at(
-                    ui,
-                    Rect::from_center_size(if wide { egui::pos2(cell.left() + 40.0 + logo.x / 2.0, cell.center().y) } else { cell.center() }, logo),
-                );
+                egui::Image::new(crate::icons::artcraft_logo(t.dark)).alt_text(tl!("ArtCraft")).paint_at(ui, logo_rect);
             }
             if wide {
                 let home = ui.interact(cell, ui.scope_id().with("brand-home"), Sense::click());
                 home.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tl!("ArtCraft")));
                 if home.has_focus() {
-                    ui.painter().rect_stroke(cell.shrink(2.0), 0.0, Stroke::new(1.0, t.focus), egui::StrokeKind::Inside);
+                    // The house ring sits around the wordmark itself: the cell runs to the window edge.
+                    widgets::paint_focus_ring(ui, logo_rect.expand(4.0), &t);
                 }
                 if home.clicked() {
                     self.set_page(Page::Apps);
@@ -426,7 +426,7 @@ impl LauncherUi {
                     self.settings.filter = if showing { Filter::All } else { Filter::Hidden };
                 }
             }
-            compact = ui.available_width() < theme::TOOLBAR_COMPACT_BELOW;
+            compact = !wide && ui.available_width() < theme::TOOLBAR_COMPACT_BELOW;
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 // Right to left: the view switch at the far right, then the search.
                 if wide {
@@ -436,6 +436,10 @@ impl LauncherUi {
                         ui.spacing_mut().item_spacing.x = 0.0;
                         self.refresh_button(ui);
                         if self.caps.manage_apps && updates > 0 {
+                            // Joined to the refresh square on its right (INV-07): "Update all" overlaps
+                            // its left edge, so the pair is 140 × 36 with one shared divider. With no
+                            // updates the refresh square stands alone at 36 × 36.
+                            ui.add_space(-widgets::JOINED_OVERLAP);
                             self.update_all_button(ui, updates);
                         }
                     });
@@ -538,11 +542,20 @@ impl LauncherUi {
         let field_had_focus = ui.memory(|m| m.has_focus(field_id));
         let global = wide_header(ui.ctx());
         let margin = if global { egui::Margin { left: 32, right: 54, top: 0, bottom: 0 } } else { egui::Margin::symmetric(10, 0) };
+        let search_hint = if !global {
+            tl!("Search apps")
+        } else if self.flags.extensions {
+            tl!("Search apps, fonts, extensions")
+        } else if cfg!(not(target_arch = "wasm32")) {
+            tl!("Search apps, fonts")
+        } else {
+            tl!("Search apps")
+        };
         let field = ui
             .add(
                 egui::TextEdit::singleline(&mut self.search)
                     .id(field_id)
-                    .hint_text(if global { tl!("Search apps, fonts, extensions") } else { tl!("Search apps") })
+                    .hint_text(search_hint)
                     .desired_width(width)
                     .min_size(vec2(0.0, if global { 38.0 } else { theme::CONTROL_H }))
                     .align(egui::Align2::LEFT_CENTER)
@@ -611,13 +624,15 @@ impl LauncherUi {
                 let fonts = self.fonts.search(&query);
                 groups.push((tl!("Fonts"), fonts.into_iter().map(|(name, description)| (name.clone(), description, Hit::Font(name))).collect()));
             }
-            if !cfg!(target_arch = "wasm32") {
-                self.extensions.load(ui.ctx(), self.backend.as_ref());
+            if self.flags.extensions {
+                if !cfg!(target_arch = "wasm32") {
+                    self.extensions.load(ui.ctx(), self.backend.as_ref());
+                }
+                groups.push((
+                    tl!("Extensions"),
+                    self.extensions.search(&query).into_iter().map(|(name, description)| (name.clone(), description, Hit::Extension(name))).collect(),
+                ));
             }
-            groups.push((
-                tl!("Extensions"),
-                self.extensions.search(&query).into_iter().map(|(name, description)| (name.clone(), description, Hit::Extension(name))).collect(),
-            ));
         }
         let mut open = self.search_open;
         let hits: Vec<_> = groups.iter().flat_map(|(_, items)| items.iter()).collect();
@@ -847,12 +862,12 @@ impl LauncherUi {
                 self.fonts.grid.query = name;
                 self.fonts.grid.full_library = false;
             }
-            Some(Hit::Extension(name)) => {
+            Some(Hit::Extension(name)) if self.flags.extensions => {
                 self.set_page(Page::Extensions);
                 self.extensions.installed_only = false;
                 self.extensions.filter = name;
             }
-            None => {}
+            Some(Hit::Extension(_)) | None => {}
         }
     }
 
@@ -872,13 +887,26 @@ impl LauncherUi {
     }
 
     fn header_pages(&mut self, ui: &mut Ui, nightly_visible: bool) {
-        let mut choices: Vec<_> = pages().into_iter().map(|(page, cell)| (Some(page), cell)).collect();
+        let mut choices: Vec<_> = pages(self.flags.extensions).into_iter().map(|(page, cell)| (Some(page), cell)).collect();
         if nightly_visible {
             choices.insert(1, (None, widgets::Cell { label: tl!("Nightly"), tip: tl!("Developer Builds"), count: None }));
         }
         let mut active = (!self.nightly.active).then_some(self.page);
-        let widths = if nightly_visible { &[78.0, 85.0, 76.0, 110.0][..] } else { &[106.0, 89.0, 154.0][..] };
-        let sizes: Vec<_> = widths.iter().map(|width| vec2(*width, 38.0)).collect();
+        let sizes: Vec<_> = choices
+            .iter()
+            .map(|(page, _)| {
+                let width = match (page, nightly_visible) {
+                    (Some(Page::Apps), true) => 78.0,
+                    (Some(Page::Apps), false) => 106.0,
+                    (None, _) => 85.0,
+                    (Some(Page::Fonts), true) => 76.0,
+                    (Some(Page::Fonts), false) => 89.0,
+                    (Some(Page::Extensions), true) => 110.0,
+                    (Some(Page::Extensions), false) => 154.0,
+                };
+                vec2(width, 38.0)
+            })
+            .collect();
         if widgets::cells_with_focus(ui, &mut active, &choices, 0.0, std::mem::take(&mut self.nightly.focus_tab), &sizes) {
             self.dialog = None;
             self.detail = None;
@@ -892,7 +920,7 @@ impl LauncherUi {
 
     /// The toggle between the launcher's pages, left out where there is only one (the web build).
     fn page_toggle(&mut self, ui: &mut Ui) {
-        let pages = pages();
+        let pages = pages(self.flags.extensions);
         if pages.len() > 1 {
             let mut page = self.page;
             if widgets::cells(ui, &mut page, &pages) {
@@ -911,11 +939,13 @@ impl LauncherUi {
 
     /// The sort combo box, for the grid and the table. It shows the order in force (Jeremy, 03/12:
     /// choosing one changes the button to it), wide enough for the longest order so it never jumps;
-    /// its accessible name stays "Sort", with the order as its value. It writes the chosen key and
+    /// its accessible name starts with the visible order, which is also its value. It writes the chosen key and
     /// direction directly (not through the action queue).
     fn sort_picker(&mut self, ui: &mut Ui) {
         let wide = wide_header(ui.ctx());
-        let order = grid_sort_label(grid_sort_now(&self.settings));
+        let current = effective_sort(&self.settings);
+        let order = grid_sort_label(current);
+        let choices = GRID_SORTS.iter().chain((self.settings.view == ViewMode::Table).then_some(TABLE_SORTS.iter()).into_iter().flatten());
         ui.scope(|ui| {
             if wide {
                 let t = Tokens::get(ui.ctx());
@@ -926,8 +956,8 @@ impl LauncherUi {
                 ui.spacing_mut().interact_size.y = 36.0;
             }
             // Room for the chevron and the button's padding beside the longest order.
-            let longest = GRID_SORTS
-                .iter()
+            let longest = choices
+                .clone()
                 .map(|&choice| {
                     // Laid out as the combo box lays out its caption, so the measure is exact.
                     egui::WidgetText::from(RichText::new(grid_sort_label(choice)).size(13.0))
@@ -937,13 +967,12 @@ impl LauncherUi {
                 })
                 .fold(0.0, f32::max);
             let response = egui::ComboBox::from_id_salt("sort")
-                .selected_text(RichText::new(order).size(13.0))
+                .selected_text(RichText::new(order.as_str()).size(13.0))
                 .width((longest + 36.0).max(SORT_W))
                 .show_ui(ui, |ui| {
                     // The list is wider than the button: its rows keep to one line.
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                    let current = grid_sort_now(&self.settings);
-                    for choice in GRID_SORTS {
+                    for &choice in choices {
                         if ui.selectable_label(current == choice, grid_sort_label(choice)).clicked() {
                             self.settings.sort = choice.0;
                             self.settings.sort_descending = choice.1;
@@ -951,12 +980,13 @@ impl LauncherUi {
                     }
                 })
                 .response;
+            let name = format!("{order}, {}", tl!("Sort"));
             response.widget_info(|| {
-                let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, tl!("Sort"));
+                let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, &name);
                 info.current_text_value = Some(order.to_owned());
                 info
             });
-            response.accessible_name(tl!("Sort")).on_hover_text(order);
+            response.accessible_name(&name).on_hover_text(order);
         });
     }
 
@@ -975,7 +1005,7 @@ impl LauncherUi {
         let response = if wide_header(ui.ctx()) {
             // The button shows "Update all", so its accessible name starts with that caption.
             let name = fmt(tl!("Update all ({count})"), &[("count", &updates.to_string())]);
-            widgets::sized_button(ui, tl!("Update all"), &name, Kind::Primary, vec2(104.0, 36.0))
+            widgets::sized_button(ui, tl!("Update all"), &name, Kind::Primary, vec2(104.0 + widgets::JOINED_OVERLAP, 36.0))
         } else {
             widgets::button(ui, &label, Kind::Primary, 0.0)
         };
@@ -1158,7 +1188,7 @@ impl LauncherUi {
         content.strong(tl!("Add a community app"));
         content.label(RichText::new(tl!("Browse community projects on craft.ing.")).size(12.0).color(t.muted));
         content.add_space(6.0);
-        if widgets::button(&mut content, tl!("Open Extensions"), Kind::Secondary, 0.0).clicked() {
+        if self.flags.extensions && widgets::button(&mut content, tl!("Open Extensions"), Kind::Secondary, 0.0).clicked() {
             self.set_page(Page::Extensions);
         }
     }
@@ -2459,13 +2489,16 @@ enum PinDropAxis {
     Vertical,
 }
 
-/// The pages the toolbar's toggle offers, in order: the Craft App Suite, then Fonts (desktop only).
-fn pages() -> Vec<(Page, widgets::Cell<'static>)> {
+/// The pages the toolbar's toggle offers, in order: the Craft App Suite, Fonts (desktop only),
+/// and Extensions when its feature flag is enabled.
+fn pages(extensions: bool) -> Vec<(Page, widgets::Cell<'static>)> {
     let mut pages = vec![(Page::Apps, widgets::Cell { label: tl!("Apps"), tip: tl!("Craft App Suite"), count: None })];
     if cfg!(not(target_arch = "wasm32")) {
         pages.push((Page::Fonts, widgets::Cell { label: tl!("Fonts"), tip: tl!("Fonts for every Craft app"), count: None }));
     }
-    pages.push((Page::Extensions, widgets::Cell { label: tl!("Extensions"), tip: tl!("Extensions"), count: None }));
+    if extensions {
+        pages.push((Page::Extensions, widgets::Cell { label: tl!("Extensions"), tip: tl!("Extensions"), count: None }));
+    }
     pages
 }
 
@@ -2478,6 +2511,25 @@ const GRID_SORTS: [(SortKey, bool); 6] = [
     (SortKey::Installation, true),
     (SortKey::Installation, false),
 ];
+
+/// Additional table orders, including legacy saved version sorts and either direction of the
+/// narrow table's sortable columns. The wide picker can display and select them without losing
+/// the user's order when resizing.
+const TABLE_SORTS: [(SortKey, bool); 8] = [
+    (SortKey::Status, false),
+    (SortKey::Status, true),
+    (SortKey::Released, false),
+    (SortKey::Installed, false),
+    (SortKey::Installed, true),
+    (SortKey::Latest, false),
+    (SortKey::Latest, true),
+    (SortKey::Frequent, false),
+];
+
+/// The visible order (excluding pinned apps) and the picker must agree at every width.
+pub(crate) fn effective_sort(s: &crate::settings::Settings) -> (SortKey, bool) {
+    if s.view == ViewMode::Grid || s.sort == SortKey::Suite { grid_sort_now(s) } else { (s.sort, s.sort_descending) }
+}
 
 /// The Sort button's narrowest width; it grows to fit the longest order in the language shown.
 const SORT_W: f32 = 120.0;
@@ -2496,14 +2548,22 @@ pub(crate) fn grid_sort_now(s: &crate::settings::Settings) -> (SortKey, bool) {
     }
 }
 
-fn grid_sort_label((key, descending): (SortKey, bool)) -> &'static str {
+fn grid_sort_label((key, descending): (SortKey, bool)) -> String {
+    // Reuse the already translated sort keys and directions for the less common table orders.
+    // In particular, a reversed release-date column must not claim to show recently updated apps.
+    let directed = |label: &str| format!("{label} ({})", if descending { tl!("Descending") } else { tl!("Ascending") });
     match (key, descending) {
-        (SortKey::Released, _) => tl!("Recently updated"),
-        (SortKey::Frequent, _) => tl!("Frequently used"),
-        (SortKey::Installation, true) => tl!("Not installed"),
-        (SortKey::Installation, false) => tl!("Installed"),
-        (_, true) => tl!("Name (Z–A)"),
-        _ => tl!("Name (A–Z)"),
+        (SortKey::Released, true) => tl!("Recently updated").to_owned(),
+        (SortKey::Released, false) => directed(tr_ctx(current(), "column", "Released")),
+        (SortKey::Frequent, true) => tl!("Frequently used").to_owned(),
+        (SortKey::Frequent, false) => directed(tl!("Frequently used")),
+        (SortKey::Status, _) => directed(tl!("Status")),
+        (SortKey::Installed, _) => directed(tl!("Installed version")),
+        (SortKey::Latest, _) => directed(tl!("Latest version")),
+        (SortKey::Installation, true) => tl!("Not installed").to_owned(),
+        (SortKey::Installation, false) => tl!("Installed").to_owned(),
+        (_, true) => tl!("Name (Z–A)").to_owned(),
+        _ => tl!("Name (A–Z)").to_owned(),
     }
 }
 

@@ -1778,6 +1778,50 @@ fn the_backends_installability_answer_decides_an_update() {
 }
 
 #[test]
+/// INV-07: joined controls share one divider. "Update all" meets the refresh square and the Bell
+/// meets the Gear with at most one pixel of overlap and no gap, and the Bell and Gear are the same
+/// size, so each pair reads as one control rather than two boxes side by side.
+fn joined_controls_share_one_divider() {
+    let ev = no_photocraft_download_here(events());
+    let (mut h, _) = harness_with(ev, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+    h.set_size(egui::vec2(1440.0, 900.0));
+    h.run_steps(8);
+    let pairs = [("Update all (1)", "Check for updates"), ("Announcements", "Settings")];
+    for (left, right) in pairs {
+        // The Bell's name gains ", n unread" when there are announcements, so match its start.
+        let (l, r) = (h.get_by_label_contains(left).rect(), h.get_by_label(right).rect());
+        let overlap = l.right() - r.left();
+        assert!((0.0..=1.5).contains(&overlap), "{left} and {right} should share one edge, overlap {overlap}: {l:?} {r:?}");
+        assert!((l.top() - r.top()).abs() < 0.5 && (l.bottom() - r.bottom()).abs() < 0.5, "{left} and {right} should line up: {l:?} {r:?}");
+
+        // The right cell is painted first in the right-to-left toolbar. Its keyboard focus
+        // ring must still be painted above the later left cell so the shared edge is visible.
+        h.get_by_label(right).focus();
+        h.run_steps(3);
+        assert!(h.get_by_label(right).accesskit_node().is_focused(), "{right}");
+        let focus = artcraft_launcher_ui_egui::theme::Tokens::get(&h.ctx).focus;
+        let shapes = &h.output().shapes;
+        let neighbour = shapes
+            .iter()
+            .rposition(|clipped| matches!(&clipped.shape, egui::Shape::Rect(shape) if shape.rect == l && shape.fill != egui::Color32::TRANSPARENT))
+            .expect("the left cell is filled");
+        let ring = shapes
+            .iter()
+            .rposition(|clipped| {
+                matches!(&clipped.shape, egui::Shape::Rect(shape) if shape.rect.contains_rect(r) && shape.rect.width() < r.width() + 10.0
+                && shape.stroke.color == focus && shape.stroke.width >= 2.0 && shape.rect.intersects(l))
+            })
+            .expect("the right cell's focus ring crosses the shared edge");
+        assert!(ring > neighbour, "{right}'s ring remains above {left}");
+    }
+    let (bell, gear) = (h.get_by_label_contains("Announcements").rect(), h.get_by_label("Settings").rect());
+    assert!(
+        (bell.height() - gear.height()).abs() < 0.5 && (gear.width() - gear.height()).abs() < 0.5,
+        "Gear should be square like the Bell: {bell:?} {gear:?}"
+    );
+}
+
+#[test]
 /// In the wide toolbar the button reads "Update all", so its accessible name starts with those
 /// words when one app has an update, and a voice-control user can say what they see.
 fn the_wide_update_all_button_is_named_by_its_visible_label() {
@@ -2003,7 +2047,7 @@ fn a_narrow_toolbar_names_its_controls_and_passes_strict_accessibility() {
     h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
     h.get_by_role_and_label(egui::accesskit::Role::Button, "Check for updates");
     h.get_by_role_and_label(egui::accesskit::Role::Button, "Settings");
-    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Sort");
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort");
     h.get_by_role_and_label(egui::accesskit::Role::Button, "More actions for PhotoCraft");
     let unnamed = h.unnamed_widgets();
     assert!(unnamed.is_empty(), "narrow toolbar has unnamed input widgets: {unnamed:?}");
@@ -4183,7 +4227,7 @@ fn the_wide_sort_sits_beside_the_origin_tabs_in_both_views() {
         h.set_size(egui::vec2(1600.0, 900.0));
         h.run_steps(8);
         let community = h.get_by_label("Community").rect();
-        let sorts: Vec<egui::Rect> = h.query_all_by_role_and_label(egui::accesskit::Role::ComboBox, "Sort").map(|n| n.rect()).collect();
+        let sorts: Vec<egui::Rect> = h.query_all_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort").map(|n| n.rect()).collect();
         assert_eq!(sorts.len(), 1, "{view:?}: one sort control");
         let sort = sorts[0];
         assert!((sort.center().y - community.center().y).abs() < 2.0, "{view:?}: sort shares the tabs' row: {sort:?} vs {community:?}");
@@ -4225,6 +4269,27 @@ fn the_catalog_scroll_bar_runs_down_the_window_edge_from_under_the_header() {
     assert!(bar.left() - card.right() > 40.0, "the bar is clear of the cards' rail: {bar:?} vs {card:?}");
     let toolbar = h.get_by_label("All apps").rect();
     assert!(bar.top() <= toolbar.top(), "the bar starts above the toolbar, under the header: {bar:?} vs {toolbar:?}");
+}
+
+#[test]
+fn the_narrow_catalog_table_scrolls_sideways_under_its_fixed_toolbar() {
+    let (mut h, _) = harness(ViewMode::Table, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(600.0, 900.0));
+    h.run_steps(8);
+    let status = h.get_by_role_and_label(egui::accesskit::Role::Button, "Status").rect();
+    let refresh = h.get_by_label("Check for updates").rect();
+    h.event(egui::Event::PointerMoved(egui::pos2(300.0, 400.0)));
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(-150.0, 0.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run_steps(30);
+    let moved = h.get_by_role_and_label(egui::accesskit::Role::Button, "Status").rect();
+    assert!(moved.left() < status.left() - 20.0, "the table follows the horizontal scroll: {status:?} -> {moved:?}");
+    assert_eq!(h.get_by_label("Check for updates").rect(), refresh, "the toolbar stays fixed");
 }
 
 #[test]
@@ -4393,6 +4458,20 @@ fn the_wide_details_bar_folds_to_one_row_of_plain_buttons() {
     dialog.get_by_role_and_label(egui::accesskit::Role::Button, "Pause").click();
     h.run_steps(2);
     assert!(sent.borrow().iter().any(|c| matches!(c, Command::Pause { app } if app == "photocraft")), "Pause pauses the download");
+}
+
+#[test]
+fn a_wide_toolbar_with_hidden_apps_has_only_one_sort_and_update_all() {
+    for view in [ViewMode::Grid, ViewMode::Table] {
+        let (mut h, _) = harness(view, egui::Theme::Dark, true);
+        h.set_size(egui::vec2(1220.0, 900.0));
+        h.run_steps(8);
+        h.state_mut().as_mut().unwrap().settings.hidden.insert("deckcraft".into());
+        h.run_steps(4);
+        h.get_by_label("Hidden Apps 1");
+        assert_eq!(h.query_all_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort").count(), 1, "{view:?}: one sort control");
+        assert_eq!(h.query_all_by_label("Update all (2)").count(), 1, "{view:?}: one update all button");
+    }
 }
 
 fn fetches(sent: &Rc<RefCell<Vec<Command>>>, app: &str) -> usize {
@@ -4775,7 +4854,7 @@ fn toolbar_keeps_navigation_refresh_search_and_view_on_one_unclipped_row() {
         let refresh = h.get_by_label("Check for updates").rect();
         let search = h.query_all_by_role(egui::accesskit::Role::TextInput).next().unwrap().rect();
         let view = h.get_by_label("Show apps as cards").rect();
-        let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Sort").rect();
+        let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort").rect();
         assert!(refresh.top() > 48.0, "{width}: refresh belongs in the toolbar, not the header: {refresh:?}");
         assert!((refresh.center().y - search.center().y).abs() < 2.0, "{width}: refresh and search must share a row");
         assert!(refresh.right() <= search.left() + 1.0, "{width}: refresh overlaps search: {refresh:?}, {search:?}");
@@ -4790,7 +4869,7 @@ fn toolbar_keeps_navigation_refresh_search_and_view_on_one_unclipped_row() {
         let refresh = h.get_by_label("Check for updates").rect();
         let search = h.query_all_by_role(egui::accesskit::Role::TextInput).next().unwrap().rect();
         let view = h.get_by_label("Show apps as cards").rect();
-        let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Sort").rect();
+        let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort").rect();
         assert!(refresh.top() > 48.0, "{width}: refresh belongs in the toolbar, not the header: {refresh:?}");
         assert!((refresh.center().y - search.center().y).abs() < 2.0, "{width}: refresh and search must share a row");
         assert!(refresh.right() <= search.left() + 1.0, "{width}: refresh overlaps search: {refresh:?}, {search:?}");
@@ -4883,7 +4962,7 @@ fn mac_header_leaves_a_gutter_after_settings() {
         assert!((settings.right() - view.right()).abs() <= 2.0, "header and catalog toolbar should share a right edge: {settings:?} {view:?}");
         let search = h.get_by_label("Search apps").rect();
         let bell = h.get_by_label("Announcements").rect();
-        let tabs = h.get_by_label("Extensions").rect();
+        let tabs = h.get_by_label("Fonts").rect();
         let before = search.left() - tabs.right();
         let after = bell.left() - search.right();
         assert!(before > 0.0 && (before - after).abs() < 2.0, "at {width} search gutters were {before} and {after}");
@@ -5478,7 +5557,7 @@ fn the_sort_offers_name_both_ways_recently_updated_and_frequently_used() {
     use artcraft_launcher_ui_egui::settings::SortKey;
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.run_steps(6);
-    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Sort").click();
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort").click();
     h.run_steps(3);
     for label in ["Name (A–Z)", "Name (Z–A)", "Recently updated", "Frequently used", "Not installed", "Installed"] {
         h.get_by_label(label);
@@ -5488,21 +5567,22 @@ fn the_sort_offers_name_both_ways_recently_updated_and_frequently_used() {
     let s = &h.state().as_ref().unwrap().settings;
     assert_eq!((s.sort, s.sort_descending), (SortKey::Name, true));
     // The button now shows the order chosen (Jeremy, 03/12), and keeps its width.
-    let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Sort");
+    let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Name (Z–A), Sort");
     let width = sort.rect().width();
+    assert_eq!(sort.value().as_deref(), Some("Name (Z–A)"));
     assert!(painted_text_in(&h, sort.rect(), "Name (Z–A)"), "the button reads the chosen order");
-    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Sort").click();
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Name (Z–A), Sort").click();
     h.run_steps(3);
     h.get_by_label("Frequently used").click();
     h.run_steps(4);
     assert_eq!(h.state().as_ref().unwrap().settings.sort, SortKey::Frequent);
-    let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Sort").rect();
+    let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Frequently used, Sort").rect();
     assert!(painted_text_in(&h, sort, "Frequently used"), "the button follows the new order");
     assert!((sort.width() - width).abs() < 0.5, "the button keeps its width: {width} vs {}", sort.width());
 }
 
 #[test]
-/// The Sort button is named "Sort", with the order as its value. "Not installed" and
+/// The Sort button names the visible order before "Sort", with the order also as its value. "Not installed" and
 /// "Installed" put that group first, in one list with no section headings, in the grid and the
 /// wide table alike (Jeremy, 03/12).
 fn the_sort_puts_either_group_first_in_one_list() {
@@ -5511,7 +5591,7 @@ fn the_sort_puts_either_group_first_in_one_list() {
         let (mut h, _) = harness(view, egui::Theme::Dark, true);
         h.set_size(egui::vec2(1600.0, 1400.0));
         h.run_steps(6);
-        let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Sort");
+        let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort");
         assert_eq!(sort.value().as_deref(), Some("Installed"), "{view:?}: the order is the value, Installed until one is chosen");
         let ui = h.state().as_ref().unwrap();
         let first = ui.visible_ids_for_test()[0];
@@ -5529,9 +5609,37 @@ fn the_sort_puts_either_group_first_in_one_list() {
             let switch = installed.windows(2).filter(|w| w[0] != w[1]).count();
             assert_eq!(switch, 1, "{view:?}: one group, then the other: {ids:?}");
             assert_eq!(installed[0], !not_first, "{view:?}: the chosen group leads: {ids:?}");
-            let value = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Sort").value();
-            assert_eq!(value.as_deref(), Some(if not_first { "Not installed" } else { "Installed" }));
+            let order = if not_first { "Not installed" } else { "Installed" };
+            let name = format!("{order}, Sort");
+            let value = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, &name).value();
+            assert_eq!(value.as_deref(), Some(order));
         }
+    }
+}
+
+#[test]
+fn the_wide_sort_picker_preserves_narrow_table_orders() {
+    use artcraft_launcher_ui_egui::settings::SortKey;
+    let (mut h, _) = harness(ViewMode::Table, egui::Theme::Dark, true);
+    for (key, descending, label) in [
+        (SortKey::Status, false, "Status (Ascending)"),
+        (SortKey::Status, true, "Status (Descending)"),
+        (SortKey::Released, false, "Released (Ascending)"),
+    ] {
+        h.set_size(egui::vec2(1100.0, 1000.0));
+        h.run_steps(4);
+        let settings = &mut h.state_mut().as_mut().unwrap().settings;
+        settings.sort = key;
+        settings.sort_descending = descending;
+        h.run_steps(4);
+        let order = h.state().as_ref().unwrap().visible_ids_for_test();
+        h.set_size(egui::vec2(1600.0, 1000.0));
+        h.run_steps(4);
+        let name = format!("{label}, Sort");
+        let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, &name);
+        assert_eq!(sort.value().as_deref(), Some(label));
+        assert!(painted_text_in(&h, sort.rect(), label));
+        assert_eq!(h.state().as_ref().unwrap().visible_ids_for_test(), order);
     }
 }
 
@@ -5928,7 +6036,7 @@ fn wide_settings_columns_are_about_the_same_height() {
 }
 
 /// Without app management (the web build) the right column would have nothing in it, so wide
-/// Settings is one column: every checkbox starts at the same left edge.
+/// Settings is one column: every switch starts at the same left edge.
 #[test]
 fn settings_without_app_management_is_one_column() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, false);
@@ -5939,11 +6047,11 @@ fn settings_without_app_management_is_one_column() {
     let mut edges: Vec<i64> = h
         .root()
         .children_recursive()
-        .filter(|node| node.accesskit_node().role() == egui::accesskit::Role::CheckBox)
+        .filter(|node| node.accesskit_node().role() == egui::accesskit::Role::Switch)
         .filter_map(|node| node.accesskit_node().bounding_box().map(|rect| rect.x0.round() as i64))
         .collect();
     edges.dedup();
-    assert!(!edges.is_empty() && edges.iter().all(|x| *x == edges[0]), "checkboxes start at {edges:?}");
+    assert!(!edges.is_empty() && edges.iter().all(|x| *x == edges[0]), "switches start at {edges:?}");
 }
 
 /// An official app with no stable release stays hidden from the Stable tab both while Developer
@@ -6132,6 +6240,7 @@ fn global_search_results_scroll_inside_a_short_window() {
     h.ctx.set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
     h.run_steps(4);
     let launcher = h.state_mut().as_mut().expect("launcher");
+    launcher.set_feature_flags(artcraft_launcher_core::protocol::FeatureFlags { extensions: true, ..Default::default() });
     launcher.preview_font_library(
         serde_json::from_value(serde_json::json!([
             {"family":"Craft Serif One","category":"Serif","stylesCount":1,"variable":false,"source":"Local","script":"Latin"},
@@ -6224,6 +6333,7 @@ fn global_search_up_and_enter_open_a_visible_result_from_a_hidden_focused_one() 
         serde_json::json!({"name":name,"summary":"Example","path_slug":name,
         "namespace":{"handle":"example","display_name":"Example"},"compatibility":[{"host":"photocraft"}]})
     };
+    launcher.set_feature_flags(artcraft_launcher_core::protocol::FeatureFlags { extensions: true, ..Default::default() });
     launcher.preview_extensions(
         serde_json::from_value(serde_json::json!({"items":[item("Craft Ext One"),item("Craft Ext Two"),item("Craft Ext Three")]})).expect("catalog"),
         vec![],
@@ -6324,6 +6434,93 @@ fn extension_host_tiles_work_without_an_editorial_feature() {
     h.get_by_label("photocraft ×").click();
     h.run_steps(3);
     h.get_by_label("Layout");
+}
+
+#[test]
+fn feature_flags_default_off_and_ai_agents_visible_on_stable() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(6);
+
+    // Extensions is gated off by default: hidden from the Top Bar.
+    h.get_by_label("Apps");
+    h.get_by_label("Fonts");
+    assert!(h.query_by_label("Extensions").is_none(), "Extensions tab must stay hidden when flag is off");
+
+    // Community dashed card hides the "Open Extensions" CTA when Extensions is off.
+    h.get_by_label("Community").click();
+    h.run_steps(4);
+    h.get_by_label("Add a community app");
+    assert!(h.query_by_label("Open Extensions").is_none(), "Community CTA must stay hidden when Extensions flag is off");
+
+    // Global Search omits the Extensions group when Extensions is off.
+    if let Some(ui) = h.state_mut().as_mut() {
+        ui.preview_extensions(
+            serde_json::from_value(serde_json::json!({
+                "items": [{
+                    "name": "Grainroom",
+                    "summary": "Film grain",
+                    "path_slug": "grainroom",
+                    "namespace": { "handle": "example", "display_name": "Example" },
+                    "compatibility": []
+                }]
+            }))
+            .expect("catalog"),
+            vec![],
+        );
+    }
+    h.get_by_label("Search apps").click();
+    h.event(egui::Event::Text("Grainroom".into()));
+    h.run_steps(4);
+    h.get_by_label("No apps match");
+    assert!(h.query_by_label("Grainroom").is_none(), "Extensions search hits must stay hidden when flag is off");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+
+    // Wide Settings: AI agents is visible by default (#1654, INV-12); Extensions and AI connections are hidden.
+    h.get_by_label("Settings").click();
+    h.run_steps(6);
+    h.get_by_label("AI agents");
+    assert!(h.query_by_label("Extensions").is_none(), "Settings -> Extensions must stay hidden when flag is off");
+    assert!(h.query_by_label("AI connections").is_none(), "Settings -> AI connections must stay hidden when flag is off");
+
+    // Appearance keeps static "ArtCraft" theme and hides the ThemeCraft "Open Extensions" button.
+    h.get_by_label("Appearance").click();
+    h.run_steps(4);
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::ComboBox, "Theme").is_none(), "Theme dropdown stays gated off");
+    assert!(h.query_by_label("Open Extensions").is_none(), "Appearance ThemeCraft CTA stays hidden when Extensions flag is off");
+}
+
+#[test]
+fn feature_flags_enable_extensions_ai_connections_and_themecraft_sync() {
+    use artcraft_launcher_core::protocol::FeatureFlags;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(4);
+    if let Some(ui) = h.state_mut().as_mut() {
+        ui.set_feature_flags(FeatureFlags { extensions: true, ai_connections: true, themecraft_sync: true });
+    }
+    h.run_steps(4);
+
+    // Extensions tab and Community CTA are visible when enabled.
+    h.get_by_label("Extensions");
+    h.get_by_label("Community").click();
+    h.run_steps(4);
+    h.get_by_label("Open Extensions");
+
+    // Wide Settings shows AI agents, AI connections, Extensions, and the Theme dropdown in Appearance.
+    h.get_by_label("Settings").click();
+    h.run_steps(6);
+    h.get_by_label("AI agents");
+    assert_eq!(h.query_all_by_label("Extensions").count(), 2, "Extensions appears in both Top Bar and Settings sidebar");
+    h.get_by_label("AI connections").click();
+    h.run_steps(4);
+    h.get_by_label("AI provider connections are not configurable in this build yet.");
+
+    h.get_by_label("Appearance").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Theme");
+    h.get_by_label("Open Extensions");
 }
 
 #[test]

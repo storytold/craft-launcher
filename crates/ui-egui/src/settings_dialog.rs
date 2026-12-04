@@ -21,6 +21,7 @@ pub(crate) enum Category {
     Appearance,
     Storage,
     Agents,
+    AiConnections,
     Fonts,
     Extensions,
     Advanced,
@@ -34,6 +35,7 @@ impl Category {
             Self::Appearance => tl!("Appearance"),
             Self::Storage => tl!("Storage"),
             Self::Agents => tl!("AI agents"),
+            Self::AiConnections => tl!("AI connections"),
             Self::Fonts => tl!("Fonts"),
             Self::Extensions => tl!("Extensions"),
             Self::Advanced => tl!("Advanced"),
@@ -165,8 +167,22 @@ impl LauncherUi {
         close
     }
 
+    fn settings_category_visible(&self, section: Category) -> bool {
+        use Category::*;
+        match section {
+            General | Updates | Appearance => true,
+            Storage | Fonts | Advanced => self.caps.manage_apps,
+            Agents => self.caps.manage_apps && self.mcp_agents.flag_on,
+            AiConnections => self.caps.manage_apps && self.flags.ai_connections,
+            Extensions => self.flags.extensions,
+        }
+    }
+
     pub(crate) fn settings_categories(&mut self, ui: &mut Ui, host: &mut dyn Host) -> bool {
         use Category::*;
+        if !self.settings_category_visible(self.settings_category) {
+            self.settings_category = General;
+        }
         let size = sheet::content_rect(ui.ctx()).size();
         ui.set_width(ui.available_width());
         let icon = egui::Image::new(egui::include_image!("../../../assets/ui-icons/arrow-right.svg"))
@@ -186,17 +202,15 @@ impl LauncherUi {
             ui.vertical(|ui| {
                 ui.set_width(sidebar);
                 ui.spacing_mut().item_spacing.y = 0.0;
-                for section in [General, Updates, Appearance, Storage, Agents, Fonts, Extensions, Advanced] {
-                    if (section == Agents && !self.mcp_agents.flag_on)
-                        || (matches!(section, Storage | Agents | Fonts | Advanced) && !self.caps.manage_apps)
-                    {
+                for section in [General, Updates, Appearance, Storage, Agents, AiConnections, Fonts, Extensions, Advanced] {
+                    if !self.settings_category_visible(section) {
                         continue;
                     }
                     let active = self.settings_category == section;
                     let t = Tokens::get(ui.ctx());
                     let (rect, response) = ui.allocate_exact_size(vec2(sidebar, 42.0), egui::Sense::click());
                     let fill = if active {
-                        t.selected_tab
+                        t.segment_selected
                     } else if response.hovered() {
                         t.hover
                     } else {
@@ -211,9 +225,7 @@ impl LauncherUi {
                         if active { t.ink } else { t.muted },
                     );
                     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, section.label()));
-                    if response.has_focus() {
-                        ui.painter().rect_stroke(rect.shrink(1.0), 0.0, egui::Stroke::new(1.0, t.focus), egui::StrokeKind::Inside);
-                    }
+                    crate::widgets::paint_focus(ui, &response, &t);
                     if active {
                         ui.painter().hline(response.rect.x_range(), response.rect.bottom() - 1.0, egui::Stroke::new(2.0, t.accent));
                     }
@@ -230,7 +242,7 @@ impl LauncherUi {
                     match self.settings_category {
                         General => {
                             self.settings_language(ui);
-                            ui.checkbox(&mut self.settings.hide_community_apps, tl!("Hide community apps"));
+                            ui.add(crate::toggle::Toggle::new(&mut self.settings.hide_community_apps, tl!("Hide community apps")));
                             self.settings_background(ui, host);
                             self.settings_community(ui);
                         }
@@ -243,6 +255,9 @@ impl LauncherUi {
                         }
                         Storage => self.settings_install(ui, host),
                         Agents => self.settings_agents(ui),
+                        AiConnections => sheet::panel(ui, tl!("AI connections"), |ui| {
+                            note(ui, tl!("AI provider connections are not configurable in this build yet."));
+                        }),
                         Fonts => {
                             #[cfg(not(target_arch = "wasm32"))]
                             self.settings_fonts(ui);
@@ -330,7 +345,7 @@ impl LauncherUi {
                                     ui.painter().rect(rect, 0.0, fill, t.hairline(), egui::StrokeKind::Inside);
                                 }
                             });
-                            if widgets::button(ui, tl!("Open Extensions"), Kind::Secondary, ui.available_width()).clicked() {
+                            if self.flags.extensions && widgets::button(ui, tl!("Open Extensions"), Kind::Secondary, ui.available_width()).clicked() {
                                 self.extensions.browse_themes();
                                 self.dialog = None;
                                 self.set_page(crate::Page::Extensions);
@@ -451,14 +466,14 @@ impl LauncherUi {
             });
             self.settings.check_every = every;
             if self.caps.manage_apps
-                && ui.checkbox(&mut self.settings.auto_update, tl!("Automatically download and install updates")).changed()
+                && ui.add(crate::toggle::Toggle::new(&mut self.settings.auto_update, tl!("Automatically download and install updates"))).changed()
                 && self.settings.auto_update
             {
                 self.trigger_auto_updates();
             }
             // Linux always batches (`Settings::updates_batched`), so there is nothing to choose.
             if self.caps.manage_apps && !cfg!(target_os = "linux") {
-                ui.checkbox(&mut self.settings.batch_updates, tl!("Ask for permission once when updating all apps"));
+                ui.add(crate::toggle::Toggle::new(&mut self.settings.batch_updates, tl!("Ask for permission once when updating all apps")));
                 let mut at_once = self.settings.simultaneous_downloads.min(4);
                 let no_limit = tl!("No limit").to_string();
                 row(ui, tl!("Simultaneous downloads"), 150.0, &mut |ui, label| {
@@ -477,8 +492,8 @@ impl LauncherUi {
                 self.settings.simultaneous_downloads = at_once;
                 note(ui, tl!("Downloads running together share your connection, so each one is slower."));
             }
-            ui.checkbox(&mut self.settings.notify, tl!("Notify me when an installed app has an update"));
-            ui.checkbox(&mut self.settings.prereleases, tl!("Include pre-releases (betas and release candidates)"));
+            ui.add(crate::toggle::Toggle::new(&mut self.settings.notify, tl!("Notify me when an installed app has an update")));
+            ui.add(crate::toggle::Toggle::new(&mut self.settings.prereleases, tl!("Include pre-releases (betas and release candidates)")));
             note(ui, tl!("Betas and release candidates can replace your stable installation."));
             row(ui, tl!("Launcher version"), 200.0, &mut |ui, label| {
                 self.version_combo(ui, launcher_id, &artcraft_launcher_core::catalog::LAUNCHER, 200.0, label);
@@ -496,8 +511,8 @@ impl LauncherUi {
             // already on can still be turned off.
             let available = self.nightly.available();
             let interactive = available || enabled;
-            let checkbox = egui::Checkbox::new(&mut enabled, tl!("Discover nightly builds (Developer Builds page)"));
-            let response = ui.add_enabled(interactive, checkbox);
+            let switch = crate::toggle::Toggle::new(&mut enabled, tl!("Discover nightly builds (Developer Builds page)"));
+            let response = ui.add_enabled(interactive, switch);
             if !available {
                 note(ui, tl!("Developer builds aren't available on this platform yet."));
             }
@@ -624,7 +639,7 @@ impl LauncherUi {
         sheet::panel(ui, tl!("Fonts"), |ui| {
             let now = ui.input(|i| i.time);
             let mut allowed = self.fonts.downloads_allowed(now);
-            if ui.checkbox(&mut allowed, tl!("Allow font downloads")).changed()
+            if ui.add(crate::toggle::Toggle::new(&mut allowed, tl!("Allow font downloads"))).changed()
                 && let Err(e) = self.fonts.set_downloads_allowed(allowed)
             {
                 self.toast_from_ui(fmt(tl!("Couldn't change the font download setting: {e}"), &[("e", &e)]), true);
@@ -654,18 +669,21 @@ impl LauncherUi {
         }
         sheet::panel(ui, tl!("Running in the background"), |ui| {
             if host.has_tray() {
-                ui.checkbox(&mut self.settings.close_to_tray, tl!("Keep running in the tray when the window is closed"));
+                ui.add(crate::toggle::Toggle::new(&mut self.settings.close_to_tray, tl!("Keep running in the tray when the window is closed")));
             }
             if host.has_desktops() {
-                ui.checkbox(&mut self.settings.show_on_current_desktop, tl!("Show the window on the current desktop")).on_hover_text(tl!(
+                ui.add(crate::toggle::Toggle::new(&mut self.settings.show_on_current_desktop, tl!("Show the window on the current desktop"))).on_hover_text(tl!(
                     "When on, opening the launcher from the menu bar brings its window to the desktop you're on. When off, macOS switches you to the desktop the window was on."
                 ));
                 ui.add_enabled_ui(host.has_tray() && self.settings.close_to_tray, |ui| {
-                    ui.checkbox(&mut self.settings.hide_from_dock_when_hidden, tl!("Hide ArtCraft Launcher from the Dock while in the background"));
+                    ui.add(crate::toggle::Toggle::new(
+                        &mut self.settings.hide_from_dock_when_hidden,
+                        tl!("Hide ArtCraft Launcher from the Dock while in the background"),
+                    ));
                 });
             }
             if let Some(mut on) = host.login_item()
-                && ui.checkbox(&mut on, tl!("Start ArtCraft Launcher when I log in")).changed()
+                && ui.add(crate::toggle::Toggle::new(&mut on, tl!("Start ArtCraft Launcher when I log in"))).changed()
                 && let Err(e) = host.set_login_item(on)
             {
                 self.toast_from_ui(fmt(tl!("Couldn't change the login item: {e}"), &[("e", &e)]), true);
@@ -760,8 +778,19 @@ impl LauncherUi {
                 appearance_row(ui, tl!("Mode"), tl!("Follow the system or choose a mode."), |ui, _| {
                     widgets::cells(ui, &mut theme_choice, &modes);
                 });
-                appearance_row(ui, tl!("Theme"), tl!("Launcher color palette."), |ui, _| {
-                    ui.label("ArtCraft");
+                appearance_row(ui, tl!("Theme"), tl!("Launcher color palette."), |ui, label| {
+                    if self.flags.themecraft_sync {
+                        let mut selected = "ArtCraft";
+                        egui::ComboBox::from_id_salt("appearance-theme")
+                            .selected_text(selected)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut selected, "ArtCraft", "ArtCraft");
+                            })
+                            .response
+                            .labelled_by(label);
+                    } else {
+                        ui.label("ArtCraft");
+                    }
                 });
                 appearance_row(ui, tl!("Density"), tl!("Comfortable gives controls more room."), |ui, _| {
                     widgets::cells(
@@ -796,7 +825,7 @@ impl LauncherUi {
                 ui.horizontal(|ui| widgets::cells(ui, &mut theme_choice, &modes));
                 ui.label(tl!("Icon size"));
                 ui.horizontal_wrapped(icon_sizes);
-                ui.checkbox(&mut self.settings.hide_community_apps, tl!("Hide community apps"));
+                ui.add(crate::toggle::Toggle::new(&mut self.settings.hide_community_apps, tl!("Hide community apps")));
             });
         }
         if self.settings.text_scale_pct != previous_scale {
@@ -824,7 +853,7 @@ impl LauncherUi {
                 return;
             }
             let mut on = agents.enabled;
-            if ui.checkbox(&mut on, tl!("Let AI agents use Craft apps")).changed() {
+            if ui.add(crate::toggle::Toggle::new(&mut on, tl!("Let AI agents use Craft apps"))).changed() {
                 self.act_command(Command::McpSetAgents { enabled: on });
             }
             note(

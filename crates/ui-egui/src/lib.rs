@@ -46,6 +46,7 @@ pub mod settings;
 mod settings_dialog;
 mod sheet;
 pub mod theme;
+mod toggle;
 mod versions;
 mod views;
 mod widgets;

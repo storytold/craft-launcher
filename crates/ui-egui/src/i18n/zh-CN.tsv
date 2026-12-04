@@ -658,6 +658,9 @@ stencilcraft	Vinyl, stencil and laser cut studio	贴纸、镂空模板与激光�
 	{count} extensions	{count} extensions
 	By {name}	由 {name} 提供
 	Current Version	已安装版本
+	Search apps, fonts	Search apps, fonts
+	AI connections	AI connections
+	AI provider connections are not configurable in this build yet.	AI provider connections are not configurable in this build yet.
 	Release	Release
 	App size	App size
 	Beta	Beta
