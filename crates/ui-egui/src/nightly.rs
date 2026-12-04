@@ -50,6 +50,11 @@ fn nightly_build_label(version: &str) -> Option<String> {
 
 /// What a card's bottom row shows: the build line, its full version for hover, and which
 /// actions apply.
+/// Egui memory keys for lining up a grid row's footers: the tallest identity block the row had last
+/// frame (`FLOOR`, which each card pads to) and the tallest seen so far this frame (`SEEN`).
+const IDENTITY_FLOOR: &str = "nightly-identity-floor";
+const IDENTITY_SEEN: &str = "nightly-identity-seen";
+
 struct Footer {
     meta: String,
     full: Option<String>,
@@ -923,7 +928,14 @@ impl LauncherUi {
             let content_spacing = ui.spacing().item_spacing;
             ui.spacing_mut().item_spacing.y = layout.gap;
             let frame = egui::Frame::new().fill(tokens.surface).stroke(tokens.hairline()).inner_margin(egui::Margin::symmetric(20, 24));
-            for row in visible.chunks(columns) {
+            for (index, row) in visible.chunks(columns).enumerate() {
+                // Last frame's tallest identity block in this row: the floor every card pads to.
+                let row_key = ui.scope_id().with(("nightly-identity-row", index));
+                let floor = ui.ctx().data(|d| d.get_temp::<f32>(row_key)).unwrap_or(0.0);
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(egui::Id::unique(IDENTITY_FLOOR), floor);
+                    d.insert_temp(egui::Id::unique(IDENTITY_SEEN), 0.0_f32);
+                });
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = layout.gap;
                     let mut frames = Vec::with_capacity(row.len());
@@ -947,6 +959,11 @@ impl LauncherUi {
                         card.paint(ui);
                     }
                 });
+                let seen = ui.ctx().data_mut(|d| d.remove_temp::<f32>(egui::Id::unique(IDENTITY_SEEN))).unwrap_or(0.0);
+                if (seen - floor).abs() > 0.5 {
+                    ui.ctx().data_mut(|d| d.insert_temp(row_key, seen));
+                    ui.ctx().request_repaint();
+                }
             }
         });
     }
@@ -1042,9 +1059,10 @@ impl LauncherUi {
                 self.nightly_footer(ui, entry, &footer, tokens, true);
             });
         } else {
-            // Identity block: icon, two-tone name, tagline, publisher. Its height is fixed to the
-            // icon so every card's bottom row lines up across a row, whatever the tagline length.
-            ui.horizontal_top(|ui| {
+            // Identity block: icon, two-tone name, tagline, publisher. It is padded to the tallest
+            // identity in its row (measured last frame, see `IDENTITY_FLOOR`), so every card's
+            // footer lines up across the row and no card keeps empty space below its buttons.
+            let identity = ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 18.0;
                 crate::icons::nightly_icon(ui, entry.app.id, entry.app.name, icon_size);
                 ui.vertical(|ui| {
@@ -1055,7 +1073,13 @@ impl LauncherUi {
                     ui.add(egui::Label::new(crate::card_parts::byline(entry.app.publisher, None, tokens)).selectable(false).truncate());
                 });
             });
-            ui.add_space(14.0);
+            let height = identity.response.rect.height();
+            let floor = ui.ctx().data_mut(|d| {
+                let seen = d.get_temp_mut_or_default::<f32>(egui::Id::unique(IDENTITY_SEEN));
+                *seen = seen.max(height);
+                d.get_temp::<f32>(egui::Id::unique(IDENTITY_FLOOR)).unwrap_or(0.0)
+            });
+            ui.add_space((floor - height).max(0.0) + 14.0);
             self.nightly_footer(ui, entry, &footer, tokens, false);
         }
         if blocked {
@@ -1094,7 +1118,9 @@ impl LauncherUi {
                 let count = labels.iter().flatten().count();
                 let buttons = labels.iter().flatten().map(|label| button_width(ui, label, 0.0) + GAP).sum::<f32>();
                 let text = ui.painter().layout_no_wrap(meta.clone(), egui::FontId::proportional(12.0), tokens.muted).size().x.ceil();
-                let width = if count == 0 { ui.available_width() } else { text.min((ui.available_width() - buttons).max(0.0)) };
+                // `floor`: buttons round their width up, so a row exactly full could spill a pixel or two
+                // past the card's edge.
+                let width = if count == 0 { ui.available_width() } else { text.min((ui.available_width() - buttons - 2.0).floor().max(0.0)) };
                 build_line(ui, width);
                 let each = (ui.available_width() - GAP * count.saturating_sub(1) as f32) / count.max(1) as f32;
                 self.nightly_actions(ui, entry, offer_install, installed, install_label, each);
@@ -3217,6 +3243,36 @@ mod polish_tests {
         assert!(line.right() <= update.left() && update.left() - line.right() <= 13.0, "no gap after the build line: {line:?} / {update:?}");
         assert!(update.right() < open.left(), "Update, then Open: {update:?} / {open:?}");
         assert!((update.width() - open.width()).abs() <= 1.0, "an even split: {update:?} / {open:?}");
+    }
+
+    #[test]
+    fn every_card_in_a_row_puts_its_footer_at_the_same_height() {
+        // Taglines of one and two lines, and a badge, sit side by side; their footers still line up.
+        let card = Card { installed: None, installable: Some(true), ..current() };
+        for width in [1705.0, 1180.0] {
+            let mut harness = page(width, ThemeChoice::Dark, card.clone(), Rc::default());
+            let nightly = &mut harness.state_mut().as_mut().unwrap().nightly;
+            let status = nightly.statuses.get("photocraft").cloned().unwrap();
+            for entry in &mut nightly.entries {
+                entry.detected = true;
+                entry.latest = card.latest.clone();
+                entry.installable = Some(true);
+                nightly.statuses.insert(entry.app.id.into(), status.clone());
+            }
+            harness.run_steps(6);
+            let tops: Vec<f32> = harness.get_all_by_label("Install").map(|node| node.rect().top()).collect();
+            let mut shared = 0;
+            for (i, a) in tops.iter().enumerate() {
+                for b in &tops[i + 1..] {
+                    // Buttons less than a card apart are in the same row, and must match exactly.
+                    if (a - b).abs() < 60.0 {
+                        assert!((a - b).abs() <= 1.0, "{width}: one row, one footer height: {tops:?}");
+                        shared += 1;
+                    }
+                }
+            }
+            assert!(shared > 0, "{width}: the page has rows of several cards: {tops:?}");
+        }
     }
 
     #[test]
