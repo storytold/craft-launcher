@@ -7122,11 +7122,13 @@ fn apps_cards_not_installed_show_a_download_total_once_the_backend_sends_one() {
     with_counts.push(Event::DownloadCount { app: "photocraft".into(), total: 2_750_000 });
     with_counts.push(Event::DownloadCount { app: "cadcraft".into(), total: 48_213 });
     with_counts.push(Event::DownloadCount { app: "vectorcraft".into(), total: 1 });
+    with_counts.push(Event::DownloadCount { app: "mailcraft".into(), total: 3_400 });
     let (mut harness, _) = harness_with(with_counts, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
     harness.run_steps(4);
     // Cards not installed show the total in their byline; PhotoCraft is installed, so it doesn't.
     harness.get_by_label_contains("48k downloads");
     harness.get_by_label_contains("1 download");
+    harness.get_by_label_contains("3.4k downloads"); // A community app's card, not installed.
     assert!(harness.query_by_label_contains("1 downloads").is_none(), "one download reads in the singular");
     assert!(harness.query_by_label_contains("M downloads").is_none(), "an installed app's card leaves the total out");
 }

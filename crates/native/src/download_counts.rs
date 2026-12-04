@@ -89,12 +89,17 @@ pub(crate) fn run(
             emit(app, total);
         }
     }
+    // Longest-waiting first, never-asked before all: a pass the budget cuts short must not always
+    // spend itself on the catalog's first apps, or the community apps listed last would never get
+    // a total (Jeremy, 04/12). The sort is stable, so ties keep the catalog's order.
+    let mut due: Vec<_> = apps
+        .iter()
+        .map(|(app, repo)| (app, repo, cache.repos.get(repo).copied().unwrap_or_default()))
+        .filter(|(_, _, saved)| stale(saved.asked_at, now))
+        .collect();
+    due.sort_by_key(|(_, _, saved)| saved.asked_at);
     let mut changed = false;
-    for (app, repo) in apps {
-        let saved = cache.repos.get(repo).copied().unwrap_or_default();
-        if !stale(saved.asked_at, now) {
-            continue;
-        }
+    for (app, repo, saved) in due {
         let outcome = total(repo, &mut fetch);
         let total = match outcome {
             Outcome::Hold => break,
@@ -199,6 +204,23 @@ mod tests {
         assert_eq!(shown, vec![("a".to_string(), 4)]);
         let (asked, _) = pass(&path, &list, NOW + 60, |_| Ok(page(1, 4)));
         assert_eq!(asked.len(), 2, "b and c are asked next time, a stays saved");
+    }
+
+    #[test]
+    fn a_pass_cut_short_asks_the_longest_waiting_repos_first_next_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("counts.json");
+        let list = apps(&[("a", "o/a"), ("b", "o/b"), ("community", "c/c")]);
+        let refuse_c = |url: &str| Ok(if url.contains("/c/c/") { Fetched::OverBudget { until: NOW + 60 } } else { page(1, 4) });
+        let (asked, _) = pass(&path, &list, NOW, refuse_c);
+        assert_eq!(asked.len(), 3, "the budget runs out on the last app");
+        // A day on, every repo is due again, and the budget again allows only one request.
+        let one = std::cell::Cell::new(true);
+        let (asked, shown) = pass(&path, &list, NOW + FRESH_FOR, |_| {
+            Ok(if one.replace(false) { page(1, 7) } else { Fetched::OverBudget { until: NOW + FRESH_FOR + 60 } })
+        });
+        assert!(asked[0].contains("/c/c/"), "the never-counted repo goes first: {asked:?}");
+        assert!(shown.contains(&("community".to_string(), 7)), "{shown:?}");
     }
 
     #[test]
