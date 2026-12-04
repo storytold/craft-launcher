@@ -330,7 +330,10 @@ impl FontsTab {
             self.grid.show(ui, &self.catalog, &self.installer, settings);
             return;
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.grid.view_switch(ui));
+        // One control-height row: a bare right-to-left layout centres in the full page height and
+        // pushes the table below the window.
+        let row = egui::vec2(ui.available_width(), crate::theme::CONTROL_H);
+        ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| self.grid.view_switch(ui));
         if !self.grid.full_library {
             ui.ctx().request_repaint();
             return;
