@@ -1,4 +1,4 @@
-//! Lifetime download totals for the Apps and Nightly cards (#1803, Jeremy 04/12/2026).
+//! Lifetime download totals for Apps cards of apps not yet installed (#1803, Jeremy 04/12/2026).
 //!
 //! Rate-limit design. Each total costs one GitHub API request per hundred releases of the app's
 //! own repo, so it is the cheapest data the launcher asks for and the least urgent:
