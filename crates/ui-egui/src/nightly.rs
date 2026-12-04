@@ -57,11 +57,13 @@ struct Footer {
     installed: bool,
 }
 
-/// A card's bottom-left line: an optional state ("Installed"), the build, and its download size.
-fn build_meta(state: Option<&str>, version: Option<&str>, size: Option<u64>) -> String {
+/// A card's bottom-left line: an optional state ("Installed"), the build, its download size, and the
+/// app's lifetime download total once it is known.
+fn build_meta(state: Option<&str>, version: Option<&str>, size: Option<u64>, downloads: Option<u64>) -> String {
     let build = version.map(|v| nightly_build_label(v).unwrap_or_else(|| v.to_owned()));
     let size = size.filter(|size| *size > 0).map(crate::widgets::human_bytes);
-    state.map(str::to_owned).into_iter().chain(build).chain(size).collect::<Vec<_>>().join(" · ")
+    let downloads = downloads.map(crate::card_parts::downloads_text);
+    state.map(str::to_owned).into_iter().chain(build).chain(size).chain(downloads).collect::<Vec<_>>().join(" · ")
 }
 
 fn nightly_release_version(entry: &AppEntry) -> Option<String> {
@@ -1013,7 +1015,9 @@ impl LauncherUi {
             None => (None, None),
         };
         let size = shown.filter(|_| !installed || candidate.is_some()).and_then(|_| self.nightly_download_size(entry));
-        let footer = Footer { meta: build_meta(state, shown, size), full: shown.map(str::to_owned), can_install, installed };
+        // The total belongs to the app's own repo, which the Apps page's entry carries.
+        let downloads = self.entry(entry.app.id).and_then(|stable| stable.downloads);
+        let footer = Footer { meta: build_meta(state, shown, size, downloads), full: shown.map(str::to_owned), can_install, installed };
         let nightly_only = self.entry(entry.app.id).is_some_and(|stable| self.is_nightly_only(stable));
         let name = |ui: &mut Ui, size: f32| {
             ui.horizontal_wrapped(|ui| {
@@ -1048,7 +1052,7 @@ impl LauncherUi {
                     ui.spacing_mut().item_spacing.y = 6.0;
                     name(ui, 17.0);
                     crate::card_parts::blurb(ui, tagline, tokens.muted, 2);
-                    ui.add(egui::Label::new(crate::card_parts::byline(entry.app.publisher, tokens)).selectable(false).truncate());
+                    ui.add(egui::Label::new(crate::card_parts::byline(entry.app.publisher, None, tokens)).selectable(false).truncate());
                 });
             });
             ui.add_space(14.0);
@@ -1503,7 +1507,7 @@ mod build_date_tests {
         let label = nightly_build_label(VERSION).unwrap();
         assert!(label.starts_with("Build ace4bfc ·") && label.contains("2026"), "{label}");
         // An unrecognised tag is still shown, whole, rather than dropped.
-        assert!(build_meta(Some("Installed"), Some("v1.2.3"), Some(0)).ends_with("v1.2.3"));
+        assert!(build_meta(Some("Installed"), Some("v1.2.3"), Some(0), None).ends_with("v1.2.3"));
     }
     #[test]
     fn build_day_comes_from_the_tag_not_publication_or_a_stale_parsed_version() {
@@ -1736,6 +1740,17 @@ mod layout_tests {
         harness.key_press(egui::Key::Space);
         harness.run_steps(3);
         assert!(!harness.state().as_ref().unwrap().settings.nightly_enabled);
+    }
+
+    #[test]
+    fn the_build_line_ends_with_the_apps_download_total_once_it_is_known() {
+        let mut harness = page(1180.0);
+        assert!(harness.query_by_label_contains("downloads").is_none(), "nothing shows before a total is known");
+        harness.state_mut().as_mut().unwrap().entries.iter_mut().find(|e| e.app.id == "photocraft").unwrap().downloads = Some(1_250_000);
+        harness.run_steps(3);
+        let line = harness.get_by_label_contains("Build ace4bfc");
+        let text = line.accesskit_node().value().unwrap_or_default();
+        assert!(text.ends_with(" · 1.2M downloads"), "the total reads last on the build line: {text}");
     }
 }
 

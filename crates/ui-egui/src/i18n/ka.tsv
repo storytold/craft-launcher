@@ -323,6 +323,7 @@ filter	Installed	დაინსტალირებული
 
 # Plural forms for Georgian (one|other; a noun after a numeral stays singular, so both forms match)
 @plural	{n} app|{n} apps	{n} აპლიკაცია|{n} აპლიკაცია
+@plural	{count} download|{count} downloads	{count} ჩამოტვირთვა|{count} ჩამოტვირთვა
 @plural	{n} min ago|{n} min ago	{n} წუთის წინ|{n} წუთის წინ
 @plural	{n} h ago|{n} h ago	{n} საათის წინ|{n} საათის წინ
 @plural	{n} day ago|{n} days ago	{n} დღის წინ|{n} დღის წინ

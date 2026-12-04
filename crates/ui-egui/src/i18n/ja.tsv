@@ -322,6 +322,7 @@ filter	Installed	インストール済み
 
 # Plural forms for Japanese (one form: Japanese nouns don't inflect for number)
 @plural	{n} app|{n} apps	{n} 個のアプリ
+@plural	{count} download|{count} downloads	{count} ダウンロード
 @plural	{n} min ago|{n} min ago	{n} 分前
 @plural	{n} h ago|{n} h ago	{n} 時間前
 @plural	{n} day ago|{n} days ago	{n} 日前

@@ -304,6 +304,7 @@ filter	Installed	Installiert
 
 # Plural forms for German (one|other)
 @plural	{n} app|{n} apps	{n} App|{n} Apps
+@plural	{count} download|{count} downloads	{count} Download|{count} Downloads
 @plural	{n} min ago|{n} min ago	vor {n} Min.|vor {n} Min.
 @plural	{n} h ago|{n} h ago	vor {n} Std.|vor {n} Std.
 @plural	{n} day ago|{n} days ago	vor {n} Tag|vor {n} Tagen

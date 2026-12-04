@@ -1,0 +1,231 @@
+//! Lifetime download totals for the Apps and Nightly cards (#1803, Jeremy 04/12/2026).
+//!
+//! Rate-limit design. Each total costs one GitHub API request per hundred releases of the app's
+//! own repo, so it is the cheapest data the launcher asks for and the least urgent:
+//! - A saved total stands for a day ([`FRESH_FOR`]); within that day GitHub is never asked again
+//!   about that repo, restarts included (the totals live in `download-counts.json`).
+//! - Every request goes through the GitHub budget at [`Priority::Stats`], the lowest priority, which
+//!   keeps back more requests than any other kind. Update checks therefore always get their share.
+//! - The first refusal ends the pass: an over-budget answer, GitHub's own rate limit, or an
+//!   unreachable network. The rest wait for the next pass instead of queueing up.
+//! - A repo that answered badly is not asked again for a day either, so a renamed or private repo
+//!   can't spend a request on every pass.
+//! - Passes never overlap ([`Pass`]), and the desktop backend starts one only after an update check
+//!   has finished, so counts never compete with the check that started them.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use artcraft_launcher_core::download_counts::{MAX_PAGES, page_total, page_url, stale};
+use serde::{Deserialize, Serialize};
+
+use crate::http::Fetched;
+
+#[cfg(doc)]
+use artcraft_launcher_core::{download_counts::FRESH_FOR, release::Priority};
+
+/// One repo's saved answer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Saved {
+    /// When GitHub was last asked (Unix seconds), answered or not.
+    asked_at: i64,
+    /// The last total GitHub gave, kept when a later ask failed.
+    total: Option<u64>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct CacheFile {
+    repos: BTreeMap<String, Saved>,
+}
+
+/// What asking about one repo came to.
+#[derive(Debug, PartialEq, Eq)]
+enum Outcome {
+    Total(u64),
+    /// GitHub, or the launcher's own budget, said "not now", or the network is gone: stop the pass.
+    Hold,
+    /// This repo couldn't be counted; the others still can.
+    Failed(String),
+}
+
+/// Adds up every page of `repo`'s release list through `fetch`.
+fn total(repo: &str, fetch: &mut impl FnMut(&str) -> Result<Fetched, String>) -> Outcome {
+    let mut sum = 0u64;
+    for page in 1..=MAX_PAGES {
+        match fetch(&page_url(repo, page)) {
+            Ok(Fetched::Body { text, .. }) => match page_total(&text) {
+                Ok((part, full)) => {
+                    sum = sum.saturating_add(part);
+                    if !full {
+                        return Outcome::Total(sum);
+                    }
+                }
+                Err(why) => return Outcome::Failed(why),
+            },
+            Ok(Fetched::RateLimited { .. } | Fetched::OverBudget { .. }) => return Outcome::Hold,
+            Ok(Fetched::NotFound) => return Outcome::Failed(format!("{repo} isn't on GitHub")),
+            Ok(Fetched::NotModified) => return Outcome::Failed("GitHub said nothing changed to a request that named no version".into()),
+            Err(why) if crate::http::is_unreachable(&why) => return Outcome::Hold,
+            Err(why) => return Outcome::Failed(why),
+        }
+    }
+    // shortcut: past MAX_PAGES (a thousand releases) the rest go uncounted, so the total is a floor;
+    // read further only if an app ever publishes that many.
+    Outcome::Total(sum)
+}
+
+/// One pass over `apps` (app id, repo): every saved total is reported at once through `emit`, then
+/// each repo whose total is older than a day is asked again until GitHub or the budget says no.
+pub(crate) fn run(
+    path: &Path,
+    apps: &[(String, String)],
+    now: i64,
+    mut fetch: impl FnMut(&str) -> Result<Fetched, String>,
+    mut emit: impl FnMut(&str, u64),
+) {
+    let mut cache: CacheFile = std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+    for (app, repo) in apps {
+        if let Some(total) = cache.repos.get(repo).and_then(|saved| saved.total) {
+            emit(app, total);
+        }
+    }
+    let mut changed = false;
+    for (app, repo) in apps {
+        let saved = cache.repos.get(repo).copied().unwrap_or_default();
+        if !stale(saved.asked_at, now) {
+            continue;
+        }
+        let outcome = total(repo, &mut fetch);
+        let total = match outcome {
+            Outcome::Hold => break,
+            Outcome::Total(total) => {
+                emit(app, total);
+                Some(total)
+            }
+            Outcome::Failed(why) => {
+                log::info!("download count for {repo}: {why}");
+                saved.total
+            }
+        };
+        cache.repos.insert(repo.clone(), Saved { asked_at: now, total });
+        changed = true;
+    }
+    if changed {
+        match serde_json::to_vec(&cache) {
+            Ok(bytes) => {
+                if let Err(e) = crate::paths::write_atomic(path, &bytes) {
+                    log::warn!("download counts: {e}");
+                }
+            }
+            Err(e) => log::warn!("download counts: {e}"),
+        }
+    }
+}
+
+/// Marks a pass as running; a second pass started meanwhile does nothing.
+pub(crate) struct Pass<'a>(&'a std::sync::atomic::AtomicBool);
+
+impl<'a> Pass<'a> {
+    pub(crate) fn start(flag: &'a std::sync::atomic::AtomicBool) -> Option<Self> {
+        (!flag.swap(true, std::sync::atomic::Ordering::SeqCst)).then_some(Self(flag))
+    }
+}
+
+impl Drop for Pass<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use artcraft_launcher_core::download_counts::{FRESH_FOR, PAGE};
+    use std::cell::RefCell;
+
+    const NOW: i64 = 1_800_000_000;
+
+    fn page(releases: usize, each: u64) -> Fetched {
+        let row = format!(r#"{{"assets":[{{"download_count":{each}}}]}}"#);
+        Fetched::Body { text: format!("[{}]", vec![row; releases].join(",")), etag: None }
+    }
+
+    fn apps(list: &[(&str, &str)]) -> Vec<(String, String)> {
+        list.iter().map(|(a, r)| (a.to_string(), r.to_string())).collect()
+    }
+
+    fn pass(path: &Path, apps: &[(String, String)], now: i64, answer: impl Fn(&str) -> Result<Fetched, String>) -> (Vec<String>, Vec<(String, u64)>) {
+        let asked = RefCell::new(Vec::new());
+        let mut shown = Vec::new();
+        run(
+            path,
+            apps,
+            now,
+            |url| {
+                asked.borrow_mut().push(url.to_string());
+                answer(url)
+            },
+            |app, total| shown.push((app.to_string(), total)),
+        );
+        (asked.into_inner(), shown)
+    }
+
+    #[test]
+    fn every_page_of_a_repo_is_added_up_and_the_total_is_kept_for_a_day() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("counts.json");
+        let list = apps(&[("photocraft", "storytold/photocraft")]);
+        let answer = |url: &str| Ok(if url.contains("page=2") { page(3, 10) } else { page(PAGE, 1) });
+        let (asked, shown) = pass(&path, &list, NOW, answer);
+        assert_eq!(asked.len(), 2, "a full first page leads to a second");
+        assert_eq!(shown, vec![("photocraft".to_string(), PAGE as u64 + 30)]);
+
+        let (asked, shown) = pass(&path, &list, NOW + FRESH_FOR - 1, answer);
+        assert!(asked.is_empty(), "within a day GitHub isn't asked again");
+        assert_eq!(shown, vec![("photocraft".to_string(), PAGE as u64 + 30)], "the saved total still shows");
+
+        let (asked, _) = pass(&path, &list, NOW + FRESH_FOR, answer);
+        assert!(!asked.is_empty(), "after a day it is asked again");
+    }
+
+    #[test]
+    fn the_first_refusal_ends_the_pass_and_the_rest_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("counts.json");
+        let list = apps(&[("a", "o/a"), ("b", "o/b"), ("c", "o/c")]);
+        let (asked, shown) =
+            pass(&path, &list, NOW, |url| Ok(if url.contains("/o/b/") { Fetched::OverBudget { until: NOW + 60 } } else { page(1, 4) }));
+        assert_eq!(asked.len(), 2, "c waits for the next pass");
+        assert_eq!(shown, vec![("a".to_string(), 4)]);
+        let (asked, _) = pass(&path, &list, NOW + 60, |_| Ok(page(1, 4)));
+        assert_eq!(asked.len(), 2, "b and c are asked next time, a stays saved");
+    }
+
+    #[test]
+    fn a_repo_that_fails_keeps_its_last_total_and_waits_a_day() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("counts.json");
+        let list = apps(&[("a", "o/a")]);
+        pass(&path, &list, NOW, |_| Ok(page(1, 9)));
+        let (_, shown) = pass(&path, &list, NOW + FRESH_FOR, |_| Ok(Fetched::NotFound));
+        assert_eq!(shown, vec![("a".to_string(), 9)], "the old total still shows");
+        let (asked, _) = pass(&path, &list, NOW + FRESH_FOR + 60, |_| Ok(page(1, 9)));
+        assert!(asked.is_empty(), "a failed repo isn't asked again on every pass");
+    }
+
+    #[test]
+    fn an_unreachable_network_holds_like_a_rate_limit() {
+        let mut fetch = |_: &str| Err(format!("{} GitHub (offline)", crate::http::UNREACHABLE));
+        assert_eq!(total("o/a", &mut fetch), Outcome::Hold);
+    }
+
+    #[test]
+    fn a_second_pass_does_not_start_while_one_runs() {
+        let flag = std::sync::atomic::AtomicBool::new(false);
+        let first = Pass::start(&flag);
+        assert!(first.is_some());
+        assert!(Pass::start(&flag).is_none());
+        drop(first);
+        assert!(Pass::start(&flag).is_some());
+    }
+}

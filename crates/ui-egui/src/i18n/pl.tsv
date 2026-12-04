@@ -321,6 +321,7 @@ filter	Installed	Zainstalowane
 
 # Plural forms for Polish (one|few|many)
 @plural	{n} app|{n} apps	{n} aplikacja|{n} aplikacje|{n} aplikacji
+@plural	{count} download|{count} downloads	{count} pobranie|{count} pobrania|{count} pobrań
 @plural	{n} min ago|{n} min ago	{n} min temu|{n} min temu|{n} min temu
 @plural	{n} h ago|{n} h ago	{n} godz. temu|{n} godz. temu|{n} godz. temu
 @plural	{n} day ago|{n} days ago	{n} dzień temu|{n} dni temu|{n} dni temu

@@ -13,6 +13,7 @@ pub mod backend;
 mod claude_desktop;
 pub mod desktop_entry;
 pub mod detect;
+mod download_counts;
 pub mod downloads;
 pub mod feed_throttle;
 pub mod flags;

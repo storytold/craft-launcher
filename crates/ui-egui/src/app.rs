@@ -862,6 +862,12 @@ impl LauncherUi {
                 self.version_lists.insert(app, result);
                 false
             }
+            Event::DownloadCount { app, total } => {
+                if let Some(e) = self.entry_mut(&app) {
+                    e.downloads = Some(total);
+                }
+                true
+            }
             Event::Screenshot { app, key, result } => {
                 self.pictures.insert((app, key), crate::details::Picture::from_result(result));
                 true

@@ -299,6 +299,7 @@ filter	Installed	Встановлені
 
 # Plural forms for Ukrainian (one|few|many)
 @plural	{n} app|{n} apps	{n} застосунок|{n} застосунки|{n} застосунків
+@plural	{count} download|{count} downloads	{count} завантаження|{count} завантаження|{count} завантажень
 @plural	{n} min ago|{n} min ago	{n} хвилину тому|{n} хвилини тому|{n} хвилин тому
 @plural	{n} h ago|{n} h ago	{n} годину тому|{n} години тому|{n} годин тому
 @plural	{n} day ago|{n} days ago	{n} день тому|{n} дні тому|{n} днів тому
