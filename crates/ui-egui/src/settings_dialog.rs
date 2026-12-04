@@ -251,6 +251,7 @@ impl LauncherUi {
                 });
                 if self.flags.extensions && widgets::button(ui, tl!("Open Extensions"), Kind::Secondary, ui.available_width()).clicked() {
                     self.extensions.browse_themes();
+                    self.nightly.active = false;
                     self.dialog = None;
                     self.set_page(crate::Page::Extensions);
                 }

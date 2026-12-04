@@ -243,7 +243,7 @@ fn preview_settings_are_set_in_settings() {
     assert!(h.query_all_by_label("Font preview server").next().is_none(), "the server field starts collapsed");
     assert!(h.query_all_by_label("Show font previews").next().is_some(), "the previews switch stays visible");
     // Pick the collapsing header inside the Fonts pane, not the sidebar "Advanced" category.
-    let preview_x = h.get_by_role_and_label(Role::CheckBox, "Show font previews").rect().left();
+    let preview_x = h.get_by_role_and_label(Role::Switch, "Show font previews").rect().left();
     h.get_all_by_label("Advanced")
         .find(|n| n.rect().left() >= preview_x - 8.0)
         .unwrap_or_else(|| panic!("no Font preview Advanced header"))

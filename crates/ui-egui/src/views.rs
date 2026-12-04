@@ -1419,6 +1419,14 @@ impl LauncherUi {
                                                         fmt(tl!("{name} details"), &[("name", entry.app.name)]),
                                                     )
                                                 });
+                                                if open.has_focus() {
+                                                    ui.painter().rect_stroke(
+                                                        open.rect.shrink(1.0),
+                                                        CornerRadius::ZERO,
+                                                        Stroke::new(2.0, t.accent_ink),
+                                                        egui::StrokeKind::Inside,
+                                                    );
+                                                }
                                                 if open.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                                                     self.detail_catalog_navigation = false;
                                                     self.detail = Some(id.to_string());
@@ -2064,7 +2072,9 @@ impl LauncherUi {
                 // Neighbors must be on screen under the current search/filter — catalog presence alone
                 // would let Move skip over a filtered pin with no visible change.
                 let visible: std::collections::HashSet<&str> = self.visible_ids().into_iter().collect();
-                let known = |pid: &str| visible.contains(pid);
+                let installed = self.is_installed(id);
+                let table = self.settings.view == ViewMode::Table;
+                let known = |pid: &str| visible.contains(pid) && (!table || self.is_installed(pid) == installed);
                 // Up: into the slot before the neighbour above; down: into the slot after the one below.
                 let up = self.settings.pinned_neighbor(id, -1, known);
                 let down = self.settings.pinned_neighbor(id, 1, known).map(|j| j + 1);

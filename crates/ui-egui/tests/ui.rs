@@ -6112,6 +6112,12 @@ fn feature_flags_enable_extensions_ai_connections_and_themecraft_sync() {
     h.run_steps(4);
     h.get_by_label("Open Extensions");
 
+    // Open Settings from Nightly: the Appearance CTA must return to Stable Extensions.
+    h.state_mut().as_mut().unwrap().settings.nightly_enabled = true;
+    h.run_steps(4);
+    h.get_by_label("Nightly").click();
+    h.run_steps(4);
+    h.get_by_label("Developer Builds");
     // Wide Settings shows AI agents, AI connections, Extensions, and the Theme dropdown in Appearance.
     h.get_by_label("Settings").click();
     h.run_steps(6);
@@ -6124,7 +6130,10 @@ fn feature_flags_enable_extensions_ai_connections_and_themecraft_sync() {
     h.get_by_label("Appearance").click();
     h.run_steps(4);
     h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Theme");
-    h.get_by_label("Open Extensions");
+    h.get_by_label("Open Extensions").click();
+    h.run_steps(4);
+    assert_eq!(h.state().as_ref().unwrap().page(), artcraft_launcher_ui_egui::Page::Extensions);
+    assert!(h.query_by_label("Developer Builds").is_none(), "the Nightly page must no longer be active");
 }
 
 #[test]
@@ -6370,6 +6379,27 @@ fn grouped_table_download_order_matches_display_even_with_an_uninstalled_pin() {
     let photo = h.get_by_role_and_label(egui::accesskit::Role::Label, "PhotoCraft").rect();
     let vector = h.get_by_role_and_label(egui::accesskit::Role::Label, "VectorCraft").rect();
     assert!(photo.bottom() < vector.top(), "the visible table follows the sent ordering");
+}
+
+#[test]
+fn table_pin_menu_only_moves_rows_within_the_same_section() {
+    let (mut h, _) = harness(ViewMode::Table, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1300.0, 1200.0));
+    h.run_steps(4);
+    h.state_mut().as_mut().unwrap().settings.pinned = vec!["photocraft".into(), "vectorcraft".into()];
+    h.run_steps(4);
+    h.get_by_label("More actions for PhotoCraft").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Move down").is_none(), "uninstalled pin cannot reorder installed rows");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    h.state_mut().as_mut().unwrap().settings.pin_app("wordcraft");
+    h.run_steps(4);
+    h.get_by_label("More actions for PhotoCraft").click();
+    h.run_steps(4);
+    h.get_by_label("Move down").click();
+    h.run_steps(4);
+    assert_eq!(&h.state().as_ref().unwrap().visible_ids_for_test()[..2], &["wordcraft", "photocraft"]);
 }
 
 #[test]
