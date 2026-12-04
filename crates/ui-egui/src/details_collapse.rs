@@ -77,6 +77,18 @@ impl Fold {
     }
 }
 
+/// Both headers are painted during the crossfade, but only the dominant one may take
+/// pointer or keyboard input or be exposed to assistive technology. The scroll position
+/// can remain between the two endpoints indefinitely. Apply opacity after disabling so
+/// the inactive header still paints at its intended crossfade opacity.
+fn fade_header(ui: &mut Ui, active: bool, opacity: f32) {
+    if !active {
+        ui.disable();
+        ui.ctx().accesskit_node_builder(ui.unique_id(), |node| node.set_hidden());
+    }
+    ui.set_opacity(opacity);
+}
+
 impl LauncherUi {
     /// Draws the pinned header where `fold` puts it.
     pub(crate) fn folding_header(
@@ -97,7 +109,7 @@ impl LauncherUi {
             let mut hero =
                 ui.new_child(egui::UiBuilder::new().id_salt("details-hero-full").max_rect(lifted).layout(egui::Layout::top_down(egui::Align::Min)));
             hero.set_clip_rect(clip);
-            hero.set_opacity(1.0 - fold.progress);
+            fade_header(&mut hero, fold.progress < 0.5, 1.0 - fold.progress);
             self.details_hero(&mut hero, entry, details, t, around, true);
             let measured = hero.min_rect().height();
             if (measured - fold.full).abs() > 0.5 {
@@ -109,7 +121,7 @@ impl LauncherUi {
             let mut bar =
                 ui.new_child(egui::UiBuilder::new().id_salt("details-hero-bar").max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
             bar.set_clip_rect(clip);
-            bar.set_opacity(fold.progress);
+            fade_header(&mut bar, fold.progress >= 0.5, fold.progress);
             if crate::details_wide::mockup_layout(ui.ctx()) {
                 self.wide_compact_bar(&mut bar, entry, t);
             } else {

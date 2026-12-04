@@ -4402,6 +4402,39 @@ fn scrolling_the_details_page_folds_its_header_into_a_bar_and_back() {
     assert_eq!(h.query_all_by_label_contains(headline).count(), open, "back at the top, the full header returns");
 }
 
+#[test]
+fn the_details_header_crossfade_has_only_one_active_update_button() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1600.0, 1000.0));
+    h.run_steps(8);
+    h.get_by_label("PhotoCraft details").click();
+    h.run_steps(30);
+    let frame = details_frame(&h);
+    let over_header = egui::pos2(frame.center().x, frame.top() + 60.0);
+    h.hover_at(over_header);
+    h.run_steps(2);
+    for early in [true, false] {
+        // Stop in the middle of the scroll-driven crossfade: 24 px then 48 px of the 80 px
+        // transition. Neither endpoint is reached, so both visual headers are painted.
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -24.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.run_steps(60);
+        let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft");
+        let active: Vec<_> = dialog
+            .query_all_by_role_and_label(egui::accesskit::Role::Button, "Update to 0.5.0")
+            .filter(|node| !node.accesskit_node().is_disabled())
+            .collect();
+        assert_eq!(active.len(), 1, "one actionable Update while the header crossfades");
+        let y = active[0].rect().center().y - frame.top();
+        assert_eq!(y > 80.0, early, "the dominant header owns the action: {y}");
+    }
+}
+
 /// Opens PhotoCraft's details on a wide window and scrolls until the header folds to its bar.
 fn fold_wide_details(mut h: Harness<'static, Option<LauncherUi>>) -> (Harness<'static, Option<LauncherUi>>, egui::Rect) {
     h.set_size(egui::vec2(1600.0, 1000.0));
