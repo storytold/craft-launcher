@@ -506,7 +506,7 @@ impl LauncherUi {
             ui.painter().rect_filled(area, CornerRadius::ZERO, t.surface);
             let close = Rect::from_min_size(area.right_top() + vec2(-172.0, 16.0), vec2(152.0, 36.0));
             let mut tools = ui.new_child(egui::UiBuilder::new().max_rect(close).layout(egui::Layout::left_to_right(egui::Align::Center)));
-            self.hero_top_row(&mut tools, around, t);
+            self.hero_top_row(&mut tools, around, t, false);
             let icon = Rect::from_min_size(area.min + vec2(28.0, 52.0), vec2(76.0, 76.0));
             if let Some(image) = crate::icons::app_image(ui.ctx(), entry.app.id, true) {
                 image.corner_radius(16).paint_at(ui, icon);
@@ -540,7 +540,7 @@ impl LauncherUi {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 widgets::hud(ui, tl!("App details"), t.faint);
-                self.hero_top_row(ui, around, t);
+                self.hero_top_row(ui, around, t, false);
             });
             self.hero_identity(ui, entry, details, &status, t, wide);
             ui.add_space(14.0);
@@ -555,16 +555,13 @@ impl LauncherUi {
     }
 
     /// The close button and the previous / next pair, right-aligned in the hero's top row.
-    pub(crate) fn hero_top_row(&mut self, ui: &mut Ui, around: (Option<&str>, Option<&str>), t: &Tokens) {
+    pub(crate) fn hero_top_row(&mut self, ui: &mut Ui, around: (Option<&str>, Option<&str>), t: &Tokens, folded: bool) {
         // Right to left: next, then previous, so they read as a pair before the close.
         // The wide card has the close button alone (Jeremy's mockup, 03/12): no keyboard shortcut
         // moves between apps, so the arrows stay on narrower cards.
         let around = if crate::details_wide::mockup_layout(ui.ctx()) { (None, None) } else { around };
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if widgets::glyph_button(ui, Glyph::Close, tl!("Close (Esc)")).clicked() {
-                self.detail = None;
-                self.detail_catalog_navigation = false;
-            }
+            self.details_close(ui, folded);
             if let (_, Some(next)) = around
                 && step_button(ui, false, tl!("Next app"), t)
             {
@@ -576,6 +573,17 @@ impl LauncherUi {
                 self.detail = Some(previous.to_string());
             }
         });
+    }
+
+    /// Remember each header's Close control so focus follows the interactive header.
+    pub(crate) fn details_close(&mut self, ui: &mut Ui, folded: bool) {
+        let close = widgets::glyph_button(ui, Glyph::Close, tl!("Close (Esc)"));
+        let key = if folded { "details-bar-close" } else { "details-hero-close" };
+        ui.ctx().data_mut(|d| d.insert_temp(Id::unique(key), close.id));
+        if close.clicked() {
+            self.detail = None;
+            self.detail_catalog_navigation = false;
+        }
     }
 
     /// The icon, name, headline and version line, with the main action button beside them when

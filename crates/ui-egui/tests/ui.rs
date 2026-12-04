@@ -7072,3 +7072,43 @@ fn catalog_table_adapts_columns_below_1200_px_without_legacy_table() {
         h.check_accessibility();
     }
 }
+
+#[test]
+fn folding_details_keeps_keyboard_focus_on_close() {
+    // Both layouts replace their Close control at the midpoint of the crossfade.
+    for width in [1440.0, 1180.0] {
+        let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+        h.set_size(egui::vec2(width, 1000.0));
+        h.run_steps(8);
+        h.get_by_label("PhotoCraft details").click();
+        h.run_steps(30);
+        h.get_by_label("Close (Esc)").focus();
+        h.run_steps(2);
+        assert!(h.get_by_label("Close (Esc)").is_focused());
+        let frame = details_frame(&h);
+        h.hover_at(egui::pos2(frame.center().x, frame.top() + 60.0));
+        h.run_steps(2);
+        // Swap during the crossfade, finish folding, swap back during the crossfade,
+        // then finish expanding. Endpoint-only transfer misses the first swap.
+        for points in [48.0, 100.0, -124.0, -24.0] {
+            h.event(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -points),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+                modifiers: egui::Modifiers::NONE,
+            });
+            h.run_steps(60);
+            let active: Vec<_> = h
+                .query_all_by_role_and_label(egui::accesskit::Role::Button, "Close (Esc)")
+                .filter(|node| !node.accesskit_node().is_disabled())
+                .collect();
+            assert_eq!(active.len(), 1, "one active Close at {width} after scrolling {points}");
+            assert!(active[0].is_focused(), "the active Close keeps focus at {width} after scrolling {points}");
+        }
+        h.key_press(egui::Key::Enter);
+        h.run_steps(30);
+        assert!(h.query_by_label("Close (Esc)").is_none(), "Enter still closes the drawer after both header replacements");
+        h.check_accessibility();
+    }
+}
