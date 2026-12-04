@@ -93,7 +93,7 @@ pub(crate) fn quiet_scroll(ui: &mut Ui, t: &Tokens) -> egui::Visuals {
     let page = ui.visuals().clone();
     let v = ui.visuals_mut();
     v.extreme_bg_color = Color32::TRANSPARENT;
-    v.widgets.inactive.bg_fill = t.line_strong;
+    v.widgets.inactive.bg_fill = t.muted;
     v.widgets.hovered.bg_fill = t.muted;
     v.widgets.active.bg_fill = t.muted;
     for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active] {

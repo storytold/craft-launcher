@@ -25,9 +25,9 @@ use artcraft_launcher_core::status::AppStatus;
 
 /// How far the page scrolls while the hero gives way to the compact bar.
 pub(crate) const COLLAPSE_PX: f32 = 80.0;
-/// The compact bar: 16 px margins round one 40 px row, or two while a job runs.
+/// The wide compact bar has one row; the narrower bar always reserves two for actions.
 const BAR_H: f32 = 72.0;
-const BAR_WITH_JOB_H: f32 = 112.0;
+const COMPACT_BAR_H: f32 = 112.0;
 /// The wide card's bar with a download: the row, then an 8 px gap, the status line, 6 px and the
 /// progress bar, inside the same 16 px margins.
 const WIDE_BAR_WITH_JOB_H: f32 = 104.0;
@@ -67,7 +67,7 @@ impl Fold {
         let key = Id::unique("details-hero-height");
         let full = ui.ctx().data(|d| d.get_temp::<f32>(key)).unwrap_or(HERO_GUESS_H);
         let bar = if !crate::details_wide::mockup_layout(ui.ctx()) {
-            if entry.job.is_some() { BAR_WITH_JOB_H } else { BAR_H }
+            COMPACT_BAR_H
         } else if entry.job.is_some() || (entry.paused.is_some() && manage) {
             WIDE_BAR_WITH_JOB_H
         } else {
@@ -132,7 +132,7 @@ impl LauncherUi {
     }
 
     /// The header folded: the wordmark and the close and previous / next buttons, with the
-    /// running job's buttons on a second row.
+    /// primary or running-job actions on a second row.
     fn compact_bar(&mut self, ui: &mut Ui, entry: &AppEntry, around: (Option<&str>, Option<&str>), t: &Tokens) {
         egui::Frame::new().inner_margin(Margin::same(16)).show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -140,12 +140,10 @@ impl LauncherUi {
                 widgets::wordmark(ui, entry.app, 18.0);
                 self.hero_top_row(ui, around, t);
             });
-            if entry.job.is_some() {
-                ui.horizontal(|ui| {
-                    let status = entry.status(self.platform, self.caps.manage_apps);
-                    self.actions_in(ui, entry, &status, ui.available_width(), crate::views::Place::Details)
-                });
-            }
+            ui.horizontal(|ui| {
+                let status = entry.status(self.platform, self.caps.manage_apps);
+                self.actions_in(ui, entry, &status, ui.available_width(), crate::views::Place::Details)
+            });
         });
     }
 

@@ -4461,6 +4461,34 @@ fn scrolling_the_details_page_folds_its_header_into_a_bar_and_back() {
 }
 
 #[test]
+fn the_compact_details_bar_keeps_primary_actions_while_scrolled() {
+    for installed in [true, false] {
+        let mut ev = events();
+        if !installed {
+            ev.push(Event::Detected { app: "photocraft".into(), installed: None });
+        }
+        let (mut h, _) = harness_with(ev, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+        h.set_size(egui::vec2(1180.0, 1200.0));
+        h.run_steps(8);
+        h.get_by_label("PhotoCraft details").click();
+        h.run_steps(30);
+        let frame = details_frame(&h);
+        turn_wheel_at(&mut h, egui::pos2(frame.center().x, frame.top() + 60.0), 10.0);
+        h.run_steps(60);
+        let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft");
+        let close = dialog.get_by_role_and_label(egui::accesskit::Role::Button, "Close (Esc)").rect();
+        assert!(close.top() - frame.top() < 40.0, "the bar has folded");
+        let labels = if installed { "Update to 0.5.0" } else { "Install" };
+        let primary = dialog.get_by_role_and_label(egui::accesskit::Role::Button, labels).rect();
+        assert!(primary.top() >= close.bottom() && primary.bottom() <= frame.top() + 112.0, "primary action fits in folded bar: {primary:?}");
+        if installed {
+            let open = dialog.get_by(|n| n.role() == egui::accesskit::Role::Button && n.label().is_some_and(|l| l.starts_with("Open"))).rect();
+            assert!(open.top() >= close.bottom() && open.bottom() <= frame.top() + 112.0, "Open fits in folded bar: {open:?}");
+        }
+    }
+}
+
+#[test]
 fn the_details_header_crossfade_has_only_one_active_update_button() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1600.0, 1000.0));
@@ -4502,7 +4530,8 @@ fn fold_wide_details(mut h: Harness<'static, Option<LauncherUi>>) -> (Harness<'s
     let frame = details_frame(&h);
     turn_wheel_at(&mut h, egui::pos2(frame.center().x, frame.top() + 60.0), 10.0);
     h.run_steps(60);
-    assert!(h.query_by_label_contains("The image editor you already know how to use").is_none(), "the header has folded");
+    let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft");
+    assert_eq!(dialog.query_all_by_label_contains("The image editor you already know how to use").count(), 0, "the header has folded");
     (h, frame)
 }
 
