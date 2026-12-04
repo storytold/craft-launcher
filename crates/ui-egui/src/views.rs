@@ -230,21 +230,21 @@ impl LauncherUi {
                 ),
                 Sense::hover(),
             );
+            let logo_rect =
+                Rect::from_center_size(if wide { egui::pos2(cell.left() + 40.0 + logo.x / 2.0, cell.center().y) } else { cell.center() }, logo);
             if compact_brand {
                 egui::Image::new(crate::icons::artcraft_mark())
                     .alt_text(tl!("ArtCraft"))
                     .paint_at(ui, Rect::from_center_size(cell.center(), vec2(28.0, 28.0)));
             } else {
-                egui::Image::new(crate::icons::artcraft_logo(t.dark)).alt_text(tl!("ArtCraft")).paint_at(
-                    ui,
-                    Rect::from_center_size(if wide { egui::pos2(cell.left() + 40.0 + logo.x / 2.0, cell.center().y) } else { cell.center() }, logo),
-                );
+                egui::Image::new(crate::icons::artcraft_logo(t.dark)).alt_text(tl!("ArtCraft")).paint_at(ui, logo_rect);
             }
             if wide {
                 let home = ui.interact(cell, ui.scope_id().with("brand-home"), Sense::click());
                 home.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tl!("ArtCraft")));
                 if home.has_focus() {
-                    ui.painter().rect_stroke(cell.shrink(2.0), 0.0, Stroke::new(1.0, t.focus), egui::StrokeKind::Inside);
+                    // The house ring sits around the wordmark itself: the cell runs to the window edge.
+                    widgets::paint_focus_ring(ui, logo_rect.expand(4.0), &t);
                 }
                 if home.clicked() {
                     self.set_page(Page::Apps);
@@ -436,6 +436,10 @@ impl LauncherUi {
                         ui.spacing_mut().item_spacing.x = 0.0;
                         self.refresh_button(ui);
                         if self.caps.manage_apps && updates > 0 {
+                            // Joined to the refresh square on its right (INV-07): "Update all" overlaps
+                            // its left edge, so the pair is 140 × 36 with one shared divider. With no
+                            // updates the refresh square stands alone at 36 × 36.
+                            ui.add_space(-widgets::JOINED_OVERLAP);
                             self.update_all_button(ui, updates);
                         }
                     });
@@ -1001,7 +1005,7 @@ impl LauncherUi {
         let response = if wide_header(ui.ctx()) {
             // The button shows "Update all", so its accessible name starts with that caption.
             let name = fmt(tl!("Update all ({count})"), &[("count", &updates.to_string())]);
-            widgets::sized_button(ui, tl!("Update all"), &name, Kind::Primary, vec2(104.0, 36.0))
+            widgets::sized_button(ui, tl!("Update all"), &name, Kind::Primary, vec2(104.0 + widgets::JOINED_OVERLAP, 36.0))
         } else {
             widgets::button(ui, &label, Kind::Primary, 0.0)
         };
