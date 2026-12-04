@@ -1,0 +1,936 @@
+# Italian (it) catalog for ArtCraft Launcher.
+# Format: context<TAB>source<TAB>translation
+# Empty context = plain UI string (tl!, t).
+# @id = command-id keyed (tr_id).
+# @plural = plural forms: one|other (Italian, as English).
+# @msg = status/error message template (message, msg).
+# Other context = disambiguation for tr_ctx.
+#
+# Clean-room: written from the meaning of ArtCraft Launcher's English labels in neutral Italian,
+# addressing the user informally ("tu"), consistent with locales/it in storytold/craft-i18n.
+#
+# Coverage: the whole interface: every menu string and tl! literal (complete_menus = true).
+# Left in English on purpose: product name "ArtCraft Launcher" (and its "Launcher" tag), suite
+# name "Craft App Suite", app names, "GitHub", "Discord".
+# Trailing "…" (U+2026) must be preserved. Placeholders {name}, {n}, {version}, {count}, {v},
+# {what}, {unit}, {real}, {e} must appear in translation.
+
+	Launcher	Launcher
+	Craft App Suite	Craft App Suite
+	by {name}	di {name}
+	Open Source Tools for Creatives, Makers, and Builders	Strumenti open source per creativi, maker e costruttori
+	Settings	Impostazioni
+	Check for updates	Controlla aggiornamenti
+	Grid	Griglia
+	Table	Tabella
+	Show apps as cards	Mostra le app come schede
+	Show apps as a table	Mostra le app in tabella
+	All	Tutte
+	Updates	Aggiornamenti
+	Not installed	Non installate
+	Search apps	Cerca app
+	Sort	Ordina
+	Suite order	Ordine della suite
+	Name	Nome
+	Inspired by	Ispirata a
+	Status	Stato
+	Installed version	Versione installata
+	Latest version	Ultima versione
+	Newest release	Rilascio più recente
+	Discord	Discord
+	GitHub	GitHub
+	Website	Sito web
+	Classic apps	App classiche
+	New apps	Nuove app
+	NEW	NUOVA
+	Install	Installa
+	Update to {v}	Aggiorna a {v}
+	Open	Apri
+	Open {version}	Apri {version}
+	Open {installed} without updating. {latest} stays available.	Apri {installed} senza aggiornare. {latest} resta disponibile.
+	{latest} is out, but ArtCraft Launcher can't install it over this copy.	{latest} è uscita, ma ArtCraft Launcher non può installarla sopra questa copia.
+	ArtCraft Launcher can't install version {version} over this copy.	ArtCraft Launcher non può installare la versione {version} sopra questa copia.
+	Download for {os}	Scarica per {os}
+	Download	Scarica
+	Coming soon	In arrivo
+	Checking…	Controllo in corso…
+	Not available	Non disponibile
+	Offline	Offline
+	Downloading {done} of {total}	Download: {done} di {total}
+	Downloading…	Download in corso…
+	Reconnecting…	Riconnessione…
+	Verifying…	Verifica…
+	Installing, then restarting…	Installazione e riavvio…
+	Installing…	Installazione…
+	Removing…	Rimozione…
+	Pause download	Metti in pausa il download
+	Cancel download	Annulla il download
+	Resume download	Riprendi il download
+	Discard download	Elimina il download
+	Release notes	Note di rilascio
+	Show in Finder	Mostra nel Finder
+	Show in Explorer	Mostra in Esplora file
+	Show in Files	Mostra in File
+	Reinstall	Reinstalla
+	Add desktop shortcut	Aggiungi collegamento sulla scrivania
+	Uninstall…	Disinstalla…
+	Launch options…	Opzioni di avvio…
+	{name} launch options	Opzioni di avvio di {name}
+	Flags added each time the app is opened	Opzioni aggiunte ogni volta che l'app viene aperta
+	Separate flags with spaces. Quote a value that has spaces in it.	Separa le opzioni con spazi. Metti tra virgolette un valore che contiene spazi.
+	A quote isn't closed.	Una virgoletta non è chiusa.
+	{name} wasn't opened: a quote in its launch options isn't closed.	{name} non è stata aperta: una virgoletta nelle opzioni di avvio non è chiusa.
+	Save	Salva
+	All releases	Tutti i rilasci
+	ArtCraft Launcher {version} is available.	È disponibile ArtCraft Launcher {version}.
+	Dismiss	Chiudi
+	Update and restart	Aggiorna e riavvia
+	A new version is available. Would you like to relaunch with the updated version?	È disponibile una nuova versione. Vuoi riavviare con la versione aggiornata?
+	A new version is available. Download it to replace this version?	È disponibile una nuova versione. Vuoi scaricarla per sostituire questa?
+	Later	Più tardi
+	What's new	Novità
+	No notes were published with this release.	Con questo rilascio non sono state pubblicate note.
+	Released {date}	Rilasciata il {date}
+	Open on GitHub	Apri su GitHub
+	Close	Chiudi
+	ArtCraft Launcher {version}	ArtCraft Launcher {version}
+	Only when I ask	Solo quando lo chiedo
+	Automatically download and install updates	Scarica e installa automaticamente gli aggiornamenti
+	Ask for permission once when updating all apps	Chiedi il permesso una sola volta quando aggiorni tutte le app
+	Notify me when an installed app has an update	Avvisami quando un'app installata ha un aggiornamento
+	Include pre-releases (betas and release candidates)	Includi le versioni preliminari (beta e release candidate)
+	Installing on Linux	Installazione su Linux
+	Installing on Windows	Installazione su Windows
+	Install new apps as	Installa le nuove app come
+	System package (recommended)	Pacchetto di sistema (consigliato)
+	Updates always use the format an app was installed with.	Gli aggiornamenti usano sempre il formato con cui l'app è stata installata.
+	Running in the background	Esecuzione in background
+	Keep running in the tray when the window is closed	Resta attivo nell'area di notifica quando la finestra è chiusa
+	Hide ArtCraft Launcher from the Dock while in the background	Nascondi ArtCraft Launcher dal Dock quando è in background
+	ArtCraft Launcher is still running	ArtCraft Launcher è ancora in esecuzione
+	It's in the tray: open it or quit it from the tray icon, or turn this off in the settings.	È nell'area di notifica: aprilo o chiudilo dalla sua icona, oppure disattiva questa opzione nelle impostazioni.
+	Show the window on the current desktop	Mostra la finestra sulla scrivania attuale
+	Start ArtCraft Launcher when I log in	Avvia ArtCraft Launcher all'accesso
+	Community	Community
+	Questions, ideas and news from the ArtCraft team	Domande, idee e novità dal team di ArtCraft
+	Appearance	Aspetto
+	Quit ArtCraft Launcher	Esci da ArtCraft Launcher
+	Done	Fine
+	Uninstall {name}?	Disinstallare {name}?
+	The app will be moved to the Trash. Your documents and settings stay.	L'app verrà spostata nel Cestino. I tuoi documenti e le impostazioni restano.
+	Windows will remove it like any installed program. Your documents and settings stay.	Windows la rimuoverà come qualsiasi programma installato. I tuoi documenti e le impostazioni restano.
+	Your system's package manager will remove it, and may ask for your password. Your documents and settings stay.	Il gestore di pacchetti del sistema la rimuoverà e potrebbe chiederti la password. I tuoi documenti e le impostazioni restano.
+	The app will be removed. Your documents and settings stay.	L'app verrà rimossa. I tuoi documenti e le impostazioni restano.
+	Uninstall	Disinstalla
+	Cancel	Annulla
+	Checked {ago}	Controllato {ago}
+	just now	proprio ora
+	yesterday	ieri
+	{month} {day}, {year}	{day} {month} {year}
+	Automatically	Automaticamente
+	Every Craft app	Tutte le app Craft
+	Apps on this computer	App su questo computer
+	Installed apps with a newer version	App installate con una versione più recente
+	Apps you can install	App che puoi installare
+	Pin to top	Fissa in alto
+	Unpin	Rimuovi dall'alto
+	Pinned	Fissate
+	Pin {name} to top	Fissa {name} in alto
+	Unpin {name}	Non fissare più {name}
+	Reorder {name}	Riordina {name}
+	Move up	Sposta su
+	Move down	Sposta giù
+	Hide App	Nascondi app
+	Unhide App	Mostra app
+	Hidden Apps	App nascoste
+	Apps you hid	App che hai nascosto
+	Checked {ago} · using {sources}	Controllato {ago} · tramite {sources}
+	{a} and {b}	{a} e {b}
+	Join the Discord	Unisciti al Discord
+	Learn more	Scopri di più
+	Minimize	Riduci a icona
+	Maximize	Ingrandisci
+	Restore	Ripristina
+	New	Nuova
+	OK	OK
+	Open link	Apri link
+	Update	Aggiorna
+	{name} icon	Icona di {name}
+	Loading ArtCraft Launcher…	Caricamento di ArtCraft Launcher…
+	Cancel update	Annulla aggiornamento
+	Stop waiting; the update can be started again later	Smetti di attendere; l'aggiornamento si può riavviare più tardi
+	Download again	Scarica di nuovo
+	Install cancelled	Installazione annullata
+	Install cancelled. The download is kept for the next try.	Installazione annullata. Il download viene conservato per il prossimo tentativo.
+	Update cancelled	Aggiornamento annullato
+	Uninstall cancelled	Disinstallazione annullata
+	Retry install	Riprova l'installazione
+	Retry update	Riprova l'aggiornamento
+	Retry update to {version}	Riprova l'aggiornamento a {version}
+	The download is still here. It's checked again, then installed.	Il download è ancora qui. Viene ricontrollato, poi installato.
+	Waiting for another app…	In attesa di un'altra app…
+	Waiting for another download…	In attesa di un altro download…
+	Simultaneous downloads	Download simultanei
+	No limit	Nessun limite
+	Downloads running together share your connection, so each one is slower.	I download contemporanei condividono la connessione, quindi ognuno è più lento.
+	Waiting for other installs…	In attesa di altre installazioni…
+	Installer (.msi)	Programma di installazione (.msi)
+	Portable (.zip)	Versione portatile (.zip)
+	Disk image (.dmg)	Immagine disco (.dmg)
+	Debian package (.deb)	Pacchetto Debian (.deb)
+	RPM package (.rpm)	Pacchetto RPM (.rpm)
+	Arch package (.pkg.tar.zst)	Pacchetto Arch (.pkg.tar.zst)
+	Flatpak bundle	Bundle Flatpak
+	Tarball (.tar.gz)	Archivio tar (.tar.gz)
+artcraft	AI image and video creation	Creazione di immagini e video con l'IA
+photocraft	Image editing	Fotoritocco
+vectorcraft	Vector illustration	Illustrazione vettoriale
+filmcraft	Video editing, color and sound	Montaggio video, colore e audio
+lightcraft	Photo library and raw development	Libreria fotografica e sviluppo raw
+pdfcraft	Reading, organizing and protecting PDFs	Lettura, organizzazione e protezione dei PDF
+effectcraft	Motion graphics and visual effects	Grafica animata ed effetti visivi
+designcraft	Page layout and publishing	Impaginazione ed editoria
+wordcraft	Writing and document design	Scrittura e impaginazione di documenti
+deckcraft	Presentations and slide shows	Presentazioni e diapositive
+gridcraft	Spreadsheets and data	Fogli di calcolo e dati
+craft-anything	Find out how any software works, then craft your own	Scopri come funziona qualsiasi software, poi crea il tuo
+solidcraft	Parametric 3D CAD	CAD 3D parametrico
+mailcraft	Mail, calendar and contacts	Posta, calendario e contatti
+cadcraft	Computer-aided design and drafting	Progettazione e disegno tecnico assistiti dal computer
+soundcraft	Recording, editing and mixing audio	Registrazione, editing e mixaggio audio
+figcraft	Interface design and prototyping	Design di interfacce e prototipazione
+month	Jan	gen
+month	Feb	feb
+month	Mar	mar
+month	Apr	apr
+month	May	mag
+month	Jun	giu
+month	Jul	lug
+month	Aug	ago
+month	Sep	set
+month	Oct	ott
+month	Nov	nov
+month	Dec	dic
+	Not checked yet	Non ancora controllato
+	Next GitHub check at {time}	Prossimo controllo su GitHub alle {time}
+	Next check at {time}	Prossimo controllo alle {time}
+	Installing for {platform}	Installazione per {platform}
+	Downloads for {platform}	Download per {platform}
+	No downloads for this system	Nessun download per questo sistema
+	Join the ArtCraft community on Discord	Unisciti alla community di ArtCraft su Discord
+	ArtCraft on {name}	ArtCraft su {name}
+	Couldn't open {name}: {e}	Impossibile aprire {name}: {e}
+	Download cancelled	Download annullato
+	Available to install	Disponibile per l'installazione
+	Available	Disponibile
+	Installed · up to date	Installata · aggiornata
+	Update available	Aggiornamento disponibile
+	Installed	Installata
+	installed	installata
+	Not available here	Non disponibile qui
+	Updating…	Aggiornamento…
+	Update paused	Aggiornamento in pausa
+	Download paused	Download in pausa
+	{version} installed → {latest} released	{version} installata → {latest} rilasciata
+	Version {version}	Versione {version}
+	{installed} installed · latest {latest}	{installed} installata · ultima {latest}
+	Installed · latest {latest}	Installata · ultima {latest}
+	Version {version} installed	Versione {version} installata
+	Version {latest}	Versione {latest}
+	No release published yet	Nessun rilascio ancora pubblicato
+	ArtCraft Launcher	ArtCraft Launcher
+	App	App
+	Latest	Ultima
+	Released	Rilasciata
+	Auto	Automatica
+	Language	Lingua
+	Ascending	Crescente
+	Descending	Decrescente
+	Click to reverse the order	Fai clic per invertire l'ordine
+	Click to sort by this column	Fai clic per ordinare in base a questa colonna
+	Like {name}	Simile a {name}
+	{done} of {total}	{done} di {total}
+	Downloading	Download in corso
+	Verifying checksum…	Verifica del checksum…
+	Resume	Riprendi
+	{done} of {total} downloaded	{done} di {total} scaricati
+	{done} downloaded	{done} scaricati
+	Checking for updates…	Controllo aggiornamenti…
+	Downloads the new version, replaces this one and opens it again	Scarica la nuova versione, sostituisce questa e la riapre
+	Couldn't check for updates: {f}	Impossibile controllare gli aggiornamenti: {f}
+	Website (coming soon)	Sito web (in arrivo)
+	GitHub repository	Repository GitHub
+	ArtCraft	ArtCraft
+	Update 1 app	Aggiorna 1 app
+	Update all ({count})	Aggiorna tutte ({count})
+	⊞  Grid	⊞  Griglia
+	☰  Table	☰  Tabella
+	🔍  Search apps	🔍  Cerca app
+	{name} {version}	{name} {version}
+	Match system	Come il sistema
+	Dark	Scuro
+	Light	Chiaro
+	Full changelog	Registro completo delle modifiche
+	link	link
+	No apps match	Nessuna app corrisponde
+	Open ArtCraft Launcher to update.	Apri ArtCraft Launcher per aggiornare.
+	{name} {v} is available	È disponibile {name} {v}
+	{count} updates are available	Sono disponibili {count} aggiornamenti
+	These notes weren't fetched (GitHub's request limit was reached). They're on the release page.	Queste note non sono state scaricate (è stato raggiunto il limite di richieste di GitHub). Le trovi nella pagina del rilascio.
+	When on, opening the launcher from the menu bar brings its window to the desktop you're on. When off, macOS switches you to the desktop the window was on.	Se attiva, aprendo il launcher dalla barra dei menu la finestra viene portata sulla scrivania in cui ti trovi. Se disattiva, macOS ti sposta sulla scrivania in cui si trovava la finestra.
+	Couldn't change the login item: {e}	Impossibile modificare l'elemento di accesso: {e}
+column	App	App
+column	Installed	Installata
+column	Latest	Ultima
+column	Released	Rilasciata
+filter	Installed	Installate
+	App details	Dettagli dell'app
+	More actions for {name}	Altre azioni per {name}
+	Close (Esc)	Chiudi (Esc)
+	Features	Funzionalità
+	Latest release	Ultimo rilascio
+	Version	Versione
+	Platforms	Piattaforme
+	Releases	Rilasci
+	Enlarge picture	Ingrandisci immagine
+	Click to enlarge	Fai clic per ingrandire
+	Previous picture (←)	Immagine precedente (←)
+	Next picture (→)	Immagine successiva (→)
+	Loading pictures…	Caricamento immagini…
+	Pictures couldn't be loaded. Reopen this page to try again.	Impossibile caricare le immagini. Riapri questa pagina per riprovare.
+	{name} details	Dettagli di {name}
+@plural	{n} app|{n} apps	{n} app|{n} app
+@plural	{n} min ago|{n} min ago	{n} min fa|{n} min fa
+@plural	{n} h ago|{n} h ago	{n} h fa|{n} h fa
+@plural	{n} day ago|{n} days ago	{n} giorno fa|{n} giorni fa
+@msg	Couldn't open {name}: {e}	Impossibile aprire {name}: {e}
+@msg	ArtCraft Launcher couldn't start its window on {backend}: {e}	ArtCraft Launcher non è riuscito ad aprire la finestra su {backend}: {e}
+@msg	Download cancelled	Download annullato
+@msg	{name} updated to {version}	{name} aggiornata a {version}
+@msg	{name} installed: {version}	{name} installata: {version}
+@msg	{name} updated to {version} (this release publishes no checksum, so only its size was checked)	{name} aggiornata a {version} (questo rilascio non pubblica un checksum, quindi è stata controllata solo la dimensione)
+@msg	{name} installed: {version} (this release publishes no checksum, so only its size was checked)	{name} installata: {version} (questo rilascio non pubblica un checksum, quindi è stata controllata solo la dimensione)
+@msg	{name} was removed	{name} è stata rimossa
+@msg	{name} is running. Quit it, then try again.	{name} è in esecuzione. Chiudila e riprova.
+@msg	{name} was installed from the {repo} repository or the AUR ({pkg}). Update it with {cmd} or sudo pacman -Syu	{name} è stata installata dal repository {repo} o da AUR ({pkg}). Aggiornala con {cmd} o sudo pacman -Syu
+@msg	{name} was installed from the {repo} repository or the AUR ({pkg}). Update it with your AUR helper (for example: yay -S {pkg}) or sudo pacman -Syu	{name} è stata installata dal repository {repo} o da AUR ({pkg}). Aggiornala con il tuo helper AUR (ad esempio: yay -S {pkg}) o sudo pacman -Syu
+@msg	{name} was installed from the AUR ({pkg}). Update it with {cmd}	{name} è stata installata da AUR ({pkg}). Aggiornala con {cmd}
+@msg	{name} was installed from the AUR ({pkg}). Update it with your AUR helper (for example: yay -S {pkg})	{name} è stata installata da AUR ({pkg}). Aggiornala con il tuo helper AUR (ad esempio: yay -S {pkg})
+@id	app.install	Installa
+@id	app.update	Aggiorna a {v}
+@id	app.open	Apri
+@id	app.download	Scarica per {os}
+@id	app.reveal	Mostra nel Finder
+@id	app.reinstall	Reinstalla
+@id	app.uninstall	Disinstalla…
+@id	app.notes	Note di rilascio
+@id	app.website	Sito web
+@id	app.github	Repository GitHub
+@id	app.releases	Tutti i rilasci
+@id	launcher.update	Aggiorna e riavvia
+@id	launcher.download	Scarica
+@id	launcher.notes	Novità
+@id	launcher.dismiss	Chiudi
+@id	settings.open	Impostazioni
+@id	settings.quit	Esci da ArtCraft Launcher
+@id	view.grid	Griglia
+@id	view.table	Tabella
+@id	filter.all	Tutte
+@id	filter.installed	Installate
+@id	filter.updates	Aggiornamenti
+@id	filter.notinstalled	Non installate
+@id	sort.suite	Ordine della suite
+@id	sort.name	Nome
+@id	sort.inspired	Ispirata a
+@id	sort.status	Stato
+@id	sort.installed	Versione installata
+@id	sort.latest	Ultima versione
+@id	sort.released	Rilascio più recente
+@id	help.discord	Discord
+@id	help.github	GitHub
+@id	help.website	Sito web
+@id	update.check	Controlla aggiornamenti
+@id	update.check_auto	Controlla automaticamente gli aggiornamenti
+@id	update.notify	Avvisami quando un'app installata ha un aggiornamento
+@id	update.prereleases	Includi le versioni preliminari (beta e release candidate)
+@id	linux.preferred_kind	Installa le nuove app come
+@id	tray.close_to_tray	Resta attivo nell'area di notifica quando la finestra è chiusa
+@id	tray.show_on_current_desktop	Mostra la finestra sulla scrivania attuale
+@id	tray.login_item	Avvia ArtCraft Launcher all'accesso
+@id	appearance.theme	Aspetto
+	Show ArtCraft Launcher	Mostra ArtCraft Launcher
+	Check for Updates	Controlla aggiornamenti
+	Visit getartcraft.com	Visita getartcraft.com
+	ArtCraft on GitHub	ArtCraft su GitHub
+	Join the ArtCraft Discord	Unisciti al Discord di ArtCraft
+@plural	ArtCraft Launcher · {n} update available|ArtCraft Launcher · {n} updates available	ArtCraft Launcher · {n} aggiornamento disponibile|ArtCraft Launcher · {n} aggiornamenti disponibili
+	Download size: {size}	Dimensione del download: {size}
+	Install folder	Cartella di installazione
+	Default install folder	Cartella di installazione predefinita
+	System default	Predefinita di sistema
+	Browse…	Sfoglia…
+	Use default	Usa predefinita
+	New installs use this folder. Updates stay in their current location.	Le nuove installazioni usano questa cartella. Gli aggiornamenti restano dove sono.
+	Custom folders use AppImage on Linux.	Su Linux le cartelle personalizzate usano AppImage.
+	On Linux, custom folders use AppImage format.	Su Linux le cartelle personalizzate usano il formato AppImage.
+	The system manages install locations here.	Qui le posizioni di installazione sono gestite dal sistema.
+@msg	couldn't use install folder {path}: {reason}	impossibile usare la cartella di installazione {path}: {reason}
+@msg	this release has no AppImage for a custom install folder	questo rilascio non ha un AppImage per una cartella di installazione personalizzata
+@msg	custom install folders aren't supported on this system	le cartelle di installazione personalizzate non sono supportate su questo sistema
+@msg	{path} already exists and wasn't installed by ArtCraft Launcher	{path} esiste già e non è stato installato da ArtCraft Launcher
+@msg	couldn't move {path} to Trash ({reason}). Remove it in Finder instead.	impossibile spostare {path} nel Cestino ({reason}). Rimuovilo dal Finder.
+@msg	Desktop shortcut created for {name}	Collegamento sulla scrivania creato per {name}
+@msg	Couldn't create the desktop shortcut: {e}	Impossibile creare il collegamento sulla scrivania: {e}
+@msg	A desktop shortcut named {name} already exists	Esiste già un collegamento sulla scrivania chiamato {name}
+	Apps are placed inside this folder.	Le app vengono messe in questa cartella.
+	Replace what's there?	Sostituire il contenuto esistente?
+	{path} already exists. Installing {name} will overwrite it.	{path} esiste già. Installando {name} verrà sovrascritto.
+	Replace	Sostituisci
+	Recently updated	Aggiornate di recente
+	Name (A–Z)	Nome (A–Z)
+	Name (Z–A)	Nome (Z–A)
+	Frequently used	Usate spesso
+	Next app	App successiva
+	Previous app	App precedente
+	Show {n} more changes	Mostra altre {n} modifiche
+	Last updated: {date}	Ultimo aggiornamento: {date}
+column	Version	Versione
+column	Author	Autore
+	Choose version	Scegli versione
+	latest {version}	ultima {version}
+	{version} (latest release)	{version} (ultimo rilascio)
+	Launcher version	Versione del launcher
+	Nightly	Nightly
+	Nightly (none published yet)	Nightly (nessuna ancora pubblicata)
+	Install version {version}	Installa la versione {version}
+	Download selected version	Scarica la versione selezionata
+	Older launcher versions require a manual reinstall.	Le versioni precedenti del launcher richiedono una reinstallazione manuale.
+	Your files may not open in older versions.	I tuoi file potrebbero non aprirsi nelle versioni precedenti.
+	Enable automatic installs in Settings to follow new nightly builds.	Attiva le installazioni automatiche nelle Impostazioni per seguire le nuove build nightly.
+texturecraft	3D texture painting	Pittura di texture 3D
+texturecraft	Paint materials on 3D models and export textures.	Dipingi materiali su modelli 3D ed esporta le texture.
+texturecraft	Materials	Materiali
+texturecraft	Mesh maps	Mappe della mesh
+texturecraft	Bake mesh maps and use smart materials.	Genera le mappe della mesh e usa i materiali intelligenti.
+texturecraft	Paint textures on 3D models.	Dipingi texture su modelli 3D.
+	Hide community apps	Nascondi le app della community
+materialcraft	Procedural material design	Progettazione di materiali procedurali
+materialcraft	Build materials with node graphs.	Crea materiali con grafi di nodi.
+materialcraft	Create tileable PBR materials and export texture maps.	Crea materiali PBR ripetibili ed esporta mappe di texture.
+materialcraft	Node graphs	Grafi di nodi
+materialcraft	Combine noises, patterns and filters.	Combina rumori, motivi e filtri.
+materialcraft	Live previews	Anteprime dal vivo
+materialcraft	Preview materials in 2D and on 3D models.	Visualizza in anteprima i materiali in 2D e su modelli 3D.
+	Advanced	Avanzate
+	Migrate Flatpak bundles to ArtCraft OCI (experimental)	Migra i bundle Flatpak ad ArtCraft OCI (sperimentale)
+	On update, switch first party apps when the matching package is available. Otherwise, keep using bundles.	Durante l'aggiornamento, passa alle app ufficiali quando è disponibile il pacchetto corrispondente. Altrimenti continua a usare i bundle.
+	The OCI repository is a preview with GPG verification disabled.	Il repository OCI è un'anteprima con la verifica GPG disattivata.
+anicraft	2D vector animation	Animazione vettoriale 2D
+anicraft	Vector animation on a timeline you know.	Animazione vettoriale su una timeline che conosci.
+anicraft	Open-source 2D vector animation, built in pure Rust.	Animazione vettoriale 2D open source, scritta in puro Rust.
+anicraft	Familiar by design	Familiare per scelta
+anicraft	Stage, tools, timeline, layers, keyframes, Properties and Library sit where animators expect them, with onion skinning for in-betweening.	Stage, strumenti, timeline, livelli, fotogrammi chiave, Proprietà e Libreria sono dove gli animatori se li aspettano, con l'onion skinning per gli intercalari.
+anicraft	Tweens that ease	Interpolazioni morbide
+anicraft	Classic tweens with eight easing presets and custom ease curves, plus shape tweens that morph one vector contour into another.	Interpolazioni classiche con otto preset di andamento e curve personalizzate, più interpolazioni di forma che trasformano un contorno vettoriale in un altro.
+	Version pinned to {version}. Click to unlock.	Versione bloccata su {version}. Fai clic per sbloccare.
+	Unlock version?	Sbloccare la versione?
+	{app} is pinned to {version}. Follow the latest release instead?	{app} è bloccata su {version}. Vuoi seguire invece l'ultimo rilascio?
+	Unlock	Sblocca
+	AI agents	Agenti IA
+	While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no agent can reach them, and the entries added here are removed.	Quando è attiva, le app di IA che usano MCP, come Claude, Cursor o LM Studio, possono lavorare con tutte le app Craft installate tramite un'unica voce. Quando è disattiva, nessun agente può raggiungerle e le voci aggiunte qui vengono rimosse.
+	Quick install	Installazione rapida
+	Adds the Craft apps to that client. Restart the client afterwards.	Aggiunge le app Craft a quel client. Poi riavvia il client.
+	Other clients	Altri client
+	Copy the configuration and paste it into the client's MCP settings.	Copia la configurazione e incollala nelle impostazioni MCP del client.
+	Copy JSON	Copia JSON
+	Copy for VS Code	Copia per VS Code
+	Copy for Codex (TOML)	Copia per Codex (TOML)
+	Configuration copied.	Configurazione copiata.
+	{client} loads its MCP servers only when it starts, so the Craft apps appear after a restart. Restarting closes {client}, including a reply it is still writing.	{client} carica i suoi server MCP solo all'avvio, quindi le app Craft compaiono dopo un riavvio. Il riavvio chiude {client}, compresa una risposta che sta ancora scrivendo.
+	Restart {client}	Riavvia {client}
+	Restarting {client}…	Riavvio di {client}…
+	The Craft gateway (craft-ai-mcp) is not installed beside the launcher.	Il gateway Craft (craft-ai-mcp) non è installato accanto al launcher.
+	Let AI agents use Craft apps	Consenti agli agenti IA di usare le app Craft
+	Apps agents can reach: {count}	App raggiungibili dagli agenti: {count}
+	Added	Aggiunto
+	Remove	Rimuovi
+	Add	Aggiungi
+	Fonts	Caratteri
+	Allow font downloads	Consenti il download dei caratteri
+	Couldn't change the font download setting: {e}	Impossibile modificare l'impostazione di download dei caratteri: {e}
+	Fonts download from their sources only when you install one. Font previews have their own setting below. Every Craft app shares this setting.	I caratteri vengono scaricati dalle loro fonti solo quando ne installi uno. Le anteprime dei caratteri hanno un'impostazione propria qui sotto. Tutte le app Craft condividono questa impostazione.
+	Sources	Fonti
+	Apps	App
+	Fonts for every Craft app	Caratteri per tutte le app Craft
+	Show font previews	Mostra le anteprime dei caratteri
+	Font preview server	Server delle anteprime dei caratteri
+	Couldn't use this server: {e}	Impossibile usare questo server: {e}
+	Couldn't change the font previews setting: {e}	Impossibile modificare l'impostazione delle anteprime dei caratteri: {e}
+	Set by {name} in the environment.	Impostato da {name} nell'ambiente.
+	Fonts you haven't installed show their previews from this server, and installs try it first. Empty uses the default server.	I caratteri non installati mostrano l'anteprima da questo server, e le installazioni lo provano per primo. Se vuoto, si usa il server predefinito.
+	Enable developer builds	Attiva le build per sviluppatori
+	Enable developer builds?	Attivare le build per sviluppatori?
+	Install developer build	Installa la build per sviluppatori
+	New builds as the apps evolve. Stable copies stay separate.	Nuove build man mano che le app si evolvono. Le copie stabili restano separate.
+	No developer build is available yet.	Non è ancora disponibile alcuna build per sviluppatori.
+	Only this developer build will be removed. Stable copies and user data are kept.	Verrà rimossa solo questa build per sviluppatori. Le copie stabili e i dati utente vengono conservati.
+	Only verified, isolated builds are installable. Turning this off never deletes installed copies or their data.	Si possono installare solo build verificate e isolate. Disattivare questa opzione non elimina mai le copie installate né i loro dati.
+	Open stable	Apri la stabile
+	Developer Builds	Build per sviluppatori
+	Developer Build	Build per sviluppatori
+	Developer builds are off. Installed copies and their data are kept.	Le build per sviluppatori sono disattivate. Le copie installate e i loro dati vengono conservati.
+	Developer build installation is unavailable on this platform.	L'installazione delle build per sviluppatori non è disponibile su questa piattaforma.
+	Show installed copy	Mostra la copia installata
+	Stable	Stabile
+	These are developer builds. They will have issues and may lose work.	Queste sono build per sviluppatori. Avranno problemi e potrebbero far perdere il lavoro.
+	They install separately with separate settings. Keep backups: files saved by a newer build may not open in stable versions.	Si installano a parte, con impostazioni separate. Tieni dei backup: i file salvati da una build più recente potrebbero non aprirsi nelle versioni stabili.
+	Try nightly builds	Prova le build nightly
+	Turn off developer builds	Disattiva le build per sviluppatori
+	Uninstall developer build	Disinstalla la build per sviluppatori
+	Uninstall developer build?	Disinstallare la build per sviluppatori?
+	Uninstall developer build…	Disinstalla la build per sviluppatori…
+	Developer builds are off.	Le build per sviluppatori sono disattivate.
+	Installed copies and their data are kept. To discover new builds, enable developer builds in Settings.	Le copie installate e i loro dati vengono conservati. Per scoprire nuove build, attiva le build per sviluppatori nelle Impostazioni.
+	Installed developer build	Build per sviluppatori installata
+	Nightly builds use a separate install and settings. Stable updates stay unchanged.	Le build nightly usano un'installazione e impostazioni separate. Gli aggiornamenti stabili restano invariati.
+	Could not check for developer builds.	Impossibile controllare le build per sviluppatori.
+	No developer builds are available yet.	Non sono ancora disponibili build per sviluppatori.
+	The developer channel is updated automatically every night with the latest code. It may have bugs, performance and stability issues, and unfinished work. Please use the stable channel for important work.	Il canale per sviluppatori viene aggiornato automaticamente ogni notte con il codice più recente. Può avere bug, problemi di prestazioni e stabilità e parti incomplete. Per il lavoro importante usa il canale stabile.
+	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.	Il canale per sviluppatori viene aggiornato automaticamente ogni notte con il codice più recente. {warning} Per il lavoro importante usa il canale stabile.
+	It may have bugs, performance and stability issues, and unfinished work.	Può avere bug, problemi di prestazioni e stabilità e parti incomplete.
+	Developer builds let you try new work early, but they will have bugs and may lose unsaved work.	Le build per sviluppatori ti permettono di provare in anticipo le novità, ma avranno bug e potrebbero far perdere il lavoro non salvato.
+	They install alongside your stable apps with their own settings and data, leaving your stable setup untouched. Always back up important files before opening them in a developer build, as newer saves may not open in stable versions.	Si installano accanto alle app stabili con impostazioni e dati propri, lasciando intatta la configurazione stabile. Fai sempre un backup dei file importanti prima di aprirli in una build per sviluppatori: i salvataggi più recenti potrebbero non aprirsi nelle versioni stabili.
+	You can turn this off at any time without deleting your installed developer builds or their data.	Puoi disattivarlo in qualsiasi momento senza eliminare le build per sviluppatori installate né i loro dati.
+	{month}/{day}/{year}	{day}/{month}/{year}
+	Nightly builds	Build nightly
+	Discover nightly builds (Developer Builds page)	Scopri le build nightly (pagina Build per sviluppatori)
+	Separate installs, settings and data. Turning this off keeps installed copies and their data.	Installazioni, impostazioni e dati separati. Disattivandolo, le copie installate e i loro dati vengono conservati.
+	Developer builds aren't available on this platform yet.	Le build per sviluppatori non sono ancora disponibili su questa piattaforma.
+	Betas and release candidates can replace your stable installation.	Le beta e le release candidate possono sostituire l'installazione stabile.
+	Previous verified result is stale. Check again before installing.	Il risultato verificato in precedenza non è più valido. Ricontrolla prima di installare.
+	Last verified: {ago}	Ultima verifica: {ago}
+	Last attempt: {ago}	Ultimo tentativo: {ago}
+	Retry available in {minutes} min	Nuovo tentativo disponibile tra {minutes} min
+	Announcements	Annunci
+	No announcements	Nessun annuncio
+@plural	Announcements, {n} unread|Announcements, {n} unread	Annunci, {n} non letto|Annunci, {n} non letti
+	Go back to {version}?	Tornare a {version}?
+	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.	{app} {installed} non è pubblicata, quindi se il ritorno a {chosen} non riesce, il launcher reinstalla {fallback}. Molto probabilmente è la versione che hai.
+	Go back	Torna indietro
+	{app} {version} isn't published any more, so it couldn't be put back if going back fails.	{app} {version} non è più pubblicata, quindi non si potrebbe ripristinare se il ritorno non riuscisse.
+	Going back to an older version of {app} isn't available for this kind of install yet.	Il ritorno a una versione precedente di {app} non è ancora disponibile per questo tipo di installazione.
+@msg	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.	La verifica di questa build per sviluppatori attende il termine di riprova del server. Aggiornare il catalogo non salta l'attesa.
+	Available · {date}	Disponibile · {date}
+	Available: {version}	Disponibile: {version}
+	Build details	Dettagli della build
+	Build info is outdated.	Le informazioni sulla build non sono aggiornate.
+	Check for updates.	Controlla gli aggiornamenti.
+	Couldn’t check {app} for updates: {reason}	Impossibile controllare gli aggiornamenti di {app}: {reason}
+	Couldn’t finish installing the {app} developer build: {reason}	Impossibile completare l'installazione della build per sviluppatori di {app}: {reason}
+	Couldn’t finish uninstalling the {app} developer build: {reason}	Impossibile completare la disinstallazione della build per sviluppatori di {app}: {reason}
+	Couldn’t open the {app} developer build: {reason}	Impossibile aprire la build per sviluppatori di {app}: {reason}
+	Couldn’t show the {app} developer build: {reason}	Impossibile mostrare la build per sviluppatori di {app}: {reason}
+	Couldn’t verify the latest build.	Impossibile verificare l'ultima build.
+	Installed · {date}	Installata · {date}
+	Installed: {version}	Installata: {version}
+	Last seen	Vista l'ultima volta
+	Last seen · {date}	Vista l'ultima volta · {date}
+	Last seen: {version}	Vista l'ultima volta: {version}
+	No verified build information.	Nessuna informazione verificata sulla build.
+	Not checked yet.	Non ancora controllata.
+	This build can’t be installed.	Questa build non può essere installata.
+	Update available · {date}	Aggiornamento disponibile · {date}
+	Wait for the next check.	Attendi il prossimo controllo.
+	{app} developer build: {reason}	Build per sviluppatori di {app}: {reason}
+	Check for updates to install.	Controlla gli aggiornamenti per installare.
+	Show in folder	Mostra nella cartella
+	Check details	Dettagli del controllo
+	Couldn’t check for developer builds.	Impossibile controllare le build per sviluppatori.
+	Developer builds need attention.	Le build per sviluppatori richiedono attenzione.
+	No developer builds available · checked {ago}	Nessuna build per sviluppatori disponibile · controllato {ago}
+	Some apps couldn’t be checked.	Alcune app non sono state controllate.
+	Some apps still need to be checked.	Alcune app devono ancora essere controllate.
+	Try checking again.	Prova a controllare di nuovo.
+	Classic	Classica
+
+# App pages (details drawer): headline, story, features and picture captions, by app id.
+photocraft	The image editor you already know how to use.	L'editor di immagini che sai già usare.
+photocraft	Layers, masks, adjustment layers, layer styles, type, vectors and brushes in a native app. Open source, offline, and yours.	Livelli, maschere, livelli di regolazione, stili di livello, testo, vettori e pennelli in un'app nativa. Open source, offline e tua.
+photocraft	PhotoCraft keeps the menus, shortcuts and panels your hands already know, so there is nothing to relearn.	PhotoCraft mantiene i menu, le scorciatoie e i pannelli che le tue mani conoscono già, così non c'è niente da reimparare.
+photocraft	Native GPU canvas	Area di lavoro GPU nativa
+photocraft	No Electron and no web view: a fast native compositor.	Niente Electron né web view: un compositore nativo e veloce.
+photocraft	Real layered files	Veri file a livelli
+photocraft	Opens and saves layered PSD and PSB documents.	Apre e salva documenti PSD e PSB a livelli.
+photocraft	Non-destructive editing	Modifica non distruttiva
+photocraft	Adjustment layers, live-preview filters, smart objects and layer styles.	Livelli di regolazione, filtri con anteprima dal vivo, oggetti avanzati e stili di livello.
+photocraft	On-device selection	Selezione sul dispositivo
+photocraft	Subject and object selection and mask refinement run locally.	La selezione di soggetti e oggetti e la rifinitura delle maschere avvengono in locale.
+photocraft	Serious color	Colore professionale
+photocraft	8-, 16- and 32-bit RGB, CMYK, Lab and Grayscale, with ICC color management and soft proofing.	RGB, CMYK, Lab e Scala di grigi a 8, 16 e 32 bit, con gestione del colore ICC e prova a video.
+photocraft	Curves and type layers	Curve e livelli di testo
+photocraft	Levels with a live histogram	Livelli con istogramma dal vivo
+photocraft	Layer styles on live type	Stili di livello su testo modificabile
+photocraft	Selections and masked adjustments	Selezioni e regolazioni con maschera
+vectorcraft	Vector illustration, with familiar tools and editable effects.	Illustrazione vettoriale, con strumenti familiari ed effetti modificabili.
+vectorcraft	A native vector illustration app with the pen, panels and shortcuts illustrators expect. Open source, and it also runs in a browser.	Un'app nativa di illustrazione vettoriale con la penna, i pannelli e le scorciatoie che gli illustratori si aspettano. Open source, e funziona anche nel browser.
+vectorcraft	The workflow you know	Il flusso di lavoro che conosci
+vectorcraft	Pen, direct selection, shape booleans, snapping guides and an appearance panel, laid out the way you expect.	Penna, selezione diretta, operazioni booleane sulle forme, guide di aggancio e un pannello aspetto, disposti come ti aspetti.
+vectorcraft	Genuinely fast	Davvero veloce
+vectorcraft	Drawings with thousands of shapes stay responsive on a retina display.	I disegni con migliaia di forme restano reattivi su uno schermo retina.
+vectorcraft	Booleans that don't fail	Booleane che non falliscono
+vectorcraft	Shape booleans work on the exact curves, so there is no "cannot perform operation", and undo is unlimited.	Le operazioni booleane lavorano sulle curve esatte, quindi non c'è nessun "impossibile eseguire l'operazione", e gli annullamenti sono illimitati.
+vectorcraft	Live, editable effects	Effetti dal vivo e modificabili
+vectorcraft	Blends, envelope distort, gradient mesh, repeats, glows and drop shadows all stay editable.	Fusioni, distorsione con involucro, trama sfumata, ripetizioni, bagliori e ombre esterne restano tutti modificabili.
+vectorcraft	Image tracing	Ricalco delle immagini
+vectorcraft	Turn raster images into clean vector paths, with presets for the common cases.	Trasforma le immagini raster in tracciati vettoriali puliti, con preset per i casi più comuni.
+vectorcraft	Open formats	Formati aperti
+vectorcraft	Native JSON documents, SVG and PDF import and export, and PNG, JPEG and WebP output.	Documenti JSON nativi, importazione ed esportazione SVG e PDF, e output PNG, JPEG e WebP.
+vectorcraft	The Neon Drive poster	Il poster Neon Drive
+vectorcraft	Live blends	Fusioni dal vivo
+vectorcraft	A feature sheet and the Layers panel	Una scheda delle funzionalità e il pannello Livelli
+vectorcraft	Pathfinder and exact booleans	Elaborazione tracciati e booleane esatte
+filmcraft	Professional video editing, rebuilt from scratch.	Montaggio video professionale, ricostruito da zero.
+filmcraft	A native video editor with source and program monitors, a real timeline and every trim mode.	Un editor video nativo con monitor sorgente e programma, una vera timeline e tutte le modalità di rifinitura.
+filmcraft	A timeline you already know	Una timeline che conosci già
+filmcraft	Source and program monitors, three-point editing, every trim mode and J/K/L trimming.	Monitor sorgente e programma, montaggio a tre punti, tutte le modalità di rifinitura e rifinitura con J/K/L.
+filmcraft	Frame-exact time	Tempo preciso al fotogramma
+filmcraft	An integer timebase keeps 23.976 and 29.97 drop-frame footage exact, with no drift.	Una base temporale intera mantiene esatti i filmati a 23,976 e 29,97 drop-frame, senza derive.
+filmcraft	Its own codecs	Codec propri
+filmcraft	No FFmpeg inside: native support for H.264, HEVC, ProRes, VP9, AAC and Opus.	Nessun FFmpeg all'interno: supporto nativo per H.264, HEVC, ProRes, VP9, AAC e Opus.
+filmcraft	Color grading	Correzione colore
+filmcraft	Curves, color wheels, HSL secondaries, LUTs and HDR and log workflows, with scopes to check the result.	Curve, ruote colore, correzioni secondarie HSL, LUT e flussi HDR e log, con gli scope per controllare il risultato.
+filmcraft	Effects and keyframes	Effetti e fotogrammi chiave
+filmcraft	Video effects and transitions, keyframes with value and velocity graphs, and a linear-light GPU compositor.	Effetti video e transizioni, fotogrammi chiave con grafici di valore e velocità, e un compositore GPU in luce lineare.
+filmcraft	Broadcast-ready audio	Audio pronto per la trasmissione
+filmcraft	EBU R128 loudness meters, a mixer with automation and native audio effects.	Misuratori di loudness EBU R128, un mixer con automazione ed effetti audio nativi.
+filmcraft	The Color workspace, with scopes	L'area di lavoro Colore, con gli scope
+filmcraft	The Assembly workspace	L'area di lavoro Assemblaggio
+filmcraft	Keyframes in Effect Controls	Fotogrammi chiave in Controlli effetti
+lightcraft	Your photos. Your pixels. Your machine.	Le tue foto. I tuoi pixel. Il tuo computer.
+lightcraft	A fast photo library and non-destructive raw developer. No account, no cloud, no telemetry and no subscription.	Una libreria fotografica veloce e uno sviluppatore raw non distruttivo. Niente account, niente cloud, niente telemetria e niente abbonamento.
+lightcraft	Non-destructive by design	Non distruttivo per natura
+lightcraft	A wide-gamut, 32-bit float pipeline that never touches your originals.	Una pipeline a 32 bit in virgola mobile e a gamut esteso che non tocca mai i tuoi originali.
+lightcraft	Every control you reach for	Tutti i controlli che cerchi
+lightcraft	Light, color, effects, tone curve, a color mixer, color grading wheels and built-in presets.	Luce, colore, effetti, curva tonale, un miscelatore colore, ruote di color grading e preset integrati.
+lightcraft	Precise masking	Maschere precise
+lightcraft	Brush, gradient and range masks, plus sky, subject and background masks.	Maschere a pennello, sfumatura e intervallo, più maschere per cielo, soggetto e sfondo.
+lightcraft	Native raw decoding	Decodifica raw nativa
+lightcraft	Support for the main camera raw formats: DNG, CR2, ARW, NEF, RAF, RW2, PEF and ORF.	Supporto per i principali formati raw delle fotocamere: DNG, CR2, ARW, NEF, RAF, RW2, PEF e ORF.
+lightcraft	A library that keeps up	Una libreria che tiene il passo
+lightcraft	Albums, ratings, flags and search, with grids that stay smooth on large catalogs.	Album, valutazioni, contrassegni e ricerca, con griglie fluide anche su cataloghi grandi.
+lightcraft	Instant feedback	Risposta immediata
+lightcraft	The GPU pipeline updates the preview as you move a slider, even on large raw files.	La pipeline GPU aggiorna l'anteprima mentre muovi un cursore, anche su file raw grandi.
+lightcraft	The Edit view	La vista Modifica
+lightcraft	The tone curve	La curva tonale
+lightcraft	Color grading wheels	Ruote di color grading
+lightcraft	A radial mask over a sky mask	Una maschera radiale sopra una maschera del cielo
+pdfcraft	The open-source PDF workbench.	Il banco di lavoro PDF open source.
+pdfcraft	Read, organize, combine, split and secure PDFs in a fast, native app. No account, no telemetry and no cloud.	Leggi, organizza, unisci, dividi e proteggi i PDF in un'app nativa e veloce. Niente account, niente telemetria e niente cloud.
+pdfcraft	Faithful rendering	Resa fedele
+pdfcraft	World scripts, vertical Japanese, color emoji and transparency.	Scritture di tutto il mondo, giapponese verticale, emoji a colori e trasparenze.
+pdfcraft	Search as you type	Cerca mentre scrivi
+pdfcraft	Instant find, and text selection that follows the document's real reading order.	Ricerca istantanea e selezione del testo che segue il vero ordine di lettura del documento.
+pdfcraft	Organize like cards	Organizza come schede
+pdfcraft	Rotate, delete, insert and reorder pages, with deep undo behind every change.	Ruota, elimina, inserisci e riordina le pagine, con annullamenti profondi dietro ogni modifica.
+pdfcraft	Combine, extract, split	Unisci, estrai, dividi
+pdfcraft	Assemble and break apart documents while keeping links, form fields, layers and bookmarks intact.	Componi e scomponi documenti mantenendo intatti link, campi modulo, livelli e segnalibri.
+pdfcraft	Fearless saves	Salvataggi senza paura
+pdfcraft	Incremental, atomic saves with autosave and crash recovery.	Salvataggi incrementali e atomici, con salvataggio automatico e recupero dopo un arresto anomalo.
+pdfcraft	Built-in security	Sicurezza integrata
+pdfcraft	Opens files from RC4 to AES-256 encryption and honors the author's permissions.	Apre file con crittografia da RC4 ad AES-256 e rispetta i permessi dell'autore.
+effectcraft	Motion graphics and visual effects.	Grafica animata ed effetti visivi.
+effectcraft	A native compositor with compositions, layers, keyframes, effects, expressions, 3D cameras and lights, and a render queue. Young, moving fast, and already usable.	Un compositore nativo con composizioni, livelli, fotogrammi chiave, effetti, espressioni, telecamere e luci 3D, e una coda di rendering. Giovane, in rapida evoluzione e già utilizzabile.
+effectcraft	Animate the way you know	Anima come sai già fare
+effectcraft	Familiar panels and keyframes (linear, bezier, hold and eased), with a graph editor for value and speed curves.	Pannelli e fotogrammi chiave familiari (lineari, bezier, fissi e con andamento), con un editor grafico per le curve di valore e velocità.
+effectcraft	Layers of every kind	Livelli di ogni tipo
+effectcraft	Solids, shapes, text, footage, nested compositions, nulls and adjustment layers, with parenting, track mattes and blend modes.	Tinte unite, forme, testo, filmati, composizioni annidate, oggetti null e livelli di regolazione, con imparentamento, mascherini di traccia e metodi di fusione.
+effectcraft	A large effects library	Un'ampia libreria di effetti
+effectcraft	Blur, color correction, distortion, generators, keying, particles and simulation, stylize and time effects.	Sfocatura, correzione colore, distorsione, generatori, keying, particelle e simulazione, stilizzazione ed effetti temporali.
+effectcraft	Real 3D	Vero 3D
+effectcraft	3D layers with cameras, depth of field, and lights that cast soft ray-traced shadows.	Livelli 3D con telecamere, profondità di campo e luci che proiettano ombre morbide in ray tracing.
+effectcraft	Expressions	Espressioni
+effectcraft	JavaScript expressions with wiggle, loops and layer references, edited inline.	Espressioni JavaScript con wiggle, cicli e riferimenti ai livelli, modificate direttamente.
+effectcraft	Export anywhere	Esporta ovunque
+effectcraft	H.264 and ProRes with alpha, PNG, TIFF and EXR sequences, GIF, and Lottie import and export.	H.264 e ProRes con alfa, sequenze PNG, TIFF ed EXR, GIF, e importazione ed esportazione Lottie.
+effectcraft	An animated composition	Una composizione animata
+effectcraft	The Graph Editor	L'Editor grafico
+effectcraft	Particles and Effect Controls	Particelle e Controlli effetti
+effectcraft	3D layers with cameras and lights	Livelli 3D con telecamere e luci
+anicraft	Symbols and scenes	Simboli e scene
+anicraft	Graphic symbols and movie clips with nested timelines and loop modes, mask and guide layers, filters, blend modes and scenes.	Simboli grafici e clip filmato con timeline annidate e modalità di ciclo, livelli maschera e guida, filtri, metodi di fusione e scene.
+anicraft	Real vector tools	Veri strumenti vettoriali
+anicraft	Pen, Pencil with curve fitting, shapes, text, Paint Bucket and Ink Bottle, with Bézier anchors and handles you edit point by point.	Penna, Matita con adattamento delle curve, forme, testo, Secchiello e Calamaio, con ancoraggi e maniglie Bézier che modifichi punto per punto.
+anicraft	Open formats	Formati aperti
+anicraft	Opens .fla and .xfl documents and imports SVG. Exports PNG sequences, GIF, SVG frames, sprite sheets, Lottie, and WebM or MP4 through your own FFmpeg.	Apre documenti .fla e .xfl e importa SVG. Esporta sequenze PNG, GIF, fotogrammi SVG, sprite sheet, Lottie, e WebM o MP4 tramite il tuo FFmpeg.
+anicraft	Agent-ready	Pronta per gli agenti
+anicraft	Every action is an engine command, so the CLI, a JSON-lines channel and an MCP server can draw, animate and export the way a person does.	Ogni azione è un comando del motore, così la CLI, un canale JSON-lines e un server MCP possono disegnare, animare ed esportare come farebbe una persona.
+designcraft	Page layout and publishing.	Impaginazione ed editoria.
+designcraft	A native layout app with spreads, parent pages, threaded stories, styles, swatches, text wrap and a paragraph composer. No subscription, no license server and no telemetry.	Un'app di impaginazione nativa con pagine affiancate, pagine mastro, storie concatenate, stili, campioni, contorna testo e un compositore di paragrafo. Niente abbonamento, niente server di licenze e niente telemetria.
+designcraft	The layout tools you know	Gli strumenti di impaginazione che conosci
+designcraft	Spreads and parent pages, frames and threaded stories, with paragraph and character styles.	Pagine affiancate e pagine mastro, cornici e storie concatenate, con stili di paragrafo e di carattere.
+designcraft	Beautiful type	Tipografia curata
+designcraft	A Knuth–Plass paragraph composer, dictionary hyphenation, optical margin alignment and baseline grids, with line breaks that match on screen and in PDF.	Un compositore di paragrafo Knuth–Plass, sillabazione da dizionario, allineamento ottico dei margini e griglie di linea di base, con interruzioni di riga identiche a schermo e nel PDF.
+designcraft	Print-ready PDF	PDF pronto per la stampa
+designcraft	Real selectable text with embedded fonts, CMYK and spot colors, bleed, crop marks and PDF/A output.	Vero testo selezionabile con caratteri incorporati, colori CMYK e spot, abbondanza, segni di taglio e output PDF/A.
+designcraft	Fast	Veloce
+designcraft	Multithreaded rendering, instant undo and cached text composition.	Rendering multithread, annullamento istantaneo e composizione del testo in cache.
+designcraft	Open formats	Formati aperti
+designcraft	A documented native format, PNG export and layout interchange import and export.	Un formato nativo documentato, esportazione PNG e importazione ed esportazione di formati di interscambio per l'impaginazione.
+designcraft	Built for automation	Pensata per l'automazione
+designcraft	Every menu item, tool, panel and dialog can be driven over a JSON control channel and an MCP server.	Ogni voce di menu, strumento, pannello e finestra di dialogo si può pilotare tramite un canale di controllo JSON e un server MCP.
+designcraft	A magazine spread with a threaded story	Una doppia pagina di rivista con una storia concatenata
+figcraft	Interface design and prototyping.	Design di interfacce e prototipazione.
+figcraft	Design screens, components and prototypes in a native app that opens instantly and works offline, with no account and no telemetry. Early alpha.	Progetta schermate, componenti e prototipi in un'app nativa che si apre all'istante e funziona offline, senza account e senza telemetria. Alpha iniziale.
+figcraft	Auto layout	Layout automatico
+figcraft	Rows, columns, wrap and grids with padding, gaps and Hug, Fill or Fixed sizing, plus constraints and layout grids.	Righe, colonne, a capo e griglie con spaziatura interna, distanze e dimensionamento Adatta, Riempi o Fisso, più vincoli e griglie di layout.
+figcraft	Components	Componenti
+figcraft	Instances with overrides, variants and properties, styles, and variables with modes bound to fills, strokes and effects.	Istanze con sostituzioni, varianti e proprietà, stili e variabili con modalità collegate a riempimenti, tratti ed effetti.
+figcraft	Vectors	Vettori
+figcraft	Real vector networks, the pen and pencil, the shape builder, editable booleans and variable width strokes.	Vere reti vettoriali, penna e matita, il costruttore di forme, booleane modificabili e tratti a larghezza variabile.
+figcraft	Prototypes	Prototipi
+figcraft	Connections, triggers and animated transitions, variables with conditionals, flows and a presentation view with device frames.	Collegamenti, attivatori e transizioni animate, variabili con condizioni, flussi e una vista di presentazione con cornici dei dispositivi.
+figcraft	Hand off	Consegna agli sviluppatori
+figcraft	Inspect mode with measurements, annotations, ready-for-dev status, and code for CSS, HTML, React, SwiftUI and Compose.	Modalità ispezione con misure, annotazioni, stato pronto per lo sviluppo e codice per CSS, HTML, React, SwiftUI e Compose.
+figcraft	Your files	I tuoi file
+figcraft	Plain .figcraft files on your own disk. SVG, PNG, JPEG, WebP and PDF in and out, and .fig files open, best effort.	Semplici file .figcraft sul tuo disco. SVG, PNG, JPEG, WebP e PDF in entrata e in uscita, e apertura dei file .fig, per quanto possibile.
+wordcraft	The familiar word processor, native and offline.	L'elaboratore di testi familiare, nativo e offline.
+wordcraft	A word processor with the ribbon, shortcuts and behavior you already know. Open source, and built from public specifications.	Un elaboratore di testi con la barra multifunzione, le scorciatoie e il comportamento che conosci già. Open source e costruito a partire da specifiche pubbliche.
+wordcraft	Familiar	Familiare
+wordcraft	Ribbon tabs and groups, a live Styles gallery and the editing behavior you expect, from list continuation to Format Painter.	Schede e gruppi della barra multifunzione, una galleria Stili dal vivo e il comportamento di modifica che ti aspetti, dalla continuazione degli elenchi a Copia formato.
+wordcraft	Your files	I tuoi file
+wordcraft	Opens and saves .docx, and also .odt, .rtf, .html, .md, .tex and .txt. Opens older .doc files and exports PDF with real, selectable text.	Apre e salva .docx, e anche .odt, .rtf, .html, .md, .tex e .txt. Apre i vecchi file .doc ed esporta PDF con vero testo selezionabile.
+wordcraft	Fast	Veloce
+wordcraft	Paragraph layout is cached, so typing stays responsive even in long documents.	L'impaginazione dei paragrafi è in cache, così la scrittura resta reattiva anche nei documenti lunghi.
+wordcraft	Private	Privato
+wordcraft	Spelling, grammar and everything else work offline.	Ortografia, grammatica e tutto il resto funzionano offline.
+wordcraft	Everywhere	Ovunque
+wordcraft	Work on macOS, Windows, Linux, BSD and the web.	Lavora su macOS, Windows, Linux, BSD e sul web.
+wordcraft	Built for agents	Pensato per gli agenti
+wordcraft	Every action is a command, driven from the ribbon, shortcuts, a command-line tool, a JSON control channel or an MCP server.	Ogni azione è un comando, pilotabile dalla barra multifunzione, dalle scorciatoie, da uno strumento a riga di comando, da un canale di controllo JSON o da un server MCP.
+wordcraft	The Home tab and the Navigation pane	La scheda Home e il riquadro di spostamento
+wordcraft	Track Changes and comments	Revisioni e commenti
+wordcraft	The Design tab	La scheda Progettazione
+wordcraft	The Layout tab	La scheda Layout
+soundcraft	Record, edit and mix your audio.	Registra, modifica e missa il tuo audio.
+soundcraft	A digital audio workstation that follows the workflow audio engineers already know: an Edit window for arranging and editing, and a Mix window for balancing. Pre-alpha.	Una workstation audio digitale che segue il flusso di lavoro che i tecnici del suono conoscono già: una finestra Edit per arrangiare e modificare, e una finestra Mix per bilanciare. Pre-alpha.
+soundcraft	Editing	Editing
+soundcraft	Shuffle, Slip, Spot and Grid modes, Smart, Grabber, Trim and other tools, fades and crossfades, playlists with comping lanes and clip gain.	Modalità Shuffle, Slip, Spot e Grid, strumenti Smart, Grabber, Trim e altri, dissolvenze e dissolvenze incrociate, playlist con corsie di comping e guadagno delle clip.
+soundcraft	Mixing	Missaggio
+soundcraft	Faders and pans with automation, sends, busses, aux inputs, VCA masters, routing folders and automatic plugin delay compensation.	Fader e pan con automazione, mandate, bus, ingressi aux, master VCA, cartelle di instradamento e compensazione automatica del ritardo dei plug-in.
+soundcraft	Automation	Automazione
+soundcraft	Volume, pan, mute, send and every plugin parameter, with Write, Touch, Latch and Trim passes recorded live from the faders.	Volume, pan, mute, mandate e ogni parametro dei plug-in, con passaggi Write, Touch, Latch e Trim registrati dal vivo dai fader.
+soundcraft	Plugins	Plug-in
+soundcraft	EQ, dynamics, reverbs, modulation effects, a subtractive synth and a drum synth, all original, and CLAP plugins load too.	EQ, dinamica, riverberi, effetti di modulazione, un sintetizzatore sottrattivo e uno di batteria, tutti originali, e si caricano anche i plug-in CLAP.
+soundcraft	The Edit window with a nine-track session	La finestra Edit con una sessione a nove tracce
+soundcraft	The Mix window	La finestra Mix
+soundcraft	Automation and memory locations	Automazione e posizioni di memoria
+soundcraft	The Score Editor	L'editor di partitura
+deckcraft	Create slides, tell stories and present.	Crea diapositive, racconta storie e presenta.
+deckcraft	A presentation app with slide masters, shapes, animations and a presenter view. In alpha, heading for beta.	Un'app per presentazioni con schemi diapositiva, forme, animazioni e visualizzazione relatore. In alpha, verso la beta.
+deckcraft	Make decks	Crea presentazioni
+deckcraft	Slide masters and layouts with placeholders that inherit formatting, themes, sections, notes and comments.	Schemi diapositiva e layout con segnaposto che ereditano la formattazione, temi, sezioni, note e commenti.
+deckcraft	Draw	Disegna
+deckcraft	Preset shapes with adjust handles, connectors that stay glued to shapes, freeform tools, merged shapes, gradients, shadows and glow.	Forme predefinite con maniglie di regolazione, connettori che restano agganciati alle forme, strumenti a mano libera, forme unite, sfumature, ombre e bagliore.
+deckcraft	Write	Scrivi
+deckcraft	In-place text editing with full font and paragraph formatting, bullets and numbering, columns and autofit.	Modifica del testo sul posto con formattazione completa di carattere e paragrafo, elenchi puntati e numerati, colonne e adattamento automatico.
+deckcraft	Add content	Aggiungi contenuti
+deckcraft	Pictures with crop and corrections, styled tables, charts, audio and video.	Immagini con ritaglio e correzioni, tabelle con stile, grafici, audio e video.
+deckcraft	Present	Presenta
+deckcraft	Transitions including Morph, animations and motion paths, a full-screen slide show, presenter view and rehearsed timings.	Transizioni compresa Morph, animazioni e percorsi di movimento, una presentazione a schermo intero, visualizzazione relatore e tempi provati.
+deckcraft	Exchange files	Scambia file
+deckcraft	Opens and saves .pptx presentation files and exports PDF (slides, notes pages and handouts), PNG and JPEG.	Apre e salva presentazioni .pptx ed esporta PDF (diapositive, pagine note e stampati), PNG e JPEG.
+deckcraft	Editing a slide, with sections and notes	Modifica di una diapositiva, con sezioni e note
+deckcraft	The Shape Format tab	La scheda Formato forma
+deckcraft	The slide sorter	La sequenza diapositive
+deckcraft	The Format Shape pane	Il riquadro Formato forma
+cadcraft	Computer-aided drafting, with a familiar workflow.	Disegno assistito dal computer, con un flusso di lavoro familiare.
+cadcraft	A drafting app with the command line, object snaps and workflow that drafters already know. Free, with no account and no subscription. In early, fast development.	Un'app di disegno tecnico con la riga di comando, gli snap ad oggetto e il flusso di lavoro che i disegnatori conoscono già. Gratuita, senza account e senza abbonamento. In sviluppo iniziale e rapido.
+cadcraft	The workflow you know	Il flusso di lavoro che conosci
+cadcraft	Type L, click two points, type @5<45 and press Enter. Prompts with clickable keywords, polar tracking, direct distance entry and grips work the way drafting habit expects.	Digita L, fai clic su due punti, digita @5<45 e premi Invio. Richieste con parole chiave cliccabili, puntamento polare, immissione diretta della distanza e grip funzionano come si aspetta l'abitudine del disegno tecnico.
+cadcraft	Open files	File aperti
+cadcraft	Reads and writes DXF natively (R12 through 2018) and opens and saves DWG (R13 through 2018). Exports SVG and PNG.	Legge e scrive DXF in modo nativo (da R12 a 2018) e apre e salva DWG (da R13 a 2018). Esporta SVG e PNG.
+cadcraft	Fast and native	Veloce e nativa
+cadcraft	A responsive, native drafting workspace.	Un'area di disegno tecnico nativa e reattiva.
+cadcraft	A full drafting toolset	Un set completo per il disegno tecnico
+cadcraft	Draw, modify, dimension, hatch and block commands, layers with a properties manager, paper-space layouts and PDF plotting.	Comandi di disegno, modifica, quotatura, tratteggio e blocchi, layer con gestore delle proprietà, layout nello spazio carta e stampa PDF.
+cadcraft	Built for agents	Pensata per gli agenti
+cadcraft	Every menu item, tool and prompt is a command, available over MCP, a JSON control channel or the CLI.	Ogni voce di menu, strumento e richiesta è un comando, disponibile tramite MCP, un canale di controllo JSON o la CLI.
+cadcraft	An apartment floor plan	La pianta di un appartamento
+cadcraft	A mechanical bracket drawing	Il disegno di una staffa meccanica
+cadcraft	A layout sheet	Un foglio di layout
+gridcraft	Spreadsheets you already know how to use.	Fogli di calcolo che sai già usare.
+gridcraft	A spreadsheet with the ribbon, formula bar, sheet tabs and shortcuts you know. No subscription, no license server and no telemetry.	Un foglio di calcolo con la barra multifunzione, la barra della formula, le schede dei fogli e le scorciatoie che conosci. Niente abbonamento, niente server di licenze e niente telemetria.
+gridcraft	Familiar	Familiare
+gridcraft	The ribbon, formula bar, Name Box, fill handle, point-mode formulas, Format Cells, Paste Special, conditional formatting, tables and charts.	Barra multifunzione, barra della formula, Casella Nome, quadratino di riempimento, formule in modalità puntamento, Formato celle, Incolla speciale, formattazione condizionale, tabelle e grafici.
+gridcraft	Compatible	Compatibile
+gridcraft	XLSX is the native format, with formulas, tables, conditional formats, charts, pivot tables and print settings round-tripping. CSV and TSV too.	XLSX è il formato nativo, con formule, tabelle, formati condizionali, grafici, tabelle pivot e impostazioni di stampa conservati in andata e ritorno. Anche CSV e TSV.
+gridcraft	Capable	Potente
+gridcraft	A dependency-graph calculation engine with dynamic arrays, LET and LAMBDA, structured table references, sort, AutoFilter and Flash Fill.	Un motore di calcolo a grafo delle dipendenze con matrici dinamiche, LET e LAMBDA, riferimenti strutturati alle tabelle, ordinamento, Filtro automatico e Riempimento rapido.
+gridcraft	Fast	Veloce
+gridcraft	Copy-on-write workbooks, incremental recalculation and a grid that only lays out what is on screen.	Cartelle di lavoro copy-on-write, ricalcolo incrementale e una griglia che dispone solo ciò che è sullo schermo.
+gridcraft	Agent-native	Nativo per gli agenti
+gridcraft	Every ribbon button, menu item, dialog and keystroke is a command, available over a JSON control channel, an MCP server or the CLI.	Ogni pulsante della barra multifunzione, voce di menu, finestra di dialogo e tasto è un comando, disponibile tramite un canale di controllo JSON, un server MCP o la CLI.
+gridcraft	Everywhere	Ovunque
+gridcraft	Work on the desktop and the web.	Lavora sul desktop e sul web.
+gridcraft	A quarterly sales dashboard	Un cruscotto delle vendite trimestrali
+gridcraft	A household budget	Un bilancio familiare
+gridcraft	A pivot table	Una tabella pivot
+gridcraft	Formatting a chart	Formattazione di un grafico
+craft-anything	See how any website, app or game works, then build your own.	Scopri come funziona qualsiasi sito, app o gioco, poi crea il tuo.
+craft-anything	Point it at a target and say what you want. It studies the original with real inspection tools, has a coding agent build a new project in the stack you ask for, checks the result against the original and refines it. Open source and clean-room.	Puntalo su un obiettivo e di' cosa vuoi. Studia l'originale con veri strumenti di analisi, fa costruire a un agente di programmazione un nuovo progetto nella tecnologia che chiedi, confronta il risultato con l'originale e lo rifinisce. Open source e clean-room.
+craft-anything	Study anything	Studia qualsiasi cosa
+craft-anything	Websites, desktop apps, phone apps, games and files: find out how they're built, with the evidence behind every answer.	Siti web, app desktop, app per telefono, giochi e file: scopri come sono fatti, con le prove dietro ogni risposta.
+craft-anything	Build your own	Crea il tuo
+craft-anything	Say what you want and a coding agent builds a new project in the language or engine you name.	Di' cosa vuoi e un agente di programmazione costruisce un nuovo progetto nel linguaggio o nel motore che indichi.
+craft-anything	Checked, not guessed	Verificato, non indovinato
+craft-anything	Every build is compared with the original, at three screen widths for a page, and refined until it's close.	Ogni build viene confrontata con l'originale, a tre larghezze di schermo per una pagina, e rifinita finché non è vicina.
+craft-anything	Agent-ready	Pronto per gli agenti
+craft-anything	Every tool is a CLI command and an MCP tool, and no AI is needed just to inspect.	Ogni strumento è un comando CLI e uno strumento MCP, e per la sola analisi non serve l'IA.
+solidcraft	Parametric 3D CAD, with editable sketches and solids.	CAD 3D parametrico, con schizzi e solidi modificabili.
+solidcraft	A parametric solid modeller by Tangency Labs. Sketch, constrain and build solids on an editable feature timeline: change a dimension and the model rebuilds. Early, but usable for simple parts. Open source, and it can be driven by AI agents through its MCP server.	Un modellatore solido parametrico di Tangency Labs. Disegna schizzi, applica vincoli e costruisci solidi su una cronologia di funzioni modificabile: cambi una quota e il modello si ricostruisce. Agli inizi, ma già utilizzabile per parti semplici. Open source, e pilotabile da agenti IA tramite il suo server MCP.
+solidcraft	Sketches and constraints	Schizzi e vincoli
+solidcraft	Lines, arcs, splines and text, solved by SolidCraft's own constraint solver, with parameter-driven dimensions.	Linee, archi, spline e testo, risolti dal risolutore di vincoli di SolidCraft, con quote guidate da parametri.
+solidcraft	Features	Funzioni
+solidcraft	Extrude, revolve, sweep, loft, fillet, chamfer, shell, holes, threads and patterns on a parametric timeline.	Estrusione, rivoluzione, sweep, loft, raccordo, smusso, guscio, fori, filettature e serie su una cronologia parametrica.
+solidcraft	Files	File
+solidcraft	STEP, IGES, 3MF, STL, OBJ and glTF in and out where supported, and .sc designs.	STEP, IGES, 3MF, STL, OBJ e glTF in entrata e in uscita dove supportato, e progetti .sc.
+solidcraft	Desktop, web and agents	Desktop, web e agenti
+solidcraft	A desktop app, a browser app, a headless CLI and an MCP server, all running the same commands.	Un'app desktop, un'app per browser, una CLI senza interfaccia e un server MCP, tutti con gli stessi comandi.
+mailcraft	Mail, calendar, contacts and tasks, in one native app.	Posta, calendario, contatti e attività, in un'unica app nativa.
+mailcraft	An open-source mail program by UCS Labs, written from scratch in Rust: the folder pane, message list and reading pane people already know, with a calendar, people and to-dos. Works with Microsoft 365, Outlook.com and IMAP. In public beta, and it can be driven by AI agents through its MCP server.	Un programma di posta open source di UCS Labs, scritto da zero in Rust: il riquadro delle cartelle, l'elenco dei messaggi e il riquadro di lettura che le persone conoscono già, con calendario, persone e attività. Funziona con Microsoft 365, Outlook.com e IMAP. In beta pubblica, e pilotabile da agenti IA tramite il suo server MCP.
+mailcraft	Mail	Posta
+mailcraft	Conversations, flags, categories, rules, search with a query language, and HTML mail shown without running anything in it.	Conversazioni, contrassegni, categorie, regole, ricerca con un linguaggio di interrogazione, e posta HTML mostrata senza eseguire nulla al suo interno.
+mailcraft	Calendar	Calendario
+mailcraft	Day, week and month views, recurring meetings, invitations and reminders, kept in step with Microsoft 365.	Viste giorno, settimana e mese, riunioni ricorrenti, inviti e promemoria, sincronizzati con Microsoft 365.
+mailcraft	Files	File
+mailcraft	.eml, .mbox, .ics and .vcf in and out, and the mail and contacts of an Outlook .pst file in.	.eml, .mbox, .ics e .vcf in entrata e in uscita, e la posta e i contatti di un file .pst di Outlook in entrata.
+mailcraft	Desktop, web and agents	Desktop, web e agenti
+mailcraft	A desktop app, a browser app, a CLI and an MCP server, all running the same commands.	Un'app desktop, un'app per browser, una CLI e un server MCP, tutti con gli stessi comandi.
+
+# Strings added on main since the first Italian catalog.
+notecraft	Notes, notebooks and canvas pages	Note, blocchi appunti e pagine libere
+loopcraft	Pattern-based music workstation	Workstation musicale basata su pattern
+stencilcraft	Vinyl, stencil and laser cut studio	Studio per taglio vinile, stencil e laser
+	What's Changed	Novità
+	Nightly only	Solo nightly
+	Available in Developer Builds	Disponibile nelle build per sviluppatori
+	Icon size	Dimensione delle icone
+	Small	Piccole
+	Medium	Medie
+	Large	Grandi
+	All apps	Tutte le app
+	Extensions	Estensioni
+	Filter extensions	Filtra estensioni
+	No matching extensions	Nessuna estensione corrispondente
+	Retry	Riprova
+	Connection lost	Connessione persa
+	Installed for the Craft apps only: the copy into the system font folder was refused	Installato solo per le app Craft: la copia nella cartella dei caratteri di sistema è stata rifiutata
+	The font is no longer installed, so it was not shared	Il carattere non è più installato, quindi non è stato condiviso
+	Previous	Precedente
+	Next	Successivo
+	General	Generali
+	Storage	Archiviazione
+	Overview	Panoramica
+	Manage	Gestisci
+	Discover	Scopri
+	View	Vista
+	All fonts	Tutti i caratteri
+	Favourites	Preferiti
+	Filters	Filtri
+	Search fonts	Cerca caratteri
+	Preview	Anteprima
+	Make every pixel yours	Rendi tuo ogni pixel
+	Variable fonts	Caratteri variabili
+	No fonts found	Nessun carattere trovato
+	Description	Descrizione
+	Publisher	Editore
+	Actions	Azioni
+	Search apps, fonts, extensions	Cerca app, caratteri, estensioni
+	About this app	Informazioni sull'app
+	Installation	Installazione
+	Top rated	Più apprezzate
+	Browse by Craft app	Sfoglia per app Craft
+	New on craft.ing	Novità su craft.ing
+	Theme	Tema
+	Density	Densità
+	Compact	Compatta
+	Comfortable	Comoda
+	Text size	Dimensione del testo
+	Unread	Non letti
+	Mark all read	Segna tutti come letti
+	View announcement	Visualizza annuncio
+	Add a community app	Aggiungi un'app della community
+	Browse community projects on craft.ing.	Sfoglia i progetti della community su craft.ing.
+	Open Extensions	Apri Estensioni
+	Custom app icons	Icone personalizzate delle app
+	Change icon	Cambia icona
+	Set icon	Imposta icona
+	Reset icon	Ripristina icona
+	{count} downloads · {size}	{count} download · {size}
+	All categories	Tutte le categorie
+	Close matches for “{query}”	Risultati simili a “{query}”
+	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Sposta   Invio Apri   Esc Chiudi
+	Works with	Funziona con
+	Mode	Modalità
+	Themes and presets	Temi e preset
+	Show less	Mostra meno
+	View all	Mostra tutto
+	Update all	Aggiorna tutte
+	Sort available: {order}	Ordinamento disponibile: {order}
+	No stable release	Nessun rilascio stabile
+	Featured	In evidenza
+	Follow the system or choose a mode.	Segui il sistema o scegli una modalità.
+	Launcher color palette.	Tavolozza dei colori del launcher.
+	Comfortable gives controls more room.	Comoda lascia più spazio ai controlli.
+	Scales interface text.	Ridimensiona il testo dell'interfaccia.
+	Sets the app icon size on catalog cards.	Imposta la dimensione delle icone delle app nelle schede del catalogo.
+	{count} styles	{count} stili
+	View details	Visualizza dettagli
+	Catalog source	Fonte del catalogo
+	App access	Accesso delle app
+	Reset filters	Azzera filtri
+	Script	Scrittura
+	Any script	Qualsiasi scrittura
+	Any language	Qualsiasi lingua
+	Source	Fonte
+	All sources	Tutte le fonti
+	Catalog order	Ordine del catalogo
+	Styles	Stili
+	Category	Categoria
+	All types	Tutti i tipi
+	{count} extensions	{count} estensioni
+	By {name}	Di {name}
+	Current Version	Versione attuale
+	Search apps, fonts	Cerca app, caratteri
+	AI connections	Connessioni IA
+	AI provider connections are not configurable in this build yet.	Le connessioni ai fornitori di IA non sono ancora configurabili in questa build.
+stencilcraft	Prepare vector paths, kerf offsets, tiling, and machine jobs for vinyl cutters and lasers.	Prepara tracciati vettoriali, compensazione del taglio, suddivisione in riquadri e lavori macchina per plotter da taglio e laser.
+stencilcraft	Design and prepare cut jobs for vinyl cutters, stencils, and lasers in a fast, native app. Open source, offline, and yours.	Progetta e prepara lavori di taglio per plotter da vinile, stencil e laser in un'app nativa e veloce. Open source, offline e tua.
+stencilcraft	Cut-ready paths	Tracciati pronti per il taglio
+stencilcraft	SVG, DXF, and native vector editing with bridged stencils and kerf compensation.	Modifica vettoriale nativa, SVG e DXF, con ponti per stencil e compensazione del taglio.
+stencilcraft	Tiling and layout	Suddivisione e impaginazione
+stencilcraft	Nesting, mat layout, and multi-tile splitting for large vinyl and laser jobs.	Annidamento, disposizione sul tappetino e divisione in più riquadri per grandi lavori su vinile e laser.
+stencilcraft	Machine output	Uscita verso la macchina
+stencilcraft	Direct job preparation for hobby and studio cutters and laser engravers.	Preparazione diretta dei lavori per plotter da taglio hobbistici e professionali e incisori laser.
+loopcraft	Sequence beats, piano roll melodies, synths, and effects in a fast native workstation.	Sequenzia ritmi, melodie in piano roll, sintetizzatori ed effetti in una workstation nativa e veloce.
+loopcraft	Build beats, patterns, and full songs with built-in synths, samplers, effects, mixer routing, and CLAP/VST3 plugin hosting. Open source, offline, and yours.	Crea ritmi, pattern e brani completi con sintetizzatori, campionatori ed effetti integrati, instradamento del mixer e supporto per plug-in CLAP/VST3. Open source, offline e tua.
+loopcraft	Patterns and beats	Pattern e ritmi
+loopcraft	Step sequencer, piano roll, and playlist arrangement built around fast pattern workflows.	Step sequencer, piano roll e arrangiamento a playlist, pensati per lavorare velocemente con i pattern.
+loopcraft	Instruments and plugins	Strumenti e plug-in
+loopcraft	Built-in synthesizers, drum pads, sampler, and effects plus native CLAP and VST3 hosting.	Sintetizzatori, pad di batteria, campionatore ed effetti integrati, più supporto nativo per CLAP e VST3.
+loopcraft	Mix and export	Mixa ed esporta
+loopcraft	Multi-track mixer with automation, audio recording, MIDI input, and WAV/FLAC/MP3 export.	Mixer multitraccia con automazione, registrazione audio, ingresso MIDI ed esportazione WAV/FLAC/MP3.
+notecraft	Local-first notes and canvas pages as plain files.	Note e pagine libere in locale, come semplici file.
+notecraft	A local-first note-taking app written in pure Rust: notebooks, sections and pages are plain folders on your disk. Sync them with any tool you already use, with no server, no account and no database. Write on a page in its finished look, with free-form canvas layouts, import your .one notebooks, and keep everything yours.	Un'app per appunti che lavora in locale, scritta in puro Rust: blocchi appunti, sezioni e pagine sono semplici cartelle sul tuo disco. Sincronizzale con lo strumento che usi già, senza server, senza account e senza database. Scrivi su una pagina già nel suo aspetto finale, con layout liberi, importa i tuoi blocchi appunti .one e tieni tutto per te.
+notecraft	Your files, your folders	I tuoi file, le tue cartelle
+notecraft	Notebooks and pages are plain folders and files on your disk, synced by any tool you choose.	Blocchi appunti e pagine sono semplici cartelle e file sul tuo disco, sincronizzati con lo strumento che preferisci.
+notecraft	Two page formats	Due formati di pagina
+notecraft	HTML for rich layouts and canvas pages, or CommonMark for simple Markdown text, per page or per notebook.	HTML per layout ricchi e pagine libere, o CommonMark per semplice testo Markdown, per pagina o per blocco appunti.
+notecraft	Import .one notebooks	Importa blocchi appunti .one
+notecraft	Read and import .one section files: import from your old notebook into NoteCraft's open format.	Leggi e importa file di sezione .one: porta il tuo vecchio blocco appunti nel formato aperto di NoteCraft.
+notecraft	Free-form pages	Pagine libere
+notecraft	Positioned text boxes, images and tables on a canvas, with move and resize by mouse.	Caselle di testo, immagini e tabelle posizionate su un'area libera, da spostare e ridimensionare con il mouse.
+notecraft	Write in its look	Scrivi nel suo aspetto finale
+notecraft	Headings, bold, italic, links, lists, tables, equations, diagrams and tags: see them as you write.	Titoli, grassetto, corsivo, link, elenchi, tabelle, equazioni, diagrammi e tag: li vedi mentre scrivi.
+notecraft	Drivable by agents	Pilotabile dagli agenti
+notecraft	A command line and an MCP server let you and your AI read and write notes without the window.	Una riga di comando e un server MCP permettono a te e alla tua IA di leggere e scrivere note senza aprire la finestra.
