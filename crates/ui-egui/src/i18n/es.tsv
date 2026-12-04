@@ -118,6 +118,17 @@
 	Community	Comunidad
 	Questions, ideas and news from the ArtCraft team	Preguntas, ideas y noticias del equipo de ArtCraft
 	Appearance	Apariencia
+# "Initial" is the name of the icon family and stays in English.
+	Default	Predeterminado
+	Initial dark	Initial oscuro
+	Initial light	Initial claro
+	App icon	Icono de la app
+	Follow the default	Seguir el predeterminado
+	App icons	Iconos de las apps
+	Use for every app	Usar en todas las apps
+	Apps without an ArtCraft alternate keep their own icon.	Las apps sin una alternativa de ArtCraft conservan su propio icono.
+	Couldn't change the icon of {name}: {e}	No se pudo cambiar el icono de {name}: {e}
+	Couldn't change some app icons: {e}	No se pudieron cambiar algunos iconos de apps: {e}
 	Quit ArtCraft Launcher	Salir de ArtCraft Launcher
 	Done	Listo
 	Uninstall {name}?	¿Desinstalar {name}?
@@ -584,6 +595,34 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Nightly only	Solo nocturna
 	Available in Developer Builds	Disponible en Developer Builds
 stencilcraft	Vinyl, stencil and laser cut studio	Estudio de vinilo, plantillas y corte láser
+	Import icon pack…	Importar paquete de iconos…
+	Import icon pack	Importar paquete de iconos
+	Your own pictures for the app icons	Tus propias imágenes para los iconos de las aplicaciones
+	Click an app to choose its PNG file, or drop PNG files on it. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	Haz clic en una aplicación para elegir su archivo PNG, o suelta archivos PNG sobre ella. Un archivo con el nombre de una aplicación, como photocraft.png, va a esa aplicación, y también una carpeta con archivos así.
+	Not matched to an app: {files}	Sin aplicación asignada: {files}
+	Not every file in this folder was read.	No se leyeron todos los archivos de esta carpeta.
+	Files added for: {apps}	Archivos añadidos para: {apps}
+	Icon pack	Paquete de iconos
+	New pack	Paquete nuevo
+	Pack name	Nombre del paquete
+	{name}: choose a PNG file	{name}: elegir un archivo PNG
+	Clear the file for {name}	Quitar el archivo de {name}
+	Drop to use for {name}	Suelta para usarlo en {name}
+	Chosen: {file}	Elegido: {file}
+	Not a PNG file	No es un archivo PNG
+	Keeps the picture from this pack	Conserva la imagen de este paquete
+	Keeps the app's own icon	Conserva el icono propio de la aplicación
+	Saving the icon pack…	Guardando el paquete de iconos…
+	Import	Importar
+	Keep pack	Conservar el paquete
+	Remove pack	Quitar el paquete
+	Remove {name}? Apps that use it go back to the default icon.	¿Quitar {name}? Las aplicaciones que lo usan vuelven al icono predeterminado.
+	Add at least one file.	Añade al menos un archivo.
+	The pack needs a name.	El paquete necesita un nombre.
+	The pack name is longer than 60 characters.	El nombre del paquete tiene más de 60 caracteres.
+	The pack name holds a control character.	El nombre del paquete contiene un carácter de control.
+	Icon pack saved.	Paquete de iconos guardado.
+	Icon pack removed.	Paquete de iconos quitado.
 	Icon size	Tamaño de los iconos
 	Small	Pequeño
 	Medium	Mediano

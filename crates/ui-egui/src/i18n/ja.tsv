@@ -120,6 +120,17 @@
 	Community	コミュニティ
 	Questions, ideas and news from the ArtCraft team	ArtCraft チームからの質問、アイデア、ニュース
 	Appearance	外観
+# "Initial" is the name of the icon family and stays in English.
+	Default	既定
+	Initial dark	Initial ダーク
+	Initial light	Initial ライト
+	App icon	アプリのアイコン
+	Follow the default	既定に従う
+	App icons	アプリのアイコン
+	Use for every app	すべてのアプリに適用
+	Apps without an ArtCraft alternate keep their own icon.	ArtCraft の代替アイコンがないアプリは、元のアイコンのままです。
+	Couldn't change the icon of {name}: {e}	{name} のアイコンを変更できませんでした: {e}
+	Couldn't change some app icons: {e}	一部のアプリのアイコンを変更できませんでした: {e}
 	Quit ArtCraft Launcher	ArtCraft Launcher を終了
 	Done	完了
 	Uninstall {name}?	{name} をアンインストールしますか？
@@ -606,6 +617,34 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Nightly only	ナイトリーのみ
 	Available in Developer Builds	Developer Builds で利用可能
 stencilcraft	Vinyl, stencil and laser cut studio	ビニール・ステンシル・レーザーカットスタジオ
+	Import icon pack…	アイコンパックをインポート…
+	Import icon pack	アイコンパックのインポート
+	Your own pictures for the app icons	アプリのアイコンに使う自分の画像
+	Click an app to choose its PNG file, or drop PNG files on it. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	アプリをクリックして PNG ファイルを選ぶか、PNG ファイルをアプリの上にドロップします。photocraft.png のようにアプリ名を付けたファイルはそのアプリに、そうしたファイルが入ったフォルダーも同様に割り当てられます。
+	Not matched to an app: {files}	どのアプリにも割り当てられません: {files}
+	Not every file in this folder was read.	このフォルダー内のファイルの一部は読み込まれていません。
+	Files added for: {apps}	ファイルを追加したアプリ: {apps}
+	Icon pack	アイコンパック
+	New pack	新しいパック
+	Pack name	パック名
+	{name}: choose a PNG file	{name}: PNG ファイルを選ぶ
+	Clear the file for {name}	{name}のファイルを取り消す
+	Drop to use for {name}	ドロップして{name}に使う
+	Chosen: {file}	選択済み: {file}
+	Not a PNG file	PNGファイルではありません
+	Keeps the picture from this pack	このパックの画像を使う
+	Keeps the app's own icon	アプリ本来のアイコンを使う
+	Saving the icon pack…	アイコンパックを保存しています…
+	Import	インポート
+	Keep pack	パックを残す
+	Remove pack	パックを削除
+	Remove {name}? Apps that use it go back to the default icon.	{name}を削除しますか？ これを使っているアプリは既定のアイコンに戻ります。
+	Add at least one file.	ファイルを1つ以上追加してください。
+	The pack needs a name.	パックに名前が必要です。
+	The pack name is longer than 60 characters.	パック名が60文字を超えています。
+	The pack name holds a control character.	パック名に制御文字が含まれています。
+	Icon pack saved.	アイコンパックを保存しました。
+	Icon pack removed.	アイコンパックを削除しました。
 	Icon size	アイコンのサイズ
 	Small	小
 	Medium	中

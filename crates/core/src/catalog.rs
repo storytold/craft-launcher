@@ -5,12 +5,77 @@
 //! Text here is English, the source the UI translates from: each `tagline` has a catalog row
 //! keyed by the app id (`tr_ctx(app.id, app.tagline)` in `ui-egui`).
 
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+
 /// Who makes an app. Official apps live under [`GITHUB_OWNER`]; a community app is maintained
 /// outside ArtCraft and is labelled as such wherever it is shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AppKind {
     Official,
     Community,
+}
+
+/// How a Craft App's icon is drawn and installed: the app's own, or one of the icon packs.
+///
+/// A bundled pack is a folder of `<app>.svg` files under `assets/app-icons/alternate_icons/`
+/// ([`crate::icons`]); an imported one is a folder of PNGs the user chose. Picking one changes the
+/// icon everywhere: the launcher's own grid, and the app's icon on the desktop, in the taskbar or
+/// Dock and in the menu (`crates/native/src/app_icons.rs`).
+///
+/// It is saved as the pack's id. Reading it back does not ask the registry, so a saved choice
+/// naming a pack that is gone (or not yet loaded) survives; [`CraftApp::supports_icon_style`] says
+/// whether an app can use it, and callers fall back to [`Self::Default`] then.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum IconStyle {
+    /// The app's own icon, exactly as its release ships it.
+    #[default]
+    Default,
+    /// A pack, by its id (a bundled folder name, or `imported/<slug>`).
+    Pack(Arc<str>),
+}
+
+impl IconStyle {
+    /// Every style the UI offers, [`Self::Default`] first.
+    pub fn all() -> Vec<Self> {
+        std::iter::once(Self::Default).chain(crate::icons::packs().into_iter().map(|pack| Self::Pack(pack.id))).collect()
+    }
+
+    /// The pack's id, or `None` for [`Self::Default`] (whose icon belongs to the app, not to us).
+    pub fn pack(&self) -> Option<&str> {
+        match self {
+            Self::Default => None,
+            Self::Pack(id) => Some(id),
+        }
+    }
+}
+
+/// The id a [`IconStyle::Default`] is saved as. Also what a pack may never be called.
+pub const ICON_STYLE_DEFAULT: &str = "default";
+
+impl From<String> for IconStyle {
+    fn from(id: String) -> Self {
+        if id == ICON_STYLE_DEFAULT { Self::Default } else { Self::Pack(id.into()) }
+    }
+}
+
+impl From<IconStyle> for String {
+    fn from(style: IconStyle) -> Self {
+        style.pack().unwrap_or(ICON_STYLE_DEFAULT).to_string()
+    }
+}
+
+impl Serialize for IconStyle {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.pack().unwrap_or(ICON_STYLE_DEFAULT))
+    }
+}
+
+impl<'de> Deserialize<'de> for IconStyle {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(Self::from(String::deserialize(deserializer)?))
+    }
 }
 
 /// One app in the suite.
@@ -68,6 +133,25 @@ impl CraftApp {
     /// `ai.storyteller.<id>`: macOS bundle id, Flatpak id and Linux desktop-file id.
     pub fn bundle_id(&self) -> String {
         self.bundle.map_or_else(|| format!("ai.storyteller.{}", self.id), str::to_string)
+    }
+
+    /// The packs this app's icon was drawn for, in the order the launcher offers them.
+    pub fn icon_styles(&self) -> Vec<IconStyle> {
+        crate::icons::packs_for(self.id).into_iter().map(|pack| IconStyle::Pack(pack.id)).collect()
+    }
+
+    /// Whether any pack holds artwork for this app. The style picker only appears where there is
+    /// a choice, so an app no pack was drawn for keeps its own icon and is never offered one.
+    pub fn has_alternate_icons(&self) -> bool {
+        crate::icons::has_packs(self.id)
+    }
+
+    /// Whether `style` is one this app can be drawn and installed with.
+    pub fn supports_icon_style(&self, style: &IconStyle) -> bool {
+        match style {
+            IconStyle::Default => true,
+            IconStyle::Pack(id) => crate::icons::has_artwork(self.id, id),
+        }
     }
 
     pub fn releases_url(&self) -> String {
@@ -355,6 +439,31 @@ mod tests {
         assert_eq!(pdf.names().collect::<Vec<_>>(), ["PdfCraft", "PrintCraft"]);
         assert_eq!(pdf.website(), "https://getartcraft.com/apps/pdfcraft");
         assert_eq!(CraftApp::by_id("wordcraft").unwrap().website(), "https://getartcraft.com/apps/wordcraft");
+    }
+
+    #[test]
+    fn every_style_an_app_offers_is_one_it_has_artwork_for() {
+        for app in &SUITE {
+            assert!(app.supports_icon_style(&IconStyle::Default), "{}", app.id);
+            assert_eq!(app.icon_styles().len(), crate::icons::packs_for(app.id).len(), "{}", app.id);
+            assert_eq!(app.has_alternate_icons(), !app.icon_styles().is_empty(), "{}", app.id);
+            for style in app.icon_styles() {
+                assert!(app.supports_icon_style(&style), "{} {style:?}", app.id);
+                assert!(style.pack().is_some_and(|id| crate::icons::pack(id).is_some()), "{style:?}");
+            }
+        }
+        assert!(IconStyle::Default.pack().is_none());
+        assert_eq!(IconStyle::all().first(), Some(&IconStyle::Default));
+    }
+
+    #[test]
+    fn a_saved_style_round_trips_and_an_unknown_pack_is_not_supported() {
+        let saved: IconStyle = serde_json::from_str("\"imported/gone\"").unwrap();
+        assert_eq!(saved, IconStyle::Pack("imported/gone".into()));
+        assert!(!CraftApp::by_id("photocraft").unwrap().supports_icon_style(&saved));
+        let default: IconStyle = serde_json::from_str("\"default\"").unwrap();
+        assert_eq!(default, IconStyle::Default);
+        assert_eq!(serde_json::to_string(&saved).unwrap(), "\"imported/gone\"");
     }
 
     /// Apps can specify custom macOS bundle names and platform support.

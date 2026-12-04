@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::catalog::IconStyle;
 use crate::platform::{PackageKind, Platform};
 use crate::release::Release;
 use crate::status::Installed;
@@ -93,6 +94,28 @@ pub enum Command {
     FetchScreenshots {
         app: String,
     },
+    /// Give every installed app the icon style the user picked, on the desktop as well as in the
+    /// launcher. `apps` is empty for "every app"; the styles themselves come from
+    /// [`BackendOptions::icon_styles`], so this is just the "do it now" trigger.
+    ApplyIcons {
+        apps: Vec<String>,
+    },
+    /// Add or replace an imported icon pack. `request` is the sender's number for this command,
+    /// echoed in the answer; `pack` is the id of the pack to replace, or `None` for a new one;
+    /// `label` is the name the user typed; `files` is `(app id, path)` for each PNG picked for an
+    /// app. The answer is [`Event::IconPacksChanged`].
+    ImportIconPack {
+        request: u64,
+        pack: Option<String>,
+        label: String,
+        files: Vec<(String, String)>,
+    },
+    /// Delete an imported icon pack by id. `request` is echoed in the answer,
+    /// [`Event::IconPacksChanged`].
+    RemoveIconPack {
+        request: u64,
+        pack: String,
+    },
     /// Change how the backend behaves.
     Configure(BackendOptions),
     /// The app ids in the order they are on screen. Downloads run one at a time, and those
@@ -157,6 +180,9 @@ pub struct BackendOptions {
     pub nightly_enabled: bool,
     /// Downloads that may run at once (1 to 4; 0 for no limit).
     pub simultaneous_downloads: u8,
+    /// The icon style to give each app (app id → style). An app missing from the map keeps its
+    /// own icon; a style an app has no artwork for is ignored.
+    pub icon_styles: BTreeMap<String, IconStyle>,
 }
 
 /// The answer to "what's the latest release of this app?".
@@ -307,6 +333,13 @@ impl Source {
 /// Something the backend wants the UI to know.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
+    /// An icon pack import or removal finished, or the imported packs were loaded. `request` is the
+    /// number the command carried, `None` for the load at start-up. `Ok` holds the id of the pack
+    /// that was added or replaced, if any; `Err` holds the reason it failed.
+    IconPacksChanged {
+        request: Option<u64>,
+        result: Result<Option<String>, String>,
+    },
     /// A signed startup catalog has replaced the bundled app list.
     CatalogUpdated,
     Latest {
@@ -424,6 +457,12 @@ pub enum Event {
         app: String,
         result: Result<(), String>,
     },
+    /// Icons were changed on this machine, for `app` or (with `None`) for every app the user
+    /// picked a style for. `Err` carries why it couldn't be done, in the user's words.
+    IconsApplied {
+        app: Option<String>,
+        result: Result<(), String>,
+    },
     CheckStarted,
     CheckFinished {
         /// Unix seconds.
@@ -514,6 +553,8 @@ pub struct Capabilities {
     pub self_update: bool,
     /// Offer "Add desktop shortcut" for installed apps (Windows desktop only).
     pub desktop_shortcuts: bool,
+    /// The user can import icon packs from folders of PNG files (desktop).
+    pub import_icon_packs: bool,
 }
 
 /// The UI's view of a backend.

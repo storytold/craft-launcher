@@ -315,7 +315,9 @@ impl Extensions {
                             let app = artcraft_launcher_core::SUITE.iter().find(|app| app.name.eq_ignore_ascii_case(host));
                             let label = app.map_or(*host, |app| app.name);
                             let mut button = egui::Button::new(label);
-                            if let Some(image) = app.and_then(|app| crate::icons::app_image(ui.ctx(), app.id, true)) {
+                            if let Some(image) =
+                                app.and_then(|app| crate::icons::app_image(ui.ctx(), app.id, &artcraft_launcher_core::IconStyle::Default, true))
+                            {
                                 button = egui::Button::image_and_text(image.fit_to_exact_size(egui::vec2(26.0, 26.0)), label);
                             }
                             if ui.add_sized([tile, 52.0], button.fill(t.surface).stroke(t.hairline())).clicked() {
@@ -456,7 +458,9 @@ impl Extensions {
                                 ui.spacing_mut().item_spacing.x = 6.0;
                                 for host in &item.compatibility {
                                     let app = artcraft_launcher_core::SUITE.iter().find(|app| app.name.eq_ignore_ascii_case(&host.host));
-                                    if let Some(image) = app.and_then(|app| crate::icons::app_image(ui.ctx(), app.id, true)) {
+                                    if let Some(image) = app
+                                        .and_then(|app| crate::icons::app_image(ui.ctx(), app.id, &artcraft_launcher_core::IconStyle::Default, true))
+                                    {
                                         ui.add(image.fit_to_exact_size(egui::Vec2::splat(22.0)).alt_text(&host.host)).on_hover_text(&host.host);
                                     } else {
                                         ui.small(&host.host);
@@ -519,7 +523,7 @@ impl Extensions {
             ui.horizontal_wrapped(|ui| {
                 for host in &item.compatibility {
                     if let Some(app) = artcraft_launcher_core::SUITE.iter().find(|app| app.name.eq_ignore_ascii_case(&host.host))
-                        && let Some(icon) = crate::icons::app_image(ui.ctx(), app.id, true)
+                        && let Some(icon) = crate::icons::app_image(ui.ctx(), app.id, &artcraft_launcher_core::IconStyle::Default, true)
                     {
                         ui.add(icon.fit_to_exact_size(egui::Vec2::splat(24.0)).alt_text(&host.host)).on_hover_text(&host.host);
                     } else {
@@ -597,7 +601,7 @@ mod tests {
             Vec::new()
         }
         fn capabilities(&self) -> Capabilities {
-            Capabilities { manage_apps: false, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+            Capabilities { manage_apps: false, reveal_label: "Show", self_update: false, desktop_shortcuts: false, import_icon_packs: false }
         }
         fn platform(&self) -> Option<artcraft_launcher_core::Platform> {
             None

@@ -118,6 +118,17 @@
 	Community	Közösség
 	Questions, ideas and news from the ArtCraft team	Kérdések, ötletek és hírek az ArtCraft csapatától
 	Appearance	Megjelenés
+# "Initial" is the name of the icon family and stays in English.
+	Default	Alapértelmezett
+	Initial dark	Initial sötét
+	Initial light	Initial világos
+	App icon	Alkalmazás ikonja
+	Follow the default	Az alapértelmezett követése
+	App icons	Alkalmazásikonok
+	Use for every app	Használat minden alkalmazásnál
+	Apps without an ArtCraft alternate keep their own icon.	Az ArtCraft alternatívával nem rendelkező alkalmazások megtartják saját ikonjukat.
+	Couldn't change the icon of {name}: {e}	Nem sikerült megváltoztatni a(z) {name} ikonját: {e}
+	Couldn't change some app icons: {e}	Néhány alkalmazásikon megváltoztatása nem sikerült: {e}
 	Quit ArtCraft Launcher	Kilépés az ArtCraft Launcherből
 	Done	Kész
 	Uninstall {name}?	{name} eltávolítása?
@@ -604,6 +615,34 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Nightly only	Csak éjszakai kiadás
 	Available in Developer Builds	Elérhető a Developer Builds részben
 stencilcraft	Vinyl, stencil and laser cut studio	Vinil-, sablon- és lézervágó stúdió
+	Import icon pack…	Ikoncsomag importálása…
+	Import icon pack	Ikoncsomag importálása
+	Your own pictures for the app icons	Saját képeid az alkalmazásikonokhoz
+	Click an app to choose its PNG file, or drop PNG files on it. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	Kattints egy alkalmazásra a PNG-fájlja kiválasztásához, vagy húzz rá PNG-fájlokat. Az alkalmazásról elnevezett fájl, például a photocraft.png, ahhoz az alkalmazáshoz kerül, és az ilyen fájlokat tartalmazó mappa is.
+	Not matched to an app: {files}	Nem tartozik alkalmazáshoz: {files}
+	Not every file in this folder was read.	Nem minden fájl lett beolvasva ebből a mappából.
+	Files added for: {apps}	Hozzáadott fájlok ehhez: {apps}
+	Icon pack	Ikoncsomag
+	New pack	Új csomag
+	Pack name	Csomag neve
+	{name}: choose a PNG file	{name}: PNG-fájl kiválasztása
+	Clear the file for {name}	{name} fájljának törlése
+	Drop to use for {name}	Engedd el, hogy ezt használja: {name}
+	Chosen: {file}	Kiválasztva: {file}
+	Not a PNG file	Nem PNG-fájl
+	Keeps the picture from this pack	Megtartja a csomag képét
+	Keeps the app's own icon	Megtartja az alkalmazás saját ikonját
+	Saving the icon pack…	Az ikoncsomag mentése…
+	Import	Importálás
+	Keep pack	Csomag megtartása
+	Remove pack	Csomag eltávolítása
+	Remove {name}? Apps that use it go back to the default icon.	Eltávolítod ezt: {name}? Az alkalmazások, amelyek használják, visszaváltanak az alapértelmezett ikonra.
+	Add at least one file.	Adj hozzá legalább egy fájlt.
+	The pack needs a name.	A csomagnak nevet kell adni.
+	The pack name is longer than 60 characters.	A csomag neve hosszabb 60 karakternél.
+	The pack name holds a control character.	A csomag neve vezérlőkaraktert tartalmaz.
+	Icon pack saved.	Ikoncsomag elmentve.
+	Icon pack removed.	Ikoncsomag eltávolítva.
 	Icon size	Ikonméret
 	Small	Kicsi
 	Medium	Közepes

@@ -141,6 +141,7 @@ fn complete_catalogs_cover_every_ui_literal() {
         include_str!("../bell.rs"),
         include_str!("../details.rs"),
         include_str!("../dialogs.rs"),
+        include_str!("../icon_import.rs"),
         include_str!("../card_parts.rs"),
         include_str!("../model.rs"),
         include_str!("../notes.rs"),
@@ -728,4 +729,15 @@ fn picker_lists_english_first_then_names_alphabetically() {
     assert!(pos("pt-BR") < pos("ru"), "Latin names come before Cyrillic");
     assert!(pos("ru") < pos("ja"), "Cyrillic names come before CJK");
     assert_eq!(name_sort_key("Čeština"), "cestina");
+}
+
+/// The icon packs' labels come from `assets/app-icons/alternate_icons/packs.tsv`, so the scan in
+/// [`complete_catalogs_cover_every_ui_literal`] never sees them. Checked here instead.
+#[test]
+fn complete_catalogs_translate_every_icon_pack() {
+    for lang in Lang::all().filter(|l| l.complete_menus()) {
+        for pack in artcraft_launcher_core::icons::packs().into_iter().filter(|p| !p.is_imported()) {
+            assert!(super::has(lang, &pack.label), "{}: {} ({})", lang.code(), pack.label, pack.id);
+        }
+    }
 }

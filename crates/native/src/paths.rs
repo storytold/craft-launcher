@@ -1,6 +1,6 @@
 //! Where the launcher keeps its own files.
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::PathBuf;
 
 /// The launcher's folders.
@@ -57,6 +57,11 @@ impl Paths {
 
     pub fn downloads(&self) -> PathBuf {
         self.cache.join("downloads")
+    }
+
+    /// The icon packs the user imported: one folder per pack and the `packs.tsv` registry.
+    pub fn icon_packs(&self) -> PathBuf {
+        self.data.join("icon-packs")
     }
 
     pub fn release_cache(&self) -> PathBuf {
@@ -121,6 +126,27 @@ pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> 
     tmp.write_all(bytes).map_err(|e| format!("couldn't write {} ({e})", tmp.path().display()))?;
     tmp.persist(path).map_err(|e| format!("couldn't replace {} ({e})", path.display()))?;
     Ok(())
+}
+
+/// Reads at most `cap` bytes of `path`; `None` when the file is longer. The length is checked on
+/// what is read, not on what the file system announces.
+pub fn read_capped(path: &std::path::Path, cap: u64) -> std::io::Result<Option<Vec<u8>>> {
+    read_capped_from(std::fs::File::open(path)?, cap)
+}
+
+/// [`read_capped`] for a file that is already open.
+pub fn read_capped_from(file: std::fs::File, cap: u64) -> std::io::Result<Option<Vec<u8>>> {
+    let mut bytes = Vec::new();
+    file.take(cap + 1).read_to_end(&mut bytes)?;
+    Ok((bytes.len() as u64 <= cap).then_some(bytes))
+}
+
+/// Removes the file `path`. A file that is not there is the goal already; any other error is told.
+pub fn remove_if_present(path: &std::path::Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("couldn't remove {} ({e})", path.display())),
+        _ => Ok(()),
+    }
 }
 
 /// `path` with the aliases in its longest existing ancestor resolved and the missing rest

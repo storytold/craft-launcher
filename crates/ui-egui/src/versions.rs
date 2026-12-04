@@ -520,7 +520,13 @@ mod tests {
             Vec::new()
         }
         fn capabilities(&self) -> artcraft_launcher_core::protocol::Capabilities {
-            artcraft_launcher_core::protocol::Capabilities { manage_apps: true, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+            artcraft_launcher_core::protocol::Capabilities {
+                manage_apps: true,
+                reveal_label: "Show",
+                self_update: false,
+                desktop_shortcuts: false,
+                import_icon_packs: false,
+            }
         }
         fn platform(&self) -> Option<artcraft_launcher_core::Platform> {
             Some(artcraft_launcher_core::Platform { os: artcraft_launcher_core::Os::Windows, arch: artcraft_launcher_core::Arch::X64 })

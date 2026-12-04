@@ -526,7 +526,7 @@ impl LauncherUi {
             let mut tools = ui.new_child(egui::UiBuilder::new().max_rect(close).layout(egui::Layout::left_to_right(egui::Align::Center)));
             self.hero_top_row(&mut tools, around, t);
             let icon = Rect::from_min_size(area.min + vec2(28.0, 52.0), vec2(76.0, 76.0));
-            if let Some(image) = crate::icons::app_image(ui.ctx(), entry.app.id, true) {
+            if let Some(image) = crate::icons::app_image(ui.ctx(), entry.app.id, &self.settings.icon_for(entry.app), true) {
                 image.corner_radius(16).paint_at(ui, icon);
             }
             let identity = Rect::from_min_max(icon.right_top() + vec2(20.0, 0.0), area.right_bottom() - vec2(80.0, 85.0));
@@ -592,7 +592,7 @@ impl LauncherUi {
         let app = entry.app;
         let hero_w = ui.available_width();
         ui.horizontal(|ui| {
-            if let Some(icon) = crate::icons::app(app.id) {
+            if let Some(icon) = crate::icons::app(app.id, &self.settings.icon_for(app)) {
                 // Decorative: the wordmark beside it carries the app name.
                 ui.add(egui::Image::new(icon).fit_to_exact_size(vec2(ICON, ICON)));
             }

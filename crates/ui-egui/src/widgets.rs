@@ -504,6 +504,18 @@ fn button_label(ui: &Ui, text: &str) -> Arc<Galley> {
     ui.painter().layout_no_wrap(text.to_owned(), egui::FontId::new(theme::BUTTON_SIZE, theme::semibold()), Tokens::get(ui.ctx()).ink)
 }
 
+/// [`button_label`] cut to `max_width` with an ellipsis, on one row.
+fn button_label_fit(ui: &Ui, text: &str, max_width: f32) -> Arc<Galley> {
+    let format = egui::TextFormat {
+        font_id: egui::FontId::new(theme::BUTTON_SIZE, theme::semibold()),
+        color: Tokens::get(ui.ctx()).ink,
+        ..Default::default()
+    };
+    let mut job = egui::text::LayoutJob::single_section(text.to_owned(), format);
+    job.wrap = egui::text::TextWrapping { max_width, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+    ui.painter().layout_job(job)
+}
+
 /// A button's width around its label: 16 px of padding each side, at least `minimum`.
 fn button_width_of(label: &Galley, minimum: f32) -> f32 {
     (label.size().x + 32.0).max(minimum)
@@ -675,19 +687,50 @@ pub struct Cell<'a> {
     pub count: Option<(usize, Option<Color32>)>,
 }
 
+/// The width a [`cells`] option takes: its label (and count) plus the cell's own padding.
+pub fn cell_width(ui: &Ui, cell: &Cell<'_>) -> f32 {
+    let t = Tokens::get(ui.ctx());
+    let label = button_label(ui, cell.label).size().x;
+    let count = cell.count.map_or(0.0, |(n, _)| hud_galley(ui, &n.to_string(), t.ink).size().x + 8.0);
+    label + count + cell_pad(ui)
+}
+
+/// Splits cells of the given `widths` into rows that each fit `room`, greedily and in order. A row
+/// holds at least one cell: one wider than `room` stands alone, and the cell cuts its label.
+pub fn cell_rows(room: f32, widths: &[f32]) -> Vec<std::ops::Range<usize>> {
+    let mut rows = Vec::new();
+    let (mut start, mut used) = (0, 0.0);
+    for (i, w) in widths.iter().enumerate() {
+        if i > start && used + w > room {
+            rows.push(start..i);
+            (start, used) = (i, 0.0);
+        }
+        used += w;
+    }
+    if start < widths.len() {
+        rows.push(start..widths.len());
+    }
+    rows
+}
+
+/// The padding of a cell around its text, wider in the desktop header.
+fn cell_pad(ui: &Ui) -> f32 {
+    if crate::views::wide_header(ui.ctx()) { 54.0 } else { 24.0 }
+}
+
 /// Mutually exclusive options in a row of hairline cells (the site's share bar); the chosen one
 /// is inverted. Returns whether the choice changed.
-pub fn cells<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, Cell<'_>)]) -> bool {
+pub fn cells<T: PartialEq + Clone>(ui: &mut Ui, value: &mut T, options: &[(T, Cell<'_>)]) -> bool {
     cells_apart(ui, value, options, 0.0)
 }
 
 /// Like [`cells`], but with `gap` between the options: with a gap each option has a hairline box
 /// of its own instead of sharing one.
-pub fn cells_apart<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, Cell<'_>)], gap: f32) -> bool {
+pub fn cells_apart<T: PartialEq + Clone>(ui: &mut Ui, value: &mut T, options: &[(T, Cell<'_>)], gap: f32) -> bool {
     cells_with_focus(ui, value, options, gap, false, &[])
 }
 
-pub(crate) fn cells_with_focus<T: PartialEq + Copy>(
+pub(crate) fn cells_with_focus<T: PartialEq + Clone>(
     ui: &mut Ui,
     value: &mut T,
     options: &[(T, Cell<'_>)],
@@ -731,7 +774,7 @@ pub(crate) fn cells_with_focus<T: PartialEq + Copy>(
 
 /// Paints one cell: its label and count over a hairline box, and its hover/click behaviour.
 /// Returns the cell's rect (for the row's hairlines) and whether the click chose it.
-fn paint_cell<T: PartialEq + Copy>(
+fn paint_cell<T: PartialEq + Clone>(
     ui: &mut Ui,
     value: &mut T,
     opt: &T,
@@ -742,7 +785,7 @@ fn paint_cell<T: PartialEq + Copy>(
 ) -> (Rect, bool) {
     let mut changed = false;
     let on = *value == *opt;
-    let label = if minimum.is_some() && !on {
+    let mut label = if minimum.is_some() && !on {
         ui.painter().layout_no_wrap(cell.label.to_owned(), egui::FontId::proportional(theme::BUTTON_SIZE), t.muted)
     } else {
         button_label(ui, cell.label)
@@ -751,11 +794,17 @@ fn paint_cell<T: PartialEq + Copy>(
         let c = if on { t.muted } else { highlight.filter(|_| n > 0).unwrap_or(t.faint) };
         (hud_galley(ui, &n.to_string(), c), c)
     });
-    let content = label.size().x + count.as_ref().map_or(0.0, |(g, _)| g.size().x + 8.0);
+    let extra = count.as_ref().map_or(0.0, |(g, _)| g.size().x + 8.0);
     let size = if let Some(minimum) = minimum {
-        vec2((content + 24.0).max(minimum.x), minimum.y)
+        vec2((label.size().x + extra + 24.0).max(minimum.x), minimum.y)
     } else {
-        vec2(content + if crate::views::wide_header(ui.ctx()) { 54.0 } else { 24.0 }, theme::CONTROL_H)
+        // A cell never passes the width it was given: a label that is too long is cut.
+        let pad = cell_pad(ui);
+        let room = ui.max_rect().width() - pad - extra;
+        if label.size().x > room && room.is_finite() {
+            label = button_label_fit(ui, cell.label, room.max(1.0));
+        }
+        vec2(label.size().x + extra + pad, theme::CONTROL_H)
     };
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     if on && focus_selected {
@@ -785,7 +834,7 @@ fn paint_cell<T: PartialEq + Copy>(
     };
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &name));
     if resp.on_hover_text(cell.tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !on {
-        *value = *opt;
+        *value = opt.clone();
         changed = true;
     }
     (rect, changed)

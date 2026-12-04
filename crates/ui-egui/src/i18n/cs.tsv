@@ -105,6 +105,17 @@
 	Community	Komunita
 	Questions, ideas and news from the ArtCraft team	Dotazy, nápady a novinky od týmu ArtCraft
 	Appearance	Vzhled
+# "Initial" is the name of the icon family and stays in English.
+	Default	Výchozí
+	Initial dark	Initial tmavá
+	Initial light	Initial světlá
+	App icon	Ikona aplikace
+	Follow the default	Podle výchozího
+	App icons	Ikony aplikací
+	Use for every app	Použít pro všechny aplikace
+	Apps without an ArtCraft alternate keep their own icon.	Aplikace bez alternativy ArtCraft si ponechají vlastní ikonu.
+	Couldn't change the icon of {name}: {e}	Ikonu aplikace {name} se nepodařilo změnit: {e}
+	Couldn't change some app icons: {e}	Některé ikony aplikací se nepodařilo změnit: {e}
 	Quit ArtCraft Launcher	Ukončit ArtCraft Launcher
 	Done	Hotovo
 	Uninstall {name}?	Odinstalovat {name}?
@@ -571,6 +582,34 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Nightly only	Pouze noční sestavení
 	Available in Developer Builds	Dostupné v Developer Builds
 stencilcraft	Vinyl, stencil and laser cut studio	Studio pro vinyl, šablony a laserové řezání
+	Import icon pack…	Importovat sadu ikon…
+	Import icon pack	Importovat sadu ikon
+	Your own pictures for the app icons	Vaše vlastní obrázky pro ikony aplikací
+	Click an app to choose its PNG file, or drop PNG files on it. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	Klepněte na aplikaci a vyberte její soubor PNG, nebo na ni přetáhněte soubory PNG. Soubor pojmenovaný podle aplikace, například photocraft.png, patří této aplikaci, stejně jako složka s takovými soubory.
+	Not matched to an app: {files}	Nepřiřazeno k žádné aplikaci: {files}
+	Not every file in this folder was read.	Ne všechny soubory v této složce byly načteny.
+	Files added for: {apps}	Soubory přidány pro: {apps}
+	Icon pack	Sada ikon
+	New pack	Nová sada
+	Pack name	Název sady
+	{name}: choose a PNG file	{name}: vyberte soubor PNG
+	Clear the file for {name}	Zrušit soubor pro {name}
+	Drop to use for {name}	Pusťte pro použití u aplikace {name}
+	Chosen: {file}	Vybráno: {file}
+	Not a PNG file	Není to soubor PNG
+	Keeps the picture from this pack	Ponechá obrázek z této sady
+	Keeps the app's own icon	Ponechá vlastní ikonu aplikace
+	Saving the icon pack…	Ukládá se sada ikon…
+	Import	Importovat
+	Keep pack	Ponechat sadu
+	Remove pack	Odebrat sadu
+	Remove {name}? Apps that use it go back to the default icon.	Odebrat sadu {name}? Aplikace, které ji používají, se vrátí k výchozí ikoně.
+	Add at least one file.	Přidejte alespoň jeden soubor.
+	The pack needs a name.	Sada potřebuje název.
+	The pack name is longer than 60 characters.	Název sady je delší než 60 znaků.
+	The pack name holds a control character.	Název sady obsahuje řídicí znak.
+	Icon pack saved.	Sada ikon uložena.
+	Icon pack removed.	Sada ikon odebrána.
 	Icon size	Velikost ikon
 	Small	Malá
 	Medium	Střední

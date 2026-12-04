@@ -118,6 +118,17 @@
 	Community	Community
 	Questions, ideas and news from the ArtCraft team	Fragen, Ideen und Neuigkeiten vom ArtCraft-Team
 	Appearance	Erscheinungsbild
+# "Initial" is the name of the icon family and stays in English.
+	Default	Standard
+	Initial dark	Initial dunkel
+	Initial light	Initial hell
+	App icon	App-Symbol
+	Follow the default	Dem Standard folgen
+	App icons	App-Symbole
+	Use for every app	Für alle Apps verwenden
+	Apps without an ArtCraft alternate keep their own icon.	Apps ohne eine ArtCraft-Alternative behalten ihr eigenes Symbol.
+	Couldn't change the icon of {name}: {e}	Das Symbol von {name} konnte nicht geändert werden: {e}
+	Couldn't change some app icons: {e}	Einige App-Symbole konnten nicht geändert werden: {e}
 	Quit ArtCraft Launcher	ArtCraft Launcher beenden
 	Done	Fertig
 	Uninstall {name}?	{name} deinstallieren?
@@ -603,6 +614,34 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Nightly only	Nur Nightly
 	Available in Developer Builds	In Developer Builds verfügbar
 stencilcraft	Vinyl, stencil and laser cut studio	Studio für Vinyl, Schablonen und Laserschnitt
+	Import icon pack…	Symbolpaket importieren…
+	Import icon pack	Symbolpaket importieren
+	Your own pictures for the app icons	Deine eigenen Bilder für die App-Symbole
+	Click an app to choose its PNG file, or drop PNG files on it. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	Klicke auf eine App, um ihre PNG-Datei zu wählen, oder ziehe PNG-Dateien auf sie. Dateien, die nach einer App benannt sind, etwa photocraft.png, gehen an diese App, ebenso ein Ordner mit solchen Dateien.
+	Not matched to an app: {files}	Keiner App zugeordnet: {files}
+	Not every file in this folder was read.	Nicht alle Dateien in diesem Ordner wurden gelesen.
+	Files added for: {apps}	Dateien hinzugefügt für: {apps}
+	Icon pack	Symbolpaket
+	New pack	Neues Paket
+	Pack name	Paketname
+	{name}: choose a PNG file	{name}: PNG-Datei wählen
+	Clear the file for {name}	Datei für {name} entfernen
+	Drop to use for {name}	Loslassen, um es für {name} zu verwenden
+	Chosen: {file}	Gewählt: {file}
+	Not a PNG file	Keine PNG-Datei
+	Keeps the picture from this pack	Behält das Bild aus diesem Paket
+	Keeps the app's own icon	Behält das eigene Symbol der App
+	Saving the icon pack…	Symbolpaket wird gespeichert…
+	Import	Importieren
+	Keep pack	Paket behalten
+	Remove pack	Paket entfernen
+	Remove {name}? Apps that use it go back to the default icon.	{name} entfernen? Apps, die es verwenden, kehren zum Standardsymbol zurück.
+	Add at least one file.	Füge mindestens eine Datei hinzu.
+	The pack needs a name.	Das Paket braucht einen Namen.
+	The pack name is longer than 60 characters.	Der Paketname ist länger als 60 Zeichen.
+	The pack name holds a control character.	Der Paketname enthält ein Steuerzeichen.
+	Icon pack saved.	Symbolpaket gespeichert.
+	Icon pack removed.	Symbolpaket entfernt.
 	Icon size	Symbolgröße
 	Small	Klein
 	Medium	Mittel

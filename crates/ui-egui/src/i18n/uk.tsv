@@ -117,6 +117,17 @@
 	Community	Спільнота
 	Questions, ideas and news from the ArtCraft team	Запитання, ідеї та новини від команди ArtCraft
 	Appearance	Зовнішній вигляд
+# "Initial" is the name of the icon family and stays in English.
+	Default	За замовчуванням
+	Initial dark	Initial темний
+	Initial light	Initial світлий
+	App icon	Значок застосунку
+	Follow the default	Як за замовчуванням
+	App icons	Значки застосунків
+	Use for every app	Застосувати до всіх застосунків
+	Apps without an ArtCraft alternate keep their own icon.	Застосунки без альтернативи від ArtCraft зберігають власний значок.
+	Couldn't change the icon of {name}: {e}	Не вдалося змінити значок {name}: {e}
+	Couldn't change some app icons: {e}	Не вдалося змінити деякі значки застосунків: {e}
 	Quit ArtCraft Launcher	Вийти з ArtCraft Launcher
 	Done	Готово
 	Uninstall {name}?	Видалити {name}?
@@ -589,6 +600,34 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Nightly only	Лише нічна збірка
 	Available in Developer Builds	Доступно в Developer Builds
 stencilcraft	Vinyl, stencil and laser cut studio	Студія вінілу, трафаретів і лазерного різання
+	Import icon pack…	Імпортувати набір значків…
+	Import icon pack	Імпорт набору значків
+	Your own pictures for the app icons	Ваші власні зображення для значків застосунків
+	Click an app to choose its PNG file, or drop PNG files on it. Files named after an app, such as photocraft.png, go to that app, and so does a folder of them.	Натисніть на застосунок, щоб вибрати його файл PNG, або перетягніть на нього файли PNG. Файл з назвою застосунку, наприклад photocraft.png, потрапить до цього застосунку, як і тека з такими файлами.
+	Not matched to an app: {files}	Не віднесено до застосунку: {files}
+	Not every file in this folder was read.	Не всі файли в цій папці було прочитано.
+	Files added for: {apps}	Файли додано для: {apps}
+	Icon pack	Набір значків
+	New pack	Новий набір
+	Pack name	Назва набору
+	{name}: choose a PNG file	{name}: вибрати файл PNG
+	Clear the file for {name}	Прибрати файл для {name}
+	Drop to use for {name}	Відпустіть, щоб використати для {name}
+	Chosen: {file}	Вибрано: {file}
+	Not a PNG file	Це не файл PNG
+	Keeps the picture from this pack	Залишить зображення з цього набору
+	Keeps the app's own icon	Залишить власний значок застосунку
+	Saving the icon pack…	Збереження набору значків…
+	Import	Імпортувати
+	Keep pack	Залишити набір
+	Remove pack	Видалити набір
+	Remove {name}? Apps that use it go back to the default icon.	Видалити набір {name}? Застосунки, які його використовують, повернуться до типового значка.
+	Add at least one file.	Додайте принаймні один файл.
+	The pack needs a name.	Набору потрібна назва.
+	The pack name is longer than 60 characters.	Назва набору довша за 60 символів.
+	The pack name holds a control character.	Назва набору містить керівний символ.
+	Icon pack saved.	Набір значків збережено.
+	Icon pack removed.	Набір значків видалено.
 	Icon size	Розмір піктограм
 	Small	Малий
 	Medium	Середній

@@ -301,7 +301,7 @@ impl Backend for PreviewBackend {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { manage_apps: true, reveal_label: "Show in folder", self_update: false, desktop_shortcuts: false }
+        Capabilities { manage_apps: true, reveal_label: "Show in folder", self_update: false, desktop_shortcuts: false, import_icon_packs: false }
     }
     fn platform(&self) -> Option<Platform> {
         Some(Platform { os: Os::Windows, arch: Arch::X64 })
