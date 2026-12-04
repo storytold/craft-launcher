@@ -141,7 +141,8 @@ impl Tokens {
             table_outline: appearance_color(dark, 0x2b3039, 0xd6dbe4),
             context_surface: appearance_color(dark, 0x111318, 0xfafbfc),
             action_menu: appearance_color(dark, 0x1c1e24, 0xffffff),
-            consent_action: appearance_color(dark, 0x5468ff, 0x3b55e6),
+            // A slightly deeper blue keeps the consent action’s white label at AA contrast.
+            consent_action: appearance_color(dark, 0x4f5eff, 0x3b55e6),
             accent: appearance_color(dark, 0x5468ff, 0x3b55e6),
             accent_ink: appearance_color(dark, 0x8ea2ff, 0x2a44b8),
             invert_bg: appearance_color(dark, 0xffffff, 0x101014),
@@ -549,6 +550,15 @@ mod tests {
                 let ratio = contrast(t.table_heading(), surface);
                 assert!(ratio >= 4.5, "table heading on {name} is {ratio:.2}:1 (dark: {})", t.dark);
             }
+        }
+    }
+
+    /// The idle consent action paints a white label on its own blue token.
+    #[test]
+    fn consent_action_text_reads_at_aa_contrast() {
+        for t in [Tokens::DARK, Tokens::LIGHT] {
+            let ratio = contrast(Color32::WHITE, t.consent_action);
+            assert!(ratio >= 4.5, "consent action is {ratio:.2}:1 (dark: {})", t.dark);
         }
     }
 
