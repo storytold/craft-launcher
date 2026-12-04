@@ -1116,7 +1116,11 @@ impl LauncherUi {
                 ui.spacing_mut().item_spacing.x = GAP;
                 let labels = [offer_install.then_some(install_label), installed.then(|| tl!("Open"))];
                 let count = labels.iter().flatten().count();
-                let buttons = labels.iter().flatten().map(|label| button_width(ui, label, 0.0) + GAP).sum::<f32>();
+                // The buttons split their room evenly, so each needs the widest one's natural width:
+                // sizing for the sum of natural widths let Update grow past an even share and push the
+                // row past the card's edge.
+                let widest = labels.iter().flatten().map(|label| button_width(ui, label, 0.0)).fold(0.0, f32::max);
+                let buttons = (widest + GAP) * count as f32;
                 let text = ui.painter().layout_no_wrap(meta.clone(), egui::FontId::proportional(12.0), tokens.muted).size().x.ceil();
                 // `floor`: buttons round their width up, so a row exactly full could spill a pixel or two
                 // past the card's edge.
@@ -3243,6 +3247,16 @@ mod polish_tests {
         assert!(line.right() <= update.left() && update.left() - line.right() <= 13.0, "no gap after the build line: {line:?} / {update:?}");
         assert!(update.right() < open.left(), "Update, then Open: {update:?} / {open:?}");
         assert!((update.width() - open.width()).abs() <= 1.0, "an even split: {update:?} / {open:?}");
+        // At a narrow card the buttons keep their even split and stay inside the card.
+        let card = Card { installed: Some(Some(OLDER)), installable: Some(true), ..current() };
+        let harness = page(1640.0, ThemeChoice::Light, card, Rc::default());
+        let group = harness.get_by_label_contains("More actions for").rect();
+        let open = harness.get_by_label("Open").rect();
+        let update = harness.get_by_label("Update").rect();
+        assert!(
+            (update.width() - open.width()).abs() <= 1.0 && open.right() <= group.right() + 0.5,
+            "inside the card: {update:?} {open:?} / {group:?}"
+        );
     }
 
     #[test]
