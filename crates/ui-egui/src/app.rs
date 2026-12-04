@@ -334,6 +334,8 @@ pub(crate) enum FocusTarget {
     Edit,
     /// The Icon packs panel's "Remove…" button.
     Remove,
+    /// The removal question's "Keep pack" button, when the question opens.
+    Keep,
 }
 
 /// The language to draw in: the preference, or English where it needs a CJK font the system
@@ -1017,8 +1019,9 @@ impl LauncherUi {
                     Some(Outcome::Failed) if open => {}
                     Some(Outcome::Failed) | None => match result {
                         Err(why) => self.toast(why, true),
-                        // A success that no open window shows: the window was closed or opened
-                        // again. The start-up load has no request and stays silent.
+                        // A success that no open window shows: a removal sent from the Settings
+                        // panel, or an import whose window was closed or opened again. The
+                        // start-up load has no request and stays silent.
                         Ok(_) if request.is_none() => {}
                         Ok(_) if removed.is_some() => self.toast(tl!("Icon pack removed."), false),
                         Ok(Some(_)) => self.toast(tl!("Icon pack saved."), false),
@@ -1391,6 +1394,11 @@ impl LauncherUi {
                     .inner
             })
             .flatten();
+        // The removal question belongs to the Settings page it was asked on: leaving Settings
+        // answers it with Keep, so it never comes back unasked with its Danger button.
+        if !matches!(self.dialog, Some(Dialog::Settings)) {
+            self.icon_removal_ask = None;
+        }
         egui::CentralPanel::default().frame(egui::Frame::new().fill(tokens.bg)).show(ui, |ui| {
             let room = ui.available_rect_before_wrap();
             let layout = crate::catalog_layout::CatalogLayout::new(room.width(), self.settings.icon_size);

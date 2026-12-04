@@ -44,7 +44,7 @@ pub const MAX_LABEL: usize = 60;
 pub struct BundledPack {
     /// The folder under `assets/app-icons/alternate_icons/`, which is also the pack's id.
     pub id: &'static str,
-    /// The English label shown in Settings → App icons, translated by the UI like any other
+    /// The English label shown in Settings → Icon packs, translated by the UI like any other
     /// string. Every catalog that claims to be complete needs a row for it.
     pub label: &'static str,
 }

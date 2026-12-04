@@ -154,12 +154,13 @@ portable zip's executable) and keeps the previous two runs as `artcraft-launcher
 
 ## App icons
 
-Each Craft App's icon can be changed, one app at a time or all together, from **Settings → App
-icons** (and from an installed app's `…` menu). Several apps ship an ArtCraft alternate — the app's
+Each Craft App's icon can be changed, one app at a time or all together, from **Settings → Icon
+packs** (and from an installed app's `…` menu). Several apps ship an ArtCraft alternate — the app's
 mark on a flat dark or light square — and the picker appears for exactly the apps that have one;
 any other keeps its own icon. Adding an alternate is a matter of adding files; see
 [`assets/app-icons/alternate_icons/README.md`](assets/app-icons/alternate_icons/README.md).
-The same screen imports your own PNG icons, one per app; they stay on your machine.
+The same screen imports your own PNG icons, one per app, as a pack, and edits or removes a pack
+you imported; they stay on your machine.
 
 The change reaches outside the launcher too, so the Dock, the taskbar, the Start menu, the desktop
 and the application menu all show it:

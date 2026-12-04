@@ -67,7 +67,7 @@ done
 render "$BRAND/artcraft-mark-black.svg" 44 "$BRAND/artcraft-mark-black-44.png"
 render "$BRAND/artcraft-mark.svg" 64 "$BRAND/artcraft-mark-64.png"
 
-# The Craft Apps' alternate icon packs (Settings → App icons): every `<app>.svg` under
+# The Craft Apps' alternate icon packs (Settings → Icon packs): every `<app>.svg` under
 # assets/app-icons/alternate_icons/, rendered to the 512 px master PNG that sits beside it. The
 # SVGs are the supplied design files and stay exactly as given; `crates/core/build.rs` bundles the
 # renders, and `crates/native/src/app_icons.rs` derives the sizes each OS asks for from them.
