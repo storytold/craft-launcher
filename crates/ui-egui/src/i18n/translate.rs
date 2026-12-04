@@ -1,21 +1,25 @@
 //! Looking strings up in the language the UI is drawn in.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::cell::Cell;
 
 use super::lang::{LANGUAGES, Lang};
 
-/// Index into [`LANGUAGES`] of the language the UI is drawn in this frame.
-static CURRENT: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    /// Draw locale belongs to this renderer's thread, just like its font gate.
+    /// New threads start in English until their own UI frame chooses a language.
+    static CURRENT: Cell<usize> = const { Cell::new(0) };
+}
 
 /// Set the UI language for drawing (the shell calls this once per frame from the preference), so
 /// widgets can translate without every call site carrying a language around.
+/// This affects only the calling thread; background formatting can pass an explicit [`Lang`].
 pub fn set_current(lang: Lang) {
-    CURRENT.store(lang.index(), Ordering::Relaxed);
+    CURRENT.set(lang.index());
 }
 
 /// The language the UI is drawn in.
 pub fn current() -> Lang {
-    LANGUAGES.get(CURRENT.load(Ordering::Relaxed)).map_or(Lang::EN, Lang)
+    LANGUAGES.get(CURRENT.get()).map_or(Lang::EN, Lang)
 }
 
 /// Does `lang` have a catalog entry for this plain string? (English never does: it is the source.)
@@ -30,6 +34,8 @@ pub fn t(s: &str) -> &str {
 
 /// Translate an English UI string; unknown strings come back unchanged.
 pub fn tr(lang: Lang, s: &str) -> &str {
+    #[cfg(test)]
+    strict::check(lang);
     lang.catalog().plain(s).unwrap_or(s)
 }
 
@@ -48,12 +54,55 @@ pub fn t_id<'a>(id: &str, label: &'a str) -> &'a str {
     tr_id(current(), id, label)
 }
 
-/// Fill `{name}` placeholders. Unknown placeholders are left as written.
-pub fn fmt(template: &str, args: &[(&str, &str)]) -> String {
-    let mut out = template.to_string();
-    for (k, v) in args {
-        out = out.replace(&format!("{{{k}}}"), v);
+#[cfg(test)]
+pub(crate) use strict::{StrictCjkDrawing, drew_cjk};
+
+#[cfg(test)]
+mod locale_tests {
+    use super::*;
+    use std::sync::Barrier;
+
+    #[test]
+    fn concurrent_rendering_threads_keep_their_own_draw_language() {
+        set_current(Lang::ZH_CN);
+        let english_ready = Barrier::new(2);
+        let chinese_selected = Barrier::new(2);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let initial = current();
+                set_current(Lang::EN);
+                english_ready.wait();
+                chinese_selected.wait();
+                assert_eq!(initial, Lang::EN, "new renderers do not inherit another thread's draw language");
+                assert_eq!(t("Settings"), tr(Lang::EN, "Settings"), "another renderer must not change this frame's language");
+            });
+            scope.spawn(|| {
+                english_ready.wait();
+                set_current(Lang::ZH_CN);
+                chinese_selected.wait();
+                assert_eq!(t("Settings"), tr(Lang::ZH_CN, "Settings"));
+            });
+        });
+        assert_eq!(current(), Lang::ZH_CN, "child frames must not change their parent renderer's locale");
     }
+}
+
+/// Fill `{name}` placeholders in one pass. Values and unknown placeholders stay as written.
+pub fn fmt(template: &str, args: &[(&str, &str)]) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some((before, after)) = rest.split_once('{') {
+        out.push_str(before);
+        let filled = after.split_once('}').and_then(|(name, tail)| args.iter().find(|(k, _)| *k == name).map(|(_, v)| (*v, tail)));
+        if let Some((value, tail)) = filled {
+            out.push_str(value);
+            rest = tail;
+        } else {
+            out.push('{');
+            rest = after;
+        }
+    }
+    out.push_str(rest);
     out
 }
 
@@ -82,7 +131,7 @@ pub fn message(lang: Lang, s: &str) -> String {
 /// [`message`] in the current language, remembering the last answer: the status bar asks for the
 /// same message every frame.
 pub fn msg(s: &str) -> String {
-    static LAST: std::sync::Mutex<Option<(&'static str, String, String)>> = std::sync::Mutex::new(None);
+    static LAST: std::sync::Mutex<Option<(&str, String, String)>> = std::sync::Mutex::new(None);
     let lang = current();
     let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some((code, src, out)) = last.as_ref()
@@ -94,4 +143,66 @@ pub fn msg(s: &str) -> String {
     let out = message(lang, s);
     *last = Some((lang.code(), s.to_string(), out.clone()));
     out
+}
+
+/// A test-only strict drawing policy: while a [`StrictCjkDrawing`] guard is in scope, translating
+/// text into a CJK language whose own face is not the one installed in the drawing context panics,
+/// instead of quietly drawing tofu. It is how a unit test proves a frame cannot select Chinese
+/// before the next pass's font gate has installed the face.
+#[cfg(test)]
+mod strict {
+    use std::cell::Cell;
+
+    use super::Lang;
+
+    thread_local! {
+        /// `Some(installed)` while the policy is on, where `installed` is the CJK language whose
+        /// face the context has (`None` when it has no CJK face).
+        static POLICY: Cell<Option<Option<Lang>>> = const { Cell::new(None) };
+        /// Whether any CJK text was translated while the policy was on. Cleared by each guard.
+        static DREW_CJK: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Turns the strict policy on for this thread and restores the previous policy on drop.
+    pub(crate) struct StrictCjkDrawing {
+        previous: Option<Option<Lang>>,
+    }
+
+    impl StrictCjkDrawing {
+        /// `installed` is the CJK language whose face the drawing context has, if any.
+        pub(crate) fn on(installed: Option<Lang>) -> Self {
+            DREW_CJK.with(|drawn| drawn.set(false));
+            let previous = POLICY.with(|policy| policy.replace(Some(installed)));
+            Self { previous }
+        }
+    }
+
+    impl Drop for StrictCjkDrawing {
+        fn drop(&mut self) {
+            POLICY.with(|policy| policy.set(self.previous.take()));
+        }
+    }
+
+    /// Called from [`super::tr`] before a string is drawn.
+    pub(crate) fn check(lang: Lang) {
+        let _ = POLICY.try_with(|policy| {
+            let Some(installed) = policy.get() else { return };
+            if !lang.needs_cjk_font() {
+                return;
+            }
+            DREW_CJK.with(|drawn| drawn.set(true));
+            assert_eq!(
+                installed,
+                Some(lang),
+                "strict CJK drawing policy: {} text was drawn while the context had {:?}; a CJK face is drawable only after the font gate's next pass",
+                lang.code(),
+                installed.map(Lang::code),
+            );
+        });
+    }
+
+    /// Whether CJK text was translated while the most recent guard was on.
+    pub(crate) fn drew_cjk() -> bool {
+        DREW_CJK.with(|drawn| drawn.get())
+    }
 }

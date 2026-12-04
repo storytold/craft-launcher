@@ -1,6 +1,6 @@
 //! Keep the last usable native window geometry instead of eframe's minimized snapshot.
 //!
-//! eframe 0.36.2 writes its own `window` entry before calling `App::save`. On Windows,
+//! eframe writes its own `window` entry before calling `App::save`. On Windows,
 //! a minimized window may report a zero inner size or off-screen coordinates. Preserve
 //! the last valid geometry and replace that entry when the launcher is saved.
 
@@ -11,7 +11,7 @@ const WINDOW_KEY: &str = "window";
 
 /// A missing or tiny inner size must not override our initial 1120 x 760 viewport.
 pub fn is_valid(settings: &WindowSettings) -> bool {
-    let Some(size) = settings.inner_size_points() else { return false };
+    let size = settings.inner_size_points();
     let [min_width, min_height] = crate::MIN_WINDOW_SIZE;
     size.x.is_finite() && size.y.is_finite() && size.x >= min_width && size.y >= min_height
 }
@@ -19,6 +19,10 @@ pub fn is_valid(settings: &WindowSettings) -> bool {
 #[derive(Default)]
 pub struct WindowState {
     last_valid: Option<WindowSettings>,
+}
+
+fn can_record(visible: bool, minimized: Option<bool>, native_visible: Option<bool>, expanded: bool, has_normal: bool) -> bool {
+    visible && minimized != Some(true) && native_visible != Some(false) && (!expanded || has_normal)
 }
 
 impl WindowState {
@@ -30,10 +34,12 @@ impl WindowState {
     /// Remember actual native geometry only while the window can be safely measured.
     pub fn record(&mut self, frame: &eframe::Frame, zoom_factor: f32, visible: bool) {
         let Some(window) = frame.winit_window() else { return };
-        if !visible || window.is_minimized() == Some(true) || window.is_visible() == Some(false) {
+        let last_normal = self.last_valid.map(|settings| settings.normal_geometry());
+        // A first frame that is already maximized has no trustworthy normal geometry to save.
+        if !can_record(visible, window.is_minimized(), window.is_visible(), window.is_maximized() || window.fullscreen().is_some(), last_normal.is_some()) {
             return;
         }
-        let geometry = WindowSettings::from_window(zoom_factor, window);
+        let geometry = WindowSettings::from_window(zoom_factor, window, last_normal);
         if is_valid(&geometry) {
             self.last_valid = Some(geometry);
         }
@@ -87,16 +93,15 @@ mod tests {
             (720.0, 499.0, false),
             (-1.0, 760.0, false),
         ] {
-            let serialized = format!("(inner_size_points:Some((x:{width:?},y:{height:?})))");
+            let serialized = format!("(normal_geometry:(outer_position_pixels:None,scale_factor:1.0,inner_size_points:(x:{width:?},y:{height:?})),fullscreen:false,maximized:false)");
             let candidate = ron::from_str::<WindowSettings>(&serialized);
             assert_eq!(candidate.as_ref().ok().map(is_valid), Some(expected), "{serialized}");
         }
-        assert!(!is_valid(&WindowSettings::default()));
     }
 
     #[test]
     fn a_valid_size_without_saved_coordinates_is_accepted() {
-        let window = "(inner_size_points:Some((x:1120.0,y:760.0)))";
+        let window = "(normal_geometry:(outer_position_pixels:None,scale_factor:1.0,inner_size_points:(x:1120.0,y:760.0)),fullscreen:false,maximized:false)";
         let mut storage = TestStorage::default();
         storage.set_string(WINDOW_KEY, window.to_owned());
         let state = WindowState::new(Some(&storage));
@@ -106,7 +111,7 @@ mod tests {
     #[test]
     fn ignores_invalid_geometry_already_in_storage() {
         let mut storage = TestStorage::default();
-        storage.set_string(WINDOW_KEY, "(inner_size_points:Some((x:0.0,y:0.0)))".to_owned());
+        storage.set_string(WINDOW_KEY, "(normal_geometry:(outer_position_pixels:None,scale_factor:1.0,inner_size_points:(x:0.0,y:0.0)),fullscreen:false,maximized:false)".to_owned());
         let state = WindowState::new(Some(&storage));
         state.save(&mut storage);
         assert_eq!(storage.get_string(WINDOW_KEY), None);
@@ -115,14 +120,14 @@ mod tests {
     #[test]
     fn saved_good_geometry_replaces_a_minimized_snapshot() {
         let mut storage = TestStorage::default();
-        let last_valid = "(inner_size_points:Some((x:1120.0,y:760.0)),outer_position_pixels:Some((x:150.0,y:80.0)))";
+        let last_valid = "(normal_geometry:(outer_position_pixels:Some((x:150.0,y:80.0)),scale_factor:1.0,inner_size_points:(x:1120.0,y:760.0)),fullscreen:false,maximized:false)";
         storage.set_string(WINDOW_KEY, last_valid.to_owned());
         let state = WindowState::new(Some(&storage));
         // Simulate what eframe did just before calling App::save.
         storage.set_string(WINDOW_KEY, "(inner_size_points:Some((x:0.0,y:0.0)))".to_owned());
         state.save(&mut storage);
         let saved = storage.get_string(WINDOW_KEY).and_then(|s| ron::from_str::<WindowSettings>(&s).ok());
-        assert_eq!(saved.and_then(|s| s.inner_size_points()), Some(egui::vec2(1120.0, 760.0)));
+        assert_eq!(saved.map(|s| s.inner_size_points()), Some(egui::vec2(1120.0, 760.0)));
     }
 
     #[test]
@@ -132,5 +137,33 @@ mod tests {
         storage.set_string(WINDOW_KEY, "(inner_size_points:Some((x:0.0,y:0.0)))".to_owned());
         state.save(&mut storage);
         assert_eq!(storage.get_string(WINDOW_KEY), None);
+    }
+
+    #[test]
+    fn hidden_or_minimized_frames_do_not_replace_normal_geometry() {
+        assert!(can_record(true, Some(false), Some(true), false, false));
+        assert!(!can_record(false, Some(false), Some(true), false, true));
+        assert!(!can_record(true, Some(true), Some(true), false, true));
+        assert!(!can_record(true, Some(false), Some(false), false, true));
+        assert!(!can_record(true, Some(false), Some(true), true, false));
+        assert!(can_record(true, Some(false), Some(true), true, true));
+    }
+
+    #[test]
+    fn expanded_window_keeps_normal_geometry_and_window_flags() {
+        for (fullscreen, maximized) in [(true, false), (false, true)] {
+            let window = format!("(normal_geometry:(outer_position_pixels:Some((x:-150.0,y:80.0)),scale_factor:1.0,inner_size_points:(x:1120.0,y:760.0)),fullscreen:{fullscreen},maximized:{maximized})");
+            let mut storage = TestStorage::default();
+            storage.set_string(WINDOW_KEY, window);
+            let state = WindowState::new(Some(&storage));
+            storage.set_string(WINDOW_KEY, "invalid minimized snapshot".into());
+            state.save(&mut storage);
+            let saved = storage.get_string(WINDOW_KEY).unwrap();
+            let settings: WindowSettings = ron::from_str(&saved).unwrap();
+            assert_eq!(settings.inner_size_points(), egui::vec2(1120.0, 760.0));
+            assert!(saved.contains(&format!("fullscreen:{fullscreen}")));
+            assert!(saved.contains(&format!("maximized:{maximized}")));
+            assert!(saved.contains("-150"));
+        }
     }
 }
