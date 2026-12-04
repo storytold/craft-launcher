@@ -10,10 +10,19 @@ use egui_winit::WindowSettings;
 const WINDOW_KEY: &str = "window";
 
 /// A missing or tiny inner size must not override our initial 1120 x 760 viewport.
-pub fn is_valid(settings: &WindowSettings) -> bool {
+fn is_valid(settings: &WindowSettings, pixels_per_point: f32) -> bool {
+    if !usable_scale(pixels_per_point) {
+        return false;
+    }
     let size = settings.inner_size_points();
     let [min_width, min_height] = crate::MIN_WINDOW_SIZE;
-    size.x.is_finite() && size.y.is_finite() && size.x >= min_width && size.y >= min_height
+    let fits = |value: f32, minimum: f32| {
+        // The native minimum is rounded to a whole pixel. Do not let an implausibly tiny scale
+        // turn that rounding allowance into permission for a materially undersized window.
+        let rounded = (minimum * pixels_per_point).round() / pixels_per_point;
+        value.is_finite() && rounded.is_finite() && value >= rounded.max(minimum - 0.5)
+    };
+    fits(size.x, min_width) && fits(size.y, min_height)
 }
 
 // egui-winit keeps these fields private. Read just the fields needed to validate a stored
@@ -40,7 +49,7 @@ fn usable_scale(scale: f32) -> bool {
 }
 
 /// Decode the actual eframe value and reject unsafe normal geometry before it is restored.
-pub fn decode(text: &str) -> Option<WindowSettings> {
+pub fn decode(text: &str, zoom_factor: f32) -> Option<WindowSettings> {
     let saved: SavedWindow = ron::from_str(text).ok()?;
     let geometry = saved.normal_geometry;
     if !usable_scale(geometry.scale_factor)
@@ -51,7 +60,12 @@ pub fn decode(text: &str) -> Option<WindowSettings> {
         return None;
     }
     let settings = ron::from_str::<WindowSettings>(text).ok()?;
-    is_valid(&settings).then_some(settings)
+    is_valid(&settings, geometry.scale_factor * zoom_factor).then_some(settings)
+}
+
+/// The zoom eframe restores from the same storage, or its default if absent or invalid.
+pub fn saved_zoom(storage: &dyn Storage) -> f32 {
+    eframe::get_value::<egui::Memory>(storage, "egui").map(|memory| memory.options.zoom_factor).filter(|zoom| usable_scale(*zoom)).unwrap_or(1.0)
 }
 
 #[derive(Default)]
@@ -90,7 +104,7 @@ fn can_record(visible: bool, minimized: Option<bool>, native_visible: Option<boo
 
 impl WindowState {
     pub fn new(storage: Option<&dyn Storage>) -> Self {
-        let last_valid = storage.and_then(|storage| storage.get_string(WINDOW_KEY)).and_then(|text| decode(&text));
+        let last_valid = storage.and_then(|storage| storage.get_string(WINDOW_KEY).and_then(|text| decode(&text, saved_zoom(storage))));
         Self { last_valid, observed: None }
     }
 
@@ -135,7 +149,7 @@ impl WindowState {
             return;
         }
         let geometry = WindowSettings::from_window(zoom_factor, window, last_normal);
-        if is_valid(&geometry) {
+        if is_valid(&geometry, window.scale_factor() as f32 * zoom_factor) {
             self.last_valid = Some(geometry);
             self.observed = observed;
         }
@@ -216,8 +230,34 @@ mod tests {
                 "(normal_geometry:(outer_position_pixels:None,scale_factor:1.0,inner_size_points:(x:{width:?},y:{height:?})),fullscreen:false,maximized:false)"
             );
             let candidate = ron::from_str::<WindowSettings>(&serialized);
-            assert_eq!(candidate.as_ref().ok().map(is_valid), Some(expected), "{serialized}");
+            assert_eq!(candidate.as_ref().ok().map(|settings| is_valid(settings, 1.0)), Some(expected), "{serialized}");
         }
+    }
+
+    #[test]
+    fn native_pixel_rounding_at_minimum_is_valid_at_live_and_saved_zoom() {
+        let scale = 1.25_f32;
+        let zoom = 1.25_f32;
+        let pixels_per_point = scale * zoom;
+        let height = (500.0 * pixels_per_point).round() / pixels_per_point;
+        let window = |h: f32| {
+            format!(
+                "(normal_geometry:(outer_position_pixels:None,scale_factor:{scale:?},inner_size_points:(x:720.0,y:{h:?})),fullscreen:false,maximized:false)"
+            )
+        };
+        let settings: WindowSettings = ron::from_str(&window(height)).unwrap();
+        assert!(is_valid(&settings, pixels_per_point), "rounded native minimum must record");
+        assert!(!is_valid(&settings, scale), "zoom changes the native pixel minimum");
+        let mut storage = TestStorage::default();
+        storage.set_string(WINDOW_KEY, window(height));
+        let mut memory = egui::Memory::default();
+        memory.options.zoom_factor = zoom;
+        eframe::set_value(&mut storage, "egui", &memory);
+        assert!(WindowState::new(Some(&storage)).last_valid.is_some(), "saved zoom must restore the rounded size");
+        storage.set_string(WINDOW_KEY, window(499.0));
+        assert!(WindowState::new(Some(&storage)).last_valid.is_none(), "materially undersized stays invalid");
+        assert!(decode(&window(0.0), zoom).is_none());
+        assert!(decode(&window(height), f32::NAN).is_none());
     }
 
     #[test]
@@ -237,15 +277,15 @@ mod tests {
                 "(normal_geometry:(outer_position_pixels:{position},scale_factor:{scale},inner_size_points:(x:1120.0,y:760.0)),fullscreen:false,maximized:false)"
             )
         };
-        assert!(decode(&window("1.0", "Some((x:-150.0,y:-80.0))")).is_some());
-        assert!(decode(&window("0.0", "None")).is_none());
-        assert!(decode(&window("-1.0", "None")).is_none());
-        assert!(decode(&window("1e-40", "Some((x:150.0,y:80.0))")).is_none());
+        assert!(decode(&window("1.0", "Some((x:-150.0,y:-80.0))"), 1.0).is_some());
+        assert!(decode(&window("0.0", "None"), 1.0).is_none());
+        assert!(decode(&window("-1.0", "None"), 1.0).is_none());
+        assert!(decode(&window("1e-40", "Some((x:150.0,y:80.0))"), 1.0).is_none());
         for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
             let value = ron::to_string(&value).unwrap();
-            assert!(decode(&window(&value, "None")).is_none());
-            assert!(decode(&window("1.0", &format!("Some((x:{value},y:1.0))"))).is_none());
-            assert!(decode(&window("1.0", &format!("Some((x:1.0,y:{value}))"))).is_none());
+            assert!(decode(&window(&value, "None"), 1.0).is_none());
+            assert!(decode(&window("1.0", &format!("Some((x:{value},y:1.0))")), 1.0).is_none());
+            assert!(decode(&window("1.0", &format!("Some((x:1.0,y:{value}))")), 1.0).is_none());
         }
         assert!(!usable_scale(0.0));
         assert!(!usable_scale(f32::NAN));

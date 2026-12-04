@@ -35,7 +35,7 @@ pub fn discard_invalid_window(path: &Path) -> Result<bool, String> {
     const WINDOW_KEY: &str = "window";
     let mut file = RonFile::read(path);
     let Some(text) = file.get_string(WINDOW_KEY) else { return Ok(false) };
-    if crate::window_state::decode(&text).is_some() {
+    if crate::window_state::decode(&text, crate::window_state::saved_zoom(&file)).is_some() {
         return Ok(false);
     }
     file.remove_string(WINDOW_KEY);
@@ -174,6 +174,26 @@ mod tests {
         assert_eq!(restored.get_string("window"), None);
         assert_eq!(restored.get_string("settings").as_deref(), Some("(notify:true)"));
         assert_eq!(restored.get_string("egui").as_deref(), Some("remember my layout"));
+    }
+
+    #[test]
+    fn startup_keeps_rounded_minimum_using_saved_egui_zoom() {
+        let dir = Scratch::new("rounded-window");
+        let mut file = RonFile::default();
+        let scale = 1.25_f32;
+        let zoom = 1.25_f32;
+        let height = (500.0 * scale * zoom).round() / (scale * zoom);
+        let window = format!(
+            "(normal_geometry:(outer_position_pixels:None,scale_factor:{scale:?},inner_size_points:(x:720.0,y:{height:?})),fullscreen:false,maximized:false)"
+        );
+        file.set_string("window", window.clone());
+        let mut memory = egui::Memory::default();
+        memory.options.zoom_factor = zoom;
+        eframe::set_value(&mut file, "egui", &memory);
+        std::fs::create_dir_all(&dir.0).unwrap();
+        file.write(&dir.file()).unwrap();
+        assert_eq!(discard_invalid_window(&dir.file()), Ok(false));
+        assert_eq!(RonFile::read(&dir.file()).get_string("window"), Some(window));
     }
 
     #[test]
