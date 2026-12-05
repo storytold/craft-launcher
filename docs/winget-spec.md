@@ -37,7 +37,7 @@ PdfCraft 0.23.0's MSI ran hidden PowerShell that P/Invoked `shell32` after insta
 3. craft-common-actions' packaging lint fails a release when an MSI:
    - has a script `CustomAction` (JScript or VBScript, whatever its source), or
    - has an executable `CustomAction` whose executable or arguments name a script host (`standards/processes.md` rule 1). The executable comes from the action's `Source` (a `Binary` row, a `File` key, or a property such as type 50's, resolved from the `Property` table), so the lint checks both `Source` and `Target`, or
-   - lacks `AllowDowngrades`, unless the caller turns that check off (the launcher only, req. 8).
+   - lacks `AllowDowngrades`, once the app turns that check on (plan step 3, with the flag); the launcher never does (req. 8).
 4. A release is published only after the lint and `windows-launch-check` (storytold/craft-common-actions#133) pass; until then it stays a draft. The bot only sees published releases, so a failing build never reaches winget-pkgs. The launch check is per-app opt-in while each app's start-failure fix ships (#565 step 12); an app counts as meeting this requirement only once its check is on (plan step 3).
 
 ### Manifests (winget-pkgs, through SpecterShell's bot)

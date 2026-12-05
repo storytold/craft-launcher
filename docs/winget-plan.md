@@ -12,14 +12,14 @@ _Implements [winget-spec.md](winget-spec.md). Steps run in order; each lists its
 ## 2. Lint and release gate (craft-common-actions) [13]
 
 - Merge storytold/craft-common-actions#133 after fixing its P3s (docs say x64 only; no x86).
-- PR: extend `packaging-lint.yml` with an MSI check (spec req. 3): on the Windows job, query `CustomAction` and `Upgrade` through the WindowsInstaller COM object as PdfCraft's `test-msi.ps1` does (CI only, never shipped). Fail on a script custom action (JScript/VBScript), on an executable action whose `Source` (resolved through `Binary`, `File` or `Property`) or `Target` names a script host, or on missing `AllowDowngrades` (an input turns this check off for the launcher, spec req. 8).
+- PR storytold/craft-common-actions#485: `actions/msi-lint`, run in `release.yml`'s Windows job after packaging (`packaging-lint.yml` runs on Linux and never sees an MSI). It reads `CustomAction`, `Property`, `File` and `Upgrade` through the WindowsInstaller COM object (CI only, never shipped) and fails on a script custom action (JScript/VBScript), or an action whose `Source` (resolved through `Binary`, `File` or `Property`), `Target` or property values name a script host (spec req. 3). The `AllowDowngrades` check is behind the `msi-require-allow-downgrades` input, off by default; step 3 turns it on per app.
 - PR: `release.yml` creates the release as a draft and publishes it only after the lint and the Windows jobs pass (req. 4).
-- Check: the lint fails PdfCraft 0.23.0's MSI and a test MSI with a type-50 PowerShell action whose arguments don't name it; passes 0.23.1+.
+- Check: synthetic test MSIs (`test-msi-lint.yml`): one clean MSI passes; MSIs with a script action, PdfCraft 0.23.0's type-34 pattern, a type-50 PowerShell action whose arguments don't name it, and a type-51 command line each fail. Every app's current MSI passes the script-host check (audit in step 3).
 - Done when every caller of the shared release workflow runs the lint; `windows-launch-check` stays per-app opt-in until each app's step-12 fix ships.
 
 ## 3. App MSIs (each app repo)
 
-- One PR per app: `AllowDowngrades="yes"`, and `perUserOrMachine` for the five above (req. 2); turn on `windows-launch-check`.
+- One PR per app: `AllowDowngrades="yes"`, and `perUserOrMachine` for the five above (req. 2); turn on `windows-launch-check` and `msi-require-allow-downgrades`.
 - Record each app's first release with the flag as its downgrade floor in the catalog (spec Q8).
 - Audit of `main` and the latest releases, 2026-12-05:
   - every app `.wxs` is WiX v4, and none sets `AllowDowngrades` yet;
@@ -28,7 +28,8 @@ _Implements [winget-spec.md](winget-spec.md). Steps run in order; each lists its
   - no x64 exe imports the CRT DLLs (static CRT already), so no CRT change.
 - Release each app. PdfCraft's release supersedes 0.23.0, also in winget-pkgs (bot PR #493004).
 - Check: an existing per-user copy upgrades in place to the dual-purpose MSI with `MSIINSTALLPERUSER=1`.
-- Done when every app has `windows-launch-check` on and its latest release passed the lint and the check before it was published (spec req. 4).
+- Check: each app's next real release (PdfCraft's supersedes 0.23.0) passes the full lint with `msi-require-allow-downgrades` on.
+- Done when every app has `windows-launch-check` and `msi-require-allow-downgrades` on, and its latest release passed the lint and the check before it was published (spec req. 4).
 
 ## 4. Manifests and housekeeping (winget-pkgs, SpecterShell) [1, 2, 3]
 
