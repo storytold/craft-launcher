@@ -2,6 +2,8 @@
 
 On Windows the launcher installs, updates and downgrades Craft apps through WinGet (`winget.exe`, exact IDs, one call per app), and falls back to running our MSI with `msiexec` only where WinGet isn't usable. Anything that needs admin rights runs in one signed helper (storytold/craft-launcher#1080), elevated once per batch; the launcher never elevates itself, and nothing in the install path starts PowerShell or any other script host, hides a window or encodes a command. Two Defender incidents (the launcher's elevated PowerShell in October 2026, PdfCraft 0.23.0's MSI custom action in November 2026) came from that pattern, not from elevation as such.
 
+These rules describe the target state. They hold once [the plan's](../winget-plan.md) steps 5 and 6 have shipped; until then `msi_session.rs` still elevates the launcher, `msi_batch.rs` still runs PowerShell and `nightly_signing.rs` still checks signatures through PowerShell, under RFC-0102's transition clause.
+
 ## Considered options
 
 - **Keep our own installer only**: no dependency on winget-pkgs moderators or SpecterShell's bot, but we keep owning elevation, downgrades and update batching, and IT departments get no standard way to deploy the apps.

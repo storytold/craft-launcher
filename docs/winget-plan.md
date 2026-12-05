@@ -5,22 +5,25 @@ _Implements [winget-spec.md](winget-spec.md). Steps run in order; each lists its
 ## 1. RFC-0102 (craft-contrib)
 
 - PR: storytold/craft-contrib#102 adds `standards/processes.md` and links it from shared rule 20 (spec req. 1). Maintainer sign-off.
+- The RFC's transition clause lets the launcher's existing violations stay while each has an open issue; steps 5 and 6 close them.
 - Done when merged and each app's synced AGENTS.md carries it.
 
 ## 2. Lint and release gate (craft-common-actions) [13]
 
 - Merge storytold/craft-common-actions#133 after fixing its P3s (docs say x64 only; no x86).
-- PR: extend `packaging-lint.yml` with an MSI check (spec req. 3): on the Windows job, query `CustomAction` and `Upgrade` through the WindowsInstaller COM object as PdfCraft's `test-msi.ps1` does (CI only, never shipped); fail on a script-host target or missing `AllowDowngrades`.
+- PR: extend `packaging-lint.yml` with an MSI check (spec req. 3): on the Windows job, query `CustomAction` and `Upgrade` through the WindowsInstaller COM object as PdfCraft's `test-msi.ps1` does (CI only, never shipped). Fail on a script custom action (JScript/VBScript), on an executable action whose `Source` (resolved through `Binary`, `File` or `Property`) or `Target` names a script host, or on missing `AllowDowngrades`.
 - PR: `release.yml` creates the release as a draft and publishes it only after the lint and the Windows jobs pass (req. 4).
-- Check: the lint fails PdfCraft 0.23.0's MSI, passes 0.23.1+.
+- Check: the lint fails PdfCraft 0.23.0's MSI and a test MSI with a type-50 PowerShell action whose arguments don't name it; passes 0.23.1+.
 - Done when all 19 callers run the lint; `windows-launch-check` stays per-app opt-in until each app's step-12 fix ships.
 
 ## 3. App MSIs (each app repo)
 
-- One PR per app: `AllowDowngrades="yes"` (req. 2); turn on `windows-launch-check`.
+- One PR per app: `AllowDowngrades="yes"` and `Scope="perUserOrMachine"` (req. 2); turn on `windows-launch-check`.
+- Record each app's first release with the flag as its downgrade floor in the catalog (spec Q8).
 - Check whether the exes import `vcruntime140.dll` (`dumpbin /dependents` on a CI artifact). If yes, add `-C target-feature=+crt-static` for the MSVC target.
 - Release each app. PdfCraft's release supersedes 0.23.0, also in winget-pkgs (bot PR #493004).
-- Done when every app's latest release passes the lint.
+- Check: an existing per-user copy upgrades in place to the dual-purpose MSI with `MSIINSTALLPERUSER=1`.
+- Done when every app has `windows-launch-check` on and its latest release passed the lint and the check before it was published (spec req. 4).
 
 ## 4. Manifests and housekeeping (winget-pkgs, SpecterShell) [1, 2, 3]
 
@@ -41,7 +44,9 @@ _Implements [winget-spec.md](winget-spec.md). Steps run in order; each lists its
 
 ## 6. Follow-up tickets (craft-launcher)
 
-- Open two issues: Claude Desktop restart without PowerShell (req. 19); native Authenticode check (req. 20, needs the rule-13 exception).
+- Claude Desktop restart without PowerShell (req. 19): done in #1673.
+- Open an issue for the native Authenticode check (req. 20, needs the rule-13 exception) and link it from RFC-0102's transition list.
+- Done when that issue is closed; the rollout isn't done before then.
 
 ## Tracking
 
