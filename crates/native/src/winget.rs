@@ -54,7 +54,8 @@ pub fn disabled_by_policy() -> bool {
 pub enum Operation {
     Install,
     Upgrade,
-    /// Install this older version. Never `--force`, never unpinned (D2).
+    /// Go back to this older version: uninstall, then install it. WinGet's install and upgrade never
+    /// move an installed package to an older version. Never `--force`, never unpinned (D2).
     Downgrade(String),
 }
 
@@ -70,23 +71,47 @@ pub enum Scope {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BadArgument(pub String);
 
-/// The `winget.exe` arguments for one app by exact ID (D1), from the community source only,
-/// with no dependencies and no prompts.
-pub fn arguments(id: &str, operation: &Operation, scope: Scope) -> Result<Vec<String>, BadArgument> {
-    let verb = match operation {
-        Operation::Upgrade => "upgrade",
-        Operation::Install | Operation::Downgrade(_) => "install",
+/// The `winget.exe` command lines for one app, by exact ID (D1), from the community source only,
+/// with no dependencies and no prompts. They run in order, and a failure skips the rest: one call,
+/// or for a downgrade an uninstall and then an install of the older version.
+pub fn commands(id: &str, operation: &Operation, scope: Scope) -> Result<Vec<Vec<String>>, BadArgument> {
+    let package = [
+        "--id",
+        plain(id)?,
+        "--exact",
+        "--source",
+        "winget",
+        "--scope",
+        match scope {
+            Scope::Machine => "machine",
+            Scope::User => "user",
+        },
+    ];
+    let install = |verb: &'static str, version: Option<&str>| {
+        let mut args = vec![verb];
+        args.extend(package);
+        if let Some(version) = version {
+            args.extend(["--version", version]);
+        }
+        args.extend(["--skip-dependencies", "--silent", "--accept-package-agreements", "--accept-source-agreements"]);
+        owned(args)
     };
-    let scope = match scope {
-        Scope::Machine => "machine",
-        Scope::User => "user",
-    };
-    let mut args = vec![verb, "--id", plain(id)?, "--exact", "--source", "winget", "--scope", scope];
-    if let Operation::Downgrade(version) = operation {
-        args.extend(["--version", plain(version)?]);
-    }
-    args.extend(["--skip-dependencies", "--silent", "--accept-package-agreements", "--accept-source-agreements"]);
-    Ok(args.into_iter().map(String::from).collect())
+    Ok(match operation {
+        Operation::Install => vec![install("install", None)],
+        Operation::Upgrade => vec![install("upgrade", None)],
+        Operation::Downgrade(version) => {
+            let version = plain(version)?;
+            // `uninstall` takes neither `--skip-dependencies` nor `--accept-package-agreements`.
+            let mut uninstall = vec!["uninstall"];
+            uninstall.extend(package);
+            uninstall.extend(["--silent", "--accept-source-agreements"]);
+            vec![owned(uninstall), install("install", Some(version))]
+        }
+    })
+}
+
+fn owned(args: Vec<&str>) -> Vec<String> {
+    args.into_iter().map(String::from).collect()
 }
 
 fn plain(value: &str) -> Result<&str, BadArgument> {
@@ -162,17 +187,23 @@ mod tests {
     }
 
     #[test]
-    fn downgrade_names_the_version_and_never_forces() {
-        let args = arguments("ArtCraft.PdfCraft", &Operation::Downgrade("0.22.0".into()), Scope::Machine).unwrap_or_default();
-        assert!(args.windows(2).any(|w| w == ["--version", "0.22.0"]), "{args:?}");
-        assert!(args.windows(2).any(|w| w == ["--id", "ArtCraft.PdfCraft"]) && args.contains(&"--exact".to_owned()));
-        assert!(!args.iter().any(|a| a == "--force" || a.contains("pin")), "{args:?}");
+    fn downgrade_uninstalls_then_installs_the_version_and_never_forces() {
+        let lines = commands("ArtCraft.PdfCraft", &Operation::Downgrade("0.22.0".into()), Scope::Machine).unwrap_or_default();
+        let verbs: Vec<_> = lines.iter().filter_map(|l| l.first().map(String::as_str)).collect();
+        assert_eq!(verbs, ["uninstall", "install"], "{lines:?}");
+        assert!(lines[1].windows(2).any(|w| w == ["--version", "0.22.0"]), "{lines:?}");
+        assert!(!lines[0].iter().any(|a| a == "--skip-dependencies" || a == "--accept-package-agreements"), "{lines:?}");
+        for line in &lines {
+            assert!(line.windows(2).any(|w| w == ["--id", "ArtCraft.PdfCraft"]) && line.contains(&"--exact".to_owned()));
+            assert!(!line.iter().any(|a| a == "--force" || a.contains("pin")), "{line:?}");
+        }
     }
 
     #[test]
     fn user_scope_and_upgrade_change_only_their_arguments() {
-        let machine = arguments("ArtCraft.FilmCraft", &Operation::Install, Scope::Machine).unwrap_or_default();
-        let user = arguments("ArtCraft.FilmCraft", &Operation::Upgrade, Scope::User).unwrap_or_default();
+        let machine = commands("ArtCraft.FilmCraft", &Operation::Install, Scope::Machine).unwrap_or_default();
+        let user = commands("ArtCraft.FilmCraft", &Operation::Upgrade, Scope::User).unwrap_or_default();
+        let (machine, user) = (machine.concat(), user.concat());
         assert_eq!(user.first().map(String::as_str), Some("upgrade"));
         assert!(user.windows(2).any(|w| w == ["--scope", "user"]), "{user:?}");
         assert_eq!(machine.len(), user.len());
@@ -181,8 +212,8 @@ mod tests {
     #[test]
     fn an_argument_that_could_be_an_option_is_refused() {
         for bad in ["--force", "", "ArtCraft.X --force", "ArtCraft.X\"", "-v"] {
-            assert!(arguments(bad, &Operation::Install, Scope::Machine).is_err(), "{bad:?}");
-            assert!(arguments("ArtCraft.X", &Operation::Downgrade(bad.into()), Scope::Machine).is_err(), "{bad:?}");
+            assert!(commands(bad, &Operation::Install, Scope::Machine).is_err(), "{bad:?}");
+            assert!(commands("ArtCraft.X", &Operation::Downgrade(bad.into()), Scope::Machine).is_err(), "{bad:?}");
         }
     }
 
