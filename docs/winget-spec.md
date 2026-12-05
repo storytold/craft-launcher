@@ -1,6 +1,6 @@
 # Spec: WinGet as the Windows install channel
 
-_Status: agreed 2026-11-30. Tracking issue: storytold/craft-libs#565. Decision record: [ADR 0003](adr/0003-winget-is-the-windows-install-channel.md). Plan: [winget-plan.md](winget-plan.md)._
+_Status: agreed 2026-11-30; the rule it relies on takes effect when RFC-0102 merges. Tracking issue: storytold/craft-libs#565. Decision record: [ADR 0003](adr/0003-winget-is-the-windows-install-channel.md). Plan: [winget-plan.md](winget-plan.md)._
 
 ## Goal
 
@@ -31,13 +31,13 @@ PdfCraft 0.23.0's MSI ran hidden PowerShell that P/Invoked `shell32` after insta
 
 ### Packaging (each app repo, craft-common-actions)
 
-2. Every app `.wxs`:
+2. Every app `.wxs` (not the launcher's, req. 8):
    - sets `<MajorUpgrade AllowDowngrades="yes" …/>` (drops `DowngradeErrorMessage`);
    - is a dual-purpose package (`<Package Scope="perUserOrMachine">`, which authors `ALLUSERS=2`), so one MSI installs in either scope. Windows Installer ignores `MSIINSTALLPERUSER=1` without it (req. 6).
 3. craft-common-actions' packaging lint fails a release when an MSI:
    - has a script `CustomAction` (JScript or VBScript, whatever its source), or
    - has an executable `CustomAction` whose executable or arguments name a script host (`standards/processes.md` rule 1). The executable comes from the action's `Source` (a `Binary` row, a `File` key, or a property such as type 50's, resolved from the `Property` table), so the lint checks both `Source` and `Target`, or
-   - lacks `AllowDowngrades`.
+   - lacks `AllowDowngrades`, unless the caller turns that check off (the launcher only, req. 8).
 4. A release is published only after the lint and `windows-launch-check` (storytold/craft-common-actions#133) pass; until then it stays a draft. The bot only sees published releases, so a failing build never reaches winget-pkgs. The launch check is per-app opt-in while each app's start-failure fix ships (#565 step 12); an app counts as meeting this requirement only once its check is on (plan step 3).
 
 ### Manifests (winget-pkgs, through SpecterShell's bot)
@@ -48,7 +48,7 @@ PdfCraft 0.23.0's MSI ran hidden PowerShell that P/Invoked `shell32` after insta
    - user entry: `Scope: user`, `InstallerSwitches.Custom: MSIINSTALLPERUSER=1` (Q1 c); this works only on the dual-purpose MSI of req. 2;
    - `AppsAndFeaturesEntries` with the MSI's `ProductCode` and `UpgradeCode`.
 7. `ArtCraft.ArtCraft` offers the MSI only (the per-user nullsoft `.exe`, publisher "artcraft", is removed). `ArtCraft.DesignCraft`'s product codes are corrected.
-8. `ArtCraft.CraftLauncher` sets `RequireExplicitUpgrade: true`.
+8. `ArtCraft.CraftLauncher` sets `RequireExplicitUpgrade: true` and has the user entry only. The launcher's MSI stays per-user (`Scope="perUser"`), updates itself (D8) and isn't downgraded, so reqs. 2 and 6's machine entry don't apply to it; the lint's script-host check does.
 9. Stable releases only. Nightlies never go to WinGet.
 10. Obsolete and duplicate PRs (#565 "Status in winget-pkgs", including `ArtCraft.Artcraft` #457603) get a closing comment asking moderators to close them.
 
@@ -91,7 +91,7 @@ The launcher's existing violations stay under RFC-0102's transition clause until
   - `elevationRequired` package installed through the elevated helper on a standard-user account with an admin's credentials;
   - a fallback copy downgrades to a published MSI older than the app's downgrade floor, and a WinGet-owned copy isn't offered that version.
 - The lint fails PdfCraft 0.23.0's MSI, fails a test MSI whose type-50 action runs PowerShell from its `Source` property with harmless arguments, and passes the fixed PdfCraft MSI.
-- `git grep -i powershell crates/native/src/install* crates/native/src/nightly_signing.rs` is empty on craft-launcher `main`.
+- `git grep -i 'powershell\.exe' -- crates/native/src ':!*tests*'` (non-test code that starts PowerShell) is empty on craft-launcher `main`.
 
 ## Risks to verify
 

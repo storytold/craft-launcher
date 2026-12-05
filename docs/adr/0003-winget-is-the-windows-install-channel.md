@@ -14,7 +14,7 @@ These rules describe the target state. They hold once [the plan's](../winget-pla
 
 ## Consequences
 
-- Release lag: a WinGet-owned copy waits for winget-pkgs (median about 3 hours, p90 about 3 days) and shows the newer release as pending (D7).
+- Release lag: a WinGet-owned copy waits for winget-pkgs (median about 3 hours, p90 about 3 days, from 26 merged bot PRs in #565's "Healthy packages") and shows the newer release as pending (D7).
 - Manifest fields (machine scope, `ALLUSERS=1`, elevation, a user-scope entry) depend on SpecterShell's bot configuration. A package without them fails the D10 health check and stays on the fallback.
 - Every app MSI allows downgrades, so a WinGet downgrade works. Downgrading already needs admin rights, so this gives an attacker nothing new.
 - The helper is the one place with elevated code and an unsafe exception; it gets maintainer review under rule 13.

@@ -11,10 +11,10 @@ _Implements [winget-spec.md](winget-spec.md). Steps run in order; each lists its
 ## 2. Lint and release gate (craft-common-actions) [13]
 
 - Merge storytold/craft-common-actions#133 after fixing its P3s (docs say x64 only; no x86).
-- PR: extend `packaging-lint.yml` with an MSI check (spec req. 3): on the Windows job, query `CustomAction` and `Upgrade` through the WindowsInstaller COM object as PdfCraft's `test-msi.ps1` does (CI only, never shipped). Fail on a script custom action (JScript/VBScript), on an executable action whose `Source` (resolved through `Binary`, `File` or `Property`) or `Target` names a script host, or on missing `AllowDowngrades`.
+- PR: extend `packaging-lint.yml` with an MSI check (spec req. 3): on the Windows job, query `CustomAction` and `Upgrade` through the WindowsInstaller COM object as PdfCraft's `test-msi.ps1` does (CI only, never shipped). Fail on a script custom action (JScript/VBScript), on an executable action whose `Source` (resolved through `Binary`, `File` or `Property`) or `Target` names a script host, or on missing `AllowDowngrades` (an input turns this check off for the launcher, spec req. 8).
 - PR: `release.yml` creates the release as a draft and publishes it only after the lint and the Windows jobs pass (req. 4).
 - Check: the lint fails PdfCraft 0.23.0's MSI and a test MSI with a type-50 PowerShell action whose arguments don't name it; passes 0.23.1+.
-- Done when all 19 callers run the lint; `windows-launch-check` stays per-app opt-in until each app's step-12 fix ships.
+- Done when every caller of the shared release workflow runs the lint; `windows-launch-check` stays per-app opt-in until each app's step-12 fix ships.
 
 ## 3. App MSIs (each app repo)
 
@@ -40,7 +40,7 @@ _Implements [winget-spec.md](winget-spec.md). Steps run in order; each lists its
 4. UI: indeterminate progress and per-app results (req. 15).
 5. Catalog `winget_id`, ownership record, adoption, D10 health check, craft-update stepping aside: #565 steps 4–7 as written.
 - Check: #565 step 10 matrix plus the spec's acceptance list.
-- Done when `git grep -i powershell crates/native/src/install*` is empty and the matrix passes.
+- Done when the spec's PowerShell grep finds only `nightly_signing.rs` (step 6) and the matrix passes.
 
 ## 6. Follow-up tickets (craft-launcher)
 
