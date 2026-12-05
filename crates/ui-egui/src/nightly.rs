@@ -62,13 +62,11 @@ struct Footer {
     installed: bool,
 }
 
-/// A card's bottom-left line: an optional state ("Installed"), the build and its download size. No
-/// lifetime download total: that is a reason to pick an app, so it shows only on Apps cards not yet
-/// installed (Jeremy, 04/12).
-fn build_meta(state: Option<&str>, version: Option<&str>, size: Option<u64>) -> String {
+/// A card's bottom-left line: an optional state ("Installed"), then the build. No download size and
+/// no lifetime download total: Nightly does not need them (Jeremy, 04/12 and 05/12).
+fn build_meta(state: Option<&str>, version: Option<&str>) -> String {
     let build = version.map(|v| nightly_build_label(v).unwrap_or_else(|| v.to_owned()));
-    let size = size.filter(|size| *size > 0).map(crate::widgets::human_bytes);
-    state.map(str::to_owned).into_iter().chain(build).chain(size).collect::<Vec<_>>().join(" · ")
+    state.map(str::to_owned).into_iter().chain(build).collect::<Vec<_>>().join(" · ")
 }
 
 fn nightly_release_version(entry: &AppEntry) -> Option<String> {
@@ -635,20 +633,6 @@ impl LauncherUi {
         });
     }
 
-    /// The offered build's download for this computer, in the formats Nightly prefers. With no
-    /// explicit preference the backend chooses the format, so the size is of the asset the UI
-    /// expects it to pick (`install_asset_preferring`); `None` where the UI can't tell.
-    fn nightly_download_size(&self, entry: &AppEntry) -> Option<u64> {
-        let Some(LatestRelease::Found(release)) = &entry.latest else { return None };
-        let preferred = self.settings.nightly_preferred_kinds();
-        if preferred.is_empty() {
-            return self.install_asset_preferring(entry, release, &preferred).map(|asset| asset.size);
-        }
-        let stems: Vec<_> = entry.app.stems().collect();
-        let (asset, _) = artcraft_launcher_core::platform::pick_asset(release, &stems, self.platform?, &preferred)?;
-        Some(asset.size)
-    }
-
     fn nightly_check_status(&self, now: i64) -> Option<String> {
         if self.nightly.checking {
             return Some(tl!("Checking for updates…").into());
@@ -1037,9 +1021,7 @@ impl LauncherUi {
             None if installed => (Some(tl!("Installed")), installed_version.as_deref()),
             None => (None, None),
         };
-        let size = shown.filter(|_| !installed || candidate.is_some()).and_then(|_| self.nightly_download_size(entry));
-        // The total belongs to the app's own repo, which the Apps page's entry carries.
-        let footer = Footer { meta: build_meta(state, shown, size), full: shown.map(str::to_owned), can_install, installed };
+        let footer = Footer { meta: build_meta(state, shown), full: shown.map(str::to_owned), can_install, installed };
         let nightly_only = self.entry(entry.app.id).is_some_and(|stable| self.is_nightly_only(stable));
         let name = |ui: &mut Ui, size: f32| {
             ui.horizontal_wrapped(|ui| {
@@ -1554,7 +1536,7 @@ mod build_date_tests {
         let label = nightly_build_label(VERSION).unwrap();
         assert!(label.starts_with("Build ace4bfc ·") && label.contains("2026"), "{label}");
         // An unrecognised tag is still shown, whole, rather than dropped.
-        assert!(build_meta(Some("Installed"), Some("v1.2.3"), Some(0)).ends_with("v1.2.3"));
+        assert!(build_meta(Some("Installed"), Some("v1.2.3")).ends_with("v1.2.3"));
     }
     #[test]
     fn build_day_comes_from_the_tag_not_publication_or_a_stale_parsed_version() {
@@ -1778,30 +1760,6 @@ mod layout_tests {
         harness.get_by_label_contains("Build ace4bfc").focus();
         harness.run_steps(4);
         harness.get_by_label_contains(VERSION);
-    }
-
-    #[test]
-    fn download_size_follows_the_backends_choice_when_no_format_is_preferred() {
-        use artcraft_launcher_core::platform::{Arch, Os, Platform};
-        let mut harness = page(432.0);
-        let launcher = harness.state_mut().as_mut().unwrap();
-        launcher.platform = Some(Platform { os: Os::Windows, arch: Arch::X64 });
-        let asset = |kind: &str, size| artcraft_launcher_core::Asset {
-            name: format!("photocraft-0.6.0-windows-x64{kind}"),
-            size,
-            url: String::new(),
-            sha256: None,
-        };
-        let mut entry = AppEntry::new(artcraft_launcher_core::CraftApp::by_id("photocraft").unwrap());
-        entry.latest = Some(LatestRelease::Found(artcraft_launcher_core::Release {
-            assets: vec![asset("-portable.zip", 90), asset(".msi", 120)],
-            ..Default::default()
-        }));
-        assert!(launcher.settings.nightly_preferred_kinds().is_empty(), "the default is automatic");
-        assert_eq!(launcher.nightly_download_size(&entry), Some(120), "automatic: the format a fresh install tries first");
-        launcher.settings.preferred_kinds = vec![artcraft_launcher_core::PackageKind::PortableZip];
-        launcher.settings.preferred_kinds_explicit = Some(true);
-        assert_eq!(launcher.nightly_download_size(&entry), Some(90), "an explicit preference keeps its pick");
     }
 
     #[test]
