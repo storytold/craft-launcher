@@ -17,10 +17,13 @@ macro_rules! tl {
 }
 
 mod app;
+mod back_to_top;
 mod bar;
 mod bell;
+mod card_order;
 mod card_parts;
 mod catalog_layout;
+mod catalog_sort;
 #[cfg(not(target_arch = "wasm32"))]
 mod cjk_font;
 mod details;
@@ -44,6 +47,7 @@ mod local_time;
 pub mod model;
 mod motion;
 mod nightly;
+mod nightly_sort;
 mod notes;
 mod notes_inline;
 pub mod settings;

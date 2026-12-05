@@ -93,6 +93,11 @@ pub enum Command {
     FetchScreenshots {
         app: String,
     },
+    /// Report each app's lifetime download total, one [`Event::DownloadCount`] per app whose total
+    /// is known: saved totals at once, then any older than a day asked again from GitHub at the
+    /// lowest priority, skipped while the GitHub budget is short. The desktop backend also does
+    /// this by itself after each update check. Asking again while one is running does nothing.
+    FetchDownloadCounts,
     /// Change how the backend behaves.
     Configure(BackendOptions),
     /// The app ids in the order they are on screen. Downloads run one at a time, and those
@@ -319,6 +324,11 @@ pub enum Event {
     Versions {
         app: String,
         result: Result<Vec<Release>, String>,
+    },
+    /// How many times every file of every release of `app`'s own repository has been downloaded.
+    DownloadCount {
+        app: String,
+        total: u64,
     },
     /// The latest ArtCraft Launcher release, when it's newer than this one.
     LauncherUpdate(Release),

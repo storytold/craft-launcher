@@ -98,6 +98,7 @@ pub fn social(service: &str) -> Option<ImageSource<'static>> {
 pub fn glyph(name: &str) -> Option<ImageSource<'static>> {
     Some(match name {
         "arrow-right" => egui::include_image!("../../../assets/ui-icons/arrow-right.svg"),
+        "arrow-up" => egui::include_image!("../../../assets/ui-icons/arrow-up.svg"),
         "arrow-up-right" => egui::include_image!("../../../assets/ui-icons/arrow-up-right.svg"),
         "bell" => egui::include_image!("../../../assets/ui-icons/bell.svg"),
         "boxes" => egui::include_image!("../../../assets/ui-icons/boxes.svg"),
