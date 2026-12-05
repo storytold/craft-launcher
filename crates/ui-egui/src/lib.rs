@@ -25,6 +25,7 @@ mod catalog_layout;
 mod cjk_font;
 mod details;
 mod details_collapse;
+mod details_gallery;
 mod details_hero;
 mod details_wide;
 mod dialogs;

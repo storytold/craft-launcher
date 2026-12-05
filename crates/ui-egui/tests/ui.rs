@@ -3896,6 +3896,7 @@ fn the_details_drawer_keeps_the_caption_buttons_accessible() {
     h.run_steps(8);
     h.get_by_label("PhotoCraft details").click();
     h.run_steps(10);
+    open_gallery(&mut h);
     for (label, command) in [
         ("Minimize", egui::ViewportCommand::Minimized(true)),
         ("Maximize", egui::ViewportCommand::Maximized(true)),
@@ -3904,7 +3905,7 @@ fn the_details_drawer_keeps_the_caption_buttons_accessible() {
         let spot = h.get_by_label(label).rect().center();
         let asked = click_at(&mut h, spot);
         assert!(asked.contains(&command), "{label} did not reach the launcher window: {asked:?}");
-        h.get_by_label("Enlarge picture");
+        h.get_by_label(LEAD_PICTURE);
     }
 }
 
@@ -3915,7 +3916,8 @@ fn the_enlarged_pictures_close_closes_the_picture_not_the_window() {
     h.run_steps(8);
     h.get_by_label("PhotoCraft details").click();
     h.run_steps(10);
-    h.get_by_label("Enlarge picture").click();
+    open_gallery(&mut h);
+    h.get_by_label(LEAD_PICTURE).click();
     h.run_steps(4);
     let picture = h.query_all_by_label("Close (Esc)").map(|n| n.rect()).min_by(|a, b| a.top().total_cmp(&b.top())).unwrap();
     let window = h.get_by_label("Close").rect();
@@ -3926,7 +3928,7 @@ fn the_enlarged_pictures_close_closes_the_picture_not_the_window() {
     assert!(!asked.contains(&egui::ViewportCommand::Close), "the click reached the window's Close: {asked:?}");
     h.run_steps(4);
     assert_eq!(h.query_all_by_label("Close (Esc)").count(), 1, "the enlarged picture is still open");
-    assert!(h.query_by_label("Enlarge picture").is_some(), "the drawer remains open after closing the enlarged picture");
+    assert!(h.query_by_label(LEAD_PICTURE).is_some(), "the drawer remains open after closing the enlarged picture");
 }
 
 #[test]
@@ -3937,7 +3939,8 @@ fn settings_opens_over_the_drawer_and_receives_input_after_enlarging_a_picture()
     h.run_steps(8);
     h.get_by_label("PhotoCraft details").click();
     h.run_steps(10);
-    h.get_by_label("Enlarge picture").click();
+    open_gallery(&mut h);
+    h.get_by_label(LEAD_PICTURE).click();
     h.run_steps(4);
     assert_eq!(h.query_all_by_label("Close (Esc)").count(), 2, "the enlarged picture is open");
 
@@ -3958,7 +3961,7 @@ fn settings_opens_over_the_drawer_and_receives_input_after_enlarging_a_picture()
     let done = h.get_by_label("Done").rect().center();
     click_at(&mut h, done);
     assert!(h.query_by_label("Done").is_none(), "the mouse can activate a control inside Settings");
-    h.get_by_label("Enlarge picture");
+    h.get_by_label(LEAD_PICTURE);
     assert_eq!(h.query_all_by_label("Close (Esc)").count(), 1, "the enlarged picture must stay dismissed");
 }
 
@@ -4170,21 +4173,26 @@ fn clicking_a_card_opens_its_details_drawer() {
     );
     snapshot(&mut h, "details-dark");
     h.get_all_by_label_contains("The image editor you already know how to use").last().unwrap();
-    h.get_by_label_contains("Curves and type layers · 1/4");
     // The links the page offers as buttons of their own.
     h.get_by_label("Website ↗");
     h.get_by_label("GitHub ↗");
     h.get_by_label("Releases ↗");
     assert_eq!(h.query_all_by_label("What's Changed").count(), 1, "the release heading is shown once");
     h.get_by_role_and_label(egui::accesskit::Role::Image, "Windows");
-    // The picture arrows wrap around, and the thumbnails jump.
+    // The pictures are on the Gallery tab; enlarged, the picture arrows wrap around.
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Dialog, "Enlarge picture: PhotoCraft").is_none());
+    open_gallery(&mut h);
+    h.get_by_label(LEAD_PICTURE).click();
+    h.run_steps(3);
+    h.get_by_label_contains("Curves and type layers · 1/4");
     h.get_by_label("Previous picture (←)").click();
     h.run_steps(3);
     h.get_by_label_contains("Selections and masked adjustments · 4/4");
-    assert!(h.query_by_role_and_label(egui::accesskit::Role::Dialog, "Enlarge picture: PhotoCraft").is_none());
     h.get_by_label("Next picture (→)").click();
     h.run_steps(3);
     h.get_by_label_contains("Curves and type layers · 1/4");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
     assert!(h.query_by_role_and_label(egui::accesskit::Role::Dialog, "Enlarge picture: PhotoCraft").is_none());
     // Esc closes it and the page is gone once it has slid out.
     h.key_press(egui::Key::Escape);
@@ -4226,7 +4234,7 @@ fn the_details_header_and_scrollbar_stay_inside_the_drawer_after_resize() {
             })
             .expect("the drawer has a frame");
         assert!(frame.contains_rect(close));
-        assert!(frame.width() <= 961.0 && frame.height() <= 713.0, "{frame:?}");
+        assert!(frame.width() <= 1121.0 && frame.height() <= 801.0, "{frame:?}");
         let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft");
         let scrollbar = dialog
             .query_all_by_role(egui::accesskit::Role::ScrollBar)
@@ -4603,6 +4611,15 @@ fn a_wide_toolbar_with_hidden_apps_has_only_one_sort_and_update_all() {
     }
 }
 
+/// The first tile of PhotoCraft's Gallery tab, by its accessible name.
+const LEAD_PICTURE: &str = "Enlarge picture: Curves and type layers";
+
+/// Shows the open details card's Gallery tab, where the app's pictures are.
+fn open_gallery(h: &mut Harness<'static, Option<LauncherUi>>) {
+    h.get_by_label("Gallery").click();
+    h.run_steps(4);
+}
+
 fn fetches(sent: &Rc<RefCell<Vec<Command>>>, app: &str) -> usize {
     sent.borrow().iter().filter(|c| matches!(c, Command::FetchScreenshots { app: a } if a == app)).count()
 }
@@ -4614,15 +4631,17 @@ fn opening_a_page_asks_for_its_pictures_once_and_only_while_it_lacks_some() {
     assert_eq!(fetches(&sent, "photocraft"), 0, "nothing is fetched before a page is opened");
     h.get_by_label("PhotoCraft details").click();
     h.run_steps(10);
+    open_gallery(&mut h);
     assert_eq!(fetches(&sent, "photocraft"), 1);
-    h.get_by_label("Enlarge picture");
+    h.get_by_label(LEAD_PICTURE);
     // Closed and opened again: the pictures are in hand, so nothing is asked.
     h.key_press(egui::Key::Escape);
     h.run_steps(10);
     h.get_by_label("PhotoCraft details").click();
     h.run_steps(10);
+    open_gallery(&mut h);
     assert_eq!(fetches(&sent, "photocraft"), 1);
-    h.get_by_label("Enlarge picture");
+    h.get_by_label(LEAD_PICTURE);
     // Another page asks for its own, and a page without pictures asks for nothing.
     h.key_press(egui::Key::Escape);
     h.run_steps(10);
@@ -4647,20 +4666,18 @@ fn a_frame_stands_in_for_the_pictures_until_they_arrive() {
     h.run_steps(8);
     h.get_by_label("PhotoCraft details").click();
     h.run_steps(10);
+    // The rest of the page is there while the pictures are on their way.
+    h.get_all_by_label_contains("The image editor you already know how to use").last().unwrap();
+    open_gallery(&mut h);
     snapshot(&mut h, "details-loading-dark");
     h.get_by_label("Loading pictures…");
-    assert!(h.query_by_label("Enlarge picture").is_none(), "there is nothing to enlarge yet");
-    // The rest of the page is there, and the arrows work on the frames.
-    h.get_all_by_label_contains("The image editor you already know how to use").last().unwrap();
-    h.get_by_label("Next picture (→)").click();
-    h.run_steps(3);
-    h.get_by_label_contains("Levels with a live histogram · 2/4");
+    assert!(h.query_by_label(LEAD_PICTURE).is_none(), "there is nothing to enlarge yet");
     // Asking again meanwhile is not done: the answer is on its way.
     assert_eq!(fetches(&sent, "photocraft"), 1);
     pictures.set(Pictures::Online);
     h.run_steps(6);
     assert!(h.query_by_label("Loading pictures…").is_none());
-    h.get_by_label("Enlarge picture");
+    h.get_by_label(LEAD_PICTURE);
 }
 
 #[test]
@@ -4670,19 +4687,22 @@ fn offline_the_frame_says_so_and_opening_the_page_again_retries() {
     h.run_steps(8);
     h.get_by_label("PhotoCraft details").click();
     h.run_steps(10);
+    h.get_all_by_label_contains("The image editor you already know how to use").last().unwrap();
+    open_gallery(&mut h);
     snapshot(&mut h, "details-offline-light");
     h.get_by_label("Pictures couldn't be loaded. Reopen this page to try again.");
     assert!(h.query_by_label("Loading pictures…").is_none());
-    assert!(h.query_by_label("Enlarge picture").is_none());
-    h.get_all_by_label_contains("The image editor you already know how to use").last().unwrap();
+    assert!(h.query_by_label(LEAD_PICTURE).is_none());
     // Back online: the page is closed and opened again, which asks again.
     pictures.set(Pictures::Online);
     h.key_press(egui::Key::Escape);
     h.run_steps(10);
     h.get_by_label("PhotoCraft details").click();
     h.run_steps(10);
+    h.get_all_by_label_contains("The image editor you already know how to use").last().unwrap();
+    open_gallery(&mut h);
     assert_eq!(fetches(&sent, "photocraft"), 2);
-    h.get_by_label("Enlarge picture");
+    h.get_by_label(LEAD_PICTURE);
     assert!(h.query_by_label("Pictures couldn't be loaded. Reopen this page to try again.").is_none());
 }
 
@@ -4693,13 +4713,14 @@ fn the_enlarged_view_shows_a_frame_for_a_picture_still_missing() {
     h.run_steps(8);
     h.get_by_label("PhotoCraft details").click();
     h.run_steps(10);
-    h.get_by_label("Enlarge picture").click();
+    open_gallery(&mut h);
+    h.get_by_label(LEAD_PICTURE).click();
     h.run_steps(3);
     // The second picture is missing: flipping to it keeps the view open, with a frame; the others still show.
     h.key_press(egui::Key::ArrowRight);
     h.run_steps(3);
-    // Once in the drawer behind (it shows the same picture) and once in the enlarged view.
-    assert_eq!(h.query_all_by_label("Pictures couldn't be loaded. Reopen this page to try again.").count(), 2);
+    // Only the enlarged view says so: in the Gallery behind, a small tile has no room for the words.
+    assert_eq!(h.query_all_by_label("Pictures couldn't be loaded. Reopen this page to try again.").count(), 1);
     assert_eq!(h.query_all_by_label("Close (Esc)").count(), 2, "the enlarged view is still open");
     h.key_press(egui::Key::ArrowRight);
     h.run_steps(3);
@@ -4718,7 +4739,7 @@ fn a_page_without_pictures_has_no_gallery() {
     snapshot(&mut h, "details-no-pictures-dark");
     h.get_all_by_label_contains("The open-source PDF workbench.").last().unwrap();
     h.get_by_label_contains("Search as you type");
-    assert!(h.query_by_label("Enlarge picture").is_none());
+    assert!(h.query_by_label("Gallery").is_none(), "no pictures, so no Gallery tab");
     assert!(h.query_by_label("Next picture (→)").is_none());
 }
 
@@ -4792,15 +4813,16 @@ fn release_fact_cards_fill_the_row_even_without_a_release_date() {
             .min_by(|a, b| a.area().total_cmp(&b.area()))
             .expect("the fact has an outline")
     };
+    // The facts share a column beside the story, two to a row; with no date there are three, and
+    // the odd one takes its whole row instead of leaving half of it empty.
     let [version, download, platforms] = ["Version", "Download", "Platforms"].map(card_for);
-    assert!(version.right() < download.left() && download.right() < platforms.left());
-    for card in [version, download] {
-        assert!((card.width() - platforms.width()).abs() < 1.0);
-        assert!((card.bottom() - platforms.bottom()).abs() < 1.0);
-    }
-    let download_gap = download.left() - version.right();
-    let last_feature = card_for("Serious color");
-    assert!((platforms.right() - last_feature.right()).abs() < download_gap, "the release facts should fill the drawer width");
+    assert!(version.right() < download.left(), "two facts to a row: {version:?} {download:?}");
+    assert!((version.width() - download.width()).abs() < 1.0 && (version.bottom() - download.bottom()).abs() < 1.0);
+    assert!(platforms.top() >= version.bottom(), "the third fact starts a new row: {platforms:?}");
+    assert!(
+        (platforms.left() - version.left()).abs() < 1.0 && (platforms.right() - download.right()).abs() < 1.0,
+        "the release facts should fill their row: {platforms:?} under {version:?} {download:?}"
+    );
 }
 
 #[test]
@@ -4811,9 +4833,10 @@ fn the_lead_picture_can_be_enlarged() {
     h.run_steps(8);
     h.get_by_label("PhotoCraft details").click();
     h.run_steps(10);
+    open_gallery(&mut h);
     // The drawer has one "Close (Esc)"; the enlarged view adds its own.
     assert_eq!(h.query_all_by_label("Close (Esc)").count(), 1);
-    h.get_by_label("Enlarge picture").click();
+    h.get_by_label(LEAD_PICTURE).click();
     h.run_steps(4);
     h.check_accessibility();
     snapshot(&mut h, "details-zoom-dark");
@@ -4826,7 +4849,7 @@ fn the_lead_picture_can_be_enlarged() {
     h.key_press(egui::Key::Escape);
     h.run_steps(4);
     assert_eq!(h.query_all_by_label("Close (Esc)").count(), 1);
-    h.get_all_by_label_contains("The image editor you already know how to use").last().unwrap();
+    h.get_by_label(LEAD_PICTURE);
     h.key_press(egui::Key::Escape);
     h.run_steps(10);
     // The long headline belongs to the details sheet.
@@ -4865,10 +4888,11 @@ fn every_page_opens_and_pages_through_its_pictures() {
                 h.run_steps(1);
             }
         }
-        // The picture can be enlarged exactly when the page has one.
-        assert_eq!(h.query_by_label("Enlarge picture").is_some(), !d.shots.is_empty(), "{}", d.id);
+        // The page has a Gallery tab exactly when it has a picture, and its first tile enlarges.
+        assert_eq!(h.query_by_label("Gallery").is_some(), !d.shots.is_empty(), "{}", d.id);
         if !d.shots.is_empty() {
-            h.get_by_label("Enlarge picture").click();
+            open_gallery(&mut h);
+            h.get_by_label(&format!("Enlarge picture: {}", d.shots[0].caption)).click();
             h.run_steps(3);
             for key in [egui::Key::ArrowRight, egui::Key::ArrowLeft] {
                 for _ in 0..presses {
@@ -4876,8 +4900,8 @@ fn every_page_opens_and_pages_through_its_pictures() {
                     h.run_steps(1);
                 }
             }
-            // A full lap in each direction brings it back to the first picture. Its caption is in the drawer
-            // and in the enlarged view, and has a counter only when there are several pictures.
+            // A full lap in each direction brings it back to the first picture. Its caption is in the
+            // enlarged view, and has a counter only when there are several pictures.
             let first = &d.shots[0];
             let caption = if d.shots.len() > 1 { format!("{} · 1/{}", first.caption, d.shots.len()) } else { first.caption.to_string() };
             assert!(h.query_all_by_label_contains(&caption).count() >= 1, "{}: {caption}", d.id);
@@ -4902,7 +4926,8 @@ fn the_drawer_and_the_enlarged_picture_survive_any_window_size() {
     let sizes = [(1180.0, 900.0), (720.0, 500.0), (480.0, 320.0), (320.0, 200.0), (120.0, 90.0), (40.0, 30.0), (4000.0, 2400.0)];
     for zoom in [false, true] {
         if zoom {
-            h.get_by_label("Enlarge picture").click();
+            open_gallery(&mut h);
+            h.get_by_label(LEAD_PICTURE).click();
             h.run_steps(3);
         }
         for (w, ht) in sizes {

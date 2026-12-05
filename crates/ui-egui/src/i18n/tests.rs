@@ -140,6 +140,7 @@ fn complete_catalogs_cover_every_ui_literal() {
         include_str!("../app.rs"),
         include_str!("../bell.rs"),
         include_str!("../details.rs"),
+        include_str!("../details_gallery.rs"),
         include_str!("../details_hero.rs"),
         include_str!("../dialogs.rs"),
         include_str!("../card_parts.rs"),
