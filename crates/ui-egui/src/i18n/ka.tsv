@@ -209,9 +209,11 @@ gridcraft	Spreadsheets and data	ელცხრილები და მონ�
 craft-anything	Find out how any software works, then craft your own	გაიგეთ, როგორ მუშაობს ნებისმიერი პროგრამა, და შექმენით საკუთარი
 cadcraft	Computer-aided design and drafting	დაპროექტება და ნახაზები
 soundcraft	Recording, editing and mixing audio	აუდიოს ჩაწერა, რედაქტირება და მიქსირება
+loopcraft	Pattern-based music workstation	მუსიკის შექმნა განმეორებადი მუსიკალური ფრაზებით
 figcraft	Interface design and prototyping	ინტერფეისის დიზაინი და პროტოტიპირება
 solidcraft	Parametric 3D CAD	პარამეტრული 3D დაპროექტება
 mailcraft	Mail, calendar and contacts	ფოსტა, კალენდარი და კონტაქტები
+notecraft	Notes, notebooks and canvas pages	შენიშვნები, ბლოკნოტები და ტილოს გვერდები
 
 # Contextual: month abbreviations for date rendering
 month	Jan	იან
@@ -307,6 +309,7 @@ filter	Installed	დაინსტალირებული
 	Close (Esc)	დახურვა (Esc)
 	Features	შესაძლებლობები
 	Latest release	უახლესი გამოშვება
+	What's Changed	რა შეიცვალა
 	Version	ვერსია
 	Platforms	პლატფორმები
 	Releases	გამოშვებები
@@ -320,6 +323,7 @@ filter	Installed	დაინსტალირებული
 
 # Plural forms for Georgian (one|other; a noun after a numeral stays singular, so both forms match)
 @plural	{n} app|{n} apps	{n} აპლიკაცია|{n} აპლიკაცია
+@plural	{count} download|{count} downloads	{count} ჩამოტვირთვა|{count} ჩამოტვირთვა
 @plural	{n} min ago|{n} min ago	{n} წუთის წინ|{n} წუთის წინ
 @plural	{n} h ago|{n} h ago	{n} საათის წინ|{n} საათის წინ
 @plural	{n} day ago|{n} days ago	{n} დღის წინ|{n} დღის წინ
@@ -530,6 +534,8 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Could not check for developer builds.	Could not check for developer builds.
 	No developer builds are available yet.	No developer builds are available yet.
 	The developer channel is updated automatically every night with the latest code. It may have bugs, performance and stability issues, and unfinished work. Please use the stable channel for important work.	წინასწარი ვერსიების არხი ყოველ ღამე ავტომატურად განახლდება უახლესი კოდით. მასში შეიძლება იყოს შეცდომები, წარმადობისა და სტაბილურობის პრობლემები და დაუსრულებელი ფუნქციები. მნიშვნელოვანი სამუშაოსთვის გამოიყენეთ სტაბილური არხი.
+	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.
+	It may have bugs, performance and stability issues, and unfinished work.	It may have bugs, performance and stability issues, and unfinished work.
 
 # Approved consent Copy A: translated paragraphs. The translations predate the rename to Developer Builds
 # and are kept unchanged until storytold/craft-i18n updates their wording.
@@ -561,3 +567,156 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Go back	Go back
 	{app} {version} isn't published any more, so it couldn't be put back if going back fails.	{app} {version} isn't published any more, so it couldn't be put back if going back fails.
 	Going back to an older version of {app} isn't available for this kind of install yet.	Going back to an older version of {app} isn't available for this kind of install yet.
+@msg	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.
+
+# Developer Builds card and operation feedback
+	Available · {date}	Available · {date}
+	Available: {version}	Available: {version}
+	Build details	Build details
+	Build info is outdated.	Build info is outdated.
+	Check for updates.	Check for updates.
+	Couldn’t check {app} for updates: {reason}	Couldn’t check {app} for updates: {reason}
+	Couldn’t finish installing the {app} developer build: {reason}	Couldn’t finish installing the {app} developer build: {reason}
+	Couldn’t finish uninstalling the {app} developer build: {reason}	Couldn’t finish uninstalling the {app} developer build: {reason}
+	Couldn’t open the {app} developer build: {reason}	Couldn’t open the {app} developer build: {reason}
+	Couldn’t show the {app} developer build: {reason}	Couldn’t show the {app} developer build: {reason}
+	Couldn’t verify the latest build.	Couldn’t verify the latest build.
+	Installed · {date}	Installed · {date}
+	Installed: {version}	Installed: {version}
+	Last seen	Last seen
+	Last seen · {date}	Last seen · {date}
+	Last seen: {version}	Last seen: {version}
+	No verified build information.	No verified build information.
+	Not checked yet.	Not checked yet.
+	This build can’t be installed.	This build can’t be installed.
+	Update available · {date}	Update available · {date}
+	Wait for the next check.	Wait for the next check.
+	{app} developer build: {reason}	{app} developer build: {reason}
+	Check for updates to install.	Check for updates to install.
+	Show in folder	Show in folder
+	Check details	Check details
+	Couldn’t check for developer builds.	Couldn’t check for developer builds.
+	Developer builds need attention.	Developer builds need attention.
+	No developer builds available · checked {ago}	No developer builds available · checked {ago}
+	Some apps couldn’t be checked.	Some apps couldn’t be checked.
+	Some apps still need to be checked.	Some apps still need to be checked.
+	Try checking again.	Try checking again.
+	Nightly only	მხოლოდ ღამის ვერსია
+	Available in Developer Builds	ხელმისაწვდომია Developer Builds-ში
+stencilcraft	Vinyl, stencil and laser cut studio	ვინილის, ტრაფარეტებისა და ლაზერული ჭრის სტუდია
+	Icon size	ხატულის ზომა
+	Small	პატარა
+	Medium	საშუალო
+	Large	დიდი
+	All apps	ყველა აპი
+	Extensions	გაფართოებები
+	Filter extensions	გაფართოებების გაფილტვრა
+	No matching extensions	შესაბამისი გაფართოებები ვერ მოიძებნა
+	Retry	ხელახლა ცდა
+	Connection lost	კავშირი გაწყდა
+	Installed for the Craft apps only: the copy into the system font folder was refused	დაყენებულია მხოლოდ Craft-ის აპებისთვის: სისტემის შრიფტების საქაღალდეში კოპირება უარყოფილია
+	The font is no longer installed, so it was not shared	შრიფტი აღარ არის დაყენებული, ამიტომ არ გაზიარებულა
+	Previous	წინა
+	Next	შემდეგი
+	General	ზოგადი
+	Storage	საცავი
+	Overview	მიმოხილვა
+	Gallery	Gallery
+	Manage	მართვა
+	Discover	აღმოჩენა
+	View	ხედი
+	All fonts	ყველა შრიფტი
+	Favourites	რჩეულები
+	Filters	ფილტრები
+	Search fonts	შრიფტების ძიება
+	Preview	წინასწარი ხედი
+	Make every pixel yours	მიეცით ყოველ პიქსელს თქვენი სახე
+	Variable fonts	ცვლადი შრიფტები
+	No fonts found	შრიფტი ვერ მოიძებნა
+	Description	აღწერა
+	Publisher	გამომცემელი
+	Actions	მოქმედებები
+	Search apps, fonts, extensions	აპების, შრიფტებისა და გაფართოებების ძიება
+	About this app	ამ აპის შესახებ
+	Installation	ინსტალაცია
+	Top rated	მაღალი შეფასებით
+	Browse by Craft app	დათვალიერება Craft აპის მიხედვით
+	New on craft.ing	ახალი craft.ing-ზე
+	Theme	თემა
+	Density	სიმჭიდროვე
+	Compact	კომპაქტური
+	Comfortable	თავისუფალი
+	Text size	ტექსტის ზომა
+	Unread	წაუკითხავი
+	Mark all read	ყველას წაკითხულად მონიშვნა
+	View announcement	განცხადების ნახვა
+	Add a community app	თემის აპის დამატება
+	Browse community projects on craft.ing.	დაათვალიერეთ თემის პროექტები craft.ing-ზე.
+	Open Extensions	გაფართოებების გახსნა
+	Custom app icons	აპების მორგებული ხატულები
+	Change icon	ხატულის შეცვლა
+	Set icon	ხატულის დაყენება
+	Reset icon	ხატულის აღდგენა
+	{count} downloads · {size}	{count} ჩამოტვირთვა · {size}
+	All categories	ყველა კატეგორია
+	Close matches for “{query}”	„{query}“ — მსგავსი შედეგები
+	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ გადატანა   Enter გახსნა   Esc დახურვა
+	Works with	Works with
+	Mode	Mode
+	Themes and presets	Themes and presets
+	Show less	Show less
+	View all	View all
+	Update all	ყველას განახლება
+	Sort available: {order}	Sort available: {order}
+	No stable release	No stable release
+	Featured	Featured
+	Follow the system or choose a mode.	Follow the system or choose a mode.
+	Launcher color palette.	Launcher color palette.
+	Comfortable gives controls more room.	Comfortable gives controls more room.
+	Scales interface text.	Scales interface text.
+	Sets the app icon size on catalog cards.	Sets the app icon size on catalog cards.
+	{count} styles	{count} styles
+	View details	View details
+	Catalog source	Catalog source
+	App access	App access
+	Reset filters	Reset filters
+	Script	Script
+	Any script	Any script
+	Any language	Any language
+	Source	Source
+	All sources	All sources
+	Catalog order	Catalog order
+	Styles	Styles
+	Category	Category
+	All types	All types
+	{count} extensions	{count} extensions
+	By {name}	ავტორი: {name}
+	Current Version	დაინსტალირებული ვერსია
+	Available Version	Available Version
+	Search apps, fonts	Search apps, fonts
+	AI connections	AI connections
+	AI provider connections are not configurable in this build yet.	AI provider connections are not configurable in this build yet.
+	Release	Release
+	App size	App size
+	Beta	Beta
+	Support	Support
+	Source code	Source code
+	App website	App website
+	Release history	Release history
+	What's new in {version}	What's new in {version}
+	Released {date} · {channel}	Released {date} · {channel}
+	Installing {version} keeps it pinned.	Installing {version} keeps it pinned.
+	Files saved by a newer version may not open in an older one.	Files saved by a newer version may not open in an older one.
+	Pause	Pause
+	Downloading {name} {version}	Downloading {name} {version}
+	Nightly settings	ღამის აწყობების პარამეტრები
+	Build {id}	აწყობა {id}
+	Custom	Custom
+	Lock card order	Lock card order
+	Unlock card order	Unlock card order
+	Back to top	Back to top
+	Installed with	Installed with
+	Pinned to {version}	Pinned to {version}
+	Location	Location
+	Copy path	Copy path
+	Launch options	Launch options

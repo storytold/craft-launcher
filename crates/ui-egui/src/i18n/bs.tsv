@@ -167,6 +167,7 @@ craft-anything	Find out how any software works, then craft your own	Saznajte kak
 solidcraft	Parametric 3D CAD	Parametarsko 3D projektovanje
 cadcraft	Computer-aided design and drafting	Računarski potpomognuto projektovanje i crtanje
 soundcraft	Recording, editing and mixing audio	Snimanje, uređivanje i miješanje zvuka
+loopcraft	Pattern-based music workstation	Radna stanica za stvaranje muzike pomoću obrazaca
 figcraft	Interface design and prototyping	Dizajn interfejsa i prototipiranje
 month	Jan	jan
 month	Feb	feb
@@ -258,6 +259,7 @@ filter	Installed	Instalirano
 	Close (Esc)	Zatvori (Esc)
 	Features	Mogućnosti
 	Latest release	Najnovije izdanje
+	What's Changed	Šta se promijenilo
 	Version	Verzija
 	Platforms	Platforme
 	Releases	Izdanja
@@ -269,6 +271,7 @@ filter	Installed	Instalirano
 	Pictures couldn't be loaded. Reopen this page to try again.	Slike nije moguće učitati. Ponovo otvorite ovu stranicu da pokušate opet.
 	{name} details	Detalji: {name}
 @plural	{n} app|{n} apps	{n} aplikacija|{n} aplikacije|{n} aplikacija
+@plural	{count} download|{count} downloads	{count} preuzimanje|{count} preuzimanja|{count} preuzimanja
 @plural	{n} min ago|{n} min ago	prije {n} min|prije {n} min|prije {n} min
 @plural	{n} h ago|{n} h ago	prije {n} h|prije {n} h|prije {n} h
 @plural	{n} day ago|{n} days ago	prije {n} dan|prije {n} dana|prije {n} dana
@@ -434,6 +437,7 @@ anicraft	Stage, tools, timeline, layers, keyframes, Properties and Library sit w
 anicraft	Tweens that ease	Tweenovi s ublažavanjem
 anicraft	Vector animation on a timeline you know.	Vektorska animacija na vremenskoj liniji koju poznajete.
 mailcraft	Mail, calendar and contacts	Pošta, kalendar i kontakti
+notecraft	Notes, notebooks and canvas pages	Bilješke, bilježnice i stranice platna
 
 # Version pinning, desktop shortcuts and the MCP setting.
 	ArtCraft Launcher can't install version {version} over this copy.	ArtCraft Launcher ne može instalirati verziju {version} preko ove kopije.
@@ -504,6 +508,8 @@ artcraft	AI image and video creation	Kreiranje slika i videa pomoću AI
 	Could not check for developer builds.	Could not check for developer builds.
 	No developer builds are available yet.	No developer builds are available yet.
 	The developer channel is updated automatically every night with the latest code. It may have bugs, performance and stability issues, and unfinished work. Please use the stable channel for important work.	Kanal predizdanja se automatski ažurira svake noći najnovijim kodom. Može imati greške, probleme s performansama i stabilnošću te nedovršen rad. Za važan posao koristite stabilni kanal.
+	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.
+	It may have bugs, performance and stability issues, and unfinished work.	It may have bugs, performance and stability issues, and unfinished work.
 
 # Approved consent Copy A: translated paragraphs. The translations predate the rename to Developer Builds
 # and are kept unchanged until storytold/craft-i18n updates their wording.
@@ -535,3 +541,156 @@ artcraft	AI image and video creation	Kreiranje slika i videa pomoću AI
 	Go back	Go back
 	{app} {version} isn't published any more, so it couldn't be put back if going back fails.	{app} {version} isn't published any more, so it couldn't be put back if going back fails.
 	Going back to an older version of {app} isn't available for this kind of install yet.	Going back to an older version of {app} isn't available for this kind of install yet.
+@msg	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.
+
+# Developer Builds card and operation feedback
+	Available · {date}	Available · {date}
+	Available: {version}	Available: {version}
+	Build details	Build details
+	Build info is outdated.	Build info is outdated.
+	Check for updates.	Check for updates.
+	Couldn’t check {app} for updates: {reason}	Couldn’t check {app} for updates: {reason}
+	Couldn’t finish installing the {app} developer build: {reason}	Couldn’t finish installing the {app} developer build: {reason}
+	Couldn’t finish uninstalling the {app} developer build: {reason}	Couldn’t finish uninstalling the {app} developer build: {reason}
+	Couldn’t open the {app} developer build: {reason}	Couldn’t open the {app} developer build: {reason}
+	Couldn’t show the {app} developer build: {reason}	Couldn’t show the {app} developer build: {reason}
+	Couldn’t verify the latest build.	Couldn’t verify the latest build.
+	Installed · {date}	Installed · {date}
+	Installed: {version}	Installed: {version}
+	Last seen	Last seen
+	Last seen · {date}	Last seen · {date}
+	Last seen: {version}	Last seen: {version}
+	No verified build information.	No verified build information.
+	Not checked yet.	Not checked yet.
+	This build can’t be installed.	This build can’t be installed.
+	Update available · {date}	Update available · {date}
+	Wait for the next check.	Wait for the next check.
+	{app} developer build: {reason}	{app} developer build: {reason}
+	Check for updates to install.	Check for updates to install.
+	Show in folder	Show in folder
+	Check details	Check details
+	Couldn’t check for developer builds.	Couldn’t check for developer builds.
+	Developer builds need attention.	Developer builds need attention.
+	No developer builds available · checked {ago}	No developer builds available · checked {ago}
+	Some apps couldn’t be checked.	Some apps couldn’t be checked.
+	Some apps still need to be checked.	Some apps still need to be checked.
+	Try checking again.	Try checking again.
+	Nightly only	Samo noćna verzija
+	Available in Developer Builds	Dostupno u Developer Builds
+stencilcraft	Vinyl, stencil and laser cut studio	Studio za vinil, šablone i lasersko rezanje
+	Icon size	Veličina ikona
+	Small	Mala
+	Medium	Srednja
+	Large	Velika
+	All apps	Sve aplikacije
+	Extensions	Proširenja
+	Filter extensions	Filtriraj proširenja
+	No matching extensions	Nema odgovarajućih proširenja
+	Retry	Pokušaj ponovo
+	Connection lost	Veza je prekinuta
+	Installed for the Craft apps only: the copy into the system font folder was refused	Instalirano samo za Craft aplikacije: kopiranje u sistemsku mapu fontova je odbijeno
+	The font is no longer installed, so it was not shared	Font više nije instaliran, pa nije podijeljen
+	Previous	Prethodno
+	Next	Sljedeće
+	General	Opće
+	Storage	Pohrana
+	Overview	Pregled
+	Gallery	Gallery
+	Manage	Upravljanje
+	Discover	Istraži
+	View	Prikaz
+	All fonts	Svi fontovi
+	Favourites	Omiljeni
+	Filters	Filteri
+	Search fonts	Pretraži fontove
+	Preview	Pregled
+	Make every pixel yours	Oblikuj svaki piksel po svom
+	Variable fonts	Varijabilni fontovi
+	No fonts found	Nema pronađenih fontova
+	Description	Opis
+	Publisher	Izdavač
+	Actions	Radnje
+	Search apps, fonts, extensions	Pretraži aplikacije, fontove i proširenja
+	About this app	O ovoj aplikaciji
+	Installation	Instalacija
+	Top rated	Najbolje ocijenjeno
+	Browse by Craft app	Pregledaj po Craft aplikaciji
+	New on craft.ing	Novo na craft.ing
+	Theme	Tema
+	Density	Gustoća
+	Compact	Zbijeno
+	Comfortable	Udobno
+	Text size	Veličina teksta
+	Unread	Nepročitano
+	Mark all read	Označi sve kao pročitano
+	View announcement	Prikaži objavu
+	Add a community app	Dodaj aplikaciju zajednice
+	Browse community projects on craft.ing.	Pregledaj projekte zajednice na craft.ing.
+	Open Extensions	Otvori proširenja
+	Custom app icons	Prilagođene ikone aplikacija
+	Change icon	Promijeni ikonu
+	Set icon	Postavi ikonu
+	Reset icon	Vrati izvornu ikonu
+	{count} downloads · {size}	{count} preuzimanja · {size}
+	All categories	Sve kategorije
+	Close matches for “{query}”	Slični rezultati za „{query}“
+	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Kretanje   Enter Otvori   Esc Zatvori
+	Works with	Works with
+	Mode	Mode
+	Themes and presets	Themes and presets
+	Show less	Show less
+	View all	View all
+	Update all	Ažuriraj sve
+	Sort available: {order}	Sort available: {order}
+	No stable release	No stable release
+	Featured	Featured
+	Follow the system or choose a mode.	Follow the system or choose a mode.
+	Launcher color palette.	Launcher color palette.
+	Comfortable gives controls more room.	Comfortable gives controls more room.
+	Scales interface text.	Scales interface text.
+	Sets the app icon size on catalog cards.	Sets the app icon size on catalog cards.
+	{count} styles	{count} styles
+	View details	View details
+	Catalog source	Catalog source
+	App access	App access
+	Reset filters	Reset filters
+	Script	Script
+	Any script	Any script
+	Any language	Any language
+	Source	Source
+	All sources	All sources
+	Catalog order	Catalog order
+	Styles	Styles
+	Category	Category
+	All types	All types
+	{count} extensions	{count} extensions
+	By {name}	Od {name}
+	Current Version	Instalirana verzija
+	Available Version	Available Version
+	Search apps, fonts	Search apps, fonts
+	AI connections	AI connections
+	AI provider connections are not configurable in this build yet.	AI provider connections are not configurable in this build yet.
+	Release	Release
+	App size	App size
+	Beta	Beta
+	Support	Support
+	Source code	Source code
+	App website	App website
+	Release history	Release history
+	What's new in {version}	What's new in {version}
+	Released {date} · {channel}	Released {date} · {channel}
+	Installing {version} keeps it pinned.	Installing {version} keeps it pinned.
+	Files saved by a newer version may not open in an older one.	Files saved by a newer version may not open in an older one.
+	Pause	Pause
+	Downloading {name} {version}	Downloading {name} {version}
+	Nightly settings	Postavke noćnih verzija
+	Build {id}	Verzija {id}
+	Custom	Custom
+	Lock card order	Lock card order
+	Unlock card order	Unlock card order
+	Back to top	Back to top
+	Installed with	Installed with
+	Pinned to {version}	Pinned to {version}
+	Location	Location
+	Copy path	Copy path
+	Launch options	Launch options

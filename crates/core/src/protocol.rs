@@ -29,6 +29,14 @@ pub enum Command {
     Install {
         app: String,
     },
+    /// A Developer Build `Install`/`Update` for exactly the build the person was shown (`offer` is
+    /// the `Latest` release on its card). Refused before anything is reserved or fetched when
+    /// the current offer differs in any way (tag, packages, checksums, sizes, addresses). Stable
+    /// backends refuse it; `Install` keeps its app-only meaning for every channel.
+    InstallOffer {
+        app: String,
+        offer: Box<Release>,
+    },
     /// Install or update every app in `apps` together: their downloads run as for [`Command::Install`],
     /// but where the platform needs a permission prompt (polkit on Linux, elevation on Windows)
     /// the batch shares one prompt instead of one per app. Apps already running a job are left out.
@@ -85,6 +93,11 @@ pub enum Command {
     FetchScreenshots {
         app: String,
     },
+    /// Report each app's lifetime download total, one [`Event::DownloadCount`] per app whose total
+    /// is known: saved totals at once, then any older than a day asked again from GitHub at the
+    /// lowest priority, skipped while the GitHub budget is short. The desktop backend also does
+    /// this by itself after each update check. Asking again while one is running does nothing.
+    FetchDownloadCounts,
     /// Change how the backend behaves.
     Configure(BackendOptions),
     /// The app ids in the order they are on screen. Downloads run one at a time, and those
@@ -167,9 +180,40 @@ pub enum LatestRelease {
 pub struct NightlyStatus {
     pub attempted_at: Option<i64>,
     pub verified_at: Option<i64>,
+    /// Catalog/discovery retry deadline; may gate the page-wide refresh controls.
     pub retry_at: Option<i64>,
+    /// This build’s verification wait, never a gate on catalog refresh or other apps.
+    pub verification_retry_at: Option<i64>,
+    /// Inclusive lower eligibility bound from the signed catalog's reconciliation, independent of
+    /// lookup time: a clock before it (after rollback) is not current.
+    pub valid_from: Option<i64>,
+    /// Inclusive eligibility bound from the record and signed catalog, independent of lookup time.
+    pub valid_until: Option<i64>,
     pub stale: bool,
     pub message: Option<String>,
+}
+
+impl NightlyStatus {
+    /// Fallback freshness window; a signed source may impose an earlier eligibility bound.
+    pub const FRESH_FOR: i64 = 6 * 60 * 60;
+
+    pub fn current_verified_at(&self, now: i64) -> Option<i64> {
+        self.verified_at.filter(|&at| {
+            !self.stale
+                && now >= at
+                && now.saturating_sub(at) < Self::FRESH_FOR
+                && self.valid_from.is_none_or(|from| now >= from)
+                && self.valid_until.is_none_or(|until| now <= until)
+        })
+    }
+}
+
+/// An operation in the separate Nightly context; Open has no progress phase.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NightlyOperation {
+    Open,
+    Install,
+    Uninstall,
 }
 
 /// What a running job is doing.
@@ -281,6 +325,11 @@ pub enum Event {
         app: String,
         result: Result<Vec<Release>, String>,
     },
+    /// How many times every file of every release of `app`'s own repository has been downloaded.
+    DownloadCount {
+        app: String,
+        total: u64,
+    },
     /// The latest ArtCraft Launcher release, when it's newer than this one.
     LauncherUpdate(Release),
     /// The new launcher is in place (or will be, once this one exits): quit now so it can start.
@@ -345,11 +394,28 @@ pub enum Event {
         app: String,
         result: Result<String, String>,
     },
+    /// A reserved Nightly job ended. Queued before another job for the same app can start.
+    NightlyJobFinished {
+        app: String,
+        operation: NightlyOperation,
+        result: Result<String, String>,
+    },
+    /// The request never acquired a reservation and does not own progress.
+    NightlyJobRefused {
+        app: String,
+        operation: NightlyOperation,
+        error: String,
+    },
     /// A short status toast that is not tied to an install/uninstall job phase
     /// (e.g. creating a desktop shortcut). Does not clear `Progress` state.
     Notice {
         app: String,
         result: Result<String, String>,
+    },
+    /// Showing the installed Nightly copy failed. This side action does not own a job phase.
+    NightlyRevealFailed {
+        app: String,
+        error: String,
     },
     /// One picture of an app's details page, or why it couldn't be had (offline, not published,
     /// not a JPEG). `key` is the [`crate::details::Shot::key`].
@@ -361,6 +427,12 @@ pub enum Event {
     NightlyStatus {
         app: String,
         status: NightlyStatus,
+    },
+    /// A sweep could not load/store scheduling metadata, or that same condition recovered.
+    /// This does not resolve other storage or ownership refusals.
+    NightlyScheduling {
+        app: String,
+        result: Result<(), String>,
     },
     CheckStarted,
     CheckFinished {
@@ -405,9 +477,10 @@ pub struct McpClientState {
 
 /// AI agents and the Craft apps: the `craft-ai-mcp` gateway (found beside the launcher?), the
 /// switch, and the MCP clients.
-#[derive(Clone, Debug, PartialEq, Default)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct McpAgents {
-    /// The `AI-MCP` feature flag: without it Settings shows nothing about agents.
+    /// Whether AI agents are enabled for this build (`AI-MCP` defaults on in the launcher unless
+    /// explicitly disabled in `ArtCraft/flags.toml` or `CRAFT_FLAGS`).
     pub flag_on: bool,
     pub gateway_found: bool,
     pub enabled: bool,
@@ -416,6 +489,24 @@ pub struct McpAgents {
     pub clients: Vec<McpClientState>,
     /// The gateway clients start, while agents are on: what Copy puts in a configuration.
     pub gateway: Option<String>,
+}
+
+impl Default for McpAgents {
+    fn default() -> Self {
+        Self { flag_on: true, gateway_found: false, enabled: false, apps: 0, clients: Vec::new(), gateway: None }
+    }
+}
+
+/// Optional launcher surfaces gated by `craft-flags` (`ArtCraft/flags.toml` or `CRAFT_FLAGS`).
+/// Every flag defaults to `false` on Stable until explicitly enabled.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FeatureFlags {
+    /// Extensions (`craft.ing`) marketplace tab, Settings item, Search group, and community CTA.
+    pub extensions: bool,
+    /// Settings -> AI connections category (`AI-CONNECTIONS`).
+    pub ai_connections: bool,
+    /// ThemeCraft live sync and Theme dropdown in Settings -> Appearance (`THEMECRAFT-SYNC`).
+    pub themecraft_sync: bool,
 }
 
 /// What a backend can do on this platform.
@@ -437,6 +528,11 @@ pub struct Capabilities {
 
 /// The UI's view of a backend.
 pub trait Backend {
+    /// Fetch one read-only marketplace page when the user opens Extensions.
+    fn extension_catalog(&self, _offset: u32) -> Result<crate::extensions::CatalogReply, String> {
+        Err("Marketplace browsing is unavailable.".to_owned())
+    }
+
     /// Admitted mutation/Open jobs, including the gap before their first progress event.
     /// Must be a cheap in-memory query; metadata discovery is not an active job.
     fn has_active_jobs(&self) -> bool {
@@ -465,6 +561,10 @@ pub trait Backend {
         None
     }
     fn capabilities(&self) -> Capabilities;
+    /// Feature flags for optional launcher surfaces (all off by default on Stable).
+    fn feature_flags(&self) -> FeatureFlags {
+        FeatureFlags::default()
+    }
     /// The machine apps would be installed on (on the web: the visitor's, best guess).
     fn platform(&self) -> Option<Platform>;
     /// The cached package format and published bytes the next install would download.

@@ -205,8 +205,10 @@ gridcraft	Spreadsheets and data	Táblázatok és adatok
 craft-anything	Find out how any software works, then craft your own	Ismerd meg, hogyan működik bármely szoftver, majd készítsd el a sajátodat
 solidcraft	Parametric 3D CAD	Paraméteres 3D CAD
 mailcraft	Mail, calendar and contacts	Levelezés, naptár és névjegyek
+notecraft	Notes, notebooks and canvas pages	Jegyzetek, jegyzetfüzetek és vászonoldalak
 cadcraft	Computer-aided design and drafting	Számítógépes tervezés és műszaki rajz
 soundcraft	Recording, editing and mixing audio	Hangrögzítés, hangszerkesztés és keverés
+loopcraft	Pattern-based music workstation	Zenei munkaállomás ismétlődő motívumokhoz
 figcraft	Interface design and prototyping	Felülettervezés és prototípus-készítés
 
 # Contextual: month abbreviations for date rendering
@@ -304,6 +306,7 @@ filter	Installed	Telepítve
 	Close (Esc)	Bezárás (Esc)
 	Features	Funkciók
 	Latest release	Legújabb kiadás
+	What's Changed	Változások
 	Version	Verzió
 	Platforms	Platformok
 	Releases	Kiadások
@@ -317,6 +320,7 @@ filter	Installed	Telepítve
 
 # Plural forms for Hungarian (one|other). After a number the noun stays singular.
 @plural	{n} app|{n} apps	{n} alkalmazás|{n} alkalmazás
+@plural	{count} download|{count} downloads	{count} letöltés|{count} letöltés
 @plural	{n} min ago|{n} min ago	{n} perce|{n} perce
 @plural	{n} h ago|{n} h ago	{n} órája|{n} órája
 @plural	{n} day ago|{n} days ago	{n} napja|{n} napja
@@ -531,6 +535,8 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Could not check for developer builds.	Could not check for developer builds.
 	No developer builds are available yet.	No developer builds are available yet.
 	The developer channel is updated automatically every night with the latest code. It may have bugs, performance and stability issues, and unfinished work. Please use the stable channel for important work.	Az előzetes kiadások csatornája minden éjjel automatikusan frissül a legújabb kóddal. Hibák, teljesítmény- és stabilitási problémák, valamint befejezetlen funkciók lehetnek benne. Fontos munkához használd a stabil csatornát.
+	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.
+	It may have bugs, performance and stability issues, and unfinished work.	It may have bugs, performance and stability issues, and unfinished work.
 
 # Approved consent Copy A: translated paragraphs. The translations predate the rename to Developer Builds
 # and are kept unchanged until storytold/craft-i18n updates their wording.
@@ -562,3 +568,156 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Go back	Go back
 	{app} {version} isn't published any more, so it couldn't be put back if going back fails.	{app} {version} isn't published any more, so it couldn't be put back if going back fails.
 	Going back to an older version of {app} isn't available for this kind of install yet.	Going back to an older version of {app} isn't available for this kind of install yet.
+@msg	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.
+
+# Developer Builds card and operation feedback
+	Available · {date}	Available · {date}
+	Available: {version}	Available: {version}
+	Build details	Build details
+	Build info is outdated.	Build info is outdated.
+	Check for updates.	Check for updates.
+	Couldn’t check {app} for updates: {reason}	Couldn’t check {app} for updates: {reason}
+	Couldn’t finish installing the {app} developer build: {reason}	Couldn’t finish installing the {app} developer build: {reason}
+	Couldn’t finish uninstalling the {app} developer build: {reason}	Couldn’t finish uninstalling the {app} developer build: {reason}
+	Couldn’t open the {app} developer build: {reason}	Couldn’t open the {app} developer build: {reason}
+	Couldn’t show the {app} developer build: {reason}	Couldn’t show the {app} developer build: {reason}
+	Couldn’t verify the latest build.	Couldn’t verify the latest build.
+	Installed · {date}	Installed · {date}
+	Installed: {version}	Installed: {version}
+	Last seen	Last seen
+	Last seen · {date}	Last seen · {date}
+	Last seen: {version}	Last seen: {version}
+	No verified build information.	No verified build information.
+	Not checked yet.	Not checked yet.
+	This build can’t be installed.	This build can’t be installed.
+	Update available · {date}	Update available · {date}
+	Wait for the next check.	Wait for the next check.
+	{app} developer build: {reason}	{app} developer build: {reason}
+	Check for updates to install.	Check for updates to install.
+	Show in folder	Show in folder
+	Check details	Check details
+	Couldn’t check for developer builds.	Couldn’t check for developer builds.
+	Developer builds need attention.	Developer builds need attention.
+	No developer builds available · checked {ago}	No developer builds available · checked {ago}
+	Some apps couldn’t be checked.	Some apps couldn’t be checked.
+	Some apps still need to be checked.	Some apps still need to be checked.
+	Try checking again.	Try checking again.
+	Nightly only	Csak éjszakai kiadás
+	Available in Developer Builds	Elérhető a Developer Builds részben
+stencilcraft	Vinyl, stencil and laser cut studio	Vinil-, sablon- és lézervágó stúdió
+	Icon size	Ikonméret
+	Small	Kicsi
+	Medium	Közepes
+	Large	Nagy
+	All apps	Összes alkalmazás
+	Extensions	Bővítmények
+	Filter extensions	Bővítmények szűrése
+	No matching extensions	Nincs megfelelő bővítmény
+	Retry	Újra
+	Connection lost	Megszakadt a kapcsolat
+	Installed for the Craft apps only: the copy into the system font folder was refused	Csak a Craft alkalmazásokhoz telepítve: a rendszer betűtípusmappájába való másolás el lett utasítva
+	The font is no longer installed, so it was not shared	A betűtípus már nincs telepítve, ezért nem lett megosztva
+	Previous	Előző
+	Next	Következő
+	General	Általános
+	Storage	Tárhely
+	Overview	Áttekintés
+	Gallery	Gallery
+	Manage	Kezelés
+	Discover	Felfedezés
+	View	Nézet
+	All fonts	Összes betűtípus
+	Favourites	Kedvencek
+	Filters	Szűrők
+	Search fonts	Betűtípusok keresése
+	Preview	Előnézet
+	Make every pixel yours	Alkoss saját képpontokat
+	Variable fonts	Változó betűtípusok
+	No fonts found	Nincs találat
+	Description	Leírás
+	Publisher	Kiadó
+	Actions	Műveletek
+	Search apps, fonts, extensions	Alkalmazások, betűtípusok és bővítmények keresése
+	About this app	Az alkalmazásról
+	Installation	Telepítés
+	Top rated	Legjobbra értékelt
+	Browse by Craft app	Böngészés Craft-alkalmazás szerint
+	New on craft.ing	Újdonságok a craft.ing oldalon
+	Theme	Téma
+	Density	Sűrűség
+	Compact	Tömör
+	Comfortable	Kényelmes
+	Text size	Szövegméret
+	Unread	Olvasatlan
+	Mark all read	Összes megjelölése olvasottként
+	View announcement	Közlemény megtekintése
+	Add a community app	Közösségi alkalmazás hozzáadása
+	Browse community projects on craft.ing.	Böngésszen a közösségi projektek között a craft.ing oldalon.
+	Open Extensions	Bővítmények megnyitása
+	Custom app icons	Egyéni alkalmazásikonok
+	Change icon	Ikon módosítása
+	Set icon	Ikon beállítása
+	Reset icon	Ikon visszaállítása
+	{count} downloads · {size}	{count} letöltés · {size}
+	All categories	Minden kategória
+	Close matches for “{query}”	Hasonló találatok erre: „{query}”
+	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Mozgás   Enter Megnyitás   Esc Bezárás
+	Works with	Works with
+	Mode	Mode
+	Themes and presets	Themes and presets
+	Show less	Show less
+	View all	View all
+	Update all	Összes frissítése
+	Sort available: {order}	Sort available: {order}
+	No stable release	No stable release
+	Featured	Featured
+	Follow the system or choose a mode.	Follow the system or choose a mode.
+	Launcher color palette.	Launcher color palette.
+	Comfortable gives controls more room.	Comfortable gives controls more room.
+	Scales interface text.	Scales interface text.
+	Sets the app icon size on catalog cards.	Sets the app icon size on catalog cards.
+	{count} styles	{count} styles
+	View details	View details
+	Catalog source	Catalog source
+	App access	App access
+	Reset filters	Reset filters
+	Script	Script
+	Any script	Any script
+	Any language	Any language
+	Source	Source
+	All sources	All sources
+	Catalog order	Catalog order
+	Styles	Styles
+	Category	Category
+	All types	All types
+	{count} extensions	{count} extensions
+	By {name}	Készítette: {name}
+	Current Version	Telepített verzió
+	Available Version	Available Version
+	Search apps, fonts	Search apps, fonts
+	AI connections	AI connections
+	AI provider connections are not configurable in this build yet.	AI provider connections are not configurable in this build yet.
+	Release	Release
+	App size	App size
+	Beta	Beta
+	Support	Support
+	Source code	Source code
+	App website	App website
+	Release history	Release history
+	What's new in {version}	What's new in {version}
+	Released {date} · {channel}	Released {date} · {channel}
+	Installing {version} keeps it pinned.	Installing {version} keeps it pinned.
+	Files saved by a newer version may not open in an older one.	Files saved by a newer version may not open in an older one.
+	Pause	Pause
+	Downloading {name} {version}	Downloading {name} {version}
+	Nightly settings	Éjszakai buildek beállításai
+	Build {id}	Build {id}
+	Custom	Custom
+	Lock card order	Lock card order
+	Unlock card order	Unlock card order
+	Back to top	Back to top
+	Installed with	Installed with
+	Pinned to {version}	Pinned to {version}
+	Location	Location
+	Copy path	Copy path
+	Launch options	Launch options
