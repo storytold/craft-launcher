@@ -1,0 +1,202 @@
+//! WinGet as the Windows install channel (docs/winget-spec.md; decisions D1–D10 in
+//! storytold/craft-libs#565): whether WinGet is usable, the exact command line for one app, and
+//! what each exit code means for that app. Nothing here parses WinGet's output.
+//!
+//! lean: finding `winget.exe` in the App Installer package and checking its Microsoft signature
+//! (D1) come with the signed helper (storytold/craft-launcher#1080), which owns the signature check.
+
+/// The oldest WinGet the launcher drives (D4).
+const MIN_VERSION: (u32, u32) = (1, 5);
+
+/// Why WinGet can't be used on this machine; each one means "run our MSI instead" (D4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unavailable {
+    /// No App Installer, or its `winget.exe` doesn't start.
+    Missing,
+    /// Older than 1.5.
+    TooOld,
+    /// Group Policy turns off WinGet, its command line or the community source machine-wide.
+    DisabledByPolicy,
+}
+
+/// Whether WinGet is usable, from its file version (`None` when not found) and the machine policy.
+pub fn availability(version: Option<&str>, disabled_by_policy: bool) -> Result<(), Unavailable> {
+    if disabled_by_policy {
+        return Err(Unavailable::DisabledByPolicy);
+    }
+    let version = version.ok_or(Unavailable::Missing)?;
+    let mut parts = version.trim_start_matches('v').split('.').map(str::parse::<u32>);
+    match (parts.next(), parts.next()) {
+        (Some(Ok(major)), Some(Ok(minor))) if (major, minor) >= MIN_VERSION => Ok(()),
+        (Some(Ok(_)), Some(Ok(_))) => Err(Unavailable::TooOld),
+        _ => Err(Unavailable::Missing),
+    }
+}
+
+/// Reads the App Installer policies under `HKLM\SOFTWARE\Policies\Microsoft\Windows\AppInstaller`:
+/// any of them set to 0 turns WinGet, its command line or the community source off for the
+/// whole machine.
+#[cfg(windows)]
+pub fn disabled_by_policy() -> bool {
+    use winreg::{RegKey, enums::HKEY_LOCAL_MACHINE};
+    let Ok(key) = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(r"SOFTWARE\Policies\Microsoft\Windows\AppInstaller") else {
+        return false;
+    };
+    ["EnableAppInstaller", "EnableWindowsPackageManagerCommandLineInterfaces", "EnableDefaultSource"]
+        .iter()
+        .any(|name| matches!(key.get_value::<u32, _>(name), Ok(0)))
+}
+
+/// What to do to one app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Operation {
+    Install,
+    Upgrade,
+    /// Install this older version. Never `--force`, never unpinned (D2).
+    Downgrade(String),
+}
+
+/// Where the copy lives. Machine scope runs in the elevated helper; user scope never does (D6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    Machine,
+    User,
+}
+
+/// A package ID or version that could be read as a WinGet option, or holds anything outside
+/// letters, digits, `.`, `-`, `_` and `+`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BadArgument(pub String);
+
+/// The `winget.exe` arguments for one app by exact ID (D1), from the community source only,
+/// with no dependencies and no prompts.
+pub fn arguments(id: &str, operation: &Operation, scope: Scope) -> Result<Vec<String>, BadArgument> {
+    let verb = match operation {
+        Operation::Upgrade => "upgrade",
+        Operation::Install | Operation::Downgrade(_) => "install",
+    };
+    let scope = match scope {
+        Scope::Machine => "machine",
+        Scope::User => "user",
+    };
+    let mut args = vec![verb, "--id", plain(id)?, "--exact", "--source", "winget", "--scope", scope];
+    if let Operation::Downgrade(version) = operation {
+        args.extend(["--version", plain(version)?]);
+    }
+    args.extend(["--skip-dependencies", "--silent", "--accept-package-agreements", "--accept-source-agreements"]);
+    Ok(args.into_iter().map(String::from).collect())
+}
+
+fn plain(value: &str) -> Result<&str, BadArgument> {
+    let ok = !value.is_empty() && !value.starts_with('-') && value.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+'));
+    if ok { Ok(value) } else { Err(BadArgument(value.to_owned())) }
+}
+
+/// Who manages the copy being changed (D3, D4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Owner {
+    /// Not installed yet.
+    New,
+    /// Installed and updated by our own MSI route.
+    Fallback,
+    /// Handed to WinGet; it never falls back (D4, D7).
+    WinGet,
+}
+
+/// Why an operation stopped; reported per app, never retried through our MSI (D4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stop {
+    /// A policy blocks this install.
+    Policy,
+    /// A hash, signature or security check failed.
+    Security,
+    /// The user cancelled, the UAC prompt included.
+    Cancelled,
+    /// The installer or WinGet failed with this exit code.
+    Failed(u32),
+}
+
+/// What one WinGet exit code means for one app (D4's table).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Done,
+    /// No update, or the package is pinned.
+    Skip,
+    /// The source or package isn't reachable: run our MSI instead.
+    Fallback,
+    /// The same, for a copy WinGet owns: show the release as pending until WinGet has it (D7).
+    Wait,
+    Stop(Stop),
+}
+
+/// Maps a `winget.exe` exit code, as the `u32` Windows reports, for a copy with this owner.
+pub fn outcome(code: u32, owner: Owner) -> Outcome {
+    match code {
+        0 => Outcome::Done,
+        0x8A15_002B | 0x8A15_0068 => Outcome::Skip,
+        0x8A15_000F | 0x8A15_0045 | 0x8A15_004B | 0x8A15_0014 => match owner {
+            Owner::WinGet => Outcome::Wait,
+            Owner::New | Owner::Fallback => Outcome::Fallback,
+        },
+        0x8A15_003A | 0x8A15_010F => Outcome::Stop(Stop::Policy),
+        0x8A15_0011 | 0x8A15_002D | 0x8A15_003F | 0x8A15_005E => Outcome::Stop(Stop::Security),
+        0x8A15_0005 | 0x8A15_010C | 0x8007_04C7 => Outcome::Stop(Stop::Cancelled),
+        other => Outcome::Stop(Stop::Failed(other)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn availability_needs_winget_1_5_and_no_policy_block() {
+        assert_eq!(availability(Some("1.29.380.0"), false), Ok(()));
+        assert_eq!(availability(Some("v1.5.0"), false), Ok(()));
+        assert_eq!(availability(Some("1.4.11071"), false), Err(Unavailable::TooOld));
+        assert_eq!(availability(None, false), Err(Unavailable::Missing));
+        assert_eq!(availability(Some("unknown"), false), Err(Unavailable::Missing));
+        assert_eq!(availability(Some("1.29.380.0"), true), Err(Unavailable::DisabledByPolicy));
+    }
+
+    #[test]
+    fn downgrade_names_the_version_and_never_forces() {
+        let args = arguments("ArtCraft.PdfCraft", &Operation::Downgrade("0.22.0".into()), Scope::Machine).unwrap_or_default();
+        assert!(args.windows(2).any(|w| w == ["--version", "0.22.0"]), "{args:?}");
+        assert!(args.windows(2).any(|w| w == ["--id", "ArtCraft.PdfCraft"]) && args.contains(&"--exact".to_owned()));
+        assert!(!args.iter().any(|a| a == "--force" || a.contains("pin")), "{args:?}");
+    }
+
+    #[test]
+    fn user_scope_and_upgrade_change_only_their_arguments() {
+        let machine = arguments("ArtCraft.FilmCraft", &Operation::Install, Scope::Machine).unwrap_or_default();
+        let user = arguments("ArtCraft.FilmCraft", &Operation::Upgrade, Scope::User).unwrap_or_default();
+        assert_eq!(user.first().map(String::as_str), Some("upgrade"));
+        assert!(user.windows(2).any(|w| w == ["--scope", "user"]), "{user:?}");
+        assert_eq!(machine.len(), user.len());
+    }
+
+    #[test]
+    fn an_argument_that_could_be_an_option_is_refused() {
+        for bad in ["--force", "", "ArtCraft.X --force", "ArtCraft.X\"", "-v"] {
+            assert!(arguments(bad, &Operation::Install, Scope::Machine).is_err(), "{bad:?}");
+            assert!(arguments("ArtCraft.X", &Operation::Downgrade(bad.into()), Scope::Machine).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_copy_winget_owns_waits_instead_of_falling_back() {
+        for code in [0x8A15_000F, 0x8A15_0045, 0x8A15_004B, 0x8A15_0014] {
+            assert_eq!(outcome(code, Owner::WinGet), Outcome::Wait);
+            assert_eq!(outcome(code, Owner::New), Outcome::Fallback);
+            assert_eq!(outcome(code, Owner::Fallback), Outcome::Fallback);
+        }
+    }
+
+    #[test]
+    fn unknown_and_installer_failures_stop_with_their_code() {
+        assert_eq!(outcome(0x8A15_0049, Owner::New), Outcome::Stop(Stop::Failed(0x8A15_0049)));
+        assert_eq!(outcome(1603, Owner::Fallback), Outcome::Stop(Stop::Failed(1603)));
+        assert_eq!(outcome(0x8007_04C7, Owner::WinGet), Outcome::Stop(Stop::Cancelled));
+    }
+}
