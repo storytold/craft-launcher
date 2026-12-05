@@ -993,7 +993,13 @@ impl LauncherUi {
         let name = fmt(tl!("Update all ({count})"), &[("count", &updates.to_string())]);
         let response = widgets::sized_button(ui, tl!("Update all"), &name, Kind::Primary, vec2(104.0 + widgets::JOINED_OVERLAP, 36.0));
         if response.on_hover_text(label).clicked() {
-            let ids: Vec<String> = self.entries.iter().filter(|e| self.toolbar_update_candidate(e)).map(|e| e.app.id.to_string()).collect();
+            // An app whose version is only being looked at is not updated to that version unasked.
+            let ids: Vec<String> = self
+                .entries
+                .iter()
+                .filter(|e| self.toolbar_update_candidate(e) && !self.previewing(e.app.id))
+                .map(|e| e.app.id.to_string())
+                .collect();
             if self.settings.updates_batched() {
                 self.act_command(Command::InstallAll { apps: ids });
             } else {
@@ -1683,7 +1689,7 @@ impl LauncherUi {
             };
         }
         // Once the pinned version is the installed one, the normal statuses (Open) take over again.
-        if let Some(artcraft_launcher_core::protocol::VersionTrack::Pinned(tag)) = self.settings.versions.get(entry.app.id)
+        if let artcraft_launcher_core::protocol::VersionTrack::Pinned(tag) = &self.version_track(entry.app.id)
             && entry.installed.as_ref().and_then(|i| i.version.as_ref()) != artcraft_launcher_core::version::parse(tag).as_ref()
         {
             // Checked by the backend, and an install of it would go ahead here.

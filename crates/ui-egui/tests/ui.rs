@@ -646,6 +646,81 @@ fn a_version_only_looked_at_in_the_details_card_comes_back_when_the_card_closes(
     assert_eq!(configured_photocraft(&sent), Some(None), "closing the card puts the latest release back");
 }
 
+/// PhotoCraft's details card on a machine that keeps 0.4.1 (installed) with automatic updates
+/// on, its version list open, and 0.5.0 published as the latest release.
+fn details_version_list_keeping_0_4_1() -> (VersionsHarness, artcraft_launcher_core::protocol::VersionTrack) {
+    let kept = signed_photocraft("0.4.1");
+    let pin = artcraft_launcher_core::protocol::VersionTrack::Pinned(kept.tag.clone());
+    let (mut h, sent, queue) = versions_harness(Machine::default(), Some(kept.clone()), vec![signed_photocraft("0.5.0"), kept]);
+    let settings = &mut h.state_mut().as_mut().unwrap().settings;
+    settings.auto_update = true;
+    settings.versions.insert("photocraft".into(), pin.clone());
+    h.set_size(egui::vec2(1600.0, 1000.0));
+    h.run_steps(8);
+    h.get_by_label("PhotoCraft details").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("PhotoCraft details").click();
+    h.run_steps(30);
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Choose version").click();
+    h.run_steps(4);
+    ((h, sent, queue), pin)
+}
+
+/// Whether anything sent installs PhotoCraft. Other apps may update on their own meanwhile.
+fn asks_to_install_photocraft(sent: &Rc<RefCell<Vec<Command>>>) -> bool {
+    sent.borrow().iter().any(|c| match c {
+        Command::Install { app } | Command::InstallChosen { app, .. } => app == "photocraft",
+        Command::InstallAll { apps } => apps.iter().any(|app| app == "photocraft"),
+        _ => false,
+    })
+}
+
+/// A version looked at in the card is not the update policy: with automatic updates on, the check
+/// it starts installs nothing, and the saved choice (what a quit would write) stays as it was.
+#[test]
+fn a_version_only_looked_at_is_not_installed_by_automatic_updates_or_saved() {
+    let ((mut h, sent, queue), pin) = details_version_list_keeping_0_4_1();
+    sent.borrow_mut().clear();
+    h.query_all_by_role_and_label(egui::accesskit::Role::Button, "0.5.0 (latest release)").next().unwrap().click();
+    h.run_steps(4);
+    assert_eq!(configured_photocraft(&sent), Some(None), "the backend checks the release looked at");
+    // The backend answers that check: the release on screen is now a newer one than the installed copy.
+    queue.borrow_mut().push(Event::Latest {
+        app: "photocraft".into(),
+        latest: LatestRelease::Found(signed_photocraft("0.5.0")),
+        from: Origin::GitHub,
+    });
+    h.run_steps(6);
+    assert!(!asks_to_install_photocraft(&sent), "a look is not an update to install unasked: {:?}", sent.borrow());
+    assert_eq!(h.state().as_ref().unwrap().settings.versions.get("photocraft"), Some(&pin), "the saved choice is untouched");
+    h.get_by_label("Close (Esc)").click();
+    h.run_steps(30);
+    assert_eq!(configured_photocraft(&sent), Some(Some(pin.clone())), "closing the card checks the kept version again");
+    assert_eq!(h.state().as_ref().unwrap().settings.versions.get("photocraft"), Some(&pin));
+    // Opened again, the card starts from the saved choice, not from the look.
+    h.get_by_label("PhotoCraft details").click();
+    h.run_steps(30);
+    assert_eq!(configured_photocraft(&sent), Some(Some(pin)), "reopening does not bring the look back");
+    assert!(!asks_to_install_photocraft(&sent));
+}
+
+/// Install on the version looked at is what makes it the choice.
+#[test]
+fn installing_the_version_looked_at_keeps_it_as_the_choice() {
+    let ((mut h, sent, _), pin) = details_version_list_keeping_0_4_1();
+    sent.borrow_mut().clear();
+    h.query_all_by_role_and_label(egui::accesskit::Role::Button, "0.5.0 (latest release)").next().unwrap().hover();
+    h.run_steps(4);
+    assert_eq!(h.state().as_ref().unwrap().settings.versions.get("photocraft"), Some(&pin), "pointing at a row chooses nothing");
+    h.get_by_label("Install version 0.5.0").click();
+    h.run_steps(4);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::InstallChosen { app, tag, .. } if app == "photocraft" && tag.contains("0.5.0"))));
+    assert_eq!(h.state().as_ref().unwrap().settings.versions.get("photocraft"), None, "the latest release is now the saved choice");
+    h.get_by_label("Close (Esc)").click();
+    h.run_steps(30);
+    assert_eq!(configured_photocraft(&sent), Some(None), "closing the card keeps an installed choice");
+}
+
 #[test]
 fn the_details_version_list_says_when_no_release_is_published() {
     let (h, _, _) = details_version_list(None, vec![]);

@@ -134,15 +134,6 @@ impl LauncherUi {
         }
     }
 
-    /// The details card closed, or moved to another app, without an install: a version picked in
-    /// its dropdown was only a look at that version, so the choice from before comes back
-    /// (Jeremy, 05/12). A dialog keeps its own draft and reverts it itself.
-    pub(crate) fn revert_left_preview(&mut self) {
-        if self.dialog.is_none() && self.version_before.as_ref().is_some_and(|(app, _)| self.detail.as_deref() != Some(app.as_str())) {
-            self.revert_version_choice();
-        }
-    }
-
     /// The dialog closed without installing: the choice made in it was only a draft, so put the
     /// one it had before back, and check again so the card shows that release (Open, not Install).
     pub(crate) fn revert_version_choice(&mut self) {
@@ -172,7 +163,7 @@ impl LauncherUi {
         }
         let tag = match self.chosen_tag(entry) {
             Some(tag) => tag,
-            None if self.settings.versions.get(id) == Some(&VersionTrack::Nightly) && self.checking => {
+            None if self.version_track(id) == VersionTrack::Nightly && self.checking => {
                 return Some((tl!("Checking…").to_string(), false, None));
             }
             None => return None,
@@ -193,7 +184,7 @@ impl LauncherUi {
     /// none.
     fn chosen_tag(&self, entry: &crate::model::AppEntry) -> Option<String> {
         let release = entry.release();
-        match self.settings.versions.get(entry.app.id).cloned().unwrap_or_default() {
+        match self.version_track(entry.app.id) {
             VersionTrack::Pinned(tag) => Some(tag),
             VersionTrack::Nightly => release.filter(|r| is_nightly(r)).map(|r| r.tag.clone()),
             VersionTrack::Stable => {
@@ -214,7 +205,7 @@ impl LauncherUi {
     /// it shows, when that is older than the installed copy. `None` for an install, an update, or a
     /// pinned version, which the backend already treats as chosen by name.
     pub(crate) fn going_back_to(&self, id: &str) -> Option<String> {
-        if matches!(self.settings.versions.get(id), Some(VersionTrack::Pinned(_))) {
+        if matches!(self.version_track(id), VersionTrack::Pinned(_)) {
             return None;
         }
         let entry = self.entry(id)?;
@@ -302,12 +293,9 @@ impl LauncherUi {
     /// [`Self::version_combo`] at `width`, or the compact details style when `width` is `None`.
     fn version_combo_in(&mut self, ui: &mut Ui, id: &str, app: &CraftApp, width: Option<f32>, label: egui::Id) -> bool {
         let t = Tokens::get(ui.ctx());
-        let choice =
-            if id == LAUNCHER_ID { self.settings.launcher_version.clone() } else { self.settings.versions.get(id).cloned().unwrap_or_default() };
+        let choice = if id == LAUNCHER_ID { self.settings.launcher_version.clone() } else { self.version_track(id) };
         let list = self.version_lists.get(id).cloned();
         let mut picked = None;
-        // The tag to install right away: only the compact list has an Install button.
-        let mut install: Option<String> = None;
         // The newest stable release that installs here is labelled as the latest, and choosing it
         // follows new releases. Until the list is in, a plain "Latest release" row keeps that choice.
         let latest = self.listed_latest(app);
@@ -383,15 +371,14 @@ impl LauncherUi {
         } else {
             // The details card's own list, which opens inside the card (version_menu.rs).
             if let Some(pick) = self.version_menu(ui, app, &summary, &choice, latest.as_deref(), label) {
-                // Only a look at that version until it is installed: remember the choice from
-                // before the first pick, which comes back when the card closes.
-                // shortcut: the look is saved like a real choice meanwhile, so quitting with the
-                // card open keeps it; upgrade to an unsaved preview if that matters.
-                if pick.install.is_none() && !self.version_before.as_ref().is_some_and(|(app, _)| app == id) {
-                    self.version_before = Some((id.to_string(), choice.clone()));
+                // Only a look at that version (version_preview.rs). The row's Install asks for it
+                // by name, so the backend installs that release, newer or older, and sending
+                // that install is what keeps the choice.
+                self.preview_version(id, pick.track);
+                if let Some(tag) = pick.install {
+                    self.install_chosen(id, tag, None);
                 }
-                picked = Some(pick.track);
-                install = pick.install;
+                return true;
             }
         }
         if let Some(track) = picked {
@@ -405,10 +392,6 @@ impl LauncherUi {
             // Refresh the checked release before the new main action can install it.
             self.configure();
             self.check_now_from_ui();
-            if let Some(tag) = install {
-                // Asked for by name, so the backend installs that release, newer or older.
-                self.install_chosen(id, tag, None);
-            }
             return true;
         }
         false
@@ -508,16 +491,14 @@ impl LauncherUi {
     /// is the old track's until the check finishes, and an install of it is refused for that
     /// reason alone, so the note would wrongly say it can't install.
     pub(crate) fn out_of_reach(&self, entry: &crate::model::AppEntry) -> Option<String> {
-        matches!(self.settings.versions.get(entry.app.id), None | Some(VersionTrack::Stable))
-            .then(|| entry.newer_out_of_reach(self.platform))
-            .flatten()
+        (self.version_track(entry.app.id) == VersionTrack::Stable).then(|| entry.newer_out_of_reach(self.platform)).flatten()
     }
 
     /// The newer stable release a version kept on purpose is behind.
     fn kept_behind(&self, entry: &crate::model::AppEntry) -> Option<String> {
-        let track = self.settings.versions.get(entry.app.id)?;
+        let track = self.version_track(entry.app.id);
         let releases = self.version_lists.get(entry.app.id)?.as_ref().ok()?;
-        behind(track, entry.installed.as_ref()?.version.as_ref()?, releases)
+        behind(&track, entry.installed.as_ref()?.version.as_ref()?, releases)
     }
 
     /// Asks once for the published versions of each app kept on an exact version, so its card can
