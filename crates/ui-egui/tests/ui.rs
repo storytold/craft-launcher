@@ -7442,7 +7442,7 @@ fn settings_sidebar_scrolls_to_a_focused_category_in_a_short_window() {
     assert!(advanced.rect().bottom() <= 450.0);
     h.key_press(egui::Key::Enter);
     h.run_steps(4);
-    h.get_by_label("Discover nightly builds (Developer Builds page)");
+    h.get_by_label("Allow MCP connections for Nightly apps");
 }
 
 #[test]

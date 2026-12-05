@@ -245,19 +245,11 @@ mod tests {
     /// The diagnostics must name the egui version the launcher is built with.
     #[test]
     fn ui_engine_names_the_egui_version_in_the_lock_file() {
-        let lock = include_str!("../../../Cargo.lock").replace(
-            "
-", "
-",
-        );
         let version = UI_ENGINE.strip_prefix("egui ").unwrap();
-        assert!(
-            lock.contains(&format!(
-                "name = \"egui\"
-version = \"{version}."
-            )),
-            "{UI_ENGINE} is not the egui in Cargo.lock"
-        );
+        let mut lines = include_str!("../../../Cargo.lock").lines().map(str::trim);
+        assert!(lines.by_ref().any(|line| line == r#"name = "egui""#), "Cargo.lock has no egui package");
+        let locked = lines.next().unwrap_or_default();
+        assert!(locked.starts_with(&format!(r#"version = "{version}."#)), "{UI_ENGINE} is not the egui in Cargo.lock: {locked}");
     }
 
     /// Reset must not quietly turn off the choice that stands for something outside the settings

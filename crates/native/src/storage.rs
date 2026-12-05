@@ -112,9 +112,11 @@ mod tests {
     #[test]
     fn the_measured_path_is_the_apps_own_folder_never_a_shared_one() {
         let own = Path::new("data").join("apps");
-        let windows = Path::new("C:\\").join("Program Files").join("ArtCraft").join("PhotoCraft");
+        // A root this platform parses as one, so the test means the same on every runner.
+        let root = Path::new(if cfg!(windows) { "C:\\" } else { "/" });
+        let windows = root.join("Program Files").join("ArtCraft").join("PhotoCraft");
         assert_eq!(measured_path(&windows.join("photocraft.exe"), Layout::Windows, &own), windows);
-        let loose = Path::new("C:\\").join("Tools").join("photocraft.exe");
+        let loose = root.join("Tools").join("photocraft.exe");
         assert_eq!(measured_path(&loose, Layout::Windows, &own), loose, "a folder straight under the root is shared");
 
         let bundle = Path::new("/Applications").join("PhotoCraft.app");
