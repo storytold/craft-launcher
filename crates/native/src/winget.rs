@@ -5,15 +5,17 @@
 //! lean: finding `winget.exe` in the App Installer package and checking its Microsoft signature
 //! (D1) come with the signed helper (storytold/craft-launcher#1080), which owns the signature check.
 
-/// The oldest WinGet the launcher drives (D4).
-const MIN_VERSION: (u32, u32) = (1, 5);
+/// The oldest WinGet the launcher drives: `--skip-dependencies` first appears in 1.6, and 1.5 rejects
+/// it as an unknown argument (D4 says 1.5; the flag sets the floor).
+const MIN_VERSION: (u32, u32) = (1, 6);
 
-/// Why WinGet can't be used on this machine; each one means "run our MSI instead" (D4).
+/// Why WinGet can't be used on this machine. A new or fallback-owned copy then runs our MSI; a copy
+/// already handed to WinGet never falls back (D4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unavailable {
     /// No App Installer, or its `winget.exe` doesn't start.
     Missing,
-    /// Older than 1.5.
+    /// Older than 1.6.
     TooOld,
     /// Group Policy turns off WinGet, its command line or the community source machine-wide.
     DisabledByPolicy,
@@ -150,10 +152,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn availability_needs_winget_1_5_and_no_policy_block() {
+    fn availability_needs_winget_1_6_and_no_policy_block() {
         assert_eq!(availability(Some("1.29.380.0"), false), Ok(()));
-        assert_eq!(availability(Some("v1.5.0"), false), Ok(()));
-        assert_eq!(availability(Some("1.4.11071"), false), Err(Unavailable::TooOld));
+        assert_eq!(availability(Some("v1.6.2771"), false), Ok(()));
+        assert_eq!(availability(Some("1.5.1881"), false), Err(Unavailable::TooOld));
         assert_eq!(availability(None, false), Err(Unavailable::Missing));
         assert_eq!(availability(Some("unknown"), false), Err(Unavailable::Missing));
         assert_eq!(availability(Some("1.29.380.0"), true), Err(Unavailable::DisabledByPolicy));
