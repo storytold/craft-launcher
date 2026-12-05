@@ -71,6 +71,17 @@ struct Footer {
     installed: bool,
 }
 
+/// The width a list row's actions take at their natural size, each with the `gap` before it.
+fn list_actions_width(ui: &Ui, offer_install: bool, installed: bool, gap: f32) -> f32 {
+    use crate::widgets::button_width;
+    let install = if installed { tl!("Update") } else { tl!("Install") };
+    [offer_install.then(|| button_width(ui, install, 0.0)), installed.then(|| button_width(ui, tl!("Open"), 0.0))]
+        .into_iter()
+        .flatten()
+        .map(|width| width + gap)
+        .sum()
+}
+
 /// The width a card's build line needs to show all of its text.
 fn build_line_width(ui: &Ui, footer: &Footer, tokens: &Tokens) -> f32 {
     ui.painter().layout_no_wrap(footer.meta.clone(), egui::FontId::proportional(12.0), tokens.muted).size().x.ceil()
@@ -1171,18 +1182,33 @@ impl LauncherUi {
         };
         let tagline = crate::i18n::tr_ctx(crate::i18n::current(), entry.app.id, entry.app.tagline);
         if list {
+            const GAP: f32 = 14.0;
+            // The footer sits beside the identity while the row has room for its actions there.
+            // A narrower row (the web build and the preview go below the desktop's minimum width)
+            // puts it on a line of its own, below: the buttons do not shrink, so beside the
+            // identity they ran past the row's edge.
+            let beside = {
+                let identity_w = ((ui.available_width() - icon_size - GAP) * 0.38).max(160.0);
+                let (install, open) = (entry.job.is_none() && can_install, installed);
+                ui.available_width() - icon_size - identity_w - GAP * 2.0 >= list_actions_width(ui, install, open, GAP)
+            };
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 14.0;
+                ui.spacing_mut().item_spacing.x = GAP;
                 crate::icons::nightly_icon(ui, entry.app.id, entry.app.name, icon_size);
-                let identity_w = (ui.available_width() * 0.38).max(160.0);
+                let identity_w = if beside { (ui.available_width() * 0.38).max(160.0) } else { ui.available_width() };
                 ui.allocate_ui_with_layout(egui::vec2(identity_w, icon_size), egui::Layout::top_down(egui::Align::Min), |ui| {
                     ui.set_width(identity_w);
                     ui.spacing_mut().item_spacing.y = 2.0;
                     name(ui, 15.0);
                     crate::card_parts::blurb(ui, tagline, tokens.muted, 1);
                 });
-                self.nightly_footer(ui, entry, &footer, tokens);
+                if beside {
+                    self.nightly_footer(ui, entry, &footer, tokens);
+                }
             });
+            if !beside {
+                self.nightly_footer(ui, entry, &footer, tokens);
+            }
         } else {
             self.nightly_grid_card(ui, entry, &footer, blocked, nightly_only, icon_size);
             return;
@@ -1291,19 +1317,16 @@ impl LauncherUi {
     }
 
     /// A list row's build line and actions, on one line: the build line gets the room the actions
-    /// leave.
+    /// leave, and the line wraps when there is none.
     fn nightly_footer(&mut self, ui: &mut Ui, entry: &AppEntry, footer: &Footer, tokens: &Tokens) {
-        use crate::widgets::button_width;
         let (installed, offer_install) = (footer.installed, entry.job.is_none() && footer.can_install);
         let install_label = if installed { tl!("Update") } else { tl!("Install") };
-        ui.horizontal(|ui| {
-            let gap = ui.spacing().item_spacing.x;
-            let actions_w = [offer_install.then(|| button_width(ui, install_label, 0.0)), installed.then(|| button_width(ui, tl!("Open"), 0.0))]
-                .into_iter()
-                .flatten()
-                .map(|w| w + gap)
-                .sum::<f32>();
-            let width = (ui.available_width() - actions_w).max(0.0);
+        // Wrapped, so on a line too narrow for the build line and the actions together the build
+        // line takes the line and the buttons go below it.
+        ui.horizontal_wrapped(|ui| {
+            // `floor`: buttons round their width up, and a line exactly full would wrap its last one.
+            let room = (ui.available_width() - list_actions_width(ui, offer_install, installed, ui.spacing().item_spacing.x) - 1.0).floor();
+            let width = if room >= 0.0 { room } else { ui.available_width() };
             build_line(ui, footer, tokens, egui::vec2(width, crate::theme::CONTROL_H), None);
             self.nightly_actions(ui, entry, offer_install, installed, install_label, 0.0);
         });
@@ -3048,6 +3071,30 @@ mod polish_tests {
             );
         harness.run_steps(5);
         harness
+    }
+
+    #[test]
+    fn a_narrow_table_row_keeps_its_actions_inside_the_row() {
+        // Update and Open beside the identity need more room than a narrow row has (the web build
+        // and the preview go below the desktop's minimum width); they drop below it instead.
+        let table = |width: f32| {
+            let card = Card { installed: Some(Some(OLDER)), installable: Some(true), ..current() };
+            let mut harness = page(width, ThemeChoice::Light, card, Rc::default());
+            harness.state_mut().as_mut().unwrap().settings.view = crate::settings::ViewMode::Table;
+            harness.run_steps(5);
+            harness
+        };
+        let narrow = table(320.0);
+        let row = card(&narrow).rect();
+        // A row that fits is as far from the window's right edge as from its left.
+        assert!(row.right() <= 320.0 - row.left() + 1.0, "the row {row:?} fits the window");
+        for label in ["Update", "Open"] {
+            let button = narrow.get_by_label(label).rect();
+            assert!(row.contains_rect(button), "{label} {button:?} stays inside its row {row:?}");
+        }
+        let wide = table(1180.0);
+        let (update, open) = (wide.get_by_label("Update").rect(), wide.get_by_label("Open").rect());
+        assert!((update.top() - open.top()).abs() <= 1.0 && open.right() <= update.left(), "a wide row keeps one line: {open:?} {update:?}");
     }
 
     #[test]
