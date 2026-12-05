@@ -125,6 +125,11 @@ pub trait Host {
     fn clear_download_cache(&mut self) -> Result<(), String> {
         Err("not supported here".into())
     }
+    /// Starts moving the downloads into a folder of the launcher's own inside `parent`, or back
+    /// to the default folder for `None`. The result arrives in [`Self::storage`].
+    fn move_download_cache(&mut self, _parent: Option<&str>) -> Result<(), String> {
+        Err("not supported here".into())
+    }
     /// Shows the downloads cache or the install folder (`apps_folder`) in the file manager.
     fn open_storage_folder(&mut self, _folder: crate::StorageFolder, _apps_folder: Option<&str>) -> Result<(), String> {
         Err("not supported here".into())

@@ -792,6 +792,9 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студия винила, тр
 	{used} used of {total}	{used} used of {total}
 	Open apps	Open apps
 	Open cache	Open cache
+	Couldn't move the downloads: {e}	Couldn't move the downloads: {e}
+	Moving downloads…	Moving downloads…
+	Change moves the downloads there, into a folder of the launcher's own.	Change moves the downloads there, into a folder of the launcher's own.
 	Open {name}	Open {name}
 	Agent apps	Agent apps
 	MCP config preview	MCP config preview

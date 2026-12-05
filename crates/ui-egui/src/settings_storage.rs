@@ -37,6 +37,12 @@ pub struct Storage {
     /// The folder downloads are kept in, shortened for display, and what it holds.
     pub cache_folder: String,
     pub cache_bytes: u64,
+    /// The person chose the downloads folder (so "Use default" applies).
+    pub cache_custom: bool,
+    /// The downloads are being moved to another folder right now.
+    pub cache_moving: bool,
+    /// Why the last move failed, reported once.
+    pub cache_failure: Option<String>,
     pub disk: Option<Disk>,
     /// Each measured app's id and the room its installed copy takes.
     pub app_bytes: Vec<(String, u64)>,
@@ -129,19 +135,21 @@ impl LauncherUi {
             }
             None => data.remove::<Shown>(shown_id()),
         });
-        let mut failure = None;
+        let mut failure =
+            storage.as_ref().and_then(|storage| storage.cache_failure.as_ref()).map(|e| fmt(tl!("Couldn't move the downloads: {e}"), &[("e", e)]));
         let mut cleared = false;
+        // Clearing or moving the cache under a download would cut that download.
+        let cache_free = !self.downloads_in_use() && storage.as_ref().is_some_and(|storage| !storage.cache_moving);
 
         if let Some(storage) = &storage {
             rows_card(ui, |ui| {
                 let size = if storage.measuring { tl!("Measuring…").to_owned() } else { human_bytes(storage.cache_bytes) };
                 let helper = fmt(tl!("{size} of paused and unfinished downloads. They are removed after 30 days."), &[("size", &size)]);
                 setting_row(ui, tl!("Downloads cache"), &helper, |ui, _| {
-                    let busy = self.downloads_in_use();
                     let clear = ui
-                        .add_enabled_ui(!busy && storage.cache_bytes > 0, |ui| widgets::button(ui, tl!("Clear cache"), Kind::Secondary, 124.0))
+                        .add_enabled_ui(cache_free && storage.cache_bytes > 0, |ui| widgets::button(ui, tl!("Clear cache"), Kind::Secondary, 124.0))
                         .inner;
-                    if busy {
+                    if !cache_free {
                         clear.clone().on_disabled_hover_text(tl!("Finish or cancel downloads before clearing the cache"));
                     }
                     if clear.clicked() {
@@ -185,7 +193,30 @@ impl LauncherUi {
                 location_row(ui, tl!("Installed apps"), tl!("The system manages install locations here."), "", |_| {});
             }
             if let Some(storage) = &storage {
-                location_row(ui, tl!("Installer cache"), &storage.cache_folder, "", |ui| {
+                // A move in progress is said where the folder is: the folder is about to change.
+                let (path, help) = if storage.cache_moving {
+                    (tl!("Moving downloads…"), "")
+                } else {
+                    (storage.cache_folder.as_str(), tl!("Change moves the downloads there, into a folder of the launcher's own."))
+                };
+                location_row(ui, tl!("Installer cache"), path, help, |ui| {
+                    ui.add_enabled_ui(cache_free, |ui| {
+                        // `None`: back to the default folder.
+                        let mut target = None;
+                        if widgets::button(ui, tl!("Change"), Kind::Secondary, 96.0).clicked()
+                            && let Some(picked) = host.pick_folder(None)
+                        {
+                            target = Some(Some(picked));
+                        }
+                        if storage.cache_custom && widgets::button(ui, tl!("Use default"), Kind::Secondary, 110.0).clicked() {
+                            target = Some(None);
+                        }
+                        if let Some(target) = target
+                            && let Err(e) = host.move_download_cache(target.as_deref())
+                        {
+                            failure = Some(fmt(tl!("Couldn't move the downloads: {e}"), &[("e", &e)]));
+                        }
+                    });
                     let opened = open_button(ui, tl!("Installer cache"), true, || host.open_storage_folder(StorageFolder::Cache, None));
                     failure = opened.or(failure.take());
                 });

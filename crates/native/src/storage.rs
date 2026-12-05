@@ -105,9 +105,61 @@ pub fn clear_downloads(downloads: &Path) {
     crate::http::clean_downloads(downloads, std::time::Duration::ZERO, std::time::Duration::ZERO);
 }
 
+/// Copies every download in `from` into `to` and returns the names copied. Nothing is removed:
+/// the caller switches the launcher to `to` first and removes the originals after
+/// ([`remove_moved`]), so a move that stops part way leaves one complete folder in use.
+/// Links and folders are skipped, and a file already in `to` is kept.
+pub fn copy_downloads(from: &Path, to: &Path) -> Result<Vec<std::ffi::OsString>, String> {
+    std::fs::create_dir_all(to).map_err(|e| format!("couldn't create {} ({e})", to.display()))?;
+    let mut copied = Vec::new();
+    for entry in std::fs::read_dir(from).into_iter().flatten().flatten() {
+        if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            continue;
+        }
+        let name = entry.file_name();
+        let target = to.join(&name);
+        if !target.exists() {
+            // Under a temporary name first: a copy cut short must not look like a finished download.
+            let temp = tempfile::NamedTempFile::new_in(to).map_err(|e| e.to_string())?;
+            std::fs::copy(entry.path(), temp.path()).map_err(|e| format!("couldn't copy {} ({e})", entry.path().display()))?;
+            temp.persist_noclobber(&target).map_err(|e| e.to_string())?;
+        }
+        copied.push(name);
+    }
+    Ok(copied)
+}
+
+/// Removes from `from` the files [`copy_downloads`] copied. A file that could not be removed
+/// stays; the launcher no longer reads that folder.
+pub fn remove_moved(from: &Path, names: &[std::ffi::OsString]) {
+    for name in names {
+        let _ = std::fs::remove_file(from.join(name));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_move_copies_first_and_removes_only_what_it_copied() {
+        let root = tempfile::tempdir().unwrap();
+        let (from, to) = (root.path().join("from"), root.path().join("to"));
+        std::fs::create_dir_all(from.join("folder")).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::write(from.join("a.msi"), b"new").unwrap();
+        std::fs::write(from.join("b.msi"), b"from").unwrap();
+        std::fs::write(to.join("b.msi"), b"already there").unwrap();
+
+        let copied = copy_downloads(&from, &to).unwrap();
+        assert!(from.join("a.msi").exists(), "nothing is removed until the switch");
+        assert_eq!(std::fs::read(to.join("a.msi")).unwrap(), b"new");
+        assert_eq!(std::fs::read(to.join("b.msi")).unwrap(), b"already there");
+        std::fs::write(from.join("late.msi"), b"arrived during the move").unwrap();
+        remove_moved(&from, &copied);
+        assert!(!from.join("a.msi").exists() && from.join("late.msi").exists() && from.join("folder").exists());
+        assert_eq!(std::fs::read_dir(&to).unwrap().count(), 2, "no temporary file is left");
+    }
 
     #[test]
     fn the_measured_path_is_the_apps_own_folder_never_a_shared_one() {

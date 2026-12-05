@@ -26,6 +26,9 @@ struct Measured {
     app_bytes: Vec<(String, u64)>,
     finished: Option<Instant>,
     running: bool,
+    /// The downloads are being moved, and why the last move failed (reported once).
+    moving: bool,
+    move_failure: Option<String>,
 }
 
 /// The measurements, shared with the worker.
@@ -84,7 +87,9 @@ impl StorageInfo {
                 });
                 let app_bytes = apps.iter().zip(&each).map(|((id, _), bytes)| (id.clone(), *bytes)).collect();
                 let mut measured = shared.lock().unwrap_or_else(PoisonError::into_inner);
-                *measured = Measured { apps, cache_bytes, app_bytes, finished: Some(Instant::now()), running: false };
+                // A move may have started or failed meanwhile: its state is not this worker's.
+                let (moving, move_failure) = (measured.moving, measured.move_failure.take());
+                *measured = Measured { apps, cache_bytes, app_bytes, finished: Some(Instant::now()), running: false, moving, move_failure };
             });
         }
         let disk_of = apps_folder.map(PathBuf::from).unwrap_or_else(|| paths.cache.clone());
@@ -92,6 +97,9 @@ impl StorageInfo {
         Some(Storage {
             cache_folder: crate::runtime_info::shorten_known(&paths.downloads()),
             cache_bytes: measured.cache_bytes,
+            cache_custom: paths.downloads() != paths.default_downloads(),
+            cache_moving: measured.moving,
+            cache_failure: measured.move_failure.take(),
             disk,
             app_bytes: measured.app_bytes.clone(),
             measuring: measured.finished.is_none(),
@@ -102,6 +110,47 @@ impl StorageInfo {
     pub fn clear_cache(&self) -> Result<(), String> {
         storage::clear_downloads(&Paths::new()?.downloads());
         self.0.lock().unwrap_or_else(PoisonError::into_inner).finished = None;
+        Ok(())
+    }
+}
+
+/// Copies the downloads to `to_parent`'s launcher folder (or the default), switches the
+/// launcher to it, then removes the originals: at every point one complete folder is in use.
+fn move_downloads(paths: &Paths, to_parent: Option<&Path>) -> Result<(), String> {
+    let from = paths.downloads();
+    let to = match to_parent {
+        Some(parent) => parent.join(artcraft_launcher_native::paths::DOWNLOADS_FOLDER),
+        None => paths.default_downloads(),
+    };
+    if from == to {
+        return Ok(());
+    }
+    if to_parent.is_some_and(|parent| !parent.is_dir()) {
+        return Err("that folder isn't there".into());
+    }
+    let copied = storage::copy_downloads(&from, &to)?;
+    paths.choose_downloads(to_parent)?;
+    storage::remove_moved(&from, &copied);
+    Ok(())
+}
+
+impl StorageInfo {
+    /// Starts moving the downloads on a worker; `snapshot` reports it and any failure.
+    pub fn move_cache(&self, to_parent: Option<PathBuf>) -> Result<(), String> {
+        let paths = Paths::new()?;
+        let mut measured = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if measured.moving {
+            return Err("a move is already running".into());
+        }
+        measured.moving = true;
+        let shared = self.0.clone();
+        std::thread::spawn(move || {
+            let result = move_downloads(&paths, to_parent.as_deref());
+            let mut measured = shared.lock().unwrap_or_else(PoisonError::into_inner);
+            measured.moving = false;
+            measured.move_failure = result.err();
+            measured.finished = None;
+        });
         Ok(())
     }
 }
@@ -144,6 +193,27 @@ mod tests {
         let items: Vec<u32> = (0..23).collect();
         assert_eq!(measured_together(&items, |item| item * 2), items.iter().map(|item| item * 2).collect::<Vec<_>>());
         assert!(measured_together(&[] as &[u32], |item| *item).is_empty());
+    }
+
+    #[test]
+    fn moving_the_downloads_switches_the_launcher_and_empties_the_old_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::under(&root.path().join("launcher"));
+        let picked = root.path().join("Big disk");
+        std::fs::create_dir_all(&picked).unwrap();
+        std::fs::create_dir_all(paths.default_downloads()).unwrap();
+        std::fs::write(paths.default_downloads().join("app.msi"), b"installer").unwrap();
+
+        move_downloads(&paths, Some(&picked)).unwrap();
+        assert!(paths.downloads().starts_with(&picked) && paths.downloads() != picked);
+        assert_eq!(std::fs::read(paths.downloads().join("app.msi")).unwrap(), b"installer");
+        assert!(!paths.default_downloads().join("app.msi").exists());
+
+        assert!(move_downloads(&paths, Some(&root.path().join("missing"))).is_err());
+        assert!(paths.downloads().join("app.msi").exists(), "a failed move changes nothing");
+        move_downloads(&paths, None).unwrap();
+        assert_eq!(paths.downloads(), paths.default_downloads());
+        assert!(paths.downloads().join("app.msi").exists());
     }
 
     #[test]
