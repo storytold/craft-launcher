@@ -705,4 +705,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студия винила, тр
 	Downloading {name} {version}	Downloading {name} {version}
 	Nightly settings	Настройки ночных сборок
 	Build {id}	Сборка {id}
+	Custom	Custom
+	Lock card order	Lock card order
+	Unlock card order	Unlock card order
 	Back to top	Back to top

@@ -970,7 +970,8 @@ impl LauncherUi {
             let entries = self.nightly.entries.clone();
             let mut visible: Vec<_> = entries.iter().filter(|e| NightlyState::entry_visible(e, enabled)).collect();
             // The same order the toolbar's Sort caption names.
-            crate::nightly_sort::order(&mut visible, crate::nightly_sort::choice(&self.settings), &self.settings.launches);
+            crate::nightly_sort::apply(&mut visible, &self.settings);
+            self.cards_on_screen = visible.iter().map(|entry| entry.app.id).collect();
             if !enabled {
                 self.nightly_storage_notices(ui, false);
             }
@@ -1006,8 +1007,10 @@ impl LauncherUi {
                 for (column, entry) in row.iter().enumerate() {
                     let min = area.min + egui::vec2(column as f32 * (card_width + layout.gap), 0.0);
                     let slot = egui::Rect::from_min_size(min, egui::vec2(card_width, height));
-                    let builder = egui::UiBuilder::new().id_salt(("card", entry.app.id)).max_rect(slot);
-                    let mut card = ui.new_child(builder.layout(egui::Layout::top_down(egui::Align::Min)));
+                    // As on Apps: the slot takes the drop; the card may be sliding or lifted.
+                    self.order_drop_target(ui, entry.app.id, slot, ui.clip_rect());
+                    let place = self.card_place(ui, entry.app.id, slot);
+                    let mut card = crate::card_order::card_ui(ui, entry.app.id, &place);
                     self.nightly_card(&mut card, entry, enabled, now, layout.icon, false);
                 }
                 if rows.peek().is_some() {
@@ -1066,6 +1069,13 @@ impl LauncherUi {
                 self.launch_app(id);
                 ui.close();
             }
+        }
+        // Cards move in the user's own order (`card_order`); list rows have no drag mark.
+        if self.settings.view == crate::settings::ViewMode::Grid && !self.settings.order_locked() {
+            if any {
+                crate::widgets::menu_separator(ui);
+            }
+            any = self.menu_order(ui, id) || any;
         }
         if any {
             crate::widgets::menu_separator(ui);
@@ -1159,6 +1169,8 @@ impl LauncherUi {
         ui.allocate_rect(rect, egui::Sense::hover());
         let geometry = CardGeometry::new(rect, icon_size, true);
         ui.painter().rect(rect, 0.0, tokens.surface, tokens.hairline(), egui::StrokeKind::Inside);
+        // The same drag mark as an Apps card (`card_order`).
+        self.order_mark(ui, crate::card_order::card_mark_zone(rect), entry.app.id, entry.app.name);
         let part = |ui: &mut Ui, salt: &'static str, rect: egui::Rect, layout: Layout| {
             ui.new_child(egui::UiBuilder::new().id_salt(salt).max_rect(rect).layout(layout))
         };

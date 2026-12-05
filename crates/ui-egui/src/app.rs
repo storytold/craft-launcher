@@ -292,6 +292,14 @@ pub struct LauncherUi {
     /// While the user drags a pin handle: dragged catalog id and the pinned order at drag start
     /// (so Escape can restore it after live mid-drag reorders).
     pub(crate) pin_dragging: Option<(String, Vec<String>)>,
+    /// While the user drags a card that is not pinned (`card_order`).
+    pub(crate) order_dragging: Option<crate::card_order::Drag>,
+    /// Where the pointer took hold of the dragged card, from the centre of its drag mark.
+    pub(crate) order_grab: egui::Vec2,
+    /// When a card last changed place (input time), so the cards slide for a moment after it.
+    pub(crate) order_moved_at: f64,
+    /// The cards the page on screen shows, in order: what a card may trade places with.
+    pub(crate) cards_on_screen: Vec<&'static str>,
 }
 
 /// The language to draw in: the preference, or English where it needs a CJK font the system
@@ -423,6 +431,10 @@ impl LauncherUi {
             flushed: Vec::new(),
             pending_toasts: Vec::new(),
             pin_dragging: None,
+            order_dragging: None,
+            order_grab: egui::Vec2::ZERO,
+            order_moved_at: f64::NEG_INFINITY,
+            cards_on_screen: Vec::new(),
         }
     }
 
@@ -1340,6 +1352,7 @@ impl LauncherUi {
     fn apps_page(&mut self, ui: &mut egui::Ui, room: egui::Rect, rail: egui::Rect, header_has_search: bool) {
         let tokens = Tokens::get(ui.ctx());
         let ids = self.visible_ids();
+        self.cards_on_screen.clone_from(&ids);
         // The table is wider than a narrow window: let it scroll sideways too.
         let scroll = match self.settings.view {
             ViewMode::Grid => egui::ScrollArea::vertical(),
@@ -1400,7 +1413,12 @@ impl LauncherUi {
                     // The content's rail is placed relative to the scroll content, not the window:
                     // its x origin moves with horizontal scrolling (the narrow table can overflow).
                     let left = ui.max_rect().left() + rail.left() - room.left();
-                    ui.scope_builder(egui::UiBuilder::new().max_rect(column(left, ui.cursor().top())), |ui| body(self, ui));
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(column(left, ui.cursor().top())), |ui| {
+                        // Both pages' card drags start, cancel and end here (`card_order`).
+                        self.order_drag_escape(ui);
+                        body(self, ui);
+                        self.order_drag_release(ui);
+                    });
                     // The toolbar has scrolled out of sight above the visible part of the page.
                     toolbar_bottom <= view_top
                 })
@@ -1602,6 +1620,11 @@ impl LauncherUi {
                 SortKey::Installation => {
                     let missing = |e: &AppEntry| !e.status(platform, manage).is_installed();
                     dir(missing(a).cmp(&missing(b))).then(a.app.name.cmp(b.app.name))
+                }
+                // The user's own order has no direction; cards it does not hold yet go last.
+                SortKey::Custom => {
+                    let rank = |e: &AppEntry| crate::card_order::rank(&self.settings.card_order, e.app.id);
+                    rank(a).cmp(&rank(b))
                 }
             };
             // Ties keep suite order.

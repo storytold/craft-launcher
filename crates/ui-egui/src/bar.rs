@@ -1,4 +1,4 @@
-//! Toolbar controls: the refresh button, Update all and a plain icon button.
+//! Toolbar controls: the refresh button, Update all, the card order's lock and a plain icon button.
 //!
 //! Invariants: every colour comes from [`Tokens`]; nothing here owns state, the caller passes the
 //! value in.
@@ -24,6 +24,28 @@ pub fn icon_button(ui: &mut Ui, glyph: &str, tip: &str) -> egui::Response {
     }
     crate::widgets::paint_focus(ui, &resp, &t);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tip));
+    resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// The card order's lock, joined to Sort: a square filled like the Sort box, inverted while the
+/// order is unlocked (Jeremy, 05/12: unlocked is the lit state), with a closed or an open padlock
+/// so colour is not the only sign. `name` is its accessible name, selected while unlocked; `tip`
+/// says what a click does.
+pub fn lock_toggle(ui: &mut Ui, locked: bool, name: &str, tip: &str) -> egui::Response {
+    use crate::widgets::Glyph;
+    let t = Tokens::get(ui.ctx());
+    let (rect, resp) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::click());
+    let (fill, ink) = match (locked, resp.hovered()) {
+        (false, _) => (t.invert_bg, t.invert_fg),
+        (true, true) => (t.hover, t.ink_strong),
+        (true, false) => (t.sunken, t.muted),
+    };
+    let p = ui.painter();
+    p.rect_filled(rect, CornerRadius::ZERO, fill);
+    p.rect_stroke(rect, CornerRadius::ZERO, t.hairline(), egui::StrokeKind::Inside);
+    crate::widgets::paint_glyph(p, rect, if locked { Glyph::Lock } else { Glyph::LockOpen }, ink);
+    crate::widgets::paint_focus(ui, &resp, &t);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), !locked, name));
     resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 

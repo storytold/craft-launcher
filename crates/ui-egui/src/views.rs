@@ -947,7 +947,7 @@ impl LauncherUi {
                 let inactive = &mut ui.visuals_mut().widgets.inactive;
                 inactive.weak_bg_fill = t.sunken;
                 inactive.bg_fill = t.sunken;
-                // The same hairline as the tabs beside it; egui's own widget
+                // The same hairline as the tabs and the lock joined to it; egui's own widget
                 // border is the strong line, which read as bold beside them (Jeremy, 05/12).
                 let widgets = &mut ui.visuals_mut().widgets;
                 (widgets.inactive.bg_stroke, widgets.hovered.bg_stroke, widgets.open.bg_stroke) = (t.hairline(), t.hairline(), t.hairline());
@@ -987,6 +987,12 @@ impl LauncherUi {
             });
             response.accessible_name(&name).on_hover_text(order);
         });
+        // The card order's lock, joined to the Sort box as one control; not in the list view,
+        // where no card can be dragged (Jeremy, 05/12).
+        if self.settings.view == ViewMode::Grid {
+            ui.add_space(-ui.spacing().item_spacing.x - widgets::JOINED_OVERLAP);
+            self.order_lock_toggle(ui);
+        }
     }
 
     fn toolbar_update_candidate(&self, entry: &AppEntry) -> bool {
@@ -1141,7 +1147,18 @@ impl LauncherUi {
             let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
             for (column, id) in row.iter().enumerate() {
                 let min = area.min + vec2(column as f32 * (card_w + layout.gap), 0.0);
-                self.card(ui, id, Rect::from_min_size(min, vec2(card_w, height)), layout.icon);
+                let slot = Rect::from_min_size(min, vec2(card_w, height));
+                // The slot takes the drop; the card itself may be sliding or lifted (`card_order`).
+                let viewport = ui.clip_rect();
+                self.pin_drop_target(ui, id, slot, viewport, PinDropAxis::Horizontal);
+                self.order_drop_target(ui, id, slot, viewport);
+                let place = self.card_place(ui, id, slot);
+                if place.own_ui() {
+                    let mut own = crate::card_order::card_ui(ui, id, &place);
+                    self.card(&mut own, id, place.rect, layout.icon);
+                } else {
+                    self.card(ui, id, place.rect, layout.icon);
+                }
             }
             if rows.peek().is_none() && bridge && row.len() < cols {
                 let min = area.min + vec2(row.len() as f32 * (card_w + layout.gap), 0.0);
@@ -1185,7 +1202,6 @@ impl LauncherUi {
         let content = geometry.content;
         let t = Tokens::get(ui.ctx());
         let status = entry.status(self.platform, self.caps.manage_apps);
-        self.pin_drop_target(ui, id, rect, ui.clip_rect(), PinDropAxis::Horizontal);
         // The whole card takes clicks: a click opens the details where the app has them, and a
         // right-click (or Shift+F10 with the card focused) opens the same menu as the "…" button,
         // so either way reaches it (Jeremy, 05/12). The buttons drawn later lie above the card.
@@ -1208,6 +1224,8 @@ impl LauncherUi {
         let border =
             if focused { Stroke::new(2.0, t.accent_ink) } else { Stroke::new(1.0, t.hairline().color.lerp_to_gamma(t.card_hover_border, hover)) };
         ui.painter().rect(rect, CornerRadius::ZERO, t.surface, border, egui::StrokeKind::Inside);
+        // The drag mark on the card's left edge, above the card's own click (Jeremy, 05/12).
+        self.order_mark(ui, crate::card_order::card_mark_zone(rect), app.id, app.name);
         // No transfer edge on cards: the card's own progress bar already shows the transfer, and a
         // second bar along the bottom said the same thing twice (Jeremy, 03/12). Table rows keep it.
         let icon_rect = geometry.icon;
@@ -1297,9 +1315,6 @@ impl LauncherUi {
         if transfer {
             self.actions_in(&mut actions, &entry, &status, footer.width(), Place::Card);
         } else {
-            if self.settings.is_pinned(id) {
-                self.pin_grip(&mut actions, &entry);
-            }
             if status.is_installed() {
                 let width = actions.available_width();
                 self.primary_button(&mut actions, &entry, id, &status, width, Place::Card);
@@ -1410,7 +1425,9 @@ impl LauncherUi {
                         let open_w = widgets::button_width(ui, tl!("Open"), 76.0).max(widgets::button_width(ui, tl!("Install"), 76.0));
                         let update_w = widgets::button_width(ui, tl!("Update"), 132.0);
                         let pin_slot = theme::CONTROL_H + 8.0;
-                        let grip_slot = if ids.iter().any(|id| self.settings.is_pinned(id)) { pin_slot } else { 0.0 };
+                        // A pinned row leads its actions with the drag mark, unless the order is locked.
+                        let marks = !self.settings.order_locked() && ids.iter().any(|id| self.settings.is_pinned(id));
+                        let grip_slot = if marks { crate::card_order::MARK_SLOT_W + 8.0 } else { 0.0 };
                         let controls_w = update_w + open_w + 16.0 + theme::TABLE_CONTROL_H + pin_slot + grip_slot;
                         let show_description = avail_w >= 920.0;
                         let show_publisher = avail_w >= 740.0;
@@ -1537,8 +1554,8 @@ impl LauncherUi {
                                         row.col(|ui| {
                                             ui.spacing_mut().item_spacing.x = 8.0;
                                             if regular {
-                                                if self.settings.is_pinned(id) {
-                                                    self.pin_grip(ui, &entry);
+                                                if marks && self.settings.is_pinned(id) {
+                                                    self.order_mark_slot(ui, id, entry.app.name);
                                                 } else {
                                                     ui.add_space(grip_slot);
                                                 }
@@ -1747,17 +1764,17 @@ impl LauncherUi {
     }
 
     /// The main button and the `⋯` menu beside it. `place` is where the actions appear.
-    /// Non-hidden apps get a pin toggle; when `place.allows_reorder()` is set, a pinned app's actions
-    /// start with the reorder grip (grid/table only — the details drawer has no siblings to drop onto).
+    /// Non-hidden apps get a pin toggle; a pinned app's table row starts with the drag mark
+    /// (`card_order`). The details drawer has no siblings to drop onto, so it has none.
     pub(crate) fn actions_in(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, mut width: f32, place: Place) {
         let id = entry.app.id.to_string();
         let gap = ui.spacing().item_spacing.x;
         let show_pin = !self.settings.hidden.contains(entry.app.id);
-        let show_grip = place.allows_reorder() && self.settings.is_pinned(entry.app.id);
-        // Leading grip (list only), then primary, pin toggle, menu — matches main's table layout.
+        // A table row leads with the drag mark; a card has its own on its left edge.
+        let show_grip = place == Place::Row && !self.settings.order_locked() && self.settings.is_pinned(entry.app.id);
         if show_grip {
-            self.pin_grip(ui, entry);
-            width -= theme::CONTROL_H + gap;
+            self.order_mark_slot(ui, entry.app.id, entry.app.name);
+            width -= crate::card_order::MARK_SLOT_W + gap;
         }
         let squares = 1.0 + if show_pin { 1.0 } else { 0.0 };
         let main_w = (width - squares * (theme::CONTROL_H + gap)).max(120.0);
@@ -1844,20 +1861,7 @@ impl LauncherUi {
         }
     }
 
-    /// Drag handle that reorders this pinned app among the other pinned apps.
-    fn pin_grip(&mut self, ui: &mut Ui, entry: &AppEntry) {
-        let tip = fmt(tl!("Reorder {name}"), &[("name", entry.app.name)]);
-        let resp = widgets::grip_button(ui, &tip);
-        // Only latch on drag start: after a reorder, the same egui widget id can sit on a
-        // different app's row, and `dragged()` would steal `pin_dragging` mid-gesture.
-        // Do not clear on `drag_stopped` here — drop targets must see the release first;
-        // `LauncherUi::ui` clears `pin_dragging` after the list once the pointer is up.
-        if resp.drag_started() {
-            self.pin_dragging = Some((entry.app.id.to_string(), self.settings.pinned.clone()));
-        }
-    }
-
-    /// While a pin handle is dragged, hovering another pinned card/row moves the dragged app there.
+    /// While a pinned app's drag mark (`card_order::order_mark`) is dragged, hovering another pinned card/row moves the dragged app there.
     /// Grid uses the horizontal half; table uses the vertical half. One target per surface — the
     /// table's full-row target already covers the grip column, so the grip itself does not reorder.
     /// A release over a target still counts: `LauncherUi::ui` ends the drag after the list.
@@ -1869,7 +1873,12 @@ impl LauncherUi {
         if from == id || !self.settings.is_pinned(id) {
             return;
         }
-        let Some(pos) = ui.input(|i| i.pointer.interact_pos()) else {
+        // A grid card is taken by the middle of the ghost, a table row by the pointer (`card_order`).
+        let pos = match axis {
+            PinDropAxis::Horizontal => self.ghost_centre(ui, rect),
+            PinDropAxis::Vertical => ui.input(|i| i.pointer.interact_pos()),
+        };
+        let Some(pos) = pos else {
             return;
         };
         // Layout includes clipped-off entries. Only the scroll viewport accepts drops; the
@@ -1881,7 +1890,8 @@ impl LauncherUi {
             return;
         };
         let insert_before = match axis {
-            PinDropAxis::Horizontal => pos.x < rect.center().x,
+            // The card under the ghost moves to the side the dragged card came from.
+            PinDropAxis::Horizontal => self.settings.pinned.iter().position(|p| *p == from).is_some_and(|from_i| from_i > to_i),
             PinDropAxis::Vertical => pos.y < rect.center().y,
         };
         let insertion_index = if insert_before { to_i } else { to_i.saturating_add(1) };
@@ -2186,7 +2196,7 @@ impl LauncherUi {
                 self.settings.unpin_app(id);
                 ui.close();
             }
-            if allow_reorder {
+            if allow_reorder && !self.settings.order_locked() {
                 // Neighbors must be on screen under the current search/filter — catalog presence alone
                 // would let Move skip over a filtered pin with no visible change.
                 let visible: std::collections::HashSet<&str> = self.visible_ids().into_iter().collect();
@@ -2203,9 +2213,15 @@ impl LauncherUi {
                     }
                 }
             }
-        } else if !hidden && ui.button(tl!("Pin to top")).clicked() {
-            self.settings.pin_app(id);
-            ui.close();
+        } else {
+            if !hidden && ui.button(tl!("Pin to top")).clicked() {
+                self.settings.pin_app(id);
+                ui.close();
+            }
+            // A card that is not pinned moves in the user's own order (`card_order`).
+            if allow_reorder && self.settings.view == ViewMode::Grid {
+                self.menu_order(ui, id);
+            }
         }
     }
 
@@ -2311,13 +2327,14 @@ fn pages(extensions: bool) -> Vec<(Page, widgets::Cell<'static>)> {
 }
 
 /// What the sort dropdown offers: the order and, for names and installation, which way.
-const GRID_SORTS: [(SortKey, bool); 6] = [
+const GRID_SORTS: [(SortKey, bool); 7] = [
     (SortKey::Name, false),
     (SortKey::Name, true),
     (SortKey::Released, true),
     (SortKey::Frequent, true),
     (SortKey::Installation, true),
     (SortKey::Installation, false),
+    (SortKey::Custom, false),
 ];
 
 /// The visible order (excluding pinned apps) and the picker must agree at every width.
@@ -2338,6 +2355,7 @@ pub(crate) fn grid_sort_now(s: &crate::settings::Settings) -> (SortKey, bool) {
         SortKey::Frequent => (SortKey::Frequent, true),
         SortKey::Installation => (SortKey::Installation, s.sort_descending),
         SortKey::Suite => (SortKey::Installation, false),
+        SortKey::Custom => (SortKey::Custom, false),
         _ => (SortKey::Name, false),
     }
 }
@@ -2356,6 +2374,7 @@ fn grid_sort_label((key, descending): (SortKey, bool)) -> String {
         (SortKey::Latest, _) => directed(tl!("Latest version")),
         (SortKey::Installation, true) => tl!("Not installed").to_owned(),
         (SortKey::Installation, false) => tl!("Installed").to_owned(),
+        (SortKey::Custom, _) => tl!("Custom").to_owned(),
         (_, true) => tl!("Name (Z–A)").to_owned(),
         _ => tl!("Name (A–Z)").to_owned(),
     }

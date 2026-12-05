@@ -66,6 +66,8 @@ pub enum SortKey {
     Frequent,
     /// Installed apps first (ascending) or the ones not installed first (descending), then by name.
     Installation,
+    /// The user's own order, made by dragging cards: `Settings::card_order`. It has no direction.
+    Custom,
 }
 
 impl SortKey {
@@ -171,6 +173,12 @@ pub struct Settings {
     pub launches: BTreeMap<String, u32>,
     /// Catalog ids pinned to the top of the grid/table, in the order the user chose.
     pub pinned: Vec<String>,
+    /// Catalog ids in the order the user dragged the cards into, for [`SortKey::Custom`]. The Apps
+    /// and Nightly pages share it. An id not listed goes after the listed ones.
+    pub card_order: Vec<String>,
+    /// The card order may change: drag marks show, and cards and pinned apps move. Off unless
+    /// the user unlocks it, so nothing moves by accident (Jeremy, 05/12: locked is the default).
+    pub card_order_unlocked: bool,
     /// Extra command-line flags each app is opened with (catalog id → the text as typed, split
     /// by [`args::split`](artcraft_launcher_core::args::split) at launch).
     pub launch_flags: BTreeMap<String, String>,
@@ -241,6 +249,11 @@ impl Settings {
         if !artcraft_launcher_core::release::ordinary_track_allowed(&artcraft_launcher_core::catalog::LAUNCHER, &self.launcher_version) {
             self.launcher_version = artcraft_launcher_core::protocol::VersionTrack::Stable;
         }
+    }
+
+    /// The card order is locked: no drag marks, and cards and pinned apps do not move.
+    pub fn order_locked(&self) -> bool {
+        !self.card_order_unlocked
     }
 
     /// Whether `id` is in the pinned list.
@@ -376,6 +389,8 @@ impl Default for Settings {
             tray_hint_shown: false,
             launches: BTreeMap::new(),
             pinned: Vec::new(),
+            card_order: Vec::new(),
+            card_order_unlocked: false,
             launch_flags: BTreeMap::new(),
             fonts: FontSettings::default(),
         }

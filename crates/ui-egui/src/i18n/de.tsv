@@ -709,4 +709,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio für Vinyl, Schablonen u
 	Downloading {name} {version}	Downloading {name} {version}
 	Nightly settings	Nightly-Einstellungen
 	Build {id}	Build {id}
+	Custom	Custom
+	Lock card order	Lock card order
+	Unlock card order	Unlock card order
 	Back to top	Back to top

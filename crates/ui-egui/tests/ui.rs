@@ -338,6 +338,12 @@ fn harness_full(
 /// Save a PNG under `ARTCRAFT_LAUNCHER_SNAPSHOTS` when that is set. `name` is a test-owned file
 /// stem (the test names and sizes make each one unique), never a path: a separator is rejected so
 /// no caller can write outside the evidence directory.
+/// The card order is locked by default, which hides every drag mark and Move row. Tests of
+/// reordering unlock it first, as the toolbar's lock does.
+fn unlock_card_order(h: &mut Harness<'_, Option<LauncherUi>>) {
+    h.state_mut().as_mut().unwrap().settings.card_order_unlocked = true;
+}
+
 fn snapshot(h: &mut Harness<'_, Option<LauncherUi>>, name: &str) {
     let Some(dir) = std::env::var_os("ARTCRAFT_LAUNCHER_SNAPSHOTS") else { return };
     assert!(
@@ -2418,7 +2424,10 @@ fn pinning_an_app_keeps_it_on_top_until_unpinned() {
     h.state_mut().as_mut().unwrap().settings.reorder_pinned_to("photocraft", 3);
     h.run_steps(2);
     assert_eq!(&h.state().as_ref().unwrap().visible_ids_for_test()[..3], &["filmcraft", "wordcraft", "photocraft"]);
-    h.get_all_by_label_contains("Reorder").next().expect("pinned rows expose reorder handles");
+    assert!(h.query_all_by_label_contains("Reorder").next().is_none(), "a locked order shows no drag marks");
+    unlock_card_order(&mut h);
+    h.run_steps(2);
+    h.get_all_by_label_contains("Reorder").next().expect("unlocked, pinned rows expose reorder handles");
 }
 
 #[test]
@@ -2645,6 +2654,7 @@ fn grid_shows_pinned_section_header() {
     h.run_steps(6);
     assert!(h.query_by_label("Pinned").is_none());
     h.state_mut().as_mut().unwrap().settings.pin_app("photocraft");
+    unlock_card_order(&mut h);
     h.run_steps(4);
     h.get_by_label("Pinned");
     h.get_all_by_label_contains("Reorder PhotoCraft").next().expect("pinned card exposes a reorder handle");
@@ -2659,6 +2669,7 @@ fn a_pinned_table_row_keeps_its_buttons_in_line() {
     h.run_steps(6);
     // LightCraft and WordCraft are both installed and up to date: each row offers Open.
     h.state_mut().as_mut().unwrap().settings.pin_app("lightcraft");
+    unlock_card_order(&mut h);
     h.run_steps(4);
     let grip = h.get_all_by_label_contains("Reorder LightCraft").next().expect("pinned row has a grip").rect();
     let open_in_row = |menu: egui::Rect| {
@@ -2680,6 +2691,7 @@ fn pin_drag_ignores_targets_clipped_by_the_scroll_viewport() {
         h.run_steps(6);
         let pins = vec!["photocraft".to_string(), "lightcraft".to_string(), "wordcraft".to_string()];
         h.state_mut().as_mut().unwrap().settings.pinned = pins.clone();
+        unlock_card_order(&mut h);
         h.run_steps(4);
         let grip = h.get_by_label("Reorder PhotoCraft").rect().center();
         let target = h.get_by_label("WordCraft details").rect();
@@ -2711,6 +2723,7 @@ fn pin_drag_accepts_the_table_grip_column() {
     let (mut h, _) = harness(ViewMode::Table, egui::Theme::Dark, true);
     h.run_steps(6);
     h.state_mut().as_mut().unwrap().settings.pinned = vec!["photocraft".into(), "lightcraft".into(), "wordcraft".into()];
+    unlock_card_order(&mut h);
     h.run_steps(4);
     let from = h.get_by_label("Reorder PhotoCraft").rect().center();
     let target = h.get_by_label("Reorder WordCraft").rect();
@@ -2736,6 +2749,7 @@ fn pin_drag_reorders_rows_in_the_wide_table() {
     h.set_size(egui::vec2(1300.0, 1200.0));
     h.run_steps(6);
     h.state_mut().as_mut().unwrap().settings.pinned = vec!["photocraft".into(), "lightcraft".into(), "wordcraft".into()];
+    unlock_card_order(&mut h);
     h.run_steps(4);
     let from = h.get_by_label("Reorder PhotoCraft").rect().center();
     let target = h.get_by_label("Reorder WordCraft").rect();
@@ -2768,6 +2782,7 @@ fn pin_drag_in_the_wide_table_crosses_installed_and_not_installed() {
         h.run_steps(6);
         let pins: Vec<String> = pins.iter().map(|p| p.to_string()).collect();
         h.state_mut().as_mut().unwrap().settings.pinned = pins;
+        unlock_card_order(&mut h);
         h.run_steps(4);
         let start = h.get_by_label(&format!("Reorder {from}")).rect().center();
         let target = h.get_by_label(&format!("Reorder {onto}")).rect();
@@ -4137,6 +4152,7 @@ fn details_drawer_hides_reorder_grip_for_pinned_apps() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.run_steps(6);
     h.state_mut().as_mut().unwrap().settings.pin_app("photocraft");
+    unlock_card_order(&mut h);
     h.run_steps(4);
     h.get_all_by_label_contains("Reorder PhotoCraft").next().expect("grid card still has a reorder grip");
     h.get_by_label("PhotoCraft details").click();
@@ -7085,6 +7101,7 @@ fn table_pin_menu_moves_rows_across_installation_status() {
     h.set_size(egui::vec2(1300.0, 1200.0));
     h.run_steps(4);
     h.state_mut().as_mut().unwrap().settings.pinned = vec!["photocraft".into(), "vectorcraft".into()];
+    unlock_card_order(&mut h);
     h.run_steps(4);
     h.get_by_label("More actions for PhotoCraft").click();
     h.run_steps(4);
@@ -7280,6 +7297,109 @@ fn folding_details_keeps_keyboard_focus_on_close() {
         assert!(h.query_by_label("Close (Esc)").is_none(), "Enter still closes the drawer after both header replacements");
         h.check_accessibility();
     }
+}
+
+/// The drag marks on screen, in reading order: top row first, left to right.
+fn drag_marks(h: &Harness<'_, Option<LauncherUi>>) -> Vec<egui::Rect> {
+    let mut marks: Vec<egui::Rect> = h.query_all_by_label_contains("Reorder ").map(|n| n.rect()).collect();
+    marks.sort_by(|a, b| a.top().total_cmp(&b.top()).then(a.left().total_cmp(&b.left())));
+    marks
+}
+
+/// Locked is the default (Jeremy, 05/12), so nothing moves by accident: no card shows a drag
+/// mark until the lock beside Sort is opened, and closing it takes the marks away again.
+#[test]
+fn the_card_order_is_locked_until_the_lock_beside_sort_is_opened() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(6);
+    assert!(drag_marks(&h).is_empty(), "a locked order shows no drag marks");
+    let lock = h.get_by_label("Unlock card order").rect();
+    let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort").rect();
+    assert!((lock.left() - sort.right()).abs() <= 2.0 && (lock.center().y - sort.center().y).abs() <= 1.0, "joined to Sort: {sort:?} / {lock:?}");
+    h.get_by_label("Unlock card order").click();
+    h.run_steps(3);
+    assert!(!h.state().as_ref().unwrap().settings.order_locked());
+    assert!(!drag_marks(&h).is_empty(), "unlocked, every card has a drag mark");
+    h.get_by_label("Unlock card order").click();
+    h.run_steps(3);
+    assert!(h.state().as_ref().unwrap().settings.order_locked());
+    assert!(drag_marks(&h).is_empty());
+    // The list view has no cards to drag, so it has no lock.
+    h.state_mut().as_mut().unwrap().settings.view = ViewMode::Table;
+    h.run_steps(3);
+    assert!(h.query_by_label("Unlock card order").is_none());
+}
+
+/// Every move works without a pointer: the arrow keys on a focused drag mark move the card one
+/// place. Moving under another sort takes the order on screen as the custom order, so only the
+/// two cards trade places and Sort reads Custom.
+#[test]
+fn arrow_keys_on_a_drag_mark_move_the_card_and_make_the_order_custom() {
+    use artcraft_launcher_ui_egui::settings::SortKey;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    unlock_card_order(&mut h);
+    h.run_steps(6);
+    let before = h.state().as_ref().unwrap().visible_ids_for_test();
+    assert_ne!(h.state().as_ref().unwrap().settings.sort, SortKey::Custom);
+    let first = drag_marks(&h)[0];
+    h.query_all_by_label_contains("Reorder ").find(|n| n.rect() == first).unwrap().focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(4);
+    let after = h.state().as_ref().unwrap().visible_ids_for_test();
+    assert_eq!((after[0], after[1]), (before[1], before[0]), "the first two cards traded places");
+    assert_eq!(after[2..], before[2..], "no other card moved");
+    assert_eq!(h.state().as_ref().unwrap().settings.sort, SortKey::Custom);
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Custom, Sort");
+    // The mark is named after its app, so focus followed the card: the same key moves it on.
+    h.key_press(egui::Key::ArrowLeft);
+    h.run_steps(4);
+    assert_eq!(h.state().as_ref().unwrap().visible_ids_for_test(), before);
+}
+
+/// Dragging a card by its mark moves it to the slot under the middle of the lifted card. Escape
+/// during the drag puts back both the order and the sort it started from; a release keeps them.
+#[test]
+fn dragging_a_card_by_its_mark_reorders_it_and_escape_puts_the_order_and_sort_back() {
+    use artcraft_launcher_ui_egui::settings::SortKey;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    unlock_card_order(&mut h);
+    h.run_steps(6);
+    let before = h.state().as_ref().unwrap().visible_ids_for_test();
+    let sort = h.state().as_ref().unwrap().settings.sort;
+    let lift = |h: &mut Harness<'static, Option<LauncherUi>>| {
+        let marks = drag_marks(h);
+        assert!((marks[0].top() - marks[1].top()).abs() < 1.0, "the first two cards share a row");
+        let (from, to) = (marks[0].center(), marks[1].center());
+        h.hover_at(from);
+        h.run_steps(2);
+        h.drag_at(from);
+        h.run_steps(2);
+        h.hover_at(from + egui::vec2(8.0, 0.0));
+        h.run_steps(2);
+        h.hover_at(to);
+        h.run_steps(4);
+        to
+    };
+    lift(&mut h);
+    let moved = h.state().as_ref().unwrap().visible_ids_for_test();
+    assert_eq!((moved[0], moved[1]), (before[1], before[0]), "the card under the lifted one gave up its slot");
+    assert_eq!(h.state().as_ref().unwrap().settings.sort, SortKey::Custom);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert_eq!(h.state().as_ref().unwrap().visible_ids_for_test(), before, "Escape puts the order back");
+    assert_eq!(h.state().as_ref().unwrap().settings.sort, sort, "and the sort");
+    let at = h.state().as_ref().unwrap().visible_ids_for_test();
+    // Let go of the cancelled drag, then drag again and release over the slot.
+    h.drop_at(egui::pos2(4.0, 4.0));
+    h.run_steps(3);
+    assert_eq!(h.state().as_ref().unwrap().visible_ids_for_test(), at);
+    let to = lift(&mut h);
+    h.drop_at(to);
+    h.run_steps(4);
+    let kept = h.state().as_ref().unwrap().visible_ids_for_test();
+    assert_eq!((kept[0], kept[1]), (before[1], before[0]), "a release keeps the new order");
+    assert_eq!(h.state().as_ref().unwrap().settings.sort, SortKey::Custom);
 }
 
 /// A right-click on an Apps card opens the same menu as its "…" button, and does not open the
