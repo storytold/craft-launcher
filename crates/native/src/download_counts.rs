@@ -137,9 +137,10 @@ pub(crate) fn run(path: &Path, apps: &[Counted], now: i64, mut fetch: impl FnMut
         let outcome = match (total(repo, &mut fetch), other_repo) {
             (Outcome::Missing(_), Some(other)) => total(other, &mut fetch),
             (Outcome::Empty, Some(other)) => match total(other, &mut fetch) {
-                found @ (Outcome::Total(_) | Outcome::Hold) => found,
                 // The other name has nothing to add: the repo asked first stands, with no release.
-                _ => Outcome::Empty,
+                Outcome::Empty | Outcome::Missing(_) => Outcome::Empty,
+                // A total, a hold, or a failure. A failure settles nothing, so the saved total stays.
+                other => other,
             },
             (outcome, _) => outcome,
         };
@@ -322,6 +323,13 @@ mod tests {
         // Neither name has a release: the total is zero, as for an app with one name.
         let (_, shown) = shown_for("none.json", &|_| page(0, 0));
         assert_eq!(shown, vec![("photocraft".to_string(), 0)]);
+        // The other name answers badly: that settles nothing, so a total saved earlier stays.
+        let kept = dir.path().join("kept.json");
+        pass(&kept, &list, NOW, |_| Ok(page(1, 9)));
+        let garbled = |url: &str| Ok(if url.contains("/old-owner/") { Fetched::Body { text: "<html>".into(), etag: None } } else { page(0, 0) });
+        pass(&kept, &list, NOW + FRESH_FOR, garbled);
+        let (_, shown) = pass(&kept, &list, NOW + FRESH_FOR + 1, |_| Ok(Fetched::NotFound));
+        assert_eq!(shown, vec![("photocraft".to_string(), 9)], "the saved total was not replaced by zero");
     }
 
     #[test]
