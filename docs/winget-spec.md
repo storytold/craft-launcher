@@ -33,7 +33,7 @@ PdfCraft 0.23.0's MSI ran hidden PowerShell that P/Invoked `shell32` after insta
 
 2. Every app `.wxs` (not the launcher's, req. 8):
    - sets `<MajorUpgrade AllowDowngrades="yes" …/>` (drops `DowngradeErrorMessage`);
-   - is a dual-purpose package (`<Package Scope="perUserOrMachine">`, which authors `ALLUSERS=2`), so one MSI installs in either scope. Windows Installer ignores `MSIINSTALLPERUSER=1` without it (req. 6).
+   - is a dual-purpose package (`ALLUSERS=2`, e.g. `<Package Scope="perUserOrMachine">`), so one MSI installs in either scope; #565 D5 found FilmCraft, GridCraft and PdfCraft already authored this way, and plan step 3 checks the rest. Windows Installer ignores `MSIINSTALLPERUSER=1` without it (req. 6).
 3. craft-common-actions' packaging lint fails a release when an MSI:
    - has a script `CustomAction` (JScript or VBScript, whatever its source), or
    - has an executable `CustomAction` whose executable or arguments name a script host (`standards/processes.md` rule 1). The executable comes from the action's `Source` (a `Binary` row, a `File` key, or a property such as type 50's, resolved from the `Property` table), so the lint checks both `Source` and `Target`, or
@@ -60,10 +60,10 @@ PdfCraft 0.23.0's MSI ran hidden PowerShell that P/Invoked `shell32` after insta
     The launcher never elevates itself: `msi_session.rs`'s self-elevation moves into the helper, and `msi_batch.rs`'s PowerShell route is deleted.
 12. **Commands** (one exact-ID call per app, D1):
     - install / update: `winget install|upgrade --id <id> --exact --source winget --scope machine --skip-dependencies --silent --accept-package-agreements --accept-source-agreements`;
-    - downgrade: `winget install --id <id> --exact --version <v> …`. `--force` is used only if the test matrix shows WinGet needs it for a downgrade, and only after the pin check (D2).
+    - downgrade: `winget install --id <id> --exact --version <v> …`. No `--force` and no unpinning (D2); if the test matrix shows WinGet refuses a downgrade without `--force`, that app's downgrades use the fallback route.
     - Per-user copies use `--scope user` and run unelevated (D6).
 13. **Detection:** the existing registry/MSI detection stays the source of what is installed. `winget list` output is never parsed. Ownership is the recorded handover (D3).
-14. **Fallback:** when WinGet is unusable (D4: missing, older than 1.5, disabled machine-wide), the helper runs our MSI with `msiexec`. A copy already handed to WinGet never falls back (D4, D7).
+14. **Fallback:** when WinGet is unusable (D4's table: missing, older than 1.5, disabled machine-wide; and, for a copy not yet handed to WinGet, source unreachable or package not in the source), the helper runs our MSI with `msiexec`. A copy already handed to WinGet never falls back (D4, D7).
 15. **Progress and errors:** an indeterminate progress indicator while WinGet runs; results come from exit codes mapped per D4, plus the installed version read back. No output parsing.
 16. **Self-update:** the launcher keeps updating itself (D8); WinGet is for its first install.
 17. **Nightlies:** install through the helper's `msiexec` route.

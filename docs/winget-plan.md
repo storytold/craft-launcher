@@ -6,6 +6,7 @@ _Implements [winget-spec.md](winget-spec.md). Steps run in order; each lists its
 
 - PR: storytold/craft-contrib#102 adds `standards/processes.md` and links it from shared rule 20 (spec req. 1). Maintainer sign-off.
 - The RFC's transition clause lets the launcher's existing violations stay while each has an open issue; steps 5 and 6 close them.
+- At merge, open the launcher issues for the RFC's three transition items (`msi_batch.rs`/`msi_downgrade.rs`, `msi_session.rs`, `nightly_signing.rs`) and link them from the RFC.
 - Done when merged and each app's synced AGENTS.md carries it.
 
 ## 2. Lint and release gate (craft-common-actions) [13]
@@ -18,7 +19,7 @@ _Implements [winget-spec.md](winget-spec.md). Steps run in order; each lists its
 
 ## 3. App MSIs (each app repo)
 
-- One PR per app: `AllowDowngrades="yes"` and `Scope="perUserOrMachine"` (req. 2); turn on `windows-launch-check`.
+- One PR per app: `AllowDowngrades="yes"`, and dual-purpose scope where the MSI isn't already (req. 2); turn on `windows-launch-check`.
 - Record each app's first release with the flag as its downgrade floor in the catalog (spec Q8).
 - Check whether the exes import `vcruntime140.dll` (`dumpbin /dependents` on a CI artifact). If yes, add `-C target-feature=+crt-static` for the MSVC target.
 - Release each app. PdfCraft's release supersedes 0.23.0, also in winget-pkgs (bot PR #493004).
@@ -32,7 +33,7 @@ _Implements [winget-spec.md](winget-spec.md). Steps run in order; each lists its
 - Check: `winget show --id ArtCraft.<App> --exact` shows both scopes; `winget install --scope machine` lands in `Program Files\ArtCraft`.
 - Done when every published package carries the fields for two consecutive bot releases.
 
-## 5. Launcher drives WinGet (craft-launcher) [4, 5, 7, 8, 9]
+## 5. Launcher drives WinGet (craft-launcher) [4–9; 6 ships with or after 9]
 
 1. Rebase #1080 (helper), which tracks RFC-0102's transition items for `msi_batch.rs` and `msi_session.rs`. Fix its P2s: unsafe exception moves to AGENTS.md `## This repository` with maintainer sign-off; `msi_session.rs`'s self-elevation folds into the helper. Delete `msi_batch.rs`'s PowerShell route (req. 11).
 2. `crates/native/src/winget.rs` (#565 step 9 first PR): find and verify `winget.exe`, availability with a reason, app → ID, exit code → D4 action, command lines (req. 12). Unit tests for the mapping and arguments.
@@ -45,7 +46,7 @@ _Implements [winget-spec.md](winget-spec.md). Steps run in order; each lists its
 ## 6. Follow-up tickets (craft-launcher)
 
 - Claude Desktop restart without PowerShell (req. 19): done in #1673.
-- Open an issue for the native Authenticode check (req. 20, needs the rule-13 exception) and link it from RFC-0102's transition list.
+- Fix the native Authenticode check (req. 20, needs the rule-13 exception) under the issue opened in step 1.
 - Done when that issue is closed; the rollout isn't done before then.
 
 ## Tracking
