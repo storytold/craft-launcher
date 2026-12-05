@@ -625,6 +625,11 @@ impl LauncherUi {
                     if matches!(command, Command::CheckForUpdates { force: true }) {
                         self.auto_update_attempted.retain(|(id, _)| !id.ends_with(":nightly"));
                     }
+                    // Opening the Nightly copy is opening the app: "Frequently used" counts it.
+                    if let Command::Launch { app, .. } = command {
+                        let opened = self.settings.launches.entry(app.clone()).or_insert(0);
+                        *opened = opened.saturating_add(1);
+                    }
                     self.nightly.send(command.clone(), self.settings.nightly_enabled);
                 }
                 UiAction::NightlyConsent(enabled) => {
@@ -1967,6 +1972,17 @@ mod tests {
         assert_eq!(launcher.settings.launches.get("photocraft"), Some(&1));
         let launches = sent.borrow().iter().filter(|command| matches!(command, Command::Launch { .. })).count();
         assert_eq!(launches, 1, "one gesture, one launch command: {:?}", sent.borrow());
+    }
+
+    #[test]
+    /// Opening the Nightly copy counts as opening the app, so "Frequently used" follows it.
+    fn a_nightly_launch_counts_as_an_opening() {
+        let (mut launcher, _sent, _ctx) = launcher();
+        launcher.frame = Some(1);
+        launcher.act(UiAction::NightlyCommand(Command::Launch { app: "photocraft".into(), args: Vec::new() }));
+        launcher.act(UiAction::NightlyCommand(Command::Reveal { app: "photocraft".into() }));
+        launcher.flush_actions();
+        assert_eq!(launcher.settings.launches.get("photocraft"), Some(&1), "only the launch counts");
     }
 
     #[test]

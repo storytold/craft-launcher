@@ -635,11 +635,17 @@ impl LauncherUi {
         });
     }
 
-    /// The offered build's download for this computer, in the formats Nightly prefers.
+    /// The offered build's download for this computer, in the formats Nightly prefers. With no
+    /// explicit preference the backend chooses the format, so the size is of the asset the UI
+    /// expects it to pick (`install_asset_preferring`); `None` where the UI can't tell.
     fn nightly_download_size(&self, entry: &AppEntry) -> Option<u64> {
         let Some(LatestRelease::Found(release)) = &entry.latest else { return None };
+        let preferred = self.settings.nightly_preferred_kinds();
+        if preferred.is_empty() {
+            return self.install_asset_preferring(entry, release, &preferred).map(|asset| asset.size);
+        }
         let stems: Vec<_> = entry.app.stems().collect();
-        let (asset, _) = artcraft_launcher_core::platform::pick_asset(release, &stems, self.platform?, &self.settings.nightly_preferred_kinds())?;
+        let (asset, _) = artcraft_launcher_core::platform::pick_asset(release, &stems, self.platform?, &preferred)?;
         Some(asset.size)
     }
 
@@ -1102,10 +1108,18 @@ impl LauncherUi {
         let build_line = |ui: &mut Ui, width: f32| {
             let label = ui.add_sized(
                 egui::vec2(width, crate::theme::CONTROL_H),
-                egui::Label::new(RichText::new(meta.as_str()).size(12.0).color(tokens.muted)).truncate().halign(egui::Align::Min),
+                egui::Label::new(RichText::new(meta.as_str()).size(12.0).color(tokens.muted))
+                    .truncate()
+                    .halign(egui::Align::Min)
+                    // A Tab stop only when there is a full version to show, so the keyboard reaches it too.
+                    .sense(if full.is_some() { egui::Sense::focusable_noninteractive() } else { egui::Sense::hover() }),
             );
             if let Some(full) = full {
-                // The short build id is for reading; the full version stays one hover away.
+                // The short build id is for reading; the full version stays one hover, or one Tab, away.
+                if label.has_focus() {
+                    crate::widgets::paint_focus_ring(ui, label.rect, tokens);
+                    label.show_tooltip_text(full.as_str());
+                }
                 label.on_hover_text(full);
             }
         };
@@ -1755,6 +1769,39 @@ mod layout_tests {
         line.hover();
         harness.run_steps(4);
         harness.get_by_label_contains(VERSION);
+    }
+
+    #[test]
+    fn build_line_shows_the_exact_version_on_keyboard_focus() {
+        let mut harness = page(432.0);
+        assert!(harness.query_by_label_contains(VERSION).is_none());
+        harness.get_by_label_contains("Build ace4bfc").focus();
+        harness.run_steps(4);
+        harness.get_by_label_contains(VERSION);
+    }
+
+    #[test]
+    fn download_size_follows_the_backends_choice_when_no_format_is_preferred() {
+        use artcraft_launcher_core::platform::{Arch, Os, Platform};
+        let mut harness = page(432.0);
+        let launcher = harness.state_mut().as_mut().unwrap();
+        launcher.platform = Some(Platform { os: Os::Windows, arch: Arch::X64 });
+        let asset = |kind: &str, size| artcraft_launcher_core::Asset {
+            name: format!("photocraft-0.6.0-windows-x64{kind}"),
+            size,
+            url: String::new(),
+            sha256: None,
+        };
+        let mut entry = AppEntry::new(artcraft_launcher_core::CraftApp::by_id("photocraft").unwrap());
+        entry.latest = Some(LatestRelease::Found(artcraft_launcher_core::Release {
+            assets: vec![asset("-portable.zip", 90), asset(".msi", 120)],
+            ..Default::default()
+        }));
+        assert!(launcher.settings.nightly_preferred_kinds().is_empty(), "the default is automatic");
+        assert_eq!(launcher.nightly_download_size(&entry), Some(120), "automatic: the format a fresh install tries first");
+        launcher.settings.preferred_kinds = vec![artcraft_launcher_core::PackageKind::PortableZip];
+        launcher.settings.preferred_kinds_explicit = Some(true);
+        assert_eq!(launcher.nightly_download_size(&entry), Some(90), "an explicit preference keeps its pick");
     }
 
     #[test]
