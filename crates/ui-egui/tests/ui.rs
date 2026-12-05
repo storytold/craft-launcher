@@ -162,17 +162,34 @@ fn test_harness_builder<State>(theme: egui::Theme) -> egui_kittest::HarnessBuild
 fn screenshot_renderer() -> egui_kittest::wgpu::WgpuTestRenderer {
     let mut setup = egui_kittest::wgpu::default_wgpu_setup();
     if let egui_wgpu::WgpuSetup::CreateNew(setup) = &mut setup {
-        // kittest prefers WARP even when a GPU is available. Its DX12 readback can lose
-        // the device; prefer hardware for screenshots, retaining CPU-only runner support.
+        // kittest prefers a CPU adapter (WARP on Windows) even when a GPU is available, and
+        // WARP's DX12 readback can lose the device, so screenshots prefer hardware. A runner
+        // with only a CPU adapter still gets it. Within one device type, kittest's backend
+        // order is kept. If the chosen adapter fails to create a device, no other adapter
+        // is tried.
         setup.native_adapter_selector = Some(std::sync::Arc::new(|adapters, _| {
+            use egui_wgpu::wgpu::{Backend, DeviceType};
             adapters
                 .iter()
-                .min_by_key(|adapter| match adapter.get_info().device_type {
-                    egui_wgpu::wgpu::DeviceType::DiscreteGpu => 0,
-                    egui_wgpu::wgpu::DeviceType::IntegratedGpu => 1,
-                    egui_wgpu::wgpu::DeviceType::VirtualGpu => 2,
-                    egui_wgpu::wgpu::DeviceType::Other => 3,
-                    egui_wgpu::wgpu::DeviceType::Cpu => 4,
+                .min_by_key(|adapter| {
+                    let info = adapter.get_info();
+                    let device_rank = match info.device_type {
+                        DeviceType::DiscreteGpu => 0,
+                        DeviceType::IntegratedGpu => 1,
+                        DeviceType::VirtualGpu => 2,
+                        DeviceType::Other => 3,
+                        DeviceType::Cpu => 4,
+                    };
+                    // The same order as `egui_kittest::wgpu::default_wgpu_setup`.
+                    let backend_rank = match info.backend {
+                        Backend::Metal => 0,
+                        Backend::Vulkan => 1,
+                        Backend::Dx12 => 2,
+                        Backend::Gl => 4,
+                        Backend::BrowserWebGpu => 6,
+                        Backend::Noop => 7,
+                    };
+                    (device_rank, backend_rank)
                 })
                 .cloned()
                 .ok_or_else(|| "No screenshot adapter found".to_owned())
