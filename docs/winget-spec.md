@@ -19,7 +19,7 @@ PdfCraft 0.23.0's MSI ran hidden PowerShell that P/Invoked `shell32` after insta
 | Q1 existing per-user copies | (c) new: each manifest also has a user-scope entry for the same MSI (`MSIINSTALLPERUSER=1`), so WinGet upgrades a copy in the scope it is in. New installs default to machine scope. |
 | Q3 Group Policy | D4 as written: whole-machine disable → fallback; per-install block → stop. |
 | Q5 launcher manifest | `RequireExplicitUpgrade: true` (D8). |
-| Q6 dependencies | None through WinGet. If an app's exes import `vcruntime140.dll`, link the CRT statically instead of adding `Microsoft.VCRedist` (to check, plan step 3). |
+| Q6 dependencies | None through WinGet. Checked 2026-12-05: no exe in any app's latest x64 release imports `vcruntime140.dll`, `msvcp*` or the `api-ms-win-crt-*` DLLs, so the CRT is already static and `Microsoft.VCRedist` isn't needed. |
 | Q7 trust on the WinGet path | WinGet's manifest SHA-256 plus winget-pkgs validation; no second Authenticode check on that path. The fallback keeps our checksum and publisher check. |
 | Q8 downgrades | (a) `AllowDowngrades="yes"` in every app's `.wxs`. The flag only exists in MSIs built after the change, so each app's first release with it is its downgrade floor, recorded in the catalog. A WinGet-owned copy is offered no target below the floor. A fallback copy reaches an older version through the helper's uninstall-then-install route (storytold/craft-launcher#1080). |
 
@@ -33,7 +33,7 @@ PdfCraft 0.23.0's MSI ran hidden PowerShell that P/Invoked `shell32` after insta
 
 2. Every app `.wxs` (not the launcher's, req. 8):
    - sets `<MajorUpgrade AllowDowngrades="yes" …/>` (drops `DowngradeErrorMessage`);
-   - is a dual-purpose package (`ALLUSERS=2`, e.g. `<Package Scope="perUserOrMachine">`), so one MSI installs in either scope; #565 D5 found FilmCraft, GridCraft and PdfCraft already authored this way, and plan step 3 checks the rest. Windows Installer ignores `MSIINSTALLPERUSER=1` without it (req. 6).
+   - is a dual-purpose package (`ALLUSERS=2`, e.g. `<Package Scope="perUserOrMachine">`), so one MSI installs in either scope; checked 2026-12-05, 14 apps already use `perUserOrMachine`; Craft Anything, LoopCraft, MaterialCraft, StencilCraft and TextureCraft use `perMachine` and need the change (plan step 3). Windows Installer ignores `MSIINSTALLPERUSER=1` without it (req. 6).
 3. craft-common-actions' packaging lint fails a release when an MSI:
    - has a script `CustomAction` (JScript or VBScript, whatever its source), or
    - has an executable `CustomAction` whose executable or arguments name a script host (`standards/processes.md` rule 1). The executable comes from the action's `Source` (a `Binary` row, a `File` key, or a property such as type 50's, resolved from the `Property` table), so the lint checks both `Source` and `Target`, or
@@ -98,4 +98,3 @@ The launcher's existing violations stay under RFC-0102's transition clause until
 
 - SpecterShell may not take the user-scope entry or the custom switches; then D10 keeps the launcher on the fallback for that app.
 - winget-pkgs' validator with `elevationRequired`: #565 notes FilmCraft failed with and without it for another reason; confirm on the first manifest.
-- Static CRT (#565 Q6) changes binary size and needs each app's CI to pass on Windows.

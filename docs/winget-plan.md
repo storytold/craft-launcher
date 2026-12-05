@@ -19,9 +19,13 @@ _Implements [winget-spec.md](winget-spec.md). Steps run in order; each lists its
 
 ## 3. App MSIs (each app repo)
 
-- One PR per app: `AllowDowngrades="yes"`, and dual-purpose scope where the MSI isn't already (req. 2); turn on `windows-launch-check`.
+- One PR per app: `AllowDowngrades="yes"`, and `perUserOrMachine` for the five above (req. 2); turn on `windows-launch-check`.
 - Record each app's first release with the flag as its downgrade floor in the catalog (spec Q8).
-- Check whether the exes import `vcruntime140.dll` (`dumpbin /dependents` on a CI artifact). If yes, add `-C target-feature=+crt-static` for the MSVC target.
+- Audit of `main` and the latest releases, 2026-12-05:
+  - every app `.wxs` is WiX v4, and none sets `AllowDowngrades` yet;
+  - `Scope="perMachine"`, to change to `perUserOrMachine`: Craft Anything, LoopCraft, MaterialCraft, StencilCraft, TextureCraft; the other 14 apps already use `perUserOrMachine`;
+  - every custom action is WiX's `WixShellExec`/`WixUnelevatedShellExec` (start the app after install), so no script host;
+  - no x64 exe imports the CRT DLLs (static CRT already), so no CRT change.
 - Release each app. PdfCraft's release supersedes 0.23.0, also in winget-pkgs (bot PR #493004).
 - Check: an existing per-user copy upgrades in place to the dual-purpose MSI with `MSIINSTALLPERUSER=1`.
 - Done when every app has `windows-launch-check` on and its latest release passed the lint and the check before it was published (spec req. 4).
