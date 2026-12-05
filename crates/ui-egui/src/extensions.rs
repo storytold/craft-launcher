@@ -34,6 +34,17 @@ impl Extensions {
         self.kind = "theme".to_owned();
     }
 
+    /// Shows the listing a search hit names: the name becomes the text filter and every other
+    /// filter is cleared, so a type, host, category or publisher filter left set does not hide it.
+    pub fn open_hit(&mut self, name: String) {
+        self.installed_only = false;
+        self.publisher = None;
+        self.host.clear();
+        self.category.clear();
+        self.kind.clear();
+        self.filter = name;
+    }
+
     pub fn load(&mut self, ctx: &egui::Context, backend: &dyn Backend) {
         if self.page.is_none() && self.pending.is_none() {
             match backend.extension_catalog(self.offset) {
@@ -658,5 +669,28 @@ mod tests {
                 .collect();
             assert_eq!(opened_urls, ["https://craft.ing/studio/ink-brush"], "list={list} installed_only={installed_only}");
         }
+    }
+
+    #[test]
+    fn a_search_hit_shows_its_listing_whatever_filters_were_set() {
+        let mut extensions = Extensions {
+            kind: "theme".into(),
+            host: "Example Host".into(),
+            category: "Example".into(),
+            publisher: Some(true),
+            installed_only: true,
+            ..Default::default()
+        };
+        let mut plugin = listing("Ink Brush", "ink-brush");
+        plugin.details.kind = "plugin".into();
+        extensions.fixture(CatalogPage { items: vec![plugin], next_offset: None, total: None }, Vec::new());
+        extensions.open_hit("Ink Brush".into());
+        let mut harness = egui_kittest::Harness::builder()
+            .with_context_setup(crate::framework::install_headless)
+            .with_size(egui::vec2(400.0, 700.0))
+            .allow_missing_glyphs()
+            .build_ui_state(|ui, extensions: &mut Extensions| extensions.show(ui, &NoBackend), extensions);
+        harness.run_steps(3);
+        assert!(harness.query_all_by_label("craft.ing ↗ · Ink Brush").next().is_some(), "a filter left set hid the listing the hit named");
     }
 }
