@@ -34,7 +34,7 @@ _Implements [winget-spec.md](winget-spec.md). Steps run in order; each lists its
 
 ## 5. Launcher drives WinGet (craft-launcher) [4, 5, 7, 8, 9]
 
-1. Rebase #1080 (helper). Fix its P2s: unsafe exception moves to AGENTS.md `## This repository` with maintainer sign-off; `msi_session.rs`'s self-elevation folds into the helper. Delete `msi_batch.rs`'s PowerShell route (req. 11).
+1. Rebase #1080 (helper), which tracks RFC-0102's transition items for `msi_batch.rs` and `msi_session.rs`. Fix its P2s: unsafe exception moves to AGENTS.md `## This repository` with maintainer sign-off; `msi_session.rs`'s self-elevation folds into the helper. Delete `msi_batch.rs`'s PowerShell route (req. 11).
 2. `crates/native/src/winget.rs` (#565 step 9 first PR): find and verify `winget.exe`, availability with a reason, app → ID, exit code → D4 action, command lines (req. 12). Unit tests for the mapping and arguments.
 3. Helper runs the WinGet calls and the `msiexec` fallback; nightlies use the fallback route (req. 14, 17).
 4. UI: indeterminate progress and per-app results (req. 15).

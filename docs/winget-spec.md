@@ -91,10 +91,11 @@ The launcher's existing violations stay under RFC-0102's transition clause until
   - `elevationRequired` package installed through the elevated helper on a standard-user account with an admin's credentials;
   - a fallback copy downgrades to a published MSI older than the app's downgrade floor, and a WinGet-owned copy isn't offered that version.
 - The lint fails PdfCraft 0.23.0's MSI, fails a test MSI whose type-50 action runs PowerShell from its `Source` property with harmless arguments, and passes the fixed PdfCraft MSI.
-- `git grep -i 'powershell\.exe' -- crates/native/src ':!*tests*'` (non-test code that starts PowerShell) is empty on craft-launcher `main`.
+- `git grep -i 'powershell\.exe' -- crates/native/src ':!*tests*'` (non-test code that starts PowerShell) finds only `nightly_signing.rs` after plan step 5, and nothing after step 6 (the end state).
+- macOS `osascript` and Linux `pkexec` scripts are out of this Windows scope; they follow RFC-0102's open question 2.
 
 ## Risks to verify
 
 - SpecterShell may not take the user-scope entry or the custom switches; then D10 keeps the launcher on the fallback for that app.
 - winget-pkgs' validator with `elevationRequired`: #565 notes FilmCraft failed with and without it for another reason; confirm on the first manifest.
-- Static CRT (requirement Q6) changes binary size and needs each app's CI to pass on Windows.
+- Static CRT (#565 Q6) changes binary size and needs each app's CI to pass on Windows.
