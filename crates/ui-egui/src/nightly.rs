@@ -657,9 +657,20 @@ impl LauncherUi {
         let discovering = self.nightly.discovering(self.settings.nightly_enabled);
         let now = self.nightly.backend.as_ref().map_or(0, |backend| backend.now());
         let retry_allowed = self.nightly.statuses.values().all(|status| status.retry_at.is_none_or(|at| now >= at));
+        let mut updates = if discovering { self.nightly_updates(now) } else { Vec::new() };
+        let mut second_row = false;
         ui.horizontal(|ui| {
             // No column headers in the Nightly list, so Sort stays in both views.
             self.sort_picker(ui);
+            // What the right-hand group needs: the view button (36), 12 px, refresh (36) with
+            // Update all (104) joined to it, and Nightly settings. Where the rail has no room for
+            // it beside Sort, Nightly settings and Update all take a second row at the right, as
+            // Update all does on Apps (`views::toolbar_compact_row`); the view button and refresh
+            // stay.
+            let gap = ui.spacing().item_spacing.x;
+            let check = if discovering { 36.0 + if updates.is_empty() { 0.0 } else { 104.0 } + gap } else { 0.0 };
+            let needed = 36.0 + 12.0 + check + crate::widgets::button_width(ui, tl!("Nightly settings"), 0.0);
+            second_row = ui.available_width() < needed;
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 // Same place and spacing as on Apps (`views::toolbar_row`).
                 self.view_menu(ui);
@@ -673,25 +684,45 @@ impl LauncherUi {
                         if check.clicked() {
                             self.act(UiAction::NightlyCommand(Command::CheckForUpdates { force: true }));
                         }
-                        let updates = self.nightly_updates(now);
-                        if !updates.is_empty() {
+                        if !updates.is_empty() && !second_row {
                             ui.add_space(-crate::widgets::JOINED_OVERLAP);
-                            if crate::bar::update_all_button(ui, updates.len()).clicked() {
-                                for update in updates {
-                                    self.act(UiAction::NightlyCommand(update));
-                                }
-                            }
+                            self.nightly_update_all(ui, std::mem::take(&mut updates));
                         }
                     });
                 }
-                let label = tl!("Nightly settings");
-                let size = egui::vec2(crate::widgets::button_width(ui, label, 0.0), 36.0);
-                // The toolbar's hairline, as on Update all beside it (Jeremy, 05/12).
-                if crate::widgets::sized_button(ui, label, label, crate::widgets::Kind::Toolbar, size).clicked() {
-                    self.dialog = Some(crate::app::Dialog::Settings);
+                if !second_row {
+                    self.nightly_settings_button(ui);
                 }
             });
         });
+        if second_row {
+            ui.add_space(6.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                if !updates.is_empty() {
+                    self.nightly_update_all(ui, std::mem::take(&mut updates));
+                }
+                self.nightly_settings_button(ui);
+            });
+        }
+    }
+
+    /// The toolbar's Update all: one install per command in `updates` ([`Self::nightly_updates`]).
+    fn nightly_update_all(&mut self, ui: &mut Ui, updates: Vec<Command>) {
+        if crate::bar::update_all_button(ui, updates.len()).clicked() {
+            for update in updates {
+                self.act(UiAction::NightlyCommand(update));
+            }
+        }
+    }
+
+    /// The toolbar's way to the Nightly settings.
+    fn nightly_settings_button(&mut self, ui: &mut Ui) {
+        let label = tl!("Nightly settings");
+        let size = egui::vec2(crate::widgets::button_width(ui, label, 0.0), 36.0);
+        // The toolbar's hairline, as on Update all beside it (Jeremy, 05/12).
+        if crate::widgets::sized_button(ui, label, label, crate::widgets::Kind::Toolbar, size).clicked() {
+            self.dialog = Some(crate::app::Dialog::Settings);
+        }
     }
 
     /// One install command per installed Nightly copy with a newer build on offer and no job
@@ -1044,7 +1075,7 @@ impl LauncherUi {
         }
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Group, true, &name));
         let mut uninstall = false;
-        crate::widgets::context_menu_popup(&response, |ui| uninstall = self.nightly_menu_items(ui, entry));
+        crate::widgets::context_menu_popup(&response, false, |ui| uninstall = self.nightly_menu_items(ui, entry));
         // Removal needs its own confirmation, independent of opt-in or stable records; the
         // dialog gives focus back to the card whose menu opened it.
         if uninstall {
@@ -1192,8 +1223,15 @@ impl LauncherUi {
         let mut identity = part(ui, "identity", geometry.info, Layout::top_down(Align::Min));
         identity.spacing_mut().item_spacing.y = 8.0;
         identity.spacing_mut().interact_size.y = 0.0;
-        identity.horizontal_wrapped(|ui| {
-            crate::widgets::wordmark(ui, entry.app, geometry.name_size());
+        // One line always: a header that wrapped pushed the publisher's line down into the
+        // action row. The name is cut short to leave the badge its width.
+        identity.horizontal(|ui| {
+            let badge = if nightly_only { crate::widgets::badge_width(ui, tl!("Nightly only")) + ui.spacing().item_spacing.x } else { 0.0 };
+            let name = egui::vec2((ui.available_width() - badge).max(0.0), 0.0);
+            ui.allocate_ui_with_layout(name, Layout::left_to_right(Align::Center), |ui| {
+                let text = crate::widgets::wordmark_text(ui, entry.app, geometry.name_size(), true);
+                ui.add(egui::Label::new(text).selectable(false).truncate());
+            });
             if nightly_only {
                 crate::widgets::badge(ui, tl!("Nightly only"), tokens.accent_ink);
             }
@@ -1856,10 +1894,21 @@ mod layout_tests {
             let view = harness.get_by_role_and_label(egui::accesskit::Role::Button, "View").rect();
             // Laid out like Apps: Sort | ... | Nightly settings, refresh, view at the far edge.
             assert!(sort.right() <= settings.left(), "{width}: Sort stays left of the actions: {sort:?} / {settings:?}");
-            assert!(settings.right() <= check.left() && check.right() <= view.left(), "{width}: {settings:?} {check:?} {view:?}");
+            assert!(check.right() <= view.left(), "{width}: {check:?} {view:?}");
             assert!(view.right() <= width, "{width}: controls stay within the viewport: {view:?}");
-            for rect in [sort, settings, check] {
+            for rect in [sort, check] {
                 assert!((rect.center().y - view.center().y).abs() <= 1.0, "{width}: one toolbar row: {rect:?} / {view:?}");
+            }
+            // Nightly settings is on that row, left of refresh, wherever the row has room for it
+            // beside Sort and the lock joined to Sort. Where it has none, the button is on a row
+            // of its own below (`the_toolbar_takes_a_second_row_where_one_is_too_narrow`).
+            let lock = harness.get_by_label("Unlock card order").rect();
+            let on_the_row = (settings.center().y - view.center().y).abs() <= 1.0;
+            assert!(on_the_row || width < 1120.0, "{width}: a wide toolbar is one row: {settings:?} / {view:?}");
+            if on_the_row {
+                assert!(lock.right() <= settings.left() && settings.right() <= check.left(), "{width}: {lock:?} {settings:?} {check:?}");
+            } else {
+                assert!(settings.top() >= sort.bottom() && settings.right() <= view.right(), "{width}: a second row at the right: {settings:?}");
             }
             // No page title or intro: the channel warning now lives in Settings.
             assert!(
@@ -3477,6 +3526,67 @@ mod polish_tests {
                 }
             }
             assert!(shared > 0, "{width}: the page has rows of several cards: {tops:?}");
+        }
+    }
+
+    /// In a narrow window the toolbar takes a second row, so no control is cut off or drawn over
+    /// another, with Update all shown or not. A wide window keeps the one row.
+    #[test]
+    fn the_toolbar_takes_a_second_row_where_one_is_too_narrow() {
+        let update = || Card { installed: Some(Some(OLDER)), installable: Some(true), ..current() };
+        let controls = |harness: &Harness<'static, Option<LauncherUi>>| {
+            let mut rects: Vec<(String, egui::Rect)> = ["Check for updates", "Update all (1)", "Nightly settings", "Unlock card order"]
+                .into_iter()
+                .filter_map(|label| harness.query_by_label(label).map(|node| (label.to_string(), node.rect())))
+                .collect();
+            rects.extend(harness.query_all_by_role(egui::accesskit::Role::ComboBox).map(|node| ("Sort".to_string(), node.rect())));
+            rects
+        };
+        for (card, count) in [(current(), 4), (update(), 5)] {
+            let mut harness = page(320.0, ThemeChoice::Dark, card, Rc::default());
+            harness.run_steps(4);
+            let rects = controls(&harness);
+            assert_eq!(rects.len(), count, "{rects:?}");
+            for (i, (name, rect)) in rects.iter().enumerate() {
+                assert!(rect.left() >= 0.0 && rect.right() <= 320.0, "{name} is inside the window: {rect:?}");
+                for (other, taken) in &rects[i + 1..] {
+                    assert!(!rect.shrink(1.0).intersects(taken.shrink(1.0)), "{name} {rect:?} is clear of {other} {taken:?}");
+                }
+            }
+        }
+        let mut harness = page(1180.0, ThemeChoice::Dark, update(), Rc::default());
+        harness.run_steps(4);
+        let rects = controls(&harness);
+        assert!(rects.iter().all(|(_, rect)| (rect.center().y - rects[0].1.center().y).abs() <= 2.0), "one row when it fits: {rects:?}");
+    }
+
+    /// A "Nightly only" card's header stays on one line, so the publisher's line under it never
+    /// reaches the buttons, on the smallest card in a narrow window too.
+    #[test]
+    fn a_nightly_only_cards_header_keeps_the_publisher_line_clear_of_the_buttons() {
+        let mut harness = page(320.0, ThemeChoice::Dark, current(), Rc::default());
+        {
+            let state = harness.state_mut().as_mut().unwrap();
+            state.settings.icon_size = crate::settings::IconSize::Small;
+            state.settings.compact_density = true;
+            for entry in &mut state.entries {
+                entry.detected = true;
+                entry.installed = None;
+                entry.latest = Some(LatestRelease::None);
+            }
+        }
+        harness.run_steps(5);
+        let badges: Vec<_> = harness.query_all_by_label("Nightly only").map(|node| node.rect()).collect();
+        assert!(!badges.is_empty(), "the page shows Nightly-only apps");
+        let bylines: Vec<_> = harness.query_all_by_label_contains("By ").map(|node| node.rect()).collect();
+        let buttons: Vec<_> =
+            ["Open", "Install"].into_iter().flat_map(|label| harness.query_all_by_label(label).map(|node| node.rect()).collect::<Vec<_>>()).collect();
+        for badge in badges {
+            assert!(badge.right() <= 320.0, "the badge is inside the window: {badge:?}");
+            // The card's own publisher line and buttons: the first of each below the badge.
+            let below = |rects: &[egui::Rect]| rects.iter().copied().filter(|r| r.top() > badge.top()).min_by(|a, b| a.top().total_cmp(&b.top()));
+            let (Some(byline), Some(button)) = (below(&bylines), below(&buttons)) else { panic!("a card has a publisher line and a button") };
+            assert!(byline.bottom() <= button.top() + 0.5, "publisher line {byline:?} is above the buttons {button:?}");
         }
     }
 

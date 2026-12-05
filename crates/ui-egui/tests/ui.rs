@@ -7632,6 +7632,35 @@ fn dragging_a_card_by_its_mark_reorders_it_and_escape_puts_the_order_and_sort_ba
     assert_eq!(h.state().as_ref().unwrap().settings.sort, SortKey::Custom);
 }
 
+/// A drag whose button comes up on another page has ended: back on Apps, the card under the
+/// pointer keeps its place.
+#[test]
+fn a_card_drag_released_on_another_page_moves_nothing_on_the_way_back() {
+    use artcraft_launcher_ui_egui::Page;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    unlock_card_order(&mut h);
+    h.run_steps(6);
+    let before = h.state().as_ref().unwrap().visible_ids_for_test();
+    let marks = drag_marks(&h);
+    let (from, to) = (marks[0].center(), marks[1].center());
+    h.hover_at(from);
+    h.run_steps(2);
+    h.drag_at(from);
+    h.run_steps(2);
+    h.hover_at(from + egui::vec2(8.0, 0.0));
+    h.run_steps(2);
+    h.state_mut().as_mut().unwrap().set_page(Page::Fonts);
+    h.run_steps(2);
+    h.hover_at(to);
+    h.drop_at(to);
+    h.run_steps(2);
+    h.state_mut().as_mut().unwrap().set_page(Page::Apps);
+    // The pointer is over the next card's slot when the page comes back.
+    h.hover_at(to);
+    h.run_steps(4);
+    assert_eq!(h.state().as_ref().unwrap().visible_ids_for_test(), before, "the released drag moved no card");
+}
+
 /// A right-click on an Apps card opens the same menu as its "…" button, and does not open the
 /// app's details.
 #[test]

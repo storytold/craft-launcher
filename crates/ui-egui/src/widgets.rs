@@ -462,11 +462,19 @@ pub fn hud_link(ui: &mut Ui, text: &str, url: &str) -> Response {
     resp
 }
 
+/// The room a [`badge`] gives its text, left and right together.
+const BADGE_PAD_X: f32 = 12.0;
+
+/// How wide [`badge`] draws `text`, for a row that must leave it room.
+pub fn badge_width(ui: &Ui, text: &str) -> f32 {
+    caps(ui, text, 10.0, theme::mono(), 1.0, Color32::PLACEHOLDER).size().x + BADGE_PAD_X
+}
+
 /// A small square status badge: 10 px mono on the sunken surface, in `color`.
 pub fn badge(ui: &mut Ui, text: &str, color: Color32) -> Response {
     let t = Tokens::get(ui.ctx());
     let galley = caps(ui, text, 10.0, theme::mono(), 1.0, color);
-    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 12.0, 20.0), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + BADGE_PAD_X, 20.0), Sense::hover());
     ui.painter().rect(rect, CornerRadius::ZERO, t.sunken, t.hairline(), egui::StrokeKind::Inside);
     paint_centred(ui, rect, galley, color);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
@@ -923,7 +931,7 @@ fn glyph_shapes(rect: Rect, glyph: Glyph, color: Color32) -> Vec<egui::Shape> {
         }
         Glyph::Pin | Glyph::PinFilled => {
             // Tabler's MIT-licensed pin, from the shared UI icon set (see ATTRIBUTION.md).
-            // Keep its 24-unit geometry and round caps/joins; the control marks selection.
+            // Keep its 24-unit geometry and round caps/joins.
             let scale = 16.0 / 24.0;
             let point = |x: f32, y: f32| m + vec2(x - 12.0, y - 12.0) * scale;
             let stroke = Stroke::new(2.0 * scale, color);
@@ -941,7 +949,14 @@ fn glyph_shapes(rect: Rect, glyph: Glyph, color: Color32) -> Vec<egui::Shape> {
                 vec![point(9.0, 15.0), point(4.5, 19.5)],
                 vec![point(14.5, 4.0), point(20.0, 9.5)],
             ];
-            let mut shapes = Vec::with_capacity(15);
+            let mut shapes = Vec::with_capacity(17);
+            if glyph == Glyph::PinFilled {
+                // The pinned state by shape, not only by colour: the head is solid. Fill is
+                // convex-only and the head's outline is not, so it is filled as its neck and body.
+                let [head, ..] = &paths;
+                shapes.push(egui::Shape::convex_polygon(vec![head[0], head[1], head[6], head[7]], color, Stroke::NONE));
+                shapes.push(egui::Shape::convex_polygon(head[1..7].to_vec(), color, Stroke::NONE));
+            }
             for path in paths {
                 shapes.extend(path.iter().map(|&center| egui::Shape::circle_filled(center, stroke.width / 2.0, color)));
                 shapes.push(egui::Shape::line(path, stroke));
@@ -968,7 +983,7 @@ pub fn glyph_button(ui: &mut Ui, glyph: Glyph, tip: &str) -> Response {
     resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// Tabler pin toggle: accent ink and border mark the pinned state.
+/// Tabler pin toggle: a solid pin head marks the pinned state, with accent ink and border.
 pub fn pin_button(ui: &mut Ui, pinned: bool, tip: &str) -> Response {
     let t = Tokens::get(ui.ctx());
     let (rect, resp) = ui.allocate_exact_size(vec2(theme::CONTROL_H, theme::CONTROL_H), Sense::click());
@@ -1050,16 +1065,19 @@ pub fn menu_popup<R>(button: &Response, add_contents: impl FnOnce(&mut Ui) -> R)
 
 /// The same menu without a button: it opens where `target` is right-clicked, or at its top-left
 /// corner on Shift+F10 while `target` has keyboard focus, so a pointer is never required.
-/// `target` needs a click sense.
-pub fn context_menu_popup<R>(target: &Response, add_contents: impl FnOnce(&mut Ui) -> R) {
+/// `target` needs a click sense. With `primary`, a click or Enter on `target` opens and closes
+/// the menu too: for a target that is a button with nothing else to do.
+pub fn context_menu_popup<R>(target: &Response, primary: bool, add_contents: impl FnOnce(&mut Ui) -> R) {
     let ctx = &target.ctx;
     let at_id = egui::Popup::default_response_id(target).with("at");
     let keyboard = target.has_focus() && ctx.input(|i| i.modifiers.shift && i.key_pressed(egui::Key::F10));
-    let open = if target.secondary_clicked() || keyboard {
-        let pointer = target.interact_pointer_pos().filter(|_| !keyboard);
+    let primary = primary && target.clicked();
+    let open = if target.secondary_clicked() || keyboard || primary {
+        // Enter counts as a click with the pointer anywhere: only a pointer on the target places the menu.
+        let pointer = target.interact_pointer_pos().filter(|at| !keyboard && target.rect.contains(*at));
         let at = pointer.unwrap_or(target.rect.left_top() + vec2(16.0, 16.0));
         ctx.data_mut(|d| d.insert_temp(at_id, at));
-        Some(egui::SetOpenCommand::Bool(true))
+        Some(if primary { egui::SetOpenCommand::Toggle } else { egui::SetOpenCommand::Bool(true) })
     } else {
         None
     };

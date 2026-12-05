@@ -1158,12 +1158,10 @@ impl LauncherUi {
                 self.pin_drop_target(ui, id, slot, viewport, PinDropAxis::Horizontal);
                 self.order_drop_target(ui, id, slot, viewport);
                 let place = self.card_place(ui, id, slot);
-                if place.own_ui() {
-                    let mut own = crate::card_order::card_ui(ui, id, &place);
-                    self.card(&mut own, id, place.rect, layout.icon);
-                } else {
-                    self.card(ui, id, place.rect, layout.icon);
-                }
+                // Always the card's own `Ui`, as on Nightly: its scope names the card's click,
+                // focus and menu, which must stay the same when a slide starts or ends.
+                let mut own = crate::card_order::card_ui(ui, id, &place);
+                self.card(&mut own, id, place.rect, layout.icon);
             }
             if rows.peek().is_none() && bridge && row.len() < cols {
                 let min = area.min + vec2(row.len() as f32 * (card_w + layout.gap), 0.0);
@@ -1221,9 +1219,10 @@ impl LauncherUi {
             self.detail_catalog_navigation = false;
             self.detail = Some(id.to_string());
         }
-        // As for the "…" button: no menu while a download runs or waits.
+        // As for the "…" button: no menu while a download runs or waits. A card without details
+        // is a button named for the menu, so a click or Enter on it opens the menu as well.
         if entry.job.is_none() && entry.paused.is_none() {
-            widgets::context_menu_popup(&open, |ui| self.menu_items(ui, &entry, &status, true, true));
+            widgets::context_menu_popup(&open, !has_details, |ui| self.menu_items(ui, &entry, &status, true, true));
         }
         let hover_time = if self.reduce_motion { 0.0 } else { ui.style().animation_time };
         let hover = ui.ctx().animate_bool_with_time(ui.scope_id().with(("card-hover", id)), ui.rect_contains_pointer(rect), hover_time);
@@ -1352,7 +1351,7 @@ impl LauncherUi {
                     let gap = actions.spacing().item_spacing.x;
                     let icon_w = if icon.is_some() { 12.0 + gap } else { 0.0 };
                     let text_w = actions.painter().layout_no_wrap(text.clone(), egui::FontId::proportional(12.0), t.muted).size().x.ceil();
-                    let least = widgets::button_width(&actions, tl!("Install"), 80.0);
+                    let least = self.primary_least_width(&actions, &entry, &status);
                     let info = vec2((icon_w + text_w).min((actions.available_width() - gap - least).floor().max(0.0)), action_h);
                     actions.allocate_ui_with_layout(info, egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.set_min_size(info);
@@ -2017,6 +2016,28 @@ impl LauncherUi {
         true
     }
 
+    /// "Download for Windows": the main button where the launcher only links to the download.
+    fn download_label(&self) -> String {
+        match self.platform {
+            Some(p) => fmt(tl!("Download for {os}"), &[("os", p.os.label())]),
+            None => tl!("Download").into(),
+        }
+    }
+
+    /// The least width of the main button [`Self::primary_button`] draws on a card not yet
+    /// installed: the width of the label it will show, which is often longer than "Install". The
+    /// card's download text is cut short to leave this much, so the button stays inside the card.
+    fn primary_least_width(&self, ui: &Ui, entry: &AppEntry, status: &AppStatus) -> f32 {
+        let label = match self.primary_action(entry, status) {
+            Primary::SelectedVersion { tag, .. } => fmt(tl!("Install version {version}"), &[("version", &tag)]),
+            Primary::Download(_) => self.download_label(),
+            Primary::Unavailable(label) => label.to_string(),
+            Primary::Retry(label, _) | Primary::Update(label) => label,
+            Primary::Install | Primary::Open => tl!("Install").to_string(),
+        };
+        widgets::button_width(ui, &label, 80.0)
+    }
+
     /// What the main button does: open, install/update, retry, plain download, or nothing.
     fn primary_button(&mut self, ui: &mut Ui, entry: &AppEntry, id: &str, status: &AppStatus, main_w: f32, place: Place) {
         match self.primary_action(entry, status) {
@@ -2049,10 +2070,7 @@ impl LauncherUi {
                 }
             }
             Primary::Download(url) => {
-                let label = match self.platform {
-                    Some(p) => fmt(tl!("Download for {os}"), &[("os", p.os.label())]),
-                    None => tl!("Download").into(),
-                };
+                let label = self.download_label();
                 if self.size_hint(widgets::button(ui, &label, Kind::Primary, main_w), entry).clicked() {
                     widgets::open_external_link(ui.ctx(), &url);
                 }

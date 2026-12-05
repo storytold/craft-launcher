@@ -366,7 +366,14 @@ impl LauncherUi {
 
     /// Escape during a drag puts back the order and the sort the drag started from. Runs before
     /// the page's cards are drawn.
+    ///
+    /// A drag whose button came up while its page was not drawn (another page was opened in
+    /// mid-drag) ended there, so it is dropped here before any slot can take a drop from it. The
+    /// frame of a release on this page still has `primary_released`, so that drop works as before.
     pub(crate) fn order_drag_escape(&mut self, ui: &Ui) {
+        if ui.input(|i| !i.pointer.primary_down() && !i.pointer.primary_released()) {
+            self.order_dragging = None;
+        }
         if self.order_dragging.is_some()
             && ui.input(|i| i.key_pressed(egui::Key::Escape))
             && let Some(drag) = self.order_dragging.take()
