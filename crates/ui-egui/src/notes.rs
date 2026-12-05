@@ -203,10 +203,24 @@ fn comment_start(text: &str) -> Option<usize> {
         if tail.starts_with("<!--") {
             return Some(start);
         }
-        let ticks = tail.bytes().take_while(|b| *b == b'`').count();
-        // A code span ends at the next run of as many backticks. Without one the marks are text.
-        let span = tail.get(..ticks).zip(tail.get(ticks..)).and_then(|(fence, body)| body.find(fence)).map(|close| ticks + close + ticks);
-        at = start + if ticks == 0 { 1 } else { span.unwrap_or(ticks) };
+        let ticks = fence_marks(tail);
+        // Without a closing run the marks are text, and the search goes on after them.
+        at = start + if ticks == 0 { 1 } else { ticks + tail.get(ticks..).and_then(|body| code_span_end(body, ticks)).unwrap_or(0) };
+    }
+    None
+}
+
+/// Where the code span that `ticks` backticks opened ends in `body`: just past the next run of
+/// exactly that many backticks. A longer or shorter run is part of the code, not its end.
+fn code_span_end(body: &str, ticks: usize) -> Option<usize> {
+    let mut at = 0;
+    while let Some(found) = body.get(at..)?.find('`') {
+        let start = at + found;
+        let run = fence_marks(body.get(start..)?);
+        if run == ticks {
+            return Some(start + run);
+        }
+        at = start + run;
     }
     None
 }
@@ -328,6 +342,8 @@ mod tests {
             )),
             vec![Line::Bullet("Show `<!--` literally", None), Line::Bullet("next `a`", None)]
         );
+        // Only a run of as many backticks closes a code span: none of these three runs has a partner.
+        assert_eq!(blocks(&rows("- ``x``` <!-- internal --> `")), vec![Line::Bullet("``x``` `", None)]);
         // Inside a code block a comment is code.
         assert_eq!(blocks(&rows("```\n<!-- kept -->\n```")), vec![Line::Code("<!-- kept -->")]);
     }
