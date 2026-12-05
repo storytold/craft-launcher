@@ -54,8 +54,9 @@ pub fn disabled_by_policy() -> bool {
 pub enum Operation {
     Install,
     Upgrade,
-    /// Go back to this older version: uninstall, then install it. WinGet's install and upgrade never
-    /// move an installed package to an older version. Never `--force`, never unpinned (D2).
+    /// Go back to this older version: check the source has it, uninstall, then install it. WinGet's
+    /// install and upgrade never move an installed package to an older version. Never `--force`,
+    /// never unpinned (D2).
     Downgrade(String),
 }
 
@@ -73,7 +74,8 @@ pub struct BadArgument(pub String);
 
 /// The `winget.exe` command lines for one app, by exact ID (D1), from the community source only,
 /// with no dependencies and no prompts. They run in order, and a failure skips the rest: one call,
-/// or for a downgrade an uninstall and then an install of the older version.
+/// or for a downgrade a `show` of the older version (so nothing is removed when the source lacks
+/// it), an uninstall, and an install of that version.
 pub fn commands(id: &str, operation: &Operation, scope: Scope) -> Result<Vec<Vec<String>>, BadArgument> {
     let package = [
         "--id",
@@ -101,11 +103,15 @@ pub fn commands(id: &str, operation: &Operation, scope: Scope) -> Result<Vec<Vec
         Operation::Upgrade => vec![install("upgrade", None)],
         Operation::Downgrade(version) => {
             let version = plain(version)?;
-            // `uninstall` takes neither `--skip-dependencies` nor `--accept-package-agreements`.
+            // `show` and `uninstall` take neither `--skip-dependencies` nor
+            // `--accept-package-agreements`, and `show` has no `--silent`.
+            let mut show = vec!["show"];
+            show.extend(package);
+            show.extend(["--version", version, "--accept-source-agreements"]);
             let mut uninstall = vec!["uninstall"];
             uninstall.extend(package);
             uninstall.extend(["--silent", "--accept-source-agreements"]);
-            vec![owned(uninstall), install("install", Some(version))]
+            vec![owned(show), owned(uninstall), install("install", Some(version))]
         }
     })
 }
@@ -187,12 +193,16 @@ mod tests {
     }
 
     #[test]
-    fn downgrade_uninstalls_then_installs_the_version_and_never_forces() {
+    fn downgrade_checks_the_version_then_uninstalls_and_installs_it_without_forcing() {
         let lines = commands("ArtCraft.PdfCraft", &Operation::Downgrade("0.22.0".into()), Scope::Machine).unwrap_or_default();
         let verbs: Vec<_> = lines.iter().filter_map(|l| l.first().map(String::as_str)).collect();
-        assert_eq!(verbs, ["uninstall", "install"], "{lines:?}");
-        assert!(lines[1].windows(2).any(|w| w == ["--version", "0.22.0"]), "{lines:?}");
-        assert!(!lines[0].iter().any(|a| a == "--skip-dependencies" || a == "--accept-package-agreements"), "{lines:?}");
+        assert_eq!(verbs, ["show", "uninstall", "install"], "{lines:?}");
+        for checked in [&lines[0], &lines[2]] {
+            assert!(checked.windows(2).any(|w| w == ["--version", "0.22.0"]), "{lines:?}");
+        }
+        for not_install in &lines[..2] {
+            assert!(!not_install.iter().any(|a| a == "--skip-dependencies" || a == "--accept-package-agreements"), "{lines:?}");
+        }
         for line in &lines {
             assert!(line.windows(2).any(|w| w == ["--id", "ArtCraft.PdfCraft"]) && line.contains(&"--exact".to_owned()));
             assert!(!line.iter().any(|a| a == "--force" || a.contains("pin")), "{line:?}");
