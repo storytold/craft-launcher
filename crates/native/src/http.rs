@@ -994,7 +994,7 @@ fn host(url: &str) -> &str {
 /// resolution, no route, a refused connection, a dropped handshake, nothing within the timeout.
 /// Kept next to the errors it describes so the two can't drift apart. (`Http::attempt`'s
 /// "couldn't connect" is deliberately outside it: that one never leaves the download loop.)
-const UNREACHABLE: &str = "couldn't reach";
+pub(crate) const UNREACHABLE: &str = "couldn't reach";
 
 /// Whether one of this module's GETs ended without the host completing an answer, as opposed to
 /// answering with something unwelcome (an HTTP status, a body that couldn't be read). A caller

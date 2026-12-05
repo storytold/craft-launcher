@@ -302,6 +302,7 @@ filter	Installed	Installées
 
 # Plural forms for French (one|other)
 @plural	{n} app|{n} apps	{n} application|{n} applications
+@plural	{count} download|{count} downloads	{count} téléchargement|{count} téléchargements
 @plural	{n} min ago|{n} min ago	il y a {n} min|il y a {n} min
 @plural	{n} h ago|{n} h ago	il y a {n} h|il y a {n} h
 @plural	{n} day ago|{n} days ago	il y a {n} jour|il y a {n} jours
@@ -705,6 +706,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio de vinyle, pochoirs et d
 	Files saved by a newer version may not open in an older one.	Files saved by a newer version may not open in an older one.
 	Pause	Pause
 	Downloading {name} {version}	Downloading {name} {version}
+	Nightly settings	Réglages des versions nightly
+	Build {id}	Version {id}
 	Installed with	Installed with
 	Pinned to {version}	Pinned to {version}
 	Location	Location

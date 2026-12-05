@@ -30,12 +30,16 @@ impl CatalogLayout {
         Self { rail: (viewport - 2.0 * padding).clamp(1.0, 2880.0), gap, icon, density }
     }
 
-    /// Use the space inside the scroll area, which may reserve room for a scrollbar.
+    /// Use the space inside the scroll area, which may reserve room for a scrollbar. Apps and Nightly
+    /// share this rule. The minimums are 50 px wider than the first design so a Nightly card's build
+    /// line ("Update available · Build e3feeac · Dec 4, 2026") fits beside its buttons; at awkward
+    /// widths the grid drops a column rather than cutting that line short, and the Apps grid follows
+    /// suit so both pages line up (Jeremy, 04/12).
     pub fn columns(&self, available: f32) -> (usize, f32) {
         let (minimum, limit) = match self.density {
-            IconSize::Small => (312.0, 7),
-            IconSize::Medium => (360.0, 6),
-            IconSize::Large => (420.0, 5),
+            IconSize::Small => (362.0, 7),
+            IconSize::Medium => (410.0, 6),
+            IconSize::Large => (470.0, 5),
         };
         let n = (((available + self.gap) / (minimum + self.gap)).floor() as usize).clamp(1, limit);
         (n, (available - (n - 1) as f32 * self.gap) / n as f32)
@@ -45,6 +49,22 @@ impl CatalogLayout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cards_leave_room_for_the_nightly_build_line() {
+        // Apps and Nightly share `columns`, so this guards both grids at Jeremy's window (04/12).
+        for density in [IconSize::Small, IconSize::Medium, IconSize::Large] {
+            let layout = CatalogLayout::new(1700.0, density);
+            for available in (360..=2880).step_by(7).map(|w| w as f32) {
+                let (n, width) = layout.columns(available);
+                if n > 1 {
+                    assert!(width >= 362.0, "room for the build line beside the buttons: {available} {n} {width}");
+                }
+            }
+        }
+        let (columns, _) = CatalogLayout::new(1700.0, IconSize::Small).columns(1620.0);
+        assert_eq!(columns, 4, "the 4-column grid Jeremy approved at his window size");
+    }
     #[test]
     fn catalogue_matches_design_viewports() {
         use IconSize::*;
@@ -52,11 +72,11 @@ mod tests {
             (320.0, Medium, 288.0, 16.0, 1, 288.0, 52.0),
             (390.0, Medium, 358.0, 16.0, 1, 358.0, 56.0),
             (440.0, Large, 408.0, 16.0, 1, 408.0, 64.0),
-            (834.0, Medium, 786.0, 20.0, 2, 383.0, 76.0),
-            (1440.0, Small, 1360.0, 20.0, 4, 325.0, 52.0),
+            (834.0, Medium, 786.0, 20.0, 1, 786.0, 76.0),
+            (1440.0, Small, 1360.0, 20.0, 3, 440.0, 52.0),
             (1440.0, Medium, 1360.0, 20.0, 3, 440.0, 76.0),
-            (1440.0, Large, 1360.0, 20.0, 3, 440.0, 106.0),
-            (2560.0, Medium, 2480.0, 20.0, 6, 396.7, 76.0),
+            (1440.0, Large, 1360.0, 20.0, 2, 670.0, 106.0),
+            (2560.0, Medium, 2480.0, 20.0, 5, 480.0, 76.0),
             (3840.0, Small, 2880.0, 24.0, 7, 390.9, 52.0),
             (3840.0, Medium, 2880.0, 24.0, 6, 460.0, 76.0),
             (7680.0, Large, 2880.0, 24.0, 5, 556.8, 106.0),

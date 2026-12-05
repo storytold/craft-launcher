@@ -307,6 +307,7 @@ filter	Installed	Instaladas
 	Pictures couldn't be loaded. Reopen this page to try again.	No se pudieron cargar las imágenes. Vuelve a abrir esta página para intentarlo de nuevo.
 	{name} details	Detalles de {name}
 @plural	{n} app|{n} apps	{n} aplicación|{n} aplicaciones
+@plural	{count} download|{count} downloads	{count} descarga|{count} descargas
 @plural	{n} min ago|{n} min ago	hace {n} min|hace {n} min
 @plural	{n} h ago|{n} h ago	hace {n} h|hace {n} h
 @plural	{n} day ago|{n} days ago	hace {n} día|hace {n} días
@@ -688,6 +689,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Estudio de vinilo, plantillas y
 	Files saved by a newer version may not open in an older one.	Files saved by a newer version may not open in an older one.
 	Pause	Pause
 	Downloading {name} {version}	Downloading {name} {version}
+	Nightly settings	Ajustes de compilaciones nocturnas
+	Build {id}	Compilación {id}
 	Installed with	Installed with
 	Pinned to {version}	Pinned to {version}
 	Location	Location

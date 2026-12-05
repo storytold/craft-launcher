@@ -3199,49 +3199,57 @@ fn card_identity_leaves_room_for_the_byline_and_table_text_centres_on_the_icon()
 
 #[test]
 fn every_table_column_sorts_both_ways() {
+    use artcraft_launcher_ui_egui::settings::SortKey;
     let (mut h, _) = harness(ViewMode::Table, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1800.0, 1400.0));
     h.run_steps(6);
-    // The unified catalog table has a Version column (legacy Status/Latest headers are retired).
     assert!(h.query_by_label("Latest").is_none());
     assert!(h.query_by_label("Status").is_none());
-    assert_eq!(h.query_all_by_label("Installed").count(), 0);
-    assert_eq!(h.query_all_by_label("Not installed").count(), 0);
-    h.get_by_label("Version");
+    assert!(h.query_by_label("Installed").is_none());
+    assert!(h.query_by_label("Not installed").is_none());
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort").is_none());
+    for (label, key) in [("App", SortKey::Name), ("Description", SortKey::Description), ("Publisher", SortKey::Publisher)] {
+        h.get_by_role_and_label(egui::accesskit::Role::Button, label).click();
+        h.run_steps(4);
+        let ids = h.state().as_ref().unwrap().visible_ids_for_test();
+        let mut expected = SUITE.iter().filter(|a| ids.contains(&a.id)).collect::<Vec<_>>();
+        let value = |app: &artcraft_launcher_core::CraftApp| match key {
+            SortKey::Name => app.name,
+            SortKey::Description => app.tagline,
+            SortKey::Publisher => app.publisher,
+            _ => unreachable!(),
+        };
+        expected.sort_by_key(|a| value(a));
+        assert_eq!(ids, expected.iter().map(|a| a.id).collect::<Vec<_>>(), "{label}: ascending rows");
+        assert_eq!(h.get_by_label(label).value().as_deref(), Some("Ascending"));
+        h.get_by_label(label).focus();
+        h.run_steps(2);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(4);
+        expected = SUITE.iter().filter(|a| ids.contains(&a.id)).collect();
+        expected.sort_by_key(|a| std::cmp::Reverse(value(a)));
+        assert_eq!(
+            h.state().as_ref().unwrap().visible_ids_for_test(),
+            expected.iter().map(|a| a.id).collect::<Vec<_>>(),
+            "{label}: keyboard reverses rows"
+        );
+        assert_eq!(h.get_by_label(label).value().as_deref(), Some("Descending"));
+    }
+    h.get_by_label("Version").click();
+    h.run_steps(4);
+    assert_eq!(&h.state().as_ref().unwrap().visible_ids_for_test()[..4], ["effectcraft", "photocraft", "lightcraft", "wordcraft"]);
+    h.get_by_label("Version").click();
+    h.run_steps(4);
+    assert_eq!(&h.state().as_ref().unwrap().visible_ids_for_test()[..4], ["wordcraft", "lightcraft", "photocraft", "effectcraft"]);
     h.get_by_label("0.4.0");
     h.get_by_label("0.3.0");
     h.get_by_label("0.4.1 → 0.5.0");
     h.get_by_label("0.5.0 → 0.6.0");
-    snapshot(&mut h, "table-sorted-status");
-    // Name (A–Z) then Name (Z–A) reorders the entire unified list.
-    let available = |h: &Harness<'_, Option<LauncherUi>>| {
-        let split = h.get_by_label("App").rect().bottom();
-        let names: Vec<&str> = SUITE.iter().map(|a| a.name).collect();
-        let mut found: Vec<(f32, String)> = h
-            .query_all(egui_kittest::kittest::by())
-            .filter_map(|n| {
-                let node = n.accesskit_node();
-                let label = node.label().or_else(|| node.value())?;
-                (n.rect().top() > split && names.contains(&label.as_str())).then(|| (n.rect().top(), label))
-            })
-            .collect();
-        found.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut out: Vec<String> = found.into_iter().map(|(_, l)| l).collect();
-        out.dedup();
-        out
-    };
-    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort").click();
-    h.run_steps(3);
-    h.get_by_label("Name (A–Z)").click();
+    h.state_mut().as_mut().unwrap().settings.pin_app("vectorcraft");
     h.run_steps(4);
-    let asc = available(&h);
-    assert!(asc.len() >= 2 && asc.windows(2).all(|w| w[0] <= w[1]), "{asc:?}");
-    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Name (A–Z), Sort").click();
-    h.run_steps(3);
-    h.get_by_label("Name (Z–A)").click();
+    h.get_by_label("Version").click();
     h.run_steps(4);
-    let desc = available(&h);
-    assert!(desc.len() >= 2 && desc.windows(2).all(|w| w[0] >= w[1]), "{desc:?}");
-    assert_ne!(asc.first(), desc.first(), "{asc:?} vs {desc:?}");
+    assert_eq!(h.state().as_ref().unwrap().visible_ids_for_test()[0], "vectorcraft", "pins retain their own order above sorted rows");
 }
 
 /// The first close to the tray is explained once, by a system notification (#45, #215).
@@ -4483,17 +4491,41 @@ fn the_card_menu_rows_touch_and_its_rules_run_full_width() {
 }
 
 #[test]
-fn the_wide_sort_sits_beside_the_origin_tabs_in_both_views() {
+fn card_sort_sits_beside_the_origin_tabs_and_table_sort_is_in_the_headers() {
     for view in [ViewMode::Grid, ViewMode::Table] {
         let (mut h, _) = harness(view, egui::Theme::Dark, true);
         h.set_size(egui::vec2(1600.0, 900.0));
         h.run_steps(8);
         let community = h.get_by_label("Community").rect();
         let sorts: Vec<egui::Rect> = h.query_all_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort").map(|n| n.rect()).collect();
+        if view == ViewMode::Table {
+            assert!(sorts.is_empty(), "table sorting is in its headers");
+            h.get_by_role_and_label(egui::accesskit::Role::Button, "App");
+            h.get_by_role_and_label(egui::accesskit::Role::Button, "Version");
+            continue;
+        }
         assert_eq!(sorts.len(), 1, "{view:?}: one sort control");
         let sort = sorts[0];
         assert!((sort.center().y - community.center().y).abs() < 2.0, "{view:?}: sort shares the tabs' row: {sort:?} vs {community:?}");
         assert!(sort.left() >= community.right(), "{view:?}: sort follows the tabs");
+    }
+}
+
+#[test]
+fn a_wide_toolbar_with_hidden_apps_has_only_one_sort_and_update_all() {
+    for view in [ViewMode::Grid, ViewMode::Table] {
+        let (mut h, _) = harness(view, egui::Theme::Dark, true);
+        h.set_size(egui::vec2(1220.0, 900.0));
+        h.run_steps(8);
+        h.state_mut().as_mut().unwrap().settings.hidden.insert("deckcraft".into());
+        h.run_steps(4);
+        h.get_by_label("Hidden Apps 1");
+        assert_eq!(
+            h.query_all_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort").count(),
+            usize::from(view == ViewMode::Grid),
+            "{view:?}: the table uses headers"
+        );
+        assert_eq!(h.query_all_by_label("Update all (2)").count(), 1, "{view:?}: one update all button");
     }
 }
 
@@ -4538,7 +4570,7 @@ fn the_narrow_catalog_table_scrolls_sideways_under_its_fixed_toolbar() {
     let (mut h, _) = harness(ViewMode::Table, egui::Theme::Dark, true);
     h.set_size(egui::vec2(560.0, 900.0));
     h.run_steps(8);
-    let status = h.get_by_role_and_label(egui::accesskit::Role::Label, "Version").rect();
+    let status = h.get_by_role_and_label(egui::accesskit::Role::Button, "Version").rect();
     let refresh = h.get_by_label("Check for updates").rect();
     h.event(egui::Event::PointerMoved(egui::pos2(300.0, 400.0)));
     h.event(egui::Event::MouseWheel {
@@ -4549,7 +4581,7 @@ fn the_narrow_catalog_table_scrolls_sideways_under_its_fixed_toolbar() {
         modifiers: egui::Modifiers::NONE,
     });
     h.run_steps(30);
-    let moved = h.get_by_role_and_label(egui::accesskit::Role::Label, "Version").rect();
+    let moved = h.get_by_role_and_label(egui::accesskit::Role::Button, "Version").rect();
     assert!(moved.left() < status.left() - 20.0, "the table follows the horizontal scroll: {status:?} -> {moved:?}");
     assert_eq!(h.get_by_label("Check for updates").rect(), refresh, "the toolbar stays fixed");
 }
@@ -4792,20 +4824,6 @@ fn the_wide_details_bar_folds_to_one_row_of_plain_buttons() {
     dialog.get_by_role_and_label(egui::accesskit::Role::Button, "Pause").click();
     h.run_steps(2);
     assert!(sent.borrow().iter().any(|c| matches!(c, Command::Pause { app } if app == "photocraft")), "Pause pauses the download");
-}
-
-#[test]
-fn a_wide_toolbar_with_hidden_apps_has_only_one_sort_and_update_all() {
-    for view in [ViewMode::Grid, ViewMode::Table] {
-        let (mut h, _) = harness(view, egui::Theme::Dark, true);
-        h.set_size(egui::vec2(1220.0, 900.0));
-        h.run_steps(8);
-        h.state_mut().as_mut().unwrap().settings.hidden.insert("deckcraft".into());
-        h.run_steps(4);
-        h.get_by_label("Hidden Apps 1");
-        assert_eq!(h.query_all_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort").count(), 1, "{view:?}: one sort control");
-        assert_eq!(h.query_all_by_label("Update all (2)").count(), 1, "{view:?}: one update all button");
-    }
 }
 
 /// The first tile of PhotoCraft's Gallery tab, by its accessible name.
@@ -5946,15 +5964,19 @@ fn the_sort_offers_name_both_ways_recently_updated_and_frequently_used() {
 #[test]
 /// The Sort button names the visible order before "Sort", with the order also as its value. "Not installed" and
 /// "Installed" put that group first, in one list with no section headings, in the grid and the
-/// wide table alike (Jeremy, 03/12).
+/// table alike. Only card views show the Sort picker; saved table orders still apply.
 fn the_sort_puts_either_group_first_in_one_list() {
     use artcraft_launcher_ui_egui::settings::SortKey;
     for view in [ViewMode::Grid, ViewMode::Table] {
         let (mut h, _) = harness(view, egui::Theme::Dark, true);
         h.set_size(egui::vec2(1600.0, 1400.0));
         h.run_steps(6);
-        let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort");
-        assert_eq!(sort.value().as_deref(), Some("Installed"), "{view:?}: the order is the value, Installed until one is chosen");
+        if view == ViewMode::Grid {
+            let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort");
+            assert_eq!(sort.value().as_deref(), Some("Installed"), "{view:?}: the order is the value, Installed until one is chosen");
+        } else {
+            assert!(h.query_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort").is_none());
+        }
         let ui = h.state().as_ref().unwrap();
         let first = ui.visible_ids_for_test()[0];
         assert!(ui.is_installed_for_test(first), "{view:?}: and the list follows it: {first}");
@@ -5971,22 +5993,27 @@ fn the_sort_puts_either_group_first_in_one_list() {
             let switch = installed.windows(2).filter(|w| w[0] != w[1]).count();
             assert_eq!(switch, 1, "{view:?}: one group, then the other: {ids:?}");
             assert_eq!(installed[0], !not_first, "{view:?}: the chosen group leads: {ids:?}");
-            let order = if not_first { "Not installed" } else { "Installed" };
-            let name = format!("{order}, Sort");
-            let value = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, &name).value();
-            assert_eq!(value.as_deref(), Some(order));
+            if view == ViewMode::Grid {
+                let order = if not_first { "Not installed" } else { "Installed" };
+                let name = format!("{order}, Sort");
+                let value = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, &name).value();
+                assert_eq!(value.as_deref(), Some(order));
+            }
         }
     }
 }
 
 #[test]
-fn the_wide_sort_picker_preserves_narrow_table_orders() {
+fn resizing_the_table_preserves_its_saved_sort_order() {
     use artcraft_launcher_ui_egui::settings::SortKey;
     let (mut h, _) = harness(ViewMode::Table, egui::Theme::Dark, true);
-    for (key, descending, label) in [
-        (SortKey::Status, false, "Status (Ascending)"),
-        (SortKey::Status, true, "Status (Descending)"),
-        (SortKey::Released, false, "Released (Ascending)"),
+    for (key, descending) in [
+        (SortKey::Status, false),
+        (SortKey::Status, true),
+        (SortKey::Released, false),
+        (SortKey::Description, false),
+        (SortKey::Publisher, true),
+        (SortKey::Installed, true),
     ] {
         h.set_size(egui::vec2(1100.0, 1000.0));
         h.run_steps(4);
@@ -5997,10 +6024,16 @@ fn the_wide_sort_picker_preserves_narrow_table_orders() {
         let order = h.state().as_ref().unwrap().visible_ids_for_test();
         h.set_size(egui::vec2(1600.0, 1000.0));
         h.run_steps(4);
-        let name = format!("{label}, Sort");
-        let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, &name);
-        assert_eq!(sort.value().as_deref(), Some(label));
-        assert!(painted_text_in(&h, sort.rect(), label));
+        let settings = &h.state().as_ref().unwrap().settings;
+        assert_eq!((settings.sort, settings.sort_descending), (key, descending));
+        if let Some(label) = match key {
+            SortKey::Description => Some("Description"),
+            SortKey::Publisher => Some("Publisher"),
+            SortKey::Installed => Some("Version"),
+            _ => None,
+        } {
+            assert_eq!(h.get_by_label(label).value().as_deref(), Some(if descending { "Descending" } else { "Ascending" }));
+        }
         assert_eq!(h.state().as_ref().unwrap().visible_ids_for_test(), order);
     }
 }
@@ -6924,7 +6957,7 @@ fn feature_flags_enable_extensions_ai_connections_and_themecraft_sync() {
     h.run_steps(4);
     h.get_by_label("Nightly").click();
     h.run_steps(4);
-    h.get_by_label("Developer Builds");
+    h.get_by_label("Nightly settings"); // The Nightly page has no title; its toolbar marks it.
     // Wide Settings shows AI agents, AI connections, Extensions, and the Theme dropdown in Appearance.
     h.get_by_label("Settings").click();
     h.run_steps(6);
@@ -6940,7 +6973,7 @@ fn feature_flags_enable_extensions_ai_connections_and_themecraft_sync() {
     h.get_by_label("Open Extensions").click();
     h.run_steps(4);
     assert_eq!(h.state().as_ref().unwrap().page(), artcraft_launcher_ui_egui::Page::Extensions);
-    assert!(h.query_by_label("Developer Builds").is_none(), "the Nightly page must no longer be active");
+    assert!(h.query_by_label("Nightly settings").is_none(), "the Nightly page must no longer be active");
 }
 
 #[test]
@@ -7209,7 +7242,7 @@ fn search_keeps_keyboard_focus_when_resized_between_header_and_body() {
 }
 
 #[test]
-fn hidden_installed_apps_keep_the_sort_picker_in_grid_and_table() {
+fn hidden_installed_apps_can_be_sorted_in_grid_and_table() {
     use artcraft_launcher_ui_egui::settings::{Filter, SortKey};
     for view in [ViewMode::Grid, ViewMode::Table] {
         let (mut h, sent) = harness(view, egui::Theme::Dark, true);
@@ -7219,14 +7252,20 @@ fn hidden_installed_apps_keep_the_sort_picker_in_grid_and_table() {
         settings.hidden.insert("wordcraft".into());
         settings.filter = Filter::Hidden;
         h.run_steps(4);
-        h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort").click();
-        h.run_steps(3);
-        h.get_by_label("Frequently used").click();
-        h.run_steps(3);
-        assert_eq!(h.state().as_ref().unwrap().settings.sort, SortKey::Frequent);
-        h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Frequently used, Sort").click();
-        h.run_steps(3);
-        h.get_by_label("Name (Z–A)").click();
+        if view == ViewMode::Grid {
+            h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort").click();
+            h.run_steps(3);
+            h.get_by_label("Frequently used").click();
+            h.run_steps(3);
+            assert_eq!(h.state().as_ref().unwrap().settings.sort, SortKey::Frequent);
+            h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Frequently used, Sort").click();
+            h.run_steps(3);
+            h.get_by_label("Name (Z–A)").click();
+        } else {
+            h.get_by_label("App").click();
+            h.run_steps(3);
+            h.get_by_label("App").click();
+        }
         h.run_steps(4);
         assert_eq!(h.state().as_ref().unwrap().visible_ids_for_test(), ["wordcraft", "photocraft"]);
         let order = sent.borrow().iter().rev().find_map(|command| match command {
@@ -7314,7 +7353,7 @@ fn compact_header_menu_keeps_all_pages_and_window_controls_reachable() {
     }
     h.get_by_label("Nightly").click();
     h.run_steps(4);
-    h.get_by_label("Developer Builds");
+    h.get_by_label("Nightly settings"); // The Nightly page has no title; its toolbar marks it.
     h.get_by_label("Browse…").click();
     h.run_steps(3);
     h.get_by_label("Apps").click();
@@ -7389,6 +7428,45 @@ fn catalog_table_adapts_columns_below_1200_px_without_legacy_table() {
         let menu = h.get_by_label("More actions for PhotoCraft").rect();
         assert!(update.right() < open.left() && open.right() < menu.left(), "{width}: actions order {update:?} {open:?} {menu:?}");
         h.check_accessibility();
+    }
+}
+
+#[test]
+fn apps_cards_not_installed_show_a_download_total_once_the_backend_sends_one() {
+    let (mut quiet, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    quiet.run_steps(4);
+    assert!(quiet.query_by_label_contains("downloads").is_none(), "nothing shows before a total is known");
+
+    let mut with_counts = events();
+    with_counts.push(Event::DownloadCount { app: "photocraft".into(), total: 2_750_000 });
+    with_counts.push(Event::DownloadCount { app: "cadcraft".into(), total: 48_213 });
+    with_counts.push(Event::DownloadCount { app: "vectorcraft".into(), total: 1 });
+    with_counts.push(Event::DownloadCount { app: "mailcraft".into(), total: 3_400 });
+    let (mut harness, _) = harness_with(with_counts, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+    harness.run_steps(4);
+    // Cards not installed show the total on their footer line; PhotoCraft is installed, so it doesn't.
+    harness.get_by_label_contains("48k downloads");
+    harness.get_by_label_contains("1 download");
+    harness.get_by_label_contains("3.4k downloads"); // A community app's card, not installed.
+    assert!(harness.query_by_label_contains("1 downloads").is_none(), "one download reads in the singular");
+    assert!(harness.query_by_label_contains("M downloads").is_none(), "an installed app's card leaves the total out");
+    // The total sits on the footer line beside Install, below the publisher line.
+    let total = harness.get_by_label_contains("48k downloads").rect();
+    assert!(
+        harness.query_all_by_label_contains("By ").all(|by| by.rect().bottom() <= total.top() || by.rect().top() >= total.bottom()),
+        "the total is off the publisher line"
+    );
+    assert!(harness.query_by_label("Available to install").is_none(), "the Install button already says it");
+}
+
+#[test]
+fn table_view_has_no_sort_picker_at_any_width() {
+    let (mut h, _) = harness(ViewMode::Table, egui::Theme::Dark, true);
+    for width in [1000.0, 1440.0] {
+        h.set_size(egui::vec2(width, 900.0));
+        h.run_steps(3);
+        // Its column headers sort it; a picker beside them named the wrong order (Description read as Name).
+        assert!(h.query_all_by_label_contains(", Sort").next().is_none(), "{width}: no Sort picker in Table view");
     }
 }
 

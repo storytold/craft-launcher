@@ -635,6 +635,11 @@ impl LauncherUi {
                     if matches!(command, Command::CheckForUpdates { force: true }) {
                         self.auto_update_attempted.retain(|(id, _)| !id.ends_with(":nightly"));
                     }
+                    // Opening the Nightly copy is opening the app: "Frequently used" counts it.
+                    if let Command::Launch { app, .. } = command {
+                        let opened = self.settings.launches.entry(app.clone()).or_insert(0);
+                        *opened = opened.saturating_add(1);
+                    }
                     self.nightly.send(command.clone(), self.settings.nightly_enabled);
                 }
                 UiAction::NightlyConsent(enabled) => {
@@ -875,6 +880,12 @@ impl LauncherUi {
                 self.version_requests.remove(&app);
                 self.version_lists.insert(app, result);
                 false
+            }
+            Event::DownloadCount { app, total } => {
+                if let Some(e) = self.entry_mut(&app) {
+                    e.downloads = Some(total);
+                }
+                true
             }
             Event::Screenshot { app, key, result } => {
                 self.pictures.insert((app, key), crate::details::Picture::from_result(result));
@@ -1558,6 +1569,11 @@ impl LauncherUi {
             let ord = match sort {
                 SortKey::Suite => dir(ia.cmp(ib)),
                 SortKey::Name => dir(a.app.name.cmp(b.app.name)),
+                SortKey::Description => {
+                    let description = |e: &AppEntry| crate::i18n::tr_ctx(crate::i18n::current(), e.app.id, e.app.tagline);
+                    dir(description(a).cmp(description(b)))
+                }
+                SortKey::Publisher => dir(a.app.publisher.cmp(b.app.publisher)),
                 SortKey::Status => {
                     dir(crate::model::status_rank(&a.status(platform, manage)).cmp(&crate::model::status_rank(&b.status(platform, manage))))
                 }
@@ -1971,6 +1987,17 @@ mod tests {
         assert_eq!(launcher.settings.launches.get("photocraft"), Some(&1));
         let launches = sent.borrow().iter().filter(|command| matches!(command, Command::Launch { .. })).count();
         assert_eq!(launches, 1, "one gesture, one launch command: {:?}", sent.borrow());
+    }
+
+    #[test]
+    /// Opening the Nightly copy counts as opening the app, so "Frequently used" follows it.
+    fn a_nightly_launch_counts_as_an_opening() {
+        let (mut launcher, _sent, _ctx) = launcher();
+        launcher.frame = Some(1);
+        launcher.act(UiAction::NightlyCommand(Command::Launch { app: "photocraft".into(), args: Vec::new() }));
+        launcher.act(UiAction::NightlyCommand(Command::Reveal { app: "photocraft".into() }));
+        launcher.flush_actions();
+        assert_eq!(launcher.settings.launches.get("photocraft"), Some(&1), "only the launch counts");
     }
 
     #[test]
