@@ -5,9 +5,11 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+mod custom_icons;
 #[cfg(target_os = "macos")]
 mod hiding;
 mod logging;
+mod mock;
 mod motion;
 mod settings_file;
 #[cfg(target_os = "macos")]
@@ -33,6 +35,11 @@ use eframe::wgpu::rwh::{HasDisplayHandle, RawDisplayHandle};
 
 const APP_ID: &str = "ai.storyteller.artcraft-launcher";
 const SETTINGS_KEY: &str = "settings";
+const DEFAULT_WINDOW_SIZE: [f32; 2] = [1280.0, 820.0];
+const MIN_WINDOW_SIZE: [f32; 2] = [720.0, 500.0];
+/// Room reserved at the bottom of the active monitor for a taskbar or Dock when clamping the
+/// initial window size (matches `craft_window::desktop::TASKBAR`).
+const STARTUP_TASKBAR_RESERVE: f32 = 48.0;
 
 type Wake = Arc<OnceLock<Box<dyn Fn() + Send + Sync>>>;
 
@@ -40,6 +47,17 @@ fn main() -> ExitCode {
     // First, so the panic report and every start-up warning are recorded (`logging`).
     let logs = logging::install();
     logging::install_panic_hook();
+    let cli: Vec<_> = std::env::args_os().skip(1).collect();
+    if cli.iter().any(|arg| arg == "--mock-state" || arg == "--mock-route" || arg == "--mock-capture") {
+        let result = mock::run_cli(cli);
+        return match result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("ArtCraft Launcher: {message}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     // A copy of the launcher finishing a self-update: no window, log file or single-instance claim.
     #[cfg(windows)]
     if let Some(done) = artcraft_launcher_native::self_update::finish(&std::env::args_os().skip(1).collect::<Vec<_>>()) {
@@ -239,8 +257,9 @@ fn native_options(hidden: bool, backends: Option<eframe::wgpu::Backends>) -> efr
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("ArtCraft Launcher")
         .with_app_id(APP_ID)
-        .with_inner_size([1120.0, 760.0])
-        .with_min_inner_size([720.0, 500.0])
+        .with_inner_size(DEFAULT_WINDOW_SIZE)
+        .with_min_inner_size(MIN_WINDOW_SIZE)
+        .with_clamp_size_to_monitor_size(true)
         .with_visible(!hidden);
     // The header is the title bar (see `DesktopHost::title_bar`).
     viewport = if cfg!(target_os = "macos") {
@@ -843,6 +862,15 @@ impl Host for DesktopHost {
         login::set_enabled(on)
     }
 
+    fn load_app_icon(&self, app: &artcraft_launcher_core::CraftApp) -> Result<Option<egui::ColorImage>, String> {
+        custom_icons::load(app)
+    }
+    fn change_app_icon(&mut self, app: &artcraft_launcher_core::CraftApp) -> Result<Option<egui::ColorImage>, String> {
+        custom_icons::change(app)
+    }
+    fn reset_app_icon(&mut self, app: &artcraft_launcher_core::CraftApp) -> Result<(), String> {
+        custom_icons::reset(app)
+    }
     fn pick_folder(&mut self, initial: Option<&str>) -> Option<String> {
         let mut dialog = rfd::FileDialog::new();
         if let Some(folder) = nearest_existing_folder(initial) {
@@ -1063,6 +1091,17 @@ impl Launcher {
     }
 }
 
+/// Clamps `current` to the active monitor's usable size on startup, returning `Some(clamped)` only
+/// when the window would extend past the active display or under its taskbar/Dock.
+fn clamp_window_to_monitor(current: egui::Vec2, monitor: egui::Vec2) -> Option<egui::Vec2> {
+    if !current.x.is_finite() || !current.y.is_finite() || !monitor.x.is_finite() || !monitor.y.is_finite() || monitor.x < 1.0 || monitor.y < 1.0 {
+        return None;
+    }
+    let usable_y = if monitor.y > STARTUP_TASKBAR_RESERVE + 160.0 { monitor.y - STARTUP_TASKBAR_RESERVE } else { monitor.y };
+    let clamped = egui::vec2(current.x.min(monitor.x), current.y.min(usable_y));
+    (clamped.x < current.x - 0.5 || clamped.y < current.y - 0.5).then_some(clamped)
+}
+
 /// One window onto the launcher.
 struct Shell<'a> {
     launcher: &'a mut Launcher,
@@ -1071,6 +1110,8 @@ struct Shell<'a> {
     /// the Dock, Finder, or ⌘Tab externally unhides the app and updates this state for tray toggles.
     visible: bool,
     quitting: bool,
+    /// Whether the startup window size has been checked against the active monitor.
+    startup_size_clamped: bool,
     #[cfg(target_os = "macos")]
     /// Whether this process hid the app and should show its window after a system reopen.
     app_hidden_by_launcher: bool,
@@ -1101,6 +1142,7 @@ impl<'a> Shell<'a> {
             window_hides,
             visible: true,
             quitting: false,
+            startup_size_clamped: false,
             #[cfg(target_os = "macos")]
             app_hidden_by_launcher: false,
             #[cfg(target_os = "macos")]
@@ -1203,6 +1245,16 @@ impl<'a> Shell<'a> {
 impl eframe::App for Shell<'_> {
     /// Processes launcher requests, close requests, and macOS system-unhide state each frame.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if !self.startup_size_clamped {
+            let viewport = ctx.input(|i| i.viewport().clone());
+            if let (Some(monitor), Some(inner)) = (viewport.monitor_size, viewport.inner_rect) {
+                self.startup_size_clamped = true;
+                let normal = viewport.maximized != Some(true) && viewport.fullscreen != Some(true);
+                if normal && let Some(clamped) = clamp_window_to_monitor(inner.size(), monitor) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(clamped));
+                }
+            }
+        }
         let requests = self.launcher.tick(ctx);
         #[cfg(target_os = "macos")]
         self.sync_tray_visibility();
@@ -1591,6 +1643,7 @@ mod tests {
             window_hides: false,
             visible: true,
             quitting: false,
+            startup_size_clamped: false,
             #[cfg(target_os = "macos")]
             app_hidden_by_launcher: false,
             #[cfg(target_os = "macos")]
@@ -1612,6 +1665,7 @@ mod tests {
             window_hides: true,
             visible: true,
             quitting: false,
+            startup_size_clamped: false,
             #[cfg(target_os = "macos")]
             app_hidden_by_launcher: false,
             #[cfg(target_os = "macos")]
@@ -1621,6 +1675,25 @@ mod tests {
         shell.put_away(&ctx);
         assert!(!shell.visible);
         assert!(!shell.launcher.closed_to_tray);
+    }
+
+    #[test]
+    fn default_startup_window_uses_redesigned_size_and_clamps_to_active_monitor() {
+        let opts = native_options(false, None);
+        assert_eq!(opts.viewport.inner_size, Some(egui::vec2(1280.0, 820.0)));
+        assert_eq!(opts.viewport.clamp_size_to_monitor_size, Some(true));
+
+        let default = egui::vec2(1280.0, 820.0);
+        // Fits comfortably on a 1920 x 1080 display without resizing.
+        assert_eq!(clamp_window_to_monitor(default, egui::vec2(1920.0, 1080.0)), None);
+        // Clamps height to stay clear of the taskbar on 1366 x 768 and 1280 x 720 screens.
+        let laptop = clamp_window_to_monitor(default, egui::vec2(1366.0, 768.0)).unwrap();
+        assert!(laptop.x <= 1366.0 && laptop.y < 768.0);
+        let hd = clamp_window_to_monitor(default, egui::vec2(1280.0, 720.0)).unwrap();
+        assert!(hd.x <= 1280.0 && hd.y < 720.0);
+        // Clamps both axes on a smaller 1024 x 768 display.
+        let small = clamp_window_to_monitor(default, egui::vec2(1024.0, 768.0)).unwrap();
+        assert!(small.x <= 1024.0 && small.y < 768.0);
     }
 
     /// The failure dialog speaks the saved preference. A start that never got a frame has set no

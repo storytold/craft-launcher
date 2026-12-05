@@ -467,9 +467,10 @@ pub struct McpClientState {
 
 /// AI agents and the Craft apps: the `craft-ai-mcp` gateway (found beside the launcher?), the
 /// switch, and the MCP clients.
-#[derive(Clone, Debug, PartialEq, Default)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct McpAgents {
-    /// The `AI-MCP` feature flag: without it Settings shows nothing about agents.
+    /// Whether AI agents are enabled for this build (`AI-MCP` defaults on in the launcher unless
+    /// explicitly disabled in `ArtCraft/flags.toml` or `CRAFT_FLAGS`).
     pub flag_on: bool,
     pub gateway_found: bool,
     pub enabled: bool,
@@ -478,6 +479,24 @@ pub struct McpAgents {
     pub clients: Vec<McpClientState>,
     /// The gateway clients start, while agents are on: what Copy puts in a configuration.
     pub gateway: Option<String>,
+}
+
+impl Default for McpAgents {
+    fn default() -> Self {
+        Self { flag_on: true, gateway_found: false, enabled: false, apps: 0, clients: Vec::new(), gateway: None }
+    }
+}
+
+/// Optional launcher surfaces gated by `craft-flags` (`ArtCraft/flags.toml` or `CRAFT_FLAGS`).
+/// Every flag defaults to `false` on Stable until explicitly enabled.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FeatureFlags {
+    /// Extensions (`craft.ing`) marketplace tab, Settings item, Search group, and community CTA.
+    pub extensions: bool,
+    /// Settings -> AI connections category (`AI-CONNECTIONS`).
+    pub ai_connections: bool,
+    /// ThemeCraft live sync and Theme dropdown in Settings -> Appearance (`THEMECRAFT-SYNC`).
+    pub themecraft_sync: bool,
 }
 
 /// What a backend can do on this platform.
@@ -499,6 +518,11 @@ pub struct Capabilities {
 
 /// The UI's view of a backend.
 pub trait Backend {
+    /// Fetch one read-only marketplace page when the user opens Extensions.
+    fn extension_catalog(&self, _offset: u32) -> Result<crate::extensions::CatalogReply, String> {
+        Err("Marketplace browsing is unavailable.".to_owned())
+    }
+
     /// Admitted mutation/Open jobs, including the gap before their first progress event.
     /// Must be a cheap in-memory query; metadata discovery is not an active job.
     fn has_active_jobs(&self) -> bool {
@@ -527,6 +551,10 @@ pub trait Backend {
         None
     }
     fn capabilities(&self) -> Capabilities;
+    /// Feature flags for optional launcher surfaces (all off by default on Stable).
+    fn feature_flags(&self) -> FeatureFlags {
+        FeatureFlags::default()
+    }
     /// The machine apps would be installed on (on the web: the visitor's, best guess).
     fn platform(&self) -> Option<Platform>;
     /// The cached package format and published bytes the next install would download.

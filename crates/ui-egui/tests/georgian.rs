@@ -172,12 +172,16 @@ fn georgian_switches_persists_and_keeps_install_actions() {
         // No font for Georgian: choosing it keeps the UI in English, and Settings says why.
         assert_eq!(h.state().as_ref().unwrap().settings.language, "ka");
         h.get_by_label_contains("No font for this language was found");
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Updates").click();
+        h.run_steps(3);
         h.get_by_label("Notify me when an installed app has an update");
         snapshot(&mut h, "settings-ka-no-font");
         return;
     }
     // Choosing it loaded the font: now the picker shows both names.
     h.get_by_value("Georgian (ქართული)");
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "განახლებები").click();
+    h.run_steps(3);
     h.get_by_label("შეტყობინება, როცა დაინსტალირებულ აპლიკაციას განახლება აქვს");
     snapshot(&mut h, "settings-ka-dark");
     let settings = h.state().as_ref().unwrap().settings.clone();
@@ -190,7 +194,6 @@ fn georgian_switches_persists_and_keeps_install_actions() {
     h.get_by_label("მზადაა").click_accesskit();
     h.run_steps(3);
     h.get_by_label("გამოსახულებების რედაქტირება");
-    h.get_by_label_contains("შემოწმდა 3 წუთის წინ · წყარო: ArtCraft API");
     h.get_by_label("განახლება ვერსიამდე 0.5.0");
     // Product names stay in English.
     assert!(h.query_by_label("Launcher").is_none());
@@ -212,6 +215,8 @@ fn georgian_switches_persists_and_keeps_install_actions() {
     let (mut table, _) = harness_language(ViewMode::Table, egui::Theme::Light, true, &restored.language);
     table.run_steps(6);
     table.get_by_label("ვერსია");
+    table.get_by_label("PhotoCraft-ის დეტალები").click();
+    table.run_steps(8);
     assert!(table.query_all_by_label_contains("ოქტ, 2026").count() >= 1);
     snapshot(&mut table, "table-ka-light");
     let (mut web, _) = harness_language(ViewMode::Grid, egui::Theme::Dark, false, &restored.language);

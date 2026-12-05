@@ -21,7 +21,7 @@ use artcraft_launcher_core::CraftApp;
 pub use artcraft_launcher_core::mcp_config::SERVER_KEY;
 /// The app list and its folder override, from `craft-ai-agents` (the one place that reads and
 /// writes them, for the launcher, the gateway and every app).
-pub use craft_ai_agents::{APPS_FILE, DIR_ENV};
+pub use craft_ai_agents::{APPS_FILE, AppEntry, DIR_ENV};
 /// Largest client configuration read; anything bigger is not a configuration file.
 const MAX_CONFIG_BYTES: u64 = 64 << 20;
 
@@ -31,27 +31,14 @@ pub fn mcp_dir() -> Option<PathBuf> {
     craft_ai_agents::agents_dir()
 }
 
-/// The app list for `services`: each app with a CLI, started as plain `<cli> mcp`. By the suite's
-/// rule that command works in the app's open window when the app runs and accepts agents, and
-/// headless otherwise, so no app needs other arguments. Apps without a CLI beside them are left out.
-pub fn app_entries(services: &[InstalledApp]) -> Vec<craft_ai_agents::AppEntry> {
-    services
-        .iter()
-        .filter_map(|s| {
-            let cli = s.cli_path.as_ref().filter(|p| p.is_absolute())?;
-            Some(craft_ai_agents::AppEntry { id: s.id.clone(), name: s.name.clone(), command: cli.clone(), args: vec!["mcp".to_string()] })
-        })
-        .collect()
-}
-
 /// Whether agents are on: the app list exists in `dir`.
 pub fn enabled(dir: &Path) -> bool {
     craft_ai_agents::switched_on_in(dir)
 }
 
 /// Write (or refresh) the app list in `dir`.
-pub fn write_apps(dir: &Path, services: &[InstalledApp]) -> Result<(), String> {
-    craft_ai_agents::write(dir, &app_entries(services))
+pub fn write_apps(dir: &Path, services: &[AppEntry]) -> Result<(), String> {
+    craft_ai_agents::write(dir, services)
 }
 
 /// Remove the app list in `dir`. A missing list is fine.
@@ -207,35 +194,132 @@ pub fn unregister(config: &Path, gateway: &Path) -> Result<(), String> {
     crate::paths::write_atomic(config, text.as_bytes())
 }
 
-/// An installed Craft app, with the CLI beside it that serves MCP (`<app>-cli mcp`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct InstalledApp {
-    /// The app id (`wordcraft`), stable across versions.
-    pub id: String,
-    /// Display name (`WordCraft`).
-    pub name: String,
-    /// The detected main executable; the CLI lives beside it.
-    pub location: String,
-    /// The `-cli` binary. `None` when detection found the app but no CLI beside it.
-    pub cli_path: Option<PathBuf>,
-}
-
-/// Every installed Craft app, in suite order. `detect` decides what is installed (the backend
-/// passes its own detection, which tests keep off the host); this adds the CLI each app serves
-/// MCP from.
-pub fn installed_apps(detect: impl Fn(&CraftApp) -> Option<artcraft_launcher_core::Installed>) -> Vec<InstalledApp> {
+/// Every installed Craft app with a usable MCP command, in suite order.
+/// The backend supplies detection so tests can substitute their own installed copies.
+pub fn installed_apps(detect: impl Fn(&CraftApp) -> Option<artcraft_launcher_core::Installed>) -> Vec<AppEntry> {
+    #[cfg(target_os = "linux")]
+    let previous = mcp_dir().and_then(|dir| craft_ai_agents::load(&dir).ok().flatten()).map(|(apps, _)| apps).unwrap_or_default();
     artcraft_launcher_core::SUITE
         .iter()
         .filter_map(|app| {
             let installed = detect(app)?;
-            Some(InstalledApp {
-                id: app.id.to_string(),
-                name: app.name.to_string(),
-                location: installed.location.clone(),
-                cli_path: cli_path_for(&installed.location, app),
-            })
+            #[cfg(target_os = "linux")]
+            if installed.source == artcraft_launcher_core::InstallSource::Flatpak {
+                // The MCP gateway starts on the host and needs an absolute host path.
+                if crate::process::in_sandbox() {
+                    return None;
+                }
+                let prior = previous.iter().find(|entry| entry.id == app.id);
+                return flatpak_entry(app, &installed, crate::process::which("flatpak")?, flatpak_agent_args(app).ok()?, prior, |info| {
+                    crate::process::run_command(info, "flatpak", std::time::Duration::from_secs(3))
+                });
+            }
+            native_entry(app, &installed.location)
         })
         .collect()
+}
+
+fn native_entry(app: &CraftApp, location: &str) -> Option<AppEntry> {
+    let command = cli_path_for(location, app).filter(|path| path.is_absolute())?;
+    Some(AppEntry { id: app.id.into(), name: app.name.into(), command, args: vec!["mcp".into()] })
+}
+
+#[cfg(target_os = "linux")]
+fn flatpak_entry(
+    app: &CraftApp,
+    installed: &artcraft_launcher_core::Installed,
+    flatpak: PathBuf,
+    agent_args: Vec<String>,
+    previous: Option<&AppEntry>,
+    probe: impl FnOnce(std::process::Command) -> Result<String, String>,
+) -> Option<AppEntry> {
+    let id = installed.package.as_deref()?;
+    let scope = crate::packages::flatpak_scope(installed.installation.as_deref());
+    let mut info = crate::process::command(&flatpak);
+    info.args(["info", &scope, "--show-location", id]);
+    let command = match probe(info) {
+        Ok(location) if Path::new(location.trim()).is_absolute() => {
+            let bin = Path::new(location.trim()).join("files/bin");
+            let cli = app.stems().map(|stem| format!("{stem}-cli")).find(|name| bin.join(name).is_file())?;
+            format!("--command={cli}")
+        }
+        // Detection still found this installation. A failed location probe alone doesn't
+        // invalidate its last known CLI. Rebuild the arguments with today's registry settings.
+        _ => {
+            let prior = previous.filter(|entry| {
+                entry.command == flatpak && entry.args.starts_with(&["run".into(), scope.clone()]) && entry.args.ends_with(&[id.into(), "mcp".into()])
+            })?;
+            let command = prior.args.get(2)?;
+            app.stems().any(|stem| *command == format!("--command={stem}-cli")).then(|| command.clone())?
+        }
+    };
+    let mut args = vec!["run".into(), scope, command];
+    args.extend(agent_args);
+    args.extend([id.into(), "mcp".into()]);
+    Some(AppEntry { id: app.id.into(), name: app.name.into(), command: flatpak, args })
+}
+
+#[cfg(target_os = "linux")]
+const FLATPAK_REGISTRY_OVERRIDE: &str = "AI agents are unavailable for this Flatpak app because CRAFT_MCP_DIR points to a custom registry.";
+#[cfg(target_os = "linux")]
+const FLATPAK_REGISTRY_SETUP_FAILED: &str = "AI agents are unavailable for this Flatpak app because the shared registry could not be prepared.";
+
+/// Share the same agent consent with the Flatpak window and the CLI that talks to it. Flatpak
+/// uses a private XDG config directory, so expose only the registry directory, read-only.
+#[cfg(target_os = "linux")]
+pub(crate) fn flatpak_agent_args(app: &CraftApp) -> Result<Vec<String>, &'static str> {
+    if crate::process::in_sandbox() || craft_ai_agents::known_name(app.id).is_none() || !flag_on() {
+        return Ok(Vec::new());
+    }
+    let dir = mcp_dir().ok_or(FLATPAK_REGISTRY_SETUP_FAILED)?;
+    let config = dirs::config_local_dir().ok_or(FLATPAK_REGISTRY_SETUP_FAILED)?;
+    let flags = std::env::var(craft_flags::ENV).ok();
+    flatpak_registry_args(&config, &dir, flags.as_deref())
+}
+
+#[cfg(target_os = "linux")]
+fn flatpak_registry_args(config: &Path, dir: &Path, flags: Option<&str>) -> Result<Vec<String>, &'static str> {
+    if dir != config.join("ArtCraft/mcp") {
+        return Err(FLATPAK_REGISTRY_OVERRIDE);
+    }
+    flatpak_consent_args(config, dir, flags).ok_or(FLATPAK_REGISTRY_SETUP_FAILED)
+}
+
+#[cfg(target_os = "linux")]
+fn flatpak_consent_args(config: &Path, dir: &Path, inherited_flags: Option<&str>) -> Option<Vec<String>> {
+    // CRAFT_MCP_DIR can name an arbitrary folder. Only the dedicated default registry is shared.
+    if !config.is_absolute() || dir != config.join("ArtCraft/mcp") {
+        return None;
+    }
+    // Mount the directory even before consent is on. The launcher creates, replaces and removes
+    // apps.json while the sandbox is running, so mounting just that file would miss updates.
+    std::fs::create_dir_all(config).ok()?;
+    let mut registry = config.canonicalize().ok()?;
+    for name in ["ArtCraft", "mcp"] {
+        registry.push(name);
+        match std::fs::create_dir(&registry) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => {
+                log::warn!("couldn't share the agent registry with Flatpak at {} ({e})", registry.display());
+                return None;
+            }
+        }
+        // Allow a relocated XDG config root, but reject aliases within it.
+        if !registry.symlink_metadata().ok()?.is_dir() {
+            return None;
+        }
+    }
+    let path = registry.to_str()?;
+    // Flatpak replaces this environment variable wholesale. Keep the existing per-run overrides.
+    // The caller has already checked that they do not disable AI-MCP.
+    let mcp = &craft_flags::AI_MCP;
+    let flags = match inherited_flags.filter(|flags| !flags.is_empty()) {
+        Some(flags) if craft_flags::Flags::from_parts(None, Some(flags)).enabled(mcp) => flags.to_owned(),
+        Some(flags) => format!("{},{flags}", mcp.id),
+        None => mcp.id.to_owned(),
+    };
+    Some(vec![format!("--filesystem={path}:ro"), format!("--env={DIR_ENV}={path}"), format!("--env={}={flags}", craft_flags::ENV)])
 }
 
 /// The `-cli` binary beside a detected main executable, under any name the app has shipped as
@@ -330,7 +414,7 @@ fn lock() -> MutexGuard<'static, ()> {
 /// What Settings shows. While agents are on, the app list and the gateway copy are refreshed
 /// first, so an app installed (or a gateway updated) since then is used too; a failed refresh
 /// keeps the previous ones.
-pub fn state(services: &[InstalledApp]) -> McpAgents {
+pub fn state(services: &[AppEntry]) -> McpAgents {
     let flag_on = flag_on();
     let dir = mcp_dir();
     let on = {
@@ -358,19 +442,22 @@ pub fn state(services: &[InstalledApp]) -> McpAgents {
         })
         .collect();
     let gateway = dir.as_deref().filter(|_| on).map(gateway_copy).filter(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned());
-    McpAgents {
-        flag_on,
-        gateway_found: locate_gateway().is_some(),
-        enabled: on,
-        gateway,
-        apps: services.iter().filter(|s| s.cli_path.as_ref().is_some_and(|p| p.is_absolute())).count(),
-        clients,
-    }
+    McpAgents { flag_on, gateway_found: locate_gateway().is_some(), enabled: on, gateway, apps: services.len(), clients }
 }
 
-/// Whether the `AI-MCP` feature flag is on (`ArtCraft/flags.toml`, `CRAFT_FLAGS`).
+/// AI agents are visible and usable by default in the launcher (`#1654`, `INV-12`), while still
+/// honouring an explicit `AI-MCP = false` in `ArtCraft/flags.toml` or `CRAFT_FLAGS=-AI-MCP`.
+const LAUNCHER_AI_MCP: craft_flags::Flag = craft_flags::Flag { default: true, ..craft_flags::AI_MCP };
+
+/// Evaluate [`flag_on`] against an already-loaded [`craft_flags::Flags`].
+pub(crate) fn flag_on_in(flags: &craft_flags::Flags) -> bool {
+    flags.enabled(&LAUNCHER_AI_MCP)
+}
+
+/// Whether AI agents are enabled in the launcher (`AI-MCP` defaults on unless explicitly turned off
+/// in `ArtCraft/flags.toml` or `CRAFT_FLAGS`).
 pub fn flag_on() -> bool {
-    craft_flags::load().enabled(&craft_flags::AI_MCP)
+    flag_on_in(&craft_flags::load())
 }
 
 const NO_FLAG: &str = "the AI-MCP feature flag is off (ArtCraft/flags.toml or CRAFT_FLAGS)";
@@ -379,7 +466,7 @@ const NO_GATEWAY: &str = "the Craft gateway (craft-ai-mcp) is not installed besi
 
 /// Turn agents on (copy the gateway, write the app list) or off (remove the list, every client
 /// entry this module added, and the copy). All clients are tried; the first error is returned.
-pub fn set_enabled(on: bool, services: &[InstalledApp]) -> Result<(), String> {
+pub fn set_enabled(on: bool, services: &[AppEntry]) -> Result<(), String> {
     let dir = mcp_dir().ok_or("couldn't find the per-user configuration folder")?;
     let _guard = lock();
     if on {
