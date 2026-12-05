@@ -4502,7 +4502,18 @@ fn the_details_header_crossfade_has_only_one_active_update_button() {
     let over_header = egui::pos2(frame.center().x, frame.top() + 60.0);
     h.hover_at(over_header);
     h.run_steps(2);
-    for early in [true, false] {
+    // The header's own button scrolls away with the page; the bar's stays where the bar is.
+    let update_y = |h: &Harness<'static, Option<LauncherUi>>| {
+        let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft");
+        let active: Vec<_> = dialog
+            .query_all_by_role_and_label(egui::accesskit::Role::Button, "Update to 0.5.0")
+            .filter(|node| !node.accesskit_node().is_disabled())
+            .collect();
+        assert_eq!(active.len(), 1, "one actionable Update while the header crossfades");
+        active[0].rect().center().y
+    };
+    let at_rest = update_y(&h);
+    for (early, scrolled) in [(true, 24.0), (false, 48.0)] {
         // Stop in the middle of the scroll-driven crossfade: 24 px then 48 px of the 80 px
         // transition. Neither endpoint is reached, so both visual headers are painted.
         h.event(egui::Event::MouseWheel {
@@ -4513,14 +4524,9 @@ fn the_details_header_crossfade_has_only_one_active_update_button() {
             modifiers: egui::Modifiers::NONE,
         });
         h.run_steps(60);
-        let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft");
-        let active: Vec<_> = dialog
-            .query_all_by_role_and_label(egui::accesskit::Role::Button, "Update to 0.5.0")
-            .filter(|node| !node.accesskit_node().is_disabled())
-            .collect();
-        assert_eq!(active.len(), 1, "one actionable Update while the header crossfades");
-        let y = active[0].rect().center().y - frame.top();
-        assert_eq!(y > 80.0, early, "the dominant header owns the action: {y}");
+        let y = update_y(&h);
+        let with_the_page = (y - (at_rest - scrolled)).abs() < 2.0;
+        assert_eq!(with_the_page, early, "the dominant header owns the action: {y} from {at_rest} after {scrolled}");
     }
 }
 

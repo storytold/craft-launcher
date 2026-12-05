@@ -35,7 +35,7 @@ const WIDE_BAR_WITH_JOB_H: f32 = 104.0;
 const WIDE_ICON: f32 = 26.0;
 const PROGRESS_H: f32 = 3.0;
 /// The full hero's height until it has been measured once (the 1200 px wide hero).
-const HERO_GUESS_H: f32 = 232.0;
+const HERO_GUESS_H: f32 = crate::details_hero::WIDE_HERO_H;
 
 /// How far the hero has given way to the compact bar, 0 to 1, after `offset` px of scroll.
 pub(crate) fn collapse_progress(offset: f32) -> f32 {

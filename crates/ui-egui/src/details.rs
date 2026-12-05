@@ -21,6 +21,8 @@ use crate::widgets::{self, Glyph, Kind};
 /// Screenshots are 8:5.
 const SHOT_ASPECT: f32 = 0.625;
 const PAD: f32 = theme::PAD;
+/// The room between the header's rule and the tabs.
+const TABS_TOP: i8 = 12;
 /// The previous / next buttons over a picture.
 const ARROW: f32 = 36.0;
 const SLIDE_SECS: f32 = 0.22;
@@ -239,7 +241,8 @@ impl LauncherUi {
                             } else {
                                 self.details_hero(ui, &entry, details, t, (previous.as_deref(), next.as_deref()), wide);
                             }
-                            egui::Frame::new().inner_margin(Margin::same(PAD as i8)).show(ui, |ui| {
+                            // Less room above the tabs than at the sides: the header's rule is right above.
+                            egui::Frame::new().inner_margin(Margin { top: TABS_TOP, ..Margin::same(PAD as i8) }).show(ui, |ui| {
                                 use DetailTab::*;
                                 let tabs = [(Overview, tl!("Overview")), (Notes, tl!("Release notes")), (Manage, tl!("Manage"))];
                                 let tabs = tabs.map(|(tab, label)| (tab, widgets::Cell { label, tip: label, count: None }));
