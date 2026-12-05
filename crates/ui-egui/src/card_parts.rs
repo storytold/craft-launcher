@@ -77,10 +77,27 @@ pub(crate) fn last_updated(e: &AppEntry) -> Option<String> {
 
 /// "Current Version · 0.4.0" on an installed card, "Available Version · 0.6.0" on one not yet
 /// installed: the same line at the same place, so a card reads the same either way (Jeremy,
-/// 05/12). Call it in a right-to-left layout: the version is added first and sits on the right.
-pub(crate) fn version_note(ui: &mut Ui, label: &str, version: &str, ink: Color32, muted: Color32) {
-    ui.label(egui::RichText::new(version).size(12.0).color(ink));
-    ui.label(egui::RichText::new(format!("{label} ·")).size(12.0).color(muted));
+/// 05/12). One piece of text, so the dot has the same space on each side: as two labels the dot
+/// sat against the label, with the gap between widgets on its other side.
+pub(crate) fn version_note(ui: &mut Ui, label: &str, version: &str, ink: Color32, muted: Color32) -> egui::Response {
+    let prefix = format!("{label} · ");
+    ui.label(two_tone(&format!("{prefix}{version}"), prefix.len()..prefix.len() + version.len(), ink, muted))
+}
+
+/// `text` in the small muted type of a card's meta line, with `highlight` (a byte range of it) in
+/// `ink`. A range that is not on character boundaries highlights nothing.
+pub(crate) fn two_tone(text: &str, highlight: std::ops::Range<usize>, ink: Color32, muted: Color32) -> egui::text::LayoutJob {
+    let format = |color| egui::TextFormat::simple(FontId::proportional(12.0), color);
+    let mut job = egui::text::LayoutJob::default();
+    match (text.get(..highlight.start), text.get(highlight.clone()), text.get(highlight.end..)) {
+        (Some(before), Some(marked), Some(after)) => {
+            job.append(before, 0.0, format(muted));
+            job.append(marked, 0.0, format(ink));
+            job.append(after, 0.0, format(muted));
+        }
+        _ => job.append(text, 0.0, format(muted)),
+    }
+    job
 }
 
 /// `text` in at most `rows` lines, ending in "…" when it is cut.

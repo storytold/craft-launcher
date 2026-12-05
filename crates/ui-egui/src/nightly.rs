@@ -42,16 +42,24 @@ fn nightly_build_date(text: &str) -> Option<(i64, u32, u32)> {
 /// other date. None for a tag that is not a well-formed nightly.
 fn nightly_build_label(version: &str) -> Option<String> {
     let (year, month, day) = nightly_build_date(version)?;
+    Some(format!("{} · {}", nightly_build_name(version)?, crate::views::civil_date_text(year, month, day)))
+}
+
+/// "Build ace4bfc": the part of the build line that names the build, which a card shows in the
+/// app's colour. None for a tag that is not a well-formed nightly.
+fn nightly_build_name(version: &str) -> Option<String> {
+    nightly_build_date(version)?;
     let parsed = artcraft_launcher_core::version::parse(version)?;
     let revision = parsed.pre.as_str().rsplit('.').next()?.strip_prefix('g')?.get(..7)?.to_owned();
-    let build = crate::i18n::fmt(tl!("Build {id}"), &[("id", &revision)]);
-    Some(format!("{build} · {}", crate::views::civil_date_text(year, month, day)))
+    Some(crate::i18n::fmt(tl!("Build {id}"), &[("id", &revision)]))
 }
 
 /// What a card's bottom row shows: the build line, its full version for hover, and which
 /// actions apply.
 struct Footer {
     meta: String,
+    /// The part of `meta` that names the build, as a byte range of it.
+    build: Option<std::ops::Range<usize>>,
     full: Option<String>,
     can_install: bool,
     installed: bool,
@@ -64,14 +72,21 @@ fn build_line_width(ui: &Ui, footer: &Footer, tokens: &Tokens) -> f32 {
 
 /// The build line, starting at the left of a `size` slot and cut short when it does not fit. With
 /// a full version to show it is a Tab stop, and shows that version on hover or focus.
-fn build_line(ui: &mut Ui, footer: &Footer, tokens: &Tokens, size: egui::Vec2) {
+///
+/// `ink`: the colour for the build's name, as an Apps card colours its version; None leaves the
+/// whole line muted.
+fn build_line(ui: &mut Ui, footer: &Footer, tokens: &Tokens, size: egui::Vec2, ink: Option<egui::Color32>) {
+    let text: egui::WidgetText = match (ink, &footer.build) {
+        (Some(ink), Some(build)) => crate::card_parts::two_tone(&footer.meta, build.clone(), ink, tokens.muted).into(),
+        _ => RichText::new(footer.meta.as_str()).size(12.0).color(tokens.muted).into(),
+    };
     // Left to right inside its room, so the text starts at the slot's left edge. `add_sized`
     // centred it, which left the build line floating mid-card (Jeremy, 05/12).
     let label = ui
         .allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
             ui.set_min_size(size);
             ui.add(
-                egui::Label::new(RichText::new(footer.meta.as_str()).size(12.0).color(tokens.muted))
+                egui::Label::new(text)
                     .truncate()
                     // A Tab stop only when there is a full version to show, so the keyboard reaches it too.
                     .sense(if footer.full.is_some() { egui::Sense::focusable_noninteractive() } else { egui::Sense::hover() }),
@@ -1116,7 +1131,14 @@ impl LauncherUi {
         };
         let size = shown.filter(|_| !installed || candidate.is_some()).and_then(|_| self.nightly_download_size(entry));
         // The total belongs to the app's own repo, which the Apps page's entry carries.
-        let footer = Footer { meta: build_meta(state, shown, size), full: shown.map(str::to_owned), can_install, installed };
+        let meta = build_meta(state, shown, size);
+        // The build's own name inside the line: its short id, or the whole tag when it is not a
+        // well-formed nightly.
+        let build = shown.and_then(|v| {
+            let name = nightly_build_name(v).unwrap_or_else(|| v.to_owned());
+            meta.find(&name).map(|at| at..at + name.len())
+        });
+        let footer = Footer { meta, build, full: shown.map(str::to_owned), can_install, installed };
         let nightly_only = self.entry(entry.app.id).is_some_and(|stable| self.is_nightly_only(stable));
         let name = |ui: &mut Ui, size: f32| {
             ui.horizontal_wrapped(|ui| {
@@ -1157,9 +1179,9 @@ impl LauncherUi {
     /// icon, name, description and publisher in the same places, the build where an Apps card
     /// shows its version, and the same action row (Jeremy, 05/12: Apps is the standard).
     ///
-    /// Installed: the build line sits on the publisher's line and the buttons fill the row, Open
-    /// alone or Open and Update in halves. Not installed: the build line takes the width of its text
-    /// and Install takes the rest of the row.
+    /// The build line sits on the publisher's line, on the right, where an Apps card shows its
+    /// version, with the build's name in the app's colour (Jeremy, 05/12). The buttons fill the
+    /// action row: Open alone, Open and Update in halves, or Install.
     fn nightly_grid_card(&mut self, ui: &mut Ui, entry: &AppEntry, footer: &Footer, blocked: bool, nightly_only: bool, icon_size: f32) {
         use crate::card_parts::{CARD_ACTION_H, CardGeometry};
         use egui::{Align, Layout};
@@ -1194,10 +1216,10 @@ impl LauncherUi {
         let mut meta = part(ui, "meta", geometry.meta(identity.min_rect().bottom()), Layout::left_to_right(Align::Center));
         meta.spacing_mut().interact_size.y = 0.0;
         meta.add(byline);
-        if installed {
+        if !footer.meta.is_empty() {
             meta.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let width = build_line_width(ui, footer, tokens).min(ui.available_width());
-                build_line(ui, footer, tokens, egui::vec2(width, 18.0));
+                build_line(ui, footer, tokens, egui::vec2(width, 18.0), Some(tokens.app_ink(entry.app)));
             });
         }
 
@@ -1232,14 +1254,6 @@ impl LauncherUi {
             self.nightly_actions(&mut actions, entry, offer_install, true, tl!("Update"), width);
             return;
         }
-        actions.spacing_mut().item_spacing.x = 8.0;
-        if !footer.meta.is_empty() {
-            // The text is cut short only to keep Install at its least width.
-            let least = if offer_install { crate::widgets::button_width(&actions, tl!("Install"), 80.0) + 8.0 } else { 0.0 };
-            let room = (actions.available_width() - least).floor().max(0.0);
-            let width = if offer_install || blocked { build_line_width(&actions, footer, tokens).min(room) } else { room };
-            build_line(&mut actions, footer, tokens, egui::vec2(width, CARD_ACTION_H));
-        }
         if blocked {
             actions.add(egui::Label::new(RichText::new(tl!("This build can’t be installed.")).size(12.0).color(tokens.muted)).truncate());
         } else if offer_install {
@@ -1262,7 +1276,7 @@ impl LauncherUi {
                 .map(|w| w + gap)
                 .sum::<f32>();
             let width = (ui.available_width() - actions_w).max(0.0);
-            build_line(ui, footer, tokens, egui::vec2(width, crate::theme::CONTROL_H));
+            build_line(ui, footer, tokens, egui::vec2(width, crate::theme::CONTROL_H), None);
             self.nightly_actions(ui, entry, offer_install, installed, install_label, 0.0);
         });
     }
@@ -3428,19 +3442,23 @@ mod polish_tests {
     }
 
     #[test]
-    fn card_buttons_fill_the_rest_of_the_build_lines_row() {
-        // A first install: the build line, then Install filling the rest of the same row.
+    fn card_buttons_fill_the_action_row_under_the_build_line() {
+        // A first install, as on an Apps card (Jeremy, 05/12): the build line is on the
+        // publisher's line, and Install fills the action row under it.
         let card = Card { installed: None, installable: Some(true), ..current() };
         for width in [1180.0, 760.0] {
             let harness = page(width, ThemeChoice::Light, card.clone(), Rc::default());
             let line = harness.get_by_label_contains("Build f0e5170").rect();
+            let publisher = harness.get_by_label_contains("By ").rect();
             let install = harness.get_by_label("Install").rect();
-            assert!((line.center().y - install.center().y).abs() <= 2.0, "{width}: one row: {line:?} / {install:?}");
-            assert!(line.right() <= install.left() && install.left() - line.right() <= 13.0, "{width}: no gap between them: {line:?} / {install:?}");
-            assert!(install.width() > line.width() * 0.3, "{width}: Install takes the room the text leaves: {install:?} / {line:?}");
+            let group = more_actions(&harness, egui::accesskit::Role::Group).rect();
+            assert!(line.bottom() <= install.top(), "{width}: the build line is above Install: {line:?} / {install:?}");
+            assert!((line.center().y - publisher.center().y).abs() <= 2.0, "{width}: on the publisher's line: {line:?} / {publisher:?}");
+            assert!(publisher.right() <= line.left(), "{width}: to the right of the publisher: {publisher:?} / {line:?}");
+            assert!(install.width() > group.width() * 0.8, "{width}: Install fills the row: {install:?} / {group:?}");
         }
-        // An update, as on an Apps card (Jeremy, 05/12): the build line moves up to the publisher's
-        // line, and Open then Update share the whole action row in halves.
+        // An update: the build line is on the publisher's line too, and Open then Update share
+        // the whole action row in halves.
         let installed = Card { installed: Some(Some(OLDER)), installable: Some(true), ..current() };
         let harness = page(1180.0, ThemeChoice::Light, installed, Rc::default());
         let line = harness.get_by_label_contains("Build f0e5170").rect();
