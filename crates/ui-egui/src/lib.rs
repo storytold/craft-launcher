@@ -42,6 +42,7 @@ pub mod model;
 mod motion;
 mod nightly;
 mod notes;
+mod notes_inline;
 pub mod settings;
 mod settings_dialog;
 mod sheet;

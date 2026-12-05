@@ -1,4 +1,6 @@
 //! Release notes: GitHub's generated Markdown, shown readably without a Markdown engine.
+//! This file reads the notes line by line (headings, bullets, quotes, code blocks, rules);
+//! `notes_inline.rs` reads the marks inside a line (bold, code, links).
 
 use egui::{RichText, Ui};
 
@@ -11,6 +13,12 @@ pub(crate) enum Line<'a> {
     /// A bullet: its text, and the pull request link GitHub appends (`… in https://…/pull/12`).
     Bullet(&'a str, Option<&'a str>),
     Text(&'a str),
+    /// A `> quoted` line, without its mark.
+    Quote(&'a str),
+    /// A line inside a fenced code block, as written.
+    Code(&'a str),
+    /// A `---` rule.
+    Rule,
     Blank,
 }
 
@@ -18,6 +26,16 @@ pub(crate) fn classify(line: &str) -> Line<'_> {
     let l = line.trim();
     if l.is_empty() {
         return Line::Blank;
+    }
+    // A comment for the people who write the notes, not for those who read them.
+    if l.starts_with("<!--") && l.ends_with("-->") {
+        return Line::Blank;
+    }
+    if l.len() >= 3 && l.bytes().all(|b| b == b'-') {
+        return Line::Rule;
+    }
+    if let Some(quote) = l.strip_prefix('>') {
+        return Line::Quote(quote.trim());
     }
     if let Some(h) = l.strip_prefix('#') {
         return Line::Heading(h.trim_start_matches('#').trim());
@@ -63,7 +81,7 @@ fn show_lines(ui: &mut Ui, notes: &str, scale: f32, has_section_heading: bool) {
         return;
     }
     let (changelog, mut lines): (Vec<Line<'_>>, Vec<Line<'_>>) =
-        notes.lines().map(classify).filter(|line| *line != Line::Blank).partition(|l| full_changelog(l).is_some());
+        blocks(notes).into_iter().filter(|line| *line != Line::Blank).partition(|l| full_changelog(l).is_some());
     if has_section_heading && matches!(lines.first(), Some(Line::Heading(title)) if title.eq_ignore_ascii_case("What's Changed")) {
         lines.remove(0);
     }
@@ -88,6 +106,21 @@ fn show_lines(ui: &mut Ui, notes: &str, scale: f32, has_section_heading: bool) {
     }
 }
 
+/// Every line classified, with the lines between a pair of ``` fences kept as code.
+fn blocks(notes: &str) -> Vec<Line<'_>> {
+    let mut fenced = false;
+    notes
+        .lines()
+        .filter_map(|raw| {
+            if raw.trim_start().starts_with("```") {
+                fenced = !fenced;
+                return None;
+            }
+            Some(if fenced { Line::Code(raw) } else { classify(raw) })
+        })
+        .collect()
+}
+
 /// Where a long list folds: just before its (SHOWN + 1)th change. A short list is shown whole.
 fn fold_at(lines: &[Line<'_>]) -> Option<usize> {
     let bullets = lines.iter().filter(|l| matches!(l, Line::Bullet(..))).count();
@@ -104,6 +137,8 @@ fn full_changelog<'a>(line: &Line<'a>) -> Option<&'a str> {
 }
 
 fn draw(ui: &mut Ui, line: &Line<'_>, t: &Tokens, scale: f32) {
+    // The body size the caller's style already holds (the notes dialog scales it).
+    let body = egui::TextStyle::Body.resolve(ui.style()).size;
     match line {
         Line::Heading(h) => {
             ui.add_space(6.0);
@@ -113,17 +148,40 @@ fn draw(ui: &mut Ui, line: &Line<'_>, t: &Tokens, scale: f32) {
             // The author's handle is noise in a list of what changed.
             let text = text.rsplit_once(" by @").map_or(*text, |(change, _)| change);
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                ui.label(RichText::new("•").color(t.faint));
-                ui.label(RichText::new(text).color(t.ink));
+                // The runs carry their own spaces (notes_inline.rs), so none is added between them.
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.label(RichText::new("•  ").color(t.faint));
+                crate::notes_inline::show(ui, text, t.ink, body, t);
                 if let Some(url) = link.filter(|u| artcraft_launcher_core::release::safe_web_link(u)) {
                     let short = url.rsplit('/').next().map_or_else(|| tl!("link").to_string(), |n| format!("#{n}"));
+                    ui.label(" ");
                     ui.hyperlink_to(RichText::new(short).size(12.0 * scale), url);
                 }
             });
         }
         Line::Text(text) => {
-            ui.label(RichText::new(*text).color(t.muted));
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                crate::notes_inline::show(ui, text, t.muted, body, t);
+            });
+        }
+        Line::Quote(text) => {
+            // Set in from a rule at the left, so a quote reads as one without the ">" mark.
+            let row = ui
+                .horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    ui.add_space(12.0);
+                    crate::notes_inline::show(ui, text, t.ink, body, t);
+                })
+                .response
+                .rect;
+            ui.painter().vline(row.left() + 1.0, row.y_range(), egui::Stroke::new(2.0, t.line_strong));
+        }
+        Line::Code(text) => {
+            ui.label(RichText::new(*text).size(body).monospace().color(t.ink));
+        }
+        Line::Rule => {
+            ui.separator();
         }
         Line::Blank => {}
     }
@@ -143,6 +201,23 @@ mod tests {
         assert_eq!(classify("- plain bullet"), Line::Bullet("plain bullet", None));
         assert_eq!(classify("   "), Line::Blank);
         assert_eq!(classify("hello"), Line::Text("hello"));
+    }
+
+    #[test]
+    fn reads_hand_written_notes_and_keeps_fenced_lines_as_code() {
+        assert_eq!(classify("> **Moving** soon"), Line::Quote("**Moving** soon"));
+        assert_eq!(classify("---"), Line::Rule);
+        assert_eq!(classify("<!-- release-notes -->"), Line::Blank);
+        let notes = "Run:
+```sh
+# not a heading
+- not a bullet
+```
+- a bullet";
+        assert_eq!(
+            blocks(notes),
+            vec![Line::Text("Run:"), Line::Code("# not a heading"), Line::Code("- not a bullet"), Line::Bullet("a bullet", None)]
+        );
     }
 
     #[test]
