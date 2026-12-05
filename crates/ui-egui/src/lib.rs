@@ -49,6 +49,7 @@ mod settings_dialog;
 mod sheet;
 pub mod theme;
 mod toggle;
+mod version_menu;
 mod versions;
 mod views;
 mod widgets;

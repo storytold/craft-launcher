@@ -742,6 +742,7 @@ impl LauncherUi {
     /// installed, it opens the folder dialog and sends nothing until that is confirmed; otherwise
     /// it queues `Install` immediately, including for an already installed app (update/reinstall).
     pub(crate) fn install_app(&mut self, id: &str) {
+        self.keep_version_choice(id);
         if !self.custom_install_folders() || self.entry(id).is_some_and(|e| e.installed.is_some()) {
             self.act_command(Command::Install { app: id.to_string() });
             return;
@@ -753,6 +754,7 @@ impl LauncherUi {
     /// Installs the release `tag` the person picked by name ([`Command::InstallChosen`]), and keeps
     /// the request so Resume repeats it.
     pub(crate) fn install_chosen(&mut self, id: &str, tag: String, fallback: Option<String>) {
+        self.keep_version_choice(id);
         let command = Command::InstallChosen { app: id.to_string(), tag, fallback };
         self.chosen_installs.insert(id.to_string(), command.clone());
         self.act_command(command);

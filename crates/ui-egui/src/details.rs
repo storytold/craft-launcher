@@ -121,6 +121,7 @@ impl LauncherUi {
     /// Draws the drawer for `self.detail`, sliding in and out. Call it every frame, after the
     /// main panels, so it covers them.
     pub(crate) fn details_drawer(&mut self, ctx: &egui::Context) {
+        self.revert_left_preview();
         if let Some(id) = &self.detail
             && self.detail_shown.as_ref() != Some(id)
         {

@@ -10,7 +10,7 @@ use crate::app::LauncherUi;
 use crate::i18n::{current, tr_ctx};
 use crate::model::AppEntry;
 use crate::theme::{self, Tokens};
-use crate::widgets::{self, Glyph};
+use crate::widgets::{self, Glyph, Kind};
 
 const PAD: f32 = theme::PAD;
 /// The app icon's side.
@@ -94,6 +94,29 @@ impl LauncherUi {
         });
         let r = hero.response.rect;
         ui.painter().hline(r.x_range(), r.bottom() - 0.5, t.hairline());
+    }
+
+    /// The wide header's buttons while the version chosen in the dropdown is not the installed
+    /// copy, in a right-to-left `ui`: "Install version X" at the right and Open before it, like an
+    /// update. Install is disabled, with the reason on hover, while it can't go ahead: a refused
+    /// install must say why, not vanish. `by_name` asks the backend for `tag` itself, which is how
+    /// it goes back to a latest release older than the installed copy.
+    pub(crate) fn hero_chosen_install(&mut self, ui: &mut Ui, entry: &AppEntry, tag: &str, ready: bool, by_name: bool) {
+        let id = entry.app.id;
+        let version = artcraft_launcher_core::version::parse(tag).map_or_else(|| tag.to_owned(), |v| v.to_string());
+        let label = crate::i18n::fmt(tl!("Install version {version}"), &[("version", &version)]);
+        let resp = ui.add_enabled_ui(ready, |ui| widgets::button(ui, &label, Kind::Primary, 128.0)).inner;
+        let why = self.version_refusal(entry, tag).unwrap_or_else(|| tl!("Checking…").to_string());
+        if resp.on_disabled_hover_text(why).clicked() {
+            if by_name {
+                self.install_chosen(id, tag.to_owned(), None);
+            } else {
+                self.install_app(id);
+            }
+        }
+        if widgets::button(ui, tl!("Open"), Kind::Secondary, 117.0).clicked() {
+            self.launch_app(id);
+        }
     }
 
     /// The close button and the previous / next pair, right-aligned in the hero's top row.

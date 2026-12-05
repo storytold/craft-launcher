@@ -1743,6 +1743,20 @@ impl LauncherUi {
         let id = entry.app.id;
         ui.spacing_mut().item_spacing.x = 10.0;
         let primary = self.primary_action(entry, status);
+        // A version chosen in the dropdown that isn't the installed copy: Install beside Open.
+        if entry.installed.is_some() {
+            match &primary {
+                Primary::SelectedVersion { tag, checked } => return self.hero_chosen_install(ui, entry, tag, *checked, false),
+                Primary::Open => {
+                    // Following the latest release, which is older than the installed copy.
+                    if let Some(tag) = self.going_back_to(id) {
+                        let ready = self.version_installs(entry, &tag) == Some(true) && self.version_refusal(entry, &tag).is_none();
+                        return self.hero_chosen_install(ui, entry, &tag, ready, true);
+                    }
+                }
+                _ => {}
+            }
+        }
         if matches!(primary, Primary::Retry(..) | Primary::Update(_))
             && let Some(update) = UpdateLabels::of(primary)
         {
