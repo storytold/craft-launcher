@@ -608,6 +608,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Estúdio de vinil, estêncil e 
 	General	Geral
 	Storage	Armazenamento
 	Overview	Visão geral
+	Gallery	Gallery
 	Manage	Gerenciar
 	Discover	Descobrir
 	View	Visualização
@@ -694,3 +695,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Estúdio de vinil, estêncil e 
 	Files saved by a newer version may not open in an older one.	Files saved by a newer version may not open in an older one.
 	Pause	Pause
 	Downloading {name} {version}	Downloading {name} {version}
+	Installed with	Installed with
+	Pinned to {version}	Pinned to {version}
+	Location	Location
+	Copy path	Copy path
+	Launch options	Launch options

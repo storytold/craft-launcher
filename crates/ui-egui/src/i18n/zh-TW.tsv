@@ -580,6 +580,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	卡典西德、模板與雷射�
 	General	一般
 	Storage	儲存空間
 	Overview	總覽
+	Gallery	Gallery
 	Manage	管理
 	Discover	探索
 	View	檢視
@@ -666,3 +667,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	卡典西德、模板與雷射�
 	Files saved by a newer version may not open in an older one.	Files saved by a newer version may not open in an older one.
 	Pause	Pause
 	Downloading {name} {version}	Downloading {name} {version}
+	Installed with	Installed with
+	Pinned to {version}	Pinned to {version}
+	Location	Location
+	Copy path	Copy path
+	Launch options	Launch options

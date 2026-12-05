@@ -606,6 +606,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студія вінілу, тр
 	General	Загальні
 	Storage	Сховище
 	Overview	Огляд
+	Gallery	Gallery
 	Manage	Керування
 	Discover	Огляд
 	View	Вигляд
@@ -692,3 +693,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студія вінілу, тр
 	Files saved by a newer version may not open in an older one.	Files saved by a newer version may not open in an older one.
 	Pause	Pause
 	Downloading {name} {version}	Downloading {name} {version}
+	Installed with	Installed with
+	Pinned to {version}	Pinned to {version}
+	Location	Location
+	Copy path	Copy path
+	Launch options	Launch options

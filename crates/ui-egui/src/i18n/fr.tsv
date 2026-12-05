@@ -618,6 +618,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio de vinyle, pochoirs et d
 	General	Général
 	Storage	Stockage
 	Overview	Vue d’ensemble
+	Gallery	Gallery
 	Manage	Gérer
 	Discover	Découvrir
 	View	Affichage
@@ -704,3 +705,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio de vinyle, pochoirs et d
 	Files saved by a newer version may not open in an older one.	Files saved by a newer version may not open in an older one.
 	Pause	Pause
 	Downloading {name} {version}	Downloading {name} {version}
+	Installed with	Installed with
+	Pinned to {version}	Pinned to {version}
+	Location	Location
+	Copy path	Copy path
+	Launch options	Launch options

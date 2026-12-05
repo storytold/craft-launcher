@@ -206,6 +206,9 @@ pub struct LauncherUi {
     /// While the Choose version dialog is open: its app and the choice it had before, put back
     /// unless the dialog's Install keeps the new one.
     pub(crate) version_before: Option<(String, artcraft_launcher_core::protocol::VersionTrack)>,
+    /// The app and version only being looked at in the details card (version_preview.rs). Never
+    /// part of `settings`.
+    pub(crate) version_preview: Option<(String, artcraft_launcher_core::protocol::VersionTrack)>,
     /// The `InstallChosen` last sent for an app, while its job runs or its download is paused, so
     /// Resume asks for the same release by name again rather than the track's.
     pub(crate) chosen_installs: std::collections::HashMap<String, Command>,
@@ -364,6 +367,7 @@ impl LauncherUi {
             version_lists: std::collections::HashMap::new(),
             version_requests: std::collections::HashSet::new(),
             version_before: None,
+            version_preview: None,
             chosen_installs: std::collections::HashMap::new(),
             launcher_job: None,
             restart_requested: false,
@@ -620,7 +624,13 @@ impl LauncherUi {
                 continue;
             }
             match action {
-                UiAction::Command(command) => self.backend.send(command.clone()),
+                UiAction::Command(command) => {
+                    // An install the person asked for keeps the version they were looking at.
+                    if let Command::Install { app } | Command::InstallChosen { app, .. } | Command::Replace { app, .. } = command {
+                        self.commit_version_preview(app);
+                    }
+                    self.backend.send(command.clone());
+                }
                 UiAction::NightlyCommand(command) => {
                     if matches!(command, Command::CheckForUpdates { force: true }) {
                         self.auto_update_attempted.retain(|(id, _)| !id.ends_with(":nightly"));
@@ -699,7 +709,7 @@ impl LauncherUi {
             kinds: self.settings.preferred_kinds.clone(),
             prereleases: self.settings.prereleases,
             nightly_enabled: false, // The stable backend never acquires nightly consent.
-            versions: self.settings.versions.clone(),
+            versions: self.backend_versions(),
             launcher_version: self.settings.launcher_version.clone(),
             simultaneous_downloads: self.settings.simultaneous_downloads,
             install_locations: self.settings.install_locations.clone(),
@@ -733,6 +743,8 @@ impl LauncherUi {
     pub(crate) fn open_versions(&mut self, id: &str) {
         self.version_lists.remove(id);
         self.version_requests.remove(id);
+        // The dialog edits the saved choice, so a look from the details card ends first.
+        self.version_preview = None;
         self.version_before = Some((id.to_string(), self.settings.versions.get(id).cloned().unwrap_or_default()));
         self.dialog = Some(Dialog::Versions(id.to_string()));
         self.request_versions(id);
@@ -742,6 +754,7 @@ impl LauncherUi {
     /// installed, it opens the folder dialog and sends nothing until that is confirmed; otherwise
     /// it queues `Install` immediately, including for an already installed app (update/reinstall).
     pub(crate) fn install_app(&mut self, id: &str) {
+        self.keep_version_choice(id);
         if !self.custom_install_folders() || self.entry(id).is_some_and(|e| e.installed.is_some()) {
             self.act_command(Command::Install { app: id.to_string() });
             return;
@@ -753,6 +766,7 @@ impl LauncherUi {
     /// Installs the release `tag` the person picked by name ([`Command::InstallChosen`]), and keeps
     /// the request so Resume repeats it.
     pub(crate) fn install_chosen(&mut self, id: &str, tag: String, fallback: Option<String>) {
+        self.keep_version_choice(id);
         let command = Command::InstallChosen { app: id.to_string(), tag, fallback };
         self.chosen_installs.insert(id.to_string(), command.clone());
         self.act_command(command);
@@ -1092,7 +1106,8 @@ impl LauncherUi {
         let to_update: Vec<(String, String)> = self
             .entries
             .iter()
-            .filter(|e| self.in_filter(e, Filter::Updates) && e.job.is_none() && !e.ready)
+            // A version only being looked at is not an update to install unasked.
+            .filter(|e| self.in_filter(e, Filter::Updates) && e.job.is_none() && !e.ready && !self.previewing(e.app.id))
             .filter_map(|e| {
                 let v = e.latest_label()?;
                 if self.auto_update_attempted.contains(&(e.app.id.to_string(), v.clone())) { None } else { Some((e.app.id.to_string(), v)) }
