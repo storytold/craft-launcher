@@ -43,18 +43,11 @@ pub(crate) fn spans(line: &str) -> Vec<Span<'_>> {
     while at < line.len() {
         let rest = &line[at..];
         // (what the mark produces, how many bytes it takes)
-        let found: Option<(Option<Span<'_>>, usize)> = if let Some(after) = rest.strip_prefix("**") {
+        let found: Option<(Option<Span<'_>>, usize)> = if rest.starts_with("**") {
             // Opening needs a partner later in the line; closing is the partner.
-            (bold || after.contains("**")).then_some((None, 2))
-        } else if let Some(body) = rest.strip_prefix('`') {
-            body.find('`').filter(|end| *end > 0).map(|end| (Some(Span { text: &body[..end], bold, kind: Kind::Code }), end + 2))
-        } else if rest.starts_with('[') {
-            link(rest).map(|(text, url, len)| (Some(Span { text, bold, kind: Kind::Link(url) }), len))
-        } else if rest.starts_with("https://") && !line[..at].ends_with(|c: char| c.is_alphanumeric()) {
-            let url = bare_url(rest);
-            Some((Some(Span { text: url, bold, kind: Kind::Link(url) }), url.len()))
+            (bold || closes_bold(line, at + 2)).then_some((None, 2))
         } else {
-            None
+            atom(line, at, bold).map(|(span, len)| (Some(span), len))
         };
         match found {
             Some((span, len)) => {
@@ -71,6 +64,33 @@ pub(crate) fn spans(line: &str) -> Vec<Span<'_>> {
     }
     flush(&mut out, line, plain_from, line.len(), bold);
     out
+}
+
+/// The code span, link or bare address that starts at `at`, and the bytes it takes.
+fn atom(line: &str, at: usize, bold: bool) -> Option<(Span<'_>, usize)> {
+    let rest = &line[at..];
+    if let Some(body) = rest.strip_prefix('`') {
+        body.find('`').filter(|end| *end > 0).map(|end| (Span { text: &body[..end], bold, kind: Kind::Code }, end + 2))
+    } else if rest.starts_with('[') {
+        link(rest).map(|(text, url, len)| (Span { text, bold, kind: Kind::Link(url) }, len))
+    } else if rest.starts_with("https://") && !line[..at].ends_with(|c: char| c.is_alphanumeric()) {
+        let url = bare_url(rest);
+        Some((Span { text: url, bold, kind: Kind::Link(url) }, url.len()))
+    } else {
+        None
+    }
+}
+
+/// Whether a closing `**` follows from `at`. Code spans and links are stepped over whole, as the
+/// scanner takes them, so a `**` inside one is not a partner.
+fn closes_bold(line: &str, mut at: usize) -> bool {
+    while at < line.len() {
+        if line[at..].starts_with("**") {
+            return true;
+        }
+        at += atom(line, at, false).map_or_else(|| line[at..].chars().next().map_or(1, char::len_utf8), |(_, len)| len);
+    }
+    false
 }
 
 /// `[text](url)` at the start of `rest`: the text, the address and the bytes the whole link takes.
@@ -144,6 +164,11 @@ mod tests {
         assert_eq!(got[1], Span { text: "UCSLabs", bold: true, kind: Kind::Link("https://github.com/UCSLabs") });
         assert_eq!(got.last(), Some(&plain(".")));
         assert!(got.contains(&Span { text: "https://example.org/demo/", bold: false, kind: Kind::Link("https://example.org/demo/") }));
+    }
+
+    #[test]
+    fn a_bold_mark_whose_only_partner_is_inside_code_stays_as_text() {
+        assert_eq!(spans("**a `b**` c"), vec![plain("**a "), Span { text: "b**", bold: false, kind: Kind::Code }, plain(" c")]);
     }
 
     #[test]
