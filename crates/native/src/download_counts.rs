@@ -10,6 +10,9 @@
 //!   unreachable network. The rest wait for the next pass instead of queueing up.
 //! - A repo that answered badly is not asked again for a day either, so a renamed or private repo
 //!   can't spend a request on every pass.
+//! - An app whose repo was renamed is counted under its other name when the first is not on
+//!   GitHub or has no release ([`Counted::other_repo`]), as an update check finds its releases
+//!   under either name.
 //! - Passes never overlap ([`Pass`]), and the desktop backend starts one only after an update check
 //!   has finished, so counts never compete with the check that started them.
 
@@ -38,10 +41,33 @@ struct CacheFile {
     repos: BTreeMap<String, Saved>,
 }
 
+/// One app to count: its id, the repo asked first, and the repo's other name, if it has one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Counted {
+    pub app: String,
+    pub repo: String,
+    /// Asked when `repo` is not on GitHub or has no release: the app's former repo, or its
+    /// current one when the feed still names the former.
+    pub other_repo: Option<String>,
+}
+
+impl Counted {
+    /// `app` counted under `repo`, the name the feed gives its repo.
+    pub(crate) fn of(app: &artcraft_launcher_core::CraftApp, repo: String) -> Self {
+        let other_repo = [Some(app.repo), app.former_repo].into_iter().flatten().find(|name| !name.eq_ignore_ascii_case(&repo)).map(str::to_string);
+        Self { app: app.id.to_string(), repo, other_repo }
+    }
+}
+
 /// What asking about one repo came to.
 #[derive(Debug, PartialEq, Eq)]
 enum Outcome {
     Total(u64),
+    /// The repo is there and has no release at all. Its other name, if any, is asked next; when
+    /// that has none either, nothing downloaded is the total.
+    Empty,
+    /// GitHub has no such repo. Its other name, if any, is asked next.
+    Missing(String),
     /// GitHub, or the launcher's own budget, said "not now", or the network is gone: stop the pass.
     Hold,
     /// This repo couldn't be counted; the others still can.
@@ -54,16 +80,17 @@ fn total(repo: &str, fetch: &mut impl FnMut(&str) -> Result<Fetched, String>) ->
     for page in 1..=MAX_PAGES {
         match fetch(&page_url(repo, page)) {
             Ok(Fetched::Body { text, .. }) => match page_total(&text) {
-                Ok((part, full)) => {
-                    sum = sum.saturating_add(part);
-                    if !full {
+                Ok(found) if page == 1 && found.releases == 0 => return Outcome::Empty,
+                Ok(found) => {
+                    sum = sum.saturating_add(found.total);
+                    if !found.full() {
                         return Outcome::Total(sum);
                     }
                 }
                 Err(why) => return Outcome::Failed(why),
             },
             Ok(Fetched::RateLimited { .. } | Fetched::OverBudget { .. }) => return Outcome::Hold,
-            Ok(Fetched::NotFound) => return Outcome::Failed(format!("{repo} isn't on GitHub")),
+            Ok(Fetched::NotFound) => return Outcome::Missing(format!("{repo} isn't on GitHub")),
             Ok(Fetched::NotModified) => return Outcome::Failed("GitHub said nothing changed to a request that named no version".into()),
             Err(why) if crate::http::is_unreachable(&why) => return Outcome::Hold,
             Err(why) => return Outcome::Failed(why),
@@ -76,17 +103,12 @@ fn total(repo: &str, fetch: &mut impl FnMut(&str) -> Result<Fetched, String>) ->
     Outcome::Failed(format!("{repo} has more releases than {MAX_PAGES} pages hold"))
 }
 
-/// One pass over `apps` (app id, repo): every saved total is reported at once through `emit`, then
-/// each repo whose total is older than a day is asked again until GitHub or the budget says no.
-pub(crate) fn run(
-    path: &Path,
-    apps: &[(String, String)],
-    now: i64,
-    mut fetch: impl FnMut(&str) -> Result<Fetched, String>,
-    mut emit: impl FnMut(&str, u64),
-) {
+/// One pass over `apps`: every saved total is reported at once through `emit`, then each repo
+/// whose total is older than a day is asked again until GitHub or the budget says no. A total is
+/// saved under the repo asked first, whichever name answered.
+pub(crate) fn run(path: &Path, apps: &[Counted], now: i64, mut fetch: impl FnMut(&str) -> Result<Fetched, String>, mut emit: impl FnMut(&str, u64)) {
     let mut cache: CacheFile = std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
-    for (app, repo) in apps {
+    for Counted { app, repo, .. } in apps {
         if let Some(total) = cache.repos.get(repo).and_then(|saved| saved.total) {
             emit(app, total);
         }
@@ -96,12 +118,12 @@ pub(crate) fn run(
     // a total (Jeremy, 04/12). The sort is stable, so ties keep the catalog's order.
     let mut due: Vec<_> = apps
         .iter()
-        .map(|(app, repo)| (app, repo, cache.repos.get(repo).copied().unwrap_or_default()))
-        .filter(|(_, _, saved)| stale(saved.asked_at, now))
+        .map(|counted| (counted, cache.repos.get(&counted.repo).copied().unwrap_or_default()))
+        .filter(|(_, saved)| stale(saved.asked_at, now))
         .collect();
-    due.sort_by_key(|(_, _, saved)| saved.asked_at);
+    due.sort_by_key(|(_, saved)| saved.asked_at);
     let mut changed = false;
-    for (app, repo, _) in due {
+    for (Counted { app, repo, other_repo }, _) in due {
         // Read the saved answer now, not from the list made before the pass: two catalog apps can
         // share one repo, and the second must not put back the total the first just replaced.
         let saved = cache.repos.get(repo).copied().unwrap_or_default();
@@ -112,14 +134,27 @@ pub(crate) fn run(
             }
             continue;
         }
-        let outcome = total(repo, &mut fetch);
+        let outcome = match (total(repo, &mut fetch), other_repo) {
+            (Outcome::Missing(_), Some(other)) => total(other, &mut fetch),
+            (Outcome::Empty, Some(other)) => match total(other, &mut fetch) {
+                // The other name has nothing to add: the repo asked first stands, with no release.
+                Outcome::Empty | Outcome::Missing(_) => Outcome::Empty,
+                // A total, a hold, or a failure. A failure settles nothing, so the saved total stays.
+                other => other,
+            },
+            (outcome, _) => outcome,
+        };
         let total = match outcome {
             Outcome::Hold => break,
             Outcome::Total(total) => {
                 emit(app, total);
                 Some(total)
             }
-            Outcome::Failed(why) => {
+            Outcome::Empty => {
+                emit(app, 0);
+                Some(0)
+            }
+            Outcome::Missing(why) | Outcome::Failed(why) => {
                 log::info!("download count for {repo}: {why}");
                 saved.total
             }
@@ -169,11 +204,11 @@ mod tests {
         Fetched::Body { text: format!("[{}]", vec![row; releases].join(",")), etag: None }
     }
 
-    fn apps(list: &[(&str, &str)]) -> Vec<(String, String)> {
-        list.iter().map(|(a, r)| (a.to_string(), r.to_string())).collect()
+    fn apps(list: &[(&str, &str)]) -> Vec<Counted> {
+        list.iter().map(|(a, r)| Counted { app: a.to_string(), repo: r.to_string(), other_repo: None }).collect()
     }
 
-    fn pass(path: &Path, apps: &[(String, String)], now: i64, answer: impl Fn(&str) -> Result<Fetched, String>) -> (Vec<String>, Vec<(String, u64)>) {
+    fn pass(path: &Path, apps: &[Counted], now: i64, answer: impl Fn(&str) -> Result<Fetched, String>) -> (Vec<String>, Vec<(String, u64)>) {
         let asked = RefCell::new(Vec::new());
         let mut shown = Vec::new();
         run(
@@ -247,6 +282,54 @@ mod tests {
         assert_eq!(shown, vec![("a".to_string(), 9)], "the old total still shows");
         let (asked, _) = pass(&path, &list, NOW + FRESH_FOR + 60, |_| Ok(page(1, 9)));
         assert!(asked.is_empty(), "a failed repo isn't asked again on every pass");
+    }
+
+    #[test]
+    fn a_renamed_repo_is_counted_under_its_other_name_when_the_first_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("counts.json");
+        let mut app = *artcraft_launcher_core::CraftApp::by_id("photocraft").unwrap();
+        app.former_repo = Some("old-owner/photocraft");
+        let list = vec![Counted::of(&app, app.repo.to_string())];
+        let old_only = |url: &str| Ok(if url.contains("/old-owner/") { page(1, 6) } else { Fetched::NotFound });
+        let (asked, shown) = pass(&path, &list, NOW, old_only);
+        assert_eq!(asked.len(), 2, "the former name is asked after the current one: {asked:?}");
+        assert_eq!(shown, vec![("photocraft".to_string(), 6)]);
+        let (asked, shown) = pass(&path, &list, NOW + 60, old_only);
+        assert!(asked.is_empty(), "the total is kept for a day like any other");
+        assert_eq!(shown, vec![("photocraft".to_string(), 6)]);
+
+        // The current name answers: the former one is never asked.
+        let fresh = dir.path().join("fresh.json");
+        let (asked, shown) = pass(&fresh, &list, NOW, |_| Ok(page(1, 4)));
+        assert_eq!((asked.len(), shown), (1, vec![("photocraft".to_string(), 4)]));
+        // The feed still names the former repo: the current one is the other name.
+        assert_eq!(Counted::of(&app, "old-owner/photocraft".into()).other_repo.as_deref(), Some(app.repo));
+    }
+
+    #[test]
+    fn a_repo_with_no_release_asks_its_other_name_but_unloved_releases_count_as_zero() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = *artcraft_launcher_core::CraftApp::by_id("photocraft").unwrap();
+        app.former_repo = Some("old-owner/photocraft");
+        let list = vec![Counted::of(&app, app.repo.to_string())];
+        let shown_for = |name: &str, answer: &dyn Fn(&str) -> Fetched| pass(&dir.path().join(name), &list, NOW, |url| Ok(answer(url)));
+        // The current repo lists no release: the former one's total is the app's.
+        let (asked, shown) = shown_for("moved.json", &|url| if url.contains("/old-owner/") { page(2, 3) } else { page(0, 0) });
+        assert_eq!((asked.len(), shown), (2, vec![("photocraft".to_string(), 6)]));
+        // Releases that nobody downloaded are an answer: the former repo is not asked.
+        let (asked, shown) = shown_for("unloved.json", &|url| if url.contains("/old-owner/") { page(2, 3) } else { page(1, 0) });
+        assert_eq!((asked.len(), shown), (1, vec![("photocraft".to_string(), 0)]));
+        // Neither name has a release: the total is zero, as for an app with one name.
+        let (_, shown) = shown_for("none.json", &|_| page(0, 0));
+        assert_eq!(shown, vec![("photocraft".to_string(), 0)]);
+        // The other name answers badly: that settles nothing, so a total saved earlier stays.
+        let kept = dir.path().join("kept.json");
+        pass(&kept, &list, NOW, |_| Ok(page(1, 9)));
+        let garbled = |url: &str| Ok(if url.contains("/old-owner/") { Fetched::Body { text: "<html>".into(), etag: None } } else { page(0, 0) });
+        pass(&kept, &list, NOW + FRESH_FOR, garbled);
+        let (_, shown) = pass(&kept, &list, NOW + FRESH_FOR + 1, |_| Ok(Fetched::NotFound));
+        assert_eq!(shown, vec![("photocraft".to_string(), 9)], "the saved total was not replaced by zero");
     }
 
     #[test]

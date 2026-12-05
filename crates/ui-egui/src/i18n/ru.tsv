@@ -688,6 +688,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студия винила, тр
 	{count} extensions	{count} extensions
 	By {name}	От {name}
 	Current Version	Установленная версия
+	Available Version	Available Version
 	Search apps, fonts	Search apps, fonts
 	AI connections	AI connections
 	AI provider connections are not configurable in this build yet.	AI provider connections are not configurable in this build yet.
@@ -706,6 +707,10 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студия винила, тр
 	Downloading {name} {version}	Downloading {name} {version}
 	Nightly settings	Настройки ночных сборок
 	Build {id}	Сборка {id}
+	Custom	Custom
+	Lock card order	Lock card order
+	Unlock card order	Unlock card order
+	Back to top	Back to top
 	Installed with	Installed with
 	Pinned to {version}	Pinned to {version}
 	Location	Location

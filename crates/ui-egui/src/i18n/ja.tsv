@@ -695,6 +695,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	ビニール・ステンシル�
 	{count} extensions	{count} extensions
 	By {name}	{name} 提供
 	Current Version	インストール済みバージョン
+	Available Version	Available Version
 	Search apps, fonts	Search apps, fonts
 	AI connections	AI connections
 	AI provider connections are not configurable in this build yet.	AI provider connections are not configurable in this build yet.
@@ -713,6 +714,10 @@ stencilcraft	Vinyl, stencil and laser cut studio	ビニール・ステンシル�
 	Downloading {name} {version}	Downloading {name} {version}
 	Nightly settings	ナイトリービルドの設定
 	Build {id}	ビルド {id}
+	Custom	Custom
+	Lock card order	Lock card order
+	Unlock card order	Unlock card order
+	Back to top	Back to top
 	Installed with	Installed with
 	Pinned to {version}	Pinned to {version}
 	Location	Location

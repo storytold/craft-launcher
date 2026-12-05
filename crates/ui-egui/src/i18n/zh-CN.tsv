@@ -660,6 +660,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	贴纸、镂空模板与激光�
 	{count} extensions	{count} extensions
 	By {name}	由 {name} 提供
 	Current Version	已安装版本
+	Available Version	Available Version
 	Search apps, fonts	Search apps, fonts
 	AI connections	AI connections
 	AI provider connections are not configurable in this build yet.	AI provider connections are not configurable in this build yet.
@@ -678,6 +679,10 @@ stencilcraft	Vinyl, stencil and laser cut studio	贴纸、镂空模板与激光�
 	Downloading {name} {version}	Downloading {name} {version}
 	Nightly settings	每夜构建设置
 	Build {id}	构建 {id}
+	Custom	Custom
+	Lock card order	Lock card order
+	Unlock card order	Unlock card order
+	Back to top	Back to top
 	Installed with	Installed with
 	Pinned to {version}	Pinned to {version}
 	Location	Location

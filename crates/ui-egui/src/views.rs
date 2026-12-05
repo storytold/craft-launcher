@@ -947,6 +947,10 @@ impl LauncherUi {
                 let inactive = &mut ui.visuals_mut().widgets.inactive;
                 inactive.weak_bg_fill = t.sunken;
                 inactive.bg_fill = t.sunken;
+                // The same hairline as the tabs and the lock joined to it; egui's own widget
+                // border is the strong line, which read as bold beside them (Jeremy, 05/12).
+                let widgets = &mut ui.visuals_mut().widgets;
+                (widgets.inactive.bg_stroke, widgets.hovered.bg_stroke, widgets.open.bg_stroke) = (t.hairline(), t.hairline(), t.hairline());
                 // As tall as the tabs beside it.
                 ui.spacing_mut().interact_size.y = 36.0;
             }
@@ -983,6 +987,12 @@ impl LauncherUi {
             });
             response.accessible_name(&name).on_hover_text(order);
         });
+        // The card order's lock, joined to the Sort box as one control; not in the list view,
+        // where no card can be dragged (Jeremy, 05/12).
+        if self.settings.view == ViewMode::Grid {
+            ui.add_space(-ui.spacing().item_spacing.x - widgets::JOINED_OVERLAP);
+            self.order_lock_toggle(ui);
+        }
     }
 
     fn toolbar_update_candidate(&self, entry: &AppEntry) -> bool {
@@ -996,11 +1006,7 @@ impl LauncherUi {
     /// updates on, one command installs them together: behind one permission prompt where the
     /// platform asks for one, instead of one prompt per app.
     fn update_all_button(&mut self, ui: &mut Ui, updates: usize) {
-        let label = if updates == 1 { tl!("Update 1 app").to_string() } else { fmt(tl!("Update all ({count})"), &[("count", &updates.to_string())]) };
-        // The button shows "Update all", so its accessible name starts with that caption.
-        let name = fmt(tl!("Update all ({count})"), &[("count", &updates.to_string())]);
-        let response = widgets::sized_button(ui, tl!("Update all"), &name, Kind::Primary, vec2(104.0 + widgets::JOINED_OVERLAP, 36.0));
-        if response.on_hover_text(label).clicked() {
+        if crate::bar::update_all_button(ui, updates).clicked() {
             // An app whose version is only being looked at is not updated to that version unasked.
             let ids: Vec<String> = self
                 .entries
@@ -1142,33 +1148,36 @@ impl LauncherUi {
         let (cols, card_w) = layout.columns(width);
         let mut rows = ids.chunks(cols).peekable();
         while let Some(row) = rows.next() {
-            let installed = row.iter().all(|id| self.is_installed(id));
-            let height = match self.settings.icon_size {
-                crate::settings::IconSize::Large => 196.0,
-                _ if !installed => 176.0,
-                crate::settings::IconSize::Small => 160.0,
-                crate::settings::IconSize::Medium => 168.0,
-            };
-            let height = if self.settings.compact_density { height - 12.0 } else { height };
+            let height = crate::card_parts::card_row_height(self.settings.icon_size, self.settings.compact_density);
             let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
             for (column, id) in row.iter().enumerate() {
                 let min = area.min + vec2(column as f32 * (card_w + layout.gap), 0.0);
-                self.card(ui, id, Rect::from_min_size(min, vec2(card_w, height)), layout.icon);
+                let slot = Rect::from_min_size(min, vec2(card_w, height));
+                // The slot takes the drop; the card itself may be sliding or lifted (`card_order`).
+                let viewport = ui.clip_rect();
+                self.pin_drop_target(ui, id, slot, viewport, PinDropAxis::Horizontal);
+                self.order_drop_target(ui, id, slot, viewport);
+                let place = self.card_place(ui, id, slot);
+                // Always the card's own `Ui`, as on Nightly: its scope names the card's click,
+                // focus and menu, which must stay the same when a slide starts or ends.
+                let mut own = crate::card_order::card_ui(ui, id, &place);
+                self.card(&mut own, id, place.rect, layout.icon);
             }
             if rows.peek().is_none() && bridge && row.len() < cols {
                 let min = area.min + vec2(row.len() as f32 * (card_w + layout.gap), 0.0);
                 self.community_bridge(ui, Rect::from_min_size(min, vec2(card_w, height)));
             }
             if rows.peek().is_some() {
-                ui.add_space((16.0 - ui.spacing().item_spacing.y).max(0.0));
+                ui.add_space((crate::card_parts::CARD_ROW_GAP - ui.spacing().item_spacing.y).max(0.0));
             }
         }
         if bridge && ids.len().is_multiple_of(cols) {
             if !ids.is_empty() {
                 ui.add_space(8.0);
             }
-            let (area, _) = ui.allocate_exact_size(vec2(width, 176.0), Sense::hover());
-            self.community_bridge(ui, Rect::from_min_size(area.min, vec2(card_w, 176.0)));
+            let height = crate::card_parts::card_row_height(self.settings.icon_size, self.settings.compact_density);
+            let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+            self.community_bridge(ui, Rect::from_min_size(area.min, vec2(card_w, height)));
         }
     }
 
@@ -1192,52 +1201,69 @@ impl LauncherUi {
     fn card(&mut self, ui: &mut Ui, id: &str, rect: Rect, icon_size: f32) {
         let Some(entry) = self.entry(id).cloned() else { return };
         let app = entry.app;
-        let content = rect.shrink2(vec2(20.0, 0.0));
+        // Shared with the Nightly page's cards, so the two pages' cards keep one layout.
+        let geometry = crate::card_parts::CardGeometry::new(rect, icon_size, true);
+        let content = geometry.content;
         let t = Tokens::get(ui.ctx());
         let status = entry.status(self.platform, self.caps.manage_apps);
-        self.pin_drop_target(ui, id, rect, ui.clip_rect(), PinDropAxis::Horizontal);
-        let mut focused = false;
-        if AppDetails::by_id(id).is_some() {
-            let open = ui.interact(rect, ui.scope_id().with(("card-open", id)), Sense::click());
-            focused = open.has_focus();
-            open.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, fmt(tl!("{name} details"), &[("name", app.name)])));
-            if open.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                self.detail_catalog_navigation = false;
-                self.detail = Some(id.to_string());
-            }
+        // The whole card takes clicks: a click opens the details where the app has them, and a
+        // right-click (or Shift+F10 with the card focused) opens the same menu as the "…" button,
+        // so either way reaches it (Jeremy, 05/12). The buttons drawn later lie above the card.
+        let has_details = AppDetails::by_id(id).is_some();
+        // As for the "…" button: no menu while a download runs or waits. A card without details
+        // has nothing else to open, so for that time it is no button: it takes no click and no
+        // focus, and nothing announces an action that would do nothing.
+        let menu = entry.job.is_none() && entry.paused.is_none();
+        let acts = has_details || menu;
+        let open = ui.interact(rect, ui.scope_id().with(("card-open", id)), if acts { Sense::click() } else { Sense::hover() });
+        let focused = open.has_focus();
+        let card_name = fmt(if has_details { tl!("{name} details") } else { tl!("More actions for {name}") }, &[("name", app.name)]);
+        if acts {
+            open.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &card_name));
+        }
+        let open = if has_details { open.on_hover_cursor(egui::CursorIcon::PointingHand) } else { open };
+        if has_details && open.clicked() {
+            self.detail_catalog_navigation = false;
+            self.detail = Some(id.to_string());
+        }
+        // A card without details is a button named for the menu, so a click or Enter on it opens
+        // the menu as well.
+        if menu {
+            widgets::context_menu_popup(&open, !has_details, |ui| self.menu_items(ui, &entry, &status, true, true));
         }
         let hover_time = if self.reduce_motion { 0.0 } else { ui.style().animation_time };
         let hover = ui.ctx().animate_bool_with_time(ui.scope_id().with(("card-hover", id)), ui.rect_contains_pointer(rect), hover_time);
         let border =
             if focused { Stroke::new(2.0, t.accent_ink) } else { Stroke::new(1.0, t.hairline().color.lerp_to_gamma(t.card_hover_border, hover)) };
         ui.painter().rect(rect, CornerRadius::ZERO, t.surface, border, egui::StrokeKind::Inside);
+        // The drag mark on the card's left edge, above the card's own click (Jeremy, 05/12).
+        self.order_mark(ui, crate::card_order::card_mark_zone(rect), app.id, app.name);
         // No transfer edge on cards: the card's own progress bar already shows the transfer, and a
         // second bar along the bottom said the same thing twice (Jeremy, 03/12). Table rows keep it.
-        let icon_rect = Rect::from_min_size(rect.min + vec2(24.0, 24.0), vec2(icon_size, icon_size));
+        let icon_rect = geometry.icon;
         if let Some(icon) = crate::icons::app_image(ui.ctx(), id, true) {
             icon.corner_radius((icon_size * 0.21).round() as u8).paint_at(ui, icon_rect);
         }
         let icon = ui.interact(icon_rect, ui.scope_id().with(("card-icon", id)), Sense::hover());
         icon.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, fmt(tl!("{name} icon"), &[("name", app.name)])));
 
-        let info = Rect::from_min_max(icon_rect.right_top() + vec2(16.0, 0.0), rect.right_bottom() - vec2(52.0, 54.0));
+        let info = geometry.info;
         let mut identity =
             ui.new_child(egui::UiBuilder::new().id_salt(("identity", id)).max_rect(info).layout(egui::Layout::top_down(egui::Align::Min)));
         identity.spacing_mut().item_spacing.y = 8.0;
         identity.spacing_mut().interact_size.y = 0.0;
-        widgets::wordmark(&mut identity, app, if icon_size > 76.0 { 17.0 } else { 16.0 });
-        crate::card_parts::blurb(&mut identity, tr_ctx(current(), app.id, app.tagline), t.muted, if entry.installed.is_some() { 1 } else { 2 });
+        widgets::wordmark(&mut identity, app, geometry.name_size());
+        // One line of description and the publisher's line at one place on every card, installed
+        // or not, so every card has the same height and spacing (`card_row_height`).
+        crate::card_parts::blurb(&mut identity, tr_ctx(current(), app.id, app.tagline), t.muted, 1);
         let byline = crate::card_parts::byline(app.publisher, &t);
+        let meta_rect = geometry.meta(identity.min_rect().bottom());
+        let mut meta = ui.new_child(
+            egui::UiBuilder::new().id_salt(("card-meta", id)).max_rect(meta_rect).layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        meta.spacing_mut().interact_size.y = 0.0;
+        meta.add(egui::Label::new(byline).selectable(false).truncate());
         if entry.installed.is_some() {
-            let meta_rect = Rect::from_min_size(
-                egui::pos2(info.left(), (rect.top() + 80.0).min(rect.bottom() - 74.0).max(identity.min_rect().bottom() + 2.0)),
-                vec2(content.right() - info.left(), 18.0),
-            );
-            let mut meta = ui.new_child(
-                egui::UiBuilder::new().id_salt(("installed-meta", id)).max_rect(meta_rect).layout(egui::Layout::left_to_right(egui::Align::Center)),
-            );
-            meta.spacing_mut().interact_size.y = 0.0;
-            meta.add(egui::Label::new(byline).truncate());
             meta.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if entry.installed_without_stable_release() {
                     ui.small(tl!("No stable release"));
@@ -1262,27 +1288,31 @@ impl LauncherUi {
                             resp.on_hover_text(tip);
                         }
                     } else {
-                        ui.label(RichText::new(version.to_string()).size(12.0).color(t.app_ink(app)));
-                        ui.label(RichText::new(format!("{} ·", tl!("Current Version"))).size(12.0).color(t.muted));
+                        crate::card_parts::version_note(ui, tl!("Current Version"), &version.to_string(), t.app_ink(app), t.muted);
                     }
                 }
                 self.version_lock(ui, id);
             });
-        } else {
-            identity.add(egui::Label::new(byline).selectable(false).truncate());
-            if self.pinned_version(id).is_some() {
-                let behind = self.behind_latest(&entry);
-                let version = crate::card_parts::strip_version(&entry, &status, behind.as_deref());
-                identity.horizontal(|ui| {
-                    self.version_lock(ui, id);
-                    let spans: Vec<_> =
-                        version.iter().map(|(text, highlighted)| (text.as_str(), if *highlighted { t.app_ink(app) } else { t.muted })).collect();
-                    let r = widgets::hud_elided_spans(ui, &spans, ui.available_width());
-                    if let Some(tip) = out_of_reach_tip(self.out_of_reach(&entry)).or_else(|| crate::card_parts::last_updated(&entry)) {
-                        r.on_hover_text(tip);
-                    }
-                });
-            }
+        } else if self.pinned_version(id).is_some() {
+            // A version chosen for an app not installed yet: on the right, where an installed
+            // card shows its version.
+            let behind = self.behind_latest(&entry);
+            let version = crate::card_parts::strip_version(&entry, &status, behind.as_deref());
+            meta.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let spans: Vec<_> =
+                    version.iter().map(|(text, highlighted)| (text.as_str(), if *highlighted { t.app_ink(app) } else { t.muted })).collect();
+                let r = widgets::hud_elided_spans(ui, &spans, (ui.available_width() - 24.0).max(0.0));
+                if let Some(tip) = out_of_reach_tip(self.out_of_reach(&entry)).or_else(|| crate::card_parts::last_updated(&entry)) {
+                    r.on_hover_text(tip);
+                }
+                self.version_lock(ui, id);
+            });
+        } else if let Some(latest) = entry.latest_label() {
+            // Not installed: the version Install would fetch, written like an installed card's
+            // "Current Version" (Jeremy, 05/12). Nothing when no release is known.
+            meta.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                crate::card_parts::version_note(ui, tl!("Available Version"), &latest, t.app_ink(app), t.muted);
+            });
         }
         let transfer = entry.job.is_some() || entry.paused.is_some();
         if !transfer {
@@ -1294,8 +1324,8 @@ impl LauncherUi {
             menu.spacing_mut().interact_size.y = menu_size;
             self.menu_sized(&mut menu, &entry, &status, true, true, menu_size);
         }
-        let action_h = if transfer { theme::CONTROL_H } else { 36.0 };
-        let footer = Rect::from_min_size(content.left_bottom() + vec2(0.0, -16.0 - action_h), vec2(content.width(), action_h));
+        let action_h = if transfer { theme::CONTROL_H } else { crate::card_parts::CARD_ACTION_H };
+        let footer = geometry.actions(action_h);
         let mut actions =
             ui.new_child(egui::UiBuilder::new().id_salt(("actions", id)).max_rect(footer).layout(egui::Layout::left_to_right(egui::Align::Center)));
         actions.spacing_mut().item_spacing.x = 8.0;
@@ -1303,39 +1333,46 @@ impl LauncherUi {
         if transfer {
             self.actions_in(&mut actions, &entry, &status, footer.width(), Place::Card);
         } else {
-            if self.settings.is_pinned(id) {
-                self.pin_grip(&mut actions, &entry);
-            }
             if status.is_installed() {
                 let width = actions.available_width();
                 self.primary_button(&mut actions, &entry, id, &status, width, Place::Card);
             } else {
-                actions.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    self.primary_button(ui, &entry, id, &status, 80.0, Place::Card);
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        // The lifetime total helps someone choose an app, so it sits with the download
-                        // size on cards not yet installed, and stands alone when no size is known.
-                        // "Available to install" is gone: the Install button already says it
-                        // (Jeremy, 05/12).
-                        let muted = |text: String| egui::Label::new(RichText::new(text).size(12.0).color(t.muted)).truncate().selectable(false);
-                        let size = self.card_size(&entry, &status);
-                        let total = entry.downloads.map(crate::card_parts::downloads_text);
-                        if size.is_some() || total.is_some() {
-                            if let Some(icon) = crate::icons::glyph("download") {
-                                ui.add(egui::Image::new(icon).fit_to_exact_size(vec2(12.0, 12.0)).tint(t.muted));
-                            }
-                            match (total, size) {
-                                (Some(total), Some((size, tip))) => ui.add(muted(format!("{total} · {size}"))).on_hover_text(tip),
-                                (None, Some((size, tip))) => ui.add(muted(size)).on_hover_text(tip),
-                                (Some(total), None) => ui.add(muted(total)),
-                                (None, None) => return,
-                            };
-                        } else if status != AppStatus::Available {
-                            let (message, _) = model::entry_status_text(&entry, &status, self.caps.manage_apps);
-                            ui.add(muted(message));
+                // The lifetime total helps someone choose an app, so it sits with the download
+                // size on cards not yet installed, and stands alone when no size is known.
+                // "Available to install" is gone: the Install button already says it
+                // (Jeremy, 05/12).
+                let size = self.card_size(&entry, &status);
+                let total = entry.downloads.map(crate::card_parts::downloads_text);
+                let icon = (size.is_some() || total.is_some()).then(|| crate::icons::glyph("download")).flatten();
+                let (text, tip) = match (total, size) {
+                    (Some(total), Some((size, tip))) => (format!("{total} · {size}"), Some(tip)),
+                    (None, Some((size, tip))) => (size, Some(tip)),
+                    (Some(total), None) => (total, None),
+                    (None, None) if status != AppStatus::Available => (model::entry_status_text(&entry, &status, self.caps.manage_apps).0, None),
+                    (None, None) => (String::new(), None),
+                };
+                // The info takes the width of its text and the button takes the rest of the row, so
+                // the button grows when less is known about the download and shrinks when more is
+                // (Jeremy, 05/12). The text is cut short only to keep the button at its least width.
+                if !text.is_empty() {
+                    let gap = actions.spacing().item_spacing.x;
+                    let icon_w = if icon.is_some() { 12.0 + gap } else { 0.0 };
+                    let text_w = actions.painter().layout_no_wrap(text.clone(), egui::FontId::proportional(12.0), t.muted).size().x.ceil();
+                    let least = self.primary_least_width(&actions, &entry, &status);
+                    let info = vec2((icon_w + text_w).min((actions.available_width() - gap - least).floor().max(0.0)), action_h);
+                    actions.allocate_ui_with_layout(info, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.set_min_size(info);
+                        if let Some(icon) = icon {
+                            ui.add(egui::Image::new(icon).fit_to_exact_size(vec2(12.0, 12.0)).tint(t.muted));
+                        }
+                        let label = ui.add(egui::Label::new(RichText::new(text).size(12.0).color(t.muted)).truncate().selectable(false));
+                        if let Some(tip) = tip {
+                            label.on_hover_text(tip);
                         }
                     });
-                });
+                }
+                let width = actions.available_width();
+                self.primary_button(&mut actions, &entry, id, &status, width, Place::Card);
             }
         }
     }
@@ -1406,7 +1443,9 @@ impl LauncherUi {
                         let open_w = widgets::button_width(ui, tl!("Open"), 76.0).max(widgets::button_width(ui, tl!("Install"), 76.0));
                         let update_w = widgets::button_width(ui, tl!("Update"), 132.0);
                         let pin_slot = theme::CONTROL_H + 8.0;
-                        let grip_slot = if ids.iter().any(|id| self.settings.is_pinned(id)) { pin_slot } else { 0.0 };
+                        // A pinned row leads its actions with the drag mark, unless the order is locked.
+                        let marks = !self.settings.order_locked() && ids.iter().any(|id| self.settings.is_pinned(id));
+                        let grip_slot = if marks { crate::card_order::MARK_SLOT_W + 8.0 } else { 0.0 };
                         let controls_w = update_w + open_w + 16.0 + theme::TABLE_CONTROL_H + pin_slot + grip_slot;
                         let show_description = avail_w >= 920.0;
                         let show_publisher = avail_w >= 740.0;
@@ -1533,8 +1572,8 @@ impl LauncherUi {
                                         row.col(|ui| {
                                             ui.spacing_mut().item_spacing.x = 8.0;
                                             if regular {
-                                                if self.settings.is_pinned(id) {
-                                                    self.pin_grip(ui, &entry);
+                                                if marks && self.settings.is_pinned(id) {
+                                                    self.order_mark_slot(ui, id, entry.app.name);
                                                 } else {
                                                     ui.add_space(grip_slot);
                                                 }
@@ -1743,17 +1782,17 @@ impl LauncherUi {
     }
 
     /// The main button and the `⋯` menu beside it. `place` is where the actions appear.
-    /// Non-hidden apps get a pin toggle; when `place.allows_reorder()` is set, a pinned app's actions
-    /// start with the reorder grip (grid/table only — the details drawer has no siblings to drop onto).
+    /// Non-hidden apps get a pin toggle; a pinned app's table row starts with the drag mark
+    /// (`card_order`). The details drawer has no siblings to drop onto, so it has none.
     pub(crate) fn actions_in(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, mut width: f32, place: Place) {
         let id = entry.app.id.to_string();
         let gap = ui.spacing().item_spacing.x;
         let show_pin = !self.settings.hidden.contains(entry.app.id);
-        let show_grip = place.allows_reorder() && self.settings.is_pinned(entry.app.id);
-        // Leading grip (list only), then primary, pin toggle, menu — matches main's table layout.
+        // A table row leads with the drag mark; a card has its own on its left edge.
+        let show_grip = place == Place::Row && !self.settings.order_locked() && self.settings.is_pinned(entry.app.id);
         if show_grip {
-            self.pin_grip(ui, entry);
-            width -= theme::CONTROL_H + gap;
+            self.order_mark_slot(ui, entry.app.id, entry.app.name);
+            width -= crate::card_order::MARK_SLOT_W + gap;
         }
         let squares = 1.0 + if show_pin { 1.0 } else { 0.0 };
         let main_w = (width - squares * (theme::CONTROL_H + gap)).max(120.0);
@@ -1846,20 +1885,7 @@ impl LauncherUi {
         }
     }
 
-    /// Drag handle that reorders this pinned app among the other pinned apps.
-    fn pin_grip(&mut self, ui: &mut Ui, entry: &AppEntry) {
-        let tip = fmt(tl!("Reorder {name}"), &[("name", entry.app.name)]);
-        let resp = widgets::grip_button(ui, &tip);
-        // Only latch on drag start: after a reorder, the same egui widget id can sit on a
-        // different app's row, and `dragged()` would steal `pin_dragging` mid-gesture.
-        // Do not clear on `drag_stopped` here — drop targets must see the release first;
-        // `LauncherUi::ui` clears `pin_dragging` after the list once the pointer is up.
-        if resp.drag_started() {
-            self.pin_dragging = Some((entry.app.id.to_string(), self.settings.pinned.clone()));
-        }
-    }
-
-    /// While a pin handle is dragged, hovering another pinned card/row moves the dragged app there.
+    /// While a pinned app's drag mark (`card_order::order_mark`) is dragged, hovering another pinned card/row moves the dragged app there.
     /// Grid uses the horizontal half; table uses the vertical half. One target per surface — the
     /// table's full-row target already covers the grip column, so the grip itself does not reorder.
     /// A release over a target still counts: `LauncherUi::ui` ends the drag after the list.
@@ -1871,7 +1897,12 @@ impl LauncherUi {
         if from == id || !self.settings.is_pinned(id) {
             return;
         }
-        let Some(pos) = ui.input(|i| i.pointer.interact_pos()) else {
+        // A grid card is taken by the middle of the ghost, a table row by the pointer (`card_order`).
+        let pos = match axis {
+            PinDropAxis::Horizontal => self.ghost_centre(ui, rect),
+            PinDropAxis::Vertical => ui.input(|i| i.pointer.interact_pos()),
+        };
+        let Some(pos) = pos else {
             return;
         };
         // Layout includes clipped-off entries. Only the scroll viewport accepts drops; the
@@ -1883,7 +1914,8 @@ impl LauncherUi {
             return;
         };
         let insert_before = match axis {
-            PinDropAxis::Horizontal => pos.x < rect.center().x,
+            // The card under the ghost moves to the side the dragged card came from.
+            PinDropAxis::Horizontal => self.settings.pinned.iter().position(|p| *p == from).is_some_and(|from_i| from_i > to_i),
             PinDropAxis::Vertical => pos.y < rect.center().y,
         };
         let insertion_index = if insert_before { to_i } else { to_i.saturating_add(1) };
@@ -1991,6 +2023,28 @@ impl LauncherUi {
         true
     }
 
+    /// "Download for Windows": the main button where the launcher only links to the download.
+    fn download_label(&self) -> String {
+        match self.platform {
+            Some(p) => fmt(tl!("Download for {os}"), &[("os", p.os.label())]),
+            None => tl!("Download").into(),
+        }
+    }
+
+    /// The least width of the main button [`Self::primary_button`] draws on a card not yet
+    /// installed: the width of the label it will show, which is often longer than "Install". The
+    /// card's download text is cut short to leave this much, so the button stays inside the card.
+    fn primary_least_width(&self, ui: &Ui, entry: &AppEntry, status: &AppStatus) -> f32 {
+        let label = match self.primary_action(entry, status) {
+            Primary::SelectedVersion { tag, .. } => fmt(tl!("Install version {version}"), &[("version", &tag)]),
+            Primary::Download(_) => self.download_label(),
+            Primary::Unavailable(label) => label.to_string(),
+            Primary::Retry(label, _) | Primary::Update(label) => label,
+            Primary::Install | Primary::Open => tl!("Install").to_string(),
+        };
+        widgets::button_width(ui, &label, 80.0)
+    }
+
     /// What the main button does: open, install/update, retry, plain download, or nothing.
     fn primary_button(&mut self, ui: &mut Ui, entry: &AppEntry, id: &str, status: &AppStatus, main_w: f32, place: Place) {
         match self.primary_action(entry, status) {
@@ -2023,10 +2077,7 @@ impl LauncherUi {
                 }
             }
             Primary::Download(url) => {
-                let label = match self.platform {
-                    Some(p) => fmt(tl!("Download for {os}"), &[("os", p.os.label())]),
-                    None => tl!("Download").into(),
-                };
+                let label = self.download_label();
                 if self.size_hint(widgets::button(ui, &label, Kind::Primary, main_w), entry).clicked() {
                     widgets::open_external_link(ui.ctx(), &url);
                 }
@@ -2123,9 +2174,14 @@ impl LauncherUi {
     }
 
     fn menu_sized(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, links: bool, allow_reorder: bool, size: f32) {
+        widgets::more_menu(ui, entry.app.name, size, |ui| self.menu_items(ui, entry, status, links, allow_reorder));
+    }
+
+    /// The rows of an app's menu, the same from the "…" button and from a right-click on its card.
+    fn menu_items(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, links: bool, allow_reorder: bool) {
         let id = entry.app.id.to_string();
         let manage = self.caps.manage_apps;
-        widgets::more_menu(ui, entry.app.name, size, |ui| {
+        {
             let installed = manage && status.is_installed();
             if installed {
                 self.menu_open(ui, &id);
@@ -2167,7 +2223,7 @@ impl LauncherUi {
                 link(ui, tl!("All releases"), entry.app.releases_url());
             }
             self.menu_hide(ui, entry, &id);
-        });
+        }
     }
 
     /// Pin — or unpin — the app at the top of the list. Hidden apps are not offered Pin to top
@@ -2182,7 +2238,7 @@ impl LauncherUi {
                 self.settings.unpin_app(id);
                 ui.close();
             }
-            if allow_reorder {
+            if allow_reorder && !self.settings.order_locked() {
                 // Neighbors must be on screen under the current search/filter — catalog presence alone
                 // would let Move skip over a filtered pin with no visible change.
                 let visible: std::collections::HashSet<&str> = self.visible_ids().into_iter().collect();
@@ -2199,9 +2255,15 @@ impl LauncherUi {
                     }
                 }
             }
-        } else if !hidden && ui.button(tl!("Pin to top")).clicked() {
-            self.settings.pin_app(id);
-            ui.close();
+        } else {
+            if !hidden && ui.button(tl!("Pin to top")).clicked() {
+                self.settings.pin_app(id);
+                ui.close();
+            }
+            // A card that is not pinned moves in the user's own order (`card_order`).
+            if allow_reorder && self.settings.view == ViewMode::Grid {
+                self.menu_order(ui, id);
+            }
         }
     }
 
@@ -2288,13 +2350,14 @@ fn pages(extensions: bool) -> Vec<(Page, widgets::Cell<'static>)> {
 }
 
 /// What the sort dropdown offers: the order and, for names and installation, which way.
-const GRID_SORTS: [(SortKey, bool); 6] = [
+const GRID_SORTS: [(SortKey, bool); 7] = [
     (SortKey::Name, false),
     (SortKey::Name, true),
     (SortKey::Released, true),
     (SortKey::Frequent, true),
     (SortKey::Installation, true),
     (SortKey::Installation, false),
+    (SortKey::Custom, false),
 ];
 
 /// The visible order (excluding pinned apps) and the picker must agree at every width.
@@ -2315,6 +2378,7 @@ pub(crate) fn grid_sort_now(s: &crate::settings::Settings) -> (SortKey, bool) {
         SortKey::Frequent => (SortKey::Frequent, true),
         SortKey::Installation => (SortKey::Installation, s.sort_descending),
         SortKey::Suite => (SortKey::Installation, false),
+        SortKey::Custom => (SortKey::Custom, false),
         _ => (SortKey::Name, false),
     }
 }
@@ -2333,6 +2397,7 @@ fn grid_sort_label((key, descending): (SortKey, bool)) -> String {
         (SortKey::Latest, _) => directed(tl!("Latest version")),
         (SortKey::Installation, true) => tl!("Not installed").to_owned(),
         (SortKey::Installation, false) => tl!("Installed").to_owned(),
+        (SortKey::Custom, _) => tl!("Custom").to_owned(),
         (_, true) => tl!("Name (Z–A)").to_owned(),
         _ => tl!("Name (A–Z)").to_owned(),
     }

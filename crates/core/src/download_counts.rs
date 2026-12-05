@@ -24,12 +24,28 @@ struct AssetRow {
     download_count: u64,
 }
 
-/// One page of `GET /repos/{repo}/releases`: the sum of its assets' download counts, and whether
-/// the page was full (so another may follow).
-pub fn page_total(text: &str) -> Result<(u64, bool), String> {
+/// What one page of a release list came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Page {
+    /// The sum of its assets' download counts.
+    pub total: u64,
+    /// How many releases it listed. None on the first page means the repo has no release, which
+    /// is not the same as releases nobody has downloaded.
+    pub releases: usize,
+}
+
+impl Page {
+    /// Whether the page was full, so another may follow.
+    pub fn full(&self) -> bool {
+        self.releases >= PAGE
+    }
+}
+
+/// One page of `GET /repos/{repo}/releases`.
+pub fn page_total(text: &str) -> Result<Page, String> {
     let rows: Vec<ReleaseRow> = serde_json::from_str(text).map_err(|e| format!("unreadable answer from GitHub ({e})"))?;
     let total = rows.iter().flat_map(|r| &r.assets).fold(0u64, |sum, a| sum.saturating_add(a.download_count));
-    Ok((total, rows.len() >= PAGE))
+    Ok(Page { total, releases: rows.len() })
 }
 
 /// The URL of page `page` (from 1) of `repo`'s release list.
@@ -55,19 +71,19 @@ mod tests {
 
     #[test]
     fn a_page_adds_every_asset_of_every_release() {
-        let (total, full) = page_total(&page(3, 5)).unwrap();
-        assert_eq!(total, 30);
-        assert!(!full, "a short page is the last");
-        let (_, full) = page_total(&page(PAGE, 1)).unwrap();
-        assert!(full, "a full page may have another after it");
+        let short = page_total(&page(3, 5)).unwrap();
+        assert_eq!((short.total, short.releases), (30, 3));
+        assert!(!short.full(), "a short page is the last");
+        assert!(page_total(&page(PAGE, 1)).unwrap().full(), "a full page may have another after it");
+        assert_eq!(page_total("[]").unwrap().releases, 0, "an empty list is a page with no release");
     }
 
     #[test]
     fn releases_without_assets_or_counts_add_nothing_and_never_overflow() {
-        let (total, _) = page_total(r#"[{"tag_name":"v1"},{"assets":[{}]},{"assets":[{"download_count":7}]}]"#).unwrap();
+        let total = page_total(r#"[{"tag_name":"v1"},{"assets":[{}]},{"assets":[{"download_count":7}]}]"#).unwrap().total;
         assert_eq!(total, 7);
         let max = format!(r#"[{{"assets":[{{"download_count":{m}}},{{"download_count":{m}}}]}}]"#, m = u64::MAX);
-        assert_eq!(page_total(&max).unwrap().0, u64::MAX);
+        assert_eq!(page_total(&max).unwrap().total, u64::MAX);
     }
 
     #[test]

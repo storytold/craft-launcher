@@ -3436,16 +3436,21 @@ fn native_platform() -> Option<Platform> {
 /// the totals belong to each app's own repo, which the stable catalog names (community apps: their
 /// pinned repo; renamed repos followed through the feed).
 fn count_downloads(shared: &Arc<Shared>, http: &Http, paths: &Paths, feed: Option<&Feed>, platform: Option<Platform>) {
+    // As in `check_plan`: a backend harness on a stub host never asks production GitHub.
+    #[cfg(test)]
+    if matches!(&shared.host, HostDetection::Stub(_)) {
+        return;
+    }
     // A local mirror answers for everything and GitHub is never asked (see `check_plan`); that
     // holds for the pass after a check and for the explicit command alike.
     if shared.channel != artcraft_launcher_core::nightly::InstallChannel::Stable || local_mirror().is_some() {
         return;
     }
     let Some(_pass) = crate::download_counts::Pass::start(&shared.counting) else { return };
-    let apps: Vec<(String, String)> = artcraft_launcher_core::hosted_catalog::apps()
+    let apps: Vec<crate::download_counts::Counted> = artcraft_launcher_core::hosted_catalog::apps()
         .iter()
         .filter(|a| platform.is_none_or(|p| a.runs_on(p.os)))
-        .map(|a| (a.id.to_string(), feed_repo(feed, a)))
+        .map(|a| crate::download_counts::Counted::of(a, feed_repo(feed, a)))
         .collect();
     crate::download_counts::run(
         &paths.download_counts(),

@@ -19,6 +19,16 @@ pub(crate) fn choice(settings: &crate::settings::Settings) -> (SortKey, bool) {
     crate::views::grid_sort_now(settings)
 }
 
+/// Sort `entries` (catalogue order) in place for the page's Sort choice, the user's own card order
+/// included (`card_order`, shared with the Apps page).
+pub(crate) fn apply(entries: &mut [&AppEntry], settings: &crate::settings::Settings) {
+    let choice = choice(settings);
+    order(entries, choice, &settings.launches);
+    if choice.0 == SortKey::Custom {
+        entries.sort_by_key(|e| crate::card_order::rank(&settings.card_order, e.app.id));
+    }
+}
+
 /// Sort `entries` (catalogue order) in place for the Sort choice `(key, descending)`.
 /// `launches` counts how often each app was opened, for "Frequently used".
 pub(crate) fn order(entries: &mut [&AppEntry], (key, descending): (SortKey, bool), launches: &BTreeMap<String, u32>) {
@@ -41,7 +51,7 @@ pub(crate) fn order(entries: &mut [&AppEntry], (key, descending): (SortKey, bool
             dir(opened(a).cmp(&opened(b)))
         }
         SortKey::Installation => dir(a.installed.is_none().cmp(&b.installed.is_none())).then(a.app.name.cmp(b.app.name)),
-        // Not reached through `choice`, which only gives the keys above.
+        // Custom is ordered by `apply`; `choice` gives no other key.
         _ => Ordering::Equal,
     });
 }
@@ -67,6 +77,16 @@ mod tests {
             order(&mut list, choice(&settings), &BTreeMap::new());
             assert_eq!(list.iter().map(|e| e.app.id).collect::<Vec<_>>(), ["filmcraft", "gridcraft", "photocraft"], "{sort:?}");
         }
+    }
+
+    #[test]
+    fn the_custom_choice_follows_the_saved_card_order_and_puts_unlisted_apps_last() {
+        let (photo, film, grid) = (entry("photocraft", None), entry("filmcraft", None), entry("gridcraft", None));
+        let card_order = vec!["gridcraft".to_string(), "photocraft".to_string()];
+        let settings = crate::settings::Settings { sort: SortKey::Custom, card_order, ..Default::default() };
+        let mut list = vec![&photo, &film, &grid];
+        apply(&mut list, &settings);
+        assert_eq!(list.iter().map(|e| e.app.id).collect::<Vec<_>>(), ["gridcraft", "photocraft", "filmcraft"]);
     }
 
     #[test]
