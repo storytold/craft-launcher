@@ -191,6 +191,8 @@ pub struct NightlyStatus {
 impl NightlyStatus {
     /// Fallback freshness window; a signed source may impose an earlier eligibility bound.
     pub const FRESH_FOR: i64 = 6 * 60 * 60;
+    /// How long after the signed catalog's reconciliation (`valid_from`) its listing may start an install.
+    pub const LISTING_FRESH_FOR: i64 = 2 * 60 * 60;
 
     pub fn current_verified_at(&self, now: i64) -> Option<i64> {
         self.verified_at.filter(|&at| {
