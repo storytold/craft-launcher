@@ -6939,10 +6939,10 @@ fn feature_flags_default_off_and_ai_agents_visible_on_stable() {
     h.key_press(egui::Key::Escape);
     h.run_steps(3);
 
-    // Wide Settings: AI agents is visible by default (#1654, INV-12); Extensions and AI connections are hidden.
+    // Wide Settings: AI agents, Extensions and AI connections are hidden.
     h.get_by_label("Settings").click();
     h.run_steps(6);
-    h.get_by_label("AI agents");
+    assert!(h.query_by_label("AI agents").is_none(), "Settings -> AI agents must stay hidden when flag is off");
     assert!(h.query_by_label("Extensions").is_none(), "Settings -> Extensions must stay hidden when flag is off");
     assert!(h.query_by_label("AI connections").is_none(), "Settings -> AI connections must stay hidden when flag is off");
 
@@ -6976,10 +6976,10 @@ fn feature_flags_enable_extensions_ai_connections_and_themecraft_sync() {
     h.get_by_label("Nightly").click();
     h.run_steps(4);
     h.get_by_label("Nightly settings"); // The Nightly page has no title; its toolbar marks it.
-    // Wide Settings shows AI agents, AI connections, Extensions, and the Theme dropdown in Appearance.
+    // Wide Settings shows AI connections, Extensions, and the Theme dropdown in Appearance. AI agents
+    // has its own flag (`AI-MCP`), which the backend reports with the agents state.
     h.get_by_label("Settings").click();
     h.run_steps(6);
-    h.get_by_label("AI agents");
     assert_eq!(h.query_all_by_label("Extensions").count(), 2, "Extensions appears in both Top Bar and Settings sidebar");
     h.get_by_label("AI connections").click();
     h.run_steps(4);
