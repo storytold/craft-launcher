@@ -1197,6 +1197,23 @@ fn use_default_removes_an_app_override_and_settings_can_reset_the_root() {
     assert_eq!(h.state().as_ref().unwrap().settings.install_locations.root, None);
 }
 
+/// The folder field and Browse are one joined control: Browse starts after the field, not over
+/// its end, and so reaches the row's right edge, where "Use default" under it also ends.
+#[test]
+fn browse_joins_the_folder_field_without_covering_it() {
+    let (mut h, _sent) = folder_harness(Rc::new(RefCell::new(None)));
+    h.run_steps(8);
+    h.get_by_label("Install").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("Install").click();
+    h.run_steps(3);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Install folder").rect();
+    let browse = h.get_by_label("Browse…").rect();
+    let reset = h.get_by_label("Use default").rect();
+    assert!(browse.left() > field.right(), "Browse {browse:?} starts inside the field {field:?}");
+    assert!((browse.right() - reset.right()).abs() < 2.0, "Browse {browse:?} and Use default {reset:?} end apart");
+}
+
 /// The install-folder fields' default comes from the host, so a person sees the real folder a
 /// fresh install uses (here `/Applications`) instead of only "System default", and a saved root
 /// override replaces it. The default is the same value the empty field's hint shows.

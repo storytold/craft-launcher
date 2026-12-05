@@ -401,8 +401,10 @@ impl LauncherUi {
             // The well runs 1 px under Browse, so the two share one border instead of doubling it.
             let frame = egui::Rect::from_min_max(well.min, well.max + vec2(1.0, 0.0));
             ui.painter().rect(frame, egui::CornerRadius::ZERO, t.sunken, egui::Stroke::new(1.0, t.line_strong), egui::StrokeKind::Inside);
+            // `place`, not `put`: the well already took the space, and `put` would move the cursor
+            // back to the inset editor's edge, so Browse would start inside the well.
             let edit = ui
-                .put(
+                .place(
                     well.shrink2(vec2(12.0, 1.0)),
                     egui::TextEdit::singleline(folder)
                         .id_salt("install_folder")
@@ -430,6 +432,8 @@ impl LauncherUi {
                     !folder.is_empty(),
                     egui::Button::new(RichText::new(tl!("Use default")).color(if folder.is_empty() { t.faint } else { t.accent_ink })).frame(false),
                 );
+                // A frameless button draws no focus state of its own.
+                widgets::paint_focus(ui, &reset, &t);
                 if reset.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     folder.clear();
                 }
