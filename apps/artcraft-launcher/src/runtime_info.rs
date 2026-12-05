@@ -61,6 +61,46 @@ pub fn open(folder: RuntimeFolder) -> Result<(), String> {
     artcraft_launcher_native::process::open(target.as_os_str())
 }
 
+/// Asks where to save a copy of the settings file (`settings`) and writes it there. `Ok(false)`
+/// when the person cancels. The copy is the file as last saved, so a change made in the last
+/// seconds may not be in it.
+pub fn export_settings(settings: &Path) -> Result<bool, String> {
+    let Some(target) = rfd::FileDialog::new().set_file_name("artcraft-launcher-settings.ron").add_filter("RON", &["ron"]).save_file() else {
+        return Ok(false);
+    };
+    copy_settings(settings, &target).map(|()| true)
+}
+
+/// Copies the settings file to `target`. It refuses the settings file itself as the target,
+/// because a copy onto itself can leave the file empty.
+fn copy_settings(settings: &Path, target: &Path) -> Result<(), String> {
+    let same = match (settings.canonicalize(), target.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => settings == target,
+    };
+    if same {
+        return Err("choose a different file: that is the settings file itself".into());
+    }
+    std::fs::copy(settings, target).map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod export_tests {
+    use super::copy_settings;
+
+    #[test]
+    fn a_copy_holds_the_settings_and_the_file_itself_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = dir.path().join("app.ron");
+        std::fs::write(&settings, "kept").unwrap();
+        let copy = dir.path().join("copy.ron");
+        copy_settings(&settings, &copy).unwrap();
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "kept");
+        assert!(copy_settings(&settings, &settings).is_err());
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), "kept", "a refused export must leave the settings as they were");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};

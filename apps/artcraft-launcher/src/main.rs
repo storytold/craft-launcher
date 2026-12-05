@@ -913,6 +913,11 @@ impl Host for DesktopHost {
         runtime_info::open(folder)
     }
 
+    fn export_settings(&mut self) -> Result<bool, String> {
+        let settings = settings_file::path(APP_ID).ok_or("the settings file is unavailable")?;
+        runtime_info::export_settings(&settings)
+    }
+
     fn storage(&mut self, apps: &[(String, String)], apps_folder: Option<&str>) -> Option<artcraft_launcher_ui_egui::Storage> {
         self.storage.snapshot(apps, apps_folder)
     }

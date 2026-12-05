@@ -91,6 +91,11 @@ pub trait Host {
     fn open_runtime_folder(&mut self, _folder: crate::RuntimeFolder) -> Result<(), String> {
         Err("not supported here".into())
     }
+    /// Asks where to save a copy of the settings file and writes it there, for Settings ›
+    /// Advanced. `Ok(false)` when the person cancels.
+    fn export_settings(&mut self) -> Result<bool, String> {
+        Err("not supported here".into())
+    }
     /// The saved AI connections, for Settings > AI connections. `None` where the shell cannot read
     /// them (the web build). Asked while Settings draws, so it must be quick.
     fn ai_connections(&mut self) -> Option<artcraft_launcher_core::ai_connections::AiConnections> {

@@ -3,7 +3,7 @@
 //! client, and the "MCP config preview" card beside them (Jeremy's design, 05/12).
 //!
 //! Invariants: the switch is the person's consent (off: no agent reaches any app, and the entries
-//! added here are removed). "Agent apps" lists only the clients found on this computer, and one
+//! added here are removed). "MCP clients" lists only the clients found on this computer, and one
 //! that is not found but still has our entry, so the entry can be removed. The page shows nothing
 //! the launcher does not know: no address or transport. App access is in
 //! `settings_agents_access.rs`.
@@ -19,7 +19,7 @@ use crate::settings_general::{card_scroll, row_divider, rows_card, switch_row};
 use crate::theme::Tokens;
 use crate::widgets::{self, Kind};
 
-/// One client in "Agent apps", and how many show before the list scrolls.
+/// One client in "MCP clients", and how many show before the list scrolls.
 const CLIENT_ROW_H: f32 = 74.0;
 const CLIENTS_SHOWN: f32 = 6.0;
 
@@ -59,9 +59,9 @@ impl LauncherUi {
         rows_card(ui, |ui| {
             let mut on = agents.enabled;
             let helper = tl!(
-                "While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no agent can reach them, and the entries added here are removed."
+                "While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no MCP client can reach them, and the entries added here are removed."
             );
-            if switch_row(ui, &mut on, tl!("Let AI agents use Craft apps"), helper).changed() {
+            if switch_row(ui, &mut on, tl!("Allow MCP connections to Craft apps"), helper).changed() {
                 self.act_command(Command::McpSetAgents { enabled: on });
             }
         });
@@ -70,7 +70,7 @@ impl LauncherUi {
         }
         ui.add_space(24.0);
         ui.horizontal(|ui| {
-            ui.label(widgets::heading(tl!("Agent apps"), 15.0, t.ink));
+            ui.label(widgets::heading(tl!("MCP clients"), 15.0, t.ink));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let help = tl!("Adds the Craft apps to that client. Restart the client afterwards.");
                 ui.add(egui::Label::new(RichText::new(help).size(12.0).color(t.muted)).truncate());

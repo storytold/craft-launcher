@@ -845,3 +845,35 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio pro vinyl, šablony a la
 	No installed Craft app works with agents yet.	No installed Craft app works with agents yet.
 	No app matches the search.	No app matches the search.
 	{count} of {total} apps	{count} of {total} apps
+	MCP connections	MCP connections
+	Allow MCP connections to Craft apps	Allow MCP connections to Craft apps
+	MCP clients	MCP clients
+	Apps MCP clients can use	Apps MCP clients can use
+	Choose which Craft apps MCP clients can use.	Choose which Craft apps MCP clients can use.
+	No installed Craft app works with MCP yet.	No installed Craft app works with MCP yet.
+	While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no MCP client can reach them, and the entries added here are removed.	While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no MCP client can reach them, and the entries added here are removed.
+	Nightly builds are on	Nightly builds are on
+	Nightly builds are off	Nightly builds are off
+	Experimental apps with separate installations, settings and data.	Experimental apps with separate installations, settings and data.
+	Turning this off keeps installed Nightly copies and their data.	Turning this off keeps installed Nightly copies and their data.
+	Turn off Nightly builds	Turn off Nightly builds
+	Enable Nightly builds…	Enable Nightly builds…
+	Nightly apps don't take MCP connections yet.	Nightly apps don't take MCP connections yet.
+	Enable Nightly builds first. Stays off by default even when Nightly builds are enabled.	Enable Nightly builds first. Stays off by default even when Nightly builds are enabled.
+	Allow MCP connections for Nightly apps	Allow MCP connections for Nightly apps
+	Uses the Windows setting unless you set one.	Uses the Windows setting unless you set one.
+	Clears settings and caches. Installed apps and your files stay.	Clears settings and caches. Installed apps and your files stay.
+	Diagnostics & backup	Diagnostics & backup
+	UI engine	UI engine
+	Config file	Config file
+	Before resetting	Before resetting
+	Export a copy of app.ron or grab diagnostics before resetting launcher state.	Export a copy of app.ron or grab diagnostics before resetting launcher state.
+	Export settings…	Export settings…
+	Settings exported.	Settings exported.
+	Couldn't export the settings: {e}	Couldn't export the settings: {e}
+	Enable Nightly builds?	Enable Nightly builds?
+	Experimental builds may crash or lose unsaved work.	Experimental builds may crash or lose unsaved work.
+	Each Nightly installs alongside its Stable app, with separate settings and data.	Each Nightly installs alongside its Stable app, with separate settings and data.
+	Back up important files. Files saved in Nightly may not open in Stable.	Back up important files. Files saved in Nightly may not open in Stable.
+	Enabling discovery does not install any apps.	Enabling discovery does not install any apps.
+	Enable Nightly builds	Enable Nightly builds

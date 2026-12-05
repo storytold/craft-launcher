@@ -6225,7 +6225,7 @@ fn app_access_modal_sends_only_the_apps_left_ticked() {
     evs.push(Event::Mcp { agents });
     let (mut h, sent) = harness_with(evs, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
     h.run_steps(6);
-    open_settings_category(&mut h, "AI agents");
+    open_settings_category(&mut h, "MCP connections");
     h.get_by_label("Change app access").scroll_to_me();
     h.run_steps(6);
     h.get_by_label("Change app access").click();
@@ -6276,7 +6276,7 @@ fn ai_agents_switch_and_client_buttons_send_their_commands() {
     });
     let (mut h, sent) = harness_with(evs, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
     h.run_steps(6);
-    open_settings_category(&mut h, "AI agents");
+    open_settings_category(&mut h, "MCP connections");
     h.get_by_label("Other clients").scroll_to_me();
     h.run_steps(6);
     assert!(h.query_by_label("LM Studio").is_none(), "a client that isn't on this computer isn't listed");
@@ -6294,7 +6294,7 @@ fn ai_agents_switch_and_client_buttons_send_their_commands() {
     h.run_steps(3);
     h.get_by_label("Remove").click();
     h.run_steps(3);
-    h.get_by_label("Let AI agents use Craft apps").click();
+    h.get_by_label("Allow MCP connections to Craft apps").click();
     h.run_steps(2);
     let sent = sent.borrow();
     assert!(sent.iter().any(|c| matches!(c, Command::McpSetClient { client: McpClient::ClaudeDesktop, added: true })));
@@ -6325,8 +6325,8 @@ fn ai_agents_offer_to_restart_a_client_right_after_adding_it() {
     };
     let machine = Machine { more: vec![Event::Mcp { agents: agents(false) }], ..Default::default() };
     let (mut h, sent, queue) = versions_harness(machine, None, vec![]);
-    open_settings_category(&mut h, "AI agents");
-    h.get_by_label("Agent apps").scroll_to_me();
+    open_settings_category(&mut h, "MCP connections");
+    h.get_by_label("MCP clients").scroll_to_me();
     h.run_steps(4);
     assert!(h.query_by_label("Restart Claude Desktop").is_none(), "nothing to restart before adding");
     // The font sources' "Add" button comes last in the tree: it sits in the other column.
@@ -6352,9 +6352,9 @@ fn ai_agents_without_the_gateway_offer_no_switch() {
     evs.push(Event::Mcp { agents: artcraft_launcher_core::protocol::McpAgents { flag_on: true, ..Default::default() } });
     let (mut h, _sent) = harness_with(evs, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
     h.run_steps(6);
-    open_settings_category(&mut h, "AI agents");
+    open_settings_category(&mut h, "MCP connections");
     h.get_by_label("The Craft gateway (craft-ai-mcp) is not installed beside the launcher.");
-    assert!(h.query_by_label("Let AI agents use Craft apps").is_none());
+    assert!(h.query_by_label("Allow MCP connections to Craft apps").is_none());
 }
 
 /// When the gateway went away while agents were on, they can still be turned off and the entries
@@ -6377,13 +6377,13 @@ fn ai_agents_left_on_without_the_gateway_can_still_be_turned_off() {
     });
     let (mut h, sent) = harness_with(evs, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
     h.run_steps(6);
-    open_settings_category(&mut h, "AI agents");
-    h.get_by_label("Agent apps").scroll_to_me();
+    open_settings_category(&mut h, "MCP connections");
+    h.get_by_label("MCP clients").scroll_to_me();
     h.run_steps(6);
     assert_eq!(h.query_all_by_label("Add").count(), 0, "nothing to add without the gateway");
     h.get_by_label("Remove").click();
     h.run_steps(3);
-    h.get_by_label("Let AI agents use Craft apps").click();
+    h.get_by_label("Allow MCP connections to Craft apps").click();
     h.run_steps(3);
     let sent = sent.borrow();
     assert!(sent.iter().any(|c| matches!(c, Command::McpSetClient { client: McpClient::Cursor, added: false })));
@@ -6403,7 +6403,7 @@ fn ai_agents_stay_hidden_until_their_flag_is_on() {
     h.run_steps(6);
     h.get_by_label("Settings").click();
     h.run_steps(4);
-    assert!(h.query_by_label("Let AI agents use Craft apps").is_none(), "no agents box without the flag");
+    assert!(h.query_by_label("Allow MCP connections to Craft apps").is_none(), "no agents box without the flag");
     assert!(h.query_by_label("Experimental features").is_none(), "flags have no switches in Settings");
     assert!(h.query_by_label("AI agents (MCP)").is_none());
 }
@@ -6979,10 +6979,10 @@ fn feature_flags_default_off_and_ai_agents_visible_on_stable() {
     h.key_press(egui::Key::Escape);
     h.run_steps(3);
 
-    // Wide Settings: AI agents is visible by default (#1654, INV-12); Extensions and AI connections are hidden.
+    // Wide Settings: MCP connections is visible by default (#1654, INV-12); Extensions and AI connections are hidden.
     h.get_by_label("Settings").click();
     h.run_steps(6);
-    h.get_by_label("AI agents");
+    h.get_by_label("MCP connections");
     assert!(h.query_by_label("Extensions").is_none(), "Settings -> Extensions must stay hidden when flag is off");
     assert!(h.query_by_label("AI connections").is_none(), "Settings -> AI connections must stay hidden when flag is off");
 
@@ -7016,10 +7016,10 @@ fn feature_flags_enable_extensions_ai_connections_and_themecraft_sync() {
     h.get_by_label("Nightly").click();
     h.run_steps(4);
     h.get_by_label("Nightly settings"); // The Nightly page has no title; its toolbar marks it.
-    // Wide Settings shows AI agents, AI connections, Extensions, and the Theme dropdown in Appearance.
+    // Wide Settings shows MCP connections, AI connections, Extensions, and the Theme dropdown in Appearance.
     h.get_by_label("Settings").click();
     h.run_steps(6);
-    h.get_by_label("AI agents");
+    h.get_by_label("MCP connections");
     assert_eq!(h.query_all_by_label("Extensions").count(), 2, "Extensions appears in both Top Bar and Settings sidebar");
     h.get_by_label("AI connections").click();
     h.run_steps(4);

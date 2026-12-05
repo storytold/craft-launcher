@@ -260,9 +260,9 @@ fn flatpak_entry(
 }
 
 #[cfg(target_os = "linux")]
-const FLATPAK_REGISTRY_OVERRIDE: &str = "AI agents are unavailable for this Flatpak app because CRAFT_MCP_DIR points to a custom registry.";
+const FLATPAK_REGISTRY_OVERRIDE: &str = "MCP connections are unavailable for this Flatpak app because CRAFT_MCP_DIR points to a custom registry.";
 #[cfg(target_os = "linux")]
-const FLATPAK_REGISTRY_SETUP_FAILED: &str = "AI agents are unavailable for this Flatpak app because the shared registry could not be prepared.";
+const FLATPAK_REGISTRY_SETUP_FAILED: &str = "MCP connections are unavailable for this Flatpak app because the shared registry could not be prepared.";
 
 /// Share the same agent consent with the Flatpak window and the CLI that talks to it. Flatpak
 /// uses a private XDG config directory, so expose only the registry directory, read-only.
@@ -527,7 +527,7 @@ pub fn set_client(client: McpClient, added: bool) -> Result<(), String> {
     }
     let _guard = lock();
     if !enabled(&dir) {
-        return Err("turn on \"Let AI agents use Craft apps\" first".into());
+        return Err("turn on \"Allow MCP connections to Craft apps\" first".into());
     }
     let copy = gateway_copy(&dir);
     let gateway = match locate_gateway() {

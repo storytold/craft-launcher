@@ -99,7 +99,7 @@ impl LauncherUi {
         ui.add_space(10.0);
         let mut open = false;
         rows_card(ui, |ui| {
-            setting_row(ui, tl!("Apps agents can use"), &help, |ui, _| {
+            setting_row(ui, tl!("Apps MCP clients can use"), &help, |ui, _| {
                 open = widgets::labelled_button(ui, tl!("Change"), tl!("Change app access"), Kind::Secondary, 108.0).clicked();
             });
         });
@@ -123,7 +123,7 @@ impl LauncherUi {
         let response = crate::sheet::modal(egui::Id::unique("agent-access")).frame(frame).show(ctx, |ui| {
             ui.set_width(520.0f32.min(ctx.content_rect().width() - 80.0));
             ui.label(RichText::new(tl!("App access")).size(18.0).family(theme::semibold()).color(t.ink_strong));
-            note(ui, tl!("Choose which Craft apps AI agents can use."));
+            note(ui, tl!("Choose which Craft apps MCP clients can use."));
             ui.add_space(12.0);
             ui.spacing_mut().item_spacing.y = 0.0;
             if choice_row(ui, draft.all, Mark::OneOf, tl!("All installed apps"), tl!("Includes apps you install later."), 46.0).clicked() {
@@ -171,7 +171,7 @@ impl LauncherUi {
                     }
                     if shown == 0 {
                         let none =
-                            if apps.is_empty() { tl!("No installed Craft app works with agents yet.") } else { tl!("No app matches the search.") };
+                            if apps.is_empty() { tl!("No installed Craft app works with MCP yet.") } else { tl!("No app matches the search.") };
                         ui.add_space(12.0);
                         note(ui, none);
                         ui.add_space(12.0);

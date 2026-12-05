@@ -1,10 +1,13 @@
-//! Settings > Advanced: Nightly builds, the proxy in use, Reset, and the "Diagnostics" card beside
+//! Settings > Advanced: Nightly builds, the proxy in use, Reset, and the "Diagnostics & backup" card beside
 //! them (Jeremy's design, 05/12).
 //!
 //! Invariants:
 //! - Nightly consent goes through `open_nightly_consent` and `UiAction::NightlyConsent` only. The
-//!   switch keeps its name, because the consent dialog returns keyboard focus to it.
-//! - The proxy row is read-only: the launcher has no proxy setting of its own (`native::proxy`).
+//!   consent dialog returns keyboard focus to the button that opened it.
+//! - "Allow MCP connections for Nightly apps" is drawn off and disabled: Nightly apps take no
+//!   agent connections, so nothing may suggest the switch does something.
+//! - The proxy list has one choice, System: the launcher has no proxy setting of its own
+//!   (`native::proxy`).
 //! - Reset needs a second click, changes settings only through [`reset_settings`], and never
 //!   touches an installed app, a custom icon or a file of the person's.
 //! - "Copy diagnostics" copies no folder path, because a path holds the account name and the
@@ -12,6 +15,7 @@
 
 use egui::Ui;
 
+use crate::RuntimeFolder;
 use crate::app::{Host, LauncherUi, UiAction};
 use crate::i18n::fmt;
 use crate::settings::Settings;
@@ -19,7 +23,9 @@ use crate::settings_dialog::{context_card, note, setting_row};
 use crate::settings_general::{fact, rows_card, switch_row};
 use crate::theme::Tokens;
 use crate::widgets::{self, Kind};
-use crate::{RuntimeFolder, nightly};
+
+/// The UI library and its version, for the diagnostics. A test checks it against `Cargo.lock`.
+const UI_ENGINE: &str = "egui 0.37";
 
 /// The settings after Reset: every default, except the one choice that stands for something outside
 /// the settings file. Nightly consent stays, so installed Nightly copies stay in view and turning
@@ -36,9 +42,22 @@ impl LauncherUi {
         ui.label(widgets::heading(tl!("Network"), 15.0, t.ink));
         ui.add_space(10.0);
         rows_card(ui, |ui| {
-            let help = tl!("Uses the proxy environment variables, then the system proxy. Automatic configuration is not supported.");
-            setting_row(ui, tl!("Proxy"), help, |ui, _| {
-                ui.label(tl!("System"));
+            let help = if cfg!(target_os = "windows") {
+                tl!("Uses the Windows setting unless you set one.")
+            } else {
+                tl!("Uses the proxy environment variables, then the system proxy. Automatic configuration is not supported.")
+            };
+            setting_row(ui, tl!("Proxy"), help, |ui, label| {
+                // One choice only: the launcher has no proxy setting of its own (`native::proxy`).
+                let mut system = true;
+                egui::ComboBox::from_id_salt("settings-proxy")
+                    .selected_text(tl!("System"))
+                    .width(110.0)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut system, true, tl!("System"));
+                    })
+                    .response
+                    .labelled_by(label);
             });
         });
         ui.add_space(24.0);
@@ -50,33 +69,54 @@ impl LauncherUi {
 
     /// Independent nightly discovery; the ordinary beta/RC filter stays in Updates.
     fn settings_nightly(&mut self, ui: &mut Ui, t: &Tokens) {
+        let enabled = self.settings.nightly_enabled;
+        // Where builds can't be verified yet, nothing is offered to download; a choice
+        // already on can still be turned off.
+        let available = self.nightly.available();
+        let mut clicked = None;
         rows_card(ui, |ui| {
-            ui.add_space(12.0);
-            ui.label(widgets::heading(tl!("Nightly builds"), 15.0, t.ink));
-            ui.add_space(6.0);
-            // Moved here from the Nightly page header, which is now a toolbar only (04/12).
-            nightly::nightly_intro(ui, t);
-            ui.add_space(6.0);
-            let mut enabled = self.settings.nightly_enabled;
-            // Where builds can't be verified yet, nothing is offered to download; a choice
-            // already on can still be turned off.
-            let available = self.nightly.available();
-            let help = tl!("Separate installs, settings and data. Turning this off keeps installed copies and their data.");
-            let response = ui
-                .add_enabled_ui(available || enabled, |ui| switch_row(ui, &mut enabled, tl!("Discover nightly builds (Developer Builds page)"), help))
-                .inner;
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(widgets::heading(if enabled { tl!("Nightly builds are on") } else { tl!("Nightly builds are off") }, 15.0, t.ink));
+                    ui.add_space(6.0);
+                    note(ui, tl!("Experimental apps with separate installations, settings and data."));
+                    ui.add_space(5.0);
+                    note(ui, tl!("Turning this off keeps installed Nightly copies and their data."));
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let label = if enabled { tl!("Turn off Nightly builds") } else { tl!("Enable Nightly builds…") };
+                    let button = ui.add_enabled_ui(available || enabled, |ui| widgets::button(ui, label, Kind::Secondary, 0.0)).inner;
+                    if button.clicked() {
+                        clicked = Some(button.id);
+                    }
+                });
+            });
             if !available {
+                ui.add_space(6.0);
                 note(ui, tl!("Developer builds aren't available on this platform yet."));
-                ui.add_space(10.0);
             }
-            if response.changed() {
-                if enabled {
-                    self.open_nightly_consent(response.id);
-                } else {
-                    self.act(UiAction::NightlyConsent(false));
-                }
-            }
+            ui.add_space(14.0);
         });
+        ui.add_space(10.0);
+        rows_card(ui, |ui| {
+            // Nightly apps take no agent connections yet, so the switch stays off and can't be
+            // turned on: it shows where the choice will be, and says so once Nightly is on.
+            let help = if enabled {
+                tl!("Nightly apps don't take MCP connections yet.")
+            } else {
+                tl!("Enable Nightly builds first. Stays off by default even when Nightly builds are enabled.")
+            };
+            let mut off = false;
+            ui.add_enabled_ui(false, |ui| switch_row(ui, &mut off, tl!("Allow MCP connections for Nightly apps"), help));
+        });
+        if let Some(id) = clicked {
+            if enabled {
+                self.act(UiAction::NightlyConsent(false));
+            } else {
+                self.open_nightly_consent(id);
+            }
+        }
     }
 
     /// Reset, then "Reset everything?" with Cancel and Reset: the first click only asks.
@@ -85,11 +125,7 @@ impl LauncherUi {
         let asking = ui.data(|d| d.get_temp::<bool>(asking_id)).unwrap_or(false);
         let mut next = asking;
         let mut reset = false;
-        let help = if asking {
-            tl!("This cannot be undone.")
-        } else {
-            tl!("Puts every setting back to its default and clears the download cache. Installed apps and your files stay.")
-        };
+        let help = if asking { tl!("This cannot be undone.") } else { tl!("Clears settings and caches. Installed apps and your files stay.") };
         setting_row(ui, tl!("Reset the launcher"), help, |ui, _| {
             if !asking {
                 next = widgets::button(ui, tl!("Reset…"), Kind::Secondary, 0.0).clicked();
@@ -128,24 +164,44 @@ impl LauncherUi {
     pub(crate) fn settings_advanced_card(&mut self, ui: &mut Ui, host: &mut dyn Host) {
         let version = env!("CARGO_PKG_VERSION");
         let platform = self.platform.map_or_else(|| tl!("Unknown").to_owned(), |p| p.label());
+        let launcher = self.platform.map_or_else(|| version.to_owned(), |p| format!("{version} ({})", p.arch.label()));
+        let os = self.platform.map_or_else(|| tl!("Unknown").to_owned(), |p| p.os.label().to_owned());
+        let engine = UI_ENGINE;
         let nightly_on = self.settings.nightly_enabled;
         let has_folders = host.runtime().is_some();
         let mut failure = None;
         let mut copied = false;
-        context_card(ui, tl!("Diagnostics"), 0.0, |ui| {
-            fact(ui, tl!("Launcher"), version);
-            fact(ui, tl!("Platform"), &platform);
-            fact(ui, tl!("Nightly builds"), if nightly_on { tl!("On") } else { tl!("Off") });
-            ui.separator();
+        let mut exported = false;
+        let mut export_failure = None;
+        context_card(ui, tl!("Diagnostics & backup"), 0.0, |ui| {
+            ui.spacing_mut().item_spacing.y = 7.0;
+            fact(ui, tl!("Launcher"), &launcher);
+            fact(ui, tl!("Platform"), &os);
+            fact(ui, tl!("UI engine"), engine);
             if has_folders {
-                note(ui, tl!("Before you reset, copy the settings file from the config folder."));
+                let t = Tokens::get(ui.ctx());
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(tl!("Config file")).size(12.0).color(t.muted));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        // The file eframe keeps the settings in (`settings_file` in the desktop shell).
+                        ui.label(egui::RichText::new("app.ron").monospace().size(11.0).color(t.ink));
+                    });
+                });
+            }
+            fact(ui, tl!("Nightly builds"), if nightly_on { tl!("On") } else { tl!("Off") });
+            ui.add_space(10.0);
+            if has_folders {
+                ui.strong(tl!("Before resetting"));
+                note(ui, tl!("Export a copy of app.ron or grab diagnostics before resetting launcher state."));
                 ui.add_space(10.0);
             }
             if widgets::button(ui, tl!("Copy diagnostics"), Kind::Secondary, ui.available_width()).clicked() {
                 // Not translated: this text is read by whoever answers the report.
                 let nightly = if nightly_on { "on" } else { "off" };
                 let language = &self.settings.language;
-                ui.ctx().copy_text(format!("ArtCraft Launcher {version}\nPlatform: {platform}\nNightly builds: {nightly}\nLanguage: {language}\n"));
+                ui.ctx().copy_text(format!(
+                    "ArtCraft Launcher {version}\nPlatform: {platform}\nUI engine: {engine}\nNightly builds: {nightly}\nLanguage: {language}\n"
+                ));
                 copied = true;
             }
             if !has_folders {
@@ -154,17 +210,27 @@ impl LauncherUi {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 let width = ((ui.available_width() - ui.spacing().item_spacing.x) / 2.0).floor();
-                for (label, which) in [(tl!("Open config"), RuntimeFolder::Config), (tl!("Open logs"), RuntimeFolder::Logs)] {
-                    if widgets::button(ui, label, Kind::Secondary, width).clicked()
-                        && let Err(e) = host.open_runtime_folder(which)
-                    {
-                        failure = Some(e);
+                if widgets::button(ui, tl!("Export settings…"), Kind::Secondary, width).clicked() {
+                    match host.export_settings() {
+                        Ok(saved) => exported = saved,
+                        Err(e) => export_failure = Some(e),
                     }
+                }
+                if widgets::button(ui, tl!("Open logs"), Kind::Secondary, width).clicked()
+                    && let Err(e) = host.open_runtime_folder(RuntimeFolder::Logs)
+                {
+                    failure = Some(e);
                 }
             });
         });
         if copied {
             self.toast_from_ui(tl!("Diagnostics copied."), false);
+        }
+        if exported {
+            self.toast_from_ui(tl!("Settings exported."), false);
+        }
+        if let Some(e) = export_failure {
+            self.toast_from_ui(fmt(tl!("Couldn't export the settings: {e}"), &[("e", &e)]), true);
         }
         if let Some(e) = failure {
             self.toast_from_ui(fmt(tl!("Couldn't open the folder: {e}"), &[("e", &e)]), true);
@@ -175,6 +241,24 @@ impl LauncherUi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The diagnostics must name the egui version the launcher is built with.
+    #[test]
+    fn ui_engine_names_the_egui_version_in_the_lock_file() {
+        let lock = include_str!("../../../Cargo.lock").replace(
+            "
+", "
+",
+        );
+        let version = UI_ENGINE.strip_prefix("egui ").unwrap();
+        assert!(
+            lock.contains(&format!(
+                "name = \"egui\"
+version = \"{version}."
+            )),
+            "{UI_ENGINE} is not the egui in Cargo.lock"
+        );
+    }
 
     /// Reset must not quietly turn off the choice that stands for something outside the settings
     /// file, and must put an ordinary setting back.
