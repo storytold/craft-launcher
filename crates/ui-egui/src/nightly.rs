@@ -38,11 +38,12 @@ fn nightly_build_date(text: &str) -> Option<(i64, u32, u32)> {
     (artcraft_launcher_core::time::civil_from_unix(at) == (year, month, day)).then_some((year, month, day))
 }
 
-/// "Build ace4bfc · Nov 20, 2026": the tag's short revision and build day, written like every
-/// other date. None for a tag that is not a well-formed nightly.
+/// "Nov 20, 2026 · Build ace4bfc": the tag's build day, written like every other date, then its
+/// short revision. The build comes last so its id ends the line, where an Apps card has its
+/// version (Jeremy, 05/12). None for a tag that is not a well-formed nightly.
 fn nightly_build_label(version: &str) -> Option<String> {
     let (year, month, day) = nightly_build_date(version)?;
-    Some(format!("{} · {}", nightly_build_name(version)?, crate::views::civil_date_text(year, month, day)))
+    Some(format!("{} · {}", crate::views::civil_date_text(year, month, day), nightly_build_name(version)?))
 }
 
 /// "Build ace4bfc": the part of the build line that names the build. None for a tag that is not
@@ -1701,7 +1702,7 @@ mod build_date_tests {
     #[test]
     fn build_label_names_the_short_revision_and_the_tags_day() {
         let label = nightly_build_label(VERSION).unwrap();
-        assert!(label.starts_with("Build ace4bfc ·") && label.contains("2026"), "{label}");
+        assert!(label.ends_with("· Build ace4bfc") && label.contains("2026"), "{label}");
         // An unrecognised tag is still shown, whole, rather than dropped.
         assert!(build_meta(Some("Installed"), Some("v1.2.3"), Some(0)).ends_with("v1.2.3"));
     }
@@ -3164,8 +3165,9 @@ mod polish_tests {
             assert!(harness.query_by_label("Check for updates to see what’s available.").is_none());
             harness.get_by_role_and_label(egui::accesskit::Role::DisclosureTriangle, "Check details");
             // The card still names the build it last saw; its exact version is on hover.
-            let start = if installed.is_some() { "Installed · Build f0e5170" } else { "Last seen · Build f0e5170" };
-            hover_build_line(&mut harness, start);
+            let state = if installed.is_some() { "Installed · " } else { "Last seen · " };
+            assert!(harness.query_all_by_label_contains(state).count() >= 1, "the line says {state}");
+            hover_build_line(&mut harness, "Build f0e5170");
             harness.get_by_label_contains(CURRENT);
             assert!(harness.query_by_label("Not checked yet").is_none());
             assert!(harness.query_by_label("Last verified: just now").is_none());
@@ -3195,12 +3197,14 @@ mod polish_tests {
         assert!(harness.query_by_label_contains(EARLIER_SAME_DAY).is_none(), "the offer names the available build");
         harness.state_mut().as_mut().unwrap().nightly.statuses.get_mut("photocraft").unwrap().stale = true;
         harness.run_steps(5);
-        hover_build_line(&mut harness, "Installed · Build f0e5170");
+        assert!(harness.query_all_by_label_contains("Installed · ").count() >= 1, "the line says Installed");
+        hover_build_line(&mut harness, "Build f0e5170");
         harness.get_by_label_contains(EARLIER_SAME_DAY);
         assert!(harness.query_by_label_contains(CURRENT).is_none(), "don’t show a stale candidate next to an installed copy");
         harness.state_mut().as_mut().unwrap().settings.nightly_enabled = false;
         harness.run_steps(5);
-        hover_build_line(&mut harness, "Installed · Build f0e5170");
+        assert!(harness.query_all_by_label_contains("Installed · ").count() >= 1, "the line says Installed");
+        hover_build_line(&mut harness, "Build f0e5170");
         harness.get_by_label_contains(EARLIER_SAME_DAY);
         assert!(harness.query_by_label_contains(CURRENT).is_none());
         assert!(harness.query_by_label("Check details").is_none());

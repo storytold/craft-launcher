@@ -32,7 +32,7 @@ impl CatalogLayout {
 
     /// Use the space inside the scroll area, which may reserve room for a scrollbar. Apps and Nightly
     /// share this rule. The minimums are 50 px wider than the first design so a Nightly card's build
-    /// line ("Update available · Build e3feeac · Dec 4, 2026") fits beside its buttons; at awkward
+    /// line ("Dec 4, 2026 · Build e3feeac · 150 MB") fits beside its buttons; at awkward
     /// widths the grid drops a column rather than cutting that line short, and the Apps grid follows
     /// suit so both pages line up (Jeremy, 04/12).
     pub fn columns(&self, available: f32) -> (usize, f32) {
