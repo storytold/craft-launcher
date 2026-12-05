@@ -489,6 +489,8 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Sources	Sources
 	Apps	Applications
 	Fonts for every Craft app	Polices pour toutes les applications Craft
+	OCR	OCR
+	Text recognition for every Craft app	Reconnaissance de texte pour toutes les applications Craft
 # The font preview settings in Settings' Fonts box.
 	Show font previews	Afficher les aperçus de polices
 	Font preview server	Serveur d'aperçus de polices

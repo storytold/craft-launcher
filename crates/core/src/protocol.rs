@@ -523,6 +523,21 @@ pub trait Backend {
         Err("Marketplace browsing is unavailable.".to_owned())
     }
 
+    /// The shared OCR folder and the packs in it, for the OCR page (desktop only).
+    fn ocr_folder(&self) -> Result<crate::ocr::Folder, String> {
+        Err("OCR packs can't be installed in this build.".to_owned())
+    }
+
+    /// Install or replace the pinned OCR pack `name` in the shared OCR folder, in the background.
+    fn ocr_install(&self, _name: &str) -> Result<crate::ocr::InstallReply, String> {
+        Err("OCR packs can't be installed in this build.".to_owned())
+    }
+
+    /// Remove the OCR pack folder `name` and return the bytes freed.
+    fn ocr_remove(&self, _name: &str) -> Result<u64, String> {
+        Err("OCR packs can't be removed in this build.".to_owned())
+    }
+
     /// Admitted mutation/Open jobs, including the gap before their first progress event.
     /// Must be a cheap in-memory query; metadata discovery is not an active job.
     fn has_active_jobs(&self) -> bool {

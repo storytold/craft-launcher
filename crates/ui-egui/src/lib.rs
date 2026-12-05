@@ -42,6 +42,8 @@ pub mod model;
 mod motion;
 mod nightly;
 mod notes;
+#[cfg(not(target_arch = "wasm32"))]
+mod ocr;
 pub mod settings;
 mod settings_dialog;
 mod sheet;

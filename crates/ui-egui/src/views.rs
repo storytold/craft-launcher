@@ -190,6 +190,8 @@ fn header_page_sizes(choices: &[(Option<Page>, widgets::Cell<'static>)], nightly
                     (Some(Page::Apps), true) => 78.0,
                     (None, true) => 85.0,
                     (Some(Page::Fonts), true) => 76.0,
+                    (Some(Page::Ocr), true) => 70.0,
+                    (Some(Page::Ocr), false) => 80.0,
                     (Some(Page::Extensions), true) => 110.0,
                     (Some(Page::Apps), false) => 106.0,
                     (Some(Page::Fonts), false) => 89.0,
@@ -2253,12 +2255,13 @@ enum PinDropAxis {
     Vertical,
 }
 
-/// The pages the toolbar's toggle offers, in order: the Craft App Suite, Fonts (desktop only),
-/// and Extensions when its feature flag is enabled.
+/// The pages the toolbar's toggle offers, in order: the Craft App Suite, Fonts and OCR (desktop
+/// only), and Extensions when its feature flag is enabled.
 fn pages(extensions: bool) -> Vec<(Page, widgets::Cell<'static>)> {
     let mut pages = vec![(Page::Apps, widgets::Cell { label: tl!("Apps"), tip: tl!("Craft App Suite"), count: None })];
     if cfg!(not(target_arch = "wasm32")) {
         pages.push((Page::Fonts, widgets::Cell { label: tl!("Fonts"), tip: tl!("Fonts for every Craft app"), count: None }));
+        pages.push((Page::Ocr, widgets::Cell { label: tl!("OCR"), tip: tl!("Text recognition for every Craft app"), count: None }));
     }
     if extensions {
         pages.push((Page::Extensions, widgets::Cell { label: tl!("Extensions"), tip: tl!("Extensions"), count: None }));
