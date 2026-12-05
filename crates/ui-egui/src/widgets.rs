@@ -850,9 +850,9 @@ pub enum Glyph {
     Lock,
     /// Six-dot grip for reordering pinned apps.
     Grip,
-    /// Outline bookmark: pin an unpinned app to the top.
+    /// Tabler outline pin: pin an unpinned app to the top.
     Pin,
-    /// Filled bookmark: unpin a pinned app.
+    /// Tabler pin in a selected control: unpin a pinned app.
     PinFilled,
 }
 
@@ -908,26 +908,31 @@ fn glyph_shapes(rect: Rect, glyph: Glyph, color: Color32) -> Vec<egui::Shape> {
             shapes
         }
         Glyph::Pin | Glyph::PinFilled => {
-            // Bookmark ribbon with a V cut at the bottom — reads clearly at CONTROL_H.
-            let half_w = 4.2;
-            let top = m.y - 6.5;
-            let notch_y = m.y + 3.0;
-            let tip = egui::pos2(m.x, m.y + 6.5);
-            let left = m.x - half_w;
-            let right = m.x + half_w;
-            let tl = egui::pos2(left, top);
-            let tr = egui::pos2(right, top);
-            let bl = egui::pos2(left, notch_y);
-            let br = egui::pos2(right, notch_y);
-            if glyph == Glyph::PinFilled {
-                // Fill is convex-only: body rect + tip triangle (the outline path is concave).
+            // Tabler's MIT-licensed pin, from the shared UI icon set (see ATTRIBUTION.md).
+            // Keep its 24-unit geometry and round caps/joins; the control marks selection.
+            let scale = 16.0 / 24.0;
+            let point = |x: f32, y: f32| m + vec2(x - 12.0, y - 12.0) * scale;
+            let stroke = Stroke::new(2.0 * scale, color);
+            let paths = [
                 vec![
-                    egui::Shape::rect_filled(Rect::from_min_max(tl, br), CornerRadius::ZERO, color),
-                    egui::Shape::convex_polygon(vec![bl, br, tip], color, Stroke::NONE),
-                ]
-            } else {
-                vec![egui::Shape::closed_line(vec![tl, tr, br, tip, bl], Stroke::new(1.5, color))]
+                    point(15.0, 4.5),
+                    point(11.0, 8.5),
+                    point(7.0, 10.0),
+                    point(5.5, 11.5),
+                    point(12.5, 18.5),
+                    point(14.0, 17.0),
+                    point(15.5, 13.0),
+                    point(19.5, 9.0),
+                ],
+                vec![point(9.0, 15.0), point(4.5, 19.5)],
+                vec![point(14.5, 4.0), point(20.0, 9.5)],
+            ];
+            let mut shapes = Vec::with_capacity(15);
+            for path in paths {
+                shapes.extend(path.iter().map(|&center| egui::Shape::circle_filled(center, stroke.width / 2.0, color)));
+                shapes.push(egui::Shape::line(path, stroke));
             }
+            shapes
         }
     }
 }
@@ -967,7 +972,7 @@ pub fn glyph_button(ui: &mut Ui, glyph: Glyph, tip: &str) -> Response {
     resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// Pin toggle: outline bookmark when unpinned, filled accent bookmark when pinned.
+/// Tabler pin toggle: accent ink and border mark the pinned state.
 pub fn pin_button(ui: &mut Ui, pinned: bool, tip: &str) -> Response {
     let t = Tokens::get(ui.ctx());
     let (rect, resp) = ui.allocate_exact_size(vec2(theme::CONTROL_H, theme::CONTROL_H), Sense::click());
@@ -1044,15 +1049,40 @@ pub fn more_menu<R>(ui: &mut Ui, app_name: &str, size: f32, add_contents: impl F
 /// The card menu's popup under `button`, which opens and closes it: the look every launcher
 /// menu shares (the card "…" menu, the Nightly settings menu).
 pub fn menu_popup<R>(button: &Response, add_contents: impl FnOnce(&mut Ui) -> R) {
-    let t = Tokens::get(&button.ctx);
+    styled_menu(egui::Popup::menu(button).align(egui::RectAlign::BOTTOM_END).gap(4.0), &button.ctx, add_contents);
+}
+
+/// The same menu without a button: it opens where `target` is right-clicked, or at its top-left
+/// corner on Shift+F10 while `target` has keyboard focus, so a pointer is never required.
+/// `target` needs a click sense.
+pub fn context_menu_popup<R>(target: &Response, add_contents: impl FnOnce(&mut Ui) -> R) {
+    let ctx = &target.ctx;
+    let at_id = egui::Popup::default_response_id(target).with("at");
+    let keyboard = target.has_focus() && ctx.input(|i| i.modifiers.shift && i.key_pressed(egui::Key::F10));
+    let open = if target.secondary_clicked() || keyboard {
+        let pointer = target.interact_pointer_pos().filter(|_| !keyboard);
+        let at = pointer.unwrap_or(target.rect.left_top() + vec2(16.0, 16.0));
+        ctx.data_mut(|d| d.insert_temp(at_id, at));
+        Some(egui::SetOpenCommand::Bool(true))
+    } else {
+        None
+    };
+    let at = ctx.data(|d| d.get_temp::<egui::Pos2>(at_id)).unwrap_or(target.rect.left_top());
+    // `Popup::menu` would also toggle on a primary click; only the right-click or key opens this.
+    let popup = egui::Popup::menu(target).open_memory(open).anchor(at).align(egui::RectAlign::BOTTOM_START);
+    styled_menu(popup, ctx, add_contents);
+}
+
+fn styled_menu<R>(popup: egui::Popup<'_>, ctx: &egui::Context, add_contents: impl FnOnce(&mut Ui) -> R) {
+    let t = Tokens::get(ctx);
     // Jeremy's mockup (03/12): a square card with a 1 px border, 8 px above and below the rows,
     // full-width rows whose text starts 20 px in, and full-width rules between groups.
-    let frame = egui::Frame::popup(&button.ctx.global_style())
+    let frame = egui::Frame::popup(&ctx.global_style())
         .fill(t.popover)
         .stroke(Stroke::new(1.0, t.line_strong))
         .corner_radius(CornerRadius::ZERO)
         .inner_margin(egui::Margin::symmetric(0, MENU_PAD_Y as i8));
-    egui::Popup::menu(button).align(egui::RectAlign::BOTTOM_END).gap(4.0).frame(frame).show(|ui| {
+    popup.frame(frame).show(|ui| {
         ui.set_min_width(MENU_W.min((ui.ctx().content_rect().width() - 16.0).max(1.0)));
         // Shorter windows keep the rows tighter, so the whole menu still fits.
         let row = if ui.ctx().content_rect().height() >= 800.0 { MENU_ROW_H } else { theme::CONTROL_H - 6.0 };

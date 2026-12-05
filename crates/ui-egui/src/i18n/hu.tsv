@@ -320,6 +320,7 @@ filter	Installed	Telepítve
 
 # Plural forms for Hungarian (one|other). After a number the noun stays singular.
 @plural	{n} app|{n} apps	{n} alkalmazás|{n} alkalmazás
+@plural	{count} download|{count} downloads	{count} letöltés|{count} letöltés
 @plural	{n} min ago|{n} min ago	{n} perce|{n} perce
 @plural	{n} h ago|{n} h ago	{n} órája|{n} órája
 @plural	{n} day ago|{n} days ago	{n} napja|{n} napja
@@ -708,6 +709,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Vinil-, sablon- és lézervág�
 	Files saved by a newer version may not open in an older one.	Files saved by a newer version may not open in an older one.
 	Pause	Pause
 	Downloading {name} {version}	Downloading {name} {version}
+	Nightly settings	Éjszakai buildek beállításai
+	Build {id}	Build {id}
 	Installed with	Installed with
 	Pinned to {version}	Pinned to {version}
 	Location	Location

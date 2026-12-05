@@ -59,6 +59,12 @@ fn fitted<'a>(ui: &Ui, long: &'a str, shorter: &[&'a str], width: f32) -> &'a st
 /// computer's calendar (`local_time`). Every date the launcher shows is written by this.
 pub(crate) fn date_text(secs: i64) -> String {
     let (y, m, d) = crate::local_time::civil(secs);
+    civil_date_text(y, m, d)
+}
+
+/// A calendar day written like every other date in the launcher. For days that are not instants,
+/// such as a nightly build's date, which must not move with the time zone.
+pub(crate) fn civil_date_text(y: i64, m: u32, d: u32) -> String {
     let month = tr_ctx(current(), "month", time::month_short_en(m));
     fmt(tl!("{month} {day}, {year}"), &[("month", month), ("day", &d.to_string()), ("year", &y.to_string())])
 }
@@ -167,7 +173,6 @@ pub(crate) fn header_height(_ctx: &egui::Context) -> f32 {
 /// Height of the footer bar.
 pub(crate) const FOOTER_H: f32 = 34.0;
 
-pub(crate) const CARD_MIN_W: f32 = 320.0;
 /// Room macOS's traffic lights take at the left of the header.
 const TRAFFIC_LIGHTS_W: f32 = 72.0;
 /// Minimum inline width needed to keep global search inside the top header bar.
@@ -428,7 +433,7 @@ impl LauncherUi {
                 return;
             }
             self.origin_tabs(ui);
-            if ui.ctx().content_rect().width() >= 1200.0 {
+            if self.settings.view == ViewMode::Grid && ui.ctx().content_rect().width() >= 1200.0 {
                 ui.add_space(12.0);
                 self.sort_picker(ui);
             }
@@ -465,7 +470,7 @@ impl LauncherUi {
         compact
     }
 
-    fn view_menu(&mut self, ui: &mut Ui) {
+    pub(crate) fn view_menu(&mut self, ui: &mut Ui) {
         use crate::settings::IconSize;
         let size = vec2(36.0, 36.0);
         let t = Tokens::get(ui.ctx());
@@ -870,7 +875,9 @@ impl LauncherUi {
     fn toolbar_compact_row(&mut self, ui: &mut Ui, updates: usize, compact: bool) {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if ui.ctx().content_rect().width() < 1200.0 {
+            // Grid only, as on the main row: Table view sorts by its column headers at every
+            // width, and this picker has no caption for the Description or Publisher column.
+            if self.settings.view == ViewMode::Grid && ui.ctx().content_rect().width() < 1200.0 {
                 self.sort_picker(ui);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -924,15 +931,16 @@ impl LauncherUi {
         }
     }
 
-    /// The sort combo box, for the grid and the table. It shows the order in force (Jeremy, 03/12:
+    /// The sort combo box for card views; the table sorts through its headers. It shows the order in force (Jeremy, 03/12:
     /// choosing one changes the button to it), wide enough for the longest order so it never jumps;
     /// its accessible name starts with the visible order, which is also its value. It writes the chosen key and
     /// direction directly (not through the action queue).
-    fn sort_picker(&mut self, ui: &mut Ui) {
+    pub(crate) fn sort_picker(&mut self, ui: &mut Ui) {
         let wide = ui.ctx().content_rect().width() >= 1200.0;
-        let current = effective_sort(&self.settings);
+        // The Nightly page has no column headers, so it only ever takes one of this picker's orders.
+        let current = if self.nightly.active { crate::nightly_sort::choice(&self.settings) } else { effective_sort(&self.settings) };
         let order = grid_sort_label(current);
-        let choices = GRID_SORTS.iter().chain((self.settings.view == ViewMode::Table).then_some(TABLE_SORTS.iter()).into_iter().flatten());
+        let choices = GRID_SORTS.iter();
         ui.scope(|ui| {
             if wide {
                 let t = Tokens::get(ui.ctx());
@@ -1305,14 +1313,26 @@ impl LauncherUi {
                 actions.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     self.primary_button(ui, &entry, id, &status, 80.0, Place::Card);
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        let (message, _) = model::entry_status_text(&entry, &status, self.caps.manage_apps);
-                        if let Some((size, tip)) = self.card_size(&entry, &status) {
+                        // The lifetime total helps someone choose an app, so it sits with the download
+                        // size on cards not yet installed, and stands alone when no size is known.
+                        // "Available to install" is gone: the Install button already says it
+                        // (Jeremy, 05/12).
+                        let muted = |text: String| egui::Label::new(RichText::new(text).size(12.0).color(t.muted)).truncate().selectable(false);
+                        let size = self.card_size(&entry, &status);
+                        let total = entry.downloads.map(crate::card_parts::downloads_text);
+                        if size.is_some() || total.is_some() {
                             if let Some(icon) = crate::icons::glyph("download") {
                                 ui.add(egui::Image::new(icon).fit_to_exact_size(vec2(12.0, 12.0)).tint(t.muted));
                             }
-                            ui.add(egui::Label::new(RichText::new(size).size(12.0).color(t.muted)).truncate().selectable(false)).on_hover_text(tip);
-                        } else {
-                            ui.add(egui::Label::new(RichText::new(message).size(12.0).color(t.muted)).truncate().selectable(false));
+                            match (total, size) {
+                                (Some(total), Some((size, tip))) => ui.add(muted(format!("{total} · {size}"))).on_hover_text(tip),
+                                (None, Some((size, tip))) => ui.add(muted(size)).on_hover_text(tip),
+                                (Some(total), None) => ui.add(muted(total)),
+                                (None, None) => return,
+                            };
+                        } else if status != AppStatus::Available {
+                            let (message, _) = model::entry_status_text(&entry, &status, self.caps.manage_apps);
+                            ui.add(muted(message));
                         }
                     });
                 });
@@ -1369,7 +1389,7 @@ impl LauncherUi {
         use egui_extras::{Column, TableBuilder};
         let t = Tokens::get(ui.ctx());
         // One table, installed or not, in the order `visible_ids` gives (Jeremy, 03/12: no separate
-        // "Not installed" section; the Sort beside the origin tabs chooses the order).
+        // "Not installed" section; clickable data headers choose the order).
         {
             let group = ids.to_vec();
             if group.is_empty() {
@@ -1405,29 +1425,38 @@ impl LauncherUi {
                         let mut headers = Vec::with_capacity(5);
                         if show_description {
                             builder = builder.column(Column::exact(app_w).clip(true)).column(Column::remainder().at_least(100.0).clip(true));
-                            headers.push(tl!("App"));
-                            headers.push(tl!("Description"));
+                            headers.push((tl!("App"), Some(SortKey::Name)));
+                            headers.push((tl!("Description"), Some(SortKey::Description)));
                         } else {
                             builder = builder.column(Column::remainder().at_least(app_w).clip(true));
-                            headers.push(tl!("App"));
+                            headers.push((tl!("App"), Some(SortKey::Name)));
                         }
                         if show_publisher {
                             builder = builder.column(Column::exact(publisher_w).clip(true));
-                            headers.push(tl!("Publisher"));
+                            headers.push((tl!("Publisher"), Some(SortKey::Publisher)));
                         }
                         builder = builder.column(Column::exact(version_w).clip(true)).column(Column::exact(controls_w));
-                        headers.push(tl!("Version"));
-                        headers.push(tl!("Actions"));
+                        headers.push((tl!("Version"), Some(SortKey::Installed)));
+                        headers.push((tl!("Actions"), None));
                         builder
                             .header(head.height(), |mut row| {
-                                for label in headers {
+                                for (label, key) in headers {
                                     row.col(|ui| {
-                                        if label == tl!("Actions") {
+                                        if let Some(key) = key {
+                                            let (current, descending) = effective_sort(&self.settings);
+                                            let direction = (current == key).then_some(descending);
+                                            let response = crate::catalog_sort::header(ui, label, direction);
+                                            if response.clicked() {
+                                                self.settings.sort = key;
+                                                self.settings.sort_descending = direction.map_or(key.starts_descending(), |d| !d);
+                                            }
+                                            if key == SortKey::Installed {
+                                                response.on_hover_text(tl!("Installed version"));
+                                            }
+                                        } else {
                                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                                 widgets::hud(ui, label, t.table_heading())
                                             });
-                                        } else {
-                                            widgets::hud(ui, label, t.table_heading());
                                         }
                                     });
                                 }
@@ -2266,20 +2295,6 @@ const GRID_SORTS: [(SortKey, bool); 6] = [
     (SortKey::Frequent, true),
     (SortKey::Installation, true),
     (SortKey::Installation, false),
-];
-
-/// Additional table orders, including legacy saved version sorts and either direction of the
-/// narrow table's sortable columns. The wide picker can display and select them without losing
-/// the user's order when resizing.
-const TABLE_SORTS: [(SortKey, bool); 8] = [
-    (SortKey::Status, false),
-    (SortKey::Status, true),
-    (SortKey::Released, false),
-    (SortKey::Installed, false),
-    (SortKey::Installed, true),
-    (SortKey::Latest, false),
-    (SortKey::Latest, true),
-    (SortKey::Frequent, false),
 ];
 
 /// The visible order (excluding pinned apps) and the picker must agree at every width.

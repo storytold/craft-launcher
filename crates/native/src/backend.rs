@@ -161,6 +161,8 @@ struct Shared {
     manifest: Mutex<Manifest>,
     options: Mutex<BackendOptions>,
     checking: AtomicBool,
+    /// A download-count pass is running ([`crate::download_counts`]).
+    counting: AtomicBool,
     /// A detection pass is running; another request waits for the next one.
     detecting: AtomicBool,
     last_check: Mutex<Option<i64>>,
@@ -578,6 +580,7 @@ impl NativeBackend {
             manifest: Mutex::new(Manifest::load(&paths.manifest())),
             options: Mutex::new(BackendOptions::default()),
             checking: AtomicBool::new(false),
+            counting: AtomicBool::new(false),
             detecting: AtomicBool::new(false),
             launcher_release: Mutex::new(None),
             self_install: OnceLock::new(),
@@ -1188,7 +1191,16 @@ impl NativeBackend {
             let rate_limited_until = limit_notice(source_used, source.rate_limited_until());
             drop(busy);
             shared.emit(Event::CheckFinished { at, source: source_used, rate_limited_until });
+            // After the check, so the totals never take budget from the check that came first.
+            count_downloads(&shared, &http, &paths, feed.as_ref(), platform);
         });
+    }
+
+    /// [`Command::FetchDownloadCounts`]: a pass of its own, for the automation interface.
+    fn fetch_download_counts(&self) {
+        let Some(http) = self.http.clone() else { return };
+        let (shared, paths, platform) = (self.shared.clone(), self.paths.clone(), self.platform);
+        std::thread::spawn(move || count_downloads(&shared, &http, &paths, load_feed(&paths).as_ref(), platform));
     }
 
     /// Admission precedes job, download and batch reservations; each worker rechecks it.
@@ -3420,6 +3432,30 @@ fn native_platform() -> Option<Platform> {
     Some(p)
 }
 
+/// One download-count pass over the catalog's apps, unless one is running. Stable channel only:
+/// the totals belong to each app's own repo, which the stable catalog names (community apps: their
+/// pinned repo; renamed repos followed through the feed).
+fn count_downloads(shared: &Arc<Shared>, http: &Http, paths: &Paths, feed: Option<&Feed>, platform: Option<Platform>) {
+    // A local mirror answers for everything and GitHub is never asked (see `check_plan`); that
+    // holds for the pass after a check and for the explicit command alike.
+    if shared.channel != artcraft_launcher_core::nightly::InstallChannel::Stable || local_mirror().is_some() {
+        return;
+    }
+    let Some(_pass) = crate::download_counts::Pass::start(&shared.counting) else { return };
+    let apps: Vec<(String, String)> = artcraft_launcher_core::hosted_catalog::apps()
+        .iter()
+        .filter(|a| platform.is_none_or(|p| a.runs_on(p.os)))
+        .map(|a| (a.id.to_string(), feed_repo(feed, a)))
+        .collect();
+    crate::download_counts::run(
+        &paths.download_counts(),
+        &apps,
+        crate::now(),
+        |url| http.get_api_as(url, None, artcraft_launcher_core::release::Priority::Stats),
+        |app, total| shared.emit(Event::DownloadCount { app: app.to_string(), total }),
+    );
+}
+
 /// Clears an app's "pictures on their way" mark when the thread fetching them ends, panic or not.
 struct PicturesBusy {
     shared: Arc<Shared>,
@@ -3648,6 +3684,7 @@ impl Backend for NativeBackend {
             }
             Command::UpdateLauncher => self.update_launcher(),
             Command::FetchScreenshots { app } => self.fetch_screenshots(&app),
+            Command::FetchDownloadCounts => self.fetch_download_counts(),
             Command::DownloadOrder(order) => {
                 if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable {
                     install::DOWNLOADS.set_order(order);
@@ -4265,6 +4302,7 @@ mod tests {
             manifest: Mutex::new(Manifest::default()),
             options: Mutex::new(BackendOptions::default()),
             checking: AtomicBool::new(false),
+            counting: AtomicBool::new(false),
             detecting: AtomicBool::new(false),
             last_check: Mutex::new(None),
             last_forced: Mutex::new(None),

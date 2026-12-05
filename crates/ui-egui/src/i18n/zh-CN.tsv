@@ -254,6 +254,7 @@ filter	Installed	已安装
 	Join the ArtCraft Discord	加入 ArtCraft Discord 社区
 @plural	ArtCraft Launcher · {n} update available|ArtCraft Launcher · {n} updates available	ArtCraft Launcher · 有 {n} 个可用更新
 @plural	{n} app|{n} apps	{n} 个应用
+@plural	{count} download|{count} downloads	{count} 次下载
 artcraft	AI image and video creation	AI 图像与视频创作
 photocraft	Image editing	图像编辑
 vectorcraft	Vector illustration	矢量插画
@@ -675,6 +676,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	贴纸、镂空模板与激光�
 	Files saved by a newer version may not open in an older one.	Files saved by a newer version may not open in an older one.
 	Pause	Pause
 	Downloading {name} {version}	Downloading {name} {version}
+	Nightly settings	每夜构建设置
+	Build {id}	构建 {id}
 	Installed with	Installed with
 	Pinned to {version}	Pinned to {version}
 	Location	Location
