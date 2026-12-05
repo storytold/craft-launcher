@@ -2576,7 +2576,17 @@ pub mod windows {
         phase: &mut dyn FnMut(JobPhase),
     ) -> Result<(), String> {
         if let Some(gather) = batch {
-            let target = (scope == Some(MsiScope::PerMachine)).then(|| msi_session::entry(app, &package, destination, scope)).and_then(Result::ok);
+            let target = if scope == Some(MsiScope::PerMachine) {
+                match msi_session::entry(app, &package, destination, scope) {
+                    Ok(target) => Some(target),
+                    Err(error) => {
+                        log::warn!("{}: {error}; installing it by itself", app.name);
+                        None
+                    }
+                }
+            } else {
+                None
+            };
             if let Some(target) = target {
                 let outcome = INSTALLER.batched_when(
                     Some(gather),
@@ -2589,6 +2599,7 @@ pub mod windows {
                 if !matches!(outcome.as_ref(), Err(error) if error == msi_session::NO_SESSION) {
                     return outcome;
                 }
+                log::warn!("{}: the batch session was unavailable for this package; installing it by itself", app.name);
             } else {
                 gather.leave();
             }
@@ -2784,10 +2795,8 @@ pub mod windows {
     fn remove_product(app: &CraftApp, code: &str, background_session_dir: Option<&Path>) -> Result<(), String> {
         let ui = if let Some(dir) = background_session_dir {
             // The Windows Installer registration is authoritative, even when the uninstall-list hive disagrees.
-            let scope = crate::msi_context::update_scope(true, Some(code), crate::msi_context::probe, |code| {
-                crate::detect::windows::record_scope(app, code)
-            })?;
-            if scope == Some(MsiScope::PerMachine) {
+            let scope = crate::msi_context::removal_scope(code, |code| crate::detect::windows::record_scope(app, code))?;
+            if scope == MsiScope::PerMachine {
                 log::info!("{}: requesting permission for background MSI removal", app.name);
                 return msi_session::remove(app, code, dir);
             }

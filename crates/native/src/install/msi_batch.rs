@@ -26,6 +26,7 @@ pub(super) fn text(path: &Path) -> Result<&str, String> {
 #[derive(Clone, Copy)]
 pub(super) enum Ui {
     Progress,
+    /// /qn suppresses the elevation prompt too. The caller must arrange any required consent.
     Background,
 }
 

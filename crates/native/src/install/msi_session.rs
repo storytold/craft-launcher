@@ -4,8 +4,9 @@
 //! writes what the session is to do into a manifest beside the checked packages and starts
 //! the launcher's own exe elevated (`ShellExecuteEx`,
 //! verb `runas`). The prompt names ArtCraft Launcher and its signed publisher. The launcher
-//! shows the install status and each MSI runs without its own UI. An elevated PowerShell route
-//! was withdrawn after behavioural antivirus flagged it (see `docs/incident-2026-10-windows-antivirus.md`).
+//! shows the install status, so each MSI runs without its own window. The helper uses no
+//! PowerShell or encoded scripts. The previous elevated PowerShell route was withdrawn after
+//! behavioural antivirus flagged it (see `docs/incident-2026-10-windows-antivirus.md`).
 //!
 //! The elevated copy re-checks every package against the manifest's checksum — with the file held
 //! open, so the checked bytes are the installed ones (CWE-367) — and installs it only when its
