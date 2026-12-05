@@ -2132,8 +2132,11 @@ fn grid_shows_every_status_and_installs_on_click() {
     // Installed cards show Current Version and their installed version numbers.
     assert!(h.query_all_by_label("Current Version ·").count() >= 2);
     h.get_by_label("0.4.1");
-    h.get_by_label("0.4.0");
-    h.get_by_label("0.3.0");
+    // A card not installed shows its newest release, so these two can be on more than one card.
+    assert!(h.query_all_by_label("0.4.0").count() >= 1);
+    assert!(h.query_all_by_label("0.3.0").count() >= 1);
+    // A card not yet installed names the version Install would fetch, the same way.
+    assert!(h.query_all_by_label("Available Version ·").count() >= 1);
     // The window has no title bar of its own here (the web build, and the tests).
     assert!(h.query_by_label("Close").is_none());
     // The catalog keeps its footer even in the ready state.

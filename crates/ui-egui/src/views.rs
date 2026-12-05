@@ -1276,8 +1276,7 @@ impl LauncherUi {
                             resp.on_hover_text(tip);
                         }
                     } else {
-                        ui.label(RichText::new(version.to_string()).size(12.0).color(t.app_ink(app)));
-                        ui.label(RichText::new(format!("{} ·", tl!("Current Version"))).size(12.0).color(t.muted));
+                        crate::card_parts::version_note(ui, tl!("Current Version"), &version.to_string(), t.app_ink(app), t.muted);
                     }
                 }
                 self.version_lock(ui, id);
@@ -1295,6 +1294,12 @@ impl LauncherUi {
                     r.on_hover_text(tip);
                 }
                 self.version_lock(ui, id);
+            });
+        } else if let Some(latest) = entry.latest_label() {
+            // Not installed: the version Install would fetch, written like an installed card's
+            // "Current Version" (Jeremy, 05/12). Nothing when no release is known.
+            meta.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                crate::card_parts::version_note(ui, tl!("Available Version"), &latest, t.app_ink(app), t.muted);
             });
         }
         let transfer = entry.job.is_some() || entry.paused.is_some();

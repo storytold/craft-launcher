@@ -75,6 +75,14 @@ pub(crate) fn last_updated(e: &AppEntry) -> Option<String> {
     Some(fmt(tl!("Last updated: {date}"), &[("date", &crate::views::date_text(at))]))
 }
 
+/// "Current Version · 0.4.0" on an installed card, "Available Version · 0.6.0" on one not yet
+/// installed: the same line at the same place, so a card reads the same either way (Jeremy,
+/// 05/12). Call it in a right-to-left layout: the version is added first and sits on the right.
+pub(crate) fn version_note(ui: &mut Ui, label: &str, version: &str, ink: Color32, muted: Color32) {
+    ui.label(egui::RichText::new(version).size(12.0).color(ink));
+    ui.label(egui::RichText::new(format!("{label} ·")).size(12.0).color(muted));
+}
+
 /// `text` in at most `rows` lines, ending in "…" when it is cut.
 pub(crate) fn blurb(ui: &mut Ui, text: &str, color: Color32, rows: usize) {
     let mut job = egui::text::LayoutJob::simple(text.to_string(), FontId::proportional(13.0), color, ui.available_width());
