@@ -356,50 +356,84 @@ impl LauncherUi {
     /// itself is not validated here.
     fn install_dialog(&mut self, ui: &mut egui::Ui, id: &str, folder: &mut String, host: &mut dyn Host) -> bool {
         let Some(app) = self.entry(id).map(|e| e.app) else { return true };
+        let t = Tokens::get(ui.ctx());
         ui.set_width(440.0f32.min(ui.ctx().content_rect().width() - 80.0));
-        Self::title(ui, None, app.name, tl!("Install folder"));
+        Self::title(ui, crate::icons::app(id), app.name, tl!("Install folder"));
         let default = self.settings.install_locations.root.clone().or_else(|| self.default_folder_for(id, host));
         Self::folder_field(ui, folder, default.as_deref(), host);
         if self.platform.is_some_and(|p| p.os == Os::Linux) {
-            ui.label(tl!("Custom folders use AppImage on Linux."));
+            ui.label(RichText::new(tl!("Custom folders use AppImage on Linux.")).color(t.muted));
         }
-        ui.add_space(14.0);
+        ui.add_space(20.0);
         let mut close = false;
+        // A row: a right-to-left layout straight in the column would fill the height left. The
+        // action sits at the right edge with Cancel beside it, as in every other prompt.
         ui.horizontal(|ui| {
-            if widgets::button(ui, tl!("Install"), Kind::Primary, 100.0).clicked() {
-                if folder.is_empty() {
-                    self.settings.install_locations.per_app.remove(id);
-                } else {
-                    self.settings.install_locations.per_app.insert(id.to_string(), folder.clone());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if widgets::button(ui, tl!("Install"), Kind::Primary, 100.0).clicked() {
+                    if folder.is_empty() {
+                        self.settings.install_locations.per_app.remove(id);
+                    } else {
+                        self.settings.install_locations.per_app.insert(id.to_string(), folder.clone());
+                    }
+                    self.configure();
+                    self.act_command(Command::Install { app: id.to_string() });
+                    close = true;
                 }
-                self.configure();
-                self.act_command(Command::Install { app: id.to_string() });
-                close = true;
-            }
-            close |= widgets::button(ui, tl!("Cancel"), Kind::Secondary, 90.0).clicked();
+                close |= widgets::button(ui, tl!("Cancel"), Kind::Secondary, 90.0).clicked();
+            });
         });
         close
     }
 
+    /// The folder an install goes to: the path and Browse as one joined control (one shared
+    /// divider, like the toolbar's joined controls), then what the folder means and a way back to
+    /// the default. The heading above it (the dialog's caption, the Settings panel's title) is the
+    /// visible label, so the field carries its name for assistive technology only. An empty field
+    /// means the default, which its hint shows.
     pub(crate) fn folder_field(ui: &mut egui::Ui, folder: &mut String, default: Option<&str>, host: &mut dyn Host) {
-        let label = ui.label(tl!("Install folder"));
-        ui.add(
-            egui::TextEdit::singleline(folder)
-                .id_salt("install_folder")
-                .hint_text(default.unwrap_or(tl!("System default")))
-                .desired_width(f32::INFINITY),
-        )
-        .labelled_by(label.id);
-        ui.label(tl!("Apps are placed inside this folder."));
+        let t = Tokens::get(ui.ctx());
+        let height = theme::CONTROL_H.max(ui.spacing().interact_size.y);
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let browse = widgets::button_width(ui, tl!("Browse…"), 100.0);
+            let (well, _) = ui.allocate_exact_size(vec2((ui.available_width() - browse).max(80.0), height), egui::Sense::hover());
+            // The well runs 1 px under Browse, so the two share one border instead of doubling it.
+            let frame = egui::Rect::from_min_max(well.min, well.max + vec2(1.0, 0.0));
+            ui.painter().rect(frame, egui::CornerRadius::ZERO, t.sunken, egui::Stroke::new(1.0, t.line_strong), egui::StrokeKind::Inside);
+            let edit = ui
+                .put(
+                    well.shrink2(vec2(12.0, 1.0)),
+                    egui::TextEdit::singleline(folder)
+                        .id_salt("install_folder")
+                        .align(egui::Align2::LEFT_CENTER)
+                        .frame(egui::Frame::NONE)
+                        .hint_text(default.unwrap_or(tl!("System default")))
+                        .desired_width(f32::INFINITY),
+                )
+                .accessible_name(tl!("Install folder"));
+            if edit.has_focus() {
+                widgets::paint_focus_ring(ui, well, &t);
+            }
             if widgets::button(ui, tl!("Browse…"), Kind::Secondary, 100.0).clicked()
                 && let Some(selected) = host.pick_folder(if folder.is_empty() { default } else { Some(folder.as_str()) })
             {
                 *folder = selected;
             }
-            if widgets::button(ui, tl!("Use default"), Kind::Secondary, 120.0).clicked() {
-                folder.clear();
-            }
+        });
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(tl!("Apps are placed inside this folder.")).color(t.muted));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                // Always there, so the row does not jump; it has nothing to do on the default.
+                let reset = ui.add_enabled(
+                    !folder.is_empty(),
+                    egui::Button::new(RichText::new(tl!("Use default")).color(if folder.is_empty() { t.faint } else { t.accent_ink })).frame(false),
+                );
+                if reset.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    folder.clear();
+                }
+            });
         });
     }
 }
