@@ -1463,8 +1463,8 @@ impl LauncherUi {
     }
 
     /// Whether search and the details drawer's catalog-wide navigation may offer `entry`: it runs
-    /// here, it is not a Nightly-only app outside the Hidden list, and it is not a community app
-    /// while community apps are hidden. The page's status and publisher filters do not apply.
+    /// here, it belongs in All or the active Hidden list, and it is not a community app while
+    /// community apps are hidden. The page's status and publisher filters do not apply.
     pub(crate) fn searchable(&self, entry: &AppEntry) -> bool {
         (self.in_filter(entry, Filter::All) || (self.settings.filter == Filter::Hidden && self.in_filter(entry, Filter::Hidden)))
             && !(self.settings.hide_community_apps && entry.app.kind == artcraft_launcher_core::catalog::AppKind::Community)
@@ -1615,11 +1615,11 @@ impl LauncherUi {
         entry.is_nightly_only(self.platform, self.caps.manage_apps)
     }
 
-    /// Whether `entry` belongs in `filter`. Hidden apps stay out of every list except Hidden,
-    /// and Nightly-only apps stay out of the Stable lists even when Developer Builds are enabled.
+    /// Whether `entry` belongs in `filter`. Hidden apps stay in the Hidden list. Nightly-only
+    /// apps stay out of the Stable lists unless they have an active hosted editor.
     pub(crate) fn in_filter(&self, entry: &AppEntry, filter: Filter) -> bool {
         let hidden = self.settings.hidden.contains(entry.app.id);
-        if !hidden && self.is_nightly_only(entry) {
+        if !hidden && self.is_nightly_only(entry) && self.backend.hosted_editor_url(entry.app.id).is_none() {
             return false;
         }
         let status = entry.status(self.platform, self.caps.manage_apps);
