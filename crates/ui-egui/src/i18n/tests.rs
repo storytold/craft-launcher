@@ -150,6 +150,7 @@ fn complete_catalogs_cover_every_ui_literal() {
         include_str!("../nightly.rs"),
         include_str!("../settings.rs"),
         include_str!("../settings_dialog.rs"),
+        include_str!("../settings_general.rs"),
         include_str!("../version_menu.rs"),
         include_str!("../views.rs"),
         include_str!("../widgets.rs"),
@@ -648,8 +649,8 @@ fn language_labels_come_from_the_registry() {
     assert_eq!(Settings::language_label(Lang::JA.code(), Some(Lang::JA)), "Japanese (日本語)");
     assert_eq!(Settings::language_label(Lang::KA.code(), None), "Georgian");
     assert_eq!(Settings::language_label(Lang::KA.code(), Some(Lang::KA)), "Georgian (ქართული)");
-    assert_eq!(Settings::language_label(Settings::LANGUAGE_AUTO, None), "Auto");
-    assert_eq!(Settings::language_label("xx", None), "Auto");
+    assert_eq!(Settings::language_label(Settings::LANGUAGE_AUTO, None), "Automatic");
+    assert_eq!(Settings::language_label("xx", None), "Automatic");
 }
 
 // The parser.

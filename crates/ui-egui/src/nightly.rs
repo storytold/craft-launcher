@@ -1618,8 +1618,7 @@ mod keyboard_tests {
         harness.run_steps(3);
         harness.get_by_role_and_label(egui::accesskit::Role::Button, "Updates").click();
         harness.run_steps(3);
-        harness.get_by_label("Include pre-releases (betas and release candidates)").focus();
-        harness.key_press(egui::Key::Space);
+        harness.get_by_label("Beta").click();
         harness.run_steps(3);
         assert!(harness.state().as_ref().unwrap().settings.prereleases, "the existing beta/RC filter still changes independently");
         assert!(!harness.state().as_ref().unwrap().settings.nightly_enabled);

@@ -39,6 +39,8 @@ pub mod font_grid;
 #[cfg(not(target_arch = "wasm32"))]
 mod fonts;
 #[cfg(not(target_arch = "wasm32"))]
+pub use fonts::font_store_folder;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod framework;
 pub mod i18n;
 pub mod icons;
@@ -51,7 +53,16 @@ mod nightly_sort;
 mod notes;
 mod notes_inline;
 pub mod settings;
+mod settings_advanced;
+mod settings_agents;
+mod settings_appearance;
 mod settings_dialog;
+mod settings_extensions;
+#[cfg(not(target_arch = "wasm32"))]
+mod settings_fonts;
+mod settings_general;
+mod settings_storage;
+mod settings_updates;
 mod sheet;
 pub mod theme;
 mod toggle;
@@ -67,3 +78,5 @@ pub use i18n::{
     t, t_id, tn, tr, tr_ctx, tr_id, trn,
 };
 pub use settings::{FontSettings, Settings};
+pub use settings_general::{Runtime, RuntimeFolder};
+pub use settings_storage::{Disk, Storage, StorageFolder};

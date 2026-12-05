@@ -339,6 +339,14 @@ impl Host for PreviewHost {
     fn reduce_motion(&self) -> bool {
         true
     }
+    /// Made-up folders, so the design preview shows the Runtime & folders card.
+    fn runtime(&self) -> Option<artcraft_launcher_ui_egui::Runtime> {
+        Some(artcraft_launcher_ui_egui::Runtime {
+            program_folder: r"%LOCALAPPDATA%\Programs\ArtCraft Launcher".into(),
+            logs_folder: r"%LOCALAPPDATA%\ArtCraft Launcher\logs".into(),
+            per_user: Some(true),
+        })
+    }
 }
 impl eframe::App for Preview {
     fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {

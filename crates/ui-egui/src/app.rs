@@ -82,6 +82,28 @@ pub trait Host {
     fn discord_url(&self) -> &'static str {
         artcraft_launcher_core::catalog::DISCORD_URL
     }
+    /// Where the launcher runs from and keeps its files, for Settings › General. `None` where
+    /// there is nothing to show (the web build). Asked while Settings draws, so it must be quick.
+    fn runtime(&self) -> Option<crate::Runtime> {
+        None
+    }
+    /// Shows one of the launcher's own folders in the file manager.
+    fn open_runtime_folder(&mut self, _folder: crate::RuntimeFolder) -> Result<(), String> {
+        Err("not supported here".into())
+    }
+    /// What Settings > Storage shows, for the installed `apps` (id and location) and the folder
+    /// new apps go in. `None` where the shell cannot measure (the web build).
+    fn storage(&mut self, _apps: &[(String, String)], _apps_folder: Option<&str>) -> Option<crate::Storage> {
+        None
+    }
+    /// Removes the downloads the launcher is not using.
+    fn clear_download_cache(&mut self) -> Result<(), String> {
+        Err("not supported here".into())
+    }
+    /// Shows the downloads cache or the install folder (`apps_folder`) in the file manager.
+    fn open_storage_folder(&mut self, _folder: crate::StorageFolder, _apps_folder: Option<&str>) -> Result<(), String> {
+        Err("not supported here".into())
+    }
     /// Quit the launcher for real (not just hide to the tray).
     fn quit(&mut self) {}
 }
@@ -1514,6 +1536,12 @@ impl LauncherUi {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn fonts_panel(&self) -> Option<&craft_font_manager::FontsPanel> {
         self.fonts.panel()
+    }
+
+    /// Whether Settings is downloading the font sources' indexes again (tests wait for it).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn fetching_font_sources(&self) -> bool {
+        self.fonts.fetching_sources()
     }
 
     /// Test hook for the filtered/sorted catalog ids currently shown.

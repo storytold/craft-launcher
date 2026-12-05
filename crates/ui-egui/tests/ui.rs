@@ -1267,10 +1267,10 @@ fn a_fresh_install_confirms_the_folder_and_configures_before_installing() {
     let (mut h, sent) = folder_harness(picked.clone());
     h.run_steps(8);
     open_settings_category(&mut h, "Storage");
-    h.get_by_label("Browse…").scroll_to_me();
+    h.get_all_by_label("Change").next().expect("the install folder's Change button").scroll_to_me();
     h.run_steps(4);
     *picked.borrow_mut() = Some("/Volumes/Craft Apps".into());
-    h.get_by_label("Browse…").click();
+    h.get_all_by_label("Change").next().expect("the install folder's Change button").click();
     h.run_steps(3);
     assert_eq!(h.state().as_ref().unwrap().settings.install_locations.root.as_deref(), Some("/Volumes/Craft Apps"));
     h.get_by_label("Done").click();
@@ -1450,9 +1450,9 @@ fn the_install_folder_fields_default_to_the_hosts_answer() {
     h.run_steps(8);
     // Settings' install folder starts at the host's default.
     open_settings_category(&mut h, "Storage");
-    h.get_by_label("Browse…").scroll_to_me();
+    h.get_all_by_label("Change").next().expect("the install folder's Change button").scroll_to_me();
     h.run_steps(4);
-    h.get_by_label("Browse…").click();
+    h.get_all_by_label("Change").next().expect("the install folder's Change button").click();
     h.run_steps(3);
     assert_eq!(initial.borrow().as_ref(), Some(&Some("/Applications".into())));
     h.get_by_label("Done").click();
@@ -1560,9 +1560,9 @@ fn settings_shows_a_default_folder_only_when_every_app_shares_it() {
         let (mut h, initial) = windows_package_harness(apps, vec![]);
         h.run_steps(8);
         open_settings_category(&mut h, "Storage");
-        h.get_by_label("Browse…").scroll_to_me();
+        h.get_all_by_label("Change").next().expect("the install folder's Change button").scroll_to_me();
         h.run_steps(4);
-        h.get_by_label("Browse…").click();
+        h.get_all_by_label("Change").next().expect("the install folder's Change button").click();
         h.run_steps(3);
         initial.take()
     };
@@ -3343,7 +3343,7 @@ fn settings_link_to_discord() {
     h.get_by_label("Community");
     snapshot(&mut h, "settings-dark");
     h.get_by_label("Questions, ideas and news from the ArtCraft team");
-    h.get_by_label("Join the Discord");
+    h.get_by_label("Open Discord");
 }
 
 #[test]
@@ -3389,12 +3389,10 @@ fn links_to_the_website_github_and_each_apps_pages() {
     assert_eq!(h.query_all_by_label("Website").count(), 2, "the app link and suite footer link are both present");
     h.key_press(egui::Key::Escape);
     h.run_steps(2);
-    // Settings › General › Community carries Website, GitHub and Discord.
+    // Settings › General › Community carries Discord.
     h.get_by_label("Settings").click();
     h.run_steps(4);
-    for label in ["Website", "GitHub", "Join the Discord"] {
-        assert!(h.query_all_by_label(label).count() >= 1, "{label}");
-    }
+    h.get_by_label("Open Discord");
     // The table's … menu also has the app's website and GitHub repo.
     let (mut h, _) = harness(ViewMode::Table, egui::Theme::Dark, true);
     h.run_steps(6);
@@ -3445,19 +3443,16 @@ fn links_open_the_right_pages() {
     // The always-visible catalog footer also reaches the suite website and Discord.
     assert_eq!(click_opens(&mut h, "Website").as_deref(), Some("https://getartcraft.com"));
     assert_eq!(click_opens(&mut h, "Discord").as_deref(), Some("https://discord.gg/artcraft"));
-    // Community and social links in Settings › General.
-    h.get_by_label("Settings").click();
-    h.run_steps(4);
-    assert_eq!(click_opens(&mut h, "Join the Discord").as_deref(), Some("https://discord.gg/artcraft"));
-    let github = all_opened(&mut h, "GitHub");
-    assert!(github.contains(&"https://github.com/storytold".to_string()), "{github:?}");
-    let sites = all_opened(&mut h, "Website");
-    assert_eq!(sites, vec!["https://getartcraft.com".to_string()], "{sites:?}");
+    assert_eq!(click_opens(&mut h, "GitHub").as_deref(), Some("https://github.com/storytold"));
     assert_eq!(click_opens(&mut h, "X").as_deref(), Some("https://x.com/get_artcraft"));
     assert_eq!(click_opens(&mut h, "YouTube").as_deref(), Some("https://www.youtube.com/@OfficialArtcraftStudios"));
     assert_eq!(click_opens(&mut h, "TikTok").as_deref(), Some("https://www.tiktok.com/@artcraft.studios"));
     assert_eq!(click_opens(&mut h, "Instagram").as_deref(), Some("https://www.instagram.com/officialartcraftstudios"));
     assert_eq!(click_opens(&mut h, "LinkedIn").as_deref(), Some("https://www.linkedin.com/company/artcraft-ai"));
+    // The Discord row in Settings › General.
+    h.get_by_label("Settings").click();
+    h.run_steps(4);
+    assert_eq!(click_opens(&mut h, "Open Discord").as_deref(), Some("https://discord.gg/artcraft"));
 }
 
 /// An asset URL can come straight from GitHub's release JSON; it must not reach the opener when
@@ -3498,7 +3493,7 @@ fn discord_link_opens_app_when_discord_is_installed() {
     h.run_steps(6);
     h.get_by_label("Settings").click();
     h.run_steps(4);
-    assert_eq!(click_opens(&mut h, "Join the Discord").as_deref(), Some("discord://-/invite/artcraft"));
+    assert_eq!(click_opens(&mut h, "Open Discord").as_deref(), Some("discord://-/invite/artcraft"));
 }
 
 #[test]
@@ -3660,7 +3655,7 @@ fn the_current_desktop_setting_is_only_offered_where_the_os_has_desktops() {
     h.run_steps(6);
     h.get_by_label("Settings").click();
     h.run_steps(4);
-    assert!(h.query_by_label("Show the window on the current desktop").is_none());
+    assert!(h.query_by_label("Open on the current desktop").is_none());
     // On by default for everyone; macOS shows it in Settings (DesktopHost::has_desktops).
     assert!(Settings::default().show_on_current_desktop);
 }
@@ -6242,8 +6237,9 @@ fn ai_agents_switch_and_client_buttons_send_their_commands() {
     let (mut h, sent) = harness_with(evs, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
     h.run_steps(6);
     open_settings_category(&mut h, "AI agents");
-    h.get_all_by_label("Apps agents can reach: 3").next().unwrap().scroll_to_me();
+    h.get_by_label("Other clients").scroll_to_me();
     h.run_steps(6);
+    assert!(h.query_by_label("LM Studio").is_none(), "a client that isn't on this computer isn't listed");
     snapshot(&mut h, "settings-ai-agents");
     // Other clients: the configuration in each format, copied with a note saying so.
     for label in ["Copy JSON", "Copy for VS Code", "Copy for Codex (TOML)"] {
@@ -6289,7 +6285,7 @@ fn ai_agents_offer_to_restart_a_client_right_after_adding_it() {
     let machine = Machine { more: vec![Event::Mcp { agents: agents(false) }], ..Default::default() };
     let (mut h, sent, queue) = versions_harness(machine, None, vec![]);
     open_settings_category(&mut h, "AI agents");
-    h.get_by_label("Quick install").scroll_to_me();
+    h.get_by_label("Agent apps").scroll_to_me();
     h.run_steps(4);
     assert!(h.query_by_label("Restart Claude Desktop").is_none(), "nothing to restart before adding");
     // The font sources' "Add" button comes last in the tree: it sits in the other column.
@@ -6340,7 +6336,7 @@ fn ai_agents_left_on_without_the_gateway_can_still_be_turned_off() {
     let (mut h, sent) = harness_with(evs, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
     h.run_steps(6);
     open_settings_category(&mut h, "AI agents");
-    h.get_all_by_label("Apps agents can reach: 2").next().unwrap().scroll_to_me();
+    h.get_by_label("Agent apps").scroll_to_me();
     h.run_steps(6);
     assert_eq!(h.query_all_by_label("Add").count(), 0, "nothing to add without the gateway");
     h.get_by_label("Remove").click();
@@ -7698,4 +7694,59 @@ fn back_to_top_shows_once_the_toolbar_has_scrolled_away_and_brings_it_back() {
     h.run_steps(30);
     assert_eq!(h.get_by_label("All apps").rect(), toolbar, "the page is back at its top");
     assert!(h.query_by_label("Back to top").is_none());
+}
+
+/// Settings > Extensions has no feature behind its controls yet, so each one is off and disabled.
+/// The card beside them still leads to the Extensions page.
+#[test]
+fn settings_extensions_controls_stay_off_until_a_feature_exists() {
+    use artcraft_launcher_core::protocol::FeatureFlags;
+    use egui::accesskit::{Role, Toggled};
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(4);
+    if let Some(ui) = h.state_mut().as_mut() {
+        ui.set_feature_flags(FeatureFlags { extensions: true, ai_connections: false, themecraft_sync: false });
+    }
+    h.run_steps(4);
+    open_settings_category(&mut h, "Extensions");
+    for label in ["Update extensions automatically", "Extensions from other makers"] {
+        let switch = h.get_by_role_and_label(Role::Switch, label);
+        assert!(switch.accesskit_node().is_disabled(), "{label} must not be switchable");
+        assert_eq!(switch.accesskit_node().toggled(), Some(Toggled::False), "{label} must read as off");
+    }
+    assert!(h.get_by_label("Browse…").accesskit_node().is_disabled(), "no plugin folder can be chosen yet");
+    h.get_by_label("Open Extensions").click();
+    h.run_steps(4);
+    assert_eq!(h.state().as_ref().unwrap().page(), artcraft_launcher_ui_egui::Page::Extensions);
+}
+
+/// Reset the launcher asks first: the first click and Cancel change nothing, Cancel takes the
+/// keyboard focus, and only the second click puts a setting back to its default.
+#[test]
+fn reset_the_launcher_asks_before_it_changes_a_setting() {
+    use egui::accesskit::Role;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(4);
+    let default = Settings::default().hide_community_apps;
+    h.state_mut().as_mut().unwrap().settings.hide_community_apps = !default;
+    open_settings_category(&mut h, "Advanced");
+    let changed = |h: &Harness<'_, Option<LauncherUi>>| h.state().as_ref().unwrap().settings.hide_community_apps != default;
+
+    h.get_by_label("Reset…").click();
+    h.run_steps(3);
+    assert!(changed(&h), "the first click only asks");
+    h.get_by_label("This cannot be undone.");
+    assert!(h.get_by_label("Cancel").accesskit_node().is_focused(), "focus goes to the safe answer");
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    assert!(changed(&h), "Cancel changes nothing");
+
+    h.get_by_label("Reset…").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, "Reset").click();
+    h.run_steps(3);
+    assert!(!changed(&h), "the second click resets the setting");
+    h.get_by_label("Reset…");
 }

@@ -168,7 +168,7 @@ fn check_settings_layout() {
         h.run_steps(8);
         let theme = h.get_by_label("Rendszerbeállítás szerint").rect();
         assert!(screen.contains_rect(theme), "{width}x{height}: appearance control clipped: {theme:?}");
-        // Switch back to General and verify community links and Quit stay reachable without overlap.
+        // Switch back to General and verify the Discord button and Quit stay reachable without overlap.
         h.get_by_role_and_label(egui::accesskit::Role::Button, "Általános").click();
         h.run_steps(8);
         h.get_by_label("Kilépés az ArtCraft Launcherből").scroll_to_me();
@@ -176,23 +176,11 @@ fn check_settings_layout() {
         let quit = h.get_by_label("Kilépés az ArtCraft Launcherből").rect();
         assert!(screen.contains_rect(quit), "{width}x{height}: Quit is clipped: {quit:?}");
         assert!(!done.intersects(quit));
-        h.get_by_label("Csatlakozás a Discordhoz").scroll_to_me();
+        h.get_by_label("Open Discord").scroll_to_me();
         h.run_steps(8);
-        let discord = h.get_by_label("Csatlakozás a Discordhoz").rect();
-        assert!(screen.contains_rect(discord), "community links must be reachable by scrolling");
-        let mut links = vec![discord];
-        for label in ["Webhely", "GitHub", "X", "Instagram", "LinkedIn", "YouTube", "TikTok"] {
-            let candidates: Vec<_> =
-                h.query_all_by_label(label).map(|n| n.rect()).filter(|r| r.top() >= discord.top() - 1.0 && r.height() > 20.0).collect();
-            assert_eq!(candidates.len(), 1, "{width}x{height}: settings link {label}: {candidates:?}");
-            links.extend(candidates);
-        }
-        for (i, r) in links.iter().enumerate() {
-            assert!(screen.contains_rect(*r), "{width}x{height}: link is clipped: {r:?}");
-            for other in links.iter().skip(i + 1) {
-                assert!(!r.intersects(*other), "{width}x{height}: links overlap: {r:?}, {other:?}");
-            }
-        }
+        let discord = h.get_by_label("Open Discord").rect();
+        assert!(screen.contains_rect(discord), "the Discord button must be reachable by scrolling");
+        assert!(!quit.intersects(discord), "{width}x{height}: Quit and Discord overlap: {quit:?}, {discord:?}");
         snapshot(&mut h, &format!("settings-hu-{width}x{height}-bottom"));
         h.get_by_label("Nyelv").scroll_to_me();
         h.run_steps(8);
