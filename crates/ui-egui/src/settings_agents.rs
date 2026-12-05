@@ -5,7 +5,8 @@
 //! Invariants: the switch is the person's consent (off: no agent reaches any app, and the entries
 //! added here are removed). "Agent apps" lists only the clients found on this computer, and one
 //! that is not found but still has our entry, so the entry can be removed. The page shows nothing
-//! the launcher does not know: no address, transport or per-app access.
+//! the launcher does not know: no address or transport. App access is in
+//! `settings_agents_access.rs`.
 
 use artcraft_launcher_core::mcp_config::{McpConfigFormat, mcp_config};
 use artcraft_launcher_core::protocol::{Command, McpClient, McpClientState};
@@ -107,6 +108,8 @@ impl LauncherUi {
                 });
             }
         });
+        self.agent_access_row(ui);
+        self.agent_access_modal(ui.ctx());
         ui.add_space(14.0);
     }
 

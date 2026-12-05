@@ -826,6 +826,8 @@ struct DesktopHost {
     /// The folders Settings › General shows, worked out once: Settings asks on every frame.
     runtime: Option<artcraft_launcher_ui_egui::Runtime>,
     storage: storage_info::StorageInfo,
+    /// The saved AI connections and when they were read: Settings asks on every frame.
+    ai_connections: Option<(std::time::Instant, artcraft_launcher_core::ai_connections::AiConnections)>,
 }
 
 impl Host for DesktopHost {
@@ -915,6 +917,14 @@ impl Host for DesktopHost {
         self.storage.snapshot(apps, apps_folder)
     }
 
+    fn ai_connections(&mut self) -> Option<artcraft_launcher_core::ai_connections::AiConnections> {
+        // The store is a small file; it is read again at most every two seconds.
+        if self.ai_connections.as_ref().is_none_or(|(read, _)| read.elapsed() > Duration::from_secs(2)) {
+            self.ai_connections = Some((std::time::Instant::now(), artcraft_launcher_native::ai_connections::read()));
+        }
+        self.ai_connections.as_ref().map(|(_, connections)| connections.clone())
+    }
+
     fn clear_download_cache(&mut self) -> Result<(), String> {
         self.storage.clear_cache()
     }
@@ -970,6 +980,7 @@ impl Launcher {
                 default_folders: Vec::new(),
                 runtime: runtime_info::runtime(),
                 storage: storage_info::StorageInfo::default(),
+                ai_connections: None,
             },
             starts,
             windowless,

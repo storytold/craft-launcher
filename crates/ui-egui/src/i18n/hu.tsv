@@ -847,3 +847,34 @@ stencilcraft	Vinyl, stencil and laser cut studio	Vinil-, sablon- és lézervág�
 	Before you reset, copy the settings file from the config folder.	Before you reset, copy the settings file from the config folder.
 	Copy diagnostics	Copy diagnostics
 	Diagnostics copied.	Diagnostics copied.
+	Coming later. The launcher shows the connections saved for the Craft apps. It cannot add, change or test one yet.	Coming later. The launcher shows the connections saved for the Craft apps. It cannot add, change or test one yet.
+	On this computer	On this computer
+	Online	Online
+	Key saved	Key saved
+	Manage {name}	Manage {name}
+	No AI connection is saved yet.	No AI connection is saved yet.
+	Add connection	Add connection
+	Which app uses which	Which app uses which
+	No app has chosen a connection of its own.	No app has chosen a connection of its own.
+	Apps without a choice of their own use the default connection.	Apps without a choice of their own use the default connection.
+	Credentials & routing	Credentials & routing
+	Saved keys	Saved keys
+	Local connections	Local connections
+	Feature flag	Feature flag
+	Flag key	Flag key
+	Hidden (off)	Hidden (off)
+	This page shows only while the flag is on.	This page shows only while the flag is on.
+	Test all connections	Test all connections
+	All {count} installed apps. An app you install later is included.	All {count} installed apps. An app you install later is included.
+	{count} of {total} installed apps. New apps stay off until you turn them on.	{count} of {total} installed apps. New apps stay off until you turn them on.
+	Apps agents can use	Apps agents can use
+	Change app access	Change app access
+	Choose which Craft apps AI agents can use.	Choose which Craft apps AI agents can use.
+	All installed apps	All installed apps
+	Includes apps you install later.	Includes apps you install later.
+	Only apps I choose	Only apps I choose
+	New apps stay off until you turn them on.	New apps stay off until you turn them on.
+	Search installed apps	Search installed apps
+	No installed Craft app works with agents yet.	No installed Craft app works with agents yet.
+	No app matches the search.	No app matches the search.
+	{count} of {total} apps	{count} of {total} apps

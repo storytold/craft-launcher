@@ -279,6 +279,14 @@ impl Backend for PreviewBackend {
                 }
                 self.events.push(Event::Mcp { agents: self.agents.clone() });
             }
+            Command::McpSetAccess { all, apps } => {
+                self.agents.access.all = all;
+                for app in &mut self.agents.access.apps {
+                    app.allowed = all || apps.contains(&app.id);
+                }
+                self.agents.apps = self.agents.access.apps.iter().filter(|app| app.allowed).count();
+                self.events.push(Event::Mcp { agents: self.agents.clone() });
+            }
             Command::McpSetClient { client, added } if self.agents.enabled => {
                 if let Some(row) = self.agents.clients.iter_mut().find(|row| row.client == client) {
                     row.added = added;
@@ -515,6 +523,7 @@ fn run(path: &Path, route: Option<String>, capture: Option<PathBuf>) -> Result<(
         enabled: prefs.ai_agents.enabled,
         gateway_found: true,
         apps: installed_count,
+        access: Default::default(),
         gateway: Some("craft-ai-mcp".into()),
         clients: [
             (McpClient::ClaudeDesktop, "Claude"),

@@ -6214,6 +6214,45 @@ fn launcher_version_padlock_confirms_and_returns_to_settings() {
     assert!(sent.borrow().iter().any(|c| matches!(c, Command::Configure(options) if options.launcher_version == VersionTrack::Stable)));
 }
 
+/// Settings › AI agents › App access: Change opens the modal, and Done sends the apps left ticked.
+#[test]
+fn app_access_modal_sends_only_the_apps_left_ticked() {
+    use artcraft_launcher_core::protocol::{McpAccess, McpAgents, McpAppAccess};
+    let app = |id: &str, name: &str| McpAppAccess { id: id.into(), name: name.into(), allowed: true };
+    let access = McpAccess { all: true, apps: vec![app("photocraft", "PhotoCraft"), app("wordcraft", "WordCraft")] };
+    let agents = McpAgents { flag_on: true, gateway_found: true, enabled: true, apps: 2, access, ..Default::default() };
+    let mut evs = events();
+    evs.push(Event::Mcp { agents });
+    let (mut h, sent) = harness_with(evs, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+    h.run_steps(6);
+    open_settings_category(&mut h, "AI agents");
+    h.get_by_label("Change app access").scroll_to_me();
+    h.run_steps(6);
+    h.get_by_label("Change app access").click();
+    h.run_steps(4);
+    // Cancel changes nothing.
+    h.get_by_label("Only apps I choose").click();
+    h.run_steps(3);
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    assert!(!sent.borrow().iter().any(|c| matches!(c, Command::McpSetAccess { .. })), "Cancel must not send the choice");
+    h.get_by_label("Change app access").click();
+    h.run_steps(4);
+    h.get_by_label("Only apps I choose").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(egui::accesskit::Role::CheckBox, "PhotoCraft").click();
+    h.run_steps(3);
+    h.get_by_label("1 of 2 apps");
+    // Settings' own back arrow is named Done too; the modal is drawn after it.
+    h.get_all_by_label("Done").last().expect("the modal's Done").click();
+    h.run_steps(3);
+    let sent = sent.borrow();
+    assert!(
+        sent.iter().any(|c| matches!(c, Command::McpSetAccess { all: false, apps } if apps.as_slice() == ["wordcraft"])),
+        "the app that was unticked is left out"
+    );
+}
+
 /// Settings › AI agents: the switch, and Add / Remove per MCP client, each sending one command.
 #[test]
 fn ai_agents_switch_and_client_buttons_send_their_commands() {
@@ -6226,6 +6265,7 @@ fn ai_agents_switch_and_client_buttons_send_their_commands() {
             gateway_found: true,
             enabled: true,
             apps: 3,
+            access: Default::default(),
             clients: vec![
                 client(McpClient::ClaudeDesktop, "Claude Desktop", true, false),
                 client(McpClient::Cursor, "Cursor", true, true),
@@ -6276,6 +6316,7 @@ fn ai_agents_offer_to_restart_a_client_right_after_adding_it() {
         gateway_found: true,
         enabled: true,
         apps: 3,
+        access: Default::default(),
         clients: vec![
             McpClientState { client: McpClient::ClaudeDesktop, name: "Claude Desktop".into(), installed: true, added, restartable: true },
             McpClientState { client: McpClient::ClaudeCode, name: "Claude Code".into(), installed: true, added, restartable: false },
@@ -6329,6 +6370,7 @@ fn ai_agents_left_on_without_the_gateway_can_still_be_turned_off() {
             gateway_found: false,
             enabled: true,
             apps: 2,
+            access: Default::default(),
             clients: vec![client(McpClient::ClaudeDesktop, "Claude Desktop", false), client(McpClient::Cursor, "Cursor", true)],
             gateway: None,
         },
@@ -6354,7 +6396,9 @@ fn ai_agents_left_on_without_the_gateway_can_still_be_turned_off() {
 fn ai_agents_stay_hidden_until_their_flag_is_on() {
     use artcraft_launcher_core::protocol::McpAgents;
     let mut evs = events();
-    evs.push(Event::Mcp { agents: McpAgents { flag_on: false, gateway_found: true, enabled: true, apps: 3, clients: vec![], gateway: None } });
+    evs.push(Event::Mcp {
+        agents: McpAgents { flag_on: false, gateway_found: true, enabled: true, apps: 3, access: Default::default(), clients: vec![], gateway: None },
+    });
     let (mut h, _sent) = harness_with(evs, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
     h.run_steps(6);
     h.get_by_label("Settings").click();
@@ -6979,7 +7023,9 @@ fn feature_flags_enable_extensions_ai_connections_and_themecraft_sync() {
     assert_eq!(h.query_all_by_label("Extensions").count(), 2, "Extensions appears in both Top Bar and Settings sidebar");
     h.get_by_label("AI connections").click();
     h.run_steps(4);
-    h.get_by_label("AI provider connections are not configurable in this build yet.");
+    // No shell here reads the store: the page says nothing is saved, and its controls are off.
+    h.get_by_label("No AI connection is saved yet.");
+    assert!(h.get_by_label("Add connection").accesskit_node().is_disabled(), "Add connection has no feature behind it yet");
 
     h.get_by_label("Appearance").click();
     h.run_steps(4);

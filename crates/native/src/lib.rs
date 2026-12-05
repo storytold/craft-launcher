@@ -8,6 +8,9 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 pub mod agents;
+mod agents_access;
+pub mod ai_connections;
+pub mod ai_models;
 pub mod backend;
 #[cfg(any(windows, test))]
 mod claude_desktop;

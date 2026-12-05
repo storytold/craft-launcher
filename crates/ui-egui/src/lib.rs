@@ -55,6 +55,8 @@ mod notes_inline;
 pub mod settings;
 mod settings_advanced;
 mod settings_agents;
+mod settings_agents_access;
+mod settings_ai_connections;
 mod settings_appearance;
 mod settings_dialog;
 mod settings_extensions;

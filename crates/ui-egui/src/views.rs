@@ -890,7 +890,21 @@ impl LauncherUi {
 
     fn header_pages(&mut self, ui: &mut Ui, choices: &[(Option<Page>, widgets::Cell<'static>)], sizes: &[egui::Vec2]) {
         let mut active = (!self.nightly.active).then_some(self.page);
-        if widgets::cells_with_focus(ui, &mut active, choices, 0.0, std::mem::take(&mut self.nightly.focus_tab), sizes) {
+        let focus = std::mem::take(&mut self.nightly.focus_tab);
+        let row = ui.scope(|ui| widgets::cells_with_focus(ui, &mut active, choices, 0.0, focus, sizes));
+        // shortcut: show-and-tell marker for the test build only, painted with no translated name or
+        // tooltip; remove it, or give it a name through `tl!`, before this goes to a feature branch.
+        // Extensions is the last tab, so the row's outer corner is that tab's corner.
+        if choices.last().is_some_and(|(page, _)| *page == Some(Page::Extensions)) {
+            let rect = row.response.rect;
+            let (corner, align, inset) = if ui.layout().prefer_right_to_left() {
+                (rect.left_top(), egui::Align2::LEFT_TOP, 4.0)
+            } else {
+                (rect.right_top(), egui::Align2::RIGHT_TOP, -4.0)
+            };
+            ui.painter().text(corner + vec2(inset, 3.0), align, "\u{1F6A9}", egui::FontId::proportional(11.0), Tokens::get(ui.ctx()).bad);
+        }
+        if row.inner {
             self.open_header_page(active);
         }
     }

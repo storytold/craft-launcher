@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use artcraft_launcher_core::protocol::{McpAgents, McpClient, McpClientState};
+use artcraft_launcher_core::protocol::{McpAccess, McpAgents, McpAppAccess, McpClient, McpClientState};
 use serde_json::{Map, Value, json};
 
 use artcraft_launcher_core::CraftApp;
@@ -417,11 +417,12 @@ fn lock() -> MutexGuard<'static, ()> {
 pub fn state(services: &[AppEntry]) -> McpAgents {
     let flag_on = flag_on();
     let dir = mcp_dir();
+    let access = dir.as_deref().map(crate::agents_access::load).unwrap_or_default();
     let on = {
         let _guard = lock();
         let on = flag_on && dir.as_deref().is_some_and(enabled);
         if on && let Some(d) = &dir {
-            let _ = write_apps(d, services);
+            let _ = write_apps(d, &access.filter(services));
             if let Some(src) = locate_gateway() {
                 let _ = install_gateway(&src, d);
             }
@@ -442,7 +443,17 @@ pub fn state(services: &[AppEntry]) -> McpAgents {
         })
         .collect();
     let gateway = dir.as_deref().filter(|_| on).map(gateway_copy).filter(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned());
-    McpAgents { flag_on, gateway_found: locate_gateway().is_some(), enabled: on, gateway, apps: services.len(), clients }
+    let apps = services.iter().map(|app| McpAppAccess { id: app.id.clone(), name: app.name.clone(), allowed: access.allows(&app.id) }).collect();
+    let access = McpAccess { all: access.all, apps };
+    McpAgents {
+        flag_on,
+        gateway_found: locate_gateway().is_some(),
+        enabled: on,
+        gateway,
+        apps: access.apps.iter().filter(|a| a.allowed).count(),
+        access,
+        clients,
+    }
 }
 
 /// AI agents are visible and usable by default in the launcher (`#1654`, `INV-12`), while still
@@ -475,7 +486,7 @@ pub fn set_enabled(on: bool, services: &[AppEntry]) -> Result<(), String> {
         }
         let src = locate_gateway().ok_or(NO_GATEWAY)?;
         install_gateway(&src, &dir)?;
-        return write_apps(&dir, services);
+        return write_apps(&dir, &crate::agents_access::load(&dir).filter(services));
     }
     let mut first_error = remove_apps(&dir).err();
     for c in CLIENTS {
@@ -488,6 +499,19 @@ pub fn set_enabled(on: bool, services: &[AppEntry]) -> Result<(), String> {
     // A client still running the copy keeps it busy on Windows; it goes next time.
     let _ = std::fs::remove_file(gateway_copy(&dir));
     first_error.map_or(Ok(()), Err)
+}
+
+/// Save which installed apps agents can use, and, while agents are on, write the app list again
+/// so an app just left out can no longer be reached.
+pub fn set_access(all: bool, apps: Vec<String>, services: &[AppEntry]) -> Result<(), String> {
+    let dir = mcp_dir().ok_or("couldn't find the per-user configuration folder")?;
+    let _guard = lock();
+    let access = crate::agents_access::Access::new(all, apps);
+    crate::agents_access::save(&dir, &access)?;
+    if flag_on() && enabled(&dir) {
+        return write_apps(&dir, &access.filter(services));
+    }
+    Ok(())
 }
 
 /// Add the gateway entry to `client`, or remove it. Adding needs agents on; the entry names the
