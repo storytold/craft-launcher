@@ -875,7 +875,9 @@ impl LauncherUi {
     fn toolbar_compact_row(&mut self, ui: &mut Ui, updates: usize, compact: bool) {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if ui.ctx().content_rect().width() < 1200.0 {
+            // Grid only, as on the main row: Table view sorts by its column headers at every
+            // width, and this picker has no caption for the Description or Publisher column.
+            if self.settings.view == ViewMode::Grid && ui.ctx().content_rect().width() < 1200.0 {
                 self.sort_picker(ui);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -935,7 +937,8 @@ impl LauncherUi {
     /// direction directly (not through the action queue).
     pub(crate) fn sort_picker(&mut self, ui: &mut Ui) {
         let wide = ui.ctx().content_rect().width() >= 1200.0;
-        let current = effective_sort(&self.settings);
+        // The Nightly page has no column headers, so it only ever takes one of this picker's orders.
+        let current = if self.nightly.active { crate::nightly_sort::choice(&self.settings) } else { effective_sort(&self.settings) };
         let order = grid_sort_label(current);
         let choices = GRID_SORTS.iter();
         ui.scope(|ui| {

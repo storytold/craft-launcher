@@ -903,7 +903,7 @@ impl LauncherUi {
         let entries = self.nightly.entries.clone();
         let mut visible: Vec<_> = entries.iter().filter(|e| NightlyState::entry_visible(e, enabled)).collect();
         // The same order the toolbar's Sort caption names.
-        crate::nightly_sort::order(&mut visible, crate::views::effective_sort(&self.settings), &self.settings.launches);
+        crate::nightly_sort::order(&mut visible, crate::nightly_sort::choice(&self.settings), &self.settings.launches);
         egui::ScrollArea::vertical().id_salt("pre-release-apps").show(ui, |ui| {
             if !enabled {
                 self.nightly_storage_notices(ui, false);
@@ -1773,6 +1773,16 @@ mod layout_tests {
         harness.key_press(egui::Key::Space);
         harness.run_steps(3);
         assert!(!harness.state().as_ref().unwrap().settings.nightly_enabled);
+    }
+
+    #[test]
+    fn a_table_column_sort_from_apps_reads_as_name_order_on_nightly() {
+        let mut harness = page(1180.0);
+        let settings = &mut harness.state_mut().as_mut().unwrap().settings;
+        (settings.view, settings.sort, settings.sort_descending) = (crate::settings::ViewMode::Table, crate::settings::SortKey::Description, true);
+        harness.run_steps(3);
+        // Nightly has no Description column: the caption names the order the list is really in.
+        harness.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Name (A–Z), Sort");
     }
 
     #[test]

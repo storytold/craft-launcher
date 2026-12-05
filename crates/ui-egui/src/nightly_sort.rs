@@ -12,6 +12,13 @@ use artcraft_launcher_core::protocol::LatestRelease;
 use crate::model::AppEntry;
 use crate::settings::SortKey;
 
+/// The Nightly page's Sort choice. The page has no column headers in either view, so a table
+/// column chosen on Apps (Description, Publisher, Status, a version) reads as Name, A to Z here,
+/// the same as in the Apps grid. [`order`] and the Sort caption both take this, so they agree.
+pub(crate) fn choice(settings: &crate::settings::Settings) -> (SortKey, bool) {
+    crate::views::grid_sort_now(settings)
+}
+
 /// Sort `entries` (catalogue order) in place for the Sort choice `(key, descending)`.
 /// `launches` counts how often each app was opened, for "Frequently used".
 pub(crate) fn order(entries: &mut [&AppEntry], (key, descending): (SortKey, bool), launches: &BTreeMap<String, u32>) {
@@ -34,6 +41,7 @@ pub(crate) fn order(entries: &mut [&AppEntry], (key, descending): (SortKey, bool
             dir(opened(a).cmp(&opened(b)))
         }
         SortKey::Installation => dir(a.installed.is_none().cmp(&b.installed.is_none())).then(a.app.name.cmp(b.app.name)),
+        // Not reached through `choice`, which only gives the keys above.
         _ => Ordering::Equal,
     });
 }
@@ -48,6 +56,17 @@ mod tests {
         let mut e = AppEntry::new(CraftApp::by_id(id).unwrap());
         e.latest = published.map(|at| LatestRelease::Found(Release { published_at: Some(at), ..Default::default() }));
         e
+    }
+
+    #[test]
+    fn a_table_column_sort_orders_by_name_instead_of_leaving_catalogue_order() {
+        let (photo, film, grid) = (entry("photocraft", None), entry("filmcraft", None), entry("gridcraft", None));
+        for sort in [SortKey::Description, SortKey::Publisher, SortKey::Status] {
+            let settings = crate::settings::Settings { view: crate::settings::ViewMode::Table, sort, sort_descending: true, ..Default::default() };
+            let mut list = vec![&photo, &grid, &film];
+            order(&mut list, choice(&settings), &BTreeMap::new());
+            assert_eq!(list.iter().map(|e| e.app.id).collect::<Vec<_>>(), ["filmcraft", "gridcraft", "photocraft"], "{sort:?}");
+        }
     }
 
     #[test]

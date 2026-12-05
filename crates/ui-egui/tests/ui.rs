@@ -7139,3 +7139,14 @@ fn apps_cards_not_installed_show_a_download_total_once_the_backend_sends_one() {
     );
     assert!(harness.query_by_label("Available to install").is_none(), "the Install button already says it");
 }
+
+#[test]
+fn table_view_has_no_sort_picker_at_any_width() {
+    let (mut h, _) = harness(ViewMode::Table, egui::Theme::Dark, true);
+    for width in [1000.0, 1440.0] {
+        h.set_size(egui::vec2(width, 900.0));
+        h.run_steps(3);
+        // Its column headers sort it; a picker beside them named the wrong order (Description read as Name).
+        assert!(h.query_all_by_label_contains(", Sort").next().is_none(), "{width}: no Sort picker in Table view");
+    }
+}
