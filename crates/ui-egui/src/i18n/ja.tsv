@@ -624,6 +624,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	ビニール・ステンシル�
 	General	一般
 	Storage	ストレージ
 	Overview	概要
+	Gallery	Gallery
 	Manage	管理
 	Discover	見つける
 	View	表示
@@ -712,3 +713,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	ビニール・ステンシル�
 	Downloading {name} {version}	Downloading {name} {version}
 	Nightly settings	ナイトリービルドの設定
 	Build {id}	ビルド {id}
+	Installed with	Installed with
+	Pinned to {version}	Pinned to {version}
+	Location	Location
+	Copy path	Copy path
+	Launch options	Launch options

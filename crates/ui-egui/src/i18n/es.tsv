@@ -602,6 +602,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Estudio de vinilo, plantillas y
 	General	General
 	Storage	Almacenamiento
 	Overview	Resumen
+	Gallery	Gallery
 	Manage	Administrar
 	Discover	Descubrir
 	View	Vista
@@ -690,3 +691,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Estudio de vinilo, plantillas y
 	Downloading {name} {version}	Downloading {name} {version}
 	Nightly settings	Ajustes de compilaciones nocturnas
 	Build {id}	Compilación {id}
+	Installed with	Installed with
+	Pinned to {version}	Pinned to {version}
+	Location	Location
+	Copy path	Copy path
+	Launch options	Launch options
