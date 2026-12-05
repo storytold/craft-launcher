@@ -299,7 +299,10 @@ impl LauncherUi {
         if releases.is_empty() {
             ui.label(tl!("No release published yet"));
         }
-        for release in releases {
+        // An app whose nightlies install separately (the Nightly page) lists only its own
+        // releases here, as its version dropdown does: the published list holds both.
+        let separate = entry.app.has_separate_nightly_channel();
+        for release in releases.iter().filter(|r| !(separate && artcraft_launcher_core::release::separate_channel_nightly(r))) {
             ui.heading(&release.tag);
             if let Some(at) = release.published_at {
                 ui.label(date_text(at));
