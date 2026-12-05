@@ -1001,8 +1001,7 @@ impl LauncherUi {
             let (columns, card_width) = layout.columns(width);
             let mut rows = visible.chunks(columns).peekable();
             while let Some(row) = rows.next() {
-                let all_installed = row.iter().all(|entry| entry.installed.is_some());
-                let height = crate::card_parts::card_row_height(self.settings.icon_size, all_installed, self.settings.compact_density);
+                let height = crate::card_parts::card_row_height(self.settings.icon_size, self.settings.compact_density);
                 let (area, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
                 for (column, entry) in row.iter().enumerate() {
                     let min = area.min + egui::vec2(column as f32 * (card_width + layout.gap), 0.0);
@@ -1188,18 +1187,18 @@ impl LauncherUi {
             }
         });
         let tagline = crate::i18n::tr_ctx(crate::i18n::current(), entry.app.id, entry.app.tagline);
-        crate::card_parts::blurb(&mut identity, tagline, tokens.muted, if installed { 1 } else { 2 });
+        // As on an Apps card: one line of description, and the publisher's line at one place on
+        // every card, so every card has the same height and spacing (`card_row_height`).
+        crate::card_parts::blurb(&mut identity, tagline, tokens.muted, 1);
         let byline = egui::Label::new(crate::card_parts::byline(entry.app.publisher, tokens)).selectable(false).truncate();
+        let mut meta = part(ui, "meta", geometry.meta(identity.min_rect().bottom()), Layout::left_to_right(Align::Center));
+        meta.spacing_mut().interact_size.y = 0.0;
+        meta.add(byline);
         if installed {
-            let mut meta = part(ui, "meta", geometry.meta(identity.min_rect().bottom()), Layout::left_to_right(Align::Center));
-            meta.spacing_mut().interact_size.y = 0.0;
-            meta.add(byline);
             meta.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let width = build_line_width(ui, footer, tokens).min(ui.available_width());
                 build_line(ui, footer, tokens, egui::vec2(width, 18.0));
             });
-        } else {
-            identity.add(byline);
         }
 
         // The "…" button, where an Apps card has it; as there, not while a job runs.

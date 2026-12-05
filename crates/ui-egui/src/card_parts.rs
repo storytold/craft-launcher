@@ -139,13 +139,14 @@ pub(crate) const CARD_ROW_GAP: f32 = 16.0;
 /// The height of a card's action row: its buttons, and the text beside them.
 pub(crate) const CARD_ACTION_H: f32 = 36.0;
 
-/// The height of every card in a grid row, the same on the Apps and Nightly pages. A row with a
-/// card that isn't installed is taller: such a card shows two lines of description.
-pub(crate) fn card_row_height(icon_size: crate::settings::IconSize, all_installed: bool, compact: bool) -> f32 {
+/// The height of every card in a grid, the same on the Apps and Nightly pages and for every
+/// row. It does not depend on what is installed: rows of different heights made the grid look
+/// uneven, most of all in a custom order, where an app that isn't installed can sit in any row
+/// (Jeremy, 05/12). So every card shows one line of description and lays out the same.
+pub(crate) fn card_row_height(icon_size: crate::settings::IconSize, compact: bool) -> f32 {
     use crate::settings::IconSize;
     let height = match icon_size {
         IconSize::Large => 196.0,
-        _ if !all_installed => 176.0,
         IconSize::Small => 160.0,
         IconSize::Medium => 168.0,
     };
@@ -179,8 +180,9 @@ impl CardGeometry {
         if self.icon.width() > 76.0 { 17.0 } else { 16.0 }
     }
 
-    /// An installed card's line under its description: publisher on the left, version on the
-    /// right. `identity_bottom` is where the text above it ended.
+    /// The line under a card's description: publisher on the left, version or build on the
+    /// right. Every card has it at the same place, installed or not. `identity_bottom` is where
+    /// the text above it ended.
     pub(crate) fn meta(&self, identity_bottom: f32) -> egui::Rect {
         let top = (self.rect.top() + 80.0).min(self.rect.bottom() - 74.0).max(identity_bottom + 2.0);
         egui::Rect::from_min_size(egui::pos2(self.info.left(), top), egui::vec2(self.content.right() - self.info.left(), 18.0))

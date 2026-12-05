@@ -1142,8 +1142,7 @@ impl LauncherUi {
         let (cols, card_w) = layout.columns(width);
         let mut rows = ids.chunks(cols).peekable();
         while let Some(row) = rows.next() {
-            let installed = row.iter().all(|id| self.is_installed(id));
-            let height = crate::card_parts::card_row_height(self.settings.icon_size, installed, self.settings.compact_density);
+            let height = crate::card_parts::card_row_height(self.settings.icon_size, self.settings.compact_density);
             let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
             for (column, id) in row.iter().enumerate() {
                 let min = area.min + vec2(column as f32 * (card_w + layout.gap), 0.0);
@@ -1172,8 +1171,9 @@ impl LauncherUi {
             if !ids.is_empty() {
                 ui.add_space(8.0);
             }
-            let (area, _) = ui.allocate_exact_size(vec2(width, 176.0), Sense::hover());
-            self.community_bridge(ui, Rect::from_min_size(area.min, vec2(card_w, 176.0)));
+            let height = crate::card_parts::card_row_height(self.settings.icon_size, self.settings.compact_density);
+            let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+            self.community_bridge(ui, Rect::from_min_size(area.min, vec2(card_w, height)));
         }
     }
 
@@ -1241,15 +1241,17 @@ impl LauncherUi {
         identity.spacing_mut().item_spacing.y = 8.0;
         identity.spacing_mut().interact_size.y = 0.0;
         widgets::wordmark(&mut identity, app, geometry.name_size());
-        crate::card_parts::blurb(&mut identity, tr_ctx(current(), app.id, app.tagline), t.muted, if entry.installed.is_some() { 1 } else { 2 });
+        // One line of description and the publisher's line at one place on every card, installed
+        // or not, so every card has the same height and spacing (`card_row_height`).
+        crate::card_parts::blurb(&mut identity, tr_ctx(current(), app.id, app.tagline), t.muted, 1);
         let byline = crate::card_parts::byline(app.publisher, &t);
+        let meta_rect = geometry.meta(identity.min_rect().bottom());
+        let mut meta = ui.new_child(
+            egui::UiBuilder::new().id_salt(("card-meta", id)).max_rect(meta_rect).layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        meta.spacing_mut().interact_size.y = 0.0;
+        meta.add(egui::Label::new(byline).selectable(false).truncate());
         if entry.installed.is_some() {
-            let meta_rect = geometry.meta(identity.min_rect().bottom());
-            let mut meta = ui.new_child(
-                egui::UiBuilder::new().id_salt(("installed-meta", id)).max_rect(meta_rect).layout(egui::Layout::left_to_right(egui::Align::Center)),
-            );
-            meta.spacing_mut().interact_size.y = 0.0;
-            meta.add(egui::Label::new(byline).truncate());
             meta.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if entry.installed_without_stable_release() {
                     ui.small(tl!("No stable release"));
@@ -1280,21 +1282,20 @@ impl LauncherUi {
                 }
                 self.version_lock(ui, id);
             });
-        } else {
-            identity.add(egui::Label::new(byline).selectable(false).truncate());
-            if self.pinned_version(id).is_some() {
-                let behind = self.behind_latest(&entry);
-                let version = crate::card_parts::strip_version(&entry, &status, behind.as_deref());
-                identity.horizontal(|ui| {
-                    self.version_lock(ui, id);
-                    let spans: Vec<_> =
-                        version.iter().map(|(text, highlighted)| (text.as_str(), if *highlighted { t.app_ink(app) } else { t.muted })).collect();
-                    let r = widgets::hud_elided_spans(ui, &spans, ui.available_width());
-                    if let Some(tip) = out_of_reach_tip(self.out_of_reach(&entry)).or_else(|| crate::card_parts::last_updated(&entry)) {
-                        r.on_hover_text(tip);
-                    }
-                });
-            }
+        } else if self.pinned_version(id).is_some() {
+            // A version chosen for an app not installed yet: on the right, where an installed
+            // card shows its version.
+            let behind = self.behind_latest(&entry);
+            let version = crate::card_parts::strip_version(&entry, &status, behind.as_deref());
+            meta.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let spans: Vec<_> =
+                    version.iter().map(|(text, highlighted)| (text.as_str(), if *highlighted { t.app_ink(app) } else { t.muted })).collect();
+                let r = widgets::hud_elided_spans(ui, &spans, (ui.available_width() - 24.0).max(0.0));
+                if let Some(tip) = out_of_reach_tip(self.out_of_reach(&entry)).or_else(|| crate::card_parts::last_updated(&entry)) {
+                    r.on_hover_text(tip);
+                }
+                self.version_lock(ui, id);
+            });
         }
         let transfer = entry.job.is_some() || entry.paused.is_some();
         if !transfer {
