@@ -591,6 +591,68 @@ fn launcher_menu_on(machine: Machine, answer: Vec<Release>) -> VersionsHarness {
     (h, sent, queue)
 }
 
+/// The suite with `latest` and `answer` as in [`versions_harness`], opened on PhotoCraft's details
+/// card with its compact version list expanded.
+fn details_version_list(latest: Option<Release>, answer: Vec<Release>) -> VersionsHarness {
+    let (mut h, sent, queue) = versions_harness(Machine::default(), latest, answer);
+    // The compact list is on the wide details page.
+    h.set_size(egui::vec2(1600.0, 1000.0));
+    h.run_steps(8);
+    h.get_by_label("PhotoCraft details").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("PhotoCraft details").click();
+    h.run_steps(30);
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Choose version").scroll_to_me();
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Choose version").click();
+    h.run_steps(4);
+    (h, sent, queue)
+}
+
+/// What the last `Configure` said PhotoCraft follows: `Some(None)` is the latest release.
+fn configured_photocraft(sent: &Rc<RefCell<Vec<Command>>>) -> Option<Option<artcraft_launcher_core::protocol::VersionTrack>> {
+    sent.borrow().iter().rev().find_map(|c| match c {
+        Command::Configure(o) => Some(o.versions.get("photocraft").cloned()),
+        _ => None,
+    })
+}
+
+#[test]
+fn the_details_version_list_installs_from_the_row_under_the_pointer() {
+    let (mut h, sent, _) = details_version_list(Some(signed_photocraft("0.5.0")), vec![signed_photocraft("0.5.0"), signed_photocraft("0.4.0")]);
+    assert!(h.query_all_by_role(egui::accesskit::Role::ListBox).next().is_some(), "the open list reads as a list box");
+    assert!(h.query_all_by_role_and_label(egui::accesskit::Role::Button, "0.5.0 (latest release)").next().is_some());
+    assert!(h.query_by_label("Install version 0.4.0").is_none(), "Install shows only on the row in use");
+    sent.borrow_mut().clear();
+    h.query_all_by_role_and_label(egui::accesskit::Role::Button, "0.4.0").next().unwrap().hover();
+    h.run_steps(4);
+    h.get_by_label("Install version 0.4.0").click();
+    h.run_steps(4);
+    let asked = sent.borrow().iter().any(|c| matches!(c, Command::InstallChosen { app, tag, .. } if app == "photocraft" && tag.contains("0.4.0")));
+    assert!(asked, "Install on a row asks for that release by name: {:?}", sent.borrow());
+    assert!(matches!(configured_photocraft(&sent), Some(Some(_))), "and keeps that version chosen");
+}
+
+#[test]
+fn a_version_only_looked_at_in_the_details_card_comes_back_when_the_card_closes() {
+    let (mut h, sent, _) = details_version_list(Some(signed_photocraft("0.5.0")), vec![signed_photocraft("0.5.0"), signed_photocraft("0.4.0")]);
+    sent.borrow_mut().clear();
+    h.query_all_by_role_and_label(egui::accesskit::Role::Button, "0.4.0").next().unwrap().click();
+    h.run_steps(4);
+    assert!(matches!(configured_photocraft(&sent), Some(Some(_))), "the row chooses its version");
+    assert!(!sent.borrow().iter().any(|c| matches!(c, Command::Install { .. } | Command::InstallChosen { .. })), "choosing does not install");
+    h.get_by_label("Close (Esc)").click();
+    h.run_steps(30);
+    assert_eq!(configured_photocraft(&sent), Some(None), "closing the card puts the latest release back");
+}
+
+#[test]
+fn the_details_version_list_says_when_no_release_is_published() {
+    let (h, _, _) = details_version_list(None, vec![]);
+    h.get_by_label("No release published yet");
+    assert!(h.query_all_by_role_and_label(egui::accesskit::Role::Button, "Latest release").next().is_some(), "the latest choice stays");
+}
+
 #[test]
 fn closing_the_dialog_without_installing_drops_the_chosen_version() {
     // As on a real machine: the checked release is still the newest when the older one is picked.
