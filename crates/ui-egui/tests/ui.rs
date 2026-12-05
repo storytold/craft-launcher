@@ -6984,7 +6984,7 @@ fn feature_flags_default_off_and_ai_agents_visible_on_stable() {
     h.run_steps(6);
     h.get_by_label("MCP connections");
     assert!(h.query_by_label("Extensions").is_none(), "Settings -> Extensions must stay hidden when flag is off");
-    assert!(h.query_by_label("AI connections").is_none(), "Settings -> AI connections must stay hidden when flag is off");
+    assert!(h.query_by_label("API & Local Models").is_none(), "Settings -> API & Local Models must stay hidden when flag is off");
 
     // Appearance keeps static "ArtCraft" theme and hides the ThemeCraft "Open Extensions" button.
     h.get_by_label("Appearance").click();
@@ -7021,7 +7021,7 @@ fn feature_flags_enable_extensions_ai_connections_and_themecraft_sync() {
     h.run_steps(6);
     h.get_by_label("MCP connections");
     assert_eq!(h.query_all_by_label("Extensions").count(), 2, "Extensions appears in both Top Bar and Settings sidebar");
-    h.get_by_label("AI connections").click();
+    h.get_by_label("API & Local Models").click();
     h.run_steps(4);
     // No shell here reads the store: the page says nothing is saved, and its controls are off.
     h.get_by_label("No AI connection is saved yet.");

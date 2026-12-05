@@ -31,7 +31,7 @@ impl Category {
             Self::Appearance => tl!("Appearance"),
             Self::Storage => tl!("Storage"),
             Self::Agents => tl!("MCP connections"),
-            Self::AiConnections => tl!("AI connections"),
+            Self::AiConnections => tl!("API & Local Models"),
             Self::Fonts => tl!("Fonts"),
             Self::Extensions => tl!("Extensions"),
             Self::Advanced => tl!("Advanced"),
