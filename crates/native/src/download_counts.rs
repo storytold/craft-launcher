@@ -11,7 +11,8 @@
 //! - A repo that answered badly is not asked again for a day either, so a renamed or private repo
 //!   can't spend a request on every pass.
 //! - An app whose repo was renamed is counted under its other name when the first is not on
-//!   GitHub ([`Counted::other_repo`]), as an update check finds its releases under either name.
+//!   GitHub or has no release ([`Counted::other_repo`]), as an update check finds its releases
+//!   under either name.
 //! - Passes never overlap ([`Pass`]), and the desktop backend starts one only after an update check
 //!   has finished, so counts never compete with the check that started them.
 
@@ -45,8 +46,8 @@ struct CacheFile {
 pub(crate) struct Counted {
     pub app: String,
     pub repo: String,
-    /// Asked when `repo` is not on GitHub: the app's former repo, or its current one when the
-    /// feed still names the former.
+    /// Asked when `repo` is not on GitHub or has no release: the app's former repo, or its
+    /// current one when the feed still names the former.
     pub other_repo: Option<String>,
 }
 
@@ -62,6 +63,9 @@ impl Counted {
 #[derive(Debug, PartialEq, Eq)]
 enum Outcome {
     Total(u64),
+    /// The repo is there and has no release at all. Its other name, if any, is asked next; when
+    /// that has none either, nothing downloaded is the total.
+    Empty,
     /// GitHub has no such repo. Its other name, if any, is asked next.
     Missing(String),
     /// GitHub, or the launcher's own budget, said "not now", or the network is gone: stop the pass.
@@ -76,9 +80,10 @@ fn total(repo: &str, fetch: &mut impl FnMut(&str) -> Result<Fetched, String>) ->
     for page in 1..=MAX_PAGES {
         match fetch(&page_url(repo, page)) {
             Ok(Fetched::Body { text, .. }) => match page_total(&text) {
-                Ok((part, full)) => {
-                    sum = sum.saturating_add(part);
-                    if !full {
+                Ok(found) if page == 1 && found.releases == 0 => return Outcome::Empty,
+                Ok(found) => {
+                    sum = sum.saturating_add(found.total);
+                    if !found.full() {
                         return Outcome::Total(sum);
                     }
                 }
@@ -131,6 +136,11 @@ pub(crate) fn run(path: &Path, apps: &[Counted], now: i64, mut fetch: impl FnMut
         }
         let outcome = match (total(repo, &mut fetch), other_repo) {
             (Outcome::Missing(_), Some(other)) => total(other, &mut fetch),
+            (Outcome::Empty, Some(other)) => match total(other, &mut fetch) {
+                found @ (Outcome::Total(_) | Outcome::Hold) => found,
+                // The other name has nothing to add: the repo asked first stands, with no release.
+                _ => Outcome::Empty,
+            },
             (outcome, _) => outcome,
         };
         let total = match outcome {
@@ -138,6 +148,10 @@ pub(crate) fn run(path: &Path, apps: &[Counted], now: i64, mut fetch: impl FnMut
             Outcome::Total(total) => {
                 emit(app, total);
                 Some(total)
+            }
+            Outcome::Empty => {
+                emit(app, 0);
+                Some(0)
             }
             Outcome::Missing(why) | Outcome::Failed(why) => {
                 log::info!("download count for {repo}: {why}");
@@ -290,6 +304,24 @@ mod tests {
         assert_eq!((asked.len(), shown), (1, vec![("photocraft".to_string(), 4)]));
         // The feed still names the former repo: the current one is the other name.
         assert_eq!(Counted::of(&app, "old-owner/photocraft".into()).other_repo.as_deref(), Some(app.repo));
+    }
+
+    #[test]
+    fn a_repo_with_no_release_asks_its_other_name_but_unloved_releases_count_as_zero() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = *artcraft_launcher_core::CraftApp::by_id("photocraft").unwrap();
+        app.former_repo = Some("old-owner/photocraft");
+        let list = vec![Counted::of(&app, app.repo.to_string())];
+        let shown_for = |name: &str, answer: &dyn Fn(&str) -> Fetched| pass(&dir.path().join(name), &list, NOW, |url| Ok(answer(url)));
+        // The current repo lists no release: the former one's total is the app's.
+        let (asked, shown) = shown_for("moved.json", &|url| if url.contains("/old-owner/") { page(2, 3) } else { page(0, 0) });
+        assert_eq!((asked.len(), shown), (2, vec![("photocraft".to_string(), 6)]));
+        // Releases that nobody downloaded are an answer: the former repo is not asked.
+        let (asked, shown) = shown_for("unloved.json", &|url| if url.contains("/old-owner/") { page(2, 3) } else { page(1, 0) });
+        assert_eq!((asked.len(), shown), (1, vec![("photocraft".to_string(), 0)]));
+        // Neither name has a release: the total is zero, as for an app with one name.
+        let (_, shown) = shown_for("none.json", &|_| page(0, 0));
+        assert_eq!(shown, vec![("photocraft".to_string(), 0)]);
     }
 
     #[test]

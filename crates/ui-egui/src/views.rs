@@ -1210,18 +1210,25 @@ impl LauncherUi {
         // right-click (or Shift+F10 with the card focused) opens the same menu as the "…" button,
         // so either way reaches it (Jeremy, 05/12). The buttons drawn later lie above the card.
         let has_details = AppDetails::by_id(id).is_some();
-        let open = ui.interact(rect, ui.scope_id().with(("card-open", id)), Sense::click());
+        // As for the "…" button: no menu while a download runs or waits. A card without details
+        // has nothing else to open, so for that time it is no button: it takes no click and no
+        // focus, and nothing announces an action that would do nothing.
+        let menu = entry.job.is_none() && entry.paused.is_none();
+        let acts = has_details || menu;
+        let open = ui.interact(rect, ui.scope_id().with(("card-open", id)), if acts { Sense::click() } else { Sense::hover() });
         let focused = open.has_focus();
         let card_name = fmt(if has_details { tl!("{name} details") } else { tl!("More actions for {name}") }, &[("name", app.name)]);
-        open.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &card_name));
+        if acts {
+            open.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &card_name));
+        }
         let open = if has_details { open.on_hover_cursor(egui::CursorIcon::PointingHand) } else { open };
         if has_details && open.clicked() {
             self.detail_catalog_navigation = false;
             self.detail = Some(id.to_string());
         }
-        // As for the "…" button: no menu while a download runs or waits. A card without details
-        // is a button named for the menu, so a click or Enter on it opens the menu as well.
-        if entry.job.is_none() && entry.paused.is_none() {
+        // A card without details is a button named for the menu, so a click or Enter on it opens
+        // the menu as well.
+        if menu {
             widgets::context_menu_popup(&open, !has_details, |ui| self.menu_items(ui, &entry, &status, true, true));
         }
         let hover_time = if self.reduce_motion { 0.0 } else { ui.style().animation_time };
