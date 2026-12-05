@@ -441,7 +441,6 @@ impl LauncherUi {
         }
         ui.add_space(2.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new(tl!("Apps are placed inside this folder.")).color(t.muted));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 // Always there, so the row does not jump; it has nothing to do on the default.
                 let reset = ui.add_enabled(
@@ -453,6 +452,11 @@ impl LauncherUi {
                 if reset.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     folder.clear();
                 }
+                // The button takes its width first; the explanation has the rest and wraps there, so
+                // in a narrow column it does not run under the button.
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(RichText::new(tl!("Apps are placed inside this folder.")).color(t.muted)).wrap());
+                });
             });
         });
     }

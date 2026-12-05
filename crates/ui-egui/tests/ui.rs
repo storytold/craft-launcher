@@ -1215,7 +1215,7 @@ fn browse_joins_the_folder_field_without_covering_it() {
 }
 
 /// Where the dialog is too narrow for the field and Browse side by side, Browse goes under the
-/// field, and neither runs past the other's right edge.
+/// field, and neither runs past the other's right edge. The explanation under them wraps.
 #[test]
 fn browse_goes_under_the_folder_field_when_the_dialog_is_narrow() {
     let (mut h, _sent) = folder_harness(Rc::new(RefCell::new(None)));
@@ -1231,6 +1231,10 @@ fn browse_goes_under_the_folder_field_when_the_dialog_is_narrow() {
     let browse = h.get_all_by_label("Browse…").last().unwrap().rect();
     assert!(browse.top() >= field.bottom(), "Browse {browse:?} is not under the field {field:?}");
     assert!(browse.right() <= field.right() + 13.0, "Browse {browse:?} runs past the field {field:?}");
+    // The explanation wraps in what "Use default" leaves, so the two do not share any space.
+    let note = h.get_by_label("Apps are placed inside this folder.").rect();
+    let reset = h.get_by_label("Use default").rect();
+    assert!(note.right() <= reset.left(), "the explanation {note:?} runs under Use default {reset:?}");
 }
 
 /// The field's painted box is wider than its text: a click on the box's edge still focuses it.
