@@ -1507,19 +1507,24 @@ impl LauncherUi {
     /// The ids to show, filtered and sorted. Pinned apps stay first in the user's pin order;
     /// the active sort applies only to the rest, installed or not, in one list (Jeremy, 03/12).
     pub(crate) fn visible_ids(&self) -> Vec<&'static str> {
-        let needle = if self.search_open { String::new() } else { self.search.trim().to_lowercase() };
+        let search_text = if self.search_open { "" } else { self.search.trim() };
+        let needle = crate::i18n::to_lowercase(search_text);
+        let needle_neutral = search_text.to_lowercase();
+        let lang = crate::i18n::current();
         let mut list: Vec<(usize, &AppEntry)> = self
             .entries
             .iter()
             .enumerate()
             .filter(|(_, e)| {
+                let tagline = crate::i18n::tr_ctx(lang, e.app.id, e.app.tagline);
                 self.in_filter(e, self.settings.filter)
                     && !(self.settings.hide_community_apps && e.app.kind == artcraft_launcher_core::catalog::AppKind::Community)
                     && (self.settings.hide_community_apps || self.origin_filter.is_none_or(|kind| kind == e.app.kind))
                     && self.platform.is_none_or(|p| e.app.runs_on(p.os))
                     && (needle.is_empty()
-                        || crate::views::search_rank(e.app.name, &needle).is_some()
-                        || e.app.tagline.to_lowercase().contains(&needle))
+                        || crate::views::search_rank(e.app.name, &needle_neutral).is_some()
+                        || crate::i18n::to_lowercase(tagline).contains(&needle)
+                        || e.app.tagline.to_lowercase().contains(&needle_neutral))
             })
             .collect();
         let platform = self.platform;
