@@ -45,20 +45,25 @@ fn nightly_build_label(version: &str) -> Option<String> {
     Some(format!("{} · {}", nightly_build_name(version)?, crate::views::civil_date_text(year, month, day)))
 }
 
-/// "Build ace4bfc": the part of the build line that names the build, which a card shows in the
-/// app's colour. None for a tag that is not a well-formed nightly.
+/// "Build ace4bfc": the part of the build line that names the build. None for a tag that is not
+/// a well-formed nightly.
 fn nightly_build_name(version: &str) -> Option<String> {
+    Some(crate::i18n::fmt(tl!("Build {id}"), &[("id", &nightly_build_id(version)?)]))
+}
+
+/// "ace4bfc": the build's short id, which a card shows in the app's colour. The word "Build"
+/// stays muted, as "Current Version" does on an Apps card (Jeremy, 05/12).
+fn nightly_build_id(version: &str) -> Option<String> {
     nightly_build_date(version)?;
     let parsed = artcraft_launcher_core::version::parse(version)?;
-    let revision = parsed.pre.as_str().rsplit('.').next()?.strip_prefix('g')?.get(..7)?.to_owned();
-    Some(crate::i18n::fmt(tl!("Build {id}"), &[("id", &revision)]))
+    Some(parsed.pre.as_str().rsplit('.').next()?.strip_prefix('g')?.get(..7)?.to_owned())
 }
 
 /// What a card's bottom row shows: the build line, its full version for hover, and which
 /// actions apply.
 struct Footer {
     meta: String,
-    /// The part of `meta` that names the build, as a byte range of it.
+    /// The build's id inside `meta` (not the word "Build"), as a byte range of it.
     build: Option<std::ops::Range<usize>>,
     full: Option<String>,
     can_install: bool,
@@ -1132,11 +1137,13 @@ impl LauncherUi {
         let size = shown.filter(|_| !installed || candidate.is_some()).and_then(|_| self.nightly_download_size(entry));
         // The total belongs to the app's own repo, which the Apps page's entry carries.
         let meta = build_meta(state, shown, size);
-        // The build's own name inside the line: its short id, or the whole tag when it is not a
-        // well-formed nightly.
+        // The build's id inside the line, or the whole tag when it is not a well-formed nightly.
+        // Looked for inside the build's name, so text before it can never match.
         let build = shown.and_then(|v| {
             let name = nightly_build_name(v).unwrap_or_else(|| v.to_owned());
-            meta.find(&name).map(|at| at..at + name.len())
+            let id = nightly_build_id(v).unwrap_or_else(|| v.to_owned());
+            let at = meta.find(&name)? + name.find(&id)?;
+            Some(at..at + id.len())
         });
         let footer = Footer { meta, build, full: shown.map(str::to_owned), can_install, installed };
         let nightly_only = self.entry(entry.app.id).is_some_and(|stable| self.is_nightly_only(stable));
@@ -1180,7 +1187,7 @@ impl LauncherUi {
     /// shows its version, and the same action row (Jeremy, 05/12: Apps is the standard).
     ///
     /// The build line sits on the publisher's line, on the right, where an Apps card shows its
-    /// version, with the build's name in the app's colour (Jeremy, 05/12). The buttons fill the
+    /// version, with the build's id in the app's colour (Jeremy, 05/12). The buttons fill the
     /// action row: Open alone, Open and Update in halves, or Install.
     fn nightly_grid_card(&mut self, ui: &mut Ui, entry: &AppEntry, footer: &Footer, blocked: bool, nightly_only: bool, icon_size: f32) {
         use crate::card_parts::{CARD_ACTION_H, CardGeometry};
