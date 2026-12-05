@@ -172,7 +172,7 @@ fn fence_opener(line: &str) -> Option<usize> {
 /// an earlier line is still open, and is left saying whether one is open at the end of this line.
 /// Where a comment stood between two spaces, one space is kept.
 fn visible<'a>(raw: &'a str, open: &mut bool) -> Cow<'a, str> {
-    if !*open && !raw.contains("<!--") {
+    if !*open && comment_start(raw).is_none() {
         return Cow::Borrowed(raw);
     }
     let mut out = String::new();
@@ -183,7 +183,7 @@ fn visible<'a>(raw: &'a str, open: &mut bool) -> Cow<'a, str> {
             rest = &rest[end + 3..];
             *open = false;
         } else {
-            let (part, after) = rest.find("<!--").map_or((rest, None), |start| (&rest[..start], Some(&rest[start + 4..])));
+            let (part, after) = comment_start(rest).map_or((rest, None), |start| (&rest[..start], Some(&rest[start + 4..])));
             out.push_str(if out.ends_with(char::is_whitespace) { part.trim_start() } else { part });
             let Some(after) = after else { break };
             rest = after;
@@ -191,6 +191,24 @@ fn visible<'a>(raw: &'a str, open: &mut bool) -> Cow<'a, str> {
         }
     }
     Cow::Owned(out)
+}
+
+/// Where the first `<!--` outside inline code starts. A code span keeps what it holds, so a
+/// change that names the mark (`` `<!--` ``) does not open a comment.
+fn comment_start(text: &str) -> Option<usize> {
+    let mut at = 0;
+    while let Some(found) = text.get(at..)?.find(['`', '<']) {
+        let start = at + found;
+        let tail = text.get(start..)?;
+        if tail.starts_with("<!--") {
+            return Some(start);
+        }
+        let ticks = tail.bytes().take_while(|b| *b == b'`').count();
+        // A code span ends at the next run of as many backticks. Without one the marks are text.
+        let span = tail.get(..ticks).zip(tail.get(ticks..)).and_then(|(fence, body)| body.find(fence)).map(|close| ticks + close + ticks);
+        at = start + if ticks == 0 { 1 } else { span.unwrap_or(ticks) };
+    }
+    None
 }
 
 /// Where a long list folds: just before its (SHOWN + 1)th change. A short list is shown whole.
@@ -302,6 +320,14 @@ mod tests {
         assert_eq!(blocks(&rows("- <!-- x -->Fix")), vec![Line::Bullet("Fix", None)]);
         assert_eq!(blocks(&rows("# Fix <!-- x --> crashes")), vec![Line::Heading("Fix crashes")]);
         assert_eq!(blocks(&rows("**bo<!-- x -->ld**")), vec![Line::Text("**bold**")]);
+        // Inline code keeps a comment mark as text, and the lines after it stay.
+        assert_eq!(
+            blocks(&rows(
+                "- Show `<!--` literally
+- next <!-- x -->`a`"
+            )),
+            vec![Line::Bullet("Show `<!--` literally", None), Line::Bullet("next `a`", None)]
+        );
         // Inside a code block a comment is code.
         assert_eq!(blocks(&rows("```\n<!-- kept -->\n```")), vec![Line::Code("<!-- kept -->")]);
     }
