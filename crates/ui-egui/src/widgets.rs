@@ -1106,6 +1106,10 @@ fn styled_menu<R>(popup: egui::Popup<'_>, ctx: &egui::Context, add_contents: imp
 /// popover and its open dropdown closes both, and the
 /// popover is closed when it comes back after a pass in which its button was not drawn.
 pub fn filter_popover(button: &Response, add_contents: impl FnOnce(&mut Ui)) {
+    filter_popover_with_frame(button, None, add_contents);
+}
+
+pub(crate) fn filter_popover_with_frame(button: &Response, frame: Option<(egui::Frame, f32)>, add_contents: impl FnOnce(&mut Ui)) {
     let ctx = &button.ctx;
     let id = button.id.with("filter-popover");
     let pass = ctx.cumulative_pass_nr();
@@ -1125,7 +1129,11 @@ pub fn filter_popover(button: &Response, add_contents: impl FnOnce(&mut Ui)) {
     let dropdown_open = was_open && dropdown_layer(ctx).is_some();
     let close_behavior = if dropdown_open { egui::PopupCloseBehavior::IgnoreClicks } else { egui::PopupCloseBehavior::CloseOnClickOutside };
     let list_open = dropdown_open && dropdown_layer(ctx).is_some_and(|(layer, _)| egui::Popup::is_id_open(ctx, layer.id));
-    let shown = egui::Popup::menu(button).id(id).open_bool(&mut open).close_behavior(close_behavior).show(add_contents);
+    let mut popup = egui::Popup::menu(button).id(id).open_bool(&mut open).close_behavior(close_behavior);
+    if let Some((frame, gap)) = frame {
+        popup = popup.align(egui::RectAlign::BOTTOM_END).frame(frame).gap(gap);
+    }
+    let shown = popup.show(add_contents);
     if list_open && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         open = true;
     }
