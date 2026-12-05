@@ -69,9 +69,11 @@ fn total(repo: &str, fetch: &mut impl FnMut(&str) -> Result<Fetched, String>) ->
             Err(why) => return Outcome::Failed(why),
         }
     }
-    // shortcut: past MAX_PAGES (a thousand releases) the rest go uncounted, so the total is a floor;
-    // read further only if an app ever publishes that many.
-    Outcome::Total(sum)
+    // The last page allowed was still full, so older releases are uncounted. A partial sum is not
+    // a lifetime total: report none, so the card shows nothing rather than a number that is too
+    // low. shortcut: a repo past MAX_PAGES (a thousand releases) never gets a total; raise
+    // MAX_PAGES if an app ever publishes that many.
+    Outcome::Failed(format!("{repo} has more releases than {MAX_PAGES} pages hold"))
 }
 
 /// One pass over `apps` (app id, repo): every saved total is reported at once through `emit`, then
@@ -99,7 +101,17 @@ pub(crate) fn run(
         .collect();
     due.sort_by_key(|(_, _, saved)| saved.asked_at);
     let mut changed = false;
-    for (app, repo, saved) in due {
+    for (app, repo, _) in due {
+        // Read the saved answer now, not from the list made before the pass: two catalog apps can
+        // share one repo, and the second must not put back the total the first just replaced.
+        let saved = cache.repos.get(repo).copied().unwrap_or_default();
+        if !stale(saved.asked_at, now) {
+            // Its repo was already asked in this pass, for another app: one request serves both.
+            if let Some(total) = saved.total {
+                emit(app, total);
+            }
+            continue;
+        }
         let outcome = total(repo, &mut fetch);
         let total = match outcome {
             Outcome::Hold => break,
@@ -132,7 +144,9 @@ pub(crate) struct Pass<'a>(&'a std::sync::atomic::AtomicBool);
 
 impl<'a> Pass<'a> {
     pub(crate) fn start(flag: &'a std::sync::atomic::AtomicBool) -> Option<Self> {
-        (!flag.swap(true, std::sync::atomic::Ordering::SeqCst)).then_some(Self(flag))
+        // `then`, not `then_some`: the guard must not exist when the pass is refused, or dropping
+        // it would clear the running pass's flag and let a third pass start beside it.
+        (!flag.swap(true, std::sync::atomic::Ordering::SeqCst)).then(|| Self(flag))
     }
 }
 
@@ -236,6 +250,32 @@ mod tests {
     }
 
     #[test]
+    fn a_repo_with_more_releases_than_are_read_gets_no_total() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("counts.json");
+        let list = apps(&[("a", "o/a")]);
+        let (asked, shown) = pass(&path, &list, NOW, |_| Ok(page(PAGE, 1)));
+        assert_eq!(asked.len(), MAX_PAGES, "reading stops at the page limit");
+        assert!(shown.is_empty(), "a partial sum is not shown as a lifetime total: {shown:?}");
+    }
+
+    #[test]
+    fn two_apps_of_one_repo_share_one_request_and_one_total() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("counts.json");
+        let list = apps(&[("a", "o/shared"), ("b", "o/shared")]);
+        pass(&path, &list, NOW, |_| Ok(page(1, 4)));
+        // A day on the total has grown. The first answer must reach both apps and stay saved.
+        let later = NOW + FRESH_FOR;
+        let (asked, shown) = pass(&path, &list, later, |_| Ok(page(1, 9)));
+        assert_eq!(asked.len(), 1, "one request for the shared repo");
+        let last = |app: &str| shown.iter().rev().find(|(a, _)| a == app).map(|(_, total)| *total);
+        assert_eq!((last("a"), last("b")), (Some(9), Some(9)));
+        let (_, shown) = pass(&path, &list, later + 1, |_| Ok(Fetched::NotFound));
+        assert_eq!(shown, vec![("a".to_string(), 9), ("b".to_string(), 9)], "the new total is the saved one");
+    }
+
+    #[test]
     fn an_unreachable_network_holds_like_a_rate_limit() {
         let mut fetch = |_: &str| Err(format!("{} GitHub (offline)", crate::http::UNREACHABLE));
         assert_eq!(total("o/a", &mut fetch), Outcome::Hold);
@@ -247,6 +287,7 @@ mod tests {
         let first = Pass::start(&flag);
         assert!(first.is_some());
         assert!(Pass::start(&flag).is_none());
+        assert!(Pass::start(&flag).is_none(), "a refused pass doesn't free the running one");
         drop(first);
         assert!(Pass::start(&flag).is_some());
     }

@@ -3436,7 +3436,9 @@ fn native_platform() -> Option<Platform> {
 /// the totals belong to each app's own repo, which the stable catalog names (community apps: their
 /// pinned repo; renamed repos followed through the feed).
 fn count_downloads(shared: &Arc<Shared>, http: &Http, paths: &Paths, feed: Option<&Feed>, platform: Option<Platform>) {
-    if shared.channel != artcraft_launcher_core::nightly::InstallChannel::Stable {
+    // A local mirror answers for everything and GitHub is never asked (see `check_plan`); that
+    // holds for the pass after a check and for the explicit command alike.
+    if shared.channel != artcraft_launcher_core::nightly::InstallChannel::Stable || local_mirror().is_some() {
         return;
     }
     let Some(_pass) = crate::download_counts::Pass::start(&shared.counting) else { return };
