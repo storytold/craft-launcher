@@ -4378,7 +4378,7 @@ fn the_details_scroll_bar_runs_down_the_card_edge_from_its_top() {
 #[test]
 /// The wide details card follows Jeremy's mockup (03/12): the close button alone at the top, plain
 /// Open and Update buttons, the website, source and support links in a footer bar under the page,
-/// and the pin and ⋯ menu moved to the Manage tab so they stay reachable.
+/// and pinning and hiding moved to the Manage tab so they stay reachable.
 fn the_wide_details_card_keeps_its_header_plain_and_its_links_in_a_footer() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1600.0, 1000.0));
@@ -4402,8 +4402,9 @@ fn the_wide_details_card_keeps_its_header_plain_and_its_links_in_a_footer() {
     dialog.get_by_label("Manage").click();
     h.run_steps(6);
     let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft");
-    dialog.get_by_label("Pin PhotoCraft to top");
-    dialog.get_by_label("More actions for PhotoCraft");
+    // As buttons among the tab's Actions, not the header's pin and ⋯ (Manage tab rebuild, 05/12).
+    dialog.get_by_role_and_label(egui::accesskit::Role::Button, "Pin to top");
+    dialog.get_by_role_and_label(egui::accesskit::Role::Button, "Hide App");
     // A pinned version says what that means, and Release history opens the notes.
     assert!(h.query_by_label_contains("keeps it pinned").is_none());
     h.state_mut()

@@ -27,6 +27,7 @@ mod details;
 mod details_collapse;
 mod details_gallery;
 mod details_hero;
+mod details_manage;
 mod details_wide;
 mod dialogs;
 mod extensions;

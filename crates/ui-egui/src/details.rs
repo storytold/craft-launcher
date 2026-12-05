@@ -320,28 +320,6 @@ impl LauncherUi {
         }
     }
 
-    fn detail_management(&mut self, ui: &mut Ui, entry: &AppEntry) {
-        let id = entry.app.id;
-        // The wide header has no pin or ⋯ button (Jeremy's mockup, 03/12): they are here instead,
-        // the menu with the website, repository and releases links too.
-        if crate::details_wide::mockup_layout(ui.ctx()) {
-            let status = entry.status(self.platform, self.caps.manage_apps);
-            ui.horizontal(|ui| self.pin_and_menu(ui, entry, &status));
-            ui.add_space(8.0);
-        }
-        if widgets::button(ui, tl!("Choose version"), Kind::Secondary, 0.0).clicked() {
-            self.open_versions(id);
-        }
-        if let Some(install) = &entry.installed {
-            ui.label(&install.location);
-            if self.caps.manage_apps {
-                let status = entry.status(self.platform, true);
-                self.menu_open(ui, id);
-                self.menu_installed(ui, entry, &status, self.caps.reveal_label);
-            }
-        }
-    }
-
     /// The Overview tab: the story, features and release facts, in two columns when the card is
     /// wide and stacked when it isn't. The pictures are on the Gallery tab.
     fn details_body(&mut self, ui: &mut Ui, entry: &AppEntry, details: &AppDetails, wide: bool, t: &Tokens) {

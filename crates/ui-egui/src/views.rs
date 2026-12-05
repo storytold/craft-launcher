@@ -1779,14 +1779,6 @@ impl LauncherUi {
         self.primary_button(ui, entry, id, status, 117.0, Place::Details);
     }
 
-    /// The pin toggle and the ⋯ menu (with the app's links), for the details card's Manage tab.
-    pub(crate) fn pin_and_menu(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus) {
-        if !self.settings.hidden.contains(entry.app.id) {
-            self.pin_toggle_button(ui, entry);
-        }
-        self.menu(ui, entry, status, true, false);
-    }
-
     /// Cancel an in-progress pin reorder (Escape), restoring the pinned order from drag start
     /// (live hover already mutated `settings.pinned`). Called from [`Self::ui`] before the
     /// empty-results branch so Escape still works when search/filter hides every app mid-drag.
@@ -2098,7 +2090,6 @@ impl LauncherUi {
     fn menu_sized(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, links: bool, allow_reorder: bool, size: f32) {
         let id = entry.app.id.to_string();
         let manage = self.caps.manage_apps;
-        let reveal = self.caps.reveal_label;
         widgets::more_menu(ui, entry.app.name, size, |ui| {
             let installed = manage && status.is_installed();
             if installed {
@@ -2122,7 +2113,7 @@ impl LauncherUi {
                 ui.close();
             }
             if installed {
-                self.menu_installed(ui, entry, status, reveal);
+                self.menu_installed(ui, entry, status);
             }
             if !manage {
                 self.menu_downloads(ui, entry);
@@ -2179,37 +2170,26 @@ impl LauncherUi {
         }
     }
 
-    pub(crate) fn menu_open(&mut self, ui: &mut Ui, id: &str) {
+    fn menu_open(&mut self, ui: &mut Ui, id: &str) {
         if ui.button(tl!("Open")).clicked() {
             self.launch_app(id);
             ui.close();
         }
     }
 
-    /// Installed-copy commands shared by the actions menu and details drawer.
-    pub(crate) fn menu_installed(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, reveal: &'static str) {
-        let id = entry.app.id;
-        if ui.button(tl!("Launch options…")).clicked() {
-            let flags = self.settings.launch_flags.get(id).cloned().unwrap_or_default();
-            self.dialog = Some(Dialog::LaunchFlags { app: id.to_string(), flags });
-            ui.close();
-        }
-        if ui.button(t(reveal)).clicked() {
-            self.act_command(Command::Reveal { app: id.to_string() });
-            ui.close();
-        }
-        if self.caps.desktop_shortcuts && ui.button(tl!("Add desktop shortcut")).clicked() {
-            self.act_command(Command::CreateDesktopShortcut { app: id.to_string() });
-            ui.close();
-        }
-        if *status == AppStatus::UpToDate && entry.installs_here(self.platform) && ui.button(tl!("Reinstall")).clicked() {
-            self.install_app(id);
-            ui.close();
-        }
-        widgets::menu_separator(ui);
-        if ui.button(RichText::new(tl!("Uninstall…")).color(Tokens::get(ui.ctx()).bad)).clicked() {
-            self.dialog = Some(Dialog::ConfirmUninstall(id.to_string()));
-            ui.close();
+    /// The installed copy's rows of the actions menu, from the list the Manage tab also shows
+    /// (details_manage.rs), with Uninstall apart under a rule.
+    fn menu_installed(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus) {
+        for (action, label) in self.installed_actions(entry, status) {
+            let uninstall = action == crate::details_manage::InstalledAction::Uninstall;
+            if uninstall {
+                widgets::menu_separator(ui);
+            }
+            let text = if uninstall { RichText::new(label).color(Tokens::get(ui.ctx()).bad) } else { RichText::new(label) };
+            if ui.button(text).clicked() {
+                self.run_installed(action, entry.app.id);
+                ui.close();
+            }
         }
     }
 
@@ -2244,15 +2224,7 @@ impl LauncherUi {
         widgets::menu_separator(ui);
         let hidden = self.settings.hidden.contains(entry.app.id);
         if ui.button(if hidden { tl!("Unhide App") } else { tl!("Hide App") }).clicked() {
-            if hidden {
-                self.settings.hidden.remove(entry.app.id);
-                if self.settings.hidden.is_empty() && self.settings.filter == Filter::Hidden {
-                    self.settings.filter = Filter::All;
-                }
-            } else {
-                self.settings.unpin_app(id);
-                self.settings.hidden.insert(id.to_string());
-            }
+            self.toggle_hidden(id);
             ui.close();
         }
     }
