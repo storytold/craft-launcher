@@ -1069,7 +1069,7 @@ impl LauncherUi {
                     ui.spacing_mut().item_spacing.y = 6.0;
                     name(ui, 17.0);
                     crate::card_parts::blurb(ui, tagline, tokens.muted, 2);
-                    ui.add(egui::Label::new(crate::card_parts::byline(entry.app.publisher, None, tokens)).selectable(false).truncate());
+                    ui.add(egui::Label::new(crate::card_parts::byline(entry.app.publisher, tokens)).selectable(false).truncate());
                 });
             });
             let height = identity.response.rect.height();

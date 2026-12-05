@@ -1218,9 +1218,7 @@ impl LauncherUi {
         identity.spacing_mut().interact_size.y = 0.0;
         widgets::wordmark(&mut identity, app, if icon_size > 76.0 { 17.0 } else { 16.0 });
         crate::card_parts::blurb(&mut identity, tr_ctx(current(), app.id, app.tagline), t.muted, if entry.installed.is_some() { 1 } else { 2 });
-        // The lifetime total helps someone choose an app, so only cards not yet installed show it
-        // (Jeremy, 04/12).
-        let byline = crate::card_parts::byline(app.publisher, entry.downloads.filter(|_| entry.installed.is_none()), &t);
+        let byline = crate::card_parts::byline(app.publisher, &t);
         if entry.installed.is_some() {
             let meta_rect = Rect::from_min_size(
                 egui::pos2(info.left(), (rect.top() + 80.0).min(rect.bottom() - 74.0).max(identity.min_rect().bottom() + 2.0)),
@@ -1306,14 +1304,26 @@ impl LauncherUi {
                 actions.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     self.primary_button(ui, &entry, id, &status, 80.0, Place::Card);
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        let (message, _) = model::entry_status_text(&entry, &status, self.caps.manage_apps);
-                        if let Some((size, tip)) = self.card_size(&entry, &status) {
+                        // The lifetime total helps someone choose an app, so it sits with the download
+                        // size on cards not yet installed, and stands alone when no size is known.
+                        // "Available to install" is gone: the Install button already says it
+                        // (Jeremy, 05/12).
+                        let muted = |text: String| egui::Label::new(RichText::new(text).size(12.0).color(t.muted)).truncate().selectable(false);
+                        let size = self.card_size(&entry, &status);
+                        let total = entry.downloads.map(crate::card_parts::downloads_text);
+                        if size.is_some() || total.is_some() {
                             if let Some(icon) = crate::icons::glyph("download") {
                                 ui.add(egui::Image::new(icon).fit_to_exact_size(vec2(12.0, 12.0)).tint(t.muted));
                             }
-                            ui.add(egui::Label::new(RichText::new(size).size(12.0).color(t.muted)).truncate().selectable(false)).on_hover_text(tip);
-                        } else {
-                            ui.add(egui::Label::new(RichText::new(message).size(12.0).color(t.muted)).truncate().selectable(false));
+                            match (total, size) {
+                                (Some(total), Some((size, tip))) => ui.add(muted(format!("{total} · {size}"))).on_hover_text(tip),
+                                (None, Some((size, tip))) => ui.add(muted(size)).on_hover_text(tip),
+                                (Some(total), None) => ui.add(muted(total)),
+                                (None, None) => return,
+                            };
+                        } else if status != AppStatus::Available {
+                            let (message, _) = model::entry_status_text(&entry, &status, self.caps.manage_apps);
+                            ui.add(muted(message));
                         }
                     });
                 });

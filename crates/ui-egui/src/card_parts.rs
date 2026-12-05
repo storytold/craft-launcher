@@ -1,4 +1,4 @@
-//! Small pieces of an app card's text: the version in its top strip, the publisher and download
+//! Small pieces of an app card's text: the version in its top strip, the publisher, the download
 //! total, and the short description and last-updated line in its body.
 //!
 //! Invariants: nothing is drawn that has no content; dates come from `views::date_text`.
@@ -9,18 +9,14 @@ use egui::{Color32, FontId, Ui};
 use crate::i18n::fmt;
 use crate::model::AppEntry;
 
-/// Keep the localized publisher credit one accessible label, with emphasis on the name, followed
-/// by the app's lifetime download total once the backend has sent one (nothing until then).
-pub(crate) fn byline(publisher: &str, downloads: Option<u64>, t: &crate::theme::Tokens) -> egui::text::LayoutJob {
+/// Keep the localized publisher credit one accessible label, with emphasis on the name.
+pub(crate) fn byline(publisher: &str, t: &crate::theme::Tokens) -> egui::text::LayoutJob {
     let (before, after) = tl!("By {name}").split_once("{name}").unwrap_or(("", ""));
     let regular = egui::TextFormat::simple(FontId::proportional(12.0), t.muted);
     let mut job = egui::text::LayoutJob::default();
     job.append(before, 0.0, regular.clone());
     job.append(publisher, 0.0, egui::TextFormat::simple(FontId::new(12.0, crate::theme::semibold()), t.ink));
-    job.append(after, 0.0, regular.clone());
-    if let Some(total) = downloads {
-        job.append(&format!(" · {}", downloads_text(total)), 0.0, regular);
-    }
+    job.append(after, 0.0, regular);
     job
 }
 

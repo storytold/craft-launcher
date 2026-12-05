@@ -7125,10 +7125,17 @@ fn apps_cards_not_installed_show_a_download_total_once_the_backend_sends_one() {
     with_counts.push(Event::DownloadCount { app: "mailcraft".into(), total: 3_400 });
     let (mut harness, _) = harness_with(with_counts, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
     harness.run_steps(4);
-    // Cards not installed show the total in their byline; PhotoCraft is installed, so it doesn't.
+    // Cards not installed show the total on their footer line; PhotoCraft is installed, so it doesn't.
     harness.get_by_label_contains("48k downloads");
     harness.get_by_label_contains("1 download");
     harness.get_by_label_contains("3.4k downloads"); // A community app's card, not installed.
     assert!(harness.query_by_label_contains("1 downloads").is_none(), "one download reads in the singular");
     assert!(harness.query_by_label_contains("M downloads").is_none(), "an installed app's card leaves the total out");
+    // The total sits on the footer line beside Install, below the publisher line.
+    let total = harness.get_by_label_contains("48k downloads").rect();
+    assert!(
+        harness.query_all_by_label_contains("By ").all(|by| by.rect().bottom() <= total.top() || by.rect().top() >= total.bottom()),
+        "the total is off the publisher line"
+    );
+    assert!(harness.query_by_label("Available to install").is_none(), "the Install button already says it");
 }
