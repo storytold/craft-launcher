@@ -50,6 +50,7 @@ pub mod portable;
 pub mod process;
 pub mod proxy;
 pub mod queue;
+pub mod relocate;
 pub mod screenshots;
 pub mod self_update;
 pub mod shortcut_icons;

@@ -149,6 +149,7 @@ fn nightly_job_progress(phase: JobPhase) -> (Option<f32>, String) {
         JobPhase::Waiting => (None, tl!("Waiting for other installs…").to_string()),
         JobPhase::Installing => (None, tl!("Installing…").to_string()),
         JobPhase::Removing => (None, tl!("Removing…").to_string()),
+        JobPhase::Moving => (None, tl!("Moving…").to_string()),
     }
 }
 

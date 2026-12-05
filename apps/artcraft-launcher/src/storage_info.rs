@@ -9,8 +9,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use artcraft_launcher_native::paths::Paths;
+use artcraft_launcher_native::relocate;
 use artcraft_launcher_native::storage;
-use artcraft_launcher_ui_egui::{Disk, Storage, StorageFolder};
+use artcraft_launcher_ui_egui::{Disk, MoveSupport, Storage, StorageFolder};
 
 /// A measurement is taken again after this long while the page is shown.
 const FRESH_FOR: Duration = Duration::from_secs(60);
@@ -24,6 +25,7 @@ struct Measured {
     apps: Vec<(String, String)>,
     cache_bytes: u64,
     app_bytes: Vec<(String, u64)>,
+    app_moves: Vec<(String, MoveSupport)>,
     finished: Option<Instant>,
     running: bool,
     /// The downloads are being moved, and why the last move failed (reported once).
@@ -39,6 +41,16 @@ pub struct StorageInfo(Arc<Mutex<Measured>>);
 /// or older than [`FRESH_FOR`].
 fn due(running: bool, same_apps: bool, age: Option<Duration>) -> bool {
     !running && (!same_apps || age.is_none_or(|age| age > FRESH_FOR))
+}
+
+/// The backend's answer in the page's own words.
+fn move_support(support: relocate::Support) -> MoveSupport {
+    match support {
+        relocate::Support::Movable => MoveSupport::Yes,
+        relocate::Support::AllUsers => MoveSupport::AllUsers,
+        relocate::Support::PerUser => MoveSupport::PerUser,
+        relocate::Support::Managed => MoveSupport::No,
+    }
 }
 
 /// The drive letter of `path` on Windows (`C:`); nothing elsewhere.
@@ -82,14 +94,21 @@ impl StorageInfo {
             std::thread::spawn(move || {
                 let cache_bytes = storage::tree_size(&paths.downloads());
                 let own_apps = paths.apps();
-                let each = measured_together(&apps, |(_, location)| {
-                    storage::tree_size(&storage::measured_path(Path::new(location), storage::LAYOUT, &own_apps))
+                // Read from the record on disk and the registry, so it is asked here, not per frame.
+                let manifest = artcraft_launcher_native::manifest::Manifest::load(&paths.manifest());
+                let each = measured_together(&apps, |(id, location)| {
+                    let bytes = storage::tree_size(&storage::measured_path(Path::new(location), storage::LAYOUT, &own_apps));
+                    let support =
+                        artcraft_launcher_core::CraftApp::by_id(id).map(|app| move_support(relocate::support(app, location, manifest.apps.get(id))));
+                    (bytes, support)
                 });
-                let app_bytes = apps.iter().zip(&each).map(|((id, _), bytes)| (id.clone(), *bytes)).collect();
+                let app_bytes = apps.iter().zip(&each).map(|((id, _), (bytes, _))| (id.clone(), *bytes)).collect();
+                let app_moves = apps.iter().zip(&each).filter_map(|((id, _), (_, support))| Some((id.clone(), (*support)?))).collect();
                 let mut measured = shared.lock().unwrap_or_else(PoisonError::into_inner);
                 // A move may have started or failed meanwhile: its state is not this worker's.
                 let (moving, move_failure) = (measured.moving, measured.move_failure.take());
-                *measured = Measured { apps, cache_bytes, app_bytes, finished: Some(Instant::now()), running: false, moving, move_failure };
+                *measured =
+                    Measured { apps, cache_bytes, app_bytes, app_moves, finished: Some(Instant::now()), running: false, moving, move_failure };
             });
         }
         let disk_of = apps_folder.map(PathBuf::from).unwrap_or_else(|| paths.cache.clone());
@@ -102,6 +121,7 @@ impl StorageInfo {
             cache_failure: measured.move_failure.take(),
             disk,
             app_bytes: measured.app_bytes.clone(),
+            app_moves: measured.app_moves.clone(),
             measuring: measured.finished.is_none(),
         })
     }

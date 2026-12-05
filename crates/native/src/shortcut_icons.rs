@@ -243,6 +243,39 @@ fn restore_in(own: &[(PathBuf, u8)], app: &CraftApp, exe: Option<&Path>, backups
     Ok(())
 }
 
+/// [`retarget`] in the shortcut folders `own`.
+#[cfg(windows)]
+fn retarget_in(own: &[(PathBuf, u8)], app: &CraftApp, old: &Path, new: &Path, scratch: &Path) -> usize {
+    // Records keep the `\\?\` form of a path; a shortcut holds the plain one.
+    let (old, new) = (dunce::simplified(old), dunce::simplified(new));
+    let mut changed = 0;
+    for shortcut in shortcuts_in(own, app) {
+        let opens_old = read_small(&shortcut).is_some_and(|bytes| rewritable(&bytes, old));
+        if opens_old && lnk_bytes(new, None, scratch).and_then(|bytes| replace(&shortcut, &bytes)).is_ok() {
+            changed += 1;
+        }
+    }
+    changed
+}
+
+/// After `app` moved from the program `old` to `new`: the person's own shortcuts that opened
+/// `old` open `new`, and the number changed is returned. The same rule as [`apply`] decides
+/// which shortcuts are the launcher's to write; any other keeps pointing at the old place. A
+/// custom icon on the shortcut goes back on at the next sync. Best effort: a shortcut that
+/// cannot be written never fails the move. On Linux the menu entry is written again by the
+/// install code, so there is nothing to do here.
+pub fn retarget(app: &CraftApp, old: &Path, new: &Path, scratch: &Path) -> usize {
+    #[cfg(windows)]
+    {
+        retarget_in(&own_folders(), app, old, new, scratch)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, old, new, scratch);
+        0
+    }
+}
+
 /// The menu entry the launcher writes for `app`'s AppImage, and the system-wide one a package
 /// would install.
 #[cfg(target_os = "linux")]
@@ -431,6 +464,25 @@ mod tests {
             restore_in(&own, app, Some(&f.exe), &f.backups).unwrap();
             assert_eq!(std::fs::read(&shortcut).unwrap(), original);
             assert!(!f.backups.join(app.id).exists());
+        }
+
+        #[test]
+        fn a_moved_apps_own_shortcut_follows_it_and_others_stay() {
+            let (f, app) = fixture();
+            let own = [(f.desktop.clone(), 0)];
+            let moved = f.exe.parent().unwrap().with_file_name("moved").join("photocraft.exe");
+            std::fs::create_dir_all(moved.parent().unwrap()).unwrap();
+            std::fs::write(&moved, b"MZ").unwrap();
+            let shortcut = f.desktop.join("PhotoCraft.lnk");
+            crate::process::create_desktop_shortcut_in(&f.desktop, app.name, &f.exe).unwrap();
+            // The record's spelling of the two places, as the move passes them.
+            let (old, new) = (std::fs::canonicalize(&f.exe).unwrap(), std::fs::canonicalize(&moved).unwrap());
+
+            assert_eq!(retarget_in(&own, app, &old, &new, &f.backups), 1);
+            let bytes = std::fs::read(&shortcut).unwrap();
+            assert!(rewritable(&bytes, dunce::simplified(&new)) && !points_at(&bytes, dunce::simplified(&old)));
+            assert_eq!(retarget_in(&own, app, &old, &new, &f.backups), 0, "a shortcut that opens something else is not ours to write");
+            assert_eq!(std::fs::read(&shortcut).unwrap(), bytes);
         }
 
         #[test]

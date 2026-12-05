@@ -800,6 +800,12 @@ stencilcraft	Vinyl, stencil and laser cut studio	Vinil-, sablon- és lézervág�
 	Couldn't move the downloads: {e}	Couldn't move the downloads: {e}
 	Moving downloads…	Moving downloads…
 	Change moves the downloads there, into a folder of the launcher's own.	Change moves the downloads there, into a folder of the launcher's own.
+	Moving…	Moving…
+	Installed for all users. Moving it needs the launcher's signed helper, which is not available yet.	Installed for all users. Moving it needs the launcher's signed helper, which is not available yet.
+	The system's installer keeps this copy, so the launcher can't move it.	The system's installer keeps this copy, so the launcher can't move it.
+	Wait until this app's current job has finished.	Wait until this app's current job has finished.
+	Move {name}	Move {name}
+	Move	Move
 	Open {name}	Open {name}
 	Agent apps	Agent apps
 	MCP config preview	MCP config preview

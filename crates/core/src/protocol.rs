@@ -64,6 +64,12 @@ pub enum Command {
     Uninstall {
         app: String,
     },
+    /// Move an installed copy the launcher owns into `folder`, keeping the app usable if the
+    /// move stops part way. Refused for a copy the system's installer or a package manager owns.
+    Move {
+        app: String,
+        folder: String,
+    },
     /// Start an installed app, passing `args` (the user's launch flags) on its command line.
     Launch {
         app: String,
@@ -242,6 +248,8 @@ pub enum JobPhase {
     /// Waiting on the OS installer (MSI) or copying files.
     Installing,
     Removing,
+    /// Copying an installed app to another folder.
+    Moving,
 }
 
 /// A partly downloaded file waiting to be resumed.
