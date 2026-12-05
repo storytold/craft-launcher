@@ -9,6 +9,9 @@
 //!   and undoing a move removes only what this move wrote, never a whole tree.
 //! - No script interpreter and no elevation: plain file calls as the current user
 //!   (craft-launcher#974). A copy installed for all users is refused, not worked around.
+//! - A Windows Installer copy for this account ([`Support::PerUser`]) is not moved here: the
+//!   backend has Windows Installer remove it and install it again (`install::msi_move`). That
+//!   route cannot be copy-first, and says so.
 
 use std::path::{Path, PathBuf};
 
@@ -30,7 +33,7 @@ pub enum Support {
     Movable,
     /// A Windows Installer copy for all users: moving it needs elevation.
     AllUsers,
-    /// A Windows Installer copy for this account.
+    /// A Windows Installer copy for this account: moved by installing it again in the new folder.
     PerUser,
     /// The system, a package manager or the person put it there.
     Managed,

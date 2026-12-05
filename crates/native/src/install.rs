@@ -978,6 +978,16 @@ pub(crate) fn download(release: &Release, asset: &Asset, job: &mut Job<'_>) -> R
     Ok((dest, sha))
 }
 
+/// Fetches `asset` of `release` for a job that is not an install (moving a Windows Installer
+/// copy): the same binding of file to release, the same turn in the download line and the same
+/// checksum check as an install. Returns the checked file.
+#[cfg(windows)]
+pub(crate) fn fetch_package(app: &CraftApp, release: &Release, asset: &Asset, job: &mut Job<'_>) -> Result<PathBuf, String> {
+    bind_artifact_version(app, release, asset)?;
+    let _turn = download_turn(app, asset, job)?;
+    download(release, asset, job).map(|(file, _)| file)
+}
+
 /// The file's line in the release's `SHA256SUMS.txt`. `Ok(None)` only when the release really
 /// publishes no checksum for it; a list that exists but can't be fetched is an error, so a
 /// network hiccup never downgrades the check.
@@ -2508,6 +2518,10 @@ fn explain(code: Option<i32>) -> Result<(), String> {
 #[cfg(any(windows, test))]
 mod msi_downgrade;
 
+/// Moving a per-user Windows Installer copy to another folder.
+#[cfg(any(windows, test))]
+pub(crate) mod msi_move;
+
 /// The root-owned list of files a system-wide FreeBSD tree install put down.
 #[cfg(any(target_os = "freebsd", all(unix, test)))]
 mod root_record;
@@ -2555,7 +2569,7 @@ pub mod windows {
 
     use super::{
         CraftApp, INSTALLER, JobPhase, MsiScope, Path, PathBuf, Stop, cancelled, explain, msi_batch, msi_command, msi_downgrade, msi_folder_argument,
-        msi_log, msi_scope_arguments, msi_session, process, turn,
+        msi_log, msi_move, msi_scope_arguments, msi_session, process, turn,
     };
 
     pub(super) fn msiexec() -> PathBuf {
@@ -2780,6 +2794,37 @@ pub mod windows {
             }
         };
         Ok((ended != msi_downgrade::Ended::LaunchFailed).then_some(ended))
+    }
+
+    /// Moves the per-user copy `install` of `app` from the folder `from` into the new folder `to`:
+    /// removes it, installs `msi` (its own version's checked package) there, and puts it back in
+    /// `from` if that does not finish (see [`msi_move`]). All three run in one turn of the
+    /// installer queue, as the current user: `msiexec` directly, never elevated.
+    pub(crate) fn move_per_user(
+        app: &CraftApp,
+        msi: &Path,
+        install: &crate::detect::windows::MsiInstall,
+        from: &Path,
+        to: &Path,
+        stop: &Stop,
+        phase: &mut dyn FnMut(JobPhase),
+    ) -> Result<(), String> {
+        // Removing an all-users registration from here would raise Windows' permission prompt
+        // for each step, the trap `msi_downgrade` describes. That move waits for the signed helper.
+        if install.scope != MsiScope::PerUser {
+            return Err(format!("{} is installed for all users. Moving it needs the launcher's signed helper.", app.name));
+        }
+        let shown = |path: &Path| path.display().to_string();
+        in_turn(stop, phase, JobPhase::Moving, || {
+            msi_move::run(msi_move::Steps {
+                app: app.name,
+                from: &shown(from),
+                to: &shown(to),
+                remove: &mut || remove_listed(app, std::slice::from_ref(install)).map_err(|removal| removal.error),
+                install_new: &mut || run_direct(msi, Some(to), Some(MsiScope::PerUser)),
+                put_back: &mut || run_direct(msi, Some(from), Some(MsiScope::PerUser)),
+            })
+        })
     }
 
     pub fn uninstall_msi(app: &CraftApp, stop: &Stop, phase: &mut dyn FnMut(JobPhase)) -> Result<(), String> {

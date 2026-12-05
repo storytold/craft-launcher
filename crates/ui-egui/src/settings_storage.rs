@@ -60,7 +60,8 @@ pub enum MoveSupport {
     Yes,
     /// Installed for every account: moving it needs elevation, which the launcher does not do yet.
     AllUsers,
-    /// Installed by the system's installer for this account.
+    /// Installed by the system's installer for this account: the launcher has that installer
+    /// remove it and install it again in the new folder.
     PerUser,
     /// The system, a package manager or the person keeps this copy.
     No,
@@ -70,10 +71,15 @@ impl MoveSupport {
     /// Why the Move button is off, for its hover text.
     fn reason(self) -> Option<&'static str> {
         match self {
-            Self::Yes => None,
+            Self::Yes | Self::PerUser => None,
             Self::AllUsers => Some(tl!("Installed for all users. Moving it needs the launcher's signed helper, which is not available yet.")),
-            Self::PerUser | Self::No => Some(tl!("The system's installer keeps this copy, so the launcher can't move it.")),
+            Self::No => Some(tl!("The system's installer keeps this copy, so the launcher can't move it.")),
         }
+    }
+
+    /// What Move does when it is not a plain move of files, for the hover text of the button.
+    fn hint(self) -> Option<&'static str> {
+        (self == Self::PerUser).then(|| tl!("Windows removes this app, then installs it again in the folder you pick. That needs a connection."))
     }
 }
 
@@ -318,6 +324,8 @@ impl LauncherUi {
                             let button = widgets::labelled_button(ui, tl!("Move"), &name, Kind::Secondary, 76.0);
                             if let Some(reason) = reason {
                                 button.clone().on_disabled_hover_text(reason);
+                            } else if let Some(hint) = support.hint() {
+                                button.clone().on_hover_text(hint);
                             }
                             if button.clicked()
                                 && let Some(folder) = host.pick_folder(None)
