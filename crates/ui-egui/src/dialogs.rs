@@ -9,6 +9,10 @@ use crate::app::{Dialog, Host, LauncherUi};
 use crate::theme::{self, Tokens};
 use crate::widgets::{self, Kind};
 
+/// The narrowest the folder field's box may be beside Browse. With less room than this, Browse
+/// goes under the field instead of running past the row.
+const MIN_FOLDER_WELL: f32 = 80.0;
+
 impl LauncherUi {
     /// Draws the current modal and writes any edits made in it back to `self.dialog`. With no
     /// dialog it shows the next unacknowledged feed alert. Each dialog kind gets its own modal id
@@ -386,7 +390,7 @@ impl LauncherUi {
         close
     }
 
-    /// The folder an install goes to: the path and Browse as one joined control (one shared
+    /// The folder an install goes to (see [`MIN_FOLDER_WELL`] for the narrow case): the path and Browse as one joined control (one shared
     /// divider, like the toolbar's joined controls), then what the folder means and a way back to
     /// the default. The heading above it (the dialog's caption, the Settings panel's title) is the
     /// visible label, so the field carries its name for assistive technology only. An empty field
@@ -394,12 +398,16 @@ impl LauncherUi {
     pub(crate) fn folder_field(ui: &mut egui::Ui, folder: &mut String, default: Option<&str>, host: &mut dyn Host) {
         let t = Tokens::get(ui.ctx());
         let height = theme::CONTROL_H.max(ui.spacing().interact_size.y);
-        ui.horizontal(|ui| {
+        let browse = widgets::button_width(ui, tl!("Browse…"), 100.0);
+        // Too narrow for both side by side (a small window at a high zoom): Browse goes under the field.
+        let joined = ui.available_width() - browse >= MIN_FOLDER_WELL;
+        let row = |ui: &mut egui::Ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            let browse = widgets::button_width(ui, tl!("Browse…"), 100.0);
-            let (well, _) = ui.allocate_exact_size(vec2((ui.available_width() - browse).max(80.0), height), egui::Sense::hover());
-            // The well runs 1 px under Browse, so the two share one border instead of doubling it.
-            let frame = egui::Rect::from_min_max(well.min, well.max + vec2(1.0, 0.0));
+            let width = if joined { ui.available_width() - browse } else { ui.available_width() };
+            // The well takes clicks but no focus of its own: a click on its inset goes to the editor.
+            let (well, well_click) = ui.allocate_exact_size(vec2(width, height), egui::Sense::CLICK);
+            // Joined, the well runs 1 px under Browse, so the two share one border instead of doubling it.
+            let frame = egui::Rect::from_min_max(well.min, well.max + vec2(if joined { 1.0 } else { 0.0 }, 0.0));
             ui.painter().rect(frame, egui::CornerRadius::ZERO, t.sunken, egui::Stroke::new(1.0, t.line_strong), egui::StrokeKind::Inside);
             // `place`, not `put`: the well already took the space, and `put` would move the cursor
             // back to the inset editor's edge, so Browse would start inside the well.
@@ -414,6 +422,9 @@ impl LauncherUi {
                         .desired_width(f32::INFINITY),
                 )
                 .accessible_name(tl!("Install folder"));
+            if well_click.on_hover_cursor(egui::CursorIcon::Text).clicked() {
+                edit.request_focus();
+            }
             if edit.has_focus() {
                 widgets::paint_focus_ring(ui, well, &t);
             }
@@ -422,7 +433,12 @@ impl LauncherUi {
             {
                 *folder = selected;
             }
-        });
+        };
+        if joined {
+            ui.horizontal(row);
+        } else {
+            ui.vertical(row);
+        }
         ui.add_space(2.0);
         ui.horizontal(|ui| {
             ui.label(RichText::new(tl!("Apps are placed inside this folder.")).color(t.muted));

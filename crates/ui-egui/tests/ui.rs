@@ -1214,6 +1214,44 @@ fn browse_joins_the_folder_field_without_covering_it() {
     assert!((browse.right() - reset.right()).abs() < 2.0, "Browse {browse:?} and Use default {reset:?} end apart");
 }
 
+/// Where the dialog is too narrow for the field and Browse side by side, Browse goes under the
+/// field, and neither runs past the other's right edge.
+#[test]
+fn browse_goes_under_the_folder_field_when_the_dialog_is_narrow() {
+    let (mut h, _sent) = folder_harness(Rc::new(RefCell::new(None)));
+    h.run_steps(8);
+    h.get_by_label("Install").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("Install").click();
+    h.run_steps(3);
+    h.set_size(egui::vec2(240.0, 700.0));
+    h.run_steps(4);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Install folder").rect();
+    // The narrow window's toolbar has a Browse of its own; the dialog's is drawn after it.
+    let browse = h.get_all_by_label("Browse…").last().unwrap().rect();
+    assert!(browse.top() >= field.bottom(), "Browse {browse:?} is not under the field {field:?}");
+    assert!(browse.right() <= field.right() + 13.0, "Browse {browse:?} runs past the field {field:?}");
+}
+
+/// The field's painted box is wider than its text: a click on the box's edge still focuses it.
+#[test]
+fn a_click_on_the_folder_fields_edge_focuses_it() {
+    let (mut h, _sent) = folder_harness(Rc::new(RefCell::new(None)));
+    h.run_steps(8);
+    h.get_by_label("Install").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("Install").click();
+    h.run_steps(3);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Install folder").rect();
+    let edge = egui::pos2(field.left() - 6.0, field.center().y);
+    h.event(egui::Event::PointerMoved(edge));
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton { pos: edge, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+        h.run_steps(2);
+    }
+    assert!(h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Install folder").accesskit_node().is_focused());
+}
+
 /// The install-folder fields' default comes from the host, so a person sees the real folder a
 /// fresh install uses (here `/Applications`) instead of only "System default", and a saved root
 /// override replaces it. The default is the same value the empty field's hint shows.
