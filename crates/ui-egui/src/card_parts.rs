@@ -132,3 +132,62 @@ mod tests {
         assert_eq!(strip_version(&entry("0.17.0", "0.17.0"), &AppStatus::UpToDate, None), [("v0.17.0".to_string(), true)]);
     }
 }
+
+/// The gap between two rows of cards.
+pub(crate) const CARD_ROW_GAP: f32 = 16.0;
+
+/// The height of a card's action row: its buttons, and the text beside them.
+pub(crate) const CARD_ACTION_H: f32 = 36.0;
+
+/// The height of every card in a grid row, the same on the Apps and Nightly pages. A row with a
+/// card that isn't installed is taller: such a card shows two lines of description.
+pub(crate) fn card_row_height(icon_size: crate::settings::IconSize, all_installed: bool, compact: bool) -> f32 {
+    use crate::settings::IconSize;
+    let height = match icon_size {
+        IconSize::Large => 196.0,
+        _ if !all_installed => 176.0,
+        IconSize::Small => 160.0,
+        IconSize::Medium => 168.0,
+    };
+    if compact { height - 12.0 } else { height }
+}
+
+/// Where the parts of a catalogue card sit inside its rectangle. The Apps and Nightly pages both
+/// lay their cards out from this, so the two stay the same (Jeremy, 05/12: Apps is the standard).
+pub(crate) struct CardGeometry {
+    pub rect: egui::Rect,
+    /// The card inside its side padding: the action row and the right edge of the text.
+    pub content: egui::Rect,
+    pub icon: egui::Rect,
+    /// The name, description and publisher, beside the icon.
+    pub info: egui::Rect,
+}
+
+impl CardGeometry {
+    /// `corner_menu`: keep the top right clear for a card's "…" button.
+    pub(crate) fn new(rect: egui::Rect, icon_size: f32, corner_menu: bool) -> Self {
+        use egui::vec2;
+        let content = rect.shrink2(vec2(20.0, 0.0));
+        let icon = egui::Rect::from_min_size(rect.min + vec2(24.0, 24.0), vec2(icon_size, icon_size));
+        let right = if corner_menu { 52.0 } else { 20.0 };
+        let info = egui::Rect::from_min_max(icon.right_top() + vec2(16.0, 0.0), rect.right_bottom() - vec2(right, 54.0));
+        Self { rect, content, icon, info }
+    }
+
+    /// The size of the name on a card with this icon.
+    pub(crate) fn name_size(&self) -> f32 {
+        if self.icon.width() > 76.0 { 17.0 } else { 16.0 }
+    }
+
+    /// An installed card's line under its description: publisher on the left, version on the
+    /// right. `identity_bottom` is where the text above it ended.
+    pub(crate) fn meta(&self, identity_bottom: f32) -> egui::Rect {
+        let top = (self.rect.top() + 80.0).min(self.rect.bottom() - 74.0).max(identity_bottom + 2.0);
+        egui::Rect::from_min_size(egui::pos2(self.info.left(), top), egui::vec2(self.content.right() - self.info.left(), 18.0))
+    }
+
+    /// The action row along the card's bottom, `height` tall.
+    pub(crate) fn actions(&self, height: f32) -> egui::Rect {
+        egui::Rect::from_min_size(self.content.left_bottom() + egui::vec2(0.0, -16.0 - height), egui::vec2(self.content.width(), height))
+    }
+}

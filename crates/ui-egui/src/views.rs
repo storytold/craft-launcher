@@ -947,6 +947,10 @@ impl LauncherUi {
                 let inactive = &mut ui.visuals_mut().widgets.inactive;
                 inactive.weak_bg_fill = t.sunken;
                 inactive.bg_fill = t.sunken;
+                // The same hairline as the tabs beside it; egui's own widget
+                // border is the strong line, which read as bold beside them (Jeremy, 05/12).
+                let widgets = &mut ui.visuals_mut().widgets;
+                (widgets.inactive.bg_stroke, widgets.hovered.bg_stroke, widgets.open.bg_stroke) = (t.hairline(), t.hairline(), t.hairline());
                 // As tall as the tabs beside it.
                 ui.spacing_mut().interact_size.y = 36.0;
             }
@@ -996,11 +1000,7 @@ impl LauncherUi {
     /// updates on, one command installs them together: behind one permission prompt where the
     /// platform asks for one, instead of one prompt per app.
     fn update_all_button(&mut self, ui: &mut Ui, updates: usize) {
-        let label = if updates == 1 { tl!("Update 1 app").to_string() } else { fmt(tl!("Update all ({count})"), &[("count", &updates.to_string())]) };
-        // The button shows "Update all", so its accessible name starts with that caption.
-        let name = fmt(tl!("Update all ({count})"), &[("count", &updates.to_string())]);
-        let response = widgets::sized_button(ui, tl!("Update all"), &name, Kind::Primary, vec2(104.0 + widgets::JOINED_OVERLAP, 36.0));
-        if response.on_hover_text(label).clicked() {
+        if crate::bar::update_all_button(ui, updates).clicked() {
             let ids: Vec<String> = self.entries.iter().filter(|e| self.toolbar_update_candidate(e)).map(|e| e.app.id.to_string()).collect();
             if self.settings.updates_batched() {
                 self.act_command(Command::InstallAll { apps: ids });
@@ -1137,13 +1137,7 @@ impl LauncherUi {
         let mut rows = ids.chunks(cols).peekable();
         while let Some(row) = rows.next() {
             let installed = row.iter().all(|id| self.is_installed(id));
-            let height = match self.settings.icon_size {
-                crate::settings::IconSize::Large => 196.0,
-                _ if !installed => 176.0,
-                crate::settings::IconSize::Small => 160.0,
-                crate::settings::IconSize::Medium => 168.0,
-            };
-            let height = if self.settings.compact_density { height - 12.0 } else { height };
+            let height = crate::card_parts::card_row_height(self.settings.icon_size, installed, self.settings.compact_density);
             let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
             for (column, id) in row.iter().enumerate() {
                 let min = area.min + vec2(column as f32 * (card_w + layout.gap), 0.0);
@@ -1154,7 +1148,7 @@ impl LauncherUi {
                 self.community_bridge(ui, Rect::from_min_size(min, vec2(card_w, height)));
             }
             if rows.peek().is_some() {
-                ui.add_space((16.0 - ui.spacing().item_spacing.y).max(0.0));
+                ui.add_space((crate::card_parts::CARD_ROW_GAP - ui.spacing().item_spacing.y).max(0.0));
             }
         }
         if bridge && ids.len().is_multiple_of(cols) {
@@ -1186,19 +1180,28 @@ impl LauncherUi {
     fn card(&mut self, ui: &mut Ui, id: &str, rect: Rect, icon_size: f32) {
         let Some(entry) = self.entry(id).cloned() else { return };
         let app = entry.app;
-        let content = rect.shrink2(vec2(20.0, 0.0));
+        // Shared with the Nightly page's cards, so the two pages' cards keep one layout.
+        let geometry = crate::card_parts::CardGeometry::new(rect, icon_size, true);
+        let content = geometry.content;
         let t = Tokens::get(ui.ctx());
         let status = entry.status(self.platform, self.caps.manage_apps);
         self.pin_drop_target(ui, id, rect, ui.clip_rect(), PinDropAxis::Horizontal);
-        let mut focused = false;
-        if AppDetails::by_id(id).is_some() {
-            let open = ui.interact(rect, ui.scope_id().with(("card-open", id)), Sense::click());
-            focused = open.has_focus();
-            open.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, fmt(tl!("{name} details"), &[("name", app.name)])));
-            if open.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                self.detail_catalog_navigation = false;
-                self.detail = Some(id.to_string());
-            }
+        // The whole card takes clicks: a click opens the details where the app has them, and a
+        // right-click (or Shift+F10 with the card focused) opens the same menu as the "…" button,
+        // so either way reaches it (Jeremy, 05/12). The buttons drawn later lie above the card.
+        let has_details = AppDetails::by_id(id).is_some();
+        let open = ui.interact(rect, ui.scope_id().with(("card-open", id)), Sense::click());
+        let focused = open.has_focus();
+        let card_name = fmt(if has_details { tl!("{name} details") } else { tl!("More actions for {name}") }, &[("name", app.name)]);
+        open.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &card_name));
+        let open = if has_details { open.on_hover_cursor(egui::CursorIcon::PointingHand) } else { open };
+        if has_details && open.clicked() {
+            self.detail_catalog_navigation = false;
+            self.detail = Some(id.to_string());
+        }
+        // As for the "…" button: no menu while a download runs or waits.
+        if entry.job.is_none() && entry.paused.is_none() {
+            widgets::context_menu_popup(&open, |ui| self.menu_items(ui, &entry, &status, true, true));
         }
         let hover_time = if self.reduce_motion { 0.0 } else { ui.style().animation_time };
         let hover = ui.ctx().animate_bool_with_time(ui.scope_id().with(("card-hover", id)), ui.rect_contains_pointer(rect), hover_time);
@@ -1207,26 +1210,23 @@ impl LauncherUi {
         ui.painter().rect(rect, CornerRadius::ZERO, t.surface, border, egui::StrokeKind::Inside);
         // No transfer edge on cards: the card's own progress bar already shows the transfer, and a
         // second bar along the bottom said the same thing twice (Jeremy, 03/12). Table rows keep it.
-        let icon_rect = Rect::from_min_size(rect.min + vec2(24.0, 24.0), vec2(icon_size, icon_size));
+        let icon_rect = geometry.icon;
         if let Some(icon) = crate::icons::app_image(ui.ctx(), id, true) {
             icon.corner_radius((icon_size * 0.21).round() as u8).paint_at(ui, icon_rect);
         }
         let icon = ui.interact(icon_rect, ui.scope_id().with(("card-icon", id)), Sense::hover());
         icon.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, fmt(tl!("{name} icon"), &[("name", app.name)])));
 
-        let info = Rect::from_min_max(icon_rect.right_top() + vec2(16.0, 0.0), rect.right_bottom() - vec2(52.0, 54.0));
+        let info = geometry.info;
         let mut identity =
             ui.new_child(egui::UiBuilder::new().id_salt(("identity", id)).max_rect(info).layout(egui::Layout::top_down(egui::Align::Min)));
         identity.spacing_mut().item_spacing.y = 8.0;
         identity.spacing_mut().interact_size.y = 0.0;
-        widgets::wordmark(&mut identity, app, if icon_size > 76.0 { 17.0 } else { 16.0 });
+        widgets::wordmark(&mut identity, app, geometry.name_size());
         crate::card_parts::blurb(&mut identity, tr_ctx(current(), app.id, app.tagline), t.muted, if entry.installed.is_some() { 1 } else { 2 });
         let byline = crate::card_parts::byline(app.publisher, &t);
         if entry.installed.is_some() {
-            let meta_rect = Rect::from_min_size(
-                egui::pos2(info.left(), (rect.top() + 80.0).min(rect.bottom() - 74.0).max(identity.min_rect().bottom() + 2.0)),
-                vec2(content.right() - info.left(), 18.0),
-            );
+            let meta_rect = geometry.meta(identity.min_rect().bottom());
             let mut meta = ui.new_child(
                 egui::UiBuilder::new().id_salt(("installed-meta", id)).max_rect(meta_rect).layout(egui::Layout::left_to_right(egui::Align::Center)),
             );
@@ -1288,8 +1288,8 @@ impl LauncherUi {
             menu.spacing_mut().interact_size.y = menu_size;
             self.menu_sized(&mut menu, &entry, &status, true, true, menu_size);
         }
-        let action_h = if transfer { theme::CONTROL_H } else { 36.0 };
-        let footer = Rect::from_min_size(content.left_bottom() + vec2(0.0, -16.0 - action_h), vec2(content.width(), action_h));
+        let action_h = if transfer { theme::CONTROL_H } else { crate::card_parts::CARD_ACTION_H };
+        let footer = geometry.actions(action_h);
         let mut actions =
             ui.new_child(egui::UiBuilder::new().id_salt(("actions", id)).max_rect(footer).layout(egui::Layout::left_to_right(egui::Align::Center)));
         actions.spacing_mut().item_spacing.x = 8.0;
@@ -1304,32 +1304,42 @@ impl LauncherUi {
                 let width = actions.available_width();
                 self.primary_button(&mut actions, &entry, id, &status, width, Place::Card);
             } else {
-                actions.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    self.primary_button(ui, &entry, id, &status, 80.0, Place::Card);
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        // The lifetime total helps someone choose an app, so it sits with the download
-                        // size on cards not yet installed, and stands alone when no size is known.
-                        // "Available to install" is gone: the Install button already says it
-                        // (Jeremy, 05/12).
-                        let muted = |text: String| egui::Label::new(RichText::new(text).size(12.0).color(t.muted)).truncate().selectable(false);
-                        let size = self.card_size(&entry, &status);
-                        let total = entry.downloads.map(crate::card_parts::downloads_text);
-                        if size.is_some() || total.is_some() {
-                            if let Some(icon) = crate::icons::glyph("download") {
-                                ui.add(egui::Image::new(icon).fit_to_exact_size(vec2(12.0, 12.0)).tint(t.muted));
-                            }
-                            match (total, size) {
-                                (Some(total), Some((size, tip))) => ui.add(muted(format!("{total} · {size}"))).on_hover_text(tip),
-                                (None, Some((size, tip))) => ui.add(muted(size)).on_hover_text(tip),
-                                (Some(total), None) => ui.add(muted(total)),
-                                (None, None) => return,
-                            };
-                        } else if status != AppStatus::Available {
-                            let (message, _) = model::entry_status_text(&entry, &status, self.caps.manage_apps);
-                            ui.add(muted(message));
+                // The lifetime total helps someone choose an app, so it sits with the download
+                // size on cards not yet installed, and stands alone when no size is known.
+                // "Available to install" is gone: the Install button already says it
+                // (Jeremy, 05/12).
+                let size = self.card_size(&entry, &status);
+                let total = entry.downloads.map(crate::card_parts::downloads_text);
+                let icon = (size.is_some() || total.is_some()).then(|| crate::icons::glyph("download")).flatten();
+                let (text, tip) = match (total, size) {
+                    (Some(total), Some((size, tip))) => (format!("{total} · {size}"), Some(tip)),
+                    (None, Some((size, tip))) => (size, Some(tip)),
+                    (Some(total), None) => (total, None),
+                    (None, None) if status != AppStatus::Available => (model::entry_status_text(&entry, &status, self.caps.manage_apps).0, None),
+                    (None, None) => (String::new(), None),
+                };
+                // The info takes the width of its text and the button takes the rest of the row, so
+                // the button grows when less is known about the download and shrinks when more is
+                // (Jeremy, 05/12). The text is cut short only to keep the button at its least width.
+                if !text.is_empty() {
+                    let gap = actions.spacing().item_spacing.x;
+                    let icon_w = if icon.is_some() { 12.0 + gap } else { 0.0 };
+                    let text_w = actions.painter().layout_no_wrap(text.clone(), egui::FontId::proportional(12.0), t.muted).size().x.ceil();
+                    let least = widgets::button_width(&actions, tl!("Install"), 80.0);
+                    let info = vec2((icon_w + text_w).min((actions.available_width() - gap - least).floor().max(0.0)), action_h);
+                    actions.allocate_ui_with_layout(info, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.set_min_size(info);
+                        if let Some(icon) = icon {
+                            ui.add(egui::Image::new(icon).fit_to_exact_size(vec2(12.0, 12.0)).tint(t.muted));
+                        }
+                        let label = ui.add(egui::Label::new(RichText::new(text).size(12.0).color(t.muted)).truncate().selectable(false));
+                        if let Some(tip) = tip {
+                            label.on_hover_text(tip);
                         }
                     });
-                });
+                }
+                let width = actions.available_width();
+                self.primary_button(&mut actions, &entry, id, &status, width, Place::Card);
             }
         }
     }
@@ -2111,10 +2121,15 @@ impl LauncherUi {
     }
 
     fn menu_sized(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, links: bool, allow_reorder: bool, size: f32) {
+        widgets::more_menu(ui, entry.app.name, size, |ui| self.menu_items(ui, entry, status, links, allow_reorder));
+    }
+
+    /// The rows of an app's menu, the same from the "…" button and from a right-click on its card.
+    fn menu_items(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, links: bool, allow_reorder: bool) {
         let id = entry.app.id.to_string();
         let manage = self.caps.manage_apps;
         let reveal = self.caps.reveal_label;
-        widgets::more_menu(ui, entry.app.name, size, |ui| {
+        {
             let installed = manage && status.is_installed();
             if installed {
                 self.menu_open(ui, &id);
@@ -2156,7 +2171,7 @@ impl LauncherUi {
                 link(ui, tl!("All releases"), entry.app.releases_url());
             }
             self.menu_hide(ui, entry, &id);
-        });
+        }
     }
 
     /// Pin — or unpin — the app at the top of the list. Hidden apps are not offered Pin to top

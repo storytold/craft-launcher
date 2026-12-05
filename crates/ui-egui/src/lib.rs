@@ -17,6 +17,7 @@ macro_rules! tl {
 }
 
 mod app;
+mod back_to_top;
 mod bar;
 mod bell;
 mod card_parts;

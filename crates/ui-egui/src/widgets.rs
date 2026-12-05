@@ -482,6 +482,9 @@ pub enum Kind {
     Consent,
     /// Raised control surface.
     Primary,
+    /// A toolbar control joined to icon boxes (Update all beside refresh): the raised surface
+    /// with the hairline those boxes have, not the strong border (Jeremy, 05/12).
+    Toolbar,
     /// Card surface with a neutral border.
     Secondary,
     /// Destructive action with semantic text and hover colours.
@@ -531,6 +534,7 @@ pub(crate) fn sized_button(ui: &mut Ui, text: &str, label: &str, kind: Kind, min
         Kind::TableAction => (t.table_action, t.table_action_border, t.ink),
         Kind::TableUpdate => (t.table_update, t.table_update_border, t.ink),
         Kind::Primary => (t.control, t.line_strong, t.ink),
+        Kind::Toolbar => (t.control, t.line, t.ink),
         Kind::Secondary => (t.surface, t.line_strong, t.ink),
     };
     ui.painter().rect(rect, CornerRadius::ZERO, fill, Stroke::new(1.0, border), egui::StrokeKind::Inside);

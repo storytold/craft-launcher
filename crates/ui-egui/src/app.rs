@@ -323,6 +323,15 @@ fn update_check_due(last: Option<i64>, now: i64, every: i64) -> bool {
     last.is_none_or(|t| t > now || now.saturating_sub(t) >= every)
 }
 
+/// Where a catalogue page is drawn: the whole panel under the header (`room`), the centred
+/// column its content keeps to (`rail`), and whether the header already holds the search field.
+#[derive(Clone, Copy)]
+struct PagePlace {
+    room: egui::Rect,
+    rail: egui::Rect,
+    header_has_search: bool,
+}
+
 impl LauncherUi {
     /// Builds the UI shell around `backend`: installs the bundled fonts and an available system
     /// CJK face when the effective language needs it, plus image loaders; snapshots capabilities and
@@ -1267,6 +1276,13 @@ impl LauncherUi {
                 self.apps_page(ui, room, rail, header_has_search);
                 return;
             }
+            // The Pre-Release channel has its own page; Apps and Fonts belong to Stable.
+            if !settings_page && self.nightly.active {
+                #[cfg(not(target_arch = "wasm32"))]
+                self.fonts.hidden();
+                self.nightly_shell(ui, room, rail, header_has_search);
+                return;
+            }
             ui.scope_builder(egui::UiBuilder::new().max_rect(rail), |ui| {
                 if settings_page {
                     ui.add_space(20.0);
@@ -1277,25 +1293,9 @@ impl LauncherUi {
                     return;
                 }
                 if !header_has_search {
-                    let top = if self.nightly.active { 8 } else { 16 };
-                    egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top, bottom: 0 }).show(ui, |ui| {
+                    egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top: 16, bottom: 0 }).show(ui, |ui| {
                         self.apps_search(ui, ui.available_width());
                     });
-                }
-                // The Pre-Release channel has its own page; Apps and Fonts belong to Stable.
-                if self.nightly.active {
-                    #[cfg(not(target_arch = "wasm32"))]
-                    self.fonts.hidden();
-                    // The stacked search already separates the page from the header.
-                    // Avoid adding the desktop page's full top gap below it in short windows.
-                    let top = if header_has_search { 24 } else { 8 };
-                    egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top, bottom: 0 }).show(ui, |ui| {
-                        if header_has_search {
-                            ui.add_space(12.0);
-                        }
-                        self.nightly_page(ui);
-                    });
-                    return;
                 }
                 let library_page = self.page != Page::Apps;
                 if !library_page {
@@ -1337,58 +1337,78 @@ impl LauncherUi {
     }
 
     /// The Craft App Suite as cards or a table, below the toolbar.
-    ///
-    /// The scroll area spans the whole panel (`room`), so its bar runs down the window's right
-    /// edge from just under the header (Jeremy, 03/12), while the cards keep to the centred
-    /// `rail`. The toolbar stays put over the top of that area. Invariant: the cards' clip starts
-    /// at the toolbar's bottom, so a card under it neither shows nor takes the pointer, and keyboard
-    /// focus scrolls a card clear of it (egui measures what is visible by that clip). The gap under
-    /// the toolbar is content, not clip: at scroll 0 the first row sits a gap below the clip edge.
-    /// A row lying exactly on that edge lost its top border to the renderer's pixel rounding
-    /// (Jeremy, 03/12: "the tops get cut off").
     fn apps_page(&mut self, ui: &mut egui::Ui, room: egui::Rect, rail: egui::Rect, header_has_search: bool) {
         let tokens = Tokens::get(ui.ctx());
         let ids = self.visible_ids();
-        // The toolbar is drawn after the cards, so it lies above them for the pointer; until it
-        // has been measured once, a guess of one row keeps the first frame close. Two heights:
-        // the toolbar's own bottom (where the clip starts) and, a gap lower, where the content starts.
-        let toolbar_key = egui::Id::unique("apps-toolbar-height");
-        let (toolbar_h, content_h) = ui.ctx().data(|d| d.get_temp::<(f32, f32)>(toolbar_key)).unwrap_or((60.0, 78.0));
-        let cards_top = (room.top() + toolbar_h).min(room.bottom());
         // The table is wider than a narrow window: let it scroll sideways too.
         let scroll = match self.settings.view {
             ViewMode::Grid => egui::ScrollArea::vertical(),
             ViewMode::Table => egui::ScrollArea::both(),
         };
-        ui.scope_builder(egui::UiBuilder::new().max_rect(room), |ui| {
-            scroll.id_salt("apps-page").auto_shrink(false).show(ui, |ui| {
-                let mut clip = ui.clip_rect();
-                clip.min.y = clip.min.y.max(cards_top);
-                ui.set_clip_rect(clip);
-                ui.add_space(content_h);
-                // Position the centred rail relative to the scroll content, not the window.
-                // Its x origin moves with horizontal scrolling (the narrow table can overflow).
-                let left = ui.max_rect().left() + rail.left() - room.left();
-                let column = egui::Rect::from_min_size(egui::pos2(left, ui.cursor().top()), egui::vec2(rail.width(), f32::INFINITY));
-                ui.scope_builder(egui::UiBuilder::new().max_rect(column), |ui| self.apps_page_body(ui, &ids, &tokens));
-            });
-        });
-        let drawn = ui
-            .scope_builder(egui::UiBuilder::new().max_rect(rail), |ui| {
-                if !header_has_search {
-                    egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top: 16, bottom: 0 }).show(ui, |ui| {
-                        self.apps_search(ui, ui.available_width());
-                    });
-                }
-                let top = if header_has_search { 24 } else { 12 };
-                let band = egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top, bottom: 0 }).show(ui, |ui| self.toolbar(ui));
-                ui.add_space(18.0);
-                (band.response.rect.bottom() - rail.top(), ui.cursor().top() - rail.top())
+        let place = PagePlace { room, rail, header_has_search };
+        self.scrolling_page(ui, place, scroll, "apps-page", Self::toolbar, |this, ui| this.apps_page_body(ui, &ids, &tokens));
+    }
+
+    /// The Nightly channel's page, in the same shell as the Apps page.
+    fn nightly_shell(&mut self, ui: &mut egui::Ui, room: egui::Rect, rail: egui::Rect, header_has_search: bool) {
+        let place = PagePlace { room, rail, header_has_search };
+        self.scrolling_page(ui, place, egui::ScrollArea::vertical(), "pre-release-apps", Self::nightly_toolbar, Self::nightly_page_body);
+    }
+
+    /// The shell every catalogue page shares (Apps and Nightly), so the pages behave the same
+    /// (Jeremy, 05/12): one place owns scrolling, the search, the toolbar's place and Back to top.
+    /// A new page-level behaviour goes here, not into one page.
+    ///
+    /// The scroll area spans the whole panel (`room`), so its bar runs down the window's right
+    /// edge from just under the header (Jeremy, 03/12), while the content keeps to the centred
+    /// `rail`. The search (when the header has no room for it) and the toolbar are the first
+    /// things in that area and scroll away with the content: pinned over it they cut each row off
+    /// mid-card. Once the toolbar has scrolled out of sight, a Back to top icon appears at the
+    /// bottom right of the rail to bring it back. `key` names the scroll area.
+    fn scrolling_page(
+        &mut self,
+        ui: &mut egui::Ui,
+        place: PagePlace,
+        scroll: egui::ScrollArea,
+        key: &'static str,
+        toolbar: fn(&mut Self, &mut egui::Ui),
+        body: impl FnOnce(&mut Self, &mut egui::Ui),
+    ) {
+        let PagePlace { room, rail, header_has_search } = place;
+        let scroll = crate::back_to_top::scroll(ui.ctx(), key, scroll);
+        let toolbar_gone = ui
+            .scope_builder(egui::UiBuilder::new().max_rect(room), |ui| {
+                scroll.id_salt(key).auto_shrink(false).show(ui, |ui| {
+                    let view_top = ui.clip_rect().top();
+                    let column = |left: f32, top: f32| egui::Rect::from_min_size(egui::pos2(left, top), egui::vec2(rail.width(), f32::INFINITY));
+                    // The search and the toolbar keep the rail's place in the window: they scroll
+                    // up with the content, but a table too wide for the window scrolls sideways
+                    // under them, so its controls stay in reach.
+                    let toolbar_bottom = ui
+                        .scope_builder(egui::UiBuilder::new().max_rect(column(rail.left(), ui.cursor().top())), |ui| {
+                            if !header_has_search {
+                                egui::Frame::new()
+                                    .inner_margin(egui::Margin { left: 0, right: 0, top: 16, bottom: 0 })
+                                    .show(ui, |ui| self.apps_search(ui, ui.available_width()));
+                            }
+                            let margin = egui::Margin { left: 0, right: 0, top: if header_has_search { 24 } else { 12 }, bottom: 0 };
+                            let band = egui::Frame::new().inner_margin(margin).show(ui, |ui| toolbar(self, ui));
+                            ui.add_space(18.0);
+                            band.response.rect.bottom()
+                        })
+                        .inner;
+                    // The content's rail is placed relative to the scroll content, not the window:
+                    // its x origin moves with horizontal scrolling (the narrow table can overflow).
+                    let left = ui.max_rect().left() + rail.left() - room.left();
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(column(left, ui.cursor().top())), |ui| body(self, ui));
+                    // The toolbar has scrolled out of sight above the visible part of the page.
+                    toolbar_bottom <= view_top
+                })
             })
+            .inner
             .inner;
-        if (drawn.0 - toolbar_h).abs() > 0.5 || (drawn.1 - content_h).abs() > 0.5 {
-            ui.ctx().data_mut(|d| d.insert_temp(toolbar_key, drawn));
-            ui.ctx().request_repaint();
+        if toolbar_gone {
+            crate::back_to_top::button(ui, key, egui::pos2(rail.right(), room.bottom()));
         }
     }
 

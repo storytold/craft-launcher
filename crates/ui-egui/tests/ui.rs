@@ -6903,7 +6903,7 @@ fn font_filter_dropdown_picks_a_source_inside_the_filters_popover() {
     h.get_by_label("Favourites · Example Remote");
 }
 
-/// The toolbar is pinned over the top of the catalog's scroll area (item 8). At scroll 0 the
+/// The toolbar is the first thing in the catalog's scroll area (item 8). At scroll 0 the
 /// first row (the cards, or the table's header band) must start below the toolbar and clear of the
 /// clip that hides scrolled content under it, so its top border is never cut. A row lying exactly
 /// on that clip edge lost its border to pixel rounding at fractional scales (Jeremy, 03/12: "the
@@ -7280,4 +7280,43 @@ fn folding_details_keeps_keyboard_focus_on_close() {
         assert!(h.query_by_label("Close (Esc)").is_none(), "Enter still closes the drawer after both header replacements");
         h.check_accessibility();
     }
+}
+
+/// A right-click on an Apps card opens the same menu as its "…" button, and does not open the
+/// app's details.
+#[test]
+fn a_right_click_on_an_apps_card_opens_its_more_menu() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(6);
+    assert!(h.query_by_label("Pin to top").is_none());
+    h.get_by_label("PhotoCraft details").click_secondary();
+    h.run_steps(3);
+    h.get_by_label("Pin to top");
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft").is_none());
+}
+
+/// The toolbar scrolls away with the cards instead of covering them. Back to top shows only once
+/// the toolbar is out of sight, and brings the page back to it.
+#[test]
+fn back_to_top_shows_once_the_toolbar_has_scrolled_away_and_brings_it_back() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1180.0, 600.0));
+    h.run_steps(8);
+    let toolbar = h.get_by_label("All apps").rect();
+    assert!(h.query_by_label("Back to top").is_none(), "nothing to go back to at the top of the page");
+    h.event(egui::Event::PointerMoved(egui::pos2(300.0, 400.0)));
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -600.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run_steps(30);
+    let scrolled = h.get_by_label("All apps").rect();
+    assert!(scrolled.bottom() < toolbar.top(), "the toolbar scrolled away with the cards: {toolbar:?} -> {scrolled:?}");
+    h.get_by_label("Back to top").click();
+    h.run_steps(30);
+    assert_eq!(h.get_by_label("All apps").rect(), toolbar, "the page is back at its top");
+    assert!(h.query_by_label("Back to top").is_none());
 }
