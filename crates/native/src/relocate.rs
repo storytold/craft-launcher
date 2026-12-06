@@ -337,7 +337,22 @@ fn put_back(aside: &Path, path: &Path) -> bool {
 /// what the app saved then exists nowhere else.
 #[cfg(windows)]
 fn remove_listed(root: &Path, folders: &[PathBuf], files: &[PathBuf], copied: &[Option<Stamp>]) -> usize {
-    let left = files.iter().zip(copied).filter(|(file, at_copy)| !remove_unchanged(&root.join(file), **at_copy)).count();
+    remove_listed_with(root, folders, files, copied, &mut remove_unchanged)
+}
+
+/// [`remove_listed`] with `remove` taking each file away. A file counts as staying when it was
+/// not removed, and also when a file is at its path afterwards: one that arrived there once the
+/// old one was set aside is in the old folder all the same.
+#[cfg(windows)]
+fn remove_listed_with(
+    root: &Path,
+    folders: &[PathBuf],
+    files: &[PathBuf],
+    copied: &[Option<Stamp>],
+    remove: &mut dyn FnMut(&Path, Option<Stamp>) -> bool,
+) -> usize {
+    let mut stays = |file: &Path, at_copy: Option<Stamp>| !remove(file, at_copy) || std::fs::symlink_metadata(file).is_ok();
+    let left = files.iter().zip(copied).filter(|(file, at_copy)| stays(&root.join(file), **at_copy)).count();
     for folder in folders.iter().rev() {
         let _ = std::fs::remove_dir(root.join(folder));
     }

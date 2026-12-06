@@ -167,6 +167,24 @@ mod portable {
     }
 
     #[test]
+    fn a_file_that_arrives_where_a_removed_one_was_counts_as_left_behind() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("settings.json");
+        std::fs::write(&file, b"copied").unwrap();
+        let at_copy = stamp(&std::fs::metadata(&file).unwrap());
+        // The old copy saves the file anew right after the move set the old one aside.
+        let mut then_saved = |path: &Path, at_copy: Option<Stamp>| {
+            let removed = remove_unchanged(path, at_copy);
+            std::fs::write(path, b"saved since").unwrap();
+            removed
+        };
+        let left = remove_listed_with(root.path(), &[], &[PathBuf::from("settings.json")], &[at_copy], &mut then_saved);
+        assert_eq!(left, 1, "the person is told a file stayed");
+        assert_eq!(std::fs::read(&file).unwrap(), b"saved since");
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1, "the file set aside is gone");
+    }
+
+    #[test]
     fn a_file_the_old_copy_has_open_for_writing_is_not_removed() {
         let (f, app) = fixture();
         let old_settings = f.paths.apps().join("photocraft").join("data").join("deep").join("settings.json");
