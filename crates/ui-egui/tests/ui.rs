@@ -5305,9 +5305,9 @@ fn saved_filters_are_migrated_on_ui_construction() {
 /// three widths that matter visually.
 fn assert_header_at_width(h: &mut Harness<'_, Option<LauncherUi>>, bar: artcraft_launcher_ui_egui::TitleBar, theme: egui::Theme, width: f32) {
     let brand = h
-        .get_all_by_role_and_label(egui::accesskit::Role::Button, "ArtCraft")
+        .get_all_by_role_and_label(egui::accesskit::Role::Button, "OpenW4")
         .find(|n| n.rect().top() <= 20.0)
-        .expect("header ArtCraft home button")
+        .expect("header OpenW4 home button")
         .rect();
     assert!((brand.height() - 62.0).abs() <= 1.0, "{bar:?} {width}: brand height {brand:?}");
     let header_bottom = brand.bottom();
@@ -7205,7 +7205,7 @@ fn redesigned_header_adapts_below_1200_px_and_moves_search_when_narrow() {
         assert!(h.query_by_label("Craft App Suite").is_none(), "{width}: legacy 48px header must stay retired");
         assert!(h.query_by_label("Show apps as a table").is_none(), "{width}: legacy view toggle must stay retired");
         let brand = h
-            .get_all_by_role_and_label(egui::accesskit::Role::Button, "ArtCraft")
+            .get_all_by_role_and_label(egui::accesskit::Role::Button, "OpenW4")
             .find(|n| n.rect().top() <= 20.0)
             .expect("header brand button")
             .rect();

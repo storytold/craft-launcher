@@ -267,10 +267,11 @@ impl LauncherUi {
                 ui.add_space(TRAFFIC_LIGHTS_W);
             }
             // Provisional OpenW4 mark in its own clickable home cell.
+            let brand_name = tl!("OpenW4");
             let (cell, _) = ui.allocate_exact_size(vec2(brand_w, h), Sense::hover());
             let logo_rect = if compact_brand {
                 let rect = Rect::from_center_size(cell.center(), vec2(28.0, 28.0));
-                egui::Image::new(egui::include_image!("../../../assets/w4/mark.svg")).alt_text("OpenW4").paint_at(ui, rect);
+                egui::Image::new(egui::include_image!("../../../assets/w4/mark.svg")).alt_text(brand_name).paint_at(ui, rect);
                 rect
             } else {
                 let logo_center = if wide_desktop {
@@ -279,11 +280,11 @@ impl LauncherUi {
                     egui::pos2(cell.left() + side_pad + logo.x / 2.0, cell.center().y)
                 };
                 let rect = Rect::from_center_size(logo_center, logo);
-                egui::Image::new(egui::include_image!("../../../assets/w4/mark.svg")).alt_text("OpenW4").paint_at(ui, rect);
+                egui::Image::new(egui::include_image!("../../../assets/w4/mark.svg")).alt_text(brand_name).paint_at(ui, rect);
                 rect
             };
             let home = ui.interact(cell, ui.scope_id().with("brand-home"), Sense::click());
-            home.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "OpenW4"));
+            home.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, brand_name));
             if home.has_focus() {
                 widgets::paint_focus_ring(ui, logo_rect.expand(4.0), &t);
             }
