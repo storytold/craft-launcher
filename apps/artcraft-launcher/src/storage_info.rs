@@ -128,9 +128,10 @@ impl StorageInfo {
 
     /// Empties the downloads cache, then has the sizes measured again.
     pub fn clear_cache(&self) -> Result<(), String> {
-        storage::clear_downloads(&Paths::new()?.downloads());
+        let cleared = storage::clear_downloads(&Paths::new()?.downloads());
+        // Measured again either way: some files may have gone before one was refused.
         self.0.lock().unwrap_or_else(PoisonError::into_inner).finished = None;
-        Ok(())
+        cleared
     }
 }
 

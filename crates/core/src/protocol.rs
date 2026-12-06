@@ -503,6 +503,10 @@ pub struct McpAppAccess {
 pub struct McpAccess {
     pub all: bool,
     pub apps: Vec<McpAppAccess>,
+    /// Whether the choice can be changed here. It is `false` until the gateway checks the list on
+    /// each call: a gateway that is already running keeps the apps it started with, so a change
+    /// would not take an app away from it.
+    pub editable: bool,
 }
 
 /// AI agents and the Craft apps: the `craft-ai-mcp` gateway (found beside the launcher?), the

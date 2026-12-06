@@ -473,7 +473,7 @@ pub fn state(services: &[AppEntry]) -> McpAgents {
         .collect();
     let gateway = dir.as_deref().filter(|_| on).map(gateway_copy).filter(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned());
     let apps = services.iter().map(|app| McpAppAccess { id: app.id.clone(), name: app.name.clone(), allowed: access.allows(&app.id) }).collect();
-    let access = McpAccess { all: access.all, apps };
+    let access = McpAccess { all: access.all, apps, editable: ACCESS_EDITABLE };
     McpAgents {
         flag_on,
         gateway_found: locate_gateway().is_some(),
@@ -529,6 +529,11 @@ pub fn set_enabled(on: bool, services: &[AppEntry]) -> Result<(), String> {
     let _ = std::fs::remove_file(gateway_copy(&dir));
     first_error.map_or(Ok(()), Err)
 }
+
+/// Whether App access can be changed. Off until the gateway (storytold/craft-ai-integrations)
+/// checks the app list on each call: today a running gateway keeps the apps it started with, so
+/// taking an app away would not reach it. The saved choice is still read and shown.
+pub const ACCESS_EDITABLE: bool = false;
 
 /// Save which installed apps agents can use, and, while agents are on, write the app list again.
 /// A gateway reads that list when it starts, so one already running keeps the apps it started
