@@ -1399,8 +1399,12 @@ impl LauncherUi {
                     && (self.settings.hide_community_apps || self.origin_filter.is_none_or(|kind| kind == e.app.kind))
                     && self.platform.is_none_or(|p| e.app.runs_on(p.os))
                     && (needle.is_empty()
+                        || crate::views::search_rank(e.app.name, &needle).is_some()
                         || crate::views::search_rank(e.app.name, &needle_neutral).is_some()
-                        || crate::i18n::to_lowercase(tagline).contains(&needle)
+                        || {
+                            let tagline_lower = crate::i18n::to_lowercase(tagline);
+                            tagline_lower.contains(&needle) || tagline_lower.contains(&needle_neutral)
+                        }
                         || e.app.tagline.to_lowercase().contains(&needle_neutral))
             })
             .collect();

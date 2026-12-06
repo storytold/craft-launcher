@@ -39,12 +39,15 @@ fn upper(text: &str) -> String {
 
 /// [`upper`] with the face's Georgian capitals given rather than read from [`GEORGIAN_CAPS`].
 fn upper_with(text: &str, georgian_caps: bool) -> String {
-    if crate::i18n::current() == crate::i18n::Lang::TR {
+    let is_tr = crate::i18n::current() == crate::i18n::Lang::TR;
+    if is_tr && (georgian_caps || !text.chars().any(|c| ('\u{10d0}'..='\u{10ff}').contains(&c))) {
         return crate::i18n::to_uppercase(text);
     }
     text.chars().fold(String::with_capacity(text.len()), |mut out, c| {
         if !georgian_caps && ('\u{10d0}'..='\u{10ff}').contains(&c) {
             out.push(c);
+        } else if is_tr && c == 'i' {
+            out.push('İ');
         } else {
             out.extend(c.to_uppercase());
         }
