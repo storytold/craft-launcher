@@ -350,33 +350,46 @@ impl Record {
     /// Stores a verification wait for exactly the route that gave it, leaving every other route's
     /// unexpired wait on the same build alone. The wait in `verification` is the one the published
     /// status reads, so the route it already belongs to keeps that slot.
-    fn hold_verification(&mut self, tag: &str, until: i64, route: Option<String>, now: i64) {
-        // Expired waits for this build on this route are not a hold anyone needs any more.
-        self.verification_routes.retain(|retry| retry.until > now || retry.tag != tag || retry.route != route);
-        if self.verification.as_ref().is_some_and(|retry| retry.route == route) {
-            self.verification = Some(VerificationRetry { tag: tag.into(), until, route });
-            return;
-        }
-        self.verification_routes.push(VerificationRetry { tag: tag.into(), until, route });
-        // Keep the latest deadline in the published slot so a single-route reader still sees the
-        // wait it must honour; every other route waits in `verification_routes`.
-        if self.verification.as_ref().is_none_or(|current| current.until < until)
-            && let Some(previous) = self.verification.replace(self.verification_routes.swap_remove(self.verification_routes.len() - 1))
-        {
-            self.verification_routes.push(previous);
+    fn hold_verification(&mut self, tag: &str, until: i64, route: Option<String>) {
+        // One wait per build and address: a newer refusal replaces that pair rather than joining it.
+        self.verification_routes.retain(|retry| retry.tag != tag || retry.route != route);
+        let fresh = VerificationRetry { tag: tag.into(), until, route };
+        if self.verification.as_ref().is_some_and(|held| held.route == fresh.route) {
+            // A different build's wait in this slot is one this route still owes, so it moves to the
+            // history rather than being dropped.
+            if let Some(previous) = self.verification.replace(fresh.clone())
+                && previous.tag != tag
+            {
+                self.verification_routes.push(previous);
+            }
+        } else {
+            self.verification_routes.push(fresh.clone());
+            // Keep the latest deadline in the published slot so a single-route reader still sees the
+            // wait it must honour; every other route waits in `verification_routes`.
+            if self.verification.as_ref().is_none_or(|current| current.until < until)
+                && let Some(previous) = self.verification.replace(self.verification_routes.swap_remove(self.verification_routes.len() - 1))
+            {
+                self.verification_routes.push(previous);
+            }
         }
         // Only a direct address and the configured accelerator are ever in play, but a record can
-        // outlive the build it names; if it ever holds more than the bound, other builds' waits go
-        // first, earliest deadline among them, so the file stays inside its bound.
+        // outlive the builds it names. If it ever holds more than the bound, the earliest deadline
+        // among the other waits goes first: evicting the one just recorded would hand the address
+        // that gave it the very next request.
         while self.verification_routes.len() > MAX_VERIFICATION_ROUTES {
-            // Evicting the refusal that prompted this call would hand the same rate-limited address
-            // the very next request, so the build just recorded is the last one to go.
-            let earliest =
-                self.verification_routes.iter().enumerate().min_by_key(|(_, retry)| (retry.tag == tag, retry.until)).map(|(index, _)| index);
-            match earliest {
-                Some(index) => self.verification_routes.swap_remove(index),
+            let victim = self
+                .verification_routes
+                .iter()
+                .enumerate()
+                .filter(|(_, retry)| retry.tag != fresh.tag || retry.route != fresh.route)
+                .min_by_key(|(_, retry)| retry.until)
+                .map(|(index, _)| index);
+            match victim {
+                Some(index) => {
+                    self.verification_routes.swap_remove(index);
+                }
                 None => break,
-            };
+            }
         }
     }
 
@@ -803,7 +816,7 @@ impl State {
                 let refused_by = error.route.clone();
                 let until = record.verification_retry(tag, refused_by.as_deref(), now).into_iter().chain(server_wait).max();
                 if let Some(until) = until {
-                    record.hold_verification(tag, until, refused_by, now);
+                    record.hold_verification(tag, until, refused_by);
                 }
                 // A server's Retry-After on this exact recorded build is a time hold, not evidence
                 // against its signed listing: the listing stays current and the hold is published

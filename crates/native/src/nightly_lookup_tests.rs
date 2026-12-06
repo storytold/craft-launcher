@@ -1328,37 +1328,39 @@ fn a_builds_verification_wait_belongs_to_the_address_that_gave_it() {
 
 #[test]
 fn a_builds_own_refusal_survives_the_bound_that_keeps_the_file_small() {
-    let temp = tempfile::tempdir().unwrap();
-    let paths = Paths::under(&temp.path().canonicalize().unwrap()).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
-    let (feed, _, _) = catalog_fixture(&tag(20), true);
-    let listing = catalog_listing(&feed, app(), None).unwrap();
-    let accelerator = "https://gh-proxy.org/";
-    let refused = |run: u64, until: i64, route: Option<&str>| Outcome::VerificationFailed {
-        tag: tag(run),
-        error: NightlyHttpError { why: "limited".into(), retry_at: Some(until), over_budget: false, route: route.map(str::to_owned) },
-    };
-    let mut state = State::default();
-    // The accelerator holds the published slot with a deadline no direct refusal beats, so every
-    // direct refusal is recorded in the history instead of replacing it.
-    state.set_route(Some(accelerator.into()));
-    state.persist_outcome(&paths, "photocraft", NOW, &refused(20, NOW + 3600, Some(accelerator))).unwrap();
-    // Older builds' direct refusals pile up there, because the history only drops a wait when the
-    // same build is refused again on the same address.
-    state.set_route(None);
-    for (step, run) in [21u64, 22, 23, 24].into_iter().enumerate() {
-        state.persist_outcome(&paths, "photocraft", NOW + step as i64, &refused(run, NOW + 900 - step as i64 * 100, None)).unwrap();
-        state.persist_outcome(&paths, "photocraft", NOW + step as i64, &Outcome::Listed(Box::new(listing.clone()))).unwrap();
+    let accelerator = Some("https://gh-proxy.org/".to_string());
+    let build = tag(20);
+    let mut record = Record::default();
+    // The accelerator's wait holds the published slot with a deadline no direct refusal beats.
+    record.hold_verification(&build, NOW + 3600, accelerator.clone());
+    // Other addresses' waits on the same build fill the history, because only a repeat refusal from
+    // the same address replaces one.
+    for (step, until) in [NOW + 900, NOW + 800, NOW + 700, NOW + 600].into_iter().enumerate() {
+        record.hold_verification(&build, until, Some(format!("https://mirror{step}.example/")));
     }
-    assert_eq!(state.record("photocraft").verification_routes.len(), MAX_VERIFICATION_ROUTES);
-    // The history is full, and this refusal's deadline is earlier than every one held there, so
-    // evicting the earliest deadline would throw away the wait just recorded.
-    state.persist_outcome(&paths, "photocraft", NOW + 10, &refused(25, NOW + 300, None)).unwrap();
+    assert_eq!(record.verification_routes.len(), MAX_VERIFICATION_ROUTES);
+    // Every stored wait names the same build, and this refusal's deadline is earlier than all of
+    // them: evicting the earliest deadline would throw away the wait just recorded.
+    record.hold_verification(&build, NOW + 300, None);
     assert_eq!(
-        state.record("photocraft").verification_retry(&tag(25), None, NOW + 11),
+        record.verification_retry(&build, None, NOW + 1),
         Some(NOW + 300),
         "the refusal just recorded still holds back the address that gave it"
     );
-    assert!(state.record("photocraft").verification_routes.len() <= MAX_VERIFICATION_ROUTES, "the history stays inside its bound");
+    assert!(record.verification_routes.len() <= MAX_VERIFICATION_ROUTES, "the history stays inside its bound");
+    assert_eq!(record.verification_retry(&build, accelerator.as_deref(), NOW + 1), Some(NOW + 3600), "the accelerator keeps its own wait");
+}
+
+#[test]
+fn a_repeated_refusal_from_one_address_does_not_grow_the_history() {
+    let accelerator = Some("https://gh-proxy.org/".to_string());
+    let build = tag(20);
+    let mut record = Record::default();
+    record.hold_verification(&build, NOW + 3600, accelerator.clone());
+    record.hold_verification(&build, NOW + 900, None);
+    record.hold_verification(&build, NOW + 600, None);
+    assert_eq!(record.verification_retry(&build, None, NOW + 1), Some(NOW + 600), "the newer refusal is the one that holds");
+    assert_eq!(record.verification_routes.len(), 1, "one wait per build and address");
 }
 
 #[test]
