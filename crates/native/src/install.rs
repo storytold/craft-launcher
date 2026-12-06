@@ -1993,6 +1993,16 @@ pub(crate) mod linux {
         written
     }
 
+    /// Whether the app's menu entry runs `program`. After [`integrate`], an entry that still
+    /// runs the copy it was to replace was not written.
+    pub fn entry_runs(app: &CraftApp, program: &Path) -> bool {
+        let _entry = crate::desktop_entry::writing();
+        host_data_dir()
+            .and_then(|data| std::fs::read_to_string(desktop_path(&data, app)).ok())
+            .and_then(|text| crate::desktop_entry::exec_program(&text))
+            .is_some_and(|runs| Path::new(&runs) == program)
+    }
+
     /// Takes away what [`integrate`] added for the removed AppImage `appimage`.
     pub fn unintegrate(app: &CraftApp, appimage: &Path, record: Option<&Record>) {
         if let Some(data) = host_data_dir() {
