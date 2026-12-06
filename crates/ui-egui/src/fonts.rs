@@ -299,6 +299,9 @@ impl FontsTab {
     /// Draws the page into `ui`.
     pub(crate) fn ui(&mut self, ui: &mut egui::Ui, host: &craft_host::Host, settings: &mut FontSettings, language: &str) {
         self.watch_catalog(ui.ctx());
+        if std::mem::take(&mut self.grid.consent_refused) {
+            self.consent = None;
+        }
         self.grid.downloads_allowed = self.downloads_allowed(ui.input(|i| i.time));
         if !self.grid.full_library {
             self.grid.show(ui, &self.catalog, &self.installer, settings);
