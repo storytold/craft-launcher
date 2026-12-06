@@ -24,9 +24,12 @@ pub enum Fetched {
     /// `If-None-Match` matched: the saved copy is current.
     NotModified,
     NotFound,
-    /// GitHub's API refused: out of quota until `reset` (Unix seconds), if it said.
+    /// GitHub's API refused: out of quota until `reset` (Unix seconds), if it said. `route` is the
+    /// accelerator the refusal came through (`None` for GitHub directly), so a caller can record
+    /// the hold against the address that gave it rather than whatever is configured by then.
     RateLimited {
         reset: Option<i64>,
+        route: Option<String>,
     },
     /// Not asked: the launcher's own GitHub budget is spent for this priority until `until`.
     OverBudget {
@@ -388,7 +391,8 @@ impl Http {
                 let reset = header("x-ratelimit-reset").and_then(|r| r.trim().parse::<i64>().ok());
                 let retry_after = header("retry-after").and_then(|r| r.trim().parse::<i64>().ok());
                 match refused_until(status, remaining.as_deref(), reset, retry_after, crate::now()) {
-                    Some(reset) => Ok(Fetched::RateLimited { reset }),
+                    // The route is the one this request actually went out on, not one read now.
+                    Some(reset) => Ok(Fetched::RateLimited { reset, route: prefix }),
                     None => Err(format!("GitHub refused the request (HTTP {status})")),
                 }
             }
@@ -2051,7 +2055,10 @@ pub(crate) mod tests {
             "HTTP/1.1 403 Forbidden\r\nx-ratelimit-remaining: 41\r\nx-ratelimit-reset: {}\r\nretry-after: 60\r\n",
             now + 50 * 60
         ));
-        let Fetched::RateLimited { reset: Some(until) } = Http::new().unwrap().get_api(&url, None).unwrap() else { panic!("not rate limited") };
+        let Fetched::RateLimited { reset: Some(until), route } = Http::new().unwrap().get_api(&url, None).unwrap() else {
+            panic!("not rate limited")
+        };
+        assert_eq!(route, None, "this request went to GitHub directly");
         assert!((now + 60..now + 120).contains(&until), "limited for {} s", until - now);
     }
 
@@ -2060,7 +2067,7 @@ pub(crate) mod tests {
         let now = crate::now();
         let reset = now + 31 * 60;
         let url = answer_once(format!("HTTP/1.1 403 Forbidden\r\nx-ratelimit-remaining: 0\r\nx-ratelimit-reset: {reset}\r\n"));
-        assert_eq!(Http::new().unwrap().get_api(&url, None).unwrap(), Fetched::RateLimited { reset: Some(reset) });
+        assert_eq!(Http::new().unwrap().get_api(&url, None).unwrap(), Fetched::RateLimited { reset: Some(reset), route: None });
     }
 
     #[test]

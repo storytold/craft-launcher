@@ -17,14 +17,16 @@ pub const INVALID: &str = "Use the accelerator's address, like https://gh-proxy.
 ///
 /// The prefix is glued in front of URLs this module builds, so anything that could re-point it is
 /// refused rather than escaped: a query, a fragment, credentials, a percent-escape or a `.`/`..`
-/// segment. The result always ends in `/`.
+/// segment. HTTPS only: plain HTTP would let anything on the path serve the release list and the
+/// checksums that verify the archives they name, and the Nightly transport refuses it anyway. The
+/// result always ends in `/`.
 pub fn normalize(input: &str) -> Result<Option<String>, &'static str> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return Ok(None);
     }
     let Some((scheme, rest)) = trimmed.split_once("://") else { return Err(INVALID) };
-    if scheme != "http" && scheme != "https" {
+    if scheme != "https" {
         return Err(INVALID);
     }
     if rest.is_empty()
@@ -53,9 +55,12 @@ pub fn normalize(input: &str) -> Result<Option<String>, &'static str> {
 }
 
 /// `url` as the accelerator serves it, or `None` when this isn't a GitHub URL it would carry.
+///
+/// A prefix that isn't an HTTPS address carries nothing: [`normalize`] refuses one, and this
+/// second refusal keeps a caller that set the prefix some other way from routing a release list
+/// (and the checksums that verify what it names) over plain HTTP.
 pub fn rewrite(prefix: &str, url: &str) -> Option<String> {
-    // No prefix is no accelerator: the request goes where it already points.
-    if prefix.is_empty() {
+    if !prefix.starts_with("https://") {
         return None;
     }
     let rest = url.strip_prefix("https://")?;
@@ -87,6 +92,9 @@ mod tests {
         for bad in [
             "gh-proxy.org",
             "ftp://gh-proxy.org",
+            // Plain HTTP could serve a release list and the checksums that verify it.
+            "http://gh-proxy.org",
+            "http://gh-proxy.org:8080",
             "https://",
             "https://gh-proxy.org/?x=1",
             "https://gh-proxy.org/#frag",
@@ -131,6 +139,9 @@ mod tests {
         // Everything that isn't GitHub's stays where it is.
         assert_eq!(rewrite(PREFIX, "https://getartcraft.com/launcher-catalog.toml"), None);
         assert_eq!(rewrite(PREFIX, "http://127.0.0.1:8787/release_info.json"), None);
+        // A prefix that isn't HTTPS carries nothing, however it got set.
+        assert_eq!(rewrite("http://gh-proxy.org/", release), None);
+        assert_eq!(rewrite("", release), None);
         // A host that merely starts with github.com isn't GitHub.
         assert_eq!(rewrite(PREFIX, "https://github.com.evil.example/x"), None);
         assert_eq!(
