@@ -2,8 +2,11 @@
 
 use std::sync::Arc;
 
+#[cfg(any(target_arch = "wasm32", test))]
 use egui::epaint::text::VariationCoords;
-use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, FontTweak, Stroke, TextStyle, Visuals};
+use egui::{Color32, CornerRadius, FontData, FontFamily, FontId, Stroke, TextStyle, Visuals};
+#[cfg(any(target_arch = "wasm32", test))]
+use egui::{FontDefinitions, FontTweak};
 use serde::{Deserialize, Serialize};
 
 use crate::i18n::Lang;
@@ -375,18 +378,20 @@ pub fn mono_bold() -> FontFamily {
 /// `cjk`: the CJK language to draw, whose system font is added behind everything else, or `None`
 /// for a language that needs no CJK font.
 pub fn install_fonts(ctx: &egui::Context, cjk: Option<Lang>) {
-    let mut definitions = font_definitions(cjk);
     let pct = ctx.data(|d| d.get_temp::<u16>(egui::Id::unique("launcher-text-size"))).unwrap_or(100);
-    if pct != 100 {
-        for font in definitions.font_data.values_mut() {
-            Arc::make_mut(font).tweak.scale *= f32::from(pct) / 100.0;
-        }
-    }
-    // The craft-ui runtime keeps its own record of the fonts.
+    let scale = f32::from(pct) / 100.0;
     #[cfg(not(target_arch = "wasm32"))]
-    craft_ui::fonts::load(ctx, definitions);
+    crate::ui_fonts::install(ctx, scale, cjk);
     #[cfg(target_arch = "wasm32")]
-    ctx.set_fonts(definitions);
+    {
+        let mut definitions = font_definitions(cjk);
+        if pct != 100 {
+            for font in definitions.font_data.values_mut() {
+                Arc::make_mut(font).tweak.scale *= scale;
+            }
+        }
+        ctx.set_fonts(definitions);
+    }
 }
 
 /// The font stack both the native and the web app use.
@@ -397,6 +402,7 @@ pub fn install_fonts(ctx: &egui::Context, cjk: Option<Lang>) {
 /// [`crate::widgets::Glyph`]s rather than font glyphs. The one optional extra is a system CJK face,
 /// added only when the desktop selected a CJK language; neither a CJK face nor a system-font
 /// provider is bundled.
+#[cfg(any(target_arch = "wasm32", test))]
 fn font_definitions(cjk: Option<Lang>) -> FontDefinitions {
     const FIGTREE: &[u8] = include_bytes!("../../../assets/fonts/Figtree-Variable.ttf");
     let mut fonts = FontDefinitions::default();
