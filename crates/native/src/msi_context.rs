@@ -31,17 +31,37 @@ pub(crate) fn update_scope(
     if !is_msi {
         return Ok(None);
     }
-    let code = product_code.filter(|code| valid_product_code(code)).ok_or(UNKNOWN_CONTEXT)?;
+    resolve_scope(product_code, probe, record_scope).map(Some).map_err(|error| match error {
+        ProbeError::Conflicting => CONFLICTING_CONTEXT.into(),
+        _ => UNKNOWN_CONTEXT.into(),
+    })
+}
+
+/// Removal needs a single context so a quiet command cannot choose a different copy.
+#[cfg(windows)]
+pub(crate) fn removal_scope(product_code: &str, record_scope: impl FnOnce(&str) -> Option<MsiScope>) -> Result<MsiScope, String> {
+    resolve_scope(Some(product_code), probe, record_scope).map_err(|error| match error {
+        ProbeError::Conflicting => {
+            "Windows reports this app installed for both your account and everyone. Use the app's setup program to remove the intended copy.".into()
+        }
+        _ => "Windows could not confirm this copy's installer registration. Try removing the app from Settings > Apps > Installed apps.".into(),
+    })
+}
+
+fn resolve_scope(
+    product_code: Option<&str>,
+    probe: impl FnOnce(&str) -> Result<MsiScope, ProbeError>,
+    record_scope: impl FnOnce(&str) -> Option<MsiScope>,
+) -> Result<MsiScope, ProbeError> {
+    let code = product_code.filter(|code| valid_product_code(code)).ok_or(ProbeError::Unknown)?;
     match probe(code) {
-        Ok(scope) => Ok(Some(scope)),
-        Err(ProbeError::Conflicting) => Err(CONFLICTING_CONTEXT.into()),
-        Err(ProbeError::Unknown) => Err(UNKNOWN_CONTEXT.into()),
         Err(ProbeError::Unavailable(reason)) => {
             log::warn!("Windows Installer context lookup for {code} could not run: {reason}");
-            let scope = record_scope(code).ok_or(UNKNOWN_CONTEXT)?;
+            let scope = record_scope(code).ok_or(ProbeError::Unknown)?;
             log::info!("{code}: keeping the {scope:?} context of its uninstall record");
-            Ok(Some(scope))
+            Ok(scope)
         }
+        result => result,
     }
 }
 
