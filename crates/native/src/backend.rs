@@ -3572,7 +3572,7 @@ impl Backend for NativeBackend {
         if saves.submit(crate::extension_cache::path(&self.paths), bytes)
             && std::thread::Builder::new().name("extension-cache".into()).spawn(|| saves.write_all()).is_err()
         {
-            // A thread that cannot start only costs the copy; the next first page saves again.
+            // A thread that cannot start only costs the copy; the next whole catalog saves again.
             saves.give_up();
         }
     }

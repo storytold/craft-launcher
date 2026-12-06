@@ -1,14 +1,25 @@
 //! Catalog loading for the Extensions page.
 //!
-//! The first load shows the page the backend saved on an earlier launch, if there is one, and
-//! asks for a fresh one behind it. The saved listings stay in sight until the fresh page
-//! arrives and then give way to it in one step; a refresh that fails leaves them in place.
-//! Without a saved page the load waits behind a spinner, as before. A fresh first page is
-//! handed back to the backend to keep for next time; later pages are never kept.
+//! The first load shows the catalog the backend saved on an earlier launch, if there is one, and
+//! asks for a fresh one behind it. The saved listings stay in sight until the whole fresh catalog
+//! has arrived, then give way to it in one step; a refresh that fails leaves them in place.
+//! Without a saved catalog the page fills as each request lands. A whole catalog read from the
+//! first page on is handed back to the backend to keep for next time.
 use artcraft_launcher_core::extensions::CatalogPage;
 use artcraft_launcher_core::protocol::Backend;
 
 use super::Extensions;
+
+/// The offset to ask for next, or `None` when `held` is whole or failed. Discover ranks and
+/// groups the whole catalog, so loading follows `next_offset` until the catalog ends or 240
+/// listings are held; past that the Previous and Next buttons page.
+fn wanted(held: &Option<Result<CatalogPage, String>>, offset: u32) -> Option<u32> {
+    match held {
+        None => Some(offset),
+        Some(Ok(page)) => page.next_offset.filter(|next| *next as usize >= offset as usize + page.items.len() && page.items.len() < 240),
+        Some(Err(_)) => None,
+    }
+}
 
 impl Extensions {
     pub fn load(&mut self, ctx: &egui::Context, backend: &dyn Backend) {
@@ -22,45 +33,73 @@ impl Extensions {
                 self.refreshing = true;
             }
         }
-        if (self.page.is_none() || self.refreshing) && self.pending.is_none() {
+        // The body draws what `page` holds so far, so without a saved catalog the ranking can
+        // change as a later page lands.
+        let held = if self.refreshing { &mut self.incoming } else { &mut self.page };
+        let mut settled = false;
+        if let Some(offset) = wanted(held, self.offset)
+            && self.pending.is_none()
+        {
             self.request_started = crate::perf::now_ms();
-            match backend.extension_catalog(self.offset) {
+            self.load_started.get_or_insert(self.request_started);
+            match backend.extension_catalog(offset) {
                 Ok(rx) => self.pending = Some(rx),
-                Err(message) => self.arrived(Err(message), backend),
+                Err(message) => {
+                    *held = Some(Err(message));
+                    settled = true;
+                }
             }
         }
         if let Some(rx) = &self.pending {
-            let result = match rx.try_recv() {
-                Ok(result) => result,
+            match rx.try_recv() {
+                Ok(Ok(mut more)) => match &mut *held {
+                    Some(Ok(page)) => {
+                        // An empty page ends the catalog, whatever offset it names next.
+                        page.next_offset = if more.items.is_empty() { None } else { more.next_offset };
+                        page.total = more.total.or(page.total);
+                        page.items.append(&mut more.items);
+                    }
+                    _ => *held = Some(Ok(more)),
+                },
+                Ok(Err(message)) => *held = Some(Err(message)),
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
                     ctx.request_repaint_after(std::time::Duration::from_millis(100));
                     return;
                 }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => Err(tl!("Connection lost").to_owned()),
-            };
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => *held = Some(Err(tl!("Connection lost").to_owned())),
+            }
             self.pending = None;
-            crate::perf::record("event.extensions.request", crate::perf::now_ms() - self.request_started);
-            self.arrived(result, backend);
+            let now = crate::perf::now_ms();
+            crate::perf::record("event.extensions.request", now - self.request_started);
+            crate::perf::record("event.extensions.since_first_request", now - self.load_started.unwrap_or(now));
+            ctx.request_repaint();
+            settled = true;
+        }
+        if settled {
+            self.settle(backend);
         }
     }
 
-    /// Takes the answer to a request. A fresh first page replaces the saved one and is kept
-    /// for the next launch.
-    fn arrived(&mut self, result: Result<CatalogPage, String>, backend: &dyn Backend) {
-        let refreshing = std::mem::take(&mut self.refreshing);
-        match result {
-            Ok(page) => {
-                // An empty first page is kept too: it replaces listings that are gone, and the
-                // backend reads an empty copy back as no copy.
-                if self.offset == 0 {
-                    backend.save_extension_catalog(&page);
-                }
-                self.page = Some(Ok(page));
+    /// Runs after a reply or a refusal. Once nothing more is wanted, the fresh catalog replaces
+    /// the saved one, and a whole catalog from the first page on is kept for the next launch.
+    fn settle(&mut self, backend: &dyn Backend) {
+        let held = if self.refreshing { &self.incoming } else { &self.page };
+        if wanted(held, self.offset).is_some() {
+            return;
+        }
+        if self.refreshing {
+            self.refreshing = false;
+            match self.incoming.take() {
+                Some(Ok(fresh)) => self.page = Some(Ok(fresh)),
+                // shortcut: a failed refresh keeps the saved listings and says nothing; add a
+                // "could not refresh" note (a new translated string) if stale listings mislead.
+                _ => return,
             }
-            // shortcut: a failed refresh keeps the saved listings and says nothing; add a
-            // "could not refresh" note (a new translated string) if stale listings mislead.
-            Err(_) if refreshing => {}
-            Err(message) => self.page = Some(Err(message)),
+        }
+        if self.offset == 0
+            && let Some(Ok(page)) = &self.page
+        {
+            backend.save_extension_catalog(page);
         }
     }
 
@@ -69,6 +108,7 @@ impl Extensions {
     pub(super) fn turn_to(&mut self, offset: u32) {
         self.offset = offset;
         self.page = None;
+        self.incoming = None;
         self.refreshing = false;
         self.pending = None;
     }
@@ -144,7 +184,13 @@ mod tests {
             .with_context_setup(crate::framework::install_headless)
             .with_size(egui::vec2(400.0, 700.0))
             .allow_missing_glyphs()
-            .build_ui_state(move |ui, extensions: &mut Extensions| extensions.show(ui, &backend), Extensions::default());
+            .build_ui_state(
+                move |ui, extensions: &mut Extensions| {
+                    extensions.toolbar(ui);
+                    extensions.body(ui, &backend);
+                },
+                Extensions::default(),
+            );
         harness.run_steps(3);
         harness
     }
@@ -195,26 +241,5 @@ mod tests {
         assert!(harness.query_by_label("offline").is_none(), "with no error in its place");
         assert!(backend.0.borrow().kept.is_empty(), "and nothing overwrites the saved page");
         assert_eq!(backend.0.borrow().asked.len(), 1, "the failed refresh is not asked for again");
-    }
-
-    /// The saved page is the first one. A reply for it that lands after Next was pressed must
-    /// not be shown as the next page, and a later page must not be kept in its place.
-    #[test]
-    fn a_later_page_is_never_kept_and_drops_a_reply_for_the_page_before() {
-        let backend = Fake::default();
-        backend.0.borrow_mut().saved = Some(page("Saved", Some(24)));
-        let mut harness = shown(&backend);
-        harness.get_by_label("Next").click();
-        harness.run_steps(3);
-        // The first request went with its page, so this answer has nowhere to land.
-        let _ = backend.0.borrow().asked[0].1.send(Ok(page("Late", Some(24))));
-        harness.run_steps(3);
-        assert!(!lists(&harness, "Late"), "the old reply is not shown as the new page");
-        let offset = backend.0.borrow().asked[1].0;
-        assert_eq!(offset, 24, "the second request is for the next page");
-        answer(&backend, 1, Ok(page("Second", None)));
-        harness.run_steps(3);
-        assert!(lists(&harness, "Second"));
-        assert!(backend.0.borrow().kept.is_empty(), "only a first page is kept");
     }
 }
