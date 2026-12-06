@@ -156,7 +156,15 @@ impl LauncherUi {
         // The language and the text size are applied where they change, not each frame.
         crate::i18n::set_current(crate::app::drawable_lang(&self.settings.language, self.cjk_font));
         self.apply_text_scale(ui.ctx());
-        match host.clear_download_cache() {
+        // The same guard as Clear cache in Storage: a paused download, or a package that waits to
+        // be installed, still needs its file, and the cleaner only spares files written in the
+        // last minute. The settings are reset either way.
+        let cleared = if self.downloads_in_use() {
+            Err(tl!("Finish or cancel downloads before clearing the cache").to_owned())
+        } else {
+            host.clear_download_cache()
+        };
+        match cleared {
             Ok(()) => self.toast_from_ui(tl!("Settings were reset."), false),
             Err(e) => self.toast_from_ui(fmt(tl!("Settings were reset. The download cache was not cleared: {e}"), &[("e", &e)]), true),
         }
