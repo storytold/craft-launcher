@@ -318,6 +318,35 @@ mod tests {
             assert_eq!(kind, PackageKind::Dmg);
         }
 
+        // Per-arch only suite release (post-universal) with the aarch64 spelling, plus CLI zips and checksums.
+        let split_suite = release(&[
+            "photocraft-0.10.0-macos-aarch64.dmg",
+            "photocraft-0.10.0-macos-x86_64.dmg",
+            "photocraft-cli-0.10.0-macos-aarch64.zip",
+            "photocraft-cli-0.10.0-macos-x86_64.zip",
+            "SHA256SUMS.txt",
+        ]);
+        for (arch, expected) in [(Arch::Arm64, "photocraft-0.10.0-macos-aarch64.dmg"), (Arch::X64, "photocraft-0.10.0-macos-x86_64.dmg")] {
+            let (asset, kind) = pick_asset(&split_suite, &["photocraft"], Platform { os: Os::MacOs, arch }, &[PackageKind::Dmg]).unwrap();
+            assert_eq!(asset.name, expected);
+            assert_eq!(kind, PackageKind::Dmg);
+        }
+
+        // Launcher's own per-arch DMGs.
+        let launcher_bridge = release(&[
+            "artcraft-launcher-0.21.0-macos-universal.dmg",
+            "artcraft-launcher-0.21.0-macos-aarch64.dmg",
+            "artcraft-launcher-0.21.0-macos-x86_64.dmg",
+            "SHA256SUMS.txt",
+        ]);
+        for (arch, expected) in
+            [(Arch::Arm64, "artcraft-launcher-0.21.0-macos-aarch64.dmg"), (Arch::X64, "artcraft-launcher-0.21.0-macos-x86_64.dmg")]
+        {
+            let (asset, kind) = pick_asset(&launcher_bridge, &["artcraft-launcher"], Platform { os: Os::MacOs, arch }, &[PackageKind::Dmg]).unwrap();
+            assert_eq!(asset.name, expected);
+            assert_eq!(kind, PackageKind::Dmg);
+        }
+
         // Legacy macos-arm64 token also outranks universal on Apple Silicon while Intel falls back to universal.
         let arm64_bridge = release(&["photocraft-0.9.0-macos-universal.dmg", "photocraft-0.9.0-macos-arm64.dmg"]);
         assert_eq!(
@@ -331,10 +360,28 @@ mod tests {
             Some("photocraft-0.9.0-macos-universal.dmg")
         );
 
+        // Pin Apple Silicon precedence: aarch64 > arm64 > universal > x86_64.
+        let arm_spelling = release(&["photocraft-0.9.0-macos-arm64.dmg", "photocraft-0.9.0-macos-aarch64.dmg"]);
+        assert_eq!(
+            pick_asset(&arm_spelling, &["photocraft"], Platform { os: Os::MacOs, arch: Arch::Arm64 }, &[PackageKind::Dmg])
+                .map(|(a, _)| a.name.as_str()),
+            Some("photocraft-0.9.0-macos-aarch64.dmg")
+        );
+        let universal_over_intel = release(&["photocraft-0.9.0-macos-x86_64.dmg", "photocraft-0.9.0-macos-universal.dmg"]);
+        assert_eq!(
+            pick_asset(&universal_over_intel, &["photocraft"], Platform { os: Os::MacOs, arch: Arch::Arm64 }, &[PackageKind::Dmg])
+                .map(|(a, _)| a.name.as_str()),
+            Some("photocraft-0.9.0-macos-universal.dmg")
+        );
+        assert_eq!(
+            pick_asset(&universal_over_intel, &["photocraft"], Platform { os: Os::MacOs, arch: Arch::X64 }, &[PackageKind::Dmg])
+                .map(|(a, _)| a.name.as_str()),
+            Some("photocraft-0.9.0-macos-x86_64.dmg")
+        );
+
         // macOS platform labels distinguish Apple Silicon from Intel.
-        assert_ne!(Platform { os: Os::MacOs, arch: Arch::Arm64 }.label(), Platform { os: Os::MacOs, arch: Arch::X64 }.label());
-        assert!(Platform { os: Os::MacOs, arch: Arch::Arm64 }.label().contains(Arch::Arm64.label()));
-        assert!(Platform { os: Os::MacOs, arch: Arch::X64 }.label().contains(Arch::X64.label()));
+        assert_eq!(Platform { os: Os::MacOs, arch: Arch::Arm64 }.label(), "macOS ARM64");
+        assert_eq!(Platform { os: Os::MacOs, arch: Arch::X64 }.label(), "macOS x64");
     }
 
     #[test]
@@ -482,6 +529,12 @@ mod tests {
 
         let x86_64_dmg = parse_asset_name("ArtCraft_0.41.1_x86_64.dmg", &["artcraft"]).unwrap();
         assert_eq!((x86_64_dmg.version.as_str(), x86_64_dmg.token.as_str(), x86_64_dmg.kind), ("0.41.1", "macos-x86_64", PackageKind::Dmg));
+
+        let aarch64_dmg = parse_asset_name("ArtCraft_0.43.0_aarch64.dmg", &["artcraft"]).unwrap();
+        assert_eq!((aarch64_dmg.version.as_str(), aarch64_dmg.token.as_str(), aarch64_dmg.kind), ("0.43.0", "macos-aarch64", PackageKind::Dmg));
+
+        let x64_dmg = parse_asset_name("ArtCraft_0.43.0_x64.dmg", &["artcraft"]).unwrap();
+        assert_eq!((x64_dmg.version.as_str(), x64_dmg.token.as_str(), x64_dmg.kind), ("0.43.0", "macos-x86_64", PackageKind::Dmg));
 
         let msi = parse_asset_name("ArtCraft_0.41.1_x64_en-US.msi", &["artcraft"]).unwrap();
         assert_eq!((msi.version.as_str(), msi.token.as_str(), msi.kind), ("0.41.1", "windows-x64", PackageKind::Msi));
