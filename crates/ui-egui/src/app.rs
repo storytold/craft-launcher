@@ -101,6 +101,8 @@ pub enum Page {
 /// in place of the page, so a timing of the pass must not be named after the page under them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Drawn {
+    /// No content: the pass that waits for a font, or a launcher that has not drawn yet.
+    Nothing,
     Settings,
     Nightly,
     Page(Page),
@@ -446,7 +448,7 @@ impl LauncherUi {
             auto_update_attempted: std::collections::BTreeSet::new(),
             discord_url: artcraft_launcher_core::catalog::DISCORD_URL,
             page: Page::Apps,
-            drawn: Drawn::Page(Page::Apps),
+            drawn: Drawn::Nothing,
             #[cfg(not(target_arch = "wasm32"))]
             fonts: crate::fonts::FontsTab::new(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1243,6 +1245,8 @@ impl LauncherUi {
     pub fn ui(&mut self, ui: &mut egui::Ui, host: &mut dyn Host) {
         let ctx = ui.ctx().clone();
         self.begin_ui_frame(&ctx);
+        // Until a branch below draws content, this pass drew none (the font gate returns early).
+        self.drawn = Drawn::Nothing;
         // The Fonts page's own sheet and prompt read their Escape from the runtime.
         #[cfg(not(target_arch = "wasm32"))]
         if self.page != Page::Fonts || self.nightly.active || self.dialog.is_some() {
@@ -2095,6 +2099,16 @@ mod tests {
         assert_eq!(installs(&sent), 1, "the early return must flush what was already pending: {:?}", sent.borrow());
         frame(&mut launcher, &ctx, 0.25);
         assert_eq!(installs(&sent), 1, "the following pass must not repeat it: {:?}", sent.borrow());
+    }
+
+    #[test]
+    /// The font-gate pass draws no content, so a timing of it is not named after a page.
+    fn the_font_gate_pass_draws_nothing() {
+        let (mut launcher, _sent, ctx) = launcher();
+        frame(&mut launcher, &ctx, 0.0);
+        assert_eq!(launcher.drawn(), Drawn::Nothing, "the gate returns before any content");
+        frame(&mut launcher, &ctx, 0.25);
+        assert_ne!(launcher.drawn(), Drawn::Nothing, "the pass after it draws a page");
     }
 
     #[test]
