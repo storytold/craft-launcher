@@ -864,8 +864,7 @@ impl LauncherUi {
             }
             Some(Hit::Extension(name)) if self.flags.extensions => {
                 self.set_page(Page::Extensions);
-                self.extensions.installed_only = false;
-                self.extensions.filter = name;
+                self.extensions.open_hit(name);
             }
             Some(Hit::Extension(_)) | None => {}
         }
