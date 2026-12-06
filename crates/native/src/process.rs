@@ -163,12 +163,15 @@ pub(crate) fn run_command_bounded(mut cmd: Command, program: &str, timeout: Dura
     Ok(RunOutput { success: status.success(), code: status.code(), status: status.to_string(), stdout: out, stderr: err })
 }
 
+/// The most of a helper's output [`run`] keeps.
+const OUTPUT_LIMIT: usize = 8 << 20;
+
 /// Captures at most 8 MB of a child's pipe and drains the rest on its own thread.
 fn read_all<R: std::io::Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<Vec<u8>> {
     std::thread::spawn(move || {
         let mut out = Vec::new();
         if let Some(mut pipe) = pipe {
-            let _ = std::io::Read::read_to_end(&mut std::io::Read::take(&mut pipe, 8 << 20), &mut out);
+            let _ = std::io::Read::read_to_end(&mut std::io::Read::take(&mut pipe, OUTPUT_LIMIT as u64), &mut out);
             // Keep reading without retaining more output: closing a full pipe early can make a
             // successful helper fail with a broken pipe (SIGPIPE on Unix).
             let _ = std::io::copy(&mut pipe, &mut std::io::sink());
@@ -897,6 +900,7 @@ mod desktop_shortcut_tests {
 }
 
 /// Whether a process started from inside `path` (an exe, an AppImage, or a `.app`) is running.
+/// On macOS and Linux the app's command-line tool doesn't count (see [`runs_from`]).
 pub fn is_running(path: &Path) -> bool {
     if cfg!(windows) {
         let Some(name) = path.file_name().and_then(OsStr::to_str) else { return false };
@@ -907,13 +911,46 @@ pub fn is_running(path: &Path) -> bool {
         run_command(cmd, "tasklist", Duration::from_secs(5)).ok().is_some_and(|out| out.to_ascii_lowercase().contains(&name.to_ascii_lowercase()))
     } else {
         let Some(p) = path.to_str() else { return false };
-        let pattern = pgrep_pattern(p);
-        // pgrep exits 0 when something matches; it never matches itself.
-        if in_sandbox() {
-            capture("flatpak-spawn", &["--host", "pgrep", "-f", "--", &pattern], Duration::from_secs(5)).is_some()
+        // `ps` escapes the bytes its locale can't decode; a UTF-8 locale keeps a non-ASCII path as it is.
+        let ps = ["env", "LC_ALL=C.UTF-8", "ps", "-A", "-ww", "-o", "command="];
+        let commands = if in_sandbox() {
+            capture("flatpak-spawn", &[&["--host"][..], &ps].concat(), Duration::from_secs(5))
         } else {
-            capture("pgrep", &["-f", "--", &pattern], Duration::from_secs(5)).is_some()
-        }
+            capture(ps[0], &ps[1..], Duration::from_secs(5))
+        };
+        // A listing cut at the output limit may have lost the app's line, so it counts as running.
+        commands.is_some_and(|commands| commands.len() >= OUTPUT_LIMIT || commands.lines().any(|command| runs_from(command.trim_start(), p)))
+    }
+}
+
+/// Whether the command line `command` runs a program from `path`: `path` itself, or one inside it.
+/// A process that only names `path` among its arguments (an AI app's wrapper around an MCP
+/// server) doesn't run from it. Nor does the app's command-line tool (`…-cli`): AI apps keep it
+/// running as their MCP server for as long as they are open, and a running program keeps its own
+/// copy while the app is replaced, so it needn't hold an update back (craft-launcher#1511). The
+/// same goes for an app extension (`….appex`, such as a Finder thumbnailer), which macOS starts on
+/// its own whether the app is open or not.
+fn runs_from(command: &str, path: &str) -> bool {
+    let Some(rest) = command.strip_prefix(path) else { return false };
+    if !(rest.is_empty() || rest.starts_with(['/', ' '])) {
+        return false;
+    }
+    // `ps` joins the program and its arguments with spaces, so the program is the longest cut at a
+    // space that names a file. When none does (the bundle was swapped since), only the cuts before
+    // the first option or absolute path can be the program, so an argument (`--cli` later on, a path
+    // ending in `-cli` or inside an `.appex`) never makes a running app look like its CLI.
+    let cuts: Vec<String> = rest.match_indices(' ').map(|(at, _)| &rest[..at]).chain([rest]).map(|cut| format!("{path}{cut}")).collect();
+    // The app binary started as `… --cli` (what a `-cli` wrapper may exec) is the CLI too.
+    let tool = |program: &String| {
+        let args = command[program.len().min(command.len())..].split_whitespace().next();
+        let program = Path::new(program);
+        args == Some("--cli")
+            || program.components().any(|c| c.as_os_str().to_str().is_some_and(|name| name.ends_with(".appex")))
+            || program.file_stem().and_then(OsStr::to_str).is_some_and(|stem| stem.ends_with("-cli"))
+    };
+    match cuts.iter().rfind(|cut| Path::new(cut).is_file()) {
+        Some(program) => !tool(program),
+        None => !cuts.iter().take_while(|cut| !cut[path.len()..].contains(" -") && !cut[path.len()..].contains(" /")).any(tool),
     }
 }
 
@@ -926,18 +963,6 @@ fn windows_system_program(relative: &str) -> Result<PathBuf, String> {
         return Err("Windows provided a non-absolute system folder".into());
     }
     Ok(root.join(relative))
-}
-
-/// Quote the path's metacharacters for pgrep's extended regular expression.
-fn pgrep_pattern(path: &str) -> String {
-    let mut pattern = String::with_capacity(path.len());
-    for c in path.chars() {
-        if matches!(c, '.' | '^' | '$' | '*' | '+' | '?' | '(' | ')' | '[' | ']' | '{' | '}' | '|' | '\\') {
-            pattern.push('\\');
-        }
-        pattern.push(c);
-    }
-    pattern
 }
 
 #[cfg(test)]
@@ -979,12 +1004,16 @@ mod tests {
         assert_eq!(which_in(&path, Some(dir.path()), "missing"), None);
     }
 
+    /// A process whose command line starts with `program` (its `argv[0]`), with `args` at its end.
     struct RunningProbe(Child);
 
     impl RunningProbe {
-        fn start(path: &str) -> Self {
+        fn start(program: &str, args: &[&str]) -> Self {
+            use std::os::unix::process::CommandExt as _;
             let child = command("/bin/sh")
-                .args(["-c", "printf 'ready\\n'; read line", path])
+                .arg0(program)
+                .args(["-c", "printf 'ready\\n'; read line", "sh"])
+                .args(args)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
@@ -1017,9 +1046,77 @@ mod tests {
         ] {
             let actual = format!("{root}/{actual}");
             let requested = format!("{root}/{requested}");
-            let _probe = RunningProbe::start(&actual);
+            let _probe = RunningProbe::start(&format!("{actual}/Contents/MacOS/PhotoCraft"), &[]);
             assert_eq!(is_running(Path::new(&requested)), expected, "{requested}");
         }
+    }
+
+    /// craft-launcher#1511: AI apps keep the app's CLI running as their MCP server, some through a
+    /// wrapper that names it; neither is the app, and neither holds its update back.
+    #[test]
+    fn the_apps_cli_and_a_wrapper_naming_it_are_not_the_app_running() {
+        let root = format!("/tmp/artcraft-launcher-cli-{}", std::process::id());
+        let app = format!("{root}/SolidCraft.app");
+        let cli = format!("{app}/Contents/MacOS/solidcraft-cli");
+        {
+            let _server = RunningProbe::start(&cli, &["mcp"]);
+            let _wrapper = RunningProbe::start(&format!("{root}/wrapper"), &["--", &cli, "mcp"]);
+            assert!(!is_running(Path::new(&app)), "only the CLI and a wrapper naming it run");
+        }
+        let _app = RunningProbe::start(&format!("{app}/Contents/MacOS/SolidCraft"), &[]);
+        assert!(is_running(Path::new(&app)), "the app itself runs");
+    }
+
+    /// The system runs an app's extensions without the app, so they don't hold its update back.
+    #[test]
+    fn an_app_extension_is_not_the_app_running() {
+        let app = format!("/tmp/artcraft-launcher-appex-{}/SolidCraft.app", std::process::id());
+        let thumbnailer = format!("{app}/Contents/PlugIns/SolidCraftThumbnail.appex/Contents/MacOS/solidcraft-thumbnail-extension");
+        assert!(!runs_from(&thumbnailer, &app));
+        assert!(runs_from(&format!("{app}/Contents/MacOS/SolidCraft"), &app), "the app itself runs");
+    }
+
+    /// The app binary started in CLI mode (`SolidCraft --cli mcp`, what an AI app keeps open) is not the app.
+    #[test]
+    fn the_app_binary_in_cli_mode_is_not_the_app_running() {
+        let root = std::env::temp_dir().join(format!("artcraft-launcher-climode-{}", std::process::id()));
+        let app = root.join("SolidCraft.app");
+        let exe = app.join("Contents/MacOS/SolidCraft");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, "").unwrap();
+        let (app, exe) = (app.to_str().unwrap(), exe.to_str().unwrap());
+        let cli_mode = runs_from(&format!("{exe} --cli mcp"), app);
+        let app_runs = runs_from(&format!("{exe} --client-file a"), app);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(!runs_from(&format!("{exe} --cli mcp"), app), "swapped-out bundle, CLI mode");
+        assert!(!cli_mode, "the app binary in CLI mode");
+        assert!(app_runs, "a flag that only starts with --cli is still the app");
+    }
+
+    /// A folder name with a space doesn't cut the program's path short: the CLI there is still the CLI.
+    #[test]
+    fn a_swapped_out_app_with_cli_looking_arguments_is_still_running() {
+        let app = "/tmp/artcraft-launcher-gone/SolidCraft.app";
+        assert!(runs_from(&format!("{app}/Contents/MacOS/SolidCraft --open a --cli"), app), "a later --cli is an argument");
+        assert!(runs_from(&format!("{app}/Contents/MacOS/SolidCraft /tmp/notes-cli"), app), "a path ending in -cli is an argument");
+        assert!(runs_from(&format!("{app}/Contents/MacOS/SolidCraft /tmp/x.appex/y"), app), "an .appex path is an argument");
+        assert!(!runs_from(&format!("{app}/Contents/MacOS/SolidCraft --cli mcp"), app), "the binary in CLI mode is the CLI");
+    }
+
+    #[test]
+    fn a_cli_in_a_folder_with_a_space_is_not_the_app_running() {
+        let root = std::env::temp_dir().join(format!("artcraft-launcher-space-{}", std::process::id()));
+        let app = root.join("SolidCraft.app");
+        let cli = app.join("Contents/Command Line/solidcraft-cli");
+        std::fs::create_dir_all(cli.parent().unwrap()).unwrap();
+        std::fs::write(&cli, "").unwrap();
+        let (app, cli) = (app.to_str().unwrap(), cli.to_str().unwrap());
+        let cli_runs = runs_from(&format!("{cli} mcp --automation-read-root /tmp"), app);
+        let app_runs = runs_from(&format!("{app}/Contents/MacOS/SolidCraft --open a b"), app);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(!runs_from(&format!("{cli} mcp --automation-read-root /tmp"), app), "a CLI swapped out with its bundle is still the CLI");
+        assert!(!cli_runs, "the CLI under a folder with a space");
+        assert!(app_runs, "the app itself runs");
     }
 }
 
