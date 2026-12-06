@@ -839,8 +839,9 @@ fn runs_from(command: &str, path: &str) -> bool {
         return false;
     }
     // `ps` joins the program and its arguments with spaces, so the program is the longest cut at a
-    // space that names a file. When none does (the bundle was swapped since), any cut that is a CLI
-    // or an extension counts.
+    // space that names a file. When none does (the bundle was swapped since), only the cuts before
+    // the first option or absolute path can be the program, so an argument (`--cli` later on, a path
+    // ending in `-cli` or inside an `.appex`) never makes a running app look like its CLI.
     let cuts: Vec<String> = rest.match_indices(' ').map(|(at, _)| &rest[..at]).chain([rest]).map(|cut| format!("{path}{cut}")).collect();
     // The app binary started as `… --cli` (what a `-cli` wrapper may exec) is the CLI too.
     let tool = |program: &String| {
@@ -852,7 +853,7 @@ fn runs_from(command: &str, path: &str) -> bool {
     };
     match cuts.iter().rfind(|cut| Path::new(cut).is_file()) {
         Some(program) => !tool(program),
-        None => !cuts.iter().any(tool),
+        None => !cuts.iter().take_while(|cut| !cut[path.len()..].contains(" -") && !cut[path.len()..].contains(" /")).any(tool),
     }
 }
 
@@ -996,6 +997,15 @@ mod tests {
     }
 
     /// A folder name with a space doesn't cut the program's path short: the CLI there is still the CLI.
+    #[test]
+    fn a_swapped_out_app_with_cli_looking_arguments_is_still_running() {
+        let app = "/tmp/artcraft-launcher-gone/SolidCraft.app";
+        assert!(runs_from(&format!("{app}/Contents/MacOS/SolidCraft --open a --cli"), app), "a later --cli is an argument");
+        assert!(runs_from(&format!("{app}/Contents/MacOS/SolidCraft /tmp/notes-cli"), app), "a path ending in -cli is an argument");
+        assert!(runs_from(&format!("{app}/Contents/MacOS/SolidCraft /tmp/x.appex/y"), app), "an .appex path is an argument");
+        assert!(!runs_from(&format!("{app}/Contents/MacOS/SolidCraft --cli mcp"), app), "the binary in CLI mode is the CLI");
+    }
+
     #[test]
     fn a_cli_in_a_folder_with_a_space_is_not_the_app_running() {
         let root = std::env::temp_dir().join(format!("artcraft-launcher-space-{}", std::process::id()));
