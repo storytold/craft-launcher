@@ -2004,13 +2004,21 @@ pub(crate) mod linux {
     }
 
     /// Whether the app's menu entry runs `program`. After [`integrate`], an entry that still
-    /// runs the copy it was to replace was not written.
-    pub fn entry_runs(app: &CraftApp, program: &Path) -> bool {
+    /// runs the copy it was to replace was not written. No entry, or one that runs something
+    /// else, is `Ok(false)`; an entry that is there and cannot be read is an error, because
+    /// what it runs is not known.
+    pub fn entry_runs(app: &CraftApp, program: &Path) -> std::io::Result<bool> {
+        host_data_dir().map_or(Ok(false), |data| entry_runs_in(&data, app, program))
+    }
+
+    /// [`entry_runs`] in the data folder `data`.
+    pub(crate) fn entry_runs_in(data: &Path, app: &CraftApp, program: &Path) -> std::io::Result<bool> {
         let _entry = crate::desktop_entry::writing();
-        host_data_dir()
-            .and_then(|data| std::fs::read_to_string(desktop_path(&data, app)).ok())
-            .and_then(|text| crate::desktop_entry::exec_program(&text))
-            .is_some_and(|runs| Path::new(&runs) == program)
+        match std::fs::read_to_string(desktop_path(data, app)) {
+            Ok(text) => Ok(crate::desktop_entry::exec_program(&text).is_some_and(|runs| Path::new(&runs) == program)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        }
     }
 
     /// Takes away what [`integrate`] added for the removed AppImage `appimage`.
@@ -4101,6 +4109,25 @@ mod tests {
         std::fs::write(&desktop, "[Desktop Entry]\nExec=/usr/bin/wordcraft\n").unwrap();
         linux::unintegrate_from(&data, app, &new, Some(&rec));
         assert!(desktop.exists());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_menu_entry_that_cannot_be_read_is_told_from_one_that_runs_something_else() {
+        let app = CraftApp::by_id("wordcraft").unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("share");
+        let desktop = data.join("applications/ai.storyteller.wordcraft.desktop");
+        let program = root.path().join("wordcraft-0.3.0-linux-x86_64.AppImage");
+        std::fs::write(&program, b"").unwrap();
+
+        assert!(matches!(linux::entry_runs_in(&data, app, &program), Ok(false)), "no entry runs nothing");
+        linux::integrate_into(&data, app, &program, &[], None);
+        assert!(matches!(linux::entry_runs_in(&data, app, &program), Ok(true)));
+        assert!(matches!(linux::entry_runs_in(&data, app, &root.path().join("another.AppImage")), Ok(false)));
+        // What an entry that is not text runs is not known: that is not "runs something else".
+        std::fs::write(&desktop, b"\xff\xfe\xfd").unwrap();
+        assert!(linux::entry_runs_in(&data, app, &program).is_err());
     }
 
     #[cfg(target_os = "linux")]

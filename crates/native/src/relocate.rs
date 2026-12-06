@@ -152,14 +152,20 @@ pub fn move_install(
         if lands.is_some_and(|lands| crate::desktop_entry::exec_quote(&lands).is_none()) {
             return Err("That folder's name can't be written in a menu entry. Choose another folder.".into());
         }
+        // An entry that cannot be read cannot be checked after the move either.
+        if let Err(e) = crate::install::linux::entry_runs(app, &record.path) {
+            return Err(format!("The app's menu entry couldn't be read ({e}), so the app was left where it is."));
+        }
         let mut integrate = |new: &Path, old: &Path| {
             let files = crate::install::linux::integrate(app, new, &[old.to_path_buf()], Some(record));
             // `integrate` only logs a menu folder it cannot write. An entry that still runs the
             // copy it was to replace was not written, and the move is about to remove that copy.
-            if crate::install::linux::entry_runs(app, old) {
-                return Err("The app's menu entry couldn't be changed, so the app was left where it is.".to_string());
+            // An entry that cannot be read may run it too.
+            match crate::install::linux::entry_runs(app, old) {
+                Ok(false) => Ok(files),
+                Ok(true) => Err("The app's menu entry couldn't be changed, so the app was left where it is.".to_string()),
+                Err(e) => Err(format!("The app's menu entry couldn't be read ({e}), so the app was left where it is.")),
             }
-            Ok(files)
         };
         move_file(record, folder, stop, &mut integrate, commit)
     }
@@ -400,7 +406,9 @@ type Integrate<'a> = dyn FnMut(&Path, &Path) -> Result<Vec<PathBuf>, String> + '
 
 /// Moves a one-file app (an AppImage) into `new_dir`. `integrate(new, old)` writes the menu
 /// entry for the copy at `new` in place of the one at `old` and returns the files it wrote, or
-/// an error when the entry still runs the copy at `old`: the move is then undone.
+/// an error when the entry may still run the copy at `old`: the move is then undone. The undo
+/// asks `integrate(old, new)` first and removes the new copy only when that worked, so the
+/// entry never runs a file this move removed.
 #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
 pub(crate) fn move_file(
     record: &Record,
@@ -448,10 +456,17 @@ pub(crate) fn move_file(
     match switched {
         Ok(moved) => Ok(Moved { record: moved, left_behind: usize::from(std::fs::remove_file(old).is_err()) }),
         Err(error) => {
-            let _ = std::fs::remove_file(&to);
             // The old copy stays in use: whatever was written for the new one names it again.
-            let _ = integrate(old, &to);
-            Err(error)
+            // Only then does the new copy go. An entry that may still run it keeps it.
+            if integrate(old, &to).is_ok() {
+                let _ = std::fs::remove_file(&to);
+                Err(error)
+            } else {
+                Err(format!(
+                    "{error} The app's menu entry couldn't be put back, so the copy at {} was kept: the entry may still open it.",
+                    to.display()
+                ))
+            }
         }
     }
 }
