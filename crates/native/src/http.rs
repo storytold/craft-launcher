@@ -91,6 +91,8 @@ struct TestTransport {
 pub(crate) struct NightlyHttpError {
     pub why: String,
     pub retry_at: Option<i64>,
+    /// The accelerator that gave this refusal, so its wait holds back only that address.
+    pub route: Option<String>,
     /// The launcher's own GitHub budget refused the request: no server was asked, nothing should be
     /// persisted as a failure, and the app keeps its place in the queue.
     pub over_budget: bool,
@@ -481,7 +483,12 @@ impl Http {
             // Not a server backoff: no `retry_at`, so the refusal isn't saved as one and a later
             // check the user asks for still goes to the budget at its own priority (#713).
             log::info!("GitHub budget: nightly discovery held back until {until}");
-            return Err(NightlyHttpError { over_budget: true, why: "The launcher's GitHub budget is spent for now.".into(), retry_at: None });
+            return Err(NightlyHttpError {
+                over_budget: true,
+                why: "The launcher's GitHub budget is spent for now.".into(),
+                retry_at: None,
+                route: None,
+            });
         }
         // The lookup timestamp predates admission/queueing and network I/O. It cannot anchor
         // a server's relative wait. Sample the wall clock only after receiving its response.
@@ -502,11 +509,12 @@ impl Http {
             return (transport.get)(url, max).map_err(|error| NightlyHttpError {
                 why: error.why,
                 retry_at: error.retry_after.map(|wait| receipt_now().saturating_add(wait)),
+                route: prefix.map(str::to_owned),
                 over_budget: false,
             });
         }
         let started = std::time::Instant::now();
-        let failed = |why: String| NightlyHttpError { over_budget: false, why, retry_at: None };
+        let failed = |why: String| NightlyHttpError { over_budget: false, why, retry_at: None, route: None };
         let api = url.starts_with("https://api.github.com/");
         let default = if is_loopback(url) { &self.direct } else { &self.small };
         let routed = self.request_routed(url, prefix, default).map_err(failed)?;
@@ -557,7 +565,12 @@ impl Http {
                     } else {
                         retry.or_else(|| (status == 429).then(|| now.saturating_add(60)))
                     };
-                    return Err(NightlyHttpError { over_budget: false, why: format!("Nightly resource answered HTTP {status}"), retry_at });
+                    return Err(NightlyHttpError {
+                        over_budget: false,
+                        why: format!("Nightly resource answered HTTP {status}"),
+                        retry_at,
+                        route: prefix.map(str::to_owned),
+                    });
                 }
                 status @ (301 | 302 | 303 | 307 | 308) => {
                     // API redirects are refused even without a token. The fixed debug mirror
@@ -663,10 +676,11 @@ impl Http {
         let req = if physical.is_some() { req.config().https_only(true).build() } else { req };
         let resp = req.call().map_err(|e| format!("{UNREACHABLE} {} ({e})", host(url)))?;
         match resp.status().as_u16() {
-            300..=399 => Ok(resp.headers().get("location").and_then(|v| v.to_str().ok()).map(|l| match &prefix {
-                Some(prefix) => strip_prefix(l, prefix),
-                None => l.to_string(),
-            })),
+            300..=399 => Ok(resp
+                .headers()
+                .get("location")
+                .and_then(|v| v.to_str().ok())
+                .map(|l| redirect_location(l, physical.as_deref().unwrap_or(url), prefix.as_deref()))),
             404 => Ok(None),
             s => Err(format!("{} answered HTTP {s}", host(url))),
         }
@@ -1092,6 +1106,20 @@ fn strip_prefix(location: &str, prefix: &str) -> String {
     match location.strip_prefix(prefix) {
         Some(rest) => rest.to_string(),
         None => location.to_string(),
+    }
+}
+
+/// Where a `Location` header points, read as the GitHub URL it stands for.
+///
+/// A relative Location is resolved against `asked`, the address the request actually went to, so a
+/// hop an accelerator reported reads the same as one GitHub gave: callers compare the answer with
+/// `https://github.com/...` to find the release tag. An absolute accelerator location keeps its
+/// prefix taken off, as before.
+fn redirect_location(location: &str, asked: &str, prefix: Option<&str>) -> String {
+    let Ok(resolved) = nightly_redirect(asked, location) else { return location.to_string() };
+    match prefix {
+        Some(prefix) => strip_prefix(&resolved, prefix),
+        None => resolved,
     }
 }
 
@@ -1623,6 +1651,24 @@ pub(crate) mod tests {
         assert_eq!(host("https://api.github.com/repos/storytold/wordcraft"), "api.github.com");
         assert_eq!(host("http://127.0.0.1:8080"), "127.0.0.1:8080");
         assert_eq!(host("not a url"), "not a url");
+    }
+
+    #[test]
+    fn a_redirect_reads_as_the_github_url_it_stands_for() {
+        let asked = "https://gh-proxy.org/https://github.com/storytold/photocraft/releases/latest";
+        let prefix = Some("https://gh-proxy.org/");
+        // A relative hop an accelerator reported resolves against the address actually asked — its
+        // own `/https://github.com/...` path — and the prefix then comes off, so the caller reads
+        // the tag-bearing GitHub URL whichever route answered.
+        assert_eq!(redirect_location("tag/v1.2.3", asked, prefix), "https://github.com/storytold/photocraft/releases/tag/v1.2.3");
+        // An absolute accelerator location keeps working, as does a direct GitHub one.
+        assert_eq!(
+            redirect_location("https://gh-proxy.org/https://github.com/storytold/photocraft/releases/tag/v1.2.3", asked, prefix),
+            "https://github.com/storytold/photocraft/releases/tag/v1.2.3"
+        );
+        let direct = "https://github.com/storytold/photocraft/releases/latest";
+        assert_eq!(redirect_location(direct, direct, None), direct);
+        assert_eq!(redirect_location("tag/v1.2.3", direct, None), "https://github.com/storytold/photocraft/releases/tag/v1.2.3");
     }
 
     #[test]

@@ -293,7 +293,7 @@ fn descriptor_response_observes_opt_out_and_server_retry_before_any_payload() {
             assert!(state.backoff(crate::now()).is_none(), "descriptor backoff does not block the catalog scheduler");
             let key = nightly_lookup::key(app(), backend.platform.unwrap());
             let tag = backend.shared.latest.lock().unwrap()[app().id].tag.clone();
-            assert!(state.record(&key).verification_retry(&tag, crate::now()).is_some());
+            assert!(state.record(&key).verification_retry(&tag, None, crate::now()).is_some());
             assert!(!backend.start_job(app().id, Work::Install(None)), "retry cannot bypass the recorded refusal");
             assert_eq!(requests.lock().unwrap().len(), 1);
         }
@@ -600,7 +600,7 @@ fn review_descriptor_deadline_does_not_block_artcraft_refresh_or_get_cleared_by_
     }));
     assert!(backend.start_job(app().id, Work::Install(None)));
     let key = nightly_lookup::key(app(), backend.platform.unwrap());
-    let deadline = backend.shared.nightly_state.lock().unwrap().record(&key).verification_retry(&release.tag, crate::now()).unwrap();
+    let deadline = backend.shared.nightly_state.lock().unwrap().record(&key).verification_retry(&release.tag, None, crate::now()).unwrap();
     assert!(backend.shared.nightly_state.lock().unwrap().backoff(crate::now()).is_none());
     assert!(backend.shared.events.lock().unwrap().iter().any(|event| matches!(event,
         Event::NightlyStatus { app: id, status } if id == app().id && status.retry_at.is_none() && status.verification_retry_at == Some(deadline))));
@@ -622,9 +622,9 @@ fn review_descriptor_deadline_does_not_block_artcraft_refresh_or_get_cleared_by_
     let record = backend.shared.nightly_state.lock().unwrap().record(&key);
     assert!(record.complete);
     assert!(selected_nightly(other, &backend.shared, backend.platform.unwrap()).is_ok(), "another app remains eligible during the descriptor hold");
-    assert!(record.status(true).retry_at.is_none());
-    assert_eq!(record.status(true).verification_retry_at, Some(deadline));
-    assert_eq!(record.verification_retry(&release.tag, crate::now()), Some(deadline));
+    assert!(record.status(true, None).retry_at.is_none());
+    assert_eq!(record.status(true, None).verification_retry_at, Some(deadline));
+    assert_eq!(record.verification_retry(&release.tag, None, crate::now()), Some(deadline));
     assert!(backend.nightly_apps().iter().any(|other| other.id != app().id
         && backend.shared.nightly_state.lock().unwrap().record(&nightly_lookup::key(other, backend.platform.unwrap())).attempted_at.is_some()));
     *backend.shared.nightly_state.lock().unwrap() = nightly_lookup::State::load(&backend.paths);
@@ -640,7 +640,7 @@ fn review_descriptor_deadline_does_not_block_artcraft_refresh_or_get_cleared_by_
     backend.check(true);
     assert_catalog_only(&requests, "catalog refresh during descriptor backoff");
     assert_eq!(requests.lock().unwrap().len(), 2);
-    assert_eq!(backend.shared.nightly_state.lock().unwrap().record(&key).verification_retry(&release.tag, crate::now()), Some(deadline));
+    assert_eq!(backend.shared.nightly_state.lock().unwrap().record(&key).verification_retry(&release.tag, None, crate::now()), Some(deadline));
 }
 
 #[cfg(unix)]
@@ -716,7 +716,7 @@ fn review_legacy_github_hold_allows_manual_and_scheduled_catalog_after_load_or_r
             assert_catalog_only(&requests, &format!("legacy upgrade repair={repair} manual={manual}"));
             let record = backend.shared.nightly_state.lock().unwrap().record(&nightly_lookup::key(app(), backend.platform.unwrap()));
             assert_eq!(record.attempted_at, Some(now), "the recent legacy app must join the activation refresh, including after repaired reread");
-            assert!(record.status(false).retry_at.is_none());
+            assert!(record.status(false, None).retry_at.is_none());
         }
     }
 }
@@ -962,7 +962,7 @@ fn review_followup_verification_wait_is_a_time_hold_not_package_ineligibility() 
         }));
     assert!(backend.start_job(app().id, Work::Install(None)));
     let key = nightly_lookup::key(app(), backend.platform.unwrap());
-    let deadline = backend.shared.nightly_state.lock().unwrap().record(&key).verification_retry(&release.tag, crate::now()).unwrap();
+    let deadline = backend.shared.nightly_state.lock().unwrap().record(&key).verification_retry(&release.tag, None, crate::now()).unwrap();
     backend.poll();
     // Refresh re-lists the same exact build while its descriptor wait is still active.
     selection(&backend, 20);

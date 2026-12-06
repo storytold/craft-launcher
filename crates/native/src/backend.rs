@@ -1033,6 +1033,7 @@ impl NativeBackend {
                         over_budget: false,
                         why: "The signed Developer Builds catalog is unavailable or has no current candidate. Refresh before installing; retained copies can still be opened.".into(),
                         retry_at: None,
+                        route: None,
                     })
                 };
                 match start_nightly_lookup(&shared, &key, generation, now, held, &outcome) {
@@ -1773,6 +1774,7 @@ fn publish_nightly_result(
             over_budget: false,
             why: "The signed catalog omission expired before publication.".into(),
             retry_at: None,
+            route: None,
         });
     }
     #[cfg(test)]
@@ -1783,6 +1785,7 @@ fn publish_nightly_result(
                 over_budget: false,
                 why: "Nightly discovery would regress the previous verified SemVer selection; it was kept stale.".into(),
                 retry_at: None,
+                route: None,
             });
         }
     }
@@ -1798,6 +1801,7 @@ fn publish_nightly_result(
                 over_budget: false,
                 why: format!("Could not persist Nightly result metadata: {error}"),
                 retry_at: state.record(&key).retry_at,
+                route: state.record(&key).retry_route,
             });
             state.record(&key)
         }
@@ -1974,6 +1978,7 @@ fn run_nightly_install(
             why: "The selected build has no verified separate-profile package for this platform. Refresh before installing.".into(),
             retry_at: None,
             over_budget: false,
+            route: None,
         })
     });
     let verified = match result {
@@ -2635,7 +2640,7 @@ fn nightly_status_with_state(
     });
     // A recovered listing contradicts an older absence until its persisted result is reconciled.
     let source_fresh = listing.map_or(record.no_compatible_build(), |(fresh, ..)| fresh);
-    let mut status = record.status(enabled && state.fresh(&key, now) && source_fresh);
+    let mut status = record.status(enabled && state.fresh(&key, now) && source_fresh, state.route());
     if let Some((_, from, until)) = listing {
         // Both signed bounds, apart from the check time: a clock before the reconciliation is
         // not current either, as Native admission agrees.
@@ -3720,6 +3725,13 @@ impl Backend for NativeBackend {
                 if let Some(http) = &self.http {
                     http.set_github_mirror(Some(options.github_mirror.clone()).filter(|m| !m.is_empty()));
                 }
+                // Nightly holds follow the address that gave them: another route is another answer
+                // to ask for, and switching back restores the wait it left behind.
+                self.shared
+                    .nightly_state
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .set_route(Some(options.github_mirror.clone()).filter(|m| !m.is_empty()));
                 let changed_pre = {
                     let mut o = self.shared.options.lock().unwrap_or_else(PoisonError::into_inner);
                     let changed = o.prereleases != options.prereleases
@@ -6347,7 +6359,9 @@ fn nightly_selection_impl(
     if state.record(&crate::nightly_lookup::key(app, platform)).tag.as_deref() != Some(listing.release.tag.as_str()) {
         return Err("The cached Developer Build does not match the last catalog check. Refresh before installing.".into());
     }
-    if enforce_retry && state.record(&crate::nightly_lookup::key(app, platform)).verification_retry(&listing.release.tag, crate::now()).is_some() {
+    if enforce_retry
+        && state.record(&crate::nightly_lookup::key(app, platform)).verification_retry(&listing.release.tag, state.route(), crate::now()).is_some()
+    {
         return Err(
             "Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait."
                 .into(),

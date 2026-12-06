@@ -79,14 +79,14 @@ struct Budget<'a> {
 }
 
 fn failure(why: impl Into<String>) -> NightlyHttpError {
-    NightlyHttpError { over_budget: false, why: why.into(), retry_at: None }
+    NightlyHttpError { over_budget: false, why: why.into(), retry_at: None, route: None }
 }
 
 /// The launcher's own limit stopped this app before it made a request: the GitHub budget, or a
 /// deadline earlier apps in the sweep had already used up. It is not a failure of this app, so the
 /// sweep defers it and the apps behind it instead of costing them their queue position.
 fn withheld(why: &str) -> NightlyHttpError {
-    NightlyHttpError { over_budget: true, why: why.into(), retry_at: None }
+    NightlyHttpError { over_budget: true, why: why.into(), retry_at: None, route: None }
 }
 
 impl Budget<'_> {
@@ -309,6 +309,9 @@ pub(crate) struct Record {
     pub attempted_at: Option<i64>,
     pub verified_at: Option<i64>,
     pub retry_at: Option<i64>,
+    /// The route `retry_at` was given by, so a refusal only holds back the address that gave it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_route: Option<String>,
     /// Descriptor backoff is bound to one exact release, not the ArtCraft catalog scheduler.
     pub verification: Option<VerificationRetry>,
     /// A bounded display identity only, never an install token or cached release.
@@ -322,24 +325,42 @@ pub(crate) struct Record {
 pub(crate) struct VerificationRetry {
     tag: String,
     until: i64,
+    /// The route that refused this exact build: switching address is another answer to ask for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    route: Option<String>,
 }
 
 impl Record {
-    pub(crate) fn verification_retry(&self, tag: &str, now: i64) -> Option<i64> {
-        self.verification.as_ref().filter(|retry| retry.tag == tag && retry.until > now).map(|retry| retry.until)
+    pub(crate) fn verification_retry(&self, tag: &str, route: Option<&str>, now: i64) -> Option<i64> {
+        self.verification.as_ref().filter(|retry| retry.tag == tag && retry.until > now && retry.route.as_deref() == route).map(|retry| retry.until)
+    }
+
+    /// Until when this record's server backoff holds back `route`, if it holds it at all.
+    fn hold(&self, route: Option<&str>, now: i64) -> Option<i64> {
+        self.retry_at.filter(|at| *at > now && self.retry_route.as_deref() == route)
+    }
+
+    /// Whether a server's refusal is still recorded against `route`, deadline or not. A record
+    /// holding for another address is one this address has never been told about.
+    fn held(&self, route: Option<&str>) -> bool {
+        self.retry_at.is_some() && self.retry_route.as_deref() == route
     }
 
     pub(crate) fn no_compatible_build(&self) -> bool {
         self.complete && self.tag.is_none() && self.message.is_none() && self.retry_at.is_none()
     }
 
-    pub(crate) fn status(&self, fresh: bool) -> NightlyStatus {
+    pub(crate) fn status(&self, fresh: bool, route: Option<&str>) -> NightlyStatus {
         let lifetime = if self.tag.is_none() { 2 * 60 * 60 } else { EVERY };
         NightlyStatus {
             attempted_at: self.attempted_at,
             verified_at: self.verified_at,
             retry_at: self.retry_at,
-            verification_retry_at: self.verification.as_ref().filter(|retry| self.tag.as_ref() == Some(&retry.tag)).map(|retry| retry.until),
+            verification_retry_at: self
+                .verification
+                .as_ref()
+                .filter(|retry| self.tag.as_ref() == Some(&retry.tag) && retry.route.as_deref() == route)
+                .map(|retry| retry.until),
             valid_from: None,
             valid_until: self.verified_at.map(|at| at.saturating_add(lifetime - 1)),
             stale: !fresh,
@@ -351,8 +372,8 @@ impl Record {
     /// status's `valid_until`). An offer or omission that expired after the last attempt is
     /// revalidated rather than waiting out the cadence; one attempt after expiry ends that. It
     /// never shortens the manual coalescing window, so two sweeps are never a minute apart.
-    fn due(&self, now: i64, manual: bool, installed: bool, expires: Option<i64>) -> bool {
-        if self.retry_at.is_some_and(|at| now < at) {
+    fn due(&self, route: Option<&str>, now: i64, manual: bool, installed: bool, expires: Option<i64>) -> bool {
+        if self.hold(route, now).is_some() {
             return false;
         }
         if expires.is_some_and(|until| now > until && self.attempted_at.is_none_or(|at| at <= until && now.saturating_sub(at) >= MANUAL_COALESCE)) {
@@ -392,6 +413,10 @@ pub(crate) struct State {
     /// key the GitHub budget refused goes back to those values, so it keeps its place in the queue
     /// instead of waiting out a full cadence for a request that was never made.
     deferred_from: BTreeMap<String, (Option<i64>, bool)>,
+    /// The accelerator every request in this state goes through, as the backend last set it. A
+    /// server's refusal only holds back the address that gave it, so holds are read against this:
+    /// switching accelerator is another answer to ask for, and switching back restores its hold.
+    route: Option<String>,
 }
 
 pub(crate) fn key(app: &CraftApp, platform: Platform) -> String {
@@ -400,6 +425,16 @@ pub(crate) fn key(app: &CraftApp, platform: Platform) -> String {
 }
 
 impl State {
+    /// The accelerator this state asks through; `None` is GitHub directly.
+    pub(crate) fn route(&self) -> Option<&str> {
+        self.route.as_deref()
+    }
+
+    /// Follows a changed accelerator setting. Holds stay, each keyed by the route that gave it.
+    pub(crate) fn set_route(&mut self, route: Option<String>) {
+        self.route = route;
+    }
+
     fn read_metadata(paths: &Paths) -> Result<Option<Metadata>, String> {
         crate::nightly_profile::validate_paths(paths)?;
         match std::fs::symlink_metadata(paths.nightly_checks()) {
@@ -551,7 +586,8 @@ impl State {
             .iter()
             .filter(|key| {
                 let record = self.record(key);
-                (self.startup && record.retry_at.is_none()) || record.due(now, manual, installed.contains(*key), expiries.get(*key).copied())
+                (self.startup && !record.held(self.route()))
+                    || record.due(self.route(), now, manual, installed.contains(*key), expiries.get(*key).copied())
             })
             .collect();
         due.sort_by_key(|key| {
@@ -616,7 +652,8 @@ impl State {
     }
 
     pub(crate) fn backoff(&self, now: i64) -> Option<i64> {
-        self.records.values().filter_map(|record| record.retry_at).filter(|at| *at > now).max()
+        let route = self.route();
+        self.records.values().filter_map(|record| record.hold(route, now)).max()
     }
 
     pub(crate) fn finish(&mut self) {
@@ -665,6 +702,7 @@ impl State {
                         over_budget: false,
                         why: format!("Could not persist Nightly result metadata: {error}"),
                         retry_at: record.retry_at,
+                        route: record.retry_route.clone(),
                     }),
                 );
                 return Err(error);
@@ -674,6 +712,8 @@ impl State {
     }
 
     pub(crate) fn outcome(&mut self, key: &str, now: i64, outcome: &Outcome) -> Record {
+        // Every hold this records belongs to the address this sweep is asking through.
+        let route = self.route.clone();
         let record = self.records.entry(key.into()).or_default();
         match outcome {
             Outcome::Listed(listing) => {
@@ -700,9 +740,11 @@ impl State {
             }
             Outcome::VerificationFailed { tag, error } => {
                 let server_wait = error.retry_at.filter(|at| *at > now);
-                let until = record.verification_retry(tag, now).into_iter().chain(server_wait).max();
+                let until = record.verification_retry(tag, route.as_deref(), now).into_iter().chain(server_wait).max();
                 if let Some(until) = until {
-                    record.verification = Some(VerificationRetry { tag: tag.clone(), until });
+                    // The refusal's own route wins: it is the address that actually answered.
+                    let refused_by = error.route.clone().or_else(|| route.clone());
+                    record.verification = Some(VerificationRetry { tag: tag.clone(), until, route: refused_by });
                 }
                 // A server's Retry-After on this exact recorded build is a time hold, not evidence
                 // against its signed listing: the listing stays current and the hold is published
@@ -723,7 +765,16 @@ impl State {
             }
             Outcome::Indeterminate(error) => {
                 record.message = Some(error.why.chars().take(120).collect());
-                record.retry_at = record.retry_at.into_iter().chain(error.retry_at).filter(|at| *at > now).max();
+                // The hold carries the route that gave it: a wait another address asked for is not
+                // this one's. The later of this route's existing hold and the new refusal wins.
+                let mut hold = record.hold(route.as_deref(), now).map(|at| (at, route.clone()));
+                if let Some(at) = error.retry_at.filter(|at| *at > now)
+                    && hold.as_ref().is_none_or(|(kept, _)| at > *kept)
+                {
+                    hold = Some((at, error.route.clone().or_else(|| route.clone())));
+                }
+                record.retry_at = hold.as_ref().map(|(at, _)| *at);
+                record.retry_route = hold.and_then(|(_, route)| route);
                 record.complete = false;
             }
         }
