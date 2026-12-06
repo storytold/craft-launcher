@@ -21,6 +21,10 @@ const LINK_CLSID: [u8; 16] = [0x01, 0x14, 0x02, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0,
 const FLAGS_AT: usize = 0x14;
 const ICON_INDEX_AT: usize = 0x38;
 
+/// How the window opens (1 is a normal window), and the hotkey after it.
+const SHOW_AT: usize = 0x3C;
+const HOTKEY_AT: usize = 0x40;
+const SHOW_NORMAL: u32 = 1;
 const HAS_ID_LIST: u32 = 0x1;
 const HAS_LINK_INFO: u32 = 0x2;
 /// The five strings after the target, in file order: name, relative path, working folder,
@@ -135,9 +139,41 @@ fn info_target(info: &[u8]) -> Option<String> {
     Some(base + &suffix)
 }
 
+/// The path a target id list spells, when the list is in the plain form the launcher's writer
+/// makes: This PC, a drive, then one item for each folder and the file, each with an ASCII
+/// name. `None` for a list in any other form: its target cannot be told from here.
+fn id_list_target(bytes: &[u8], layout: &Layout) -> Option<String> {
+    if layout.flags & HAS_ID_LIST == 0 {
+        return None;
+    }
+    let list = bytes.get(HEADER + 2..HEADER + 2 + usize::from(u16_at(bytes, HEADER)?))?;
+    let text = |item: &[u8], from: usize| {
+        let rest = item.get(from..)?;
+        ansi(&rest[..rest.iter().position(|byte| *byte == 0)?]).filter(|name| !name.is_empty())
+    };
+    let (mut at, mut parts) = (0, Vec::new());
+    for index in 0.. {
+        let size = usize::from(u16_at(list, at)?);
+        if size == 0 {
+            break;
+        }
+        let item = list.get(at..at.checked_add(size)?)?;
+        match (index, *item.get(2)?) {
+            (0, 0x1F) => {}
+            (1, 0x2F) => parts.push(text(item, 3)?.trim_end_matches('\\').to_string()),
+            // A folder or a file: the name follows the size, date and attributes.
+            (2.., 0x31 | 0x32) => parts.push(text(item, 14)?),
+            _ => return None,
+        }
+        at += size;
+    }
+    (parts.len() >= 2).then(|| parts.join("\\"))
+}
+
 /// The file the link in `bytes` opens, when the link says so itself: its LinkInfo path, or, for
 /// a link in the shape the launcher writes (no LinkInfo, the program as `./name` beside its
-/// working folder), that folder and name. Any other link is `None`.
+/// working folder), that folder and name. Windows opens such a link through its target id list,
+/// not its working folder, so the list must spell the same file. Any other link is `None`.
 pub fn target(bytes: &[u8]) -> Option<String> {
     let layout = layout(bytes)?;
     if let Some(info) = &layout.link_info {
@@ -146,8 +182,11 @@ pub fn target(bytes: &[u8]) -> Option<String> {
     let folder = string(bytes, &layout, WORKING_DIR)?;
     let relative = string(bytes, &layout, RELATIVE_PATH)?;
     let name = relative.strip_prefix("./").or_else(|| relative.strip_prefix(".\\"))?;
-    let plain = !name.is_empty() && !name.contains(['\\', '/']) && !folder.is_empty();
-    plain.then(|| format!("{}\\{name}", folder.trim_end_matches(['\\', '/'])))
+    if name.is_empty() || name.contains(['\\', '/']) || folder.is_empty() {
+        return None;
+    }
+    let beside = format!("{}\\{name}", folder.trim_end_matches(['\\', '/']));
+    id_list_target(bytes, &layout).is_some_and(|listed| same_path(&listed, &beside)).then_some(beside)
 }
 
 /// Whether two Windows paths are the same text, apart from ASCII case, the separator used and a
@@ -167,11 +206,13 @@ pub fn rewritable(bytes: &[u8], exe: &Path) -> bool {
 
 /// Whether the link in `bytes` is one the launcher made for the app at `exe` and nobody has set
 /// up since: it has no LinkInfo (Windows adds one when a person saves the link's properties),
-/// no comment and no arguments, and opens `exe` from its own folder.
+/// no comment, no arguments, no hotkey and a normal window, and opens `exe` from its own folder.
+/// A link that is made again loses all of those, so one that has any is not made again.
 pub fn launcher_made(bytes: &[u8], exe: &Path) -> bool {
     let bare =
         layout(bytes).is_some_and(|layout| layout.link_info.is_none() && layout.strings[NAME].is_none() && layout.strings[ARGUMENTS].is_none());
-    bare && rewritable(bytes, exe)
+    let plain_launch = u32_at(bytes, SHOW_AT) == Some(SHOW_NORMAL) && u16_at(bytes, HOTKEY_AT) == Some(0);
+    bare && plain_launch && rewritable(bytes, exe)
 }
 
 /// The icon file the link in `bytes` names, if it names one.
@@ -222,6 +263,8 @@ pub(crate) mod testing {
     pub(crate) struct Parts<'a> {
         /// The LinkInfo path, or `None` for a link with no LinkInfo.
         pub target: Option<&'a str>,
+        /// The path the target id list spells, or `None` for a list with no items.
+        pub listed: Option<&'a str>,
         /// Also store the LinkInfo path as UTF-16, as Windows does for a path that needs it.
         pub wide_target: bool,
         pub strings: [Option<&'a str>; 5],
@@ -261,10 +304,32 @@ pub(crate) mod testing {
         info
     }
 
+    /// The id list for `path` in the form the launcher's writer makes, or one with no items.
+    fn id_list(path: Option<&str>) -> Vec<u8> {
+        let mut items: Vec<Vec<u8>> = Vec::new();
+        if let Some(path) = path {
+            let mut names = path.split('\\');
+            items.push([&[0x1F, 0x50][..], &[0; 16]].concat());
+            let drive = format!("{}\\", names.next().unwrap_or_default());
+            let mut item = vec![0x2F];
+            item.extend(drive.bytes().chain(std::iter::repeat(0)).take(22));
+            items.push(item);
+            let names: Vec<&str> = names.collect();
+            for (index, name) in names.iter().enumerate() {
+                let mut item = vec![if index + 1 == names.len() { 0x32 } else { 0x31 }];
+                item.extend([0; 11]);
+                item.extend(name.bytes().chain([0]));
+                items.push(item);
+            }
+        }
+        let mut list: Vec<u8> = items.iter().flat_map(|item| (item.len() as u16 + 2).to_le_bytes().into_iter().chain(item.iter().copied())).collect();
+        list.extend([0, 0]);
+        [&(list.len() as u16).to_le_bytes()[..], &list].concat()
+    }
+
     pub(crate) fn build(parts: &Parts) -> Vec<u8> {
         let mut flags = HAS_ID_LIST | parts.more_flags | if parts.ansi { 0 } else { IS_UNICODE };
-        // An id list with no items: its closing mark only.
-        let mut body = vec![2, 0, 0, 0];
+        let mut body = id_list(parts.listed);
         if let Some(target) = parts.target {
             flags |= HAS_LINK_INFO;
             body.extend(link_info(target, parts.wide_target));
@@ -341,9 +406,16 @@ mod tests {
         assert!(!rewritable(&build(&old), exe));
 
         // The shape the launcher writes: no LinkInfo, the program beside its working folder.
-        let made = Parts { strings: [None, Some("./photocraft.exe"), folder, None, None], ..Parts::default() };
-        assert!(rewritable(&build(&made), exe));
-        let elsewhere = Parts { strings: [None, Some("./photocraft.exe"), Some(r"D:\Work"), None, None], ..Parts::default() };
+        let made = Parts { listed: Some(EXE), show: 1, strings: [None, Some("./photocraft.exe"), folder, None, None], ..Parts::default() };
+        assert!(rewritable(&build(&made), exe) && launcher_made(&build(&made), exe));
+        // The same working folder and name, and a list that opens another copy or says nothing.
+        let another = Parts { listed: Some(r"D:\Portable\photocraft.exe"), ..made.clone() };
+        assert!(!rewritable(&build(&another), exe), "Windows opens what the id list names");
+        assert!(!rewritable(&build(&Parts { listed: None, ..made.clone() }), exe), "a target that cannot be confirmed");
+        // Made again, it would lose its hotkey or its window mode.
+        assert!(!launcher_made(&build(&Parts { hotkey: 0x0641, ..made.clone() }), exe));
+        assert!(!launcher_made(&build(&Parts { show: 7, ..made.clone() }), exe));
+        let elsewhere = Parts { listed: Some(EXE), strings: [None, Some("./photocraft.exe"), Some(r"D:\Work"), None, None], ..Parts::default() };
         assert!(!rewritable(&build(&elsewhere), exe), "with no LinkInfo, a changed working folder leaves the target unknown");
 
         assert!(!rewritable(&build(&Parts { more_flags: HAS_DARWIN_ID, ..ours }), exe), "advertised by the installer");
