@@ -59,9 +59,7 @@ impl ShortcutIcon {
 
 /// The switch's helper names what this system calls an app's shortcut.
 fn shortcuts_helper() -> &'static str {
-    if cfg!(target_os = "macos") {
-        tl!("Also update the app's icon in Finder and the Dock when you set a custom app icon")
-    } else if cfg!(windows) {
+    if cfg!(windows) {
         tl!("Also update desktop and Start menu shortcut icons when you set a custom app icon")
     } else {
         tl!("Also update the app's menu icon when you set a custom app icon")
@@ -155,8 +153,9 @@ impl LauncherUi {
         }
     }
 
-    /// Puts the shortcuts of `apps` back as they were before their custom icons.
-    fn restore_app_shortcuts(&mut self, apps: &[&'static artcraft_launcher_core::CraftApp], host: &mut dyn Host) {
+    /// Puts the shortcuts of `apps` back as they were before their custom icons. Whether every
+    /// one was put back; a failure is shown as a toast.
+    fn restore_app_shortcuts(&mut self, apps: &[&'static artcraft_launcher_core::CraftApp], host: &mut dyn Host) -> bool {
         let mut failures = Vec::new();
         for app in apps {
             let location = self.entry(app.id).and_then(|entry| entry.installed.as_ref()).map(|installed| installed.location.clone());
@@ -165,9 +164,11 @@ impl LauncherUi {
             }
             self.shortcut_icons.remove(app.id);
         }
-        if !failures.is_empty() {
+        let done = failures.is_empty();
+        if !done {
             self.toast_from_ui(failures.join("\n"), true);
         }
+        done
     }
 
     /// One row per ArtCraft app: its icon, whether that icon is the person's own, and the buttons
@@ -231,10 +232,9 @@ impl LauncherUi {
                                 }
                             })
                         } else if custom && widgets::button(ui, tl!("Reset"), Kind::Secondary, 74.0).on_hover_text(app.name).clicked() {
-                            host.reset_app_icon(app).map(|()| {
-                                crate::icons::set_custom(ui.ctx(), app.id, None);
-                                reset = Some(app);
-                            })
+                            // Done below, shortcuts first: it needs `self` whole.
+                            reset = Some(app);
+                            Ok(())
                         } else {
                             Ok(())
                         };
@@ -255,9 +255,15 @@ impl LauncherUi {
             self.shortcut_icons.remove(id);
         }
         // Reset puts the shortcuts back even with the switch off: they may hold an icon from
-        // when it was on.
-        if let Some(app) = reset.filter(|_| shortcuts) {
-            self.restore_app_shortcuts(&[app], host);
+        // when it was on. The shortcuts come first, and the picture stays if they could not be
+        // put back: a shortcut may still show it, and the row keeps its Reset to try again.
+        if let Some(app) = reset
+            && (!shortcuts || self.restore_app_shortcuts(&[app], host))
+        {
+            match host.reset_app_icon(app) {
+                Ok(()) => crate::icons::set_custom(ui.ctx(), app.id, None),
+                Err(error) => self.toast_from_ui(format!("{}: {error}", app.name), true),
+            }
         }
         if switched && !self.settings.update_app_shortcuts {
             let apps: Vec<_> = self.entries.iter().map(|entry| entry.app).filter(|app| crate::icons::custom(ui.ctx(), app.id).is_some()).collect();
