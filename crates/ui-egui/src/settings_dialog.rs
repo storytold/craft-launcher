@@ -49,21 +49,24 @@ impl Category {
 /// accessibility (0.37's kittest fails unnamed input widgets).
 fn row(ui: &mut Ui, label: &str, control_width: f32, add: &mut dyn FnMut(&mut Ui, egui::Id)) {
     let t = Tokens::get(ui.ctx());
+    let rtl = crate::i18n::current().rtl();
     let font = egui::TextStyle::Body.resolve(ui.style());
     let label_width = ui.painter().layout_no_wrap(label.to_string(), font, t.ink).size().x;
     if label_width + control_width + ui.spacing().item_spacing.x > ui.available_width() {
         let label = ui.label(label);
         add(ui, label.id);
     } else {
-        ui.horizontal(|ui| {
+        let outer = if rtl { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) };
+        let inner = if rtl { egui::Layout::left_to_right(egui::Align::Center) } else { egui::Layout::right_to_left(egui::Align::Center) };
+        ui.allocate_ui_with_layout(vec2(ui.available_width(), theme::CONTROL_H), outer, |ui| {
             let label = ui.label(label);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.with_layout(inner, |ui| {
                 // A ComboBox grows to the width its layout offers, so leaving it loose made it
                 // start at the label's last glyph and paint over the words at a narrow dialog
-                // width. A fixed-width allocation at the right keeps it clear of the label and
-                // still leaves the dialog itself as narrow as before.
+                // width. A fixed-width allocation at the opposite edge keeps it clear of the label
+                // and still leaves the dialog itself as narrow as before.
                 let width = control_width.min(ui.available_width());
-                ui.allocate_ui_with_layout(vec2(width, theme::CONTROL_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.allocate_ui_with_layout(vec2(width, theme::CONTROL_H), outer, |ui| {
                     add(ui, label.id);
                 });
             });
@@ -104,6 +107,7 @@ fn appearance_row(ui: &mut Ui, label: &str, helper: &str, control: impl FnOnce(&
     ui.painter().hline(rect.x_range(), rect.bottom(), egui::Stroke::new(1.0, Tokens::get(ui.ctx()).table_divider));
 }
 
+/// Draws a secondary muted caption line inside a settings panel.
 fn note(ui: &mut Ui, text: &str) {
     let t = Tokens::get(ui.ctx());
     ui.label(RichText::new(text).size(12.0).color(t.muted));
@@ -412,8 +416,15 @@ impl LauncherUi {
         let pref = crate::i18n::Lang::from_pref(&self.settings.language);
         if pref.needs_cjk_font() && !theme::cjk_font_available(pref) {
             // In English on purpose: the language asked for can't be drawn.
-            let text = "No font for this language was found on this system, so the interface stays in English. \
-                        Installing one (for example Noto Sans CJK or Noto Sans Georgian) and restarting fixes it.";
+            let font_example = match pref.script() {
+                Some(crate::i18n::Script::Hebrew) => "Noto Sans Hebrew",
+                Some(crate::i18n::Script::Georgian) => "Noto Sans Georgian",
+                _ => "Noto Sans CJK",
+            };
+            let text = format!(
+                "No font for this language was found on this system, so the interface stays in English. \
+                 Installing one (for example {font_example}) and restarting fixes it."
+            );
             ui.add(egui::Label::new(RichText::new(text).size(12.0).color(t.warn)).wrap());
             ui.add_space(14.0);
         }
