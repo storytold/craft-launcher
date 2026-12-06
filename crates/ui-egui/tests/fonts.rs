@@ -21,7 +21,7 @@ use craft_font_manager::store::{FakeStore, PreviewStore};
 use craft_font_manager::{Catalog, FontEnv, Options};
 use egui::accesskit::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::{By, Queryable};
+use egui_kittest::kittest::{By, NodeT, Queryable};
 
 struct Quiet;
 
@@ -365,6 +365,24 @@ fn search(h: &mut Harness<'_, Option<LauncherUi>>, text: &str) {
 fn install_abel(h: &mut Harness<'_, Option<LauncherUi>>) {
     search(h, "abel");
     click(h, "Install");
+}
+
+/// The tab reads the shared consent every few seconds, so another Craft app can turn downloads
+/// off between two reads. A click then finds the store refusing, and the page must follow at
+/// once instead of leaving a live-looking button that does nothing.
+#[test]
+fn a_click_the_store_refuses_turns_install_off_at_once() {
+    let (mut h, store) = launcher("consent-revoked", "en");
+    craft_font_manager::store::Installer::allow_downloads(&*store, true).unwrap();
+    fonts_page(&mut h);
+    let install = |h: &Harness<'_, Option<LauncherUi>>| h.get_all_by_label("Install").next().is_some_and(|n| n.accesskit_node().is_disabled());
+    assert!(!install(&h), "Install is on while downloads are allowed");
+    craft_font_manager::store::Installer::allow_downloads(&*store, false).unwrap();
+    // Two frames only: one takes the click, the next shows the answer. A longer wait would let
+    // the tab's own reread turn the button off and hide a click that is not acted on.
+    h.get_all_by_label("Install").next().unwrap().click();
+    h.run_steps(2);
+    assert!(install(&h), "the refused click did not turn Install off");
 }
 
 fn open_card(h: &mut Harness<'_, Option<LauncherUi>>, family: &str) {
