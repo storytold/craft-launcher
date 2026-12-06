@@ -749,6 +749,13 @@ stencilcraft	Vinyl, stencil and laser cut studio	Estudio de vinilo, plantillas y
 	Reset	Reset
 	Live preview	Live preview
 	Mode, Density, Text size and Icon size change this preview as you choose them. Text size scales text only; Icon size scales app icons.	Mode, Density, Text size and Icon size change this preview as you choose them. Text size scales text only; Icon size scales app icons.
+	Update app shortcuts	Update app shortcuts
+	Also update desktop and Start menu shortcut icons when you set a custom app icon	Also update desktop and Start menu shortcut icons when you set a custom app icon
+	Also update the app's menu icon when you set a custom app icon	Also update the app's menu icon when you set a custom app icon
+	Shortcut updated	Shortcut updated
+	Shortcut is shared by all users	Shortcut is shared by all users
+	No shortcut to update	No shortcut to update
+	Shortcut not updated	Shortcut not updated
 	Measuring…	Measuring…
 	{size} of paused and unfinished downloads. They are removed after 30 days.	{size} of paused and unfinished downloads. They are removed after 30 days.
 	Downloads cache	Downloads cache
