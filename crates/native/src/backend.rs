@@ -3699,23 +3699,39 @@ impl Backend for NativeBackend {
                     }
                     (running, self.shared.job_revision(&app))
                 };
-                match running {
-                    Some(_) => {}
-                    // A paused download, or one kept after a failed install: throw the file away.
-                    None if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly => {
+                if running.is_some() {
+                    return;
+                }
+                // A paused download, or one kept after a failed install: throw the file away.
+                // That is a use of the downloads folder like a job's, so it holds the same gate.
+                // While the folder is being moved or cleared it is refused: the file stays, and
+                // stays shown, because the move may be carrying it right now (see `cache_gate`).
+                let cache = match crate::cache_gate::enter(&self.paths) {
+                    Ok(cache) => cache,
+                    Err(error) => {
+                        self.shared.emit(Event::Notice { app, result: Err(error) });
+                        return;
+                    }
+                };
+                match self.shared.channel {
+                    artcraft_launcher_core::nightly::InstallChannel::Nightly => {
                         let shared = self.shared.clone();
                         let target =
                             shared.download_sizes.lock().unwrap_or_else(PoisonError::into_inner).get(&app).and_then(|cached| cached.target.clone());
                         if let Some(target) = target {
-                            (self.spawn)(Box::new(move || shared.cancel_reported_download(&app, target, generation)));
+                            (self.spawn)(Box::new(move || {
+                                let _cache = cache;
+                                shared.cancel_reported_download(&app, target, generation);
+                            }));
                         }
                     }
-                    None => {
+                    _ => {
                         if let Some(def) = CraftApp::by_id(&app)
                             && let Some((dest, _, size)) = planned_download(def, &self.shared, &self.paths, self.platform, &self.options())
                         {
                             http::discard(&dest, size);
                         }
+                        drop(cache);
                         self.shared.emit(Event::Paused { app: app.clone(), download: None });
                         self.shared.emit(Event::ReadyToInstall { app, ready: false });
                     }
@@ -5975,6 +5991,30 @@ prerelease = true
         backend.send(Command::Cancel { app: APP.to_string() });
         assert!(!dest.exists());
         assert_eq!(last_ready(backend.poll()), Some(false));
+    }
+
+    #[test]
+    fn a_kept_download_is_not_thrown_away_while_the_downloads_folder_is_being_changed() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        let dest = keep_file(&backend);
+        assert_eq!(ready(&mut backend), Some(true));
+
+        // A move or clear holds the folder, and may be carrying this very file.
+        let moving = crate::cache_gate::change(&backend.paths).unwrap();
+        backend.send(Command::Cancel { app: APP.to_string() });
+        assert!(dest.exists());
+        let events = backend.poll();
+        assert!(events.iter().any(|event| matches!(event, Event::Notice { result: Err(_), .. })), "the person is told it is busy");
+        assert_eq!(last_ready(events), None, "a download that was kept is not reported as gone");
+
+        drop(moving);
+        backend.send(Command::Cancel { app: APP.to_string() });
+        assert!(!dest.exists());
+        assert!(crate::cache_gate::change(&backend.paths).is_ok(), "Cancel gave the folder back");
     }
 
     #[test]
