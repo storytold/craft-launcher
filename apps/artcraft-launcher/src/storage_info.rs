@@ -181,6 +181,14 @@ fn move_downloads(paths: &Paths, to_parent: Option<&Path>) -> Result<(), String>
         }
         return Ok(());
     }
+    // A folder that holds an installed app is not the launcher's downloads, though it has
+    // their name: clearing the cache would remove the app. One inside a portable app's own
+    // folder would be carried off when that app is moved. No app changes place meanwhile: the
+    // caller holds the downloads folder's gate, which a move enters too.
+    let manifest = artcraft_launcher_native::manifest::Manifest::load(&paths.manifest());
+    if manifest.apps.values().any(|record| relocate::overlaps(record, &to)) {
+        return Err("that folder belongs to an installed app".into());
+    }
     // Checked before a file is copied: a folder the launcher will not adopt (a link) must not
     // be left holding copies of the downloads.
     if let Some(parent) = to_parent {
@@ -285,6 +293,40 @@ mod tests {
         move_downloads(&paths, None).unwrap();
         assert_eq!(paths.downloads(), paths.default_downloads());
         assert!(paths.downloads().join("app.msi").exists());
+    }
+
+    #[test]
+    fn a_folder_that_holds_or_belongs_to_an_installed_app_is_not_taken_for_the_downloads() {
+        use artcraft_launcher_native::manifest::{Manifest, Record};
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::under(&root.path().join("launcher"));
+        std::fs::create_dir_all(paths.default_downloads()).unwrap();
+        std::fs::write(paths.default_downloads().join("app.msi"), b"installer").unwrap();
+        // An app was moved into a folder that has the downloads folder's name.
+        let picked = root.path().join("Big disk");
+        let app = picked.join(artcraft_launcher_native::paths::DOWNLOADS_FOLDER).join("photocraft");
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::write(app.join("photocraft.exe"), b"program").unwrap();
+        let record = Record {
+            version: "0.5.0".into(),
+            kind: artcraft_launcher_core::PackageKind::PortableZip,
+            path: app.join("photocraft.exe"),
+            installed_at: 1,
+            files: vec![],
+            needs_root: false,
+        };
+        let mut manifest = Manifest::default();
+        manifest.apps.insert("photocraft".into(), record);
+        std::fs::create_dir_all(paths.manifest().parent().unwrap()).unwrap();
+        manifest.save(&paths.manifest()).unwrap();
+
+        // Around the app, and inside the app's own folder.
+        for parent in [&picked, &app] {
+            assert!(move_downloads(&paths, Some(parent)).is_err(), "{}", parent.display());
+            assert_eq!(paths.downloads(), paths.default_downloads());
+            assert!(paths.downloads().join("app.msi").exists(), "nothing was copied away");
+            assert_eq!(std::fs::read_dir(&app).unwrap().count(), 1, "nothing was copied in");
+        }
     }
 
     #[test]
