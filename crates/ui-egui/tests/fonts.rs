@@ -296,16 +296,8 @@ fn preview_settings_are_set_in_settings() {
     open_font_settings(&mut h);
     assert_eq!(service(), None, "the fake store has no default server");
 
-    // The server field is collapsed under "Advanced".
-    assert!(h.query_all_by_label("Font preview server").next().is_none(), "the server field starts collapsed");
-    assert!(h.query_all_by_label("Show font previews").next().is_some(), "the previews switch stays visible");
-    // Pick the collapsing header inside the Fonts pane, not the sidebar "Advanced" category.
-    let preview_x = h.get_by_role_and_label(Role::Switch, "Show font previews").rect().left();
-    h.get_all_by_label("Advanced")
-        .find(|n| n.rect().left() >= preview_x - 8.0)
-        .unwrap_or_else(|| panic!("no Font preview Advanced header"))
-        .click_accesskit();
-    settle(&mut h);
+    // The server field is a row of the card, beside the previews switch.
+    assert!(h.query_all_by_label("Show font previews").next().is_some(), "the previews switch is there");
     let field = "Font preview server";
     h.get_by_role_and_label(Role::TextInput, field).focus();
     h.step();
@@ -355,7 +347,7 @@ fn wait_for_sources(h: &mut Harness<'_, Option<LauncherUi>>) {
     h.step();
     for _ in 0..400 {
         h.step();
-        if h.state().as_ref().and_then(|l| l.fonts_panel()).is_some_and(|p| !p.fetching_sources()) {
+        if h.state().as_ref().is_some_and(|l| !l.fetching_font_sources()) {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(5));

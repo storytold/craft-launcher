@@ -174,7 +174,7 @@ fn georgian_switches_persists_and_keeps_install_actions() {
         h.get_by_label_contains("No font for this language was found");
         h.get_by_role_and_label(egui::accesskit::Role::Button, "Updates").click();
         h.run_steps(3);
-        h.get_by_label("Notify me when an installed app has an update");
+        h.get_by_label("Check for updates");
         snapshot(&mut h, "settings-ka-no-font");
         return;
     }
@@ -182,7 +182,7 @@ fn georgian_switches_persists_and_keeps_install_actions() {
     h.get_by_value("Georgian (ქართული)");
     h.get_by_role_and_label(egui::accesskit::Role::Button, "განახლებები").click();
     h.run_steps(3);
-    h.get_by_label("შეტყობინება, როცა დაინსტალირებულ აპლიკაციას განახლება აქვს");
+    h.get_by_label("განახლებების შემოწმება");
     snapshot(&mut h, "settings-ka-dark");
     let settings = h.state().as_ref().unwrap().settings.clone();
     assert_eq!(settings.language, "ka");

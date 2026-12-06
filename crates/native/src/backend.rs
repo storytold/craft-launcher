@@ -1230,6 +1230,7 @@ impl NativeBackend {
                 Work::Replace(_) | Work::Install(Some(_)) | Work::Chosen(_) => {
                     Err("Nightly cannot replace a Stable/custom path or join a shared installer batch.".into())
                 }
+                Work::Move(_) => Err("A Developer Build stays in its own folder and can't be moved.".into()),
             }
         });
         if let Err(error) = admitted {
@@ -1286,6 +1287,7 @@ impl NativeBackend {
             };
         let uninstall = matches!(work, Work::Uninstall);
         let launching = matches!(work, Work::Launch(_));
+        let moving = matches!(work, Work::Move(_));
         let app = CraftApp::by_id(app_id)?;
         if self.platform.is_some_and(|p| !app.runs_on(p.os)) {
             return None;
@@ -1297,6 +1299,8 @@ impl NativeBackend {
                 "uninstall"
             } else if launching {
                 "open"
+            } else if moving {
+                "move"
             } else {
                 "install/update"
             }
@@ -1326,7 +1330,7 @@ impl NativeBackend {
         let source = self.source.clone();
         // Taken now, before the job's thread runs, so apps started together (Update all) download
         // in screen order whichever job reaches its download first.
-        let place = (!uninstall && !launching).then(|| {
+        let place = (!uninstall && !launching && !moving).then(|| {
             #[cfg(test)]
             tests::note_job_preparation("download queue");
             install::DOWNLOADS.join(app.id)
@@ -1356,11 +1360,15 @@ impl NativeBackend {
                         }),
                         None => Err(format!("{} isn't installed", app.name)),
                     }
+                } else if let Work::Move(folder) = &work {
+                    shared.emit(Event::Progress { app: app.id.to_string(), phase: JobPhase::Moving });
+                    let job = MoveJob { folder, stop: &stop, http: http.as_ref(), platform, options: &options, source: source.as_deref() };
+                    run_move(app, &shared, &paths, existing.as_ref(), record.as_ref(), &job)
                 } else {
                     let (approved, batch) = match &work {
                         Work::Replace(path) => (Some(path.as_str()), None),
                         Work::Install(batch) => (None, batch.clone()),
-                        Work::Uninstall | Work::Launch(_) | Work::Chosen(_) => (None, None),
+                        Work::Uninstall | Work::Launch(_) | Work::Chosen(_) | Work::Move(_) => (None, None),
                     };
                     let by_name = match &work {
                         Work::Chosen(chosen) => Some(chosen),
@@ -1403,6 +1411,7 @@ impl NativeBackend {
                     (Err(e), Some(release))
                         if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable
                             && !uninstall
+                            && !moving
                             && release.version.as_ref().is_some_and(|v| landed_despite(&e, existing.as_ref(), found.as_ref(), v)) =>
                     {
                         log::warn!("{}: {e}; the new version is installed all the same", app.id);
@@ -1570,6 +1579,8 @@ enum Work {
     Launch(Vec<String>),
     /// Install the release the person picked by name (see [`Command::InstallChosen`]).
     Chosen(Chosen),
+    /// Move the installed copy into this folder (see [`Command::Move`]).
+    Move(String),
 }
 
 impl Work {
@@ -1577,7 +1588,7 @@ impl Work {
         match self {
             Self::Launch(_) => NightlyOperation::Open,
             Self::Uninstall => NightlyOperation::Uninstall,
-            Self::Install(_) | Self::Replace(_) | Self::Chosen(_) => NightlyOperation::Install,
+            Self::Install(_) | Self::Replace(_) | Self::Chosen(_) | Self::Move(_) => NightlyOperation::Install,
         }
     }
 }
@@ -2285,14 +2296,7 @@ fn run_install(
         place,
         put_back: None,
     };
-    let mut commit_record = |record: &crate::manifest::Record| {
-        let mut manifest = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut updated = manifest.clone();
-        updated.apps.insert(app.id.to_string(), record.clone());
-        updated.save(&paths.manifest())?;
-        *manifest = updated;
-        Ok(())
-    };
+    let mut commit_record = |record: &crate::manifest::Record| commit_record(app, shared, paths, record);
     let new_record = match install::install_at(app, &release, &asset, kind, existing, record, &mut job, Some(&mut commit_record)) {
         Ok(new_record) => new_record,
         Err(e) => {
@@ -2330,6 +2334,57 @@ fn run_install(
         }
     }
     Ok(installed_text(app, existing.is_some(), &release))
+}
+
+/// Saves `record` as the launcher's record of `app`. The copy in memory changes only once the
+/// file is written, so a failed save leaves both saying what is on disk.
+fn commit_record(app: &CraftApp, shared: &Shared, paths: &Paths, record: &crate::manifest::Record) -> Result<(), String> {
+    let mut manifest = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut updated = manifest.clone();
+    updated.apps.insert(app.id.to_string(), record.clone());
+    updated.save(&paths.manifest())?;
+    *manifest = updated;
+    Ok(())
+}
+
+/// One move: the folder the person picked and the job's stop. The rest is what a Windows
+/// Installer copy needs to fetch its own package; nothing else about a move uses the network.
+#[cfg_attr(not(windows), allow(dead_code))]
+struct MoveJob<'a> {
+    folder: &'a str,
+    stop: &'a Stop,
+    http: Option<&'a Http>,
+    platform: Option<Platform>,
+    options: &'a BackendOptions,
+    source: Option<&'a dyn ReleaseSource>,
+}
+
+/// [`Command::Move`]: moves the launcher's own copy of `app` into `folder` (see
+/// [`crate::relocate`]). The record switches only once the whole copy is in the new place. A
+/// Windows Installer copy for this account is installed again in the new folder instead (see
+/// `backend_move_msi.rs`): that one is not copy-first.
+fn run_move(
+    app: &CraftApp,
+    shared: &Shared,
+    paths: &Paths,
+    existing: Option<&Installed>,
+    record: Option<&crate::manifest::Record>,
+    job: &MoveJob<'_>,
+) -> Result<String, String> {
+    let installed = existing.ok_or_else(|| format!("{} isn't installed", app.name))?;
+    #[cfg(windows)]
+    if crate::relocate::support(app, &installed.location, record) == crate::relocate::Support::PerUser {
+        return move_msi::run(app, shared, paths, installed, record, job);
+    }
+    let MoveJob { folder, stop, .. } = *job;
+    let mut commit = |record: &crate::manifest::Record| commit_record(app, shared, paths, record);
+    let moved = crate::relocate::move_install(app, &installed.location, record, std::path::Path::new(folder), &paths.cache, stop, &mut commit)?;
+    let place = moved.record.path.parent().map_or_else(|| folder.to_string(), crate::relocate::shown);
+    Ok(if moved.left_behind == 0 {
+        format!("{} was moved to {place}", app.name)
+    } else {
+        format!("{} was moved to {place}. Some files of the old copy could not be removed.", app.name)
+    })
 }
 
 /// What the launcher keeps of the Windows Installer copy it just installed from `release` (see
@@ -3547,6 +3602,7 @@ impl Backend for NativeBackend {
                 | Command::CreateDesktopShortcut { .. }
                 | Command::McpState
                 | Command::McpSetAgents { .. }
+                | Command::McpSetAccess { .. }
                 | Command::McpSetClient { .. }
                 | Command::McpRestartClient { .. }
                 | Command::ListVersions { .. } => return,
@@ -3618,6 +3674,9 @@ impl Backend for NativeBackend {
             }
             Command::Uninstall { app } => {
                 self.start_job(&app, Work::Uninstall);
+            }
+            Command::Move { app, folder } => {
+                self.start_job(&app, Work::Move(folder));
             }
             Command::Pause { app } => {
                 if let Some(stop) = self.shared.jobs.lock().unwrap_or_else(PoisonError::into_inner).get(&app) {
@@ -3765,7 +3824,11 @@ impl Backend for NativeBackend {
                     self.check(self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable);
                 }
             }
-            cmd @ (Command::McpState | Command::McpSetAgents { .. } | Command::McpSetClient { .. } | Command::McpRestartClient { .. }) => {
+            cmd @ (Command::McpState
+            | Command::McpSetAgents { .. }
+            | Command::McpSetAccess { .. }
+            | Command::McpSetClient { .. }
+            | Command::McpRestartClient { .. }) => {
                 // Detection can run package-manager queries for seconds (flatpak on Linux):
                 // never on the UI thread that sends commands.
                 let shared = self.shared.clone();
@@ -3836,6 +3899,9 @@ fn run_mcp(shared: &Shared, cmd: Command) {
     let apps = detected_apps(shared);
     let result = match cmd {
         Command::McpSetAgents { enabled } => crate::agents::set_enabled(enabled, &apps),
+        // Refused here too, so no other sender of the command can change what the page cannot.
+        Command::McpSetAccess { .. } if !crate::agents::ACCESS_EDITABLE => Err("App access cannot be changed yet.".to_owned()),
+        Command::McpSetAccess { all, apps: chosen } => crate::agents::set_access(all, chosen, &apps),
         Command::McpSetClient { client, added } => crate::agents::set_client(client, added),
         Command::McpRestartClient { client } => crate::agents::restart_client(client),
         _ => Ok(()),
@@ -3852,6 +3918,11 @@ fn detected_apps(shared: &Shared) -> Vec<crate::agents::AppEntry> {
     let snapshot = shared.host.snapshot();
     crate::agents::installed_apps(|app| shared.host.detect(app, &manifest, &snapshot))
 }
+
+/// Moving a per-user Windows Installer copy to another folder.
+#[cfg(windows)]
+#[path = "backend_move_msi.rs"]
+mod move_msi;
 
 #[cfg(test)]
 #[path = "backend_nightly_phase1_tests.rs"]

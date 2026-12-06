@@ -68,6 +68,21 @@ pub trait Host {
     fn reset_app_icon(&mut self, _app: &artcraft_launcher_core::CraftApp) -> Result<(), String> {
         Ok(())
     }
+    /// The person's own shortcuts to an app can show its custom icon here, so the "Update app
+    /// shortcuts" switch applies.
+    fn app_shortcuts_supported(&self) -> bool {
+        false
+    }
+    /// Shows `app`'s custom icon on the person's own shortcuts to it (`on`), or puts those
+    /// shortcuts back as they were. `location` is where the app is installed, if it is.
+    fn sync_app_shortcut(
+        &mut self,
+        _app: &artcraft_launcher_core::CraftApp,
+        _location: Option<&str>,
+        _on: bool,
+    ) -> Result<crate::ShortcutIcon, String> {
+        Ok(crate::ShortcutIcon::NoneFound)
+    }
     fn pick_folder(&mut self, _initial: Option<&str>) -> Option<String> {
         None
     }
@@ -81,6 +96,43 @@ pub trait Host {
     /// The URL to open when Discord is clicked. Defaults to the web link.
     fn discord_url(&self) -> &'static str {
         artcraft_launcher_core::catalog::DISCORD_URL
+    }
+    /// Where the launcher runs from and keeps its files, for Settings › General. `None` where
+    /// there is nothing to show (the web build). Asked while Settings draws, so it must be quick.
+    fn runtime(&self) -> Option<crate::Runtime> {
+        None
+    }
+    /// Shows one of the launcher's own folders in the file manager.
+    fn open_runtime_folder(&mut self, _folder: crate::RuntimeFolder) -> Result<(), String> {
+        Err("not supported here".into())
+    }
+    /// Asks where to save a copy of the settings file and writes it there, for Settings ›
+    /// Advanced. `Ok(false)` when the person cancels.
+    fn export_settings(&mut self) -> Result<bool, String> {
+        Err("not supported here".into())
+    }
+    /// The saved AI connections, for Settings > AI connections. `None` where the shell cannot read
+    /// them (the web build). Asked while Settings draws, so it must be quick.
+    fn ai_connections(&mut self) -> Option<artcraft_launcher_core::ai_connections::AiConnections> {
+        None
+    }
+    /// What Settings > Storage shows, for the installed `apps` (id and location) and the folder
+    /// new apps go in. `None` where the shell cannot measure (the web build).
+    fn storage(&mut self, _apps: &[(String, String)], _apps_folder: Option<&str>) -> Option<crate::Storage> {
+        None
+    }
+    /// Removes the downloads the launcher is not using.
+    fn clear_download_cache(&mut self) -> Result<(), String> {
+        Err("not supported here".into())
+    }
+    /// Starts moving the downloads into a folder of the launcher's own inside `parent`, or back
+    /// to the default folder for `None`. The result arrives in [`Self::storage`].
+    fn move_download_cache(&mut self, _parent: Option<&str>) -> Result<(), String> {
+        Err("not supported here".into())
+    }
+    /// Shows the downloads cache or the install folder (`apps_folder`) in the file manager.
+    fn open_storage_folder(&mut self, _folder: crate::StorageFolder, _apps_folder: Option<&str>) -> Result<(), String> {
+        Err("not supported here".into())
     }
     /// Quit the launcher for real (not just hide to the tray).
     fn quit(&mut self) {}
@@ -214,6 +266,8 @@ pub struct LauncherUi {
     /// The MCP client just added here, which only loads the entry when it starts: Settings offers
     /// to restart it until that is done or the entry is removed.
     pub(crate) mcp_restart_offer: Option<artcraft_launcher_core::protocol::McpClient>,
+    /// The App access modal of Settings > AI agents, while it is open.
+    pub(crate) agent_access: Option<crate::settings_agents_access::AccessDraft>,
     pub(crate) caps: Capabilities,
     pub(crate) flags: FeatureFlags,
     pub(crate) platform: Option<Platform>,
@@ -283,6 +337,9 @@ pub struct LauncherUi {
     /// weights before then would abort.
     fonts_ready: bool,
     custom_icons_loaded: bool,
+    /// What happened to each app's shortcuts the last time its custom icon was put on them.
+    /// An app that is missing here is still to do (see `sync_app_shortcuts`).
+    pub(crate) shortcut_icons: std::collections::HashMap<&'static str, crate::ShortcutIcon>,
     /// The CJK language whose system font is installed, if any.
     /// Set when such a language comes into use, then kept for the session.
     pub(crate) cjk_font: Option<crate::i18n::Lang>,
@@ -396,6 +453,7 @@ impl LauncherUi {
             mcp_agents: McpAgents::default(),
             mcp_requested: false,
             mcp_restart_offer: None,
+            agent_access: None,
             caps,
             flags,
             platform,
@@ -440,6 +498,7 @@ impl LauncherUi {
             applied_motion: None,
             fonts_ready: false,
             custom_icons_loaded: false,
+            shortcut_icons: std::collections::HashMap::new(),
             cjk_font,
             sent_options: None,
             sent_order: Vec::new(),
@@ -847,6 +906,7 @@ impl LauncherUi {
                 self.toast(failures.join("\n"), true);
             }
         }
+        self.sync_app_shortcuts(ctx, host);
         // Messages made here (toasts, alerts) are drawn later, so use the language the UI can
         // actually show: English where the system has no CJK face for the preference.
         set_current(effective_lang(&self.settings.language));
@@ -1558,6 +1618,12 @@ impl LauncherUi {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn fonts_panel(&self) -> Option<&craft_font_manager::FontsPanel> {
         self.fonts.panel()
+    }
+
+    /// Whether Settings is downloading the font sources' indexes again (tests wait for it).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn fetching_font_sources(&self) -> bool {
+        self.fonts.fetching_sources()
     }
 
     /// Test hook for the filtered/sorted catalog ids currently shown.

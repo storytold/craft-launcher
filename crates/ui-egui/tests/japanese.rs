@@ -174,7 +174,7 @@ fn japanese_switches_persists_and_keeps_install_actions() {
         h.get_by_label_contains("No font for this language was found");
         h.get_by_role_and_label(egui::accesskit::Role::Button, "Updates").click();
         h.run_steps(3);
-        h.get_by_label("Notify me when an installed app has an update");
+        h.get_by_label("Check for updates");
         snapshot(&mut h, "settings-ja-no-font");
         return;
     }
@@ -182,7 +182,7 @@ fn japanese_switches_persists_and_keeps_install_actions() {
     h.get_by_value("Japanese (日本語)");
     h.get_by_role_and_label(egui::accesskit::Role::Button, "更新").click();
     h.run_steps(3);
-    h.get_by_label("インストール済みアプリに更新があるときに通知する");
+    h.get_by_label("更新を確認");
     snapshot(&mut h, "settings-ja-dark");
     let settings = h.state().as_ref().unwrap().settings.clone();
     assert_eq!(settings.language, "ja");

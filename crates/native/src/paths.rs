@@ -55,8 +55,36 @@ impl Paths {
         self
     }
 
+    /// Where downloads are kept: the folder the person chose in Settings > Storage, else
+    /// [`Self::default_downloads`]. Read each time, so a change applies to the next download
+    /// without a restart. The Nightly channel has its own data folder and so never has a choice.
     pub fn downloads(&self) -> PathBuf {
+        chosen_downloads(&self.data.join(DOWNLOADS_CHOICE)).unwrap_or_else(|| self.default_downloads())
+    }
+
+    pub fn default_downloads(&self) -> PathBuf {
         self.cache.join("downloads")
+    }
+
+    /// Keeps downloads in a folder of the launcher's own inside `parent` (`None`: the default
+    /// again), and returns that folder. It is always a folder only the launcher uses: the cache
+    /// is emptied by "Clear cache" and after 30 days, which must never reach the person's files.
+    pub fn choose_downloads(&self, parent: Option<&std::path::Path>) -> Result<PathBuf, String> {
+        let choice = self.data.join(DOWNLOADS_CHOICE);
+        let Some(parent) = parent else {
+            match std::fs::remove_file(&choice) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+                _ => return Ok(self.default_downloads()),
+            }
+        };
+        if !parent.is_absolute() || !parent.is_dir() {
+            return Err(format!("{} isn't a folder", parent.display()));
+        }
+        let folder = parent.join(DOWNLOADS_FOLDER);
+        std::fs::create_dir_all(&folder).map_err(|e| format!("couldn't create {} ({e})", folder.display()))?;
+        let text = folder.to_str().ok_or("the folder's path isn't valid Unicode")?;
+        write_atomic(&choice, text.as_bytes())?;
+        Ok(folder)
     }
 
     pub fn release_cache(&self) -> PathBuf {
@@ -118,6 +146,19 @@ impl Paths {
     }
 }
 
+/// The file in the data folder that holds the chosen downloads folder, and that folder's name.
+const DOWNLOADS_CHOICE: &str = "downloads-folder.txt";
+pub const DOWNLOADS_FOLDER: &str = "ArtCraft Launcher downloads";
+
+/// The downloads folder written in `choice`, when it is still usable: an absolute path to an
+/// existing folder with the launcher's own name. Anything else (a drive that is unplugged, an
+/// edited file) falls back to the default, so a download never fails or lands somewhere odd.
+fn chosen_downloads(choice: &std::path::Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(choice).ok()?;
+    let folder = PathBuf::from(text.trim());
+    (folder.is_absolute() && folder.file_name().is_some_and(|name| name == DOWNLOADS_FOLDER) && folder.is_dir()).then_some(folder)
+}
+
 /// Writes `bytes` to `path` via a temporary file and a rename, so a crash never leaves half a file.
 pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
     let dir = path.parent().ok_or("no parent folder")?;
@@ -163,6 +204,32 @@ pub fn portable_root() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chosen_downloads_folder_is_the_launchers_own_and_falls_back_when_gone() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::under(&root.path().join("launcher"));
+        let picked = root.path().join("Big disk");
+        std::fs::create_dir_all(&picked).unwrap();
+        assert_eq!(paths.downloads(), paths.default_downloads());
+
+        let chosen = paths.choose_downloads(Some(&picked)).unwrap();
+        assert_eq!(chosen.parent(), Some(picked.as_path()), "never the picked folder itself");
+        assert_eq!(paths.downloads(), chosen);
+        let nightly = paths.clone().for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+        assert_eq!(nightly.downloads(), nightly.default_downloads(), "Nightly keeps its own folder");
+
+        std::fs::remove_dir_all(&chosen).unwrap();
+        assert_eq!(paths.downloads(), paths.default_downloads(), "the disk went away");
+        assert!(paths.choose_downloads(Some(&root.path().join("missing"))).is_err());
+        assert!(paths.choose_downloads(Some(std::path::Path::new("relative"))).is_err());
+
+        paths.choose_downloads(Some(&picked)).unwrap();
+        std::fs::write(paths.data.join(DOWNLOADS_CHOICE), picked.to_str().unwrap()).unwrap();
+        assert_eq!(paths.downloads(), paths.default_downloads(), "an edited file can't point at the person's own folder");
+        assert_eq!(paths.choose_downloads(None).unwrap(), paths.default_downloads());
+        assert_eq!(paths.downloads(), paths.default_downloads());
+    }
 
     #[test]
     fn nightly_paths_do_not_alias_stable_records_downloads_or_apps() {

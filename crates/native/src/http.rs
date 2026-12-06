@@ -832,9 +832,12 @@ pub fn finished(dest: &Path, size: u64) -> bool {
 /// downloads untouched for `partial_max_age`, and finished ones (kept after a failed install)
 /// untouched for `finished_max_age` (they're for releases long since replaced, or given up on).
 /// Files written within the last minute are always kept, so a running download is never touched.
-pub fn clean_downloads(dir: &Path, partial_max_age: Duration, finished_max_age: Duration) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+///
+/// Returns how many files it meant to remove and could not; each one is logged.
+pub fn clean_downloads(dir: &Path, partial_max_age: Duration, finished_max_age: Duration) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
     let now = std::time::SystemTime::now();
+    let mut refused = 0;
     for entry in entries.flatten() {
         let path = entry.path();
         let Ok(meta) = entry.metadata() else { continue };
@@ -855,9 +858,13 @@ pub fn clean_downloads(dir: &Path, partial_max_age: Duration, finished_max_age: 
         let max_age = if name.ends_with(".part") { partial_max_age } else { finished_max_age };
         if legacy_part || age > max_age {
             log::info!("removing stale download {}", path.display());
-            let _ = std::fs::remove_file(&path);
+            if let Err(why) = std::fs::remove_file(&path) {
+                log::warn!("could not remove {}: {why}", path.display());
+                refused += 1;
+            }
         }
     }
+    refused
 }
 
 /// Throws away a paused download, and a finished one kept for another try at installing.
