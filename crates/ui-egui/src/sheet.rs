@@ -46,7 +46,7 @@ pub(crate) fn hero(ui: &mut Ui, icon: Option<ImageSource<'static>>, title: &str,
     let shown =
         Frame::new().fill(tint(t.accent, if t.dark { 0.09 } else { 0.07 })).inner_margin(Margin::symmetric(theme::PAD as i8, 18)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            let row_h = if icon.is_some() { 44.0 } else { ui.spacing().interact_size.y };
+            let row_h = if icon.is_some() || !caption.is_empty() { 44.0 } else { ui.spacing().interact_size.y };
             ui.allocate_ui_with_layout(vec2(ui.available_width(), row_h), row_layout, |ui| {
                 if let Some(icon) = icon {
                     // Decorative: the heading beside it carries the title.

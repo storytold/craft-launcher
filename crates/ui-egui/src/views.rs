@@ -427,14 +427,14 @@ impl LauncherUi {
     /// The Apps toolbar's main row: origin tabs, optional hidden-apps toggle, update-all/refresh
     /// pair, and the view switcher. Returns whether Update all moves to a compact second row.
     fn toolbar_row(&mut self, ui: &mut Ui, updates: usize) -> bool {
+        if self.page != Page::Apps {
+            return false;
+        }
         let mut compact = false;
         let rtl = current().rtl();
         let outer = if rtl { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) };
         let inner = if rtl { egui::Layout::left_to_right(egui::Align::Center) } else { egui::Layout::right_to_left(egui::Align::Center) };
         ui.allocate_ui_with_layout(vec2(ui.available_width(), theme::CONTROL_H), outer, |ui| {
-            if self.page != Page::Apps {
-                return;
-            }
             self.origin_tabs(ui);
             if self.settings.view == ViewMode::Grid && ui.ctx().content_rect().width() >= 1200.0 {
                 ui.add_space(12.0);
@@ -876,6 +876,11 @@ impl LauncherUi {
 
     /// The second row places Sort on narrow windows, or Update all when crowded.
     fn toolbar_compact_row(&mut self, ui: &mut Ui, updates: usize, compact: bool) {
+        let show_sort = self.settings.view == ViewMode::Grid && ui.ctx().content_rect().width() < 1200.0;
+        let show_update = compact && self.caps.manage_apps && updates > 0;
+        if self.page != Page::Apps || (!show_sort && !show_update) {
+            return;
+        }
         let rtl = current().rtl();
         let outer = if rtl { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) };
         let inner = if rtl { egui::Layout::left_to_right(egui::Align::Center) } else { egui::Layout::right_to_left(egui::Align::Center) };
@@ -883,11 +888,11 @@ impl LauncherUi {
         ui.allocate_ui_with_layout(vec2(ui.available_width(), theme::CONTROL_H), outer, |ui| {
             // Grid only, as on the main row: Table view sorts by its column headers at every
             // width, and this picker has no caption for the Description or Publisher column.
-            if self.settings.view == ViewMode::Grid && ui.ctx().content_rect().width() < 1200.0 {
+            if show_sort {
                 self.sort_picker(ui);
             }
             ui.with_layout(inner, |ui| {
-                if compact && self.caps.manage_apps && updates > 0 {
+                if show_update {
                     self.update_all_button(ui, updates);
                 }
             });
