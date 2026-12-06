@@ -163,12 +163,14 @@ impl LauncherUi {
             match host.sync_app_shortcut(app, location.as_deref(), false) {
                 Ok(_) => {
                     self.shortcut_icons.remove(app.id);
+                    self.shortcut_resets_unfinished.remove(app.id);
                 }
                 // Kept as done, not taken out: taking it out would have `sync_app_shortcuts` put
                 // the icon back on the shortcuts that were restored, before Reset is tried again.
                 Err(error) => {
                     failures.push(format!("{}: {error}", app.name));
                     self.shortcut_icons.insert(app.id, ShortcutIcon::Failed);
+                    self.shortcut_resets_unfinished.insert(app.id);
                 }
             }
         }
@@ -266,6 +268,7 @@ impl LauncherUi {
         // A new icon is put on the shortcuts by `sync_app_shortcuts`, on the next pass.
         if let Some(id) = new_icon {
             self.shortcut_icons.remove(id);
+            self.shortcut_resets_unfinished.remove(id);
         }
         // Reset puts the shortcuts back even with the switch off: they may hold an icon from
         // when it was on. The shortcuts come first, and the picture stays if they could not be

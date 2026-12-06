@@ -1455,6 +1455,9 @@ impl NativeBackend {
                 };
                 // The manifest may change the package plan even when detection finds the same copy.
                 shared.invalidate_download_size(app.id);
+                // Counted before the job's own report: a detection that read the app earlier in
+                // this job must not publish after it, and a job need not change a record.
+                shared.advance_revision(&shared.job_key(app.id));
                 publish_detected(app, found, &shared, platform);
                 report_partial(app, &shared, &paths, platform);
                 if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
