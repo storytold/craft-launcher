@@ -34,6 +34,17 @@ struct Measured {
     /// The downloads are being moved, and why the last move failed (reported once).
     moving: bool,
     move_failure: Option<String>,
+    /// Counts each clear and move of the downloads. A worker that started measuring before one
+    /// holds sizes from before it, and must not report them as fresh.
+    invalidated: u64,
+}
+
+impl Measured {
+    /// The sizes are out of date: they are measured again on the next look.
+    fn invalidate(&mut self) {
+        self.finished = None;
+        self.invalidated += 1;
+    }
 }
 
 /// The measurements, shared with the worker.
@@ -93,6 +104,7 @@ impl StorageInfo {
         let mut measured = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if due(measured.running, measured.apps == apps, measured.finished.map(|at| at.elapsed())) {
             measured.running = true;
+            let started = measured.invalidated;
             let (shared, apps, paths) = (self.0.clone(), apps.to_vec(), paths.clone());
             std::thread::spawn(move || {
                 let cache_bytes = storage::tree_size(&paths.downloads());
@@ -110,18 +122,11 @@ impl StorageInfo {
                 let models_folder = artcraft_launcher_native::ai_models::shared_folder();
                 let mut measured = shared.lock().unwrap_or_else(PoisonError::into_inner);
                 // A move may have started or failed meanwhile: its state is not this worker's.
-                let (moving, move_failure) = (measured.moving, measured.move_failure.take());
-                *measured = Measured {
-                    apps,
-                    cache_bytes,
-                    app_bytes,
-                    app_moves,
-                    models_folder,
-                    finished: Some(Instant::now()),
-                    running: false,
-                    moving,
-                    move_failure,
-                };
+                let (moving, move_failure, invalidated) = (measured.moving, measured.move_failure.take(), measured.invalidated);
+                // The downloads were cleared or moved while this was measuring: shown, not fresh.
+                let finished = (invalidated == started).then(Instant::now);
+                *measured =
+                    Measured { apps, cache_bytes, app_bytes, app_moves, models_folder, finished, running: false, moving, move_failure, invalidated };
             });
         }
         let disk_of = apps_folder.map(PathBuf::from).unwrap_or_else(|| paths.cache.clone());
@@ -150,7 +155,7 @@ impl StorageInfo {
         let _change = cache_gate::change(paths)?;
         let cleared = storage::clear_downloads(&paths.downloads());
         // Measured again either way: some files may have gone before one was refused.
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).finished = None;
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).invalidate();
         cleared
     }
 }
@@ -169,7 +174,17 @@ fn move_downloads(paths: &Paths, to_parent: Option<&Path>) -> Result<(), String>
     // One folder under two spellings (another case, `..`, a link): there is nothing to move, and
     // copying then removing would empty the folder in use.
     if storage::same_folder(&from, &to) {
+        // Back to the default folder while it is already the one in use, because the chosen
+        // disk is away: the choice is forgotten, or the launcher returns to that disk with it.
+        if to_parent.is_none() {
+            paths.choose_downloads(None)?;
+        }
         return Ok(());
+    }
+    // Checked before a file is copied: a folder the launcher will not adopt (a link) must not
+    // be left holding copies of the downloads.
+    if let Some(parent) = to_parent {
+        artcraft_launcher_native::paths::downloads_under(parent)?;
     }
     let copied = storage::copy_downloads(&from, &to)?;
     paths.choose_downloads(to_parent)?;
@@ -203,7 +218,7 @@ impl StorageInfo {
             let mut measured = shared.lock().unwrap_or_else(PoisonError::into_inner);
             measured.moving = false;
             measured.move_failure = result.err();
-            measured.finished = None;
+            measured.invalidate();
         }));
         Ok(())
     }
@@ -296,6 +311,41 @@ mod tests {
             assert_eq!(std::fs::read(chosen.join("app.msi")).unwrap(), b"installer", "{} emptied the folder in use", alias.display());
             assert_eq!(paths.downloads(), chosen);
         }
+    }
+
+    #[test]
+    fn going_back_to_the_default_folder_forgets_a_choice_whose_disk_is_away() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::under(&root.path().join("launcher"));
+        let picked = root.path().join("Big disk");
+        std::fs::create_dir_all(&picked).unwrap();
+        move_downloads(&paths, Some(&picked)).unwrap();
+        let chosen = paths.downloads();
+
+        // The disk goes away: the launcher falls back to its default folder.
+        std::fs::remove_dir_all(&picked).unwrap();
+        assert_eq!(paths.downloads(), paths.default_downloads());
+        move_downloads(&paths, None).unwrap();
+        // The disk comes back: the launcher stays where the person put it.
+        std::fs::create_dir_all(&chosen).unwrap();
+        assert_eq!(paths.downloads(), paths.default_downloads());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_destination_is_refused_before_anything_is_copied_into_it() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::under(&root.path().join("launcher"));
+        let (picked, theirs) = (root.path().join("Big disk"), root.path().join("their files"));
+        for folder in [&picked, &theirs, &paths.default_downloads()] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        std::fs::write(paths.default_downloads().join("app.msi"), b"installer").unwrap();
+        std::os::unix::fs::symlink(&theirs, picked.join(artcraft_launcher_native::paths::DOWNLOADS_FOLDER)).unwrap();
+
+        assert!(move_downloads(&paths, Some(&picked)).is_err());
+        assert_eq!(std::fs::read_dir(&theirs).unwrap().count(), 0, "nothing was copied through the link");
+        assert_eq!(paths.downloads(), paths.default_downloads());
     }
 
     #[test]
