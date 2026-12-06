@@ -347,9 +347,9 @@ fn remove_listed(root: &Path, folders: &[PathBuf], files: &[PathBuf], copied: &[
     remove_listed_with(root, folders, files, copied, &mut remove_unchanged)
 }
 
-/// [`remove_listed`] with `remove` taking each file away. A file counts as staying when it was
-/// not removed, and also when a file is at its path afterwards: one that arrived there once the
-/// old one was set aside is in the old folder all the same.
+/// [`remove_listed`] with `remove` taking each file away. What stayed is counted in the old
+/// folder itself once the cleanup is over: a file that arrived at any point before then is in
+/// the old folder all the same, listed or not.
 #[cfg(windows)]
 fn remove_listed_with(
     root: &Path,
@@ -358,13 +358,33 @@ fn remove_listed_with(
     copied: &[Option<Stamp>],
     remove: &mut dyn FnMut(&Path, Option<Stamp>) -> bool,
 ) -> usize {
-    let mut stays = |file: &Path, at_copy: Option<Stamp>| !remove(file, at_copy) || std::fs::symlink_metadata(file).is_ok();
-    let left = files.iter().zip(copied).filter(|(file, at_copy)| stays(&root.join(file), **at_copy)).count();
+    for (file, at_copy) in files.iter().zip(copied) {
+        let _ = remove(&root.join(file), *at_copy);
+    }
     for folder in folders.iter().rev() {
         let _ = std::fs::remove_dir(root.join(folder));
     }
-    let _ = std::fs::remove_dir(root);
-    left
+    if std::fs::remove_dir(root).is_ok() { 0 } else { files_under(root) }
+}
+
+/// How many files are under `root`. A link is one file, and so is a folder that cannot be read.
+#[cfg(windows)]
+fn files_under(root: &Path) -> usize {
+    let (mut count, mut pending) = (0, vec![root.to_path_buf()]);
+    while let Some(folder) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            count += usize::from(std::fs::symlink_metadata(&folder).is_ok());
+            continue;
+        };
+        for entry in entries.flatten() {
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                pending.push(entry.path());
+            } else {
+                count += 1;
+            }
+        }
+    }
+    count
 }
 
 /// Moves a portable app's folder (program files and whatever the app keeps beside them) into
