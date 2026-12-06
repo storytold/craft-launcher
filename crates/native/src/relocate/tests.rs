@@ -181,16 +181,18 @@ mod portable {
         let file = root.path().join("settings.json");
         std::fs::write(&file, b"copied").unwrap();
         let at_copy = stamp(&std::fs::metadata(&file).unwrap());
-        // The old copy saves the file anew right after the move set the old one aside.
+        // The old copy saves the file anew right after the move set the old one aside, and
+        // writes one the move never listed.
         let mut then_saved = |path: &Path, at_copy: Option<Stamp>| {
             let removed = remove_unchanged(path, at_copy);
             std::fs::write(path, b"saved since").unwrap();
+            std::fs::write(path.with_file_name("recent.json"), b"new").unwrap();
             removed
         };
         let left = remove_listed_with(root.path(), &[], &[PathBuf::from("settings.json")], &[at_copy], &mut then_saved);
-        assert_eq!(left, 1, "the person is told a file stayed");
+        assert_eq!(left, 2, "the person is told files stayed");
         assert_eq!(std::fs::read(&file).unwrap(), b"saved since");
-        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1, "the file set aside is gone");
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 2, "the file set aside is gone");
     }
 
     #[test]
