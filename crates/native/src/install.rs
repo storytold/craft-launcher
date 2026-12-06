@@ -1543,7 +1543,7 @@ pub(crate) mod linux {
     /// mode of an existing file *outside* the tree (CWE-59). We reject any symlinked component
     /// before changing permissions, so the chmod can only ever reach a regular file that lives at
     /// the verified path inside the launcher's own apps folder.
-    fn make_runnable_within(root: &Path, bin: &Path) -> Result<(), String> {
+    pub(super) fn make_runnable_within(root: &Path, bin: &Path) -> Result<(), String> {
         let root_meta = std::fs::symlink_metadata(root).map_err(|e| format!("couldn't check {} ({e})", root.display()))?;
         if root_meta.file_type().is_symlink() {
             return Err("the install tree root is a symlink".into());
@@ -1935,9 +1935,11 @@ mod tree {
         std::fs::create_dir_all(staging).map_err(|e| format!("couldn't create {} ({e})", staging.display()))?;
         let gz = std::fs::File::open(file).map_err(|e| e.to_string())?;
         let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(gz));
-        // Keep the default mode sanitising: an archive must not install setuid/setgid files or
-        // control the exact modes under /usr/local (audit: launcher #3).
+        // Keep the default mode sanitising: an archive must not install setuid/setgid/sticky
+        // files, and the mask drops group- and world-write bits from every mode it sets
+        // (audit: launcher #3).
         archive.set_preserve_permissions(false);
+        archive.set_mask(0o022);
         unpack_entries(&mut archive, staging)?;
         let top = single_top_folder(staging)?;
         if top.join("bin").join(app.id).is_file() {
@@ -1992,7 +1994,8 @@ mod tree {
             let kind = entry.header().entry_type();
             if kind.is_dir() {
                 directories.push(entry);
-            } else if kind.is_file() {
+            } else if kind.is_file() || kind.is_contiguous() || kind.is_gnu_sparse() {
+                // The tar crate writes contiguous and GNU sparse entries as regular files.
                 entry.unpack_in(staging).map_err(|e| format!("couldn't unpack archive entry ({e})"))?;
             } else if kind.is_pax_global_extensions() {
                 // Archive-wide metadata; `git archive` writes only a `comment` (the commit). Other
@@ -2001,8 +2004,14 @@ mod tree {
                 if entry.size() > 64 * 1024 {
                     return Err("archive has an oversized global pax header".into());
                 }
-                let extensions = entry.pax_extensions().map_err(|e| format!("invalid pax header ({e})"))?;
-                for extension in extensions.into_iter().flatten() {
+                // Read the raw records: the iterator stops at the first blank record, which
+                // would hide the keys after it.
+                let mut data = Vec::new();
+                std::io::Read::read_to_end(&mut entry, &mut data).map_err(|e| format!("invalid pax header ({e})"))?;
+                if data.starts_with(b"\n") || data.windows(2).any(|w| w == b"\n\n") {
+                    return Err("archive has a malformed global pax header".into());
+                }
+                for extension in tar::PaxExtensions::new(&data) {
                     let extension = extension.map_err(|e| format!("invalid pax header ({e})"))?;
                     if extension.key().ok() != Some("comment") {
                         return Err("archive has a global pax header that sets more than a comment".into());
@@ -2011,7 +2020,7 @@ mod tree {
             } else {
                 // Symlinks and hardlinks could redirect a later write outside the staging folder,
                 // and device/FIFO entries have no place in an app package (audit: launcher #3).
-                return Err("archive contains a symlink, hardlink or special file".into());
+                return Err(format!("archive contains a symlink, hardlink or special file (entry type {kind:?})"));
             }
         }
         // Delay directory entries until child entries are written so restrictive modes do not break child extraction.
@@ -3225,10 +3234,19 @@ mod tests {
             h.set_mode(0o755);
             h.set_cksum();
             b.append_data(&mut h, "wordcraft-0.3.0-freebsd-x86_64/bin/wordcraft", &b"hi"[..]).unwrap();
+            // A contiguous entry is a regular file; its group/world write bits are masked off.
+            let mut h = tar::Header::new_gnu();
+            h.set_entry_type(tar::EntryType::Continuous);
+            h.set_size(2);
+            h.set_mode(0o777);
+            h.set_cksum();
+            b.append_data(&mut h, "wordcraft-0.3.0-freebsd-x86_64/share/extra", &b"hi"[..]).unwrap();
             b.into_inner().unwrap().finish().unwrap();
         }
         let root = tree::unpack(app, &file, &dir.path().join("staging")).unwrap();
         assert!(root.join("bin/wordcraft").is_file());
+        let mode = std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(root.join("share/extra")).unwrap().permissions());
+        assert_eq!(mode & 0o022, 0, "group/world write bits survived: {mode:o}");
     }
 
     #[cfg(unix)]
@@ -3237,24 +3255,24 @@ mod tests {
         let app = CraftApp::by_id("wordcraft").unwrap();
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("pax.tar.gz");
-        {
+        // The second form hides the key behind a blank record, which the pax iterator stops at.
+        for record in [&b"9 size=4\n"[..], &b"\n9 size=4\n"[..]] {
             let enc = flate2::write::GzEncoder::new(std::fs::File::create(&file).unwrap(), flate2::Compression::default());
             let mut b = tar::Builder::new(enc);
-            let record = b"9 size=4\n";
             let mut h = tar::Header::new_ustar();
             h.set_entry_type(tar::EntryType::XGlobalHeader);
             h.set_size(record.len() as u64);
             h.set_mode(0o644);
             h.set_cksum();
-            b.append_data(&mut h, "pax_global_header", &record[..]).unwrap();
+            b.append_data(&mut h, "pax_global_header", record).unwrap();
             let mut h = tar::Header::new_gnu();
             h.set_size(2);
             h.set_mode(0o755);
             h.set_cksum();
             b.append_data(&mut h, "wordcraft-0.3.0-freebsd-x86_64/bin/wordcraft", &b"hi"[..]).unwrap();
             b.into_inner().unwrap().finish().unwrap();
+            assert!(tree::unpack(app, &file, &dir.path().join("staging")).is_err());
         }
-        assert!(tree::unpack(app, &file, &dir.path().join("staging")).is_err());
     }
 
     #[cfg(unix)]
@@ -3373,6 +3391,19 @@ mod tests {
         b.append_data(&mut reg, "wordcraft-0.3.0-linux-x86_64/share/applications/ai.storyteller.wordcraft.desktop", &b"hi"[..]).unwrap();
         b.into_inner().unwrap().finish().unwrap();
         drop(std::io::stdout().flush());
+
+        // The unpacker refuses link entries first, so check the install-time guard directly on a
+        // staged tree whose binary folder is a symlink and whose binary is one.
+        let staged = dir.path().join("staged");
+        std::fs::create_dir_all(staged.join("bin")).unwrap();
+        std::os::unix::fs::symlink(&outside, staged.join("bin/wordcraft")).unwrap();
+        let err = linux::make_runnable_within(&staged, &staged.join("bin/wordcraft")).unwrap_err();
+        assert!(err.contains("escapes the install tree"), "{err}");
+        std::fs::remove_file(staged.join("bin/wordcraft")).unwrap();
+        std::fs::remove_dir(staged.join("bin")).unwrap();
+        std::os::unix::fs::symlink(dir.path(), staged.join("bin")).unwrap();
+        let err = linux::make_runnable_within(&staged, &staged.join("bin/victim")).unwrap_err();
+        assert!(err.contains("escapes the install tree"), "{err}");
 
         let result = linux::install_tree(app, &file, &paths);
         assert!(result.is_err(), "a symlink binary must be rejected: {result:?}");
