@@ -122,15 +122,27 @@ pub fn move_install(
     }
     #[cfg(windows)]
     {
-        let moved = move_portable(app, record, folder, stop, commit)?;
-        // Before the old copy is gone from the person's view: their own shortcuts follow the app.
-        let changed = crate::shortcut_icons::retarget(app, &record.path, &moved.record.path, scratch);
+        // Once the record names the new copy and before the old one is removed, the person's own
+        // shortcuts follow the app: no shortcut names a program that is gone.
+        let mut changed = 0;
+        let mut switch = |moved: &Record| {
+            commit(moved)?;
+            changed = crate::shortcut_icons::retarget(app, &record.path, &moved.path, scratch);
+            Ok(())
+        };
+        let moved = move_portable(app, record, folder, stop, &mut switch)?;
         log::info!("{}: moved to {}; {changed} shortcut(s) now open it there", app.name, moved.record.path.display());
         Ok(moved)
     }
     #[cfg(target_os = "linux")]
     {
         let _ = scratch;
+        // Before anything is copied: a path the menu entry cannot hold would leave the entry
+        // opening the old file, which the move removes.
+        let lands = record.path.file_name().map(|name| std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf()).join(name));
+        if lands.is_some_and(|lands| crate::desktop_entry::exec_quote(&lands).is_none()) {
+            return Err("That folder's name can't be written in a menu entry. Choose another folder.".into());
+        }
         let mut integrate = |new: &Path, old: &Path| crate::install::linux::integrate(app, new, &[old.to_path_buf()], Some(record));
         move_file(record, folder, stop, &mut integrate, commit)
     }
