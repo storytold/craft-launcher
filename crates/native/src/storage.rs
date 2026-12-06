@@ -121,10 +121,26 @@ pub fn clear_downloads(downloads: &Path) -> Result<(), String> {
 /// that name is someone else's file: the move is refused before a single file is copied, since
 /// carrying on would leave the launcher reading that file as its download while the caller
 /// removes the real one.
+///
+/// A `from` that is not there holds no downloads. One that cannot be listed, or an entry in it
+/// that cannot be read, is an error before anything is copied: it is not proof that there is
+/// nothing to move, and the caller must not switch folders on it.
 pub fn copy_downloads(from: &Path, to: &Path) -> Result<Vec<std::ffi::OsString>, String> {
+    let unread = |e: std::io::Error| format!("couldn't read {} ({e})", from.display());
+    let mut files = Vec::new();
+    match std::fs::read_dir(from) {
+        Ok(entries) => {
+            for entry in entries {
+                let entry = entry.map_err(unread)?;
+                if entry.file_type().map_err(unread)?.is_file() {
+                    files.push(entry);
+                }
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(unread(e)),
+    }
     std::fs::create_dir_all(to).map_err(|e| format!("couldn't create {} ({e})", to.display()))?;
-    let files: Vec<_> =
-        std::fs::read_dir(from).into_iter().flatten().flatten().filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file())).collect();
     for entry in &files {
         let target = to.join(entry.file_name());
         if std::fs::symlink_metadata(&target).is_ok()
@@ -245,6 +261,20 @@ mod tests {
         std::fs::remove_file(to.join("b.msi")).unwrap();
         std::fs::create_dir(to.join("b.msi")).unwrap();
         assert!(copy_downloads(&from, &to).is_err());
+    }
+
+    #[test]
+    fn a_source_that_cannot_be_listed_stops_the_move_and_a_missing_one_is_empty() {
+        let root = tempfile::tempdir().unwrap();
+        let to = root.path().join("to");
+        assert_eq!(copy_downloads(&root.path().join("never made"), &to), Ok(Vec::new()));
+
+        // Something is there, and it cannot be listed as a folder.
+        let from = root.path().join("from");
+        std::fs::write(&from, b"not a folder").unwrap();
+        let other = root.path().join("other");
+        assert!(copy_downloads(&from, &other).is_err());
+        assert!(!other.exists(), "nothing is made for a move that is refused");
     }
 
     #[test]
