@@ -145,15 +145,15 @@ pub fn move_install(
     #[cfg(target_os = "linux")]
     {
         let _ = scratch;
-        // Before anything is copied: a path the menu entry cannot hold would leave the entry
-        // opening the old file, which the move removes.
+        // Before anything is copied. An entry that cannot be read cannot be checked after the
+        // move either.
+        let runs_old = crate::install::linux::entry_runs(app, &record.path)
+            .map_err(|e| format!("The app's menu entry couldn't be read ({e}), so the app was left where it is."))?;
+        // A path the menu entry cannot hold would leave the entry opening the old file, which
+        // the move removes. With no entry that runs this copy, there is nothing to leave so.
         let lands = record.path.file_name().map(|name| std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf()).join(name));
-        if lands.is_some_and(|lands| crate::desktop_entry::exec_quote(&lands).is_none()) {
+        if runs_old && lands.is_some_and(|lands| crate::desktop_entry::exec_quote(&lands).is_none()) {
             return Err("That folder's name can't be written in a menu entry. Choose another folder.".into());
-        }
-        // An entry that cannot be read cannot be checked after the move either.
-        if let Err(e) = crate::install::linux::entry_runs(app, &record.path) {
-            return Err(format!("The app's menu entry couldn't be read ({e}), so the app was left where it is."));
         }
         let mut integrate = |new: &Path, old: &Path| {
             let files = crate::install::linux::integrate(app, new, &[old.to_path_buf()], Some(record));
