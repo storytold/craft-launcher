@@ -1,11 +1,46 @@
-//! Toolbar controls: the refresh button, Update all, the card order's lock and a plain icon button.
+//! Toolbar controls the catalogue pages share: the view button, the dropdown style, the refresh
+//! button, Update all, the card order's lock and a plain icon button. A page supplies only labels,
+//! choices and state; a new toolbar control goes here, not into one page.
 //!
-//! Invariants: every colour comes from [`Tokens`]; nothing here owns state, the caller passes the
-//! value in.
+//! Invariants: every control is [`H`] tall; every colour comes from [`Tokens`]; nothing here owns
+//! state, the caller passes the value in; every control exposes its visible label or its tip.
 
 use egui::{CornerRadius, Rect, Sense, Ui, vec2};
 
 use crate::theme::Tokens;
+
+/// The height of every toolbar control.
+pub(crate) const H: f32 = 36.0;
+
+/// The View button: a square holding `glyph`, the icon of the view shown now. Its accessible
+/// name is "View" with `current` as its value; the hover text names `current` and `next`, the
+/// view a click moves to. The caller changes the view on a click.
+pub(crate) fn view_button(ui: &mut Ui, glyph: &str, current: &str, next: &str) -> egui::Response {
+    let t = Tokens::get(ui.ctx());
+    let (rect, response) = ui.allocate_exact_size(vec2(H, H), Sense::click());
+    ui.painter().rect(rect, CornerRadius::ZERO, if response.hovered() { t.hover } else { t.control }, t.hairline(), egui::StrokeKind::Inside);
+    if let Some(icon) = crate::icons::glyph(glyph) {
+        egui::Image::new(icon).tint(t.ink).paint_at(ui, Rect::from_center_size(rect.center(), vec2(17.0, 17.0)));
+    }
+    response.widget_info(|| {
+        let mut info = egui::WidgetInfo::labeled(egui::Role::Button, true, tl!("View"));
+        info.current_text_value = Some(current.to_string());
+        info
+    });
+    response.on_hover_text(format!("{current} → {next}"))
+}
+
+/// Makes the dropdowns drawn in `ui` toolbar controls: the sunken fill, the same hairline as the
+/// tabs beside them (egui's own widget border is the strong line, which read as bold there:
+/// Jeremy, 05/12) and [`H`] tall. Call it inside a `ui.scope`.
+pub(crate) fn dropdown_style(ui: &mut Ui) {
+    let t = Tokens::get(ui.ctx());
+    let widgets = &mut ui.visuals_mut().widgets;
+    widgets.inactive.weak_bg_fill = t.sunken;
+    widgets.inactive.bg_fill = t.sunken;
+    (widgets.inactive.bg_stroke, widgets.hovered.bg_stroke, widgets.open.bg_stroke) = (t.hairline(), t.hairline(), t.hairline());
+    ui.spacing_mut().interact_size.y = H;
+}
 
 /// A square icon control in the same hairline box as the refresh control, lit the same way on
 /// hover. `glyph` is a name [`crate::icons::glyph`] knows; `tip` is its accessible name and hover text.
