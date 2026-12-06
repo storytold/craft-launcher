@@ -958,7 +958,7 @@ impl LauncherUi {
         let notices_top = ui.cursor().top();
         {
             if self.settings.nightly_enabled && !self.nightly.available() {
-                egui::Frame::new().fill(tokens.sunken).inner_margin(12).show(ui, |ui| {
+                crate::boxes::sunken(&tokens).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.add(egui::Label::new(RichText::new(tl!("Developer builds aren't available on this platform yet.")).strong()).wrap());
                     ui.add(
@@ -969,7 +969,7 @@ impl LauncherUi {
                     }
                 });
             } else if !self.settings.nightly_enabled {
-                egui::Frame::new().fill(tokens.sunken).inner_margin(12).show(ui, |ui| {
+                crate::boxes::sunken(&tokens).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.label(RichText::new(tl!("Developer builds are off.")).strong());
                     ui.add(
@@ -1003,7 +1003,7 @@ impl LauncherUi {
             }
             if self.settings.view == crate::settings::ViewMode::Table {
                 // One bordered row per app; rows overlap by their hairline so borders stay single.
-                let frame = egui::Frame::new().fill(tokens.surface).stroke(tokens.hairline()).inner_margin(egui::Margin::symmetric(16, 10));
+                let frame = crate::boxes::surface(&tokens).inner_margin(egui::Margin::symmetric(16, 10));
                 ui.spacing_mut().item_spacing.y = -1.0;
                 let content_spacing = egui::vec2(ui.spacing().item_spacing.x, 4.0);
                 for entry in &visible {

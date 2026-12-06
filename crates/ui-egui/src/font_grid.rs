@@ -111,6 +111,13 @@ pub(crate) struct FontGrid {
     pending_previews: HashMap<PreviewKey, String>,
     preview_available: bool,
     check_preview_after: f64,
+    /// The download consent as the Fonts tab last read it (it rereads every few seconds). The
+    /// Install buttons ask this, not the store, whose answer is a file read; a click asks the store.
+    pub(crate) downloads_allowed: bool,
+    /// A click found the store refusing downloads while `downloads_allowed` still said yes
+    /// (another Craft app turned them off since the last read). The Fonts tab takes this and
+    /// reads the consent again at once, so the buttons and the note follow on the next frame.
+    pub(crate) consent_refused: bool,
     section: Section,
     pub query: String,
     script: String,
@@ -300,6 +307,8 @@ impl FontGrid {
             return;
         };
         if !store.downloads_allowed() {
+            self.consent_refused = true;
+            ctx.request_repaint();
             return;
         }
         let name = item.family.clone();
@@ -370,8 +379,8 @@ impl FontGrid {
     }
 
     pub fn show(&mut self, ui: &mut Ui, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>, settings: &mut FontSettings) {
-        self.refresh(catalog, store);
-        self.poll_previews(ui, store);
+        crate::perf::span("fonts.refresh", || self.refresh(catalog, store));
+        crate::perf::span("fonts.poll_previews", || self.poll_previews(ui, store));
         if let Some((_, rx)) = &self.job {
             match rx.try_recv() {
                 Ok(result) => {
@@ -544,7 +553,7 @@ impl FontGrid {
                             ui.spinner();
                         } else if ui
                             .add_enabled(
-                                self.job.is_none() && self.index.is_some() && store.downloads_allowed(),
+                                self.job.is_none() && self.index.is_some() && self.downloads_allowed,
                                 egui::Button::new(tl!("Install")).min_size(action.size()),
                             )
                             .clicked()
