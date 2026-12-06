@@ -94,8 +94,14 @@ pub fn shown(path: &Path) -> String {
 /// much of each path as is there: a folder that is not there yet is placed by the folder that
 /// will hold it, so one reached through a link is told too.
 pub fn within(folder: &Path, other: &Path) -> bool {
-    let resolved = |path: &Path| crate::portable::resolve_missing(path).unwrap_or_else(|_| path.to_path_buf());
     resolved(folder).starts_with(resolved(other))
+}
+
+/// `path` with links and `..` followed in as much of it as is there.
+fn resolved(path: &Path) -> PathBuf {
+    path.ancestors()
+        .find_map(|ancestor| Some(std::fs::canonicalize(ancestor).ok()?.join(path.strip_prefix(ancestor).ok()?)))
+        .unwrap_or_else(|| path.to_path_buf())
 }
 
 /// What a finished move left.
@@ -306,6 +312,8 @@ fn remove_unchanged(path: &Path, at_copy: Option<Stamp>) -> bool {
         .ok()
         .filter(|held| held.metadata().ok().and_then(|meta| stamp(&meta)) == Some(at_copy));
     if let Some(_held) = unchanged {
+        // shortcut: the file goes by its `.moved-` name while it is held, not through the handle
+        // (that call is `unsafe`). Upgrade when a safe removal by handle is available.
         return aside.close().is_ok();
     }
     if put_back(&aside, path) {
