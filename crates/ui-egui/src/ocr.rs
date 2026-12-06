@@ -31,6 +31,9 @@ pub(crate) struct OcrTab {
     confirm_remove: Option<String>,
     /// The last result, announced to screen readers: (text, is an error).
     status: Option<(String, bool)>,
+    /// `status` holds install results the page hasn't drawn yet. Installs finish while other
+    /// pages show, so later results join these instead of replacing them.
+    status_unseen: bool,
 }
 
 impl OcrTab {
@@ -61,7 +64,14 @@ impl OcrTab {
             self.folder = None;
         }
         if !results.is_empty() {
+            if self.status_unseen
+                && let Some((earlier, earlier_failed)) = self.status.take()
+            {
+                results.insert(0, earlier);
+                failed |= earlier_failed;
+            }
             self.status = Some((results.join(" "), failed));
+            self.status_unseen = true;
         }
         if !self.installing.is_empty() {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
@@ -112,6 +122,7 @@ impl OcrTab {
                 // Installs finish away from the focus: a live region reads the result out.
                 let response = ui.label(RichText::new(text).color(if *error { t.accent } else { t.ink }));
                 ui.ctx().accesskit_node_builder(response.id, |node| node.set_live(egui::accesskit::Live::Polite));
+                self.status_unseen = false;
             }
             ui.add_space(12.0);
             for pack in PINNED {
@@ -262,8 +273,8 @@ mod tests {
     use artcraft_launcher_core::protocol::{Capabilities, Command, Event};
     use std::cell::RefCell;
 
-    /// An install's answer, kept until the test sends it.
-    type HeldReply = (std::sync::mpsc::SyncSender<Result<(), String>>, Result<(), String>);
+    /// An install's pack and answer, kept until the test sends it.
+    type HeldReply = (String, std::sync::mpsc::SyncSender<Result<(), String>>, Result<(), String>);
 
     #[derive(Default)]
     struct Fake {
@@ -278,7 +289,16 @@ mod tests {
 
     impl Fake {
         fn finish(&self) {
-            for (tx, result) in self.held.as_ref().map(|h| h.take()).unwrap_or_default() {
+            for (_, tx, result) in self.held.as_ref().map(|h| h.take()).unwrap_or_default() {
+                let _ = tx.send(result);
+            }
+        }
+
+        fn finish_one(&self, name: &str) {
+            let Some(held) = &self.held else { return };
+            let mut held = held.borrow_mut();
+            if let Some(at) = held.iter().position(|(n, _, _)| n == name) {
+                let (_, tx, result) = held.remove(at);
                 let _ = tx.send(result);
             }
         }
@@ -293,7 +313,7 @@ mod tests {
             let (tx, rx) = std::sync::mpsc::sync_channel(1);
             let result = if self.failing == Some(name) { Err("the download stopped".to_owned()) } else { Ok(()) };
             match &self.held {
-                Some(held) => held.borrow_mut().push((tx, result)),
+                Some(held) => held.borrow_mut().push((name.to_owned(), tx, result)),
                 None => drop(tx.send(result)),
             }
             Ok(rx)
@@ -382,6 +402,27 @@ mod tests {
         h.run();
         assert!(h.query_by_label_contains(&format!("{} wasn't installed", fails.label)).is_some(), "the failure must not be lost");
         assert!(h.query_by_label_contains(&format!("Installed {}.", works.label)).is_some(), "nor the success");
+    }
+
+    #[test]
+    fn a_failure_that_finishes_off_the_page_is_still_announced_on_it() {
+        use egui_kittest::kittest::Queryable;
+        let (fails, works) = (&PINNED[0], &PINNED[1]);
+        let mut h = harness(Fake { failing: Some(fails.name), held: Some(RefCell::default()), ..Fake::default() });
+        h.run();
+        h.get_by_label(&format!("Install {}", fails.label)).click();
+        h.run_steps(2);
+        h.get_by_label(&format!("Install {}", works.label)).click();
+        h.run_steps(2);
+        // The launcher polls while another page shows: one install fails, a later one succeeds.
+        let ctx = h.ctx.clone();
+        h.state().1.finish_one(fails.name);
+        h.state_mut().0.poll(&ctx);
+        h.state().1.finish_one(works.name);
+        h.state_mut().0.poll(&ctx);
+        h.run();
+        assert!(h.query_by_label_contains(&format!("{} wasn't installed", fails.label)).is_some(), "the failure must not be lost");
+        assert!(h.query_by_label_contains(&format!("Installed {}.", works.label)).is_some());
     }
 
     #[test]
