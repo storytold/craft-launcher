@@ -196,6 +196,28 @@ mod portable {
     }
 
     #[test]
+    fn a_file_put_at_the_path_while_the_old_one_is_set_aside_is_never_removed() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("settings.json");
+        let mut arrives = || std::fs::write(&file, b"saved meanwhile").unwrap();
+
+        // The old file is as it was copied: it goes, and the one that arrived stays.
+        std::fs::write(&file, b"copied").unwrap();
+        let at_copy = stamp(&std::fs::metadata(&file).unwrap());
+        assert!(remove_unchanged_with(&file, at_copy, &mut arrives));
+        assert_eq!(std::fs::read(&file).unwrap(), b"saved meanwhile");
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+
+        // The old file changed since its copy: it is kept beside the one that arrived.
+        std::fs::write(&file, b"copied, then changed").unwrap();
+        assert!(!remove_unchanged_with(&file, at_copy, &mut arrives));
+        assert_eq!(std::fs::read(&file).unwrap(), b"saved meanwhile");
+        let kept: Vec<_> = std::fs::read_dir(root.path()).unwrap().flatten().map(|entry| entry.path()).filter(|path| *path != file).collect();
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert_eq!(std::fs::read(&kept[0]).unwrap(), b"copied, then changed");
+    }
+
+    #[test]
     fn a_file_the_old_copy_has_open_for_writing_is_not_removed() {
         let (f, app) = fixture();
         let old_settings = f.paths.apps().join("photocraft").join("data").join("deep").join("settings.json");
