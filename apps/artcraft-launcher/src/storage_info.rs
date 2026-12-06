@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use artcraft_launcher_native::cache_gate;
 use artcraft_launcher_native::paths::Paths;
 use artcraft_launcher_native::relocate;
 use artcraft_launcher_native::storage;
@@ -141,7 +142,13 @@ impl StorageInfo {
 
     /// Empties the downloads cache, then has the sizes measured again.
     pub fn clear_cache(&self) -> Result<(), String> {
-        let cleared = storage::clear_downloads(&Paths::new()?.downloads());
+        self.clear_cache_in(&Paths::new()?)
+    }
+
+    fn clear_cache_in(&self, paths: &Paths) -> Result<(), String> {
+        // Refused while an install or update uses the folder, or while it is being moved.
+        let _change = cache_gate::change(paths)?;
+        let cleared = storage::clear_downloads(&paths.downloads());
         // Measured again either way: some files may have gone before one was refused.
         self.0.lock().unwrap_or_else(PoisonError::into_inner).finished = None;
         cleared
@@ -156,11 +163,13 @@ fn move_downloads(paths: &Paths, to_parent: Option<&Path>) -> Result<(), String>
         Some(parent) => parent.join(artcraft_launcher_native::paths::DOWNLOADS_FOLDER),
         None => paths.default_downloads(),
     };
-    if from == to {
-        return Ok(());
-    }
     if to_parent.is_some_and(|parent| !parent.is_dir()) {
         return Err("that folder isn't there".into());
+    }
+    // One folder under two spellings (another case, `..`, a link): there is nothing to move, and
+    // copying then removing would empty the folder in use.
+    if storage::same_folder(&from, &to) {
+        return Ok(());
     }
     let copied = storage::copy_downloads(&from, &to)?;
     paths.choose_downloads(to_parent)?;
@@ -171,20 +180,31 @@ fn move_downloads(paths: &Paths, to_parent: Option<&Path>) -> Result<(), String>
 impl StorageInfo {
     /// Starts moving the downloads on a worker; `snapshot` reports it and any failure.
     pub fn move_cache(&self, to_parent: Option<PathBuf>) -> Result<(), String> {
-        let paths = Paths::new()?;
+        self.move_cache_with(Paths::new()?, to_parent, |work| {
+            std::thread::spawn(work);
+        })
+    }
+
+    /// [`Self::move_cache`] for the profile at `paths`, with the worker handed to `spawn`.
+    fn move_cache_with(&self, paths: Paths, to_parent: Option<PathBuf>, spawn: impl FnOnce(Box<dyn FnOnce() + Send>)) -> Result<(), String> {
         let mut measured = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if measured.moving {
             return Err("a move is already running".into());
         }
+        // Held until the worker is done: no install or update starts, and no clear or reset
+        // runs, while files are copied, the launcher is switched and the originals are removed.
+        let change = cache_gate::change(&paths)?;
         measured.moving = true;
         let shared = self.0.clone();
-        std::thread::spawn(move || {
+        drop(measured);
+        spawn(Box::new(move || {
+            let _change = change;
             let result = move_downloads(&paths, to_parent.as_deref());
             let mut measured = shared.lock().unwrap_or_else(PoisonError::into_inner);
             measured.moving = false;
             measured.move_failure = result.err();
             measured.finished = None;
-        });
+        }));
         Ok(())
     }
 }
@@ -250,6 +270,78 @@ mod tests {
         move_downloads(&paths, None).unwrap();
         assert_eq!(paths.downloads(), paths.default_downloads());
         assert!(paths.downloads().join("app.msi").exists());
+    }
+
+    #[test]
+    fn the_same_folder_under_another_spelling_is_not_moved_onto_itself() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::under(&root.path().join("launcher"));
+        let picked = root.path().join("Big disk");
+        std::fs::create_dir_all(picked.join("inner")).unwrap();
+        move_downloads(&paths, Some(&picked)).unwrap();
+        let chosen = paths.downloads();
+        std::fs::write(chosen.join("app.msi"), b"installer").unwrap();
+
+        let mut aliases = vec![picked.join("inner").join("..")];
+        if cfg!(windows) {
+            aliases.push(root.path().join("BIG DISK"));
+        }
+        #[cfg(unix)]
+        {
+            aliases.push(root.path().join("link"));
+            std::os::unix::fs::symlink(&picked, root.path().join("link")).unwrap();
+        }
+        for alias in aliases {
+            move_downloads(&paths, Some(&alias)).unwrap();
+            assert_eq!(std::fs::read(chosen.join("app.msi")).unwrap(), b"installer", "{} emptied the folder in use", alias.display());
+            assert_eq!(paths.downloads(), chosen);
+        }
+    }
+
+    #[test]
+    fn a_different_file_already_at_the_destination_stops_the_move_and_keeps_the_download() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::under(&root.path().join("launcher"));
+        let picked = root.path().join("Big disk");
+        let theirs = picked.join(artcraft_launcher_native::paths::DOWNLOADS_FOLDER);
+        std::fs::create_dir_all(&theirs).unwrap();
+        std::fs::create_dir_all(paths.default_downloads()).unwrap();
+        std::fs::write(paths.default_downloads().join("app.msi"), b"installer").unwrap();
+        std::fs::write(theirs.join("app.msi"), b"something else").unwrap();
+
+        assert!(move_downloads(&paths, Some(&picked)).is_err());
+        assert_eq!(paths.downloads(), paths.default_downloads(), "the launcher still uses its folder");
+        assert_eq!(std::fs::read(paths.downloads().join("app.msi")).unwrap(), b"installer");
+        assert_eq!(std::fs::read(theirs.join("app.msi")).unwrap(), b"something else");
+    }
+
+    #[test]
+    fn the_cache_is_not_moved_or_cleared_while_a_job_uses_it_and_no_job_starts_under_a_move() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::under(&root.path().join("launcher"));
+        let picked = root.path().join("Big disk");
+        std::fs::create_dir_all(&picked).unwrap();
+        std::fs::create_dir_all(paths.default_downloads()).unwrap();
+        std::fs::write(paths.default_downloads().join("app.msi"), b"installer").unwrap();
+        let info = StorageInfo::default();
+
+        // An install or update holds the folder (the backend takes this when it admits a job).
+        let job = cache_gate::enter(&paths).unwrap();
+        assert!(info.move_cache_with(paths.clone(), Some(picked.clone()), |_| panic!("a refused move starts no worker")).is_err());
+        assert!(info.clear_cache_in(&paths).is_err());
+        assert!(!info.0.lock().unwrap().moving, "a refused move is not shown as running");
+        assert_eq!(std::fs::read(paths.default_downloads().join("app.msi")).unwrap(), b"installer");
+        assert_eq!(paths.downloads(), paths.default_downloads());
+        drop(job);
+
+        // The move holds it from before its worker starts until the worker is done.
+        let mut worker = None;
+        info.move_cache_with(paths.clone(), Some(picked), |work| worker = Some(work)).unwrap();
+        assert!(cache_gate::enter(&paths).is_err(), "a job was admitted while the downloads were waiting to move");
+        assert!(info.clear_cache_in(&paths).is_err());
+        worker.unwrap()();
+        assert_eq!(std::fs::read(paths.downloads().join("app.msi")).unwrap(), b"installer");
+        assert!(cache_gate::enter(&paths).is_ok(), "the folder is free once the move is done");
     }
 
     #[test]

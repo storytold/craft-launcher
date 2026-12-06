@@ -8,6 +8,14 @@
 //! Invariants (do not "simplify" these away):
 //! - The package is downloaded and checked against its release checksum before anything is
 //!   removed. Without it nothing changes.
+//! - The download and the wait for the installer queue can take minutes. So what was checked when
+//!   the move was prepared is checked again inside the queue turn, right before the removal
+//!   ([`Steps::check`], [`still`]): the same registration, for this account, at the same version
+//!   and place, the app not running, the new folder still free, the old one still a folder the
+//!   package can go back into.
+//! - "Moved" is said only once Windows itself lists that version for this account in the new
+//!   folder ([`Steps::confirm`], [`arrived`]). An install that ends well but lands elsewhere, or
+//!   that Windows does not list, is a failure that says where the app is.
 //! - Remove, install and put-back run in ONE turn of the installer queue ([`run`]): once the copy
 //!   is removed, nothing waiting in the queue and no cancel can stop the install or the put-back.
 //! - An install that fails puts the same package back in the old folder.
@@ -27,18 +35,25 @@ pub(super) struct Steps<'a> {
     /// The folder the app is in now, and the one it moves to, as the person reads them.
     pub from: &'a str,
     pub to: &'a str,
+    /// Whether everything the move was prepared on still holds. Its error is a whole sentence.
+    pub check: &'a mut dyn FnMut() -> Result<(), String>,
+    /// Whether the app is where the move meant to put it. Its error is a whole sentence.
+    pub confirm: &'a mut dyn FnMut() -> Result<(), String>,
     pub remove: &'a mut dyn FnMut() -> Result<(), String>,
     pub install_new: &'a mut dyn FnMut() -> Result<(), String>,
     pub put_back: &'a mut dyn FnMut() -> Result<(), String>,
 }
 
-/// Removes the installed copy, installs the package in the new folder, and puts it back in the old
-/// folder if that install does not finish, one step after another.
+/// Checks again, removes the installed copy, installs the package in the new folder and confirms
+/// it is there, or puts it back in the old folder if that install does not finish, one step
+/// after another.
 pub(super) fn run(steps: Steps<'_>) -> Result<(), String> {
-    let Steps { app, from, to, remove, install_new, put_back } = steps;
+    let Steps { app, from, to, check, confirm, remove, install_new, put_back } = steps;
+    check().map_err(|why| format!("{why} Nothing was changed."))?;
     remove().map_err(|why| format!("{app} couldn't be removed from {from} ({why}), so nothing was changed."))?;
     let why = match install_new() {
-        Ok(()) => return Ok(()),
+        // Not put back: the installer finished, so the app is installed. Where is in the error.
+        Ok(()) => return confirm(),
         Err(why) => why,
     };
     Err(match put_back() {
@@ -83,6 +98,56 @@ pub(crate) fn destination(app_name: &str, from: &std::path::Path, picked: &std::
     Ok(to)
 }
 
+#[cfg(windows)]
+type Registration = crate::detect::windows::MsiInstall;
+
+/// Before anything is removed: `now`, Windows' record of the product at this moment, is still
+/// the copy the move was prepared for (`before`). `None` means the product is not listed.
+#[cfg(windows)]
+pub(super) fn still(app_name: &str, before: &Registration, now: Option<&Registration>) -> Result<(), String> {
+    use crate::portable::same_windows_path;
+    let changed = |what: &str| Err(format!("{app_name} {what} while the move was getting ready."));
+    let Some(now) = now else { return changed("was removed or updated") };
+    if now.scope != super::MsiScope::PerUser {
+        return changed("became an install for all users");
+    }
+    if now.version != before.version {
+        return changed("was updated");
+    }
+    match (&before.exe, &now.exe) {
+        (Some(before), Some(now)) if same_windows_path(before, now) => Ok(()),
+        _ => changed("was moved"),
+    }
+}
+
+/// After the install: Windows lists the same version of the product (`now`), for this account,
+/// with its program in the new folder `to`. Anything else is an error that says where the app is,
+/// or that Windows does not say.
+#[cfg(windows)]
+pub(super) fn arrived(app_name: &str, before: &Registration, now: Option<&Registration>, to: &std::path::Path) -> Result<(), String> {
+    use crate::portable::same_windows_path;
+    let place = to.display();
+    let Some(now) = now else {
+        return Err(format!(
+            "The installer finished, but Windows doesn't list {app_name} as installed. It may not be in {place}. Install {app_name} again from the launcher."
+        ));
+    };
+    let folder = now.exe.as_deref().and_then(std::path::Path::parent);
+    let Some(folder) = folder else {
+        return Err(format!("{app_name} was installed again, but Windows doesn't say where, so it may not be in {place}. Check that it opens."));
+    };
+    if !folder.ancestors().any(|ancestor| same_windows_path(ancestor, to)) {
+        return Err(format!(
+            "{app_name} was installed again, but Windows put it in {} and not in {place}. It is installed and works from there.",
+            folder.display()
+        ));
+    }
+    if now.scope != super::MsiScope::PerUser || now.version != before.version {
+        return Err(format!("{app_name} is in {place}, but not as the same version for your account only. Check it in the launcher."));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
@@ -90,8 +155,19 @@ mod tests {
     use super::*;
 
     /// Runs a move whose steps answer `remove`, `new` and `back`, and returns its result with the
-    /// steps that ran, in order.
+    /// steps that ran, in order. The checks before and after pass.
     fn moved(remove: Result<(), &str>, new: Result<(), &str>, back: Result<(), &str>) -> (Result<(), String>, Vec<&'static str>) {
+        checked(Ok(()), remove, new, back, Ok(()))
+    }
+
+    /// [`moved`], with the answers of the check before the removal and the one after the install.
+    fn checked(
+        check: Result<(), &str>,
+        remove: Result<(), &str>,
+        new: Result<(), &str>,
+        back: Result<(), &str>,
+        confirm: Result<(), &str>,
+    ) -> (Result<(), String>, Vec<&'static str>) {
         let ran = RefCell::new(Vec::new());
         let result = {
             let step = |name: &'static str, answer: Result<(), &str>| {
@@ -102,6 +178,8 @@ mod tests {
                 app: "FilmCraft",
                 from: r"C:\Old\FilmCraft",
                 to: r"D:\Apps\FilmCraft",
+                check: &mut || step("check", check),
+                confirm: &mut || step("confirm", confirm),
                 remove: &mut || step("remove", remove),
                 install_new: &mut || step("install", new),
                 put_back: &mut || step("put back", back),
@@ -112,13 +190,29 @@ mod tests {
 
     #[test]
     fn a_move_removes_then_installs_and_puts_nothing_back() {
-        assert_eq!(moved(Ok(()), Ok(()), Err("must not run")), (Ok(()), vec!["remove", "install"]));
+        assert_eq!(moved(Ok(()), Ok(()), Err("must not run")), (Ok(()), vec!["check", "remove", "install", "confirm"]));
+    }
+
+    #[test]
+    fn a_change_since_the_move_was_prepared_stops_it_before_the_removal() {
+        let (result, ran) = checked(Err("FilmCraft was updated while the move was getting ready."), Ok(()), Ok(()), Ok(()), Ok(()));
+        assert_eq!(ran, ["check"], "nothing is removed on a check that is out of date");
+        let error = result.unwrap_err();
+        assert!(error.contains("was updated") && error.contains("Nothing was changed"), "{error}");
+    }
+
+    #[test]
+    fn an_install_that_cannot_be_confirmed_in_the_new_folder_is_not_a_move() {
+        let elsewhere = "FilmCraft was installed again, but Windows put it in C:/Default and not in D:/Apps/FilmCraft.";
+        let (result, ran) = checked(Ok(()), Ok(()), Ok(()), Err("must not run"), Err(elsewhere));
+        assert_eq!(ran, ["check", "remove", "install", "confirm"], "a finished install is not undone");
+        assert_eq!(result, Err(elsewhere.to_string()));
     }
 
     #[test]
     fn a_removal_that_fails_changes_nothing() {
         let (result, ran) = moved(Err("cancelled"), Ok(()), Ok(()));
-        assert_eq!(ran, ["remove"], "nothing is installed over a copy that is still there");
+        assert_eq!(ran, ["check", "remove"], "nothing is installed over a copy that is still there");
         let error = result.unwrap_err();
         assert!(error.contains("cancelled") && error.contains("nothing was changed"), "{error}");
     }
@@ -126,7 +220,7 @@ mod tests {
     #[test]
     fn an_install_that_fails_puts_the_app_back_in_its_old_folder() {
         let (result, ran) = moved(Ok(()), Err("error 1603"), Ok(()));
-        assert_eq!(ran, ["remove", "install", "put back"]);
+        assert_eq!(ran, ["check", "remove", "install", "put back"], "an install that failed is not confirmed");
         let error = result.unwrap_err();
         assert!(error.contains("error 1603") && error.contains(r"put back in C:\Old\FilmCraft"), "{error}");
     }
@@ -134,10 +228,65 @@ mod tests {
     #[test]
     fn a_put_back_that_fails_too_says_the_app_is_gone() {
         let (result, ran) = moved(Ok(()), Err("error 1603"), Err("disk full"));
-        assert_eq!(ran, ["remove", "install", "put back"]);
+        assert_eq!(ran, ["check", "remove", "install", "put back"], "an install that failed is not confirmed");
         let error = result.unwrap_err();
         assert!(error.contains("error 1603") && error.contains("disk full") && error.contains("Install FilmCraft again"), "{error}");
         assert!(!error.contains("was put back"), "{error}");
+    }
+
+    #[cfg(windows)]
+    fn registration(version: &str, scope: crate::install::MsiScope, exe: Option<&str>) -> Registration {
+        Registration {
+            product_code: "{11111111-2222-3333-4444-555555555555}".into(),
+            version: artcraft_launcher_core::version::parse(version),
+            exe: exe.map(std::path::PathBuf::from),
+            scope,
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_removal_goes_ahead_only_on_the_registration_the_move_was_prepared_for() {
+        use crate::install::MsiScope::{PerMachine, PerUser};
+        let old = r"C:\Old\FilmCraft\filmcraft.exe";
+        let before = registration("0.24.0", PerUser, Some(old));
+        assert_eq!(still("FilmCraft", &before, Some(&before)), Ok(()));
+        assert_eq!(still("FilmCraft", &before, Some(&registration("0.24.0", PerUser, Some(r"c:\old\filmcraft\FilmCraft.exe")))), Ok(()));
+
+        let refused = |now: Option<Registration>| still("FilmCraft", &before, now.as_ref()).unwrap_err();
+        assert!(refused(None).contains("removed or updated"));
+        assert!(refused(Some(registration("0.25.0", PerUser, Some(old)))).contains("updated"));
+        assert!(refused(Some(registration("0.24.0", PerMachine, Some(old)))).contains("all users"));
+        assert!(refused(Some(registration("0.24.0", PerUser, Some(r"D:\Else\filmcraft.exe")))).contains("moved"));
+        assert!(refused(Some(registration("0.24.0", PerUser, None))).contains("moved"), "a place Windows no longer gives is not the same place");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_move_is_confirmed_only_by_the_same_version_listed_in_the_new_folder() {
+        use crate::install::MsiScope::{PerMachine, PerUser};
+        use std::path::Path;
+        let before = registration("0.24.0", PerUser, Some(r"C:\Old\FilmCraft\filmcraft.exe"));
+        let to = Path::new(r"D:\Apps\FilmCraft");
+        let landed = |now: Option<Registration>| arrived("FilmCraft", &before, now.as_ref(), to);
+        assert_eq!(landed(Some(registration("0.24.0", PerUser, Some(r"D:\Apps\FilmCraft\filmcraft.exe")))), Ok(()));
+        assert_eq!(
+            landed(Some(registration("0.24.0", PerUser, Some(r"d:\apps\filmcraft\bin\filmcraft.exe")))),
+            Ok(()),
+            "in a folder of its own inside"
+        );
+
+        // The installer finished, and still the app is not where the move meant to put it.
+        let elsewhere = landed(Some(registration("0.24.0", PerUser, Some(r"C:\Users\ana\AppData\Local\FilmCraft\filmcraft.exe")))).unwrap_err();
+        assert!(elsewhere.contains(r"AppData\Local\FilmCraft") && elsewhere.contains("not in"), "{elsewhere}");
+        assert!(
+            landed(Some(registration("0.24.0", PerUser, Some(r"D:\Apps\FilmCraft-old\filmcraft.exe")))).is_err(),
+            "a folder that only starts the same"
+        );
+        assert!(landed(None).unwrap_err().contains("doesn't list"));
+        assert!(landed(Some(registration("0.24.0", PerUser, None))).unwrap_err().contains("doesn't say where"));
+        assert!(landed(Some(registration("0.25.0", PerUser, Some(r"D:\Apps\FilmCraft\filmcraft.exe")))).is_err(), "another version");
+        assert!(landed(Some(registration("0.24.0", PerMachine, Some(r"D:\Apps\FilmCraft\filmcraft.exe")))).is_err(), "for all users");
     }
 
     #[cfg(windows)]
