@@ -250,7 +250,11 @@ impl Drop for JobGuard {
         // Keep admission excluded until completion precedes any next job's progress.
         let mut events = self.shared.events.lock().unwrap_or_else(PoisonError::into_inner);
         jobs.remove(&self.app_id);
-        process.remove(&self.shared.job_key(&self.app_id));
+        let key = self.shared.job_key(&self.app_id);
+        process.remove(&key);
+        // The end counts too: a detection that began inside this job read the app as the job
+        // had not left it yet, and a job need not change a record (a Windows Installer move).
+        self.shared.advance_revision(&key);
         if let Some(completion) = self.completion.take() {
             events.push(completion);
             #[cfg(test)]
@@ -281,11 +285,7 @@ impl Shared {
         if self.lifecycle.restarting.load(Ordering::SeqCst) {
             return Admission::Restarting;
         }
-        if self.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
-            let mut revisions = self.lifecycle.revisions.lock().unwrap_or_else(PoisonError::into_inner);
-            let revision = revisions.entry(key.clone()).or_default();
-            *revision = revision.wrapping_add(1);
-        }
+        self.advance_revision(&key);
         jobs.insert(app.to_owned(), stop.clone());
         process.insert(key, stop);
         Admission::Reserved
@@ -340,6 +340,13 @@ impl Shared {
         }
         (self.waker)();
         true
+    }
+
+    /// Marks that a job took the app of `key` up, or ended: what was read of it before is old.
+    fn advance_revision(&self, key: &str) {
+        let mut revisions = self.lifecycle.revisions.lock().unwrap_or_else(PoisonError::into_inner);
+        let revision = revisions.entry(key.to_owned()).or_default();
+        *revision = revision.wrapping_add(1);
     }
 
     fn job_revision(&self, app: &str) -> u64 {
@@ -2363,12 +2370,11 @@ fn run_install(
     Ok(installed_text(app, existing.is_some(), &release))
 }
 
-/// Whether a job took `app` up, or its install record changed, since a detection read them
-/// (`revision`, `record`). What that detection found is then the copy as it was before: a move
-/// switches the record and removes the old copy. The job reports the app itself when it ends, so
-/// the older answer is dropped instead of being published after it.
-// shortcut: a job admitted before the detection read its revision, and that changes no record
-// (a Windows Installer move), is not seen here; give jobs an end revision if that order shows up.
+/// Whether a job took `app` up or ended, or its install record changed, since a detection read
+/// them (`revision`, `record`). What that detection found is then the copy as it was before: a
+/// move switches the record and removes the old copy. The job reports the app itself when it
+/// ends, so the older answer is dropped instead of being published after it. The revision counts
+/// on every channel, so a move there and back, which leaves an equal record, is seen too.
 fn overtaken(shared: &Shared, app: &str, revision: u64, record: Option<&crate::manifest::Record>) -> bool {
     shared.job_revision(app) != revision || shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).apps.get(app) != record
 }
@@ -2409,6 +2415,10 @@ fn run_move(
     job: &MoveJob<'_>,
 ) -> Result<String, String> {
     let installed = existing.ok_or_else(|| format!("{} isn't installed", app.name))?;
+    // The downloads folder is cleared and moved as a whole: an app inside it would go with it.
+    if crate::relocate::within(std::path::Path::new(job.folder), &paths.downloads()) {
+        return Err("That folder is where the launcher keeps its downloads. Choose another folder.".into());
+    }
     #[cfg(windows)]
     if crate::relocate::support(app, &installed.location, record) == crate::relocate::Support::PerUser {
         return move_msi::run(app, shared, paths, installed, record, job);
@@ -5201,6 +5211,22 @@ prerelease = true
         };
         commit_record(app, &backend.shared, &backend.paths, &moved).unwrap();
         assert!(overtaken(&backend.shared, APP, revision, read.as_ref()), "the old copy's answer must not follow the move's");
+    }
+
+    #[test]
+    fn a_detection_is_dropped_once_a_job_took_the_app_up_or_ended_under_it() {
+        let root = tempfile::tempdir().unwrap();
+        let backend = backend(root.path(), Platform { os: Os::Windows, arch: Arch::X64 }, None);
+        let read = backend.shared.manifest.lock().unwrap().apps.get(APP).cloned();
+        let before = backend.shared.job_revision(APP);
+        assert!(backend.shared.reserve_job(APP, Arc::new(Stop::default())) == Admission::Reserved);
+        assert!(overtaken(&backend.shared, APP, before, read.as_ref()), "a job was admitted since");
+        // A detection that begins and ends inside one job is published: the job reports after it.
+        let during = backend.shared.job_revision(APP);
+        assert!(!overtaken(&backend.shared, APP, during, read.as_ref()));
+        // The job ends having changed no record, as a Windows Installer move does.
+        drop(JobGuard { shared: backend.shared.clone(), app_id: APP.to_string(), completion: None });
+        assert!(overtaken(&backend.shared, APP, during, read.as_ref()), "what was read inside the job must not follow the job's report");
     }
 
     /// A PhotoCraft release with one file per platform and format, so whichever this machine
