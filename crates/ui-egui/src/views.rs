@@ -1923,13 +1923,16 @@ impl LauncherUi {
         // A job waiting for its download or for the installer hasn't started it yet, so it can
         // still be called off.
         let waiting = matches!(phase, JobPhase::Queued | JobPhase::Waiting);
+        // A move can be called off while it copies; the backend ignores it once the app has
+        // been switched to the new folder. It cannot be paused.
+        let moving = matches!(phase, JobPhase::Moving);
         // Waiting has one square button beside the bar, like the menu otherwise.
         widgets::progress(ui, fraction, &caption, color, if downloading { bar_w } else { main_w });
         if downloading && widgets::glyph_button(ui, widgets::Glyph::Pause, tl!("Pause download")).clicked() {
             self.act_command(Command::Pause { app: id.to_string() });
         }
-        if (downloading || waiting)
-            && widgets::glyph_button(ui, widgets::Glyph::Close, if waiting { tl!("Cancel") } else { tl!("Cancel download") }).clicked()
+        if (downloading || waiting || moving)
+            && widgets::glyph_button(ui, widgets::Glyph::Close, if downloading { tl!("Cancel download") } else { tl!("Cancel") }).clicked()
         {
             self.act_command(Command::Cancel { app: id.to_string() });
         }

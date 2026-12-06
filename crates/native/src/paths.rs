@@ -77,13 +77,7 @@ impl Paths {
                 _ => return Ok(self.default_downloads()),
             }
         };
-        if !parent.is_absolute() || !parent.is_dir() {
-            return Err(format!("{} isn't a folder", parent.display()));
-        }
-        let folder = parent.join(DOWNLOADS_FOLDER);
-        if is_link(&folder) {
-            return Err(format!("{} is a link to another folder. Remove it, or choose another folder.", folder.display()));
-        }
+        let folder = downloads_under(parent)?;
         std::fs::create_dir_all(&folder).map_err(|e| format!("couldn't create {} ({e})", folder.display()))?;
         let text = folder.to_str().ok_or("the folder's path isn't valid Unicode")?;
         write_atomic(&choice, text.as_bytes())?;
@@ -162,6 +156,20 @@ fn chosen_downloads(choice: &std::path::Path) -> Option<PathBuf> {
     let folder = PathBuf::from(text.trim());
     (folder.is_absolute() && folder.file_name().is_some_and(|name| name == DOWNLOADS_FOLDER) && folder.is_dir() && !is_link(&folder))
         .then_some(folder)
+}
+
+/// The launcher's own downloads folder under `parent`, when the launcher may use it: `parent` is
+/// a folder there now, and the launcher's folder in it is not a link to somewhere else. Nothing
+/// is created or saved; [`Paths::choose_downloads`] does that.
+pub fn downloads_under(parent: &std::path::Path) -> Result<PathBuf, String> {
+    if !parent.is_absolute() || !parent.is_dir() {
+        return Err(format!("{} isn't a folder", parent.display()));
+    }
+    let folder = parent.join(DOWNLOADS_FOLDER);
+    if is_link(&folder) {
+        return Err(format!("{} is a link to another folder. Remove it, or choose another folder.", folder.display()));
+    }
+    Ok(folder)
 }
 
 /// Whether `path` itself is a link (a symbolic link, or a Windows junction). The cache is cleared
