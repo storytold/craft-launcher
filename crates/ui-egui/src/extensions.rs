@@ -22,6 +22,8 @@ pub(crate) struct Extensions {
     detail: Option<(String, String)>,
     installed: Option<Vec<String>>,
     pub(crate) installed_only: bool,
+    /// When the catalog request was sent (`perf::now_ms`), for the frame log.
+    request_started: f64,
 }
 
 impl Extensions {
@@ -36,6 +38,7 @@ impl Extensions {
 
     pub fn load(&mut self, ctx: &egui::Context, backend: &dyn Backend) {
         if self.page.is_none() && self.pending.is_none() {
+            self.request_started = crate::perf::now_ms();
             match backend.extension_catalog(self.offset) {
                 Ok(rx) => self.pending = Some(rx),
                 Err(message) => self.page = Some(Err(message)),
@@ -51,6 +54,7 @@ impl Extensions {
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => self.page = Some(Err(tl!("Connection lost").to_owned())),
             }
             self.pending = None;
+            crate::perf::record("event.extensions.request", crate::perf::now_ms() - self.request_started);
         }
     }
 

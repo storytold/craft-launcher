@@ -50,6 +50,7 @@ mod nightly;
 mod nightly_sort;
 mod notes;
 mod notes_inline;
+pub mod perf;
 pub mod settings;
 mod settings_dialog;
 mod sheet;
