@@ -2558,11 +2558,22 @@ pub mod msi_session;
 /// without starting an installer.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn msi_command(program: &Path, msi: &Path) -> Result<std::process::Command, String> {
+    msi_command_logging(program, msi, "/l*v")
+}
+
+/// The log switch of a run that follows a failed run of the same package: `+` adds to the log, so
+/// the failure an error message points to is still in it afterwards.
+#[cfg_attr(not(windows), allow(dead_code))]
+const LOG_AFTER_A_FAILURE: &str = "/l*v+";
+
+/// [`msi_command`] with the log switch given: a new log, or one added to.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn msi_command_logging(program: &Path, msi: &Path, log: &str) -> Result<std::process::Command, String> {
     let msi = msi_path(msi)?;
     let mut command = process::command(program);
     // A verbose log beside the package: Windows Installer's own errors (1603 above all) say
     // nothing without it.
-    command.arg("/i").arg(&msi).args(["/passive", "/norestart", "/l*v"]).arg(msi_log(&msi));
+    command.arg("/i").arg(&msi).args(["/passive", "/norestart", log]).arg(msi_log(&msi));
     Ok(command)
 }
 
@@ -2663,8 +2674,13 @@ pub mod windows {
     /// Runs one MSI by itself: `msiexec` asks for permission itself, and the prompt names the package's
     /// publisher.
     fn run_direct(msi: &Path, destination: Option<&Path>, scope: Option<MsiScope>) -> Result<(), String> {
+        run_logging(msi, destination, scope, "/l*v")
+    }
+
+    /// [`run_direct`] with the log switch given (`msi_command_logging`).
+    fn run_logging(msi: &Path, destination: Option<&Path>, scope: Option<MsiScope>, log: &str) -> Result<(), String> {
         use std::os::windows::process::CommandExt;
-        let mut command = msi_command(&msiexec(), msi)?;
+        let mut command = super::msi_command_logging(&msiexec(), msi, log)?;
         if let Some(dir) = destination {
             command.raw_arg(msi_folder_argument(dir)?);
         }
@@ -2872,7 +2888,9 @@ pub mod windows {
                 confirm: &mut || in_place(to),
                 remove: &mut || remove_listed(app, std::slice::from_ref(install)).map_err(|removal| removal.error),
                 install_new: &mut || run_direct(msi, Some(to), Some(MsiScope::PerUser)),
-                put_back: &mut || run_direct(msi, Some(from), Some(MsiScope::PerUser)),
+                // The same package as the failed install, so the same log file: added to, or
+                // the log the failure message names would hold only the put-back.
+                put_back: &mut || run_logging(msi, Some(from), Some(MsiScope::PerUser), super::LOG_AFTER_A_FAILURE),
                 confirm_back: &mut || in_place(from),
             })
         })
