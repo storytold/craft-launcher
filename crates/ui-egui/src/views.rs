@@ -82,6 +82,7 @@ enum Primary {
         checked: bool,
     },
     Open,
+    OpenHosted(String),
     Download(String),
     Unavailable(&'static str),
 }
@@ -1740,6 +1741,10 @@ impl LauncherUi {
     }
 
     fn primary_action(&self, entry: &AppEntry, status: &AppStatus) -> Primary {
+        // The server's active build is independent of the public Stable and Nightly releases.
+        if let Some(url) = self.backend.hosted_editor_url(entry.app.id) {
+            return Primary::OpenHosted(url);
+        }
         if self.is_nightly_only(entry) {
             return Primary::Unavailable(tl!("Nightly only"));
         }
@@ -2040,6 +2045,7 @@ impl LauncherUi {
             Primary::Download(_) => self.download_label(),
             Primary::Unavailable(label) => label.to_string(),
             Primary::Retry(label, _) | Primary::Update(label) => label,
+            Primary::OpenHosted(_) => tl!("Open").to_string(),
             Primary::Install | Primary::Open => tl!("Install").to_string(),
         };
         widgets::button_width(ui, &label, 80.0)
@@ -2074,6 +2080,11 @@ impl LauncherUi {
             Primary::Open => {
                 if widgets::button(ui, tl!("Open"), Kind::Secondary, main_w).clicked() {
                     self.launch_app(id);
+                }
+            }
+            Primary::OpenHosted(url) => {
+                if widgets::button(ui, tl!("Open"), Kind::Primary, main_w).clicked() {
+                    widgets::open_external_link(ui.ctx(), &url);
                 }
             }
             Primary::Download(url) => {
@@ -2450,7 +2461,46 @@ pub(crate) fn launcher_asset(
 mod tests {
     use super::*;
     use artcraft_launcher_core::catalog::LAUNCHER_ID;
+    use artcraft_launcher_core::protocol::{Backend, Capabilities, Event, LatestRelease};
     use artcraft_launcher_core::{Arch, Asset, Platform, Release};
+
+    struct BrowserBackend(Option<&'static str>);
+
+    impl Backend for BrowserBackend {
+        fn send(&mut self, _command: Command) {}
+        fn poll(&mut self) -> Vec<Event> {
+            Vec::new()
+        }
+        fn hosted_editor_url(&self, _app: &str) -> Option<String> {
+            self.0.map(str::to_string)
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities { manage_apps: false, reveal_label: "", self_update: false, desktop_shortcuts: false }
+        }
+        fn platform(&self) -> Option<Platform> {
+            None
+        }
+        fn now(&self) -> i64 {
+            0
+        }
+    }
+
+    #[test]
+    fn a_hosted_build_can_open_without_a_public_stable_release() {
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx);
+        let settings = crate::settings::Settings { language: "en".into(), ..Default::default() };
+        let url = "https://launcher.example/edit/soundcraft";
+        let hosted = LauncherUi::new(&ctx, Box::new(BrowserBackend(Some(url))), settings.clone());
+        let standalone = LauncherUi::new(&ctx, Box::new(BrowserBackend(None)), settings);
+        let mut entry = hosted.entry("soundcraft").unwrap().clone();
+        entry.latest = Some(LatestRelease::None);
+        assert!(standalone.is_nightly_only(&entry));
+        assert!(!standalone.in_filter(&entry, Filter::All));
+        assert!(hosted.in_filter(&entry, Filter::All));
+        assert!(matches!(standalone.primary_action(&entry, &AppStatus::NoRelease), Primary::Unavailable("Nightly only")));
+        assert!(matches!(hosted.primary_action(&entry, &AppStatus::NoRelease), Primary::OpenHosted(open) if open == url));
+    }
 
     fn release() -> Release {
         let asset = |name: &str| Asset { name: name.into(), size: 0, url: format!("https://dl.example/{name}"), sha256: None };
