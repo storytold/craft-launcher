@@ -824,10 +824,9 @@ impl NativeBackend {
             for app in artcraft_launcher_core::hosted_catalog::apps().iter().filter(|a| platform.is_none_or(|p| a.runs_on(p.os))) {
                 let revision = shared.job_revision(app.id);
                 let found = shared.host.detect(app, &manifest, &snapshot);
-                if overtaken(&shared, app.id, revision, manifest.apps.get(app.id)) {
-                    continue;
-                }
-                publish_detected(app, found, &shared, platform);
+                // Asked while the report is held, so no job's report can come between the
+                // question and this answer: one that ends later reports after it.
+                publish_unless(app, found, &shared, platform, || overtaken(&shared, app.id, revision, manifest.apps.get(app.id)));
             }
             // Downloads paused (or cut off by quitting) in an earlier run.
             for app in artcraft_launcher_core::hosted_catalog::apps().iter().filter(|a| platform.is_none_or(|p| a.runs_on(p.os))) {
@@ -2797,8 +2796,18 @@ fn publish_latest(app: &CraftApp, latest: LatestRelease, from: Origin, shared: &
 /// Records what is installed of `app` (`found`) and tells the UI, with whether an install would
 /// go ahead to replace it, in one batch.
 fn publish_detected(app: &CraftApp, found: Option<Installed>, shared: &Shared, platform: Option<Platform>) {
+    publish_unless(app, found, shared, platform, || false);
+}
+
+/// [`publish_detected`], unless `stale` says the answer is out of date. `stale` is asked holding
+/// `reporting`, the lock every report of an app takes, so the question and the report are one
+/// step: a job that changes the app after the question reports after this.
+fn publish_unless(app: &CraftApp, found: Option<Installed>, shared: &Shared, platform: Option<Platform>, stale: impl FnOnce() -> bool) {
     let system = (shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable && found.is_some()).then(|| shared.system_kinds());
     let _reporting = shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
+    if stale() {
+        return;
+    }
     shared.store_detected(app.id, found.as_ref());
     let installable = installable_event(app, shared, platform, system);
     shared.emit_all(installable.into_iter().chain([Event::Detected { app: app.id.to_string(), installed: found }]));

@@ -166,6 +166,17 @@ pub(super) fn arrived(app_name: &str, before: &Registration, now: Option<&Regist
     Ok(())
 }
 
+/// With [`arrived`]: the program Windows lists (`now`) is a file on the disk. The listing alone
+/// does not show that, since a removal that stops part way can leave the listing with the files
+/// gone.
+#[cfg(windows)]
+pub(super) fn program_there(app_name: &str, now: Option<&Registration>) -> Result<(), String> {
+    match now.and_then(|now| now.exe.as_deref()) {
+        Some(exe) if exe.is_file() => Ok(()),
+        _ => Err(format!("Windows lists {app_name}, but its program is not on the disk. Install {app_name} again from the launcher.")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
@@ -308,6 +319,19 @@ mod tests {
         assert!(refused(Some(registration("0.24.0", PerMachine, Some(old)))).contains("all users"));
         assert!(refused(Some(registration("0.24.0", PerUser, Some(r"D:\Else\filmcraft.exe")))).contains("moved"));
         assert!(refused(Some(registration("0.24.0", PerUser, None))).contains("moved"), "a place Windows no longer gives is not the same place");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_listing_whose_program_is_gone_confirms_nothing() {
+        use crate::install::MsiScope::PerUser;
+        let folder = tempfile::tempdir().unwrap();
+        let exe = folder.path().join("filmcraft.exe");
+        let listed = registration("0.24.0", PerUser, exe.to_str());
+        assert!(program_there("FilmCraft", Some(&listed)).is_err(), "listed, with no file behind it");
+        std::fs::write(&exe, b"program").unwrap();
+        assert_eq!(program_there("FilmCraft", Some(&listed)), Ok(()));
+        assert!(program_there("FilmCraft", None).is_err());
     }
 
     #[cfg(windows)]
