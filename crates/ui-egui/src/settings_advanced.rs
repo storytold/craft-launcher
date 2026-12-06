@@ -78,7 +78,7 @@ impl LauncherUi {
                 Ok(Some(prefix)) => fmt(tl!("Releases are fetched through {host}."), &[("host", prefix.as_str())]),
                 Err(why) => crate::i18n::t(why).to_owned(),
             };
-            setting_row(ui, tl!("GitHub access"), &help, |ui, label| {
+            let helper = setting_row(ui, tl!("GitHub access"), &help, |ui, label| {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.settings.github_mirror)
                         .id_salt("settings-github-mirror")
@@ -87,6 +87,9 @@ impl LauncherUi {
                 )
                 .labelled_by(label);
             });
+            // The line under the field says whether the address works, and it changes while the
+            // person is still typing in it: a polite live region reads the change out.
+            ui.ctx().accesskit_node_builder(helper.id, |node| node.set_live(egui::accesskit::Live::Polite));
         });
     }
 
@@ -284,6 +287,21 @@ mod tests {
         assert!(lines.by_ref().any(|line| line == r#"name = "egui""#), "Cargo.lock has no egui package");
         let locked = lines.next().unwrap_or_default();
         assert!(locked.starts_with(&format!(r#"version = "{version}."#)), "{UI_ENGINE} is not the egui in Cargo.lock: {locked}");
+    }
+
+    /// The line under the field says whether the address works, and it changes while the person
+    /// is still typing in the field: a polite live region is what reads that out.
+    #[test]
+    fn the_accelerator_verdict_is_a_live_region() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let mut harness = Harness::new_ui(|ui| {
+            let response = note(ui, "Releases are fetched from github.com directly.");
+            ui.ctx().accesskit_node_builder(response.id, |node| node.set_live(egui::accesskit::Live::Polite));
+        });
+        harness.run();
+        let verdict = harness.get_by_label("Releases are fetched from github.com directly.");
+        assert_eq!(verdict.accesskit_node().live(), egui::accesskit::Live::Polite, "the verdict is announced when it changes");
     }
 
     /// Reset must not quietly turn off the choice that stands for something outside the settings

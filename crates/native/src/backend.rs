@@ -166,8 +166,9 @@ struct Shared {
     /// A detection pass is running; another request waits for the next one.
     detecting: AtomicBool,
     last_check: Mutex<Option<i64>>,
-    /// When a forced check last asked GitHub (Unix seconds), for [`FORCED_REUSE`].
-    last_forced: Mutex<Option<i64>>,
+    /// The route a forced check last asked GitHub on, and when (Unix seconds), for
+    /// [`FORCED_REUSE`]. A different route is a different answer to ask for.
+    last_forced: Mutex<Option<(Option<String>, i64)>>,
     /// Set while a check the user pressed reuses the last forced check's answers: it still looks
     /// past a feed that is behind GitHub, so it can't swap GitHub's newer answer for the feed's.
     reusing_forced: AtomicBool,
@@ -1121,7 +1122,8 @@ impl NativeBackend {
             return;
         }
         let pressed = force;
-        let force = self.shared.forced_now(force, now);
+        let route = self.options().github_mirror;
+        let force = self.shared.forced_now(force, Some(route.as_str()).filter(|r| !r.is_empty()), now);
         self.shared.reusing_forced.store(pressed && !force, Ordering::SeqCst);
         let shared = self.shared.clone();
         let busy = BusyGuard { shared: shared.clone(), flag: BusyFlag::Checking };
@@ -3042,15 +3044,15 @@ impl Shared {
     /// forced check pressed again within [`FORCED_REUSE`] of the last forced one still finishes,
     /// but reuses what that one asked GitHub. Only a forced check opens the window: one right after
     /// an automatic check (at launch, say) or a settings change still asks.
-    fn forced_now(&self, force: bool, now: i64) -> bool {
+    fn forced_now(&self, force: bool, route: Option<&str>, now: i64) -> bool {
         if !force {
             return false;
         }
         let mut last = self.last_forced.lock().unwrap_or_else(PoisonError::into_inner);
-        if last.is_some_and(|t| (0..FORCED_REUSE).contains(&(now - t))) {
+        if last.as_ref().is_some_and(|(asked, t)| asked.as_deref() == route && (0..FORCED_REUSE).contains(&(now - t))) {
             return false;
         }
-        *last = Some(now);
+        *last = Some((route.map(str::to_owned), now));
         true
     }
 }
@@ -4736,10 +4738,23 @@ prerelease = true
     fn only_a_recent_forced_check_makes_a_forced_check_reuse_answers() {
         let shared = shared();
         *shared.last_check.lock().unwrap() = Some(NOW - 30);
-        assert!(shared.forced_now(true, NOW), "an automatic check doesn't stand in for a forced one");
-        assert!(!shared.forced_now(true, NOW + 60), "pressed again at once: reused");
-        assert!(!shared.forced_now(false, NOW + 61));
-        assert!(shared.forced_now(true, NOW + FORCED_REUSE), "asks again after the window");
+        assert!(shared.forced_now(true, None, NOW), "an automatic check doesn't stand in for a forced one");
+        assert!(!shared.forced_now(true, None, NOW + 60), "pressed again at once: reused");
+        assert!(!shared.forced_now(false, None, NOW + 61));
+        assert!(shared.forced_now(true, None, NOW + FORCED_REUSE), "asks again after the window");
+    }
+
+    /// A forced check that failed on one route must not stand in for the next one: the answer is
+    /// another route's to give, so switching the accelerator asks again at once.
+    #[test]
+    fn a_forced_check_on_another_route_is_asked_again() {
+        let shared = shared();
+        let accelerator = Some("https://gh-proxy.org/");
+        assert!(shared.forced_now(true, None, NOW), "the first forced check asks");
+        assert!(!shared.forced_now(true, None, NOW + 60), "the same route at once reuses it");
+        assert!(shared.forced_now(true, accelerator, NOW + 60), "a new route asks again, window or not");
+        assert!(!shared.forced_now(true, accelerator, NOW + 90), "and then reuses its own answer");
+        assert!(shared.forced_now(true, None, NOW + 100), "going back to GitHub asks GitHub again");
     }
 
     /// An app following the nightly is asked about at most every three hours, the saved version
