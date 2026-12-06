@@ -51,6 +51,7 @@ pub mod screenshots;
 pub mod self_update;
 pub mod single_instance;
 pub mod source;
+pub mod winget;
 
 pub use backend::NativeBackend;
 
