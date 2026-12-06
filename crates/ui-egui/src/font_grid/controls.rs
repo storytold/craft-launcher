@@ -1,17 +1,17 @@
-//! The Fonts grid's own controls: the preview bar and size slider, the Filters popover's rows
-//! (choice dropdowns, the Variable fonts only switch, the sort row) and the popover itself.
+//! The Fonts grid's own controls: the preview bar and size slider, and what the Fonts page puts
+//! in the shared Filters popover (`crate::filter_panel` draws the rows).
 //!
 //! A child of `font_grid`, so the popover reads and resets the grid's private filter state.
-//! Colours come only from [`Tokens`]; every switch and choice exposes its visible label.
+//! Colours come only from [`Tokens`].
 
 use std::collections::BTreeSet;
 
 use egui::{RichText, Ui};
 
-use super::{FILTER_LABEL_SIZE, FILTER_PANEL_INSET, FILTER_PANEL_WIDTH, FontGrid, FontOrder};
+use super::{FontGrid, FontOrder};
+use crate::filter_panel;
 use crate::settings::FontSettings;
 use crate::theme::Tokens;
-use crate::widgets::{self, Kind};
 
 pub(super) fn font_preview_bar(ui: &mut Ui, settings: &mut FontSettings) {
     let tokens = Tokens::get(ui.ctx());
@@ -31,8 +31,7 @@ pub(super) fn font_preview_bar(ui: &mut Ui, settings: &mut FontSettings) {
                     .hint_text(preset_sample),
             )
             .labelled_by(preview_label.id);
-            let (divider, _) = ui.allocate_exact_size(egui::vec2(1.0, 34.0), egui::Sense::hover());
-            ui.painter().rect_filled(divider, 0.0, tokens.line);
+            crate::widgets::rule(ui, 34.0);
             ui.add_space(4.0);
             preview_size_slider(ui, &mut settings.size, tokens);
         });
@@ -40,8 +39,8 @@ pub(super) fn font_preview_bar(ui: &mut Ui, settings: &mut FontSettings) {
 }
 
 fn preview_size_slider(ui: &mut Ui, size: &mut u16, tokens: Tokens) {
-    // The shared FontsPanel toolbar uses the same bounds, so changing views never clamps
-    // a legitimate preview size.
+    // Craft Font Manager's panel uses the same bounds, so a size saved by another Craft app is
+    // never clamped here.
     const MIN: u16 = 12;
     const MAX: u16 = 120;
     const THUMB_ASPECT: f32 = 0.55;
@@ -102,130 +101,6 @@ fn preview_size_slider(ui: &mut Ui, size: &mut u16, tokens: Tokens) {
     );
 }
 
-fn font_sort_row(ui: &mut Ui, sort: &mut FontOrder) {
-    let tokens = Tokens::get(ui.ctx());
-    let (row, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 29.0), egui::Sense::hover());
-    let choices = [(FontOrder::Catalog, tl!("Catalog order")), (FontOrder::Name, tl!("Name (A–Z)")), (FontOrder::Styles, tl!("Styles"))];
-    let width = row.width() / choices.len() as f32;
-    let painter = ui.painter();
-    for (index, (order, label)) in choices.into_iter().enumerate() {
-        let rect = egui::Rect::from_min_size(row.min + egui::vec2(index as f32 * width, 0.0), egui::vec2(width, row.height()));
-        let response = ui.interact(rect, ui.scope_id().with(("font-sort", index)), egui::Sense::click());
-        if response.clicked() {
-            *sort = order;
-            ui.ctx().request_repaint();
-        }
-        let selected = *sort == order;
-        let (fill, ink) = if selected {
-            (tokens.segment_selected, tokens.ink)
-        } else if response.hovered() {
-            (tokens.hover, tokens.ink)
-        } else {
-            (tokens.table_header, tokens.muted)
-        };
-        painter.rect_filled(rect, 0.0, fill);
-        let mut layout =
-            egui::text::LayoutJob::simple(label.to_owned(), egui::FontId::proportional(crate::theme::BUTTON_SIZE), ink, (width - 12.0).max(0.0));
-        layout.wrap.max_rows = 1;
-        layout.wrap.break_anywhere = true;
-        let galley = painter.layout_job(layout);
-        painter.galley(rect.center() - galley.size() / 2.0, galley, ink);
-        if selected {
-            painter.rect_filled(rect.with_min_y(rect.bottom() - 2.0).shrink2(egui::vec2(1.0, 0.0)), 0.0, tokens.accent);
-        }
-        if index > 0 {
-            painter.vline(rect.left(), row.top()..=row.bottom(), tokens.hairline());
-        }
-        if response.has_focus() {
-            painter.rect_stroke(rect.shrink(1.0), 0.0, egui::Stroke::new(1.0, tokens.focus), egui::StrokeKind::Inside);
-        }
-        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, label));
-        response.on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand);
-    }
-    painter.rect_stroke(row, 0.0, tokens.hairline(), egui::StrokeKind::Inside);
-}
-
-fn filter_choice(ui: &mut Ui, label: &str, any: &str, value: &mut String, choices: impl IntoIterator<Item = (String, String)>) {
-    let t = Tokens::get(ui.ctx());
-    let heading = ui.label(RichText::new(label).size(FILTER_LABEL_SIZE).color(t.muted));
-    ui.add_space(4.0);
-    let choices: Vec<_> = choices.into_iter().collect();
-    let selected = choices.iter().find(|(key, _)| key == value).map_or(any, |(_, name)| name).to_owned();
-    let popup_style = ui.style().as_ref().clone().into();
-    let field_background = ui.painter().add(egui::Shape::Noop);
-    let response = ui
-        .scope(|ui| {
-            ui.spacing_mut().interact_size.y = 30.0;
-            ui.spacing_mut().button_padding = egui::vec2(11.0, 5.0);
-            let visuals = &mut ui.visuals_mut().widgets;
-            for state in [&mut visuals.inactive, &mut visuals.hovered, &mut visuals.active, &mut visuals.open] {
-                state.weak_bg_fill = egui::Color32::TRANSPARENT;
-                state.bg_stroke = egui::Stroke::NONE;
-                state.expansion = 0.0;
-            }
-            let color = if value.is_empty() { t.muted } else { t.ink };
-            let combo = egui::ComboBox::from_id_salt(label)
-                .selected_text(RichText::new(selected).size(12.0).color(color))
-                .width(ui.available_width())
-                .height(260.0)
-                .truncate()
-                .popup_style(popup_style)
-                .icon(move |ui, rect, _, _| {
-                    let center = rect.center();
-                    ui.painter().add(egui::Shape::line(
-                        vec![center + egui::vec2(-4.0, -2.0), center + egui::vec2(0.0, 2.0), center + egui::vec2(4.0, -2.0)],
-                        egui::Stroke::new(1.4, t.muted),
-                    ));
-                });
-            widgets::filter_dropdown(ui, combo, |ui| {
-                let mut response = ui.selectable_value(value, String::new(), any);
-                for (key, name) in choices {
-                    response |= ui.selectable_value(value, key, name);
-                }
-                response
-            })
-            .response
-            .labelled_by(heading.id)
-        })
-        .inner;
-    let border = if response.has_focus() {
-        t.focus
-    } else if !value.is_empty() {
-        t.accent
-    } else {
-        t.line
-    };
-    ui.painter().set(
-        field_background,
-        egui::epaint::RectShape::new(response.rect, 0.0, t.table_header, egui::Stroke::new(1.0, border), egui::StrokeKind::Inside),
-    );
-}
-
-fn variable_switch(ui: &mut Ui, value: &mut bool) {
-    let t = Tokens::get(ui.ctx());
-    let (rect, mut response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 42.0), egui::Sense::click());
-    if response.clicked() {
-        *value = !*value;
-        response.mark_changed();
-    }
-    let label = tl!("Variable fonts only");
-    let painter = ui.painter();
-    painter.text(rect.left_top() + egui::vec2(0.0, 5.0), egui::Align2::LEFT_TOP, label, egui::FontId::proportional(13.0), t.ink);
-    painter.text(
-        rect.left_top() + egui::vec2(0.0, 23.0),
-        egui::Align2::LEFT_TOP,
-        tl!("Continuous weight and optical axes"),
-        egui::FontId::proportional(11.0),
-        t.muted,
-    );
-    // The shared square switch (INV-01, `toggle_*` tokens), right-aligned in the row.
-    let track =
-        egui::Rect::from_min_size(rect.right_center() - egui::vec2(crate::toggle::TRACK.x, crate::toggle::TRACK.y / 2.0), crate::toggle::TRACK);
-    crate::toggle::paint_track(ui, &response, track, *value, &t);
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, ui.is_enabled(), *value, label));
-    response.on_hover_cursor(egui::CursorIcon::PointingHand);
-}
-
 impl FontGrid {
     fn filter_choices(&mut self, ui: &mut Ui) {
         let scripts: BTreeSet<_> = self
@@ -235,35 +110,21 @@ impl FontGrid {
             .map(|script| (script.id.clone(), script.name.clone()))
             .chain(self.families.iter().filter(|family| !family.script.is_empty()).map(|family| (family.script.clone(), family.script.clone())))
             .collect();
-        filter_choice(ui, tl!("Script"), tl!("Any script"), &mut self.script, scripts);
+        filter_panel::choice(ui, tl!("Script"), tl!("Any script"), &mut self.script, scripts);
         ui.add_space(10.0);
         let languages = self.index.iter().flat_map(|idx| idx.languages()).map(|lang| (lang.id.clone(), lang.name.clone()));
-        filter_choice(ui, tl!("Language"), tl!("Any language"), &mut self.language, languages);
+        filter_panel::choice(ui, tl!("Language"), tl!("Any language"), &mut self.language, languages);
         ui.add_space(10.0);
         let sources: BTreeSet<_> = self.families.iter().map(|family| family.source.clone()).collect();
-        filter_choice(ui, tl!("Source"), tl!("All sources"), &mut self.source, sources.into_iter().map(|s| (s.clone(), s)));
+        filter_panel::choice(ui, tl!("Source"), tl!("All sources"), &mut self.source, sources.into_iter().map(|s| (s.clone(), s)));
     }
 
     pub(super) fn filter_panel(&mut self, ui: &mut Ui, settings: &FontSettings) {
-        ui.set_width(FILTER_PANEL_WIDTH);
-        ui.spacing_mut().item_spacing.y = 0.0;
-        let t = Tokens::get(ui.ctx());
-        egui::Frame::new().inner_margin(egui::Margin::symmetric(FILTER_PANEL_INSET, 11)).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.set_min_height(21.0);
-                ui.label(RichText::new(tl!("Filters")).size(14.0).strong().color(t.ink));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let reset =
-                        ui.add(egui::Link::new(RichText::new(tl!("Reset")).size(12.0).color(t.accent_ink))).accessible_name(tl!("Reset filters"));
-                    if reset.clicked() {
-                        self.reset_filters();
-                    }
-                });
-            });
-        });
-        crate::boxes::rule(ui);
-        egui::Frame::new().inner_margin(egui::Margin::symmetric(FILTER_PANEL_INSET, 14)).show(ui, |ui| {
-            let heading = ui.label(RichText::new(tl!("Search fonts")).size(FILTER_LABEL_SIZE).color(t.muted));
+        if filter_panel::header(ui) {
+            self.reset_filters();
+        }
+        filter_panel::section(ui, |ui| {
+            let heading = filter_panel::label(ui, tl!("Search fonts"));
             ui.add_space(4.0);
             ui.add(egui::TextEdit::singleline(&mut self.query).desired_width(ui.available_width()).hint_text(tl!("Search fonts")))
                 .labelled_by(heading.id);
@@ -272,27 +133,17 @@ impl FontGrid {
             ui.add_space(10.0);
             crate::boxes::rule(ui);
             ui.add_space(6.0);
-            variable_switch(ui, &mut self.variable_only);
+            filter_panel::switch(ui, tl!("Variable fonts only"), tl!("Continuous weight and optical axes"), &mut self.variable_only);
             ui.add_space(6.0);
             crate::boxes::rule(ui);
             ui.add_space(9.0);
-            ui.label(RichText::new(tl!("Sort by")).size(FILTER_LABEL_SIZE).color(t.muted));
+            filter_panel::label(ui, tl!("Sort by"));
             ui.add_space(5.0);
-            font_sort_row(ui, &mut self.sort);
+            let orders = [(FontOrder::Catalog, tl!("Catalog order")), (FontOrder::Name, tl!("Name (A–Z)")), (FontOrder::Styles, tl!("Styles"))];
+            filter_panel::segments(ui, &mut self.sort, &orders);
         });
-        crate::boxes::rule(ui);
         let needle = self.query.trim().to_lowercase();
         let matching = self.families.iter().filter(|family| self.matches(family, settings, &needle)).count();
-        egui::Frame::new().inner_margin(egui::Margin::symmetric(FILTER_PANEL_INSET, 9)).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let count = crate::i18n::tn(matching as u64, "{n} matching font", "{n} matching fonts");
-                ui.label(RichText::new(count).size(FILTER_LABEL_SIZE).color(t.muted));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if widgets::sized_button(ui, tl!("Done"), tl!("Done"), Kind::Consent, egui::vec2(67.0, 28.0)).clicked() {
-                        ui.close();
-                    }
-                });
-            });
-        });
+        filter_panel::footer(ui, &crate::i18n::tn(matching as u64, "{n} matching font", "{n} matching fonts"));
     }
 }
