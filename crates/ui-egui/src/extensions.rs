@@ -43,6 +43,14 @@ pub(crate) struct Extensions {
     /// `page` holds the saved catalog while fresh pages gather in `incoming`.
     refreshing: bool,
     incoming: Option<Result<CatalogPage, String>>,
+    /// Loading stopped after a failure, until Retry or another window.
+    halted: bool,
+    /// Why a later request failed while listings were already in sight.
+    failure: Option<String>,
+    /// Requests sent for the window on show.
+    requests: u32,
+    /// Where each window before this one started, oldest first: what Previous returns to.
+    earlier: Vec<u32>,
 }
 
 impl Extensions {
@@ -164,7 +172,7 @@ impl Extensions {
         let Some(Ok(page)) = &self.page else {
             let message = self.page.as_ref().and_then(|page| page.as_ref().err()).map(String::as_str);
             if crate::page_parts::error(ui, message) {
-                self.page = None;
+                self.retry();
             }
             return;
         };
@@ -418,6 +426,8 @@ impl Extensions {
             ui.add_space(12.0);
             ui.vertical_centered(|ui| ui.spinner());
         }
+        // A later page failed: the listings above stay, and Retry asks for that page again.
+        let retry = self.failure.is_some() && crate::page_parts::error(ui, self.failure.as_deref());
         if let Some((publisher, slug)) = &self.detail {
             if let Some(item) = page.items.iter().find(|item| &item.path_slug == slug && &item.namespace.handle == publisher) {
                 let dialog = crate::sheet::modal(egui::Id::unique("extension-details")).show(ui.ctx(), |ui| {
@@ -454,13 +464,14 @@ impl Extensions {
         }
         let next = page.next_offset.filter(|n| *n > self.offset);
         ui.horizontal(|ui| {
-            if self.offset > 0 && widgets::button(ui, tl!("Previous"), widgets::Kind::Secondary, 0.0).clicked() {
-                self.turn_to(self.offset.saturating_sub(24));
-            }
-            if let Some(next) = next
+            if !self.earlier.is_empty() && widgets::button(ui, tl!("Previous"), widgets::Kind::Secondary, 0.0).clicked() {
+                self.back();
+            } else if let Some(next) = next
                 && widgets::button(ui, tl!("Next"), widgets::Kind::Secondary, 0.0).clicked()
             {
-                self.turn_to(next);
+                self.forward(next);
+            } else if retry {
+                self.retry();
             }
         });
     }
