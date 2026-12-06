@@ -289,6 +289,13 @@ fn stamp(meta: &std::fs::Metadata) -> Option<Stamp> {
 /// goes back to `path`, without replacing one that has arrived there since.
 #[cfg(windows)]
 fn remove_unchanged(path: &Path, at_copy: Option<Stamp>) -> bool {
+    remove_unchanged_with(path, at_copy, &mut || ())
+}
+
+/// [`remove_unchanged`], with `set_aside` called once the file has its other name: the moment
+/// from which a file put at `path` is someone else's.
+#[cfg(windows)]
+fn remove_unchanged_with(path: &Path, at_copy: Option<Stamp>, set_aside: &mut dyn FnMut()) -> bool {
     use std::os::windows::fs::OpenOptionsExt;
 
     /// Others may read the file or mark it for removal, but not write it.
@@ -304,6 +311,7 @@ fn remove_unchanged(path: &Path, at_copy: Option<Stamp>) -> bool {
         // Dropping `aside` removes the empty file.
         return false;
     }
+    set_aside();
     let unchanged = std::fs::File::options()
         .read(true)
         .share_mode(FILE_SHARE_READ_DELETE)
