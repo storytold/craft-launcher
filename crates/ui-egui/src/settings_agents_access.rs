@@ -124,6 +124,7 @@ impl LauncherUi {
             ui.set_width(520.0f32.min(ctx.content_rect().width() - 80.0));
             ui.label(RichText::new(tl!("App access")).size(18.0).family(theme::semibold()).color(t.ink_strong));
             note(ui, tl!("Choose which Craft apps MCP clients can use."));
+            note(ui, tl!("A change applies the next time an AI app connects. One that is running keeps the apps it started with."));
             ui.add_space(12.0);
             ui.spacing_mut().item_spacing.y = 0.0;
             if choice_row(ui, draft.all, Mark::OneOf, tl!("All installed apps"), tl!("Includes apps you install later."), 46.0).clicked() {

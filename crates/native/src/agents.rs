@@ -417,9 +417,11 @@ fn lock() -> MutexGuard<'static, ()> {
 pub fn state(services: &[AppEntry]) -> McpAgents {
     let flag_on = flag_on();
     let dir = mcp_dir();
-    let access = dir.as_deref().map(crate::agents_access::load).unwrap_or_default();
-    let on = {
+    let (on, access) = {
         let _guard = lock();
+        // Read under the lock: a choice `set_access` is saving must not be written over here
+        // with the one from before it.
+        let access = dir.as_deref().map(crate::agents_access::load).unwrap_or_default();
         let on = flag_on && dir.as_deref().is_some_and(enabled);
         if on && let Some(d) = &dir {
             let _ = write_apps(d, &access.filter(services));
@@ -427,7 +429,7 @@ pub fn state(services: &[AppEntry]) -> McpAgents {
                 let _ = install_gateway(&src, d);
             }
         }
-        on
+        (on, access)
     };
     let clients = CLIENTS
         .iter()
@@ -501,8 +503,10 @@ pub fn set_enabled(on: bool, services: &[AppEntry]) -> Result<(), String> {
     first_error.map_or(Ok(()), Err)
 }
 
-/// Save which installed apps agents can use, and, while agents are on, write the app list again
-/// so an app just left out can no longer be reached.
+/// Save which installed apps agents can use, and, while agents are on, write the app list again.
+/// A gateway reads that list when it starts, so one already running keeps the apps it started
+/// with until its client connects again (storytold/craft-ai-integrations would have to check the
+/// list on each call to change that). The App access dialog says so.
 pub fn set_access(all: bool, apps: Vec<String>, services: &[AppEntry]) -> Result<(), String> {
     let dir = mcp_dir().ok_or("couldn't find the per-user configuration folder")?;
     let _guard = lock();

@@ -153,6 +153,9 @@ impl LauncherUi {
             return;
         }
         self.settings = reset_settings(&self.settings);
+        // The language and the text size are applied where they change, not each frame.
+        crate::i18n::set_current(crate::app::drawable_lang(&self.settings.language, self.cjk_font));
+        self.apply_text_scale(ui.ctx());
         match host.clear_download_cache() {
             Ok(()) => self.toast_from_ui(tl!("Settings were reset."), false),
             Err(e) => self.toast_from_ui(fmt(tl!("Settings were reset. The download cache was not cleared: {e}"), &[("e", &e)]), true),

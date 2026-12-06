@@ -149,12 +149,6 @@ impl LauncherUi {
         let text_pos = if size.x >= 160.0 { rect.left_center() + vec2(18.0, 0.0) } else { rect.center() };
         let align = if size.x >= 160.0 { egui::Align2::LEFT_CENTER } else { egui::Align2::CENTER_CENTER };
         ui.painter().text(text_pos, align, section.label(), egui::FontId::new(14.0, theme::medium()), if active { t.ink } else { t.muted });
-        // shortcut: show-and-tell marker for the test build only, painted with no translated name or
-        // tooltip; remove it, or give it a name through `tl!`, before this goes to a feature branch.
-        if matches!(section, Category::Agents | Category::AiConnections | Category::Extensions) {
-            let flag_pos = rect.right_top() + vec2(-4.0, 3.0);
-            ui.painter().text(flag_pos, egui::Align2::RIGHT_TOP, "\u{1F6A9}", egui::FontId::proportional(11.0), t.bad);
-        }
         response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, section.label()));
         if response.gained_focus() {
             response.scroll_to_me(None);
