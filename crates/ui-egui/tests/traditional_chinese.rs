@@ -33,7 +33,7 @@ impl Backend for Fake {
         std::mem::take(&mut self.events)
     }
     fn capabilities(&self) -> Capabilities {
-        Capabilities { manage_apps: self.manage, reveal_label: "Show in Finder", self_update: self.manage }
+        Capabilities { manage_apps: self.manage, reveal_label: "Show in Finder", self_update: self.manage, desktop_shortcuts: false }
     }
     fn platform(&self) -> Option<Platform> {
         Some(Platform { os: Os::MacOs, arch: Arch::Arm64 })
@@ -120,26 +120,30 @@ fn harness_language(
     let sent2 = sent.clone();
     let mut backend = Some(Fake { events: events(), sent: sent2, manage, clock: Rc::new(Cell::new(NOW)) });
     let settings = Settings { view, notify: false, language: language.into(), ..Settings::default() };
-    let harness = Harness::builder().with_size(egui::vec2(1180.0, 900.0)).with_theme(theme).build_ui_state(
-        move |ui, state: &mut Option<LauncherUi>| {
-            if state.is_none()
-                && let Some(b) = backend.take()
-            {
-                let mut s = settings.clone();
-                s.theme = if theme == egui::Theme::Dark {
-                    artcraft_launcher_ui_egui::theme::ThemeChoice::Dark
-                } else {
-                    artcraft_launcher_ui_egui::theme::ThemeChoice::Light
-                };
-                *state = Some(LauncherUi::new(ui.ctx(), Box::new(b), s));
-            }
-            if let Some(l) = state.as_mut() {
-                l.logic(&ui.ctx().clone(), &mut NoHost);
-                l.ui(ui, &mut NoHost);
-            }
-        },
-        None,
-    );
+    let harness = Harness::builder()
+        .with_context_setup(artcraft_launcher_ui_egui::framework::install_headless)
+        .with_size(egui::vec2(1180.0, 900.0))
+        .with_theme(theme)
+        .build_ui_state(
+            move |ui, state: &mut Option<LauncherUi>| {
+                if state.is_none()
+                    && let Some(b) = backend.take()
+                {
+                    let mut s = settings.clone();
+                    s.theme = if theme == egui::Theme::Dark {
+                        artcraft_launcher_ui_egui::theme::ThemeChoice::Dark
+                    } else {
+                        artcraft_launcher_ui_egui::theme::ThemeChoice::Light
+                    };
+                    *state = Some(LauncherUi::new(ui.ctx(), Box::new(b), s));
+                }
+                if let Some(l) = state.as_mut() {
+                    l.logic(&ui.ctx().clone(), &mut NoHost);
+                    l.ui(ui, &mut NoHost);
+                }
+            },
+            None,
+        );
     (harness, sent)
 }
 
@@ -172,12 +176,16 @@ fn traditional_chinese_switches_persists_and_keeps_install_actions() {
         // translated branch below, so both are covered per platform.
         assert_eq!(h.state().as_ref().unwrap().settings.language, "zh-TW");
         h.get_by_label_contains("No font for this language was found");
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Updates").click();
+        h.run_steps(3);
         h.get_by_label("Notify me when an installed app has an update");
         snapshot(&mut h, "settings-zh-tw-no-font");
         return;
     }
     // Choosing it loaded the font: now the picker shows both names.
     h.get_by_value("Traditional Chinese (Taiwan) (繁體中文)");
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "更新").click();
+    h.run_steps(3);
     h.get_by_label("已安裝的應用程式有更新時通知我");
     snapshot(&mut h, "settings-zh-tw-dark");
     let settings = h.state().as_ref().unwrap().settings.clone();
@@ -188,19 +196,29 @@ fn traditional_chinese_switches_persists_and_keeps_install_actions() {
     h.get_by_label("完成").click();
     h.run_steps(3);
     h.get_by_label("影像編輯");
-    h.get_by_label_contains("上次檢查：3 分鐘前");
     h.get_by_label("更新至 0.5.0");
     // Product names stay in English.
     assert!(h.query_by_label("Launcher").is_none());
     snapshot(&mut h, "grid-zh-tw-dark");
     h.get_by_label("全部更新（2）").click();
     h.run_steps(2);
-    let installs: Vec<_> = sent.borrow().iter().filter_map(|c| if let Command::Install { app } = c { Some(app.clone()) } else { None }).collect();
+    // One InstallAll where updates are batched (always on Linux), else one Install per app.
+    let installs: Vec<_> = sent
+        .borrow()
+        .iter()
+        .flat_map(|c| match c {
+            Command::Install { app } => vec![app.clone()],
+            Command::InstallAll { apps } => apps.clone(),
+            _ => vec![],
+        })
+        .collect();
     assert_eq!(installs, ["photocraft", "effectcraft"]);
 
     let (mut table, _) = harness_language(ViewMode::Table, egui::Theme::Light, true, &restored.language);
     table.run_steps(6);
     table.get_by_label("版本");
+    table.get_by_label("PhotoCraft 詳細資訊").click();
+    table.run_steps(8);
     assert!(table.query_all_by_label_contains("年10月").count() >= 1);
     snapshot(&mut table, "table-zh-tw-light");
     let (mut web, _) = harness_language(ViewMode::Grid, egui::Theme::Dark, false, &restored.language);

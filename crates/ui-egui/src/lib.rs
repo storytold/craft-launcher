@@ -17,30 +17,53 @@ macro_rules! tl {
 }
 
 mod app;
+mod back_to_top;
 mod bar;
+mod bell;
+mod card_order;
 mod card_parts;
+mod catalog_layout;
+mod catalog_sort;
 #[cfg(not(target_arch = "wasm32"))]
 mod cjk_font;
 mod details;
+mod details_collapse;
+mod details_gallery;
+mod details_hero;
+mod details_manage;
+mod details_wide;
 mod dialogs;
+mod extensions;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod font_grid;
+#[cfg(not(target_arch = "wasm32"))]
+mod fonts;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod framework;
 pub mod i18n;
 pub mod icons;
 mod install_target;
 mod local_time;
 pub mod model;
 mod motion;
+mod nightly;
+mod nightly_sort;
 mod notes;
+mod notes_inline;
 pub mod settings;
 mod settings_dialog;
 mod sheet;
 pub mod theme;
+mod toggle;
+mod version_menu;
+mod version_preview;
 mod versions;
 mod views;
 mod widgets;
 
-pub use app::{Host, LauncherUi, TitleBar};
+pub use app::{Host, LauncherUi, Page, TitleBar};
 pub use i18n::{
     Lang, LangInfo, current, detect_system_lang_in_background, fmt, has, lang_from_tag, message, msg, set_current, set_system_locales, system_lang,
     t, t_id, tn, tr, tr_ctx, tr_id, trn,
 };
-pub use settings::Settings;
+pub use settings::{FontSettings, Settings};

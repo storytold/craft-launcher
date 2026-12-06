@@ -43,7 +43,7 @@ pub fn detect(app: &CraftApp, manifest: &Manifest, snapshot: &Snapshot) -> Optio
     #[cfg(target_os = "macos")]
     return macos::detect(app);
     #[cfg(windows)]
-    return windows::detect(app);
+    return windows::detect(app).map(|found| with_recorded_release(found, manifest.releases.get(app.id)));
     #[cfg(target_os = "linux")]
     return linux::detect(app, snapshot);
     #[cfg(target_os = "freebsd")]
@@ -52,7 +52,7 @@ pub fn detect(app: &CraftApp, manifest: &Manifest, snapshot: &Snapshot) -> Optio
     None
 }
 
-fn from_manifest(app: &CraftApp, manifest: &Manifest) -> Option<Installed> {
+pub(crate) fn from_manifest(app: &CraftApp, manifest: &Manifest) -> Option<Installed> {
     let rec = manifest.apps.get(app.id)?;
     if !rec.path.exists() {
         return None;
@@ -71,6 +71,40 @@ fn from_manifest(app: &CraftApp, manifest: &Manifest) -> Option<Installed> {
         origin: None,
         installation: None,
     })
+}
+
+/// `found` with the full version of the release the launcher installed it from, where Windows
+/// Installer dropped that version's pre-release label (`0.24.0-rc.1` registered as `0.24.0`). Only
+/// for the exact registration that install recorded (same product code) and the same numbers:
+/// any other copy keeps the version it reports, and a pre-release is never guessed from the
+/// numbers alone. Other platforms record the full version themselves (macOS `<App>Version`,
+/// Debian and RPM `~rc.1`, the launcher's own record of what it unpacked).
+#[cfg(any(windows, test))]
+pub(crate) fn with_recorded_release(mut found: Installed, recorded: Option<&crate::manifest::InstalledRelease>) -> Installed {
+    if let Some(full) = recorded_full_version(&found, recorded) {
+        found.version = Some(full);
+    }
+    found
+}
+
+/// The full version `recorded` gives `found`, when the record describes that very copy: the same
+/// registration (product code) and the same major, minor and patch numbers as the version Windows
+/// reports. Only the pre-release label is what Windows Installer drops, never the numbers, so a
+/// record with other numbers is not read at all.
+pub(crate) fn recorded_full_version(found: &Installed, recorded: Option<&crate::manifest::InstalledRelease>) -> Option<version::Version> {
+    let recorded = recorded?;
+    let same_copy = found.source == InstallSource::Msi && found.package.as_deref().is_some_and(|code| code.eq_ignore_ascii_case(&recorded.package));
+    let full = version::parse(&recorded.version)?;
+    let seen = found.version.as_ref()?;
+    (same_copy && seen.pre.is_empty() && (seen.major, seen.minor, seen.patch) == (full.major, full.minor, full.patch)).then_some(full)
+}
+
+/// Whether the launcher's record `recorded` describes the copy `found` the same way detection
+/// reads it ([`recorded_full_version`]). The fallback decision asks this, so it reads the record
+/// only where detection does: a record whose numbers don't match the copy is no record of it, and
+/// nothing may be concluded from it.
+pub(crate) fn record_describes(found: Option<&Installed>, recorded: Option<&crate::manifest::InstalledRelease>) -> bool {
+    found.is_some_and(|found| recorded_full_version(found, recorded).is_some())
 }
 
 /// Whether a file name is an AppImage of the app with asset stems `stems`, and the version its
@@ -600,15 +634,12 @@ pub mod linux {
     /// app's binary ([`owned_install`]), else a binary found on disk.
     pub fn detect(app: &CraftApp, snapshot: &Snapshot) -> Option<Installed> {
         if let Some((path, version)) = appimages(app).into_iter().next() {
-            return Some(Installed {
-                version,
-                source: InstallSource::AppImage,
-                location: path.display().to_string(),
-                package: None,
-                externally_managed: false,
-                origin: None,
-                installation: None,
-            });
+            return Some(appimage_install(app, path, version, |bin, app| {
+                let (program, args) = appimage_probe_command(bin, crate::process::in_sandbox())?;
+                let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                let out = crate::process::capture(&program, &args, Duration::from_secs(5))?;
+                parse_cli_version(out.trim(), app)
+            }));
         }
         let order = [InstallSource::Deb, InstallSource::Rpm, InstallSource::Pacman, InstallSource::Flatpak];
         if let Some(p) = packages::find(app, &snapshot.packages, &order) {
@@ -639,6 +670,35 @@ pub mod linux {
             return Some(installed);
         }
         detect_system_install(app)
+    }
+
+    /// Bare AppImage names (for example Gear Lever's rename) carry no version (#471).
+    /// Probe only the selected unknown-version app; release filenames need no execution. No
+    /// package database owns an AppImage, so unlike [`owned_install`] (#1298) there is nothing
+    /// to ask instead: this is the same last resort as [`detect_system_install`].
+    pub(crate) fn appimage_install(
+        app: &CraftApp,
+        path: PathBuf,
+        version: Option<version::Version>,
+        probe: impl FnOnce(&Path, &CraftApp) -> Option<version::Version>,
+    ) -> Installed {
+        let version = version.or_else(|| probe(&path, app));
+        Installed {
+            version,
+            source: InstallSource::AppImage,
+            location: path.display().to_string(),
+            package: None,
+            externally_managed: false,
+            origin: None,
+            installation: None,
+        }
+    }
+
+    /// A host AppImage must be queried on the host when the launcher runs inside Flatpak,
+    /// just as launching it is. Paths remain individual arguments, never shell commands.
+    pub(crate) fn appimage_probe_command(bin: &Path, sandbox: bool) -> Option<(String, Vec<String>)> {
+        let path = bin.to_str()?.to_string();
+        Some(if sandbox { ("flatpak-spawn".into(), vec!["--host".into(), path, "--version".into()]) } else { (path, vec!["--version".into()]) })
     }
 
     /// A package the launcher knows no name for may still own the app's binary: a release may
@@ -751,6 +811,40 @@ mod linux_tests {
     use super::*;
 
     #[test]
+    fn renamed_appimage_reports_its_cli_version_and_offers_the_update() {
+        use artcraft_launcher_core::status::{AppStatus, Latest, status};
+        let app = CraftApp::by_id("photocraft").unwrap();
+        let installed = linux::appimage_install(app, PathBuf::from("/tmp/My Apps/photocraft.appimage"), None, |_, app| {
+            parse_cli_version("photocraft 0.7.0 (792616159, 2026-10-11)", app)
+        });
+        let latest = version::parse("0.9.0").unwrap();
+        assert_eq!(installed.version.as_ref().unwrap().to_string(), "0.7.0");
+        assert_eq!(status(Some(&installed), Latest::Found { version: Some(&latest), has_asset: true }), AppStatus::UpdateAvailable);
+    }
+
+    #[test]
+    fn known_appimage_versions_skip_the_probe_and_failed_probes_stay_unknown() {
+        let app = CraftApp::by_id("photocraft").unwrap();
+        let known = linux::appimage_install(app, PathBuf::from("photocraft-0.7.0-linux-x86_64.AppImage"), version::parse("0.7.0"), |_, _| {
+            panic!("release filename already gives the version")
+        });
+        assert_eq!(known.version.unwrap().to_string(), "0.7.0");
+        let unknown = linux::appimage_install(app, PathBuf::from("photocraft.appimage"), None, |_, _| None);
+        assert!(unknown.version.is_none());
+        assert_eq!(unknown.source, InstallSource::AppImage);
+    }
+
+    #[test]
+    fn appimage_version_probe_uses_host_arguments_in_flatpak() {
+        let path = Path::new("/home/user/My Apps/photo;craft.appimage");
+        assert_eq!(linux::appimage_probe_command(path, false), Some((path.display().to_string(), vec!["--version".into()])));
+        assert_eq!(
+            linux::appimage_probe_command(path, true),
+            Some(("flatpak-spawn".into(), vec!["--host".into(), path.display().to_string(), "--version".into()]))
+        );
+    }
+
+    #[test]
     fn ours_filter_matches_rpm_packages() {
         let ours = |name: &str| {
             artcraft_launcher_core::hosted_catalog::apps().iter().any(|a| {
@@ -822,6 +916,63 @@ mod tests {
     use artcraft_launcher_core::SUITE;
 
     use super::*;
+
+    /// A release candidate the launcher installed through Windows Installer, which registered it
+    /// as `0.24.0`, reads as the candidate again; any other copy keeps what Windows reports.
+    #[test]
+    fn an_installer_copy_of_a_pre_release_reads_as_the_release_the_launcher_installed() {
+        const CODE: &str = "{6B1C1C1E-0E0B-4B6B-9C59-2C1D2E3F4A5B}";
+        let msi = |v: &str, code: &str| Installed {
+            version: version::parse(v),
+            source: InstallSource::Msi,
+            location: String::new(),
+            package: Some(code.into()),
+            externally_managed: false,
+            origin: None,
+            installation: None,
+        };
+        let recorded = crate::manifest::InstalledRelease { tag: "v0.24.0-rc.1".into(), version: "0.24.0-rc.1".into(), package: CODE.into() };
+        let read = |found: Installed| with_recorded_release(found, Some(&recorded)).version.map(|v| v.to_string());
+        assert_eq!(read(msi("0.24.0", CODE)).as_deref(), Some("0.24.0-rc.1"));
+        assert_eq!(read(msi("0.24.0", &CODE.to_lowercase())).as_deref(), Some("0.24.0-rc.1"), "Windows doesn't keep a product code's case");
+        // Another registration (the final 0.24.0 installed some other way), other numbers, or no record.
+        assert_eq!(read(msi("0.24.0", "{00000000-0000-0000-0000-000000000000}")).as_deref(), Some("0.24.0"));
+        assert_eq!(read(msi("0.24.1", CODE)).as_deref(), Some("0.24.1"));
+        assert_eq!(with_recorded_release(msi("0.24.0", CODE), None).version.map(|v| v.to_string()).as_deref(), Some("0.24.0"));
+        // Only a Windows Installer copy loses the label.
+        let mac = Installed { source: InstallSource::MacApp, ..msi("0.24.0", CODE) };
+        assert_eq!(read(mac).as_deref(), Some("0.24.0"));
+    }
+
+    /// The fallback decision reads a recorded release only where detection reads it: the same
+    /// registration and the same numbers. A record whose numbers don't match the copy describes
+    /// another release, so nothing may be concluded from it.
+    #[test]
+    fn a_recorded_release_describes_only_the_copy_it_matches() {
+        const CODE: &str = "{6B1C1C1E-0E0B-4B6B-9C59-2C1D2E3F4A5B}";
+        let msi = |v: &str| Installed {
+            version: version::parse(v),
+            source: InstallSource::Msi,
+            location: String::new(),
+            package: Some(CODE.into()),
+            externally_managed: false,
+            origin: None,
+            installation: None,
+        };
+        let recorded = crate::manifest::InstalledRelease { tag: "v0.24.0-rc.1".into(), version: "0.24.0-rc.1".into(), package: CODE.into() };
+        assert!(record_describes(Some(&msi("0.24.0")), Some(&recorded)));
+        // The numbers don't match: the copy is not the release the record names.
+        assert!(!record_describes(Some(&msi("0.23.1")), Some(&recorded)));
+        assert!(!record_describes(Some(&msi("0.24.1")), Some(&recorded)));
+        // Another registration with those numbers is a different copy.
+        let elsewhere = Installed { package: Some("{00000000-0000-0000-0000-000000000000}".into()), ..msi("0.24.0") };
+        assert!(!record_describes(Some(&elsewhere), Some(&recorded)));
+        // A copy Windows already reports as the pre-release is left as it is.
+        assert!(!record_describes(Some(&msi("0.24.0-rc.1")), Some(&recorded)));
+        assert!(!record_describes(Some(&Installed { source: InstallSource::MacApp, ..msi("0.24.0") }), Some(&recorded)));
+        assert!(!record_describes(None, Some(&recorded)));
+        assert!(!record_describes(Some(&msi("0.24.0")), None));
+    }
 
     #[test]
     fn msi_entries_sort_newest_first_and_unversioned_last() {

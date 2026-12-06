@@ -8,18 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use egui::{Color32, CornerRadius, Galley, Rect, Response, RichText, Sense, Stroke, Ui, vec2};
 
-use crate::model::Tone;
 use crate::theme::{self, Tokens};
-
-pub fn tone_color(t: &Tokens, tone: Tone) -> Color32 {
-    match tone {
-        Tone::Good => t.good,
-        Tone::Warn => t.warn,
-        Tone::Info => t.accent_ink,
-        Tone::Neutral => t.muted,
-        Tone::Faint => t.faint,
-    }
-}
 
 /// Whether the Georgian face in use draws Mtavruli (U+1C90–U+1CBF), the capitals Unicode maps
 /// Georgian letters to. Set when the face loads; until then, and without one, Georgian stays as
@@ -138,22 +127,45 @@ pub fn rule(ui: &mut Ui, height: f32) {
     ui.painter().vline(rect.center().x, rect.y_range(), t.hairline());
 }
 
-/// A square header cell with a drawn glyph and a hairline on its left; inverts on hover. While
-/// `busy` it shows a spinner and can't be clicked.
-pub fn nav_icon(ui: &mut Ui, glyph: Glyph, tip: &str, height: f32, busy: bool) -> Response {
+/// The width a joined cell takes beyond its visible square: it overlaps the cell to its right by
+/// this much, so the two share one hairline instead of drawing two side by side (INV-07).
+pub(crate) const JOINED_OVERLAP: f32 = 1.0;
+
+/// A square header cell with a 16 px icon and a hairline on its left; on hover it takes the control
+/// hover fill (no inverted white). In the wide header (`height` 40) the Bell and Gear are joined
+/// 36 × 36 cells: pass `joined_left` for a cell with another joined cell on its right, which then
+/// overlaps it by [`JOINED_OVERLAP`] so the pair reads 72 × 36 with one divider. While `busy` it
+/// shows a spinner and can't be clicked.
+pub fn nav_icon(ui: &mut Ui, icon: egui::ImageSource<'static>, tip: &str, height: f32, busy: bool) -> Response {
+    nav_icon_joined(ui, icon, tip, height, busy, false)
+}
+
+pub(crate) fn nav_icon_joined(ui: &mut Ui, icon: egui::ImageSource<'static>, tip: &str, height: f32, busy: bool, joined_left: bool) -> Response {
     let t = Tokens::get(ui.ctx());
-    let (rect, resp) = ui.allocate_exact_size(vec2(height, height), if busy { Sense::hover() } else { Sense::click() });
+    let joined = ui.ctx().content_rect().width() >= 1200.0 && height == 40.0;
+    let size = if joined { vec2(36.0, 36.0) } else { vec2(height, height) };
+    if joined && joined_left {
+        ui.add_space(-JOINED_OVERLAP);
+    }
+    let (rect, resp) = ui.allocate_exact_size(size, if busy { Sense::hover() } else { Sense::click() });
     let p = ui.painter();
     let hovered = resp.hovered() && !busy;
-    if hovered {
-        p.rect_filled(rect, CornerRadius::ZERO, t.invert_bg);
+    // Fill first, then the edges, so the hover fill never hides a shared divider.
+    if joined || hovered {
+        p.rect_filled(rect, CornerRadius::ZERO, if hovered { t.hover } else { t.control });
     }
-    p.vline(rect.left() + 0.5, rect.y_range(), t.hairline());
+    if joined {
+        p.rect_stroke(rect, CornerRadius::ZERO, t.hairline(), egui::StrokeKind::Inside);
+    } else {
+        p.vline(rect.left() + 0.5, rect.y_range(), t.hairline());
+    }
     if busy {
         egui::Spinner::new().size(16.0).color(t.muted).paint_at(ui, Rect::from_center_size(rect.center(), vec2(16.0, 16.0)));
     } else {
-        paint_glyph(p, rect, glyph, if hovered { t.invert_fg } else { t.muted });
+        let tint = if hovered { t.ink_strong } else { t.muted };
+        egui::Image::new(icon).tint(tint).paint_at(ui, Rect::from_center_size(rect.center(), vec2(16.0, 16.0)));
     }
+    paint_focus(ui, &resp, &t);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !busy, tip));
     let resp = resp.on_hover_text(tip);
     if busy { resp } else { resp.on_hover_cursor(egui::CursorIcon::PointingHand) }
@@ -162,6 +174,8 @@ pub fn nav_icon(ui: &mut Ui, glyph: Glyph, tip: &str, height: f32, busy: bool) -
 /// How far in from the window's edges a custom title bar's window resizes ([`window_edges`]).
 /// The title bar's own controls leave this band alone.
 const RESIZE_EDGE: f32 = 5.0;
+/// Width of one caption button, as Windows' own.
+const CAPTION_W: f32 = 46.0;
 
 /// How wide the resize band along the window's edges is right now: nothing while the window is
 /// maximized or full screen, when `window_edges` offers no resizing and the edges are the screen's,
@@ -178,14 +192,78 @@ pub fn title_bar_drag(ui: &mut Ui) {
     let band = resize_band(ui.ctx());
     let rect = Rect::from_min_max(r.min + vec2(band, band), r.max - vec2(band, 0.0));
     let resp = ui.interact(rect, ui.scope_id().with("title-bar"), Sense::click_and_drag());
-    if resp.drag_started_by(egui::PointerButton::Primary) {
+    // Each press moves the window at most once (`sent`). Where the release always arrives —
+    // Windows, macOS, the web — egui's own `drag_started_by` says it and nothing else runs.
+    // On Linux and the BSDs the window system never reports the release that ends a move
+    // (rust-windowing/winit#2999, emilk/egui#7959): egui keeps the button pressed and its drag
+    // bookkeeping never ends, so the next press is no press and every second drag attempt does
+    // nothing (#1358). A held press from an earlier frame that moves over the bar is taken as
+    // that next attempt's start, under three limits: it must have begun on the bar with the
+    // primary button (a press belongs to the widget it started on — a card being dragged keeps
+    // its drag — and `contains_pointer` cannot say whose the press is; a secondary press over
+    // the bar arms nothing), never on a press's own frame, and only
+    // once egui itself rules the press a drag rather than a click-sized wander
+    // (`is_decidedly_dragging`). A fresh press re-arms everything, and so does a button egui
+    // saw go up ([`let_the_button_go`] makes that happen the frame after a move starts).
+    let pressed = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::PointerButton { pressed: true, .. })));
+    let sent = egui::Id::unique("window-move-sent");
+    if pressed || !ui.input(|i| i.pointer.primary_down()) {
+        ui.ctx().data_mut(|d| d.remove::<bool>(sent));
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let held_move = {
+        let began = egui::Id::unique("window-move-began");
+        let press = ui.input(|i| {
+            i.events.iter().find_map(|e| match e {
+                egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. } => Some(*pos),
+                _ => None,
+            })
+        });
+        let (down, moved, decidedly) =
+            ui.input(|i| (i.pointer.primary_down(), i.pointer.delta() != vec2(0.0, 0.0), i.pointer.is_decidedly_dragging()));
+        if press.is_some() || !down {
+            ui.ctx().data_mut(|d| {
+                if press.is_some_and(|p| resp.rect.contains(p)) {
+                    d.insert_temp(began, true);
+                } else {
+                    d.remove::<bool>(began);
+                }
+            });
+        }
+        ui.ctx().data_mut(|d| d.get_temp::<bool>(began).unwrap_or(false)) && press.is_none() && down && moved && decidedly && resp.contains_pointer()
+    };
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    let held_move = false;
+    if (resp.drag_started_by(egui::PointerButton::Primary) || held_move) && !ui.ctx().data_mut(|d| d.get_temp::<bool>(sent).unwrap_or(false)) {
+        ui.ctx().data_mut(|d| d.insert_temp(sent, true));
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        let_the_button_go(ui.ctx());
     }
     if resp.double_clicked() {
         let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
     }
 }
+
+/// On Linux and the BSDs the window system takes the pointer once a window move or resize
+/// starts, and the button release that ends it never reaches the app
+/// (rust-windowing/winit#2999, emilk/egui#7959): egui keeps the button pressed and its drag
+/// bookkeeping never ends. The pointer is let go the moment the move starts, as though the
+/// button had gone up, which is what makes the next press a fresh one — and the drag owner is
+/// dropped with [`egui::Context::stop_dragging`], or the bar stays "the dragged widget" in egui's
+/// interaction snapshot, no release ever ends that drag, and the next press's drag never
+/// "starts": a press that leaves the bar before its wander window closes is then outside
+/// `contains_pointer`, where even the held-press fallback cannot see it. The pointer's position
+/// is unknown for a frame, which nothing here reads while the window is moving anyway. Where
+/// the release does arrive — Windows, macOS, the web — there is nothing to put back.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn let_the_button_go(ctx: &egui::Context) {
+    ctx.input_mut(|i| i.pointer = egui::PointerState::default());
+    ctx.stop_dragging();
+}
+
+#[cfg(not(all(unix, not(target_os = "macos"))))]
+fn let_the_button_go(_: &egui::Context) {}
 
 /// A window button in a custom title bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -197,23 +275,39 @@ enum WindowButton {
 }
 
 /// Minimize, maximize (or restore) and close, `height` tall, for a right-to-left layout: close
-/// ends up at the right.
+/// ends up at the right. Under a dialog egui ignores the header, so there they are drawn in a
+/// layer above the dialog's backdrop, as a system title bar is: the first click on Close closes
+/// the window, not the dialog (#853). The details drawer and lightbox start below the header.
+pub(crate) fn window_buttons_width() -> f32 {
+    3.0 * CAPTION_W + 1.0
+}
+
 pub fn window_buttons(ui: &mut Ui, height: f32) {
     let ctx = ui.ctx().clone();
     let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+    let (rect, _) = ui.allocate_exact_size(vec2(3.0 * CAPTION_W, height), Sense::hover());
+    let mut row = egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center));
+    let mut sense = Sense::click();
+    if !ctx.memory(|m| m.is_above_modal_layer(ui.layer_id())) {
+        row = row.layer_id(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("window-buttons")));
+        // Pointer only: Tab stays in the dialog.
+        sense = Sense::CLICK;
+    }
     // The first frame after a restore hit-tests the maximized buttons, so an edge press can land on them.
     let inside = ctx.content_rect().shrink(resize_band(&ctx));
     let clicked = |resp: Response| resp.clicked() && resp.interact_pointer_pos().is_none_or(|p| inside.contains(p));
-    if clicked(window_button(ui, WindowButton::Close, height)) {
-        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-    }
-    let size = if maximized { WindowButton::Restore } else { WindowButton::Maximize };
-    if clicked(window_button(ui, size, height)) {
-        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
-    }
-    if clicked(window_button(ui, WindowButton::Minimize, height)) {
-        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-    }
+    ui.scope_builder(row, |ui| {
+        if clicked(window_button(ui, WindowButton::Minimize, height, sense)) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        }
+        let size = if maximized { WindowButton::Restore } else { WindowButton::Maximize };
+        if clicked(window_button(ui, size, height, sense)) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+        }
+        if clicked(window_button(ui, WindowButton::Close, height, sense)) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    });
     rule(ui, height);
 }
 
@@ -221,15 +315,15 @@ pub fn window_buttons(ui: &mut Ui, height: f32) {
 /// command. Hit-testing excludes the top resize band (and, for close, the right-edge band) so
 /// the window edges stay resizable; when maximized there is no band and close reaches the
 /// corner.
-fn window_button(ui: &mut Ui, button: WindowButton, height: f32) -> Response {
+fn window_button(ui: &mut Ui, button: WindowButton, height: f32, sense: Sense) -> Response {
     let t = Tokens::get(ui.ctx());
-    let (rect, _) = ui.allocate_exact_size(vec2(46.0, height), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(CAPTION_W, height), Sense::hover());
     // Clickable below the resize band along the top (and, for close, the right edge); maximized,
     // there is no band and the close button takes the screen's corner, as Windows' own does.
     let band = resize_band(ui.ctx());
     let right = if button == WindowButton::Close { band } else { 0.0 };
     let hit = Rect::from_min_max(rect.min + vec2(0.0, band), rect.max - vec2(right, 0.0));
-    let resp = ui.interact(hit, ui.scope_id().with(("window-button", button as u8)), Sense::click());
+    let resp = ui.interact(hit, ui.scope_id().with(("window-button", button as u8)), sense);
     let (fill, ink) = match (button, resp.hovered()) {
         (WindowButton::Close, true) => (Color32::from_rgb(0xc4, 0x2b, 0x1c), Color32::WHITE),
         (_, true) => (t.line, t.ink_strong),
@@ -323,8 +417,12 @@ pub fn window_edges(ctx: &egui::Context) {
     };
     if let Some((direction, cursor)) = hit {
         ctx.set_cursor_icon(cursor);
+        // A press on the band is a resize; the frame after it starts, [`let_the_button_go`]
+        // makes the next press a fresh one, so no second attempt is ever lost to the release
+        // the window system never reports (#1358).
         if ctx.input(|i| i.pointer.primary_pressed()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(direction));
+            let_the_button_go(ctx);
         }
     }
 }
@@ -364,11 +462,19 @@ pub fn hud_link(ui: &mut Ui, text: &str, url: &str) -> Response {
     resp
 }
 
+/// The room a [`badge`] gives its text, left and right together.
+const BADGE_PAD_X: f32 = 12.0;
+
+/// How wide [`badge`] draws `text`, for a row that must leave it room.
+pub fn badge_width(ui: &Ui, text: &str) -> f32 {
+    caps(ui, text, 10.0, theme::mono(), 1.0, Color32::PLACEHOLDER).size().x + BADGE_PAD_X
+}
+
 /// A small square status badge: 10 px mono on the sunken surface, in `color`.
 pub fn badge(ui: &mut Ui, text: &str, color: Color32) -> Response {
     let t = Tokens::get(ui.ctx());
     let galley = caps(ui, text, 10.0, theme::mono(), 1.0, color);
-    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 12.0, 20.0), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + BADGE_PAD_X, 20.0), Sense::hover());
     ui.painter().rect(rect, CornerRadius::ZERO, t.sunken, t.hairline(), egui::StrokeKind::Inside);
     paint_centred(ui, rect, galley, color);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
@@ -378,17 +484,24 @@ pub fn badge(ui: &mut Ui, text: &str, color: Color32) -> Response {
 /// Which of the site's button variants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// A solid block in the inverted colours; fades a little on hover.
+    TableAction,
+    TableUpdate,
+    /// Explicit opt-in action.
+    Consent,
+    /// Raised control surface.
     Primary,
-    /// Outlined; inverts on hover.
+    /// A toolbar control joined to icon boxes (Update all beside refresh): the raised surface
+    /// with the hairline those boxes have, not the strong border (Jeremy, 05/12).
+    Toolbar,
+    /// Card surface with a neutral border.
     Secondary,
-    /// Solid red; fades a little on hover.
+    /// Destructive action with semantic text and hover colours.
     Danger,
 }
 
 /// A button's label, laid out: [`button`] paints it, [`button_width`] measures it.
-fn button_label(ui: &Ui, text: &str) -> Arc<Galley> {
-    caps(ui, text, theme::HUD_SIZE, theme::mono_bold(), theme::BUTTON_SPACING, Tokens::get(ui.ctx()).ink)
+pub(crate) fn button_label(ui: &Ui, text: &str) -> Arc<Galley> {
+    ui.painter().layout_no_wrap(text.to_owned(), egui::FontId::new(theme::BUTTON_SIZE, theme::semibold()), Tokens::get(ui.ctx()).ink)
 }
 
 /// A button's width around its label: 16 px of padding each side, at least `minimum`.
@@ -408,24 +521,52 @@ pub fn button(ui: &mut Ui, text: &str, kind: Kind, width: f32) -> Response {
 
 /// [`button`], read out by assistive technology as `label` rather than its (shortened) `text`.
 pub fn labelled_button(ui: &mut Ui, text: &str, label: &str, kind: Kind, width: f32) -> Response {
+    sized_button(ui, text, label, kind, vec2(width, theme::CONTROL_H.max(ui.spacing().interact_size.y)))
+}
+
+/// A button in a fixed-height catalog row, with the full label exposed to assistive technology.
+pub(crate) fn sized_button(ui: &mut Ui, text: &str, label: &str, kind: Kind, minimum: egui::Vec2) -> Response {
     let t = Tokens::get(ui.ctx());
     let galley = button_label(ui, text);
-    let size = vec2(button_width_of(&galley, width), theme::CONTROL_H);
+    let size = vec2(button_width_of(&galley, minimum.x), minimum.y);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let enabled = ui.is_enabled();
     let hovered = resp.hovered() && enabled;
-    let (fill, stroke, color) = match kind {
-        Kind::Primary => (t.invert_bg.gamma_multiply(if hovered { 0.8 } else { 1.0 }), Stroke::NONE, t.invert_fg),
-        Kind::Danger => (t.bad.gamma_multiply(if hovered { 0.8 } else { 1.0 }), Stroke::NONE, Color32::WHITE),
-        Kind::Secondary if hovered => (t.invert_bg, Stroke::NONE, t.invert_fg),
-        Kind::Secondary => (t.bg, Stroke::new(1.0, t.line_strong), t.ink),
+    let pressed = enabled && resp.is_pointer_button_down_on();
+    let (fill, border, color) = match kind {
+        Kind::Danger if hovered || pressed => (t.danger_hover, t.danger_border, t.bad),
+        Kind::Danger => (t.surface, t.line_strong, t.bad),
+        _ if pressed => (t.pressed, t.accent, t.ink),
+        _ if hovered => (t.hover, t.hover_border, t.ink),
+        Kind::Consent => (t.consent_action, t.consent_action, Color32::WHITE),
+        Kind::TableAction => (t.table_action, t.table_action_border, t.ink),
+        Kind::TableUpdate => (t.table_update, t.table_update_border, t.ink),
+        Kind::Primary => (t.control, t.line_strong, t.ink),
+        Kind::Toolbar => (t.control, t.line, t.ink),
+        Kind::Secondary => (t.surface, t.line_strong, t.ink),
     };
-    // Disabled: the whole button at half strength, like the site's `opacity-50`.
-    let fade = |c: Color32| if enabled { c } else { c.gamma_multiply(0.5) };
-    ui.painter().rect(rect, CornerRadius::ZERO, fade(fill), Stroke::new(stroke.width, fade(stroke.color)), egui::StrokeKind::Inside);
-    paint_centred(ui, rect, galley, fade(color));
+    ui.painter().rect(rect, CornerRadius::ZERO, fill, Stroke::new(1.0, border), egui::StrokeKind::Inside);
+    paint_centred(ui, rect, galley, color);
+    paint_focus(ui, &resp, &t);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
+}
+
+/// The house focus ring: 2 px, outside the control, square (#1803, P0-4). It is drawn on a sublayer
+/// kept just above the control's own layer, so a joined neighbour painted later (the Bell beside the
+/// Gear, "Update all" beside refresh) can't cover the side it shares.
+pub(crate) fn paint_focus(ui: &Ui, resp: &Response, t: &Tokens) {
+    if resp.has_focus() {
+        paint_focus_ring(ui, resp.rect, t);
+    }
+}
+
+/// [`paint_focus`] around `rect`, for a control whose visible part is smaller than its hit area.
+pub(crate) fn paint_focus_ring(ui: &Ui, rect: Rect, t: &Tokens) {
+    let parent = ui.layer_id();
+    let ring = egui::LayerId::new(parent.order, parent.id.with("focus-ring"));
+    ui.ctx().set_sublayer(parent, ring);
+    ui.painter().clone().with_layer_id(ring).rect_stroke(rect.expand(1.0), CornerRadius::ZERO, Stroke::new(2.0, t.focus), egui::StrokeKind::Outside);
 }
 
 /// The gap between the halves of a [`split_button`]: a hairline of background, so a hovered
@@ -437,6 +578,8 @@ const SPLIT_SEAM: f32 = 1.0;
 pub struct Half<'a> {
     pub label: &'a str,
     pub kind: Kind,
+    /// A disabled half is drawn faded and reports itself disabled; the other half still works.
+    pub enabled: bool,
 }
 
 /// The labels of a side-by-side [`split_button`], and the width each half takes.
@@ -446,6 +589,7 @@ pub struct SplitFit<'a> {
     pub right: &'a str,
     pub left_w: f32,
     pub right_w: f32,
+    pub gap: f32,
 }
 
 /// How a [`split_button`] is laid out.
@@ -493,7 +637,7 @@ fn split_fit<'a>(ui: &Ui, width: f32, lefts: &[&'a str], rights: &[&'a str]) -> 
             } else {
                 continue;
             };
-            return Some(SplitFit { left, right, left_w, right_w: room - left_w });
+            return Some(SplitFit { left, right, left_w, right_w: room - left_w, gap: SPLIT_SEAM });
         }
     }
     None
@@ -504,9 +648,9 @@ fn split_fit<'a>(ui: &Ui, width: f32, lefts: &[&'a str], rights: &[&'a str]) -> 
 pub fn split_button(ui: &mut Ui, left: Half<'_>, right: Half<'_>, split: Split<'_>) -> (Response, Response) {
     ui.scope(|ui| match split {
         Split::Side(fit) => {
-            ui.spacing_mut().item_spacing.x = SPLIT_SEAM;
-            let l = labelled_button(ui, fit.left, left.label, left.kind, fit.left_w);
-            let r = labelled_button(ui, fit.right, right.label, right.kind, fit.right_w);
+            ui.spacing_mut().item_spacing.x = fit.gap;
+            let l = ui.add_enabled_ui(left.enabled, |ui| labelled_button(ui, fit.left, left.label, left.kind, fit.left_w)).inner;
+            let r = ui.add_enabled_ui(right.enabled, |ui| labelled_button(ui, fit.right, right.label, right.kind, fit.right_w)).inner;
             (l, r)
         }
         // Its exact size, so the row centres the pair on its line like any other control (a plain
@@ -514,8 +658,8 @@ pub fn split_button(ui: &mut Ui, left: Half<'_>, right: Half<'_>, split: Split<'
         Split::Stacked { top, bottom, width } => {
             ui.allocate_ui_with_layout(vec2(width, STACKED_H), egui::Layout::top_down(egui::Align::Min), |ui| {
                 ui.spacing_mut().item_spacing.y = SPLIT_SEAM;
-                let l = labelled_button(ui, top, left.label, left.kind, width);
-                let r = labelled_button(ui, bottom, right.label, right.kind, width);
+                let l = ui.add_enabled_ui(left.enabled, |ui| labelled_button(ui, top, left.label, left.kind, width)).inner;
+                let r = ui.add_enabled_ui(right.enabled, |ui| labelled_button(ui, bottom, right.label, right.kind, width)).inner;
                 (l, r)
             })
             .inner
@@ -541,16 +685,48 @@ pub fn cells<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, Cel
 /// Like [`cells`], but with `gap` between the options: with a gap each option has a hairline box
 /// of its own instead of sharing one.
 pub fn cells_apart<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, Cell<'_>)], gap: f32) -> bool {
+    cells_with_focus(ui, value, options, gap, false, &[])
+}
+
+pub(crate) fn cells_with_focus<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    value: &mut T,
+    options: &[(T, Cell<'_>)],
+    gap: f32,
+    focus_selected: bool,
+    sizes: &[egui::Vec2],
+) -> bool {
+    cells_styled(ui, value, options, gap, focus_selected, sizes, true)
+}
+
+/// Like [`cells`] at fixed `sizes`, the chosen cell marked by its fill alone, with no accent
+/// underline (the details card's tabs, Jeremy's mockup 03/12).
+pub(crate) fn cells_filled<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, Cell<'_>)], sizes: &[egui::Vec2]) -> bool {
+    cells_styled(ui, value, options, 0.0, false, sizes, false)
+}
+
+fn cells_styled<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    value: &mut T,
+    options: &[(T, Cell<'_>)],
+    gap: f32,
+    focus_selected: bool,
+    sizes: &[egui::Vec2],
+    underline: bool,
+) -> bool {
     let t = Tokens::get(ui.ctx());
     let mut changed = false;
     // In a right-to-left parent the row fills from the right: keep the options' order.
     let rtl = ui.layout().prefer_right_to_left();
-    let ordered: Vec<&(T, Cell<'_>)> = if rtl { options.iter().rev().collect() } else { options.iter().collect() };
+    let mut ordered: Vec<_> = options.iter().enumerate().collect();
+    if rtl {
+        ordered.reverse();
+    }
     let mut rects = Vec::with_capacity(options.len());
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
-        for (opt, cell) in ordered {
-            let (rect, chosen) = paint_cell(ui, value, opt, cell, &t);
+        for (index, (opt, cell)) in ordered {
+            let (rect, chosen) = paint_cell(ui, value, opt, cell, &t, (focus_selected, underline), sizes.get(index).copied());
             changed |= chosen;
             rects.push(rect);
         }
@@ -574,24 +750,50 @@ pub fn cells_apart<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(
 
 /// Paints one cell: its label and count over a hairline box, and its hover/click behaviour.
 /// Returns the cell's rect (for the row's hairlines) and whether the click chose it.
-fn paint_cell<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, opt: &T, cell: &Cell<'_>, t: &Tokens) -> (Rect, bool) {
+fn paint_cell<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    value: &mut T,
+    opt: &T,
+    cell: &Cell<'_>,
+    t: &Tokens,
+    (focus_selected, underline): (bool, bool),
+    minimum: Option<egui::Vec2>,
+) -> (Rect, bool) {
     let mut changed = false;
     let on = *value == *opt;
-    let label = hud_galley(ui, cell.label, t.ink);
+    let label = if minimum.is_some() && !on {
+        ui.painter().layout_no_wrap(cell.label.to_owned(), egui::FontId::proportional(theme::BUTTON_SIZE), t.muted)
+    } else {
+        button_label(ui, cell.label)
+    };
     let count = cell.count.map(|(n, highlight)| {
-        let c = if on { t.invert_fg.gamma_multiply(0.6) } else { highlight.filter(|_| n > 0).unwrap_or(t.faint) };
+        let c = if on { t.muted } else { highlight.filter(|_| n > 0).unwrap_or(t.faint) };
         (hud_galley(ui, &n.to_string(), c), c)
     });
-    let w = label.size().x + count.as_ref().map_or(0.0, |(g, _)| g.size().x + 8.0) + 24.0;
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, theme::CONTROL_H), Sense::click());
+    let content = label.size().x + count.as_ref().map_or(0.0, |(g, _)| g.size().x + 8.0);
+    let size = if let Some(minimum) = minimum {
+        vec2((content + 24.0).max(minimum.x), minimum.y)
+    } else {
+        let pad = if ui.ctx().content_rect().width() >= 1024.0 { 54.0 } else { 24.0 };
+        vec2(content + pad, theme::CONTROL_H)
+    };
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    if on && focus_selected {
+        resp.request_focus();
+    }
     let hovered = resp.hovered();
     let (fill, ink) = match (on, hovered) {
-        (true, _) => (t.invert_bg, t.invert_fg),
-        (false, true) => (t.sunken, t.ink_strong),
-        (false, false) => (Color32::TRANSPARENT, t.muted),
+        (true, _) => (t.segment_selected, t.ink_strong),
+        (false, true) => (t.hover, t.ink_strong),
+        (false, false) => (t.sunken, t.muted),
     };
     ui.painter().rect_filled(rect, CornerRadius::ZERO, fill);
-    let text_rect = rect.shrink2(vec2(12.0, 0.0));
+    if on && underline {
+        ui.painter().rect_filled(rect.with_min_y(rect.bottom() - 2.0).shrink2(vec2(1.0, 0.0)), CornerRadius::ZERO, t.accent);
+    }
+    paint_focus(ui, &resp, t);
+    let group_width = label.size().x + count.as_ref().map_or(0.0, |(g, _)| g.size().x + 8.0);
+    let text_rect = Rect::from_center_size(rect.center(), vec2(group_width, rect.height()));
     let label_w = label.size().x;
     paint_left(ui, text_rect, label, ink);
     if let Some((g, c)) = count {
@@ -656,18 +858,20 @@ pub fn human_bytes(n: u64) -> String {
 pub enum Glyph {
     Pause,
     Close,
-    Settings,
-    Refresh,
     /// An exact version is locked until the user confirms unlocking it.
     Lock,
-    /// Six-dot grip for reordering pinned apps.
-    Grip,
+    /// An open padlock: the card order is free to change (the lock toggle, while off).
+    LockOpen,
+    /// Tabler outline pin: pin an unpinned app to the top.
+    Pin,
+    /// Tabler pin in a selected control: unpin a pinned app.
+    PinFilled,
 }
 
 /// Paints one of the launcher's symbols with the painter, centred in `rect`.
 ///
 /// These are shapes rather than font characters: the bundled Inter, Archivo and Geist Mono faces
-/// have no gear or refresh symbol. The app enables egui's monochrome emoji fonts for arbitrary
+/// have no refresh or lock symbol. The app enables egui's monochrome emoji fonts for arbitrary
 /// release-note/feed text, but these fixed controls stay painter-drawn so their geometry and
 /// accessible names do not depend on font selection.
 pub fn paint_glyph(p: &egui::Painter, rect: Rect, glyph: Glyph, color: Color32) {
@@ -692,32 +896,6 @@ fn glyph_shapes(rect: Rect, glyph: Glyph, color: Color32) -> Vec<egui::Shape> {
                 egui::Shape::line_segment([m + vec2(-s, s), m + vec2(s, -s)], Stroke::new(1.5, color)),
             ]
         }
-        Glyph::Settings => {
-            let stroke = Stroke::new(1.5, color);
-            let mut shapes = vec![egui::Shape::circle_stroke(m, 3.2, stroke)];
-            for i in 0..8 {
-                let angle = std::f32::consts::TAU * i as f32 / 8.0;
-                let (sin, cos) = angle.sin_cos();
-                shapes.push(egui::Shape::line_segment([m + vec2(cos, sin) * 4.8, m + vec2(cos, sin) * 6.6], stroke));
-            }
-            shapes
-        }
-        Glyph::Refresh => {
-            let stroke = Stroke::new(1.5, color);
-            let radius = 6.0;
-            let start = -std::f32::consts::FRAC_PI_2;
-            let points: Vec<egui::Pos2> = (0..=12)
-                .map(|i| {
-                    let angle = start + std::f32::consts::TAU * 0.78 * i as f32 / 12.0;
-                    m + vec2(angle.cos(), angle.sin()) * radius
-                })
-                .collect();
-            let tip = m + vec2(start.cos(), start.sin()) * radius;
-            vec![
-                egui::Shape::line(points, stroke),
-                egui::Shape::convex_polygon(vec![tip + vec2(-2.4, -0.6), tip + vec2(1.6, -3.0), tip + vec2(1.2, 1.8)], color, Stroke::NONE),
-            ]
-        }
         Glyph::Lock => {
             let stroke = Stroke::new(1.4, color);
             vec![
@@ -734,32 +912,58 @@ fn glyph_shapes(rect: Rect, glyph: Glyph, color: Color32) -> Vec<egui::Shape> {
                 egui::Shape::line_segment([m + vec2(0.0, 1.0), m + vec2(0.0, 3.5)], stroke),
             ]
         }
-        Glyph::Grip => {
-            let mut shapes = Vec::with_capacity(6);
-            for (dx, dy) in [(-3.0, -3.5), (3.0, -3.5), (-3.0, 0.0), (3.0, 0.0), (-3.0, 3.5), (3.0, 3.5)] {
-                shapes.push(egui::Shape::circle_filled(m + vec2(dx, dy), 1.35, color));
+        Glyph::LockOpen => {
+            // The closed lock's body, with the shackle lifted clear of it on the right.
+            let stroke = Stroke::new(1.4, color);
+            vec![
+                egui::Shape::line(
+                    vec![m + vec2(-3.0, -1.0), m + vec2(-3.0, -6.0), m + vec2(0.0, -7.0), m + vec2(3.0, -6.0), m + vec2(3.0, -4.0)],
+                    stroke,
+                ),
+                egui::Shape::rect_stroke(
+                    Rect::from_min_max(m + vec2(-5.0, -1.0), m + vec2(5.0, 6.0)),
+                    CornerRadius::ZERO,
+                    stroke,
+                    egui::StrokeKind::Inside,
+                ),
+                egui::Shape::line_segment([m + vec2(0.0, 1.0), m + vec2(0.0, 3.5)], stroke),
+            ]
+        }
+        Glyph::Pin | Glyph::PinFilled => {
+            // Tabler's MIT-licensed pin, from the shared UI icon set (see ATTRIBUTION.md).
+            // Keep its 24-unit geometry and round caps/joins.
+            let scale = 16.0 / 24.0;
+            let point = |x: f32, y: f32| m + vec2(x - 12.0, y - 12.0) * scale;
+            let stroke = Stroke::new(2.0 * scale, color);
+            let paths = [
+                vec![
+                    point(15.0, 4.5),
+                    point(11.0, 8.5),
+                    point(7.0, 10.0),
+                    point(5.5, 11.5),
+                    point(12.5, 18.5),
+                    point(14.0, 17.0),
+                    point(15.5, 13.0),
+                    point(19.5, 9.0),
+                ],
+                vec![point(9.0, 15.0), point(4.5, 19.5)],
+                vec![point(14.5, 4.0), point(20.0, 9.5)],
+            ];
+            let mut shapes = Vec::with_capacity(17);
+            if glyph == Glyph::PinFilled {
+                // The pinned state by shape, not only by colour: the head is solid. Fill is
+                // convex-only and the head's outline is not, so it is filled as its neck and body.
+                let [head, ..] = &paths;
+                shapes.push(egui::Shape::convex_polygon(vec![head[0], head[1], head[6], head[7]], color, Stroke::NONE));
+                shapes.push(egui::Shape::convex_polygon(head[1..7].to_vec(), color, Stroke::NONE));
+            }
+            for path in paths {
+                shapes.extend(path.iter().map(|&center| egui::Shape::circle_filled(center, stroke.width / 2.0, color)));
+                shapes.push(egui::Shape::line(path, stroke));
             }
             shapes
         }
     }
-}
-
-/// A drag handle for reordering pinned apps: same outline as [`glyph_button`], grab cursor.
-pub fn grip_button(ui: &mut Ui, tip: &str) -> Response {
-    let t = Tokens::get(ui.ctx());
-    let (rect, resp) = ui.allocate_exact_size(vec2(theme::CONTROL_H, theme::CONTROL_H), Sense::drag());
-    let hovered = resp.hovered() || resp.dragged();
-    let p = ui.painter();
-    if hovered {
-        p.rect_filled(rect, CornerRadius::ZERO, t.invert_bg);
-    } else {
-        p.rect_stroke(rect, CornerRadius::ZERO, t.hairline(), egui::StrokeKind::Inside);
-    }
-    let c = if hovered { t.invert_fg } else { t.muted };
-    paint_glyph(p, rect, Glyph::Grip, c);
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
-    let cursor = if resp.dragged() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab };
-    resp.on_hover_text(tip).on_hover_cursor(cursor)
 }
 
 /// A small outlined square button with a drawn glyph; inverts on hover.
@@ -779,6 +983,32 @@ pub fn glyph_button(ui: &mut Ui, glyph: Glyph, tip: &str) -> Response {
     resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// Tabler pin toggle: a solid pin head marks the pinned state, with accent ink and border.
+pub fn pin_button(ui: &mut Ui, pinned: bool, tip: &str) -> Response {
+    let t = Tokens::get(ui.ctx());
+    let (rect, resp) = ui.allocate_exact_size(vec2(theme::CONTROL_H, theme::CONTROL_H), Sense::click());
+    let hovered = resp.hovered();
+    let p = ui.painter();
+    if hovered {
+        p.rect_filled(rect, CornerRadius::ZERO, t.invert_bg);
+    } else if pinned {
+        p.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
+    } else {
+        p.rect_stroke(rect, CornerRadius::ZERO, t.hairline(), egui::StrokeKind::Inside);
+    }
+    let c = if hovered {
+        t.invert_fg
+    } else if pinned {
+        t.accent
+    } else {
+        t.muted
+    };
+    let glyph = if pinned { Glyph::PinFilled } else { Glyph::Pin };
+    paint_glyph(p, rect, glyph, c);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
+    resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// A small glyph beside inline text, with the same accessible name and hover help as a tool button.
 pub fn inline_glyph_button(ui: &mut Ui, glyph: Glyph, tip: &str) -> Response {
     let t = Tokens::get(ui.ctx());
@@ -791,17 +1021,177 @@ pub fn inline_glyph_button(ui: &mut Ui, glyph: Glyph, tip: &str) -> Response {
     resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// An app menu's width, row height, text inset and padding above and below its rows.
+const MENU_W: f32 = 250.0;
+const MENU_ROW_H: f32 = 38.0;
+const MENU_TEXT_X: f32 = 20.0;
+const MENU_PAD_Y: f32 = 8.0;
+
+/// The rule between groups in an app menu: the menu's full width, 8 px clear above and below.
+pub fn menu_separator(ui: &mut Ui) {
+    ui.add(egui::Separator::default().horizontal().spacing(2.0 * MENU_PAD_Y));
+}
+
 /// The "…" button that opens an app's menu: an outlined square like [`glyph_button`]. The visible
 /// dots are not a name a screen reader can use, so the button is named after the app.
-pub fn more_menu<R>(ui: &mut Ui, app_name: &str, add_contents: impl FnOnce(&mut Ui) -> R) {
+/// Returns the "…" button, so a dialog opened from the menu can give focus back to it.
+pub fn more_menu<R>(ui: &mut Ui, app_name: &str, size: f32, add_contents: impl FnOnce(&mut Ui) -> R) -> Response {
     let t = Tokens::get(ui.ctx());
-    let btn =
-        egui::Button::new(RichText::new("…").size(15.0).color(t.muted)).fill(Color32::TRANSPARENT).min_size(vec2(theme::CONTROL_H, theme::CONTROL_H));
-    let (response, _) = egui::containers::menu::MenuButton::from_button(btn).ui(ui, |ui| {
-        ui.set_min_width(200.0);
+    let icon = egui::Image::new(egui::include_image!("../../../assets/ui-icons/ellipsis.svg")).fit_to_exact_size(vec2(16.0, 16.0)).tint(t.muted);
+    let btn = egui::Button::image(icon).fill(Color32::TRANSPARENT).min_size(vec2(size, size));
+    let response = ui
+        .scope(|ui| {
+            ui.spacing_mut().interact_size.y = size;
+            ui.spacing_mut().button_padding = vec2(4.0, 4.0);
+            let btn = if size == theme::TABLE_CONTROL_H { btn.fill(t.table_action).stroke(Stroke::new(1.0, t.table_action_border)) } else { btn };
+            ui.add(btn)
+        })
+        .inner;
+    menu_popup(&response, add_contents);
+    #[cfg(not(target_arch = "wasm32"))]
+    if ui.data(|d| d.get_temp::<String>(egui::Id::unique("preview-menu"))).as_deref() == Some(app_name) {
+        ui.data_mut(|d| d.remove::<String>(egui::Id::unique("preview-menu")));
+        egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&response));
+        ui.ctx().request_repaint();
+    }
+    response.accessible_name(crate::i18n::fmt(tl!("More actions for {name}"), &[("name", app_name)]))
+}
+
+/// The card menu's popup under `button`, which opens and closes it: the look every launcher
+/// menu shares (the card "…" menu, the Nightly settings menu).
+pub fn menu_popup<R>(button: &Response, add_contents: impl FnOnce(&mut Ui) -> R) {
+    styled_menu(egui::Popup::menu(button).align(egui::RectAlign::BOTTOM_END).gap(4.0), &button.ctx, add_contents);
+}
+
+/// The same menu without a button: it opens where `target` is right-clicked, or at its top-left
+/// corner on Shift+F10 while `target` has keyboard focus, so a pointer is never required.
+/// `target` needs a click sense. With `primary`, a click or Enter on `target` opens and closes
+/// the menu too: for a target that is a button with nothing else to do.
+pub fn context_menu_popup<R>(target: &Response, primary: bool, add_contents: impl FnOnce(&mut Ui) -> R) {
+    let ctx = &target.ctx;
+    let at_id = egui::Popup::default_response_id(target).with("at");
+    let keyboard = target.has_focus() && ctx.input(|i| i.modifiers.shift && i.key_pressed(egui::Key::F10));
+    let primary = primary && target.clicked();
+    let open = if target.secondary_clicked() || keyboard || primary {
+        // Enter counts as a click with the pointer anywhere: only a pointer on the target places the menu.
+        let pointer = target.interact_pointer_pos().filter(|at| !keyboard && target.rect.contains(*at));
+        let at = pointer.unwrap_or(target.rect.left_top() + vec2(16.0, 16.0));
+        ctx.data_mut(|d| d.insert_temp(at_id, at));
+        Some(if primary { egui::SetOpenCommand::Toggle } else { egui::SetOpenCommand::Bool(true) })
+    } else {
+        None
+    };
+    let at = ctx.data(|d| d.get_temp::<egui::Pos2>(at_id)).unwrap_or(target.rect.left_top());
+    // `Popup::menu` would also toggle on a primary click; only the right-click or key opens this.
+    let popup = egui::Popup::menu(target).open_memory(open).anchor(at).align(egui::RectAlign::BOTTOM_START);
+    styled_menu(popup, ctx, add_contents);
+}
+
+fn styled_menu<R>(popup: egui::Popup<'_>, ctx: &egui::Context, add_contents: impl FnOnce(&mut Ui) -> R) {
+    let t = Tokens::get(ctx);
+    // Jeremy's mockup (03/12): a square card with a 1 px border, 8 px above and below the rows,
+    // full-width rows whose text starts 20 px in, and full-width rules between groups.
+    let frame = egui::Frame::popup(&ctx.global_style())
+        .fill(t.popover)
+        .stroke(Stroke::new(1.0, t.line_strong))
+        .corner_radius(CornerRadius::ZERO)
+        .inner_margin(egui::Margin::symmetric(0, MENU_PAD_Y as i8));
+    popup.frame(frame).show(|ui| {
+        ui.set_min_width(MENU_W.min((ui.ctx().content_rect().width() - 16.0).max(1.0)));
+        // Shorter windows keep the rows tighter, so the whole menu still fits.
+        let row = if ui.ctx().content_rect().height() >= 800.0 { MENU_ROW_H } else { theme::CONTROL_H - 6.0 };
+        let s = ui.style_mut();
+        s.spacing.interact_size.y = row;
+        s.spacing.item_spacing.y = 0.0;
+        s.spacing.button_padding = vec2(MENU_TEXT_X, 0.0);
+        for w in [&mut s.visuals.widgets.inactive, &mut s.visuals.widgets.hovered, &mut s.visuals.widgets.active] {
+            w.corner_radius = CornerRadius::ZERO;
+            w.expansion = 0.0;
+            w.bg_stroke = Stroke::NONE;
+        }
         add_contents(ui)
     });
-    response.accessible_name(crate::i18n::fmt(tl!("More actions for {name}"), &[("name", app_name)]));
+}
+
+/// The filter popover under `button`, which opens and closes it. egui keeps one open popup per
+/// viewport, so the popover keeps its own open state: a dropdown inside it opens without closing it,
+/// and the click that picks a dropdown entry leaves it open. The dropdowns inside it are drawn with
+/// [`filter_dropdown`]. Opening the popover closes any other open popup. A click outside the
+/// popover and its open dropdown closes both, and the
+/// popover is closed when it comes back after a pass in which its button was not drawn.
+pub fn filter_popover(button: &Response, add_contents: impl FnOnce(&mut Ui)) {
+    filter_popover_with_frame(button, None, add_contents);
+}
+
+pub(crate) fn filter_popover_with_frame(button: &Response, frame: Option<(egui::Frame, f32)>, add_contents: impl FnOnce(&mut Ui)) {
+    let ctx = &button.ctx;
+    let id = button.id.with("filter-popover");
+    let pass = ctx.cumulative_pass_nr();
+    let (mut open, drawn) = ctx.data(|d| d.get_temp::<(bool, u64)>(id)).unwrap_or((false, 0));
+    if drawn + 1 < pass {
+        open = false;
+    }
+    let was_open = open;
+    if button.clicked() {
+        open = !open;
+        if open {
+            egui::Popup::close_all(ctx);
+        }
+    }
+    let dropdown_layer =
+        |ctx: &egui::Context| ctx.data(|d| d.get_temp::<(egui::LayerId, u64)>(filter_dropdown_key())).filter(|(_, at)| at + 1 >= pass);
+    let dropdown_open = was_open && dropdown_layer(ctx).is_some();
+    let close_behavior = if dropdown_open { egui::PopupCloseBehavior::IgnoreClicks } else { egui::PopupCloseBehavior::CloseOnClickOutside };
+    let list_open = dropdown_open && dropdown_layer(ctx).is_some_and(|(layer, _)| egui::Popup::is_id_open(ctx, layer.id));
+    let mut popup = egui::Popup::menu(button).id(id).open_bool(&mut open).close_behavior(close_behavior);
+    if let Some((frame, gap)) = frame {
+        popup = popup.align(egui::RectAlign::BOTTOM_END).frame(frame).gap(gap);
+    }
+    let shown = popup.show(add_contents);
+    if list_open && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        open = true;
+    }
+    if was_open
+        && egui::Popup::is_any_open(ctx)
+        && !dropdown_layer(ctx).is_some_and(|(layer, at)| at == pass && egui::Popup::is_id_open(ctx, layer.id))
+    {
+        open = false;
+    }
+    if dropdown_open && open && ctx.input(|i| i.pointer.any_click()) {
+        let popover = shown.map(|shown| shown.response.layer_id);
+        let dropdown = dropdown_layer(ctx).map(|(layer, _)| layer);
+        let under = ctx.input(|i| i.pointer.interact_pos()).and_then(|pos| ctx.layer_id_at(pos));
+        if under.is_none() || (under != popover && under != dropdown) {
+            open = false;
+        }
+    }
+    ctx.data_mut(|d| d.insert_temp(id, (open, pass)));
+}
+
+fn filter_dropdown_key() -> egui::Id {
+    egui::Id::unique("filter-popover-dropdown")
+}
+
+/// A dropdown inside a [`filter_popover`]: while its list is open, clicks in the list do not close
+/// the popover. Escape closes only the list. Closing the list with Escape, or picking an entry with
+/// the keyboard or an accessibility action, gives the keyboard focus back to the dropdown.
+pub fn filter_dropdown(ui: &mut Ui, combo: egui::ComboBox, add_contents: impl FnOnce(&mut Ui) -> Response) -> egui::InnerResponse<Option<Response>> {
+    let mut picked_without_pointer = false;
+    let shown = combo.show_ui(ui, |ui| {
+        let at = (ui.layer_id(), ui.ctx().cumulative_pass_nr());
+        ui.data_mut(|d| d.insert_temp(filter_dropdown_key(), at));
+        let response = add_contents(ui);
+        if response.clicked() {
+            picked_without_pointer = !response.clicked_by(egui::PointerButton::Primary);
+            ui.close();
+        }
+        response
+    });
+    let dismissed = shown.inner.is_some() && ui.input(|i| i.key_pressed(egui::Key::Escape));
+    if picked_without_pointer || dismissed {
+        shown.response.request_focus();
+    }
+    shown
 }
 
 /// ArtCraft's social accounts as a row of small monochrome icons (faint, brighter on hover).
@@ -862,42 +1252,303 @@ fn icon_link(ui: &mut Ui, size: f32, link: &IconLink<'_>) {
     }
 }
 
-/// An app's name as the site sets it: Archivo, with "Craft" in the app's colour.
+/// An app name with its Craft suffix in the app colour.
 pub fn wordmark(ui: &mut Ui, app: &artcraft_launcher_core::CraftApp, size: f32) -> Response {
     wordmark_in(ui, app, size, true)
 }
 
 /// [`wordmark`], with "Craft" in the app's colour or, when `in_colour` is false, in grey.
 pub fn wordmark_in(ui: &mut Ui, app: &artcraft_launcher_core::CraftApp, size: f32, in_colour: bool) -> Response {
+    ui.add(egui::Label::new(wordmark_text(ui, app, size, in_colour)).selectable(false))
+}
+
+pub(crate) fn wordmark_text(ui: &Ui, app: &artcraft_launcher_core::CraftApp, size: f32, in_colour: bool) -> egui::text::LayoutJob {
     let t = Tokens::get(ui.ctx());
     let (prefix, craft) = app.name.strip_suffix("Craft").map_or((app.name, ""), |p| (p, "Craft"));
     let mut job = egui::text::LayoutJob::default();
     let format = |color| egui::TextFormat {
-        font_id: egui::FontId::new(size, theme::display()),
+        font_id: egui::FontId::new(size, if size >= 17.0 { theme::bold() } else { theme::semibold() }),
         color,
-        extra_letter_spacing: -0.03 * size,
+        extra_letter_spacing: 0.0,
         ..Default::default()
     };
     job.append(prefix, 0.0, format(t.ink_strong));
     job.append(craft, 0.0, format(if in_colour { t.app_ink(app) } else { t.muted }));
-    ui.add(egui::Label::new(job).selectable(false))
+    job
 }
 
 /// A heading in the display face, tracked in like the site's (`tracking-[-0.02em]`).
 pub fn heading(text: &str, size: f32, color: Color32) -> RichText {
-    RichText::new(text).size(size).family(theme::display()).color(color).extra_letter_spacing(-0.02 * size)
+    RichText::new(text).size(size).family(if size <= 16.0 { theme::semibold() } else { theme::display() }).color(color)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// The drawn glyphs replace the old `⚙`/`⟳` text (which 0.37 no longer has a fallback font
+    /// The release that ends a window move is never delivered on Linux and the BSDs (#1358), so
+    /// both drags below are left unreleased on purpose: each must still start its own move.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn every_title_bar_drag_attempt_starts_a_window_move() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx, None);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |_| {}).drop_without_applying_deltas();
+        let frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let out = ctx.run_ui(input, title_bar_drag);
+            let commands = out
+                .viewport_output
+                .values()
+                .flat_map(|viewport| viewport.commands.iter())
+                .any(|command| matches!(command, egui::ViewportCommand::StartDrag));
+            out.drop_without_applying_deltas();
+            commands
+        };
+        let drag = |from: egui::Pos2, to: egui::Pos2| {
+            frame(vec![egui::Event::PointerButton {
+                pos: from,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            }]);
+            frame(vec![egui::Event::PointerMoved(to)])
+        };
+        assert!(drag(egui::pos2(100.0, 20.0), egui::pos2(140.0, 24.0)), "the first drag starts a window move");
+        assert!(drag(egui::pos2(300.0, 20.0), egui::pos2(340.0, 24.0)), "with the release never arriving, the next drag must still start one");
+    }
+
+    /// A press that began on the content below — a pinned app's card mid-drag, say — keeps its
+    /// owner when the pointer crosses the bar: no window move starts, and the button is not
+    /// taken from the widget that holds it.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn a_press_from_below_the_bar_keeps_its_owner() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx, None);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |_| {}).drop_without_applying_deltas();
+        let bar = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 40.0));
+        let frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let out = ctx.run_ui(input, |ui| {
+                ui.scope_builder(egui::UiBuilder::new().max_rect(bar), title_bar_drag);
+            });
+            let moved = out
+                .viewport_output
+                .values()
+                .flat_map(|viewport| viewport.commands.iter())
+                .any(|command| matches!(command, egui::ViewportCommand::StartDrag));
+            out.drop_without_applying_deltas();
+            moved
+        };
+        frame(vec![egui::Event::PointerButton {
+            pos: egui::pos2(400.0, 300.0),
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        assert!(!frame(vec![egui::Event::PointerMoved(egui::pos2(400.0, 20.0))]), "the bar may not take a press that began on the content below it");
+        assert!(ctx.input(|i| i.pointer.primary_down()), "the widget that owns the press keeps its button");
+    }
+
+    /// After a move starts the bar stays the dragged widget in egui's books — the release that
+    /// would end the drag never arrives (#1358) — and that stale owner swallows the next press:
+    /// its drag never "starts". A second attempt pressed on the bar and out of it before the
+    /// wander window closes — past `contains_pointer`, where the held-press fallback cannot see
+    /// it — must still move the window.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn a_second_attempt_that_leaves_the_bar_quickly_still_moves_the_window() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx, None);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |_| {}).drop_without_applying_deltas();
+        let bar = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 40.0));
+        let frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let out = ctx.run_ui(input, |ui| {
+                ui.scope_builder(egui::UiBuilder::new().max_rect(bar), title_bar_drag);
+            });
+            let moved = out
+                .viewport_output
+                .values()
+                .flat_map(|viewport| viewport.commands.iter())
+                .any(|command| matches!(command, egui::ViewportCommand::StartDrag));
+            out.drop_without_applying_deltas();
+            moved
+        };
+        // An empty frame first, so the bar is already in egui's widget rects when the first
+        // press is hit-tested — in production the bar is painted every frame, and the first
+        // drag must go through egui's own `drag_started_by`, which is what leaves the stale
+        // owner behind.
+        frame(vec![]);
+        // The first move starts and the button is let go; the release never arrives (#1358).
+        frame(vec![egui::Event::PointerButton {
+            pos: egui::pos2(100.0, 20.0),
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        assert!(frame(vec![egui::Event::PointerMoved(egui::pos2(140.0, 24.0))]), "the first drag starts a window move");
+        // The second attempt is out of the bar in one step, beyond any click-sized wander.
+        frame(vec![egui::Event::PointerButton {
+            pos: egui::pos2(300.0, 20.0),
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        assert!(
+            frame(vec![egui::Event::PointerMoved(egui::pos2(500.0, 300.0))]),
+            "a second attempt that leaves the bar quickly must still move the window"
+        );
+    }
+
+    /// The held-press fallback is armed by a primary press on the bar and by nothing else: a
+    /// secondary press over the bar while a primary content drag is under way — a card being
+    /// dragged up over the header, say — must not arm it, or the next drag-sized movement would
+    /// start a window move and, through [`let_the_button_go`], take the button and the drag from
+    /// the content below. The content below is a real draggable widget here, as it is in the
+    /// app: egui keeps the press its owner started, and only our own bookkeeping could go wrong.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn a_secondary_press_over_the_bar_does_not_steal_a_content_drag() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx, None);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |_| {}).drop_without_applying_deltas();
+        let bar = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 40.0));
+        let content = egui::Rect::from_min_max(egui::pos2(0.0, 100.0), egui::pos2(800.0, 500.0));
+        let frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let out = ctx.run_ui(input, |ui| {
+                ui.interact(content, egui::Id::unique("content"), egui::Sense::click_and_drag());
+                ui.scope_builder(egui::UiBuilder::new().max_rect(bar), title_bar_drag);
+            });
+            let moved = out
+                .viewport_output
+                .values()
+                .flat_map(|viewport| viewport.commands.iter())
+                .any(|command| matches!(command, egui::ViewportCommand::StartDrag));
+            out.drop_without_applying_deltas();
+            moved
+        };
+        let button = |pos: egui::Pos2, button: egui::PointerButton, pressed: bool| {
+            vec![egui::Event::PointerButton { pos, button, pressed, modifiers: egui::Modifiers::NONE }]
+        };
+        // A primary drag of the content below, held over the bar, keeps its owner.
+        frame(vec![]);
+        frame(button(egui::pos2(400.0, 300.0), egui::PointerButton::Primary, true));
+        assert!(!frame(vec![egui::Event::PointerMoved(egui::pos2(400.0, 20.0))]), "the bar may not take a press that began on the content below it");
+        // A secondary press over the bar mid-drag must not arm the held-press fallback.
+        frame(button(egui::pos2(400.0, 20.0), egui::PointerButton::Secondary, true));
+        assert!(!frame(vec![egui::Event::PointerMoved(egui::pos2(450.0, 22.0))]), "a secondary press over the bar must not start a window move");
+        assert!(ctx.input(|i| i.pointer.primary_down()), "the content drag keeps its button");
+    }
+
+    /// A click-sized wander while the button is held is a click — egui's own verdict, which the
+    /// window buttons and the double-click rely on — and once the movement is drag-sized, the
+    /// move still starts.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn a_click_sized_wander_over_the_bar_is_no_window_move() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx, None);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |_| {}).drop_without_applying_deltas();
+        let frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let out = ctx.run_ui(input, title_bar_drag);
+            let moved = out
+                .viewport_output
+                .values()
+                .flat_map(|viewport| viewport.commands.iter())
+                .any(|command| matches!(command, egui::ViewportCommand::StartDrag));
+            out.drop_without_applying_deltas();
+            moved
+        };
+        frame(vec![egui::Event::PointerButton {
+            pos: egui::pos2(100.0, 20.0),
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        assert!(!frame(vec![egui::Event::PointerMoved(egui::pos2(103.0, 21.0))]), "a click-sized wander is still a click");
+        assert!(frame(vec![egui::Event::PointerMoved(egui::pos2(140.0, 24.0))]), "a drag-sized movement still starts a window move");
+    }
+
+    /// Each press moves the window at most once: the movements after the one that started it
+    /// send nothing.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn only_the_first_movement_of_a_held_press_moves_the_window() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx, None);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |_| {}).drop_without_applying_deltas();
+        let frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let out = ctx.run_ui(input, title_bar_drag);
+            let moved = out
+                .viewport_output
+                .values()
+                .flat_map(|viewport| viewport.commands.iter())
+                .any(|command| matches!(command, egui::ViewportCommand::StartDrag));
+            out.drop_without_applying_deltas();
+            moved
+        };
+        frame(vec![egui::Event::PointerButton {
+            pos: egui::pos2(100.0, 20.0),
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        assert!(frame(vec![egui::Event::PointerMoved(egui::pos2(140.0, 24.0))]));
+        assert!(!frame(vec![egui::Event::PointerMoved(egui::pos2(180.0, 28.0))]));
+        assert!(!frame(vec![egui::Event::PointerMoved(egui::pos2(220.0, 32.0))]));
+    }
+
+    /// The same swallowed release ends a resize (#1358): both presses on the top edge below are
+    /// left unreleased on purpose, and each must still start its own resize.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn every_edge_resize_attempt_starts_a_resize() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx, None);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |_| {}).drop_without_applying_deltas();
+        let frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let out = ctx.run_ui(input, |ctx| window_edges(ctx));
+            let commands = out
+                .viewport_output
+                .values()
+                .flat_map(|viewport| viewport.commands.iter())
+                .any(|command| matches!(command, egui::ViewportCommand::BeginResize(_)));
+            out.drop_without_applying_deltas();
+            commands
+        };
+        let resize = |from: egui::Pos2, to: egui::Pos2| {
+            let press = frame(vec![egui::Event::PointerButton {
+                pos: from,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            }]);
+            let pull = frame(vec![egui::Event::PointerMoved(to)]);
+            press || pull
+        };
+        assert!(resize(egui::pos2(400.0, 2.0), egui::pos2(400.0, 20.0)), "the first press on the edge starts a resize");
+        assert!(resize(egui::pos2(500.0, 2.0), egui::pos2(500.0, 22.0)), "with the release never arriving, the next press must still start one");
+    }
+
+    /// The drawn glyphs replace the old `⟳`-style text (which 0.37 no longer has a fallback font
     /// for). Their geometry is production code: every shape must stay inside the control, at both
     /// the tool-button and header-cell sizes, or a click target would draw outside its hit rect.
     #[test]
     fn every_painter_glyph_stays_inside_its_control() {
-        for glyph in [Glyph::Pause, Glyph::Close, Glyph::Settings, Glyph::Refresh, Glyph::Grip, Glyph::Lock] {
+        for glyph in [Glyph::Pause, Glyph::Close, Glyph::Lock, Glyph::LockOpen, Glyph::Pin, Glyph::PinFilled] {
             for side in [20.0, crate::theme::CONTROL_H, 48.0] {
                 let rect = Rect::from_min_size(egui::pos2(100.0, 200.0), egui::vec2(side, side));
                 let shapes = glyph_shapes(rect, glyph, Color32::WHITE);
@@ -1004,22 +1655,25 @@ mod tests {
     #[test]
     fn each_glyph_has_its_own_shapes() {
         let rect = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(crate::theme::CONTROL_H, crate::theme::CONTROL_H));
-        let bounds: Vec<[u32; 4]> = [Glyph::Pause, Glyph::Close, Glyph::Settings, Glyph::Refresh, Glyph::Grip, Glyph::Lock]
-            .into_iter()
-            .map(|glyph| {
-                let union = glyph_shapes(rect, glyph, Color32::WHITE)
-                    .into_iter()
-                    .map(|shape| shape.visual_bounding_rect())
-                    .reduce(|a, b| a.union(b))
-                    .expect("every glyph draws at least one shape");
-                [union.min.x.to_bits(), union.min.y.to_bits(), union.max.x.to_bits(), union.max.y.to_bits()]
-            })
-            .collect();
-        for (i, a) in bounds.iter().enumerate() {
-            for b in &bounds[i + 1..] {
-                assert_ne!(a, b, "two glyphs share one bounding box");
+        let box_of = |glyph: Glyph| {
+            let union = glyph_shapes(rect, glyph, Color32::WHITE)
+                .into_iter()
+                .map(|shape| shape.visual_bounding_rect())
+                .reduce(|a, b| a.union(b))
+                .expect("every glyph draws at least one shape");
+            [union.min.x.to_bits(), union.min.y.to_bits(), union.max.x.to_bits(), union.max.y.to_bits()]
+        };
+        // PinFilled is outline vs fill of Pin — may differ by stroke width; treat Pin as the
+        // representative and require every other glyph pair to differ.
+        let distinct = [Glyph::Pause, Glyph::Close, Glyph::Lock, Glyph::LockOpen, Glyph::Pin];
+        let bounds: Vec<_> = distinct.iter().map(|g| (*g, box_of(*g))).collect();
+        for (i, (ga, a)) in bounds.iter().enumerate() {
+            for (gb, b) in &bounds[i + 1..] {
+                assert_ne!(a, b, "{ga:?} and {gb:?} share one bounding box");
             }
         }
+        // PinFilled still draws (covered by every_painter_glyph_stays_inside_its_control).
+        let _ = box_of(Glyph::PinFilled);
     }
 
     #[test]

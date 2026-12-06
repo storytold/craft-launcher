@@ -63,6 +63,7 @@
 	Show in Explorer	Zobrazit v Průzkumníku
 	Show in Files	Zobrazit v Souborech
 	Reinstall	Znovu nainstalovat
+	Add desktop shortcut	Přidat zástupce na plochu
 	Uninstall…	Odinstalovat…
 	Launch options…	Možnosti spuštění…
 	{name} launch options	Možnosti spuštění aplikace {name}
@@ -96,6 +97,7 @@
 	Updates always use the format an app was installed with.	Aktualizace vždy použijí formát, ve kterém byla aplikace nainstalována.
 	Running in the background	Běh na pozadí
 	Keep running in the tray when the window is closed	Po zavření okna ponechat spuštěné v oznamovací oblasti
+	Hide ArtCraft Launcher from the Dock while in the background	Skrýt ArtCraft Launcher v Docku při běhu na pozadí
 	ArtCraft Launcher is still running	ArtCraft Launcher stále běží
 	It's in the tray: open it or quit it from the tray icon, or turn this off in the settings.	Je v oznamovací oblasti: otevřete ho nebo ukončete přes ikonu v ní, nebo to vypněte v nastavení.
 	Show the window on the current desktop	Zobrazit okno na aktuální ploše
@@ -124,6 +126,8 @@
 	Pin to top	Připnout nahoru
 	Unpin	Odepnout
 	Pinned	Připnuté
+	Pin {name} to top	Připnout {name} nahoru
+	Unpin {name}	Odepnout {name}
 	Reorder {name}	Změnit pořadí: {name}
 	Move up	Posunout nahoru
 	Move down	Posunout dolů
@@ -156,6 +160,10 @@
 	Retry update to {version}	Zkusit aktualizaci na {version} znovu
 	The download is still here. It's checked again, then installed.	Stažený soubor je stále k dispozici. Znovu se ověří a poté nainstaluje.
 	Waiting for another app…	Čekání na jinou aplikaci…
+	Waiting for another download…	Čekání na jiné stahování…
+	Simultaneous downloads	Souběžná stahování
+	No limit	Bez omezení
+	Downloads running together share your connection, so each one is slower.	Souběžná stahování sdílejí vaše připojení, takže každé je pomalejší.
 	Waiting for other installs…	Čekání na dokončení ostatních instalací…
 	Installer (.msi)	Instalační program (.msi)
 	Portable (.zip)	Přenosná verze (.zip)
@@ -179,8 +187,10 @@ gridcraft	Spreadsheets and data	Tabulky a data
 craft-anything	Find out how any software works, then craft your own	Zjistěte, jak funguje jakýkoli software, a vytvořte si vlastní
 solidcraft	Parametric 3D CAD	Parametrické 3D CAD
 mailcraft	Mail, calendar and contacts	Pošta, kalendář a kontakty
+notecraft	Notes, notebooks and canvas pages	Poznámky, poznámkové bloky a plátna
 cadcraft	Computer-aided design and drafting	Počítačem podporované navrhování a kreslení
 soundcraft	Recording, editing and mixing audio	Nahrávání, úpravy a mixování zvuku
+loopcraft	Pattern-based music workstation	Hudební pracovní stanice pro tvorbu pomocí patternů
 figcraft	Interface design and prototyping	Návrh rozhraní a prototypování
 month	Jan	1.
 month	Feb	2.
@@ -195,8 +205,8 @@ month	Oct	10.
 month	Nov	11.
 month	Dec	12.
 	Not checked yet	Zatím nezkontrolováno
-	GitHub's hourly limit was reached; full details return in {min} min	Byl dosažen hodinový limit GitHubu; úplné informace budou znovu dostupné za {min} min
-	GitHub limit hit; back in {min} min	Dosažen limit GitHubu; obnovení za {min} min
+	Next GitHub check at {time}	Další kontrola GitHubu v {time}
+	Next check at {time}	Další kontrola v {time}
 	Installing for {platform}	Instalace pro {platform}
 	Downloads for {platform}	Stažení pro {platform}
 	No downloads for this system	Pro tento systém nejsou k dispozici žádné soubory ke stažení
@@ -272,6 +282,7 @@ filter	Installed	Nainstalováno
 	Close (Esc)	Zavřít (Esc)
 	Features	Funkce
 	Latest release	Nejnovější verze
+	What's Changed	Co se změnilo
 	Version	Verze
 	Platforms	Platformy
 	Releases	Vydání
@@ -283,6 +294,7 @@ filter	Installed	Nainstalováno
 	Pictures couldn't be loaded. Reopen this page to try again.	Obrázky se nepodařilo načíst. Po opětovném otevření stránky se načtení zkusí znovu.
 	{name} details	Podrobnosti: {name}
 @plural	{n} app|{n} apps	{n} aplikace|{n} aplikace|{n} aplikací
+@plural	{count} download|{count} downloads	{count} stažení|{count} stažení|{count} stažení
 @plural	{n} min ago|{n} min ago	před {n} min|před {n} min|před {n} min
 @plural	{n} h ago|{n} h ago	před {n} h|před {n} h|před {n} h
 @plural	{n} day ago|{n} days ago	před {n} dnem|před {n} dny|před {n} dny
@@ -363,6 +375,9 @@ filter	Installed	Nainstalováno
 @msg	custom install folders aren't supported on this system	vlastní instalační složky nejsou v tomto systému podporovány
 @msg	{path} already exists and wasn't installed by ArtCraft Launcher	{path} již existuje a nebylo nainstalováno aplikací ArtCraft Launcher
 @msg	couldn't move {path} to Trash ({reason}). Remove it in Finder instead.	{path} nelze přesunout do koše ({reason}). Odstraňte položku ve Finderu.
+@msg	Desktop shortcut created for {name}	Zástupce na ploše pro {name} byl vytvořen
+@msg	Couldn't create the desktop shortcut: {e}	Nepodařilo se vytvořit zástupce na ploše: {e}
+@msg	A desktop shortcut named {name} already exists	Zástupce na ploše s názvem {name} již existuje
 	Apps are placed inside this folder.	Aplikace se umístí do této složky.
 	Replace what's there?	Nahradit, co tam je?
 	{path} already exists. Installing {name} will overwrite it.	{path} už existuje. Instalace aplikace {name} ho přepíše.
@@ -417,3 +432,259 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Unlock version?	Odemknout verzi?
 	{app} is pinned to {version}. Follow the latest release instead?	Aplikace {app} je uzamčena na verzi {version}. Přejít na nejnovější vydání?
 	Unlock	Odemknout
+
+	AI agents	AI agenti
+	While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no agent can reach them, and the entries added here are removed.	Když je tato volba zapnutá, mohou aplikace AI, které používají MCP, například Claude, Cursor nebo LM Studio, pracovat přes jednu položku s každou nainstalovanou aplikací Craft. Když je vypnutá, žádný agent se k nim nedostane a položky přidané zde se odeberou.
+	Quick install	Rychlá instalace
+	Adds the Craft apps to that client. Restart the client afterwards.	Přidá aplikace Craft do tohoto klienta. Potom klienta restartujte.
+	Other clients	Další klienti
+	Copy the configuration and paste it into the client's MCP settings.	Zkopírujte konfiguraci a vložte ji do nastavení MCP klienta.
+	Copy JSON	Kopírovat JSON
+	Copy for VS Code	Kopírovat pro VS Code
+	Copy for Codex (TOML)	Kopírovat pro Codex (TOML)
+	Configuration copied.	Konfigurace zkopírována.
+	{client} loads its MCP servers only when it starts, so the Craft apps appear after a restart. Restarting closes {client}, including a reply it is still writing.	{client} načítá své servery MCP jen při spuštění, takže aplikace Craft se objeví až po restartu. Restart zavře {client} včetně odpovědi, kterou právě píše.
+	Restart {client}	Restartovat {client}
+	Restarting {client}…	Restartuje se {client}…
+	The Craft gateway (craft-ai-mcp) is not installed beside the launcher.	Brána Craft (craft-ai-mcp) není nainstalována vedle spouštěče.
+	Let AI agents use Craft apps	Povolit AI agentům používat aplikace Craft
+	Apps agents can reach: {count}	Aplikace dostupné agentům: {count}
+	Added	Přidáno
+	Remove	Odebrat
+	Add	Přidat
+# The page toggle (Apps, Fonts), the Fonts page and its download switch in Settings.
+	Fonts	Písma
+	Allow font downloads	Povolit stahování písem
+	Couldn't change the font download setting: {e}	Nastavení stahování písem nelze změnit: {e}
+	Fonts download from their sources only when you install one. Font previews have their own setting below. Every Craft app shares this setting.	Písma se stahují ze svých zdrojů jen při instalaci. Náhledy písem mají níže vlastní nastavení. Toto nastavení sdílejí všechny aplikace Craft.
+	Sources	Zdroje
+	Apps	Aplikace
+	Fonts for every Craft app	Písma pro všechny aplikace Craft
+# The font preview settings in Settings' Fonts box.
+	Show font previews	Zobrazovat náhledy písem
+	Font preview server	Server náhledů písem
+	Couldn't use this server: {e}	Tento server nelze použít: {e}
+	Couldn't change the font previews setting: {e}	Nastavení náhledů písem nelze změnit: {e}
+	Set by {name} in the environment.	Nastaveno proměnnou {name} v prostředí.
+	Fonts you haven't installed show their previews from this server, and installs try it first. Empty uses the default server.	Nenainstalovaná písma zobrazují náhledy z tohoto serveru a instalace jej zkoušejí jako první. Prázdné pole použije výchozí server.
+
+# New pre-release UI: explicit English fallback; translations are supplied through craft-i18n.
+	Enable developer builds	Enable developer builds
+	Enable developer builds?	Enable developer builds?
+	Install developer build	Install developer build
+	New builds as the apps evolve. Stable copies stay separate.	New builds as the apps evolve. Stable copies stay separate.
+	No developer build is available yet.	No developer build is available yet.
+	Only this developer build will be removed. Stable copies and user data are kept.	Only this developer build will be removed. Stable copies and user data are kept.
+	Only verified, isolated builds are installable. Turning this off never deletes installed copies or their data.	Only verified, isolated builds are installable. Turning this off never deletes installed copies or their data.
+	Open stable	Open stable
+	Developer Builds	Developer Builds
+	Developer Build	Developer Build
+	Developer builds are off. Installed copies and their data are kept.	Developer builds are off. Installed copies and their data are kept.
+	Developer build installation is unavailable on this platform.	Developer build installation is unavailable on this platform.
+	Show installed copy	Show installed copy
+	Stable	Stable
+	These are developer builds. They will have issues and may lose work.	These are developer builds. They will have issues and may lose work.
+	They install separately with separate settings. Keep backups: files saved by a newer build may not open in stable versions.	They install separately with separate settings. Keep backups: files saved by a newer build may not open in stable versions.
+	Try nightly builds	Try nightly builds
+	Turn off developer builds	Turn off developer builds
+	Uninstall developer build	Uninstall developer build
+	Uninstall developer build?	Uninstall developer build?
+	Uninstall developer build…	Uninstall developer build…
+
+# Nightly UI clarification (English fallback; translations are maintained in craft-i18n)
+	Developer builds are off.	Developer builds are off.
+	Installed copies and their data are kept. To discover new builds, enable developer builds in Settings.	Installed copies and their data are kept. To discover new builds, enable developer builds in Settings.
+	Installed developer build	Installed developer build
+	Nightly builds use a separate install and settings. Stable updates stay unchanged.	Nightly builds use a separate install and settings. Stable updates stay unchanged.
+
+# Availability-only Developer Builds destination. English fallback, except the channel paragraph:
+# its translation predates the rename to Developer Builds and is kept until storytold/craft-i18n updates it.
+	Could not check for developer builds.	Could not check for developer builds.
+	No developer builds are available yet.	No developer builds are available yet.
+	The developer channel is updated automatically every night with the latest code. It may have bugs, performance and stability issues, and unfinished work. Please use the stable channel for important work.	Kanál předběžných verzí se každou noc automaticky aktualizuje nejnovějším kódem. Může obsahovat chyby, problémy s výkonem a stabilitou i nedokončené funkce. Pro důležitou práci prosím používejte stabilní kanál.
+	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.
+	It may have bugs, performance and stability issues, and unfinished work.	It may have bugs, performance and stability issues, and unfinished work.
+
+# Approved consent Copy A: translated paragraphs. The translations predate the rename to Developer Builds
+# and are kept unchanged until storytold/craft-i18n updates their wording.
+	Developer builds let you try new work early, but they will have bugs and may lose unsaved work.	Předběžné verze vám umožní vyzkoušet novinky dříve, ale budou obsahovat chyby a může v nich dojít ke ztrátě neuložené práce.
+	They install alongside your stable apps with their own settings and data, leaving your stable setup untouched. Always back up important files before opening them in a developer build, as newer saves may not open in stable versions.	Instalují se vedle vašich stabilních aplikací s vlastním nastavením a daty, takže vaše stabilní prostředí zůstane beze změn. Než důležité soubory otevřete v předběžné verzi, vždy si je zálohujte. Soubory uložené v novějších verzích totiž nemusí jít otevřít ve stabilních verzích.
+	You can turn this off at any time without deleting your installed developer builds or their data.	Tuto možnost můžete kdykoli vypnout, aniž by se smazaly nainstalované předběžné verze aplikací nebo jejich data.
+
+# Nightly build calendar date (date-only, never publication time or a local timestamp).
+	{month}/{day}/{year}	{day}. {month}. {year}
+
+# Distinct nightly discovery; ordinary beta/RC filtering remains unchanged.
+	Nightly builds	Noční sestavení
+	Discover nightly builds (Developer Builds page)	Vyhledávat noční sestavení (stránka Developer Builds)
+	Separate installs, settings and data. Turning this off keeps installed copies and their data.	Oddělené instalace, nastavení a data. Vypnutím se zachovají nainstalované kopie i jejich data.
+	Developer builds aren't available on this platform yet.	Developer builds aren't available on this platform yet.
+	Betas and release candidates can replace your stable installation.	Beta verze a kandidáti na vydání mohou nahradit vaši stabilní instalaci.
+
+# Nightly status (English fallback; localization is maintained upstream).
+	Previous verified result is stale. Check again before installing.	Previous verified result is stale. Check again before installing.
+	Last verified: {ago}	Last verified: {ago}
+	Last attempt: {ago}	Last attempt: {ago}
+	Retry available in {minutes} min	Retry available in {minutes} min
+	Announcements	Oznámení
+	No announcements	Žádná oznámení
+@plural	Announcements, {n} unread|Announcements, {n} unread	Oznámení, {n} nepřečtené|Oznámení, {n} nepřečtená|Oznámení, {n} nepřečtených
+# Going back from a copy whose version has no release of its own (English fallback; translations are maintained in craft-i18n).
+	Go back to {version}?	Go back to {version}?
+	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.
+	Go back	Go back
+	{app} {version} isn't published any more, so it couldn't be put back if going back fails.	{app} {version} isn't published any more, so it couldn't be put back if going back fails.
+	Going back to an older version of {app} isn't available for this kind of install yet.	Going back to an older version of {app} isn't available for this kind of install yet.
+@msg	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.
+
+# Developer Builds card and operation feedback
+	Available · {date}	Available · {date}
+	Available: {version}	Available: {version}
+	Build details	Build details
+	Build info is outdated.	Build info is outdated.
+	Check for updates.	Check for updates.
+	Couldn’t check {app} for updates: {reason}	Couldn’t check {app} for updates: {reason}
+	Couldn’t finish installing the {app} developer build: {reason}	Couldn’t finish installing the {app} developer build: {reason}
+	Couldn’t finish uninstalling the {app} developer build: {reason}	Couldn’t finish uninstalling the {app} developer build: {reason}
+	Couldn’t open the {app} developer build: {reason}	Couldn’t open the {app} developer build: {reason}
+	Couldn’t show the {app} developer build: {reason}	Couldn’t show the {app} developer build: {reason}
+	Couldn’t verify the latest build.	Couldn’t verify the latest build.
+	Installed · {date}	Installed · {date}
+	Installed: {version}	Installed: {version}
+	Last seen	Last seen
+	Last seen · {date}	Last seen · {date}
+	Last seen: {version}	Last seen: {version}
+	No verified build information.	No verified build information.
+	Not checked yet.	Not checked yet.
+	This build can’t be installed.	This build can’t be installed.
+	Update available · {date}	Update available · {date}
+	Wait for the next check.	Wait for the next check.
+	{app} developer build: {reason}	{app} developer build: {reason}
+	Check for updates to install.	Check for updates to install.
+	Show in folder	Show in folder
+	Check details	Check details
+	Couldn’t check for developer builds.	Couldn’t check for developer builds.
+	Developer builds need attention.	Developer builds need attention.
+	No developer builds available · checked {ago}	No developer builds available · checked {ago}
+	Some apps couldn’t be checked.	Some apps couldn’t be checked.
+	Some apps still need to be checked.	Some apps still need to be checked.
+	Try checking again.	Try checking again.
+	Nightly only	Pouze noční sestavení
+	Available in Developer Builds	Dostupné v Developer Builds
+stencilcraft	Vinyl, stencil and laser cut studio	Studio pro vinyl, šablony a laserové řezání
+	Icon size	Velikost ikon
+	Small	Malá
+	Medium	Střední
+	Large	Velká
+	All apps	Všechny aplikace
+	Extensions	Rozšíření
+	Filter extensions	Filtrovat rozšíření
+	No matching extensions	Žádná odpovídající rozšíření
+	Retry	Zkusit znovu
+	Connection lost	Spojení bylo přerušeno
+	Installed for the Craft apps only: the copy into the system font folder was refused	Nainstalováno pouze pro aplikace Craft: kopírování do systémové složky písem bylo odmítnuto
+	The font is no longer installed, so it was not shared	Písmo již není nainstalováno, proto nebylo sdíleno
+	Previous	Předchozí
+	Next	Další
+	General	Obecné
+	Storage	Úložiště
+	Overview	Přehled
+	Gallery	Gallery
+	Manage	Správa
+	Discover	Objevovat
+	View	Zobrazení
+	All fonts	Všechna písma
+	Favourites	Oblíbené
+	Filters	Filtry
+	Search fonts	Hledat písma
+	Preview	Náhled
+	Make every pixel yours	Tvořte každý pixel po svém
+	Variable fonts	Variabilní písma
+	No fonts found	Žádná písma nenalezena
+	Description	Popis
+	Publisher	Vydavatel
+	Actions	Akce
+	Search apps, fonts, extensions	Hledat aplikace, písma a rozšíření
+	About this app	O této aplikaci
+	Installation	Instalace
+	Top rated	Nejlépe hodnocené
+	Browse by Craft app	Procházet podle aplikace Craft
+	New on craft.ing	Novinky na craft.ing
+	Theme	Motiv
+	Density	Hustota
+	Compact	Kompaktní
+	Comfortable	Pohodlná
+	Text size	Velikost textu
+	Unread	Nepřečtené
+	Mark all read	Označit vše jako přečtené
+	View announcement	Zobrazit oznámení
+	Add a community app	Přidat komunitní aplikaci
+	Browse community projects on craft.ing.	Procházejte komunitní projekty na craft.ing.
+	Open Extensions	Otevřít rozšíření
+	Custom app icons	Vlastní ikony aplikací
+	Change icon	Změnit ikonu
+	Set icon	Nastavit ikonu
+	Reset icon	Obnovit ikonu
+	{count} downloads · {size}	Počet stažení: {count} · {size}
+	All categories	Všechny kategorie
+	Close matches for “{query}”	Podobné výsledky pro „{query}“
+	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Pohyb   Enter Otevřít   Esc Zavřít
+	Works with	Works with
+	Mode	Mode
+	Themes and presets	Themes and presets
+	Show less	Show less
+	View all	View all
+	Update all	Aktualizovat vše
+	Sort available: {order}	Sort available: {order}
+	No stable release	No stable release
+	Featured	Featured
+	Follow the system or choose a mode.	Follow the system or choose a mode.
+	Launcher color palette.	Launcher color palette.
+	Comfortable gives controls more room.	Comfortable gives controls more room.
+	Scales interface text.	Scales interface text.
+	Sets the app icon size on catalog cards.	Sets the app icon size on catalog cards.
+	{count} styles	{count} styles
+	View details	View details
+	Catalog source	Catalog source
+	App access	App access
+	Reset filters	Reset filters
+	Script	Script
+	Any script	Any script
+	Any language	Any language
+	Source	Source
+	All sources	All sources
+	Catalog order	Catalog order
+	Styles	Styles
+	Category	Category
+	All types	All types
+	{count} extensions	{count} extensions
+	By {name}	Od {name}
+	Current Version	Nainstalovaná verze
+	Available Version	Available Version
+	Search apps, fonts	Search apps, fonts
+	AI connections	AI connections
+	AI provider connections are not configurable in this build yet.	AI provider connections are not configurable in this build yet.
+	Release	Release
+	App size	App size
+	Beta	Beta
+	Support	Support
+	Source code	Source code
+	App website	App website
+	Release history	Release history
+	What's new in {version}	What's new in {version}
+	Released {date} · {channel}	Released {date} · {channel}
+	Installing {version} keeps it pinned.	Installing {version} keeps it pinned.
+	Files saved by a newer version may not open in an older one.	Files saved by a newer version may not open in an older one.
+	Pause	Pause
+	Downloading {name} {version}	Downloading {name} {version}
+	Nightly settings	Nastavení nočních sestavení
+	Build {id}	Sestavení {id}
+	Custom	Custom
+	Lock card order	Lock card order
+	Unlock card order	Unlock card order
+	Back to top	Back to top
+	Installed with	Installed with
+	Pinned to {version}	Pinned to {version}
+	Location	Location
+	Copy path	Copy path
+	Launch options	Launch options

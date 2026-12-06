@@ -25,7 +25,7 @@ impl Backend for Fake {
         std::mem::take(&mut self.events)
     }
     fn capabilities(&self) -> Capabilities {
-        Capabilities { manage_apps: true, reveal_label: "Show in Explorer", self_update: true }
+        Capabilities { manage_apps: true, reveal_label: "Show in Explorer", self_update: true, desktop_shortcuts: false }
     }
     fn platform(&self) -> Option<Platform> {
         Some(Platform { os: Os::Windows, arch: Arch::X64 })
@@ -84,20 +84,24 @@ fn harness(view: ViewMode) -> Harness<'static, Option<LauncherUi>> {
     let mut backend = Some(Fake { events: events(), clock: Rc::new(Cell::new(NOW)) });
     let settings =
         Settings { view, notify: false, language: "pt-BR".into(), theme: artcraft_launcher_ui_egui::theme::ThemeChoice::Dark, ..Settings::default() };
-    Harness::builder().with_size(egui::vec2(1180.0, 900.0)).with_theme(egui::Theme::Dark).build_ui_state(
-        move |ui, state: &mut Option<LauncherUi>| {
-            if state.is_none()
-                && let Some(b) = backend.take()
-            {
-                *state = Some(LauncherUi::new(ui.ctx(), Box::new(b), settings.clone()));
-            }
-            if let Some(l) = state.as_mut() {
-                l.logic(&ui.ctx().clone(), &mut NoHost);
-                l.ui(ui, &mut NoHost);
-            }
-        },
-        None,
-    )
+    Harness::builder()
+        .with_context_setup(artcraft_launcher_ui_egui::framework::install_headless)
+        .with_size(egui::vec2(1180.0, 900.0))
+        .with_theme(egui::Theme::Dark)
+        .build_ui_state(
+            move |ui, state: &mut Option<LauncherUi>| {
+                if state.is_none()
+                    && let Some(b) = backend.take()
+                {
+                    *state = Some(LauncherUi::new(ui.ctx(), Box::new(b), settings.clone()));
+                }
+                if let Some(l) = state.as_mut() {
+                    l.logic(&ui.ctx().clone(), &mut NoHost);
+                    l.ui(ui, &mut NoHost);
+                }
+            },
+            None,
+        )
 }
 
 #[test]
@@ -105,29 +109,32 @@ fn portuguese_ui_translates_labels_dates_and_messages() {
     let mut h = harness(ViewMode::Grid);
     h.run_steps(8);
     assert!(h.query_by_label("Launcher").is_none());
-    h.get_by_label("Craft App Suite");
+    assert!(h.query_all_by_label("ArtCraft").count() >= 1);
     h.get_by_label("Edição de imagens");
     h.get_by_label("Atualizar para 0.5.0");
     h.get_by_label_contains("Conferindo a soma de verificação…");
-    h.get_by_label_contains("Verificado há 3 min · via ArtCraft API");
     h.get_by_label("LightCraft atualizado para 0.5.0");
 
     let mut table = harness(ViewMode::Table);
     table.run_steps(8);
     table.get_by_label("Versão");
+    table.get_by_label("Detalhes de PhotoCraft").click();
+    table.run_steps(8);
     assert!(table.query_all_by_label_contains("de ago. de 2026").count() >= 1);
 }
 
-/// Brazilian Portuguese writes the launcher's longest dates ("29 de set. de 2026"): the table's
-/// released column must show one whole, not cut to "29 de set...".
+/// Brazilian Portuguese writes the launcher's longest dates ("29 de ago. de 2026"): App Details
+/// must show one whole, not cut to "29 de ago...".
 #[test]
 fn the_table_shows_the_longest_dates_whole() {
     let mut h = harness(ViewMode::Table);
     h.run_steps(4);
+    h.get_by_label("Detalhes de PhotoCraft").click();
+    h.run_steps(8);
     let text = "29 de ago. de 2026";
     let font = egui::TextStyle::Body.resolve(&h.ctx.global_style());
     let whole = h.ctx.fonts_mut(|f| f.layout_no_wrap(text.into(), font, egui::Color32::WHITE).size().x);
-    let date = h.get_all_by_label_contains(text).next().expect("a release date in the table");
+    let date = h.get_all_by_label_contains(text).next().expect("a release date in details");
     // A label cut with an ellipsis keeps its full text, so only its width tells.
     assert!(date.rect().width() >= whole - 0.5, "{:?} of {whole}", date.rect());
 }
