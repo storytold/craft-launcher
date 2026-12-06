@@ -7,7 +7,7 @@ version = "0.20.7"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.95"
-repository = "https://github.com/storytold/craft-launcher"
+repository = "https://github.com/OpenW4/DO-Launcher"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

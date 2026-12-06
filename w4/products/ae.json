@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "suite": "ae",
+  "product_id": "w4-ae-office",
+  "name": "AE Office Launcher",
+  "short_name": "AEO-Launcher",
+  "repository": "W4-AEOffice/AEO-Launcher",
+  "color": "#087F8C",
+  "applications": [
+    "AE-CAD",
+    "AE-Solid",
+    "AE-Material"
+  ],
+  "status": "planned",
+  "source_repositories": {
+    "AE-CAD": "OpenW4/E-Cad",
+    "AE-Solid": null,
+    "AE-Material": "OpenW4/AE-Material"
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "suite": "design",
+  "product_id": "w4-design-office",
+  "name": "Design Office Launcher",
+  "short_name": "DO-Launcher",
+  "repository": "W4-DesignOffice/DO-Launcher",
+  "color": "#8036BF",
+  "applications": [
+    "DesignPDF",
+    "PhotoDesign",
+    "VectorDesign",
+    "VideoDesign",
+    "LightDesign",
+    "MotionDesign",
+    "AnimationDesign",
+    "GraphicDesign",
+    "InterDesign",
+    "PainterDesign",
+    "SoundDesign"
+  ],
+  "status": "planned",
+  "source_repositories": {
+    "DesignPDF": "OpenW4/PdfDesign",
+    "PhotoDesign": "OpenW4/PhotoDesign",
+    "VectorDesign": "OpenW4/VectorDesign",
+    "VideoDesign": "OpenW4/VideoDesign",
+    "LightDesign": "OpenW4/LightDesign",
+    "MotionDesign": "OpenW4/MotionDesign",
+    "AnimationDesign": "OpenW4/XDesign",
+    "GraphicDesign": "OpenW4/PageDesign",
+    "InterDesign": "OpenW4/InterDesign",
+    "PainterDesign": "OpenW4/PainterDesign",
+    "SoundDesign": "OpenW4/SoundDesign"
+  }
+}

@@ -234,7 +234,7 @@ impl LauncherUi {
         let tab_sizes = header_page_sizes(&choices, nightly_visible, wide_desktop);
         let tabs_w = header_pages_width(ui, &choices, &tab_sizes);
         let logo_h = 16.5;
-        let logo = vec2(logo_h * crate::icons::ARTCRAFT_LOGO_ASPECT, logo_h);
+        let logo = vec2(logo_h, logo_h);
         let side_pad = if bar == TitleBar::MacOs {
             8.0
         } else if width >= 1024.0 {
@@ -266,11 +266,11 @@ impl LauncherUi {
             if bar == TitleBar::MacOs {
                 ui.add_space(TRAFFIC_LIGHTS_W);
             }
-            // The ArtCraft wordmark (or compact mark when narrow) in its own clickable home cell.
+            // Provisional OpenW4 mark in its own clickable home cell.
             let (cell, _) = ui.allocate_exact_size(vec2(brand_w, h), Sense::hover());
             let logo_rect = if compact_brand {
                 let rect = Rect::from_center_size(cell.center(), vec2(28.0, 28.0));
-                egui::Image::new(crate::icons::artcraft_mark()).alt_text(tl!("ArtCraft")).paint_at(ui, rect);
+                egui::Image::new(egui::include_image!("../../../assets/w4/mark.svg")).alt_text("OpenW4").paint_at(ui, rect);
                 rect
             } else {
                 let logo_center = if wide_desktop {
@@ -279,11 +279,11 @@ impl LauncherUi {
                     egui::pos2(cell.left() + side_pad + logo.x / 2.0, cell.center().y)
                 };
                 let rect = Rect::from_center_size(logo_center, logo);
-                egui::Image::new(crate::icons::artcraft_logo(t.dark)).alt_text(tl!("ArtCraft")).paint_at(ui, rect);
+                egui::Image::new(egui::include_image!("../../../assets/w4/mark.svg")).alt_text("OpenW4").paint_at(ui, rect);
                 rect
             };
             let home = ui.interact(cell, ui.scope_id().with("brand-home"), Sense::click());
-            home.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tl!("ArtCraft")));
+            home.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "OpenW4"));
             if home.has_focus() {
                 widgets::paint_focus_ring(ui, logo_rect.expand(4.0), &t);
             }

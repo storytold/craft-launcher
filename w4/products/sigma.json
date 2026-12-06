@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "suite": "sigma",
+  "product_id": "w4-sigma-office",
+  "name": "Sigma Office Launcher",
+  "short_name": "SO-Launcher",
+  "repository": "W4-SigmaOffice/SO-Launcher",
+  "color": "#245BC4",
+  "applications": [
+    "SigmaWriter",
+    "SigmaGrid",
+    "SigmaDisplay",
+    "SigmaPDF"
+  ],
+  "status": "planned",
+  "source_repositories": {
+    "SigmaWriter": "OpenW4/SigmaWriter",
+    "SigmaGrid": "OpenW4/SigmaGrid",
+    "SigmaDisplay": "OpenW4/SigmaDisplay",
+    "SigmaPDF": null
+  }
+}

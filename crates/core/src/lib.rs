@@ -18,6 +18,7 @@ pub mod mcp_config;
 pub mod nightly;
 pub mod notices;
 pub mod platform;
+pub mod product;
 pub mod protocol;
 pub mod release;
 pub mod rollback;
