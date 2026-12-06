@@ -152,7 +152,15 @@ pub fn move_install(
         if lands.is_some_and(|lands| crate::desktop_entry::exec_quote(&lands).is_none()) {
             return Err("That folder's name can't be written in a menu entry. Choose another folder.".into());
         }
-        let mut integrate = |new: &Path, old: &Path| crate::install::linux::integrate(app, new, &[old.to_path_buf()], Some(record));
+        let mut integrate = |new: &Path, old: &Path| {
+            let files = crate::install::linux::integrate(app, new, &[old.to_path_buf()], Some(record));
+            // `integrate` only logs a menu folder it cannot write. An entry that still runs the
+            // copy it was to replace was not written, and the move is about to remove that copy.
+            if crate::install::linux::entry_runs(app, old) {
+                return Err("The app's menu entry couldn't be changed, so the app was left where it is.".to_string());
+            }
+            Ok(files)
+        };
         move_file(record, folder, stop, &mut integrate, commit)
     }
     #[cfg(not(any(windows, target_os = "linux")))]
@@ -260,10 +268,14 @@ fn stamp(meta: &std::fs::Metadata) -> Option<Stamp> {
     Some((meta.len(), meta.modified().ok()?))
 }
 
-/// Removes `path` when it still has the stamp it was copied with, and says whether it did. The
-/// file is held open from the check to the removal, shared with readers and with the removal
-/// only: a program that has it open for writing makes the open fail, and none can open it for
-/// writing while it is held, so no write falls between the check and the removal.
+/// Removes `path` when it still has the stamp it was copied with, and says whether it did.
+///
+/// The file is first renamed to a name of this move's own beside it, so what is checked and
+/// removed is the file that was at `path` at that moment: a file another program puts at `path`
+/// afterwards is never the one removed. A program that has the file open for writing makes the
+/// rename fail. The renamed file is then held open from the check to the removal, shared with
+/// readers and with the removal only, so no write falls between the two. A file that changed
+/// goes back to `path`, without replacing one that has arrived there since.
 #[cfg(windows)]
 fn remove_unchanged(path: &Path, at_copy: Option<Stamp>) -> bool {
     use std::os::windows::fs::OpenOptionsExt;
@@ -272,12 +284,44 @@ fn remove_unchanged(path: &Path, at_copy: Option<Stamp>) -> bool {
     const FILE_SHARE_READ_DELETE: u32 = 0x1 | 0x4;
     /// Opens a link itself instead of the file it points at.
     const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-    let Some(at_copy) = at_copy else { return false };
-    let Ok(held) = std::fs::File::options().read(true).share_mode(FILE_SHARE_READ_DELETE).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(path)
-    else {
+    let (Some(at_copy), Some(folder)) = (at_copy, path.parent()) else { return false };
+    // A unique name that is free: the empty file made under it is what the rename replaces.
+    let Ok(aside) = tempfile::Builder::new().prefix(".moved-").tempfile_in(folder).map(tempfile::NamedTempFile::into_temp_path) else {
         return false;
     };
-    held.metadata().ok().and_then(|meta| stamp(&meta)) == Some(at_copy) && std::fs::remove_file(path).is_ok()
+    if std::fs::rename(path, &aside).is_err() {
+        // Dropping `aside` removes the empty file.
+        return false;
+    }
+    let unchanged = std::fs::File::options()
+        .read(true)
+        .share_mode(FILE_SHARE_READ_DELETE)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(&aside)
+        .ok()
+        .filter(|held| held.metadata().ok().and_then(|meta| stamp(&meta)) == Some(at_copy));
+    if let Some(_held) = unchanged {
+        return aside.close().is_ok();
+    }
+    if put_back(&aside, path) {
+        // The file is at `path` again: only the name of this move's own goes.
+        let _ = aside.close();
+    } else if let Err(kept) = aside.keep() {
+        // Its place is taken, so it stays beside it under the other name. Never removed.
+        log::warn!("couldn't keep {} ({})", kept.path.display(), kept.error);
+    }
+    false
+}
+
+/// Puts the file at `aside` at `path` too, never over a file that is there: as a second name
+/// for the same file, or as a copy where the disk has no second names.
+#[cfg(windows)]
+fn put_back(aside: &Path, path: &Path) -> bool {
+    if std::fs::hard_link(aside, path).is_ok() {
+        return true;
+    }
+    let Ok(mut copy) = std::fs::File::options().write(true).create_new(true).open(path) else { return false };
+    std::fs::File::open(aside).and_then(|mut kept| std::io::copy(&mut kept, &mut copy)).is_ok()
 }
 
 /// Removes the old copy: the listed files, then the folders they emptied. Returns how many files
@@ -343,14 +387,26 @@ pub(crate) fn move_portable(
     Ok(Moved { record: moved, left_behind: remove_listed(root, &folders, &files, &copied) })
 }
 
+/// Whether the installed copy in `record` and `folder` overlap: the copy is inside the folder,
+/// or the folder is inside a portable copy's own folder, which a move carries off whole.
+pub fn overlaps(record: &Record, folder: &Path) -> bool {
+    let carried = record.kind == PackageKind::PortableZip && record.path.parent().is_some_and(|root| within(folder, root));
+    carried || within(&record.path, folder)
+}
+
+/// Writes the menu entry for the copy at the first path in place of the one at the second.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+type Integrate<'a> = dyn FnMut(&Path, &Path) -> Result<Vec<PathBuf>, String> + 'a;
+
 /// Moves a one-file app (an AppImage) into `new_dir`. `integrate(new, old)` writes the menu
-/// entry for the copy at `new` in place of the one at `old` and returns the files it wrote.
+/// entry for the copy at `new` in place of the one at `old` and returns the files it wrote, or
+/// an error when the entry still runs the copy at `old`: the move is then undone.
 #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
 pub(crate) fn move_file(
     record: &Record,
     new_dir: &Path,
     stop: &Stop,
-    integrate: &mut dyn FnMut(&Path, &Path) -> Vec<PathBuf>,
+    integrate: &mut Integrate<'_>,
     commit: &mut dyn FnMut(&Record) -> Result<(), String>,
 ) -> Result<Moved, String> {
     let old = &record.path;
@@ -385,222 +441,20 @@ pub(crate) fn move_file(
     }
     stop.check().map_err(|_| STOPPED.to_string())?;
     temp.persist_noclobber(&to).map_err(|e| format!("couldn't put the app in place ({e})"))?;
-    let moved = Record { path: to.clone(), files: integrate(&to, old), ..record.clone() };
-    if let Err(error) = commit(&moved) {
-        let _ = std::fs::remove_file(&to);
-        integrate(old, &to);
-        return Err(error);
+    let switched = integrate(&to, old).and_then(|files| {
+        let moved = Record { path: to.clone(), files, ..record.clone() };
+        commit(&moved).map(|()| moved)
+    });
+    match switched {
+        Ok(moved) => Ok(Moved { record: moved, left_behind: usize::from(std::fs::remove_file(old).is_err()) }),
+        Err(error) => {
+            let _ = std::fs::remove_file(&to);
+            // The old copy stays in use: whatever was written for the new one names it again.
+            let _ = integrate(old, &to);
+            Err(error)
+        }
     }
-    Ok(Moved { record: moved, left_behind: usize::from(std::fs::remove_file(old).is_err()) })
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn record(kind: PackageKind, path: PathBuf, files: Vec<PathBuf>) -> Record {
-        Record { version: "0.5.0".into(), kind, path, installed_at: 1, files, needs_root: false }
-    }
-
-    #[test]
-    fn a_folder_inside_the_downloads_folder_is_told_from_one_beside_it() {
-        let root = tempfile::tempdir().unwrap();
-        let downloads = root.path().join("downloads");
-        std::fs::create_dir_all(downloads.join("deep")).unwrap();
-        for inside in [downloads.clone(), downloads.join("deep"), downloads.join("not there yet")] {
-            assert!(within(&inside, &downloads), "{}", inside.display());
-        }
-        let beside = root.path().join("downloads beside");
-        std::fs::create_dir(&beside).unwrap();
-        for outside in [root.path().to_path_buf(), beside, downloads.join("..").join("downloads beside")] {
-            assert!(!within(&outside, &downloads), "{}", outside.display());
-        }
-    }
-
-    #[test]
-    fn only_the_launchers_own_copy_at_the_recorded_place_is_movable() {
-        let app = CraftApp::by_id("photocraft").unwrap();
-        let at = Path::new("apps").join("photocraft").join("photocraft.exe");
-        let own = if cfg!(windows) { PackageKind::PortableZip } else { PackageKind::AppImage };
-        let location = at.display().to_string();
-        if cfg!(any(windows, target_os = "linux")) {
-            assert_eq!(support(app, &location, Some(&record(own, at.clone(), vec![]))), Support::Movable);
-        }
-        assert_eq!(support(app, &location, Some(&record(PackageKind::TarGz, at.clone(), vec![]))), Support::Managed);
-        // A record of another copy says nothing about this one, and no installer knows this path.
-        assert_eq!(support(app, &location, Some(&record(own, Path::new("elsewhere").join("photocraft.exe"), vec![]))), Support::Managed);
-        assert_eq!(support(app, &location, None), Support::Managed);
-    }
-
-    #[test]
-    fn an_appimage_moves_with_its_menu_entry_and_a_failed_switch_puts_both_back() {
-        let root = tempfile::tempdir().unwrap();
-        let (from, to) = (root.path().join("from"), root.path().join("to"));
-        std::fs::create_dir_all(&from).unwrap();
-        std::fs::create_dir_all(&to).unwrap();
-        let old = from.join("photocraft-0.5.0-linux-x86_64.AppImage");
-        std::fs::write(&old, b"program").unwrap();
-        let before = record(PackageKind::AppImage, old.clone(), vec![]);
-        let new = std::fs::canonicalize(&to).unwrap().join(old.file_name().unwrap());
-
-        let entries = std::cell::RefCell::new(Vec::new());
-        let mut integrate = |new: &Path, _old: &Path| {
-            entries.borrow_mut().push(new.to_path_buf());
-            vec![PathBuf::from("menu-entry")]
-        };
-        let refused = move_file(&before, &to, &Stop::default(), &mut integrate, &mut |_| Err("disk full".into()));
-        assert_eq!(refused, Err("disk full".into()));
-        assert!(old.exists() && !new.exists(), "the old copy stays in use");
-        assert_eq!(*entries.borrow(), [new.clone(), old.clone()], "the menu entry opens the old copy again");
-
-        let moved = move_file(&before, &to, &Stop::default(), &mut integrate, &mut |_| Ok(())).unwrap();
-        assert_eq!((moved.record.path.clone(), moved.left_behind), (new.clone(), 0));
-        assert_eq!(moved.record.files, [PathBuf::from("menu-entry")]);
-        assert_eq!(std::fs::read(&new).unwrap(), b"program");
-        assert!(!old.exists());
-        assert_eq!(std::fs::read_dir(&to).unwrap().count(), 1, "no temporary file is left");
-
-        // Never over a file that is already there, and never to where it is.
-        std::fs::write(&old, b"program").unwrap();
-        assert!(move_file(&before, &to, &Stop::default(), &mut integrate, &mut |_| Ok(())).is_err());
-        assert!(move_file(&before, &from, &Stop::default(), &mut integrate, &mut |_| Ok(())).is_err());
-        assert_eq!(std::fs::read(&new).unwrap(), b"program");
-    }
-
-    #[cfg(windows)]
-    mod portable {
-        use super::super::*;
-
-        struct Fixture {
-            _root: tempfile::TempDir,
-            paths: crate::paths::Paths,
-            record: Record,
-            picked: PathBuf,
-        }
-
-        /// PhotoCraft unpacked by the launcher, with a settings file the app wrote beside it.
-        fn fixture() -> (Fixture, &'static CraftApp) {
-            let root = tempfile::tempdir().unwrap();
-            let base = root.path().canonicalize().unwrap();
-            let app = CraftApp::by_id("photocraft").unwrap();
-            let paths = crate::paths::Paths::under(&base);
-            let zip = crate::portable::tests::archive(&base, "app.zip", &[("photocraft.exe", b"program"), ("lib/runtime.dll", b"library")]);
-            let record = crate::portable::install(app, &zip, "0.5.0", None, &paths, None, false, &mut |_| Ok(())).unwrap();
-            std::fs::create_dir_all(paths.apps().join("photocraft").join("data").join("deep")).unwrap();
-            std::fs::write(paths.apps().join("photocraft").join("data").join("deep").join("settings.json"), b"personal").unwrap();
-            let picked = base.join("Big disk");
-            std::fs::create_dir_all(&picked).unwrap();
-            (Fixture { _root: root, paths, record, picked }, app)
-        }
-
-        #[test]
-        fn a_portable_app_moves_whole_and_can_be_updated_and_removed_there() {
-            let (f, app) = fixture();
-            let old_root = f.paths.apps().join("photocraft");
-            let mut committed = None;
-            let moved = move_portable(app, &f.record, &f.picked, &Stop::default(), &mut |record| {
-                assert!(f.record.path.exists() && record.path.exists(), "both copies are complete when the record switches");
-                committed = Some(record.clone());
-                Ok(())
-            })
-            .unwrap();
-            let new_root = f.picked.join("photocraft");
-            assert_eq!(committed.as_ref(), Some(&moved.record));
-            assert_eq!(moved.left_behind, 0);
-            assert!(moved.record.path.starts_with(&new_root) && moved.record.files.iter().all(|file| file.starts_with(&new_root)));
-            assert_eq!(std::fs::read(&moved.record.path).unwrap(), b"program");
-            assert_eq!(std::fs::read(new_root.join("lib").join("runtime.dll")).unwrap(), b"library");
-            assert_eq!(std::fs::read(new_root.join("data").join("deep").join("settings.json")).unwrap(), b"personal", "the app's own files come too");
-            assert!(!old_root.exists(), "nothing of the old copy stays");
-
-            // The launcher still owns the copy where it is now.
-            let next = crate::portable::tests::archive(f.picked.parent().unwrap(), "next.zip", &[("photocraft.exe", b"newer")]);
-            let updated = crate::portable::install(app, &next, "0.6.0", Some(&moved.record), &f.paths, None, false, &mut |_| Ok(())).unwrap();
-            assert_eq!(updated.path, moved.record.path);
-            crate::portable::remove(app, &updated).unwrap();
-            assert!(!updated.path.exists());
-        }
-
-        #[test]
-        fn a_file_the_old_copy_wrote_during_the_move_is_not_removed() {
-            let (f, app) = fixture();
-            let old_settings = f.paths.apps().join("photocraft").join("data").join("deep").join("settings.json");
-            // The old copy, started from a shortcut, saves between the copy and the removal.
-            let moved = move_portable(app, &f.record, &f.picked, &Stop::default(), &mut |_| {
-                std::fs::write(&old_settings, b"personal, and changed since").map_err(|e| e.to_string())
-            })
-            .unwrap();
-            assert_eq!(moved.left_behind, 1);
-            assert_eq!(std::fs::read(&old_settings).unwrap(), b"personal, and changed since", "the newer file is still there");
-            assert!(!f.record.path.exists(), "the unchanged files are gone");
-            assert!(moved.record.path.exists());
-        }
-
-        #[test]
-        fn a_file_the_old_copy_has_open_for_writing_is_not_removed() {
-            let (f, app) = fixture();
-            let old_settings = f.paths.apps().join("photocraft").join("data").join("deep").join("settings.json");
-            // The old copy has its settings open and has not written yet: the stamp is unchanged.
-            let open = std::fs::File::options().write(true).open(&old_settings).unwrap();
-            let moved = move_portable(app, &f.record, &f.picked, &Stop::default(), &mut |_| Ok(())).unwrap();
-            assert_eq!(moved.left_behind, 1);
-            drop(open);
-            assert!(old_settings.exists(), "the file a program could still write is there");
-            assert!(!f.record.path.exists(), "the other files are gone");
-        }
-
-        #[test]
-        fn a_move_that_cannot_switch_the_record_leaves_the_app_where_it_was() {
-            let (f, app) = fixture();
-            let old_root = f.paths.apps().join("photocraft");
-            let error = move_portable(app, &f.record, &f.picked, &Stop::default(), &mut |_| Err("manifest disk full".into())).unwrap_err();
-            assert_eq!(error, "manifest disk full");
-            assert_eq!(std::fs::read(&f.record.path).unwrap(), b"program");
-            assert!(old_root.join("data").join("deep").join("settings.json").exists());
-            assert!(!f.picked.join("photocraft").exists(), "what was copied is taken away again");
-
-            // Stopped before the switch: the same.
-            let stop = Stop::default();
-            stop.cancel();
-            let mut committed = false;
-            let stopped = move_portable(app, &f.record, &f.picked, &stop, &mut |_| {
-                committed = true;
-                Ok(())
-            });
-            assert_eq!(stopped, Err(STOPPED.into()));
-            assert!(!committed && f.record.path.exists() && !f.picked.join("photocraft").exists());
-        }
-
-        #[test]
-        fn a_move_never_writes_into_a_folder_that_is_there_or_inside_the_app() {
-            let (f, app) = fixture();
-            let old_root = f.paths.apps().join("photocraft");
-            let mut commit = |_: &Record| -> Result<(), String> { panic!("nothing may be switched") };
-            // Their own folder of the same name, with a file in it.
-            std::fs::create_dir_all(f.picked.join("photocraft")).unwrap();
-            std::fs::write(f.picked.join("photocraft").join("notes.txt"), b"theirs").unwrap();
-            assert!(move_portable(app, &f.record, &f.picked, &Stop::default(), &mut commit).unwrap_err().contains("already exists"));
-            assert_eq!(std::fs::read(f.picked.join("photocraft").join("notes.txt")).unwrap(), b"theirs");
-            // Where it already is, inside itself, and a folder that is not there.
-            assert!(move_portable(app, &f.record, &f.paths.apps(), &Stop::default(), &mut commit).unwrap_err().contains("already in that folder"));
-            assert!(move_portable(app, &f.record, &old_root.join("data"), &Stop::default(), &mut commit).unwrap_err().contains("outside"));
-            assert!(move_portable(app, &f.record, &f.picked.join("missing"), &Stop::default(), &mut commit).is_err());
-            assert_eq!(std::fs::read(&f.record.path).unwrap(), b"program");
-        }
-
-        #[test]
-        fn a_link_inside_the_app_stops_the_move_before_anything_is_copied() {
-            let (f, app) = fixture();
-            let elsewhere = f.picked.join("their documents");
-            std::fs::create_dir_all(&elsewhere).unwrap();
-            std::fs::write(elsewhere.join("thesis.txt"), b"theirs").unwrap();
-            let link = f.paths.apps().join("photocraft").join("data").join("documents");
-            let made = std::process::Command::new("cmd.exe").args(["/C", "mklink", "/J"]).arg(&link).arg(&elsewhere).status().unwrap();
-            assert!(made.success());
-            let error = move_portable(app, &f.record, &f.picked, &Stop::default(), &mut |_| Ok(())).unwrap_err();
-            assert!(error.contains("is a link"), "{error}");
-            assert!(!f.picked.join("photocraft").exists() && f.record.path.exists());
-            assert_eq!(std::fs::read(elsewhere.join("thesis.txt")).unwrap(), b"theirs");
-        }
-    }
-}
+mod tests;
