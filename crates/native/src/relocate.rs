@@ -87,13 +87,12 @@ pub fn shown(path: &Path) -> String {
     path.display().to_string()
 }
 
-/// Whether `folder` is `other` or a folder inside it. Where both are there, links and `..` are
-/// followed first; a folder that is not there yet is told by its name alone.
+/// Whether `folder` is `other` or a folder inside it. Links and `..` are followed first, in as
+/// much of each path as is there: a folder that is not there yet is placed by the folder that
+/// will hold it, so one reached through a link is told too.
 pub fn within(folder: &Path, other: &Path) -> bool {
-    match (std::fs::canonicalize(folder), std::fs::canonicalize(other)) {
-        (Ok(folder), Ok(other)) => folder.starts_with(other),
-        _ => folder.starts_with(other),
-    }
+    let resolved = |path: &Path| crate::portable::resolve_missing(path).unwrap_or_else(|_| path.to_path_buf());
+    resolved(folder).starts_with(resolved(other))
 }
 
 /// What a finished move left.

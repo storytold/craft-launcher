@@ -18,6 +18,15 @@ fn a_folder_inside_the_downloads_folder_is_told_from_one_beside_it() {
         assert!(!within(&outside, &downloads), "{}", outside.display());
     }
 
+    // A folder that is not there yet, reached through a link to the downloads folder.
+    let link = root.path().join("link");
+    #[cfg(windows)]
+    assert!(std::process::Command::new("cmd.exe").args(["/C", "mklink", "/J"]).arg(&link).arg(&downloads).status().unwrap().success());
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&downloads, &link).unwrap();
+    assert!(within(&link.join("not there yet"), &downloads));
+    assert!(!within(&link.join("not there yet"), &beside));
+
     // An app inside the folder overlaps it. Only a portable copy's own folder is carried
     // along by a move, so only that one overlaps a folder inside it.
     let portable = record(PackageKind::PortableZip, downloads.join("photocraft").join("photocraft.exe"), vec![]);
