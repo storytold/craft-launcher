@@ -81,6 +81,9 @@ impl Paths {
             return Err(format!("{} isn't a folder", parent.display()));
         }
         let folder = parent.join(DOWNLOADS_FOLDER);
+        if is_link(&folder) {
+            return Err(format!("{} is a link to another folder. Remove it, or choose another folder.", folder.display()));
+        }
         std::fs::create_dir_all(&folder).map_err(|e| format!("couldn't create {} ({e})", folder.display()))?;
         let text = folder.to_str().ok_or("the folder's path isn't valid Unicode")?;
         write_atomic(&choice, text.as_bytes())?;
@@ -151,12 +154,20 @@ const DOWNLOADS_CHOICE: &str = "downloads-folder.txt";
 pub const DOWNLOADS_FOLDER: &str = "ArtCraft Launcher downloads";
 
 /// The downloads folder written in `choice`, when it is still usable: an absolute path to an
-/// existing folder with the launcher's own name. Anything else (a drive that is unplugged, an
-/// edited file) falls back to the default, so a download never fails or lands somewhere odd.
+/// existing folder with the launcher's own name, and not a link. Anything else (a drive that is
+/// unplugged, an edited file) falls back to the default, so a download never fails or lands
+/// somewhere odd.
 fn chosen_downloads(choice: &std::path::Path) -> Option<PathBuf> {
     let text = std::fs::read_to_string(choice).ok()?;
     let folder = PathBuf::from(text.trim());
-    (folder.is_absolute() && folder.file_name().is_some_and(|name| name == DOWNLOADS_FOLDER) && folder.is_dir()).then_some(folder)
+    (folder.is_absolute() && folder.file_name().is_some_and(|name| name == DOWNLOADS_FOLDER) && folder.is_dir() && !is_link(&folder))
+        .then_some(folder)
+}
+
+/// Whether `path` itself is a link (a symbolic link, or a Windows junction). The cache is cleared
+/// and aged out by the launcher, which must never happen to the folder a link points at.
+fn is_link(path: &std::path::Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| crate::portable::linked(&meta))
 }
 
 /// Writes `bytes` to `path` via a temporary file and a rename, so a crash never leaves half a file.
@@ -228,6 +239,28 @@ mod tests {
         std::fs::write(paths.data.join(DOWNLOADS_CHOICE), picked.to_str().unwrap()).unwrap();
         assert_eq!(paths.downloads(), paths.default_downloads(), "an edited file can't point at the person's own folder");
         assert_eq!(paths.choose_downloads(None).unwrap(), paths.default_downloads());
+        assert_eq!(paths.downloads(), paths.default_downloads());
+    }
+
+    #[cfg(any(windows, unix))]
+    #[test]
+    fn a_link_is_never_the_downloads_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::under(&root.path().join("launcher"));
+        let (picked, theirs) = (root.path().join("Big disk"), root.path().join("their files"));
+        std::fs::create_dir_all(&picked).unwrap();
+        std::fs::create_dir_all(&theirs).unwrap();
+        let link = picked.join(DOWNLOADS_FOLDER);
+        #[cfg(windows)]
+        assert!(std::process::Command::new("cmd.exe").args(["/C", "mklink", "/J"]).arg(&link).arg(&theirs).status().unwrap().success());
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&theirs, &link).unwrap();
+
+        assert!(paths.choose_downloads(Some(&picked)).is_err(), "a link is not chosen");
+        assert_eq!(paths.downloads(), paths.default_downloads());
+        // A choice saved before the link was put there is not used either.
+        std::fs::create_dir_all(&paths.data).unwrap();
+        std::fs::write(paths.data.join(DOWNLOADS_CHOICE), link.to_str().unwrap()).unwrap();
         assert_eq!(paths.downloads(), paths.default_downloads());
     }
 
