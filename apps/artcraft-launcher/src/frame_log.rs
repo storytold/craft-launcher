@@ -29,6 +29,10 @@ struct Log {
     total: f32,
     longest: f32,
     causes: BTreeMap<String, u32>,
+    /// egui's number for the last frame counted, so a frame drawn in several passes counts once.
+    counted: Option<u64>,
+    /// The page the last counted frame showed: the frame the time and the spans belong to.
+    page: String,
 }
 
 /// A frame this long gets its own line: about one frame of a 240 Hz display.
@@ -41,13 +45,32 @@ fn open() -> Option<Mutex<Log>> {
     let out = File::create(path).ok()?;
     let now = Instant::now();
     artcraft_launcher_ui_egui::perf::enable();
-    Some(Mutex::new(Log { out, start: now, since: now, frames: 0, total: 0.0, longest: 0.0, causes: BTreeMap::new() }))
+    Some(Mutex::new(Log {
+        out,
+        start: now,
+        since: now,
+        frames: 0,
+        total: 0.0,
+        longest: 0.0,
+        causes: BTreeMap::new(),
+        counted: None,
+        page: String::new(),
+    }))
 }
 
-/// Counts this frame. Call once at the start of each frame, with the page the window shows.
+/// Counts this frame. Call at the start of each UI pass, with the page the window shows.
 pub fn frame(ctx: &egui::Context, frame: &eframe::Frame, page: &dyn std::fmt::Debug) {
     let Some(log) = LOG.get_or_init(open) else { return };
     let mut log = log.lock().unwrap_or_else(PoisonError::into_inner);
+    // egui can run the UI again for the same frame (`request_discard`). The frame counts once,
+    // and the spans of its later passes stay with it until the next frame takes them.
+    let nr = ctx.cumulative_frame_nr();
+    if log.counted == Some(nr) {
+        return;
+    }
+    log.counted = Some(nr);
+    // The time and the spans read below are the previous frame's, so its page names them.
+    let page = std::mem::replace(&mut log.page, format!("{page:?}"));
     if log.since.elapsed() >= Duration::from_secs(1) && log.frames > 0 {
         let causes: Vec<String> = log.causes.iter().map(|(cause, count)| format!("{count}x {cause}")).collect();
         let line = format!(
@@ -72,16 +95,12 @@ pub fn frame(ctx: &egui::Context, frame: &eframe::Frame, page: &dyn std::fmt::De
     log.total += took;
     let spans = artcraft_launcher_ui_egui::perf::take();
     for (name, ms) in spans.iter().filter(|(name, _)| name.starts_with("event.")) {
-        let line = format!(
-            "event t={:.2}s page={page:?} {name}={ms:.0}ms
-",
-            log.start.elapsed().as_secs_f32()
-        );
+        let line = format!("event t={:.2}s page={page} {name}={ms:.0}ms\n", log.start.elapsed().as_secs_f32());
         let _ = log.out.write_all(line.as_bytes());
     }
     if took >= SLOW {
         let spans: Vec<String> = spans.iter().map(|(name, ms)| format!("{name}={ms:.2}")).collect();
-        let line = format!("slow t={:.1}s page={page:?} ms={:.2} spans=[{}]\n", log.start.elapsed().as_secs_f32(), took * 1000.0, spans.join(" "));
+        let line = format!("slow t={:.1}s page={page} ms={:.2} spans=[{}]\n", log.start.elapsed().as_secs_f32(), took * 1000.0, spans.join(" "));
         let _ = log.out.write_all(line.as_bytes());
     }
     log.longest = log.longest.max(took);

@@ -32,8 +32,12 @@ mod desktop {
         result
     }
 
-    /// Milliseconds on a clock of this module's own, for timing work that spans frames.
+    /// Milliseconds on a clock of this module's own, for timing work that spans frames. Zero,
+    /// with no clock read, while the log is off.
     pub fn now_ms() -> f64 {
+        if !ON.load(Ordering::Relaxed) {
+            return 0.0;
+        }
         static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
         START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64() * 1000.0
     }
@@ -72,6 +76,7 @@ mod tests {
         assert_eq!(span("off", || 7), 7);
         record("off.record", 1.0);
         assert!(take().is_empty(), "nothing is kept before the shell turns the log on");
+        assert_eq!(now_ms(), 0.0, "the clock is not read while the log is off");
         enable();
         assert_eq!(span("on", || 7), 7, "a timed closure still returns its value");
         record("event.on", 2.0);
