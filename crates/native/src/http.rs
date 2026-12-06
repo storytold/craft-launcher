@@ -44,6 +44,9 @@ pub struct Http {
     direct: ureq::Agent,
     direct_download: ureq::Agent,
     token: Option<String>,
+    /// The user's GitHub accelerator prefix (`https://gh-proxy.org/`), or `None` for GitHub
+    /// directly. Shared by every clone, so a new choice reaches workers already running.
+    github_mirror: std::sync::Arc<std::sync::RwLock<Option<String>>>,
     nightly_mirror: Option<NightlyMirror>,
     #[cfg(any(test, feature = "test-support"))]
     test_transport: Option<TestTransport>,
@@ -226,6 +229,7 @@ impl Http {
             direct,
             direct_download,
             token,
+            github_mirror: std::sync::Arc::new(std::sync::RwLock::new(None)),
             nightly_mirror: None,
             #[cfg(any(test, feature = "test-support"))]
             test_transport: None,
@@ -267,10 +271,25 @@ impl Http {
 
     fn request<'a>(&'a self, logical: &'a str, default: &'a ureq::Agent) -> Result<(std::borrow::Cow<'a, str>, &'a ureq::Agent), String> {
         self.intercept_test_request(logical)?;
-        match &self.nightly_mirror {
-            Some(mirror) => Ok((std::borrow::Cow::Owned(mirror.request_url(logical)?), &mirror.agent)),
-            None => Ok((std::borrow::Cow::Borrowed(logical), default)),
+        if let Some(mirror) = &self.nightly_mirror {
+            return Ok((std::borrow::Cow::Owned(mirror.request_url(logical)?), &mirror.agent));
         }
+        if let Some(physical) = self.accelerated(logical) {
+            return Ok((std::borrow::Cow::Owned(physical), default));
+        }
+        Ok((std::borrow::Cow::Borrowed(logical), default))
+    }
+
+    /// `url` as the user's accelerator serves it, or `None` when it goes to GitHub directly.
+    fn accelerated(&self, url: &str) -> Option<String> {
+        let prefix = self.github_mirror.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        artcraft_launcher_core::github_mirror::rewrite(prefix.as_deref()?, url)
+    }
+
+    /// Sets the accelerator every later request goes through, or `None` for GitHub directly.
+    /// Already-running workers pick it up: the prefix is shared, not copied.
+    pub fn set_github_mirror(&self, prefix: Option<String>) {
+        *self.github_mirror.write().unwrap_or_else(std::sync::PoisonError::into_inner) = prefix;
     }
 
     fn intercept_test_request(&self, logical: &str) -> Result<(), String> {
@@ -293,9 +312,10 @@ impl Http {
 
     /// Whether a request to `url` counts against the GitHub budget: GitHub API requests made
     /// without a token. A token has its own, far larger limit (5000 an hour) that isn't shared
-    /// with the network, so the budget doesn't cap it.
+    /// with the network, so the budget doesn't cap it. An accelerated request doesn't reach
+    /// GitHub at all, so it isn't counted either.
     fn budgeted(&self, url: &str) -> bool {
-        self.token.is_none() && url.starts_with("https://api.github.com/")
+        self.token.is_none() && url.starts_with("https://api.github.com/") && self.accelerated(url).is_none()
     }
 
     /// GET a GitHub API resource, revalidating with `etag` when given, for the user.
@@ -576,13 +596,29 @@ impl Http {
     }
 
     /// Where `url` redirects to, without following it.
+    ///
+    /// Through an accelerator the `Location` comes back wearing its prefix, so it is taken off
+    /// again: callers compare it with `https://github.com/...` to read the release tag.
     pub fn redirect_target(&self, url: &str) -> Result<Option<String>, String> {
         self.intercept_test_request(url)?;
-        let resp = self.no_redirect.head(url).call().map_err(|e| format!("{UNREACHABLE} {} ({e})", host(url)))?;
+        let physical = self.accelerated(url);
+        let resp = self.no_redirect.head(physical.as_deref().unwrap_or(url)).call().map_err(|e| format!("{UNREACHABLE} {} ({e})", host(url)))?;
         match resp.status().as_u16() {
-            300..=399 => Ok(resp.headers().get("location").and_then(|v| v.to_str().ok()).map(str::to_string)),
+            300..=399 => Ok(resp.headers().get("location").and_then(|v| v.to_str().ok()).map(|l| match &physical {
+                Some(_) => self.strip_mirror(l),
+                None => l.to_string(),
+            })),
             404 => Ok(None),
             s => Err(format!("{} answered HTTP {s}", host(url))),
+        }
+    }
+
+    /// `location` without the accelerator prefix it came back with.
+    fn strip_mirror(&self, location: &str) -> String {
+        let prefix = self.github_mirror.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        match prefix.as_deref().and_then(|p| location.strip_prefix(p)) {
+            Some(rest) => rest.to_string(),
+            None => location.to_string(),
         }
     }
 
@@ -2012,6 +2048,28 @@ pub(crate) mod tests {
     #[test]
     fn partial_files_are_named_after_the_file_and_size() {
         assert_eq!(part_path(Path::new("/d/photocraft.dmg"), 9), Path::new("/d/photocraft.dmg.9.part"));
+    }
+
+    /// A redirect comes back through the accelerator wearing its prefix, and the callers compare
+    /// the answer with `https://github.com/{repo}/releases/tag/` to read the release tag. GitHub's
+    /// own addresses are the only ones that move; the feed and the catalog stay put.
+    #[test]
+    fn an_accelerator_carries_github_and_leaves_the_rest_alone() {
+        let http = Http::new().unwrap();
+        let release = "https://github.com/storytold/photocraft/releases/latest";
+        assert_eq!(http.accelerated(release), None, "github directly by default");
+
+        http.set_github_mirror(Some("https://gh-proxy.org/".into()));
+        assert_eq!(http.accelerated(release).as_deref(), Some("https://gh-proxy.org/https://github.com/storytold/photocraft/releases/latest"));
+        assert_eq!(http.accelerated("https://getartcraft.com/launcher-catalog.toml"), None);
+
+        // The answer to an accelerated redirect is handed back as GitHub's own address.
+        let location = "https://gh-proxy.org/https://github.com/storytold/photocraft/releases/tag/v0.6.0";
+        assert_eq!(http.strip_mirror(location), "https://github.com/storytold/photocraft/releases/tag/v0.6.0");
+
+        http.set_github_mirror(None);
+        assert_eq!(http.accelerated(release), None, "clearing it goes straight to GitHub again");
+        assert_eq!(http.strip_mirror(location), location, "and leaves a location it didn't prefix alone");
     }
 
     #[test]

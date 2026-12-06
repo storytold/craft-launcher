@@ -716,3 +716,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студия винила, тр
 	Location	Location
 	Copy path	Copy path
 	Launch options	Launch options
+	GitHub access	GitHub access
+	Accelerator address	Accelerator address
+	Releases are fetched from github.com directly.	Releases are fetched from github.com directly.
+	Releases are fetched through {host}.	Releases are fetched through {host}.
+	Use the accelerator's address, like https://gh-proxy.org	Use the accelerator's address, like https://gh-proxy.org

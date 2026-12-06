@@ -3714,12 +3714,20 @@ impl Backend for NativeBackend {
                         .collect();
                     options.install_locations = Default::default(); // No stable/custom destination may leak into this context.
                 }
+                // An unusable accelerator address falls back to GitHub directly rather than
+                // breaking every request; the settings page is where it gets reported.
+                options.github_mirror = artcraft_launcher_core::github_mirror::normalize(&options.github_mirror).ok().flatten().unwrap_or_default();
+                if let Some(http) = &self.http {
+                    http.set_github_mirror(Some(options.github_mirror.clone()).filter(|m| !m.is_empty()));
+                }
                 let changed_pre = {
                     let mut o = self.shared.options.lock().unwrap_or_else(PoisonError::into_inner);
                     let changed = o.prereleases != options.prereleases
                         || o.versions != options.versions
                         || o.launcher_version != options.launcher_version
-                        || o.nightly_enabled != options.nightly_enabled;
+                        || o.nightly_enabled != options.nightly_enabled
+                        // Another route is another answer to ask for.
+                        || o.github_mirror != options.github_mirror;
                     if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable {
                         install::DOWNLOADS.set_limit(options.simultaneous_downloads.into());
                     }

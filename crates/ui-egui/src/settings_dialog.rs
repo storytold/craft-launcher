@@ -188,8 +188,35 @@ impl LauncherUi {
                     widgets::open_external_link(ui.ctx(), "https://craft.ing");
                 }
             }),
-            Advanced => self.settings_nightly(ui),
+            Advanced => {
+                self.settings_github(ui);
+                self.settings_nightly(ui);
+            }
         }
+    }
+
+    /// Where GitHub is reached from: an accelerator in front of it when github.com is slow or
+    /// blocked, or GitHub directly. Saved as typed, so a half-written address isn't thrown away.
+    fn settings_github(&mut self, ui: &mut Ui) {
+        sheet::panel(ui, tl!("GitHub access"), |ui| {
+            let t = Tokens::get(ui.ctx());
+            ui.label(tl!("Accelerator address"));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.settings.github_mirror)
+                    .id_salt("github_mirror")
+                    .hint_text("https://gh-proxy.org")
+                    .desired_width(f32::INFINITY),
+            )
+            .accessible_name(tl!("Accelerator address"));
+            ui.add_space(4.0);
+            match artcraft_launcher_core::github_mirror::normalize(&self.settings.github_mirror) {
+                Ok(None) => note(ui, tl!("Releases are fetched from github.com directly.")),
+                Ok(Some(prefix)) => note(ui, &fmt(tl!("Releases are fetched through {host}."), &[("host", prefix.as_str())])),
+                Err(why) => {
+                    ui.label(RichText::new(crate::i18n::t(why)).size(12.0).color(t.bad));
+                }
+            }
+        });
     }
 
     fn settings_context_cards(&mut self, ui: &mut Ui, host: &mut dyn Host) {
