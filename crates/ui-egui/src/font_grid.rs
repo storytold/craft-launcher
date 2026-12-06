@@ -111,6 +111,9 @@ pub(crate) struct FontGrid {
     pending_previews: HashMap<PreviewKey, String>,
     preview_available: bool,
     check_preview_after: f64,
+    /// The download consent as the Fonts tab last read it (it rereads every few seconds). The
+    /// Install buttons ask this, not the store, whose answer is a file read; a click asks the store.
+    pub(crate) downloads_allowed: bool,
     section: Section,
     pub query: String,
     script: String,
@@ -536,7 +539,7 @@ impl FontGrid {
                             ui.spinner();
                         } else if ui
                             .add_enabled(
-                                self.job.is_none() && self.index.is_some() && store.downloads_allowed(),
+                                self.job.is_none() && self.index.is_some() && self.downloads_allowed,
                                 egui::Button::new(tl!("Install")).min_size(action.size()),
                             )
                             .clicked()
