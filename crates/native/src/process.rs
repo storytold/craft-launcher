@@ -7,13 +7,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// A `Command` that won't flash a console window on Windows, and clears AppImage-injected
-/// environment variables that corrupt system helper binaries and external applications.
+/// environment variables that corrupt system helper binaries and external applications. It also
+/// removes the launcher's own GitHub token from the child's environment, so a program started
+/// with a plain `Command::new` instead of this helper would inherit that credential.
 pub fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
-    #[allow(unused_mut)]
     let mut cmd = Command::new(program);
     // The launcher's GitHub token is its own credential. Installed apps, including approved
     // community apps, have no business with it (audit: launcher #2).
-    cmd.env_remove("ARTCRAFT_LAUNCHER_GITHUB_TOKEN");
+    cmd.env_remove(crate::http::GITHUB_TOKEN_ENV);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -1096,6 +1097,12 @@ fn pgrep_pattern(path: &str) -> String {
 #[cfg(test)]
 mod env_tests {
     use super::*;
+
+    #[test]
+    fn commands_do_not_pass_the_launchers_github_token_on() {
+        let cmd = command("x");
+        assert!(cmd.get_envs().any(|(name, value)| name == crate::http::GITHUB_TOKEN_ENV && value.is_none()));
+    }
 
     #[test]
     fn each_variable_becomes_one_env_argument_with_its_value_intact() {
