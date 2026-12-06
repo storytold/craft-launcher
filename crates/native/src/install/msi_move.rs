@@ -18,7 +18,9 @@
 //!   that Windows does not list, is a failure that says where the app is.
 //! - Remove, install and put-back run in ONE turn of the installer queue ([`run`]): once the copy
 //!   is removed, nothing waiting in the queue and no cancel can stop the install or the put-back.
-//! - An install that fails puts the same package back in the old folder.
+//! - An install that fails puts the same package back in the old folder, and "put back" is said
+//!   on the same proof as "moved": Windows lists that version for this account in the old folder
+//!   ([`Steps::confirm_back`]). The installer ending well is not that proof.
 //! - This is NOT copy-first, unlike a file move (`crate::relocate`): Windows Installer has no
 //!   second copy to keep. If the launcher or the PC stops between the removal and the install,
 //!   no app is installed until the person installs it again. The messages never claim otherwise.
@@ -42,13 +44,15 @@ pub(super) struct Steps<'a> {
     pub remove: &'a mut dyn FnMut() -> Result<(), String>,
     pub install_new: &'a mut dyn FnMut() -> Result<(), String>,
     pub put_back: &'a mut dyn FnMut() -> Result<(), String>,
+    /// Whether the put-back left the app where it was before. Its error is a whole sentence.
+    pub confirm_back: &'a mut dyn FnMut() -> Result<(), String>,
 }
 
 /// Checks again, removes the installed copy, installs the package in the new folder and confirms
 /// it is there, or puts it back in the old folder if that install does not finish, one step
 /// after another.
 pub(super) fn run(steps: Steps<'_>) -> Result<(), String> {
-    let Steps { app, from, to, check, confirm, remove, install_new, put_back } = steps;
+    let Steps { app, from, to, check, confirm, remove, install_new, put_back, confirm_back } = steps;
     check().map_err(|why| format!("{why} Nothing was changed."))?;
     remove().map_err(|why| format!("{app} couldn't be removed from {from} ({why}), so nothing was changed."))?;
     let why = match install_new() {
@@ -56,8 +60,10 @@ pub(super) fn run(steps: Steps<'_>) -> Result<(), String> {
         Ok(()) => return confirm(),
         Err(why) => why,
     };
-    Err(match put_back() {
-        Ok(()) => format!("{app} couldn't be installed in {to} ({why}). It was put back in {from}."),
+    Err(match put_back().map(|()| confirm_back()) {
+        Ok(Ok(())) => format!("{app} couldn't be installed in {to} ({why}). It was put back in {from}."),
+        // The installer finished, so the app is installed. Where is in `unconfirmed`.
+        Ok(Err(unconfirmed)) => format!("{app} couldn't be installed in {to} ({why}). {unconfirmed}"),
         Err(again) => {
             format!(
                 "{app} couldn't be installed in {to} ({why}), and putting it back in {from} failed too ({again}). Install {app} again from the launcher."
@@ -168,6 +174,18 @@ mod tests {
         back: Result<(), &str>,
         confirm: Result<(), &str>,
     ) -> (Result<(), String>, Vec<&'static str>) {
+        stepped(check, remove, new, back, confirm, Ok(()))
+    }
+
+    /// [`checked`], with the answer of the check after a put-back.
+    fn stepped(
+        check: Result<(), &str>,
+        remove: Result<(), &str>,
+        new: Result<(), &str>,
+        back: Result<(), &str>,
+        confirm: Result<(), &str>,
+        confirm_back: Result<(), &str>,
+    ) -> (Result<(), String>, Vec<&'static str>) {
         let ran = RefCell::new(Vec::new());
         let result = {
             let step = |name: &'static str, answer: Result<(), &str>| {
@@ -183,6 +201,7 @@ mod tests {
                 remove: &mut || step("remove", remove),
                 install_new: &mut || step("install", new),
                 put_back: &mut || step("put back", back),
+                confirm_back: &mut || step("confirm back", confirm_back),
             })
         };
         (result, ran.into_inner())
@@ -220,9 +239,18 @@ mod tests {
     #[test]
     fn an_install_that_fails_puts_the_app_back_in_its_old_folder() {
         let (result, ran) = moved(Ok(()), Err("error 1603"), Ok(()));
-        assert_eq!(ran, ["check", "remove", "install", "put back"], "an install that failed is not confirmed");
+        assert_eq!(ran, ["check", "remove", "install", "put back", "confirm back"], "an install that failed is not confirmed");
         let error = result.unwrap_err();
         assert!(error.contains("error 1603") && error.contains(r"put back in C:\Old\FilmCraft"), "{error}");
+    }
+
+    #[test]
+    fn a_put_back_windows_does_not_list_in_the_old_folder_is_not_called_put_back() {
+        let elsewhere = "FilmCraft was installed again, but Windows put it in C:/Default and not in C:/Old/FilmCraft.";
+        let (result, ran) = stepped(Ok(()), Ok(()), Err("error 1603"), Ok(()), Err("must not run"), Err(elsewhere));
+        assert_eq!(ran, ["check", "remove", "install", "put back", "confirm back"]);
+        let error = result.unwrap_err();
+        assert!(error.contains("error 1603") && error.contains(elsewhere) && !error.contains("was put back"), "{error}");
     }
 
     #[test]
