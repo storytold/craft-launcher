@@ -58,8 +58,9 @@ fn open() -> Option<Mutex<Log>> {
     }))
 }
 
-/// Notes the page a UI pass drew. Call after each pass: a click in the pass can change the
-/// page before it is drawn, so the page at the start of the pass may not be the one on screen.
+/// Notes the page a UI pass drew (`LauncherUi::drawn_page`). Call after each pass: a click in the
+/// header changes the page before it is drawn, and a click in the page changes it after, so
+/// neither the page at the start of the pass nor the one at its end is always the one drawn.
 pub fn drew(page: &dyn std::fmt::Debug) {
     let Some(log) = LOG.get_or_init(open) else { return };
     log.lock().unwrap_or_else(PoisonError::into_inner).page = format!("{page:?}");

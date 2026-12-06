@@ -6954,6 +6954,31 @@ fn feature_flags_default_off_and_ai_agents_visible_on_stable() {
 }
 
 #[test]
+fn a_click_in_the_page_leaves_the_drawn_page_as_the_one_that_drew() {
+    use artcraft_launcher_ui_egui::Page;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(4);
+    h.state_mut().as_mut().unwrap().set_feature_flags(artcraft_launcher_core::protocol::FeatureFlags { extensions: true, ..Default::default() });
+    h.run_steps(4);
+    h.get_by_label("Community").click();
+    h.run_steps(4);
+    h.get_by_label("Open Extensions").click();
+    // Stop on the pass that takes the click: Apps drew it, and Extensions draws the next one.
+    for _ in 0..4 {
+        h.step();
+        if h.state().as_ref().unwrap().page() == Page::Extensions {
+            break;
+        }
+    }
+    let ui = h.state().as_ref().unwrap();
+    assert_eq!(ui.page(), Page::Extensions, "the click must open Extensions");
+    assert_eq!(ui.drawn_page(), Page::Apps, "the pass that took the click drew Apps");
+    h.step();
+    assert_eq!(h.state().as_ref().unwrap().drawn_page(), Page::Extensions);
+}
+
+#[test]
 fn feature_flags_enable_extensions_ai_connections_and_themecraft_sync() {
     use artcraft_launcher_core::protocol::FeatureFlags;
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
