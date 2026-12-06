@@ -64,7 +64,7 @@ Run `cargo xtask design-verify <handoff-directory> <capture-directory>` on a gra
 Set `ARTCRAFT_LAUNCHER_FRAME_LOG` to a file path before starting the desktop launcher and it writes a frame log there; without the variable nothing is measured or written. Use a release build (`cargo build --release -p artcraft-launcher`): a debug build is several times slower.
 
 - About once a second: frames drawn, mean and longest frame time, and which code asked for the repaints. A still window that keeps drawing shows up here.
-- `slow` lines: a frame over 4 ms, with the page and the timed spans inside it.
+- `slow` lines: a frame over 4 ms, with what each of its passes drew (a page, Settings or Nightly) and the timed spans inside that pass.
 - `event` lines: work that spans frames, such as a catalog request.
 
 To time more code, wrap it in `crate::perf::span("name", || ...)` in `crates/ui-egui`. The log holds page names, timings and source lines only.

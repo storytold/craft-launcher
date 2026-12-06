@@ -1300,7 +1300,7 @@ impl eframe::App for Shell<'_> {
         frame_log::frame(ui.ctx(), frame);
         artcraft_launcher_ui_egui::framework::before_ui(ui.ctx(), frame);
         artcraft_launcher_ui_egui::perf::span("ui", || self.launcher.ui.ui(ui, &mut self.launcher.host));
-        frame_log::drew(&self.launcher.ui.drawn_page());
+        frame_log::drew(self.launcher.ui.drawn());
         ui.ctx().output_mut(|o| {
             o.commands.retain(|cmd| {
                 // The Discord deep link goes to the system opener, falling back to the web invite;

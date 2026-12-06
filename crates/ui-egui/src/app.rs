@@ -97,6 +97,24 @@ pub enum Page {
     Extensions,
 }
 
+/// What a pass drew in the window's main area. Settings and the Pre-Release channel draw there
+/// in place of the page, so a timing of the pass must not be named after the page under them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Drawn {
+    Settings,
+    Nightly,
+    Page(Page),
+}
+
+impl std::fmt::Display for Drawn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Page(page) => write!(f, "{page:?}"),
+            other => write!(f, "{other:?}"),
+        }
+    }
+}
+
 pub(crate) struct Toast {
     pub text: String,
     pub error: bool,
@@ -279,8 +297,8 @@ pub struct LauncherUi {
     /// The URL or deep link to open when Discord is clicked.
     pub(crate) discord_url: &'static str,
     pub(crate) page: Page,
-    /// The page the last pass drew ([`Self::drawn_page`]).
-    drawn_page: Page,
+    /// What the last pass drew ([`Self::drawn`]).
+    drawn: Drawn,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fonts: crate::fonts::FontsTab,
     #[cfg(not(target_arch = "wasm32"))]
@@ -428,7 +446,7 @@ impl LauncherUi {
             auto_update_attempted: std::collections::BTreeSet::new(),
             discord_url: artcraft_launcher_core::catalog::DISCORD_URL,
             page: Page::Apps,
-            drawn_page: Page::Apps,
+            drawn: Drawn::Page(Page::Apps),
             #[cfg(not(target_arch = "wasm32"))]
             fonts: crate::fonts::FontsTab::new(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1297,14 +1315,20 @@ impl LauncherUi {
             let room = ui.available_rect_before_wrap();
             let layout = crate::catalog_layout::CatalogLayout::new(room.width(), self.settings.icon_size);
             let settings_page = matches!(self.dialog, Some(Dialog::Settings));
-            // The header has drawn, so its clicks are in; a click in the content below changes
-            // `page` for the next pass only.
-            self.drawn_page = self.page;
+            // The header has drawn, so its clicks are in. A click in the content below changes
+            // `page` for the next pass only, so each branch notes what it draws before it draws.
+            self.drawn = if settings_page {
+                Drawn::Settings
+            } else if self.nightly.active {
+                Drawn::Nightly
+            } else {
+                Drawn::Page(self.page)
+            };
             let width = if settings_page { layout.rail.min(1360.0) } else { layout.rail };
             let rail = egui::Rect::from_center_size(room.center(), egui::vec2(width, room.height()));
             if !settings_page && !self.nightly.active && (self.page == Page::Apps || (self.page == Page::Extensions && !self.flags.extensions)) {
                 self.set_page(Page::Apps);
-                self.drawn_page = self.page;
+                self.drawn = Drawn::Page(self.page);
                 #[cfg(not(target_arch = "wasm32"))]
                 self.fonts.hidden();
                 self.apps_page(ui, room, rail, header_has_search);
@@ -1331,6 +1355,8 @@ impl LauncherUi {
                         self.apps_search(ui, ui.available_width());
                     });
                 }
+                // A search result opened above can change the page before its branch draws.
+                self.drawn = Drawn::Page(self.page);
                 let library_page = self.page != Page::Apps;
                 if !library_page {
                     let top = if header_has_search { 24 } else { 12 };
@@ -1479,11 +1505,11 @@ impl LauncherUi {
         self.page
     }
 
-    /// The page the last pass drew. It differs from [`Self::page`] for the one pass in which a
-    /// click in the page's own content opened another page, so a timing of that pass names the
-    /// page that did the work.
-    pub fn drawn_page(&self) -> Page {
-        self.drawn_page
+    /// What the last pass drew. It differs from [`Self::page`] while Settings or the Pre-Release
+    /// channel is in front, and for the one pass in which a click in the page's own content
+    /// opened another page, so a timing of that pass names what did the work.
+    pub fn drawn(&self) -> Drawn {
+        self.drawn
     }
 
     /// Supply a read-only local catalog and installed inventory for a deterministic preview.
