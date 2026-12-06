@@ -48,12 +48,22 @@ pub(crate) const ROWS_CARD_SIDE: i8 = 19;
 /// What stays below a list that fills the page: its card's own edge and the space after it.
 const LIST_FOOT: f32 = 30.0;
 
-/// The height for the last list of a settings page: down to the bottom of the page, and never
-/// less than `least`. The page scrolls too, so the room left is measured to the bottom of what
-/// it shows (its clip), not to the end of its content, which has no end.
-pub(crate) fn fill_height(ui: &Ui, least: f32) -> f32 {
-    (ui.clip_rect().bottom() - ui.cursor().top() - LIST_FOOT).max(least)
+/// The height for the last list of a settings page. The list scrolls by itself, so it takes
+/// the room that is left down to the bottom of the page, and the page then has nothing to
+/// scroll. Only when that room is under half of `comfortable` does the list take `comfortable`
+/// and leave the scrolling to the page.
+///
+/// The room is measured as if the page were not scrolled ([`PAGE_SCROLL`]), so the answer does
+/// not change while the page scrolls. A list held at a minimum a little taller than the room
+/// made the page scroll by those few points.
+pub(crate) fn fill_height(ui: &Ui, comfortable: f32) -> f32 {
+    let scrolled = ui.ctx().data(|d| d.get_temp::<f32>(egui::Id::unique(PAGE_SCROLL))).unwrap_or(0.0);
+    let room = ui.clip_rect().bottom() - (ui.cursor().top() + scrolled) - LIST_FOOT;
+    if room >= comfortable / 2.0 { room.floor() } else { comfortable }
 }
+
+/// Where the Settings page keeps how far it is scrolled, in points, for [`fill_height`].
+pub(crate) const PAGE_SCROLL: &str = "settings-page-scroll";
 
 /// A list of rows that scrolls inside a [`rows_card`], at most `max_height` tall. Its scroll bar
 /// sits at the card's edge: the list reaches into the card's side room and the rows keep the
@@ -307,7 +317,42 @@ mod tests {
     use egui_kittest::Harness;
     use egui_kittest::kittest::{NodeT, Queryable};
 
-    use super::{fact, switch_row};
+    use super::{LIST_FOOT, PAGE_SCROLL, fact, fill_height, switch_row};
+
+    /// What `fill_height` answers for a list that starts `above` points down a page `page_h`
+    /// tall, with the page scrolled by `scrolled`.
+    fn list_height(page_h: f32, above: f32, scrolled: f32, comfortable: f32) -> f32 {
+        let mut harness = Harness::new_ui_state(
+            |ui, got: &mut f32| {
+                let page = egui::Rect::from_min_size(ui.max_rect().min, egui::vec2(400.0, page_h));
+                let mut content = ui.new_child(egui::UiBuilder::new().max_rect(page.translate(egui::vec2(0.0, -scrolled))));
+                content.set_clip_rect(page);
+                content.ctx().data_mut(|d| d.insert_temp(egui::Id::unique(PAGE_SCROLL), scrolled));
+                content.add_space(above);
+                *got = fill_height(&content, comfortable);
+            },
+            0.0,
+        );
+        harness.run();
+        *harness.state()
+    }
+
+    /// The last list ends inside the page when it has over half its comfortable height to
+    /// take, so the page has nothing to scroll. Before, it kept the comfortable height, and the
+    /// page scrolled by the few points that did not fit.
+    #[test]
+    fn the_last_list_fits_the_room_that_is_left() {
+        let height = list_height(500.0, 300.0, 0.0, 264.0);
+        assert!(height < 264.0, "the list gives way: {height}");
+        assert!(300.0 + height + LIST_FOOT <= 500.0, "the list and its foot end inside the page: {height}");
+        assert_eq!(list_height(500.0, 300.0, 40.0, 264.0), height, "scrolling the page does not resize the list");
+    }
+
+    /// With under half its comfortable height left, the list keeps that height and the page scrolls.
+    #[test]
+    fn the_last_list_keeps_its_height_when_little_room_is_left() {
+        assert_eq!(list_height(500.0, 420.0, 0.0, 264.0), 264.0);
+    }
 
     /// The whole row is the switch: one node carries the title, and a click on it flips the value.
     #[test]

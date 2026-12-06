@@ -246,7 +246,6 @@ impl LauncherUi {
     }
 
     pub(crate) fn settings_categories(&mut self, ui: &mut Ui, host: &mut dyn Host) -> bool {
-        let size = sheet::content_rect(ui.ctx()).size();
         ui.set_width(ui.available_width());
         let icon = egui::Image::new(egui::include_image!("../../../assets/ui-icons/arrow-right.svg"))
             .fit_to_exact_size(vec2(18.0, 18.0))
@@ -260,7 +259,11 @@ impl LauncherUi {
             self.settings_category = Category::General;
         }
         let avail = ui.available_width();
-        let height = (size.y - 104.0).max(80.0);
+        // The room that is left under the Done arrow, less a margin above the window's edge. A
+        // fixed guess here left a band unused, so a page a little taller than the guess scrolled
+        // by a few points with empty room under it.
+        let height = (ui.available_height() - 12.0).max(80.0);
+        let t = Tokens::get(ui.ctx());
         if avail >= 640.0 {
             let (gap, sidebar, aside) = if avail >= 1160.0 {
                 (46.0, 240.0, Some(268.0))
@@ -273,6 +276,9 @@ impl LauncherUi {
                 Some(aside) => (avail - sidebar - aside - 2.0 * gap).max(260.0),
                 None => (avail - sidebar - gap).max(240.0),
             };
+            // The details card's scroll bar: a thin handle in a gutter of its own. egui's default
+            // one floats over the right edge of the boxes it scrolls.
+            let page = sheet::quiet_scroll(ui, &t);
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
                 ui.vertical(|ui| {
@@ -280,6 +286,7 @@ impl LauncherUi {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     let row_height = if aside.is_some() { 42.0 } else { 40.0 };
                     egui::ScrollArea::vertical().id_salt("settings-nav").max_height(height).show(ui, |ui| {
+                        *ui.visuals_mut() = page.clone();
                         ui.set_width(ui.available_width());
                         for section in categories {
                             self.settings_nav_button(ui, section, vec2(ui.available_width(), row_height));
@@ -290,7 +297,11 @@ impl LauncherUi {
                     ui.set_width(center);
                     ui.spacing_mut().item_spacing.x = 8.0;
                     egui::ScrollArea::vertical().id_salt(("settings-category", self.settings_category as u8)).max_height(height).show(ui, |ui| {
+                        *ui.visuals_mut() = page.clone();
                         ui.set_width(ui.available_width());
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(egui::Id::unique(crate::settings_general::PAGE_SCROLL), ui.clip_rect().top() - ui.cursor().top())
+                        });
                         self.settings_category_body(ui, host);
                         if aside.is_none() {
                             ui.add_space(12.0);
@@ -302,6 +313,7 @@ impl LauncherUi {
                     ui.vertical(|ui| {
                         ui.set_width(aside);
                         egui::ScrollArea::vertical().id_salt(("settings-context", self.settings_category as u8)).max_height(height).show(ui, |ui| {
+                            *ui.visuals_mut() = page.clone();
                             ui.set_width(ui.available_width());
                             ui.spacing_mut().item_spacing.x = 6.0;
                             self.settings_context_cards(ui, host);
@@ -323,8 +335,12 @@ impl LauncherUi {
             });
             ui.add_space(12.0);
             let body_h = (ui.available_height() - 12.0).max(80.0);
+            let page = sheet::quiet_scroll(ui, &t);
             egui::ScrollArea::vertical().id_salt(("settings-category", self.settings_category as u8)).max_height(body_h).show(ui, |ui| {
+                *ui.visuals_mut() = page;
                 ui.set_width(ui.available_width());
+                ui.ctx()
+                    .data_mut(|d| d.insert_temp(egui::Id::unique(crate::settings_general::PAGE_SCROLL), ui.clip_rect().top() - ui.cursor().top()));
                 self.settings_category_body(ui, host);
                 ui.add_space(12.0);
                 self.settings_context_cards(ui, host);
