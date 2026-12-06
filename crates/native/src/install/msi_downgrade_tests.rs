@@ -5,7 +5,23 @@ use super::*;
 /// Runs a step-by-step downgrade whose steps answer `remove` (an error, and whether something was
 /// removed before it), `chosen` and `back`, and returns its result with the steps that ran, in order.
 fn downgrade(remove: Result<(), (&str, bool)>, chosen: Result<(), &str>, back: Result<(), &str>) -> (Result<(), Failed>, Vec<&'static str>) {
+    downgrade_to(remove, chosen, Some(back))
+}
+
+/// [`downgrade`], with no package to put back when `back` is `None`.
+fn downgrade_to(
+    remove: Result<(), (&str, bool)>,
+    chosen: Result<(), &str>,
+    back: Option<Result<(), &str>>,
+) -> (Result<(), Failed>, Vec<&'static str>) {
     let ran = RefCell::new(Vec::new());
+    let mut reinstall = back.map(|back| {
+        let ran = &ran;
+        move || {
+            ran.borrow_mut().push("put back");
+            back.map_err(str::to_string)
+        }
+    });
     let result = run(Steps {
         app: "FilmCraft",
         chosen: "0.13.0",
@@ -18,12 +34,35 @@ fn downgrade(remove: Result<(), (&str, bool)>, chosen: Result<(), &str>, back: R
             ran.borrow_mut().push("install chosen");
             chosen.map_err(str::to_string)
         },
-        reinstall_previous: &mut || {
-            ran.borrow_mut().push("put back");
-            back.map_err(str::to_string)
-        },
+        reinstall_previous: reinstall.as_mut().map(|r| r as &mut dyn FnMut() -> Result<(), String>),
     });
     (result, ran.into_inner())
+}
+
+/// A copy whose release was withdrawn goes back with nothing to put back, as the person agreed:
+/// a failure says the app has to be installed again, never that something was put back.
+#[test]
+fn going_back_without_a_package_to_put_back_says_the_app_must_be_installed_again() {
+    let (result, ran) = downgrade_to(Ok(()), Ok(()), None);
+    assert_eq!((result, ran), (Ok(()), vec!["remove", "install chosen"]));
+    let (result, ran) = downgrade_to(Ok(()), Err("error 1603"), None);
+    assert_eq!(ran, ["remove", "install chosen"]);
+    let failed = result.unwrap_err();
+    assert!(
+        failed.error.contains("isn't published any more") && failed.error.contains("Install FilmCraft again from the launcher"),
+        "{}",
+        failed.error
+    );
+    assert_eq!(failed.put_back, PutBack::Not);
+    let (result, ran) = downgrade_to(Err(("error 1603", true)), Ok(()), None);
+    assert_eq!(ran, ["remove"]);
+    let failed = result.unwrap_err();
+    assert!(
+        failed.error.contains("couldn't be fully removed") && failed.error.contains("Install FilmCraft again from the launcher"),
+        "{}",
+        failed.error
+    );
+    assert_eq!(failed.put_back, PutBack::Not);
 }
 
 #[test]
@@ -114,7 +153,7 @@ fn the_session_exit_code_says_which_step_stopped_it() {
 
 #[test]
 fn each_outcome_tells_the_person_what_is_installed_now() {
-    let report = |e| report(e, "FilmCraft", "0.13.0", "0.14.0");
+    let report = |e| report(e, "FilmCraft", "0.13.0", "0.14.0", true);
     assert_eq!(report(Ended::Done), Ok(()));
     // A refused prompt is an ordinary cancel: nothing ran.
     assert_eq!(report(Ended::Declined), Err(Failed::without_put_back(CANCELLED.to_string())));
@@ -137,6 +176,12 @@ fn each_outcome_tells_the_person_what_is_installed_now() {
     let odd = report(Ended::Other(Some(5))).unwrap_err();
     assert!(odd.error.contains("Check which version of FilmCraft is installed"), "{}", odd.error);
     assert_eq!(odd.put_back, PutBack::Not);
+    // A session with nothing to put back never says a put-back was tried.
+    for ended in [Ended::NotPutBack { install: 1603, back: 4095 }, Ended::PartlyRemovedNotPutBack { removal: 1603, back: 4095 }] {
+        let lost = super::report(ended, "FilmCraft", "0.13.0", "0.14.0", false).unwrap_err();
+        assert!(lost.error.contains("isn't published any more") && !lost.error.contains("failed too"), "{}", lost.error);
+        assert_eq!(lost.put_back, PutBack::Not);
+    }
 }
 
 /// Once the removal step removed every registration it covers, the checked previous package goes
@@ -274,16 +319,18 @@ mod powershell {
     /// Runs the script with removal, install and put-back steps exiting with these codes, and
     /// returns how it ended and which steps ran.
     fn session(remove: i32, chosen: i32, back: i32) -> (Ended, Vec<&'static str>) {
-        sessions(&[remove], chosen, back)
+        sessions(&[remove], chosen, Some(back))
     }
 
-    /// [`session`] for an app registered once per code in `removals`.
-    fn sessions(removals: &[i32], chosen: i32, back: i32) -> (Ended, Vec<&'static str>) {
+    /// [`session`] for an app registered once per code in `removals`, with no put-back step when
+    /// `back` is `None`.
+    fn sessions(removals: &[i32], chosen: i32, back: Option<i32>) -> (Ended, Vec<&'static str>) {
         let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let dir = tempfile::tempdir().unwrap();
         let names = ["remove", "remove2"];
         let removals: Vec<String> = removals.iter().zip(names).map(|(code, name)| step(dir.path(), name, *code)).collect();
-        let script = script(cmd().to_str().unwrap(), &removals, &step(dir.path(), "chosen", chosen), &step(dir.path(), "back", back));
+        let back = back.map(|back| step(dir.path(), "back", back));
+        let script = script(cmd().to_str().unwrap(), &removals, &step(dir.path(), "chosen", chosen), back.as_deref());
         let root = std::env::var_os("SystemRoot").unwrap();
         let powershell = Path::new(&root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
         let status = std::process::Command::new(powershell)
@@ -313,14 +360,24 @@ mod powershell {
 
     #[test]
     fn a_second_removal_that_fails_puts_the_previous_version_back_without_installing() {
-        assert_eq!(sessions(&[0, 1603], 0, 0), (Ended::PartlyRemovedPutBack(1603), vec!["remove", "remove2", "back"]));
-        assert_eq!(sessions(&[0, 1603], 0, 1638), (Ended::PartlyRemovedNotPutBack { removal: 1603, back: 1638 }, vec!["remove", "remove2", "back"]));
+        assert_eq!(sessions(&[0, 1603], 0, Some(0)), (Ended::PartlyRemovedPutBack(1603), vec!["remove", "remove2", "back"]));
+        assert_eq!(
+            sessions(&[0, 1603], 0, Some(1638)),
+            (Ended::PartlyRemovedNotPutBack { removal: 1603, back: 1638 }, vec!["remove", "remove2", "back"])
+        );
         // The first removal failing still changes nothing.
-        assert_eq!(sessions(&[1603, 0], 0, 0), (Ended::RemovalFailed(1603), vec!["remove"]));
+        assert_eq!(sessions(&[1603, 0], 0, Some(0)), (Ended::RemovalFailed(1603), vec!["remove"]));
     }
 
     #[test]
     fn when_the_put_back_fails_too_both_codes_come_back() {
         assert_eq!(session(0, 1603, 1638), (Ended::NotPutBack { install: 1603, back: 1638 }, vec!["remove", "chosen", "back"]));
+    }
+    /// With nothing published to put back, a failure ends the session without running any put-back.
+    #[test]
+    fn with_nothing_to_put_back_a_failure_ends_without_a_put_back_step() {
+        assert_eq!(sessions(&[0], 0, None), (Ended::Done, vec!["remove", "chosen"]));
+        assert_eq!(sessions(&[0], 1603, None), (Ended::NotPutBack { install: 1603, back: 4095 }, vec!["remove", "chosen"]));
+        assert_eq!(sessions(&[0, 1603], 0, None), (Ended::PartlyRemovedNotPutBack { removal: 1603, back: 4095 }, vec!["remove", "remove2"]));
     }
 }

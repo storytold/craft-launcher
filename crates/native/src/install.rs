@@ -88,6 +88,9 @@ pub enum Downgrade<'a> {
     /// The installed copy stays until the older one is in place (see [`keeps_old_copy`]). No
     /// older package is needed.
     KeepOldCopy,
+    /// A Windows Installer copy whose release isn't published any more: nothing can be put back
+    /// if the downgrade fails, and the person agreed to go back anyway.
+    WithoutWayBack,
 }
 
 /// A failed Windows Installer downgrade that put the previous package back: the product code of
@@ -132,7 +135,9 @@ pub fn keeps_old_copy(kind: PackageKind, existing: Option<&Installed>, previous:
 fn downgrade_is_safe(downgrade: Option<Downgrade<'_>>, kind: PackageKind, existing: Option<&Installed>, previous: Option<&Record>) -> bool {
     match downgrade {
         None => true,
-        Some(Downgrade::Reinstall { .. }) => kind == PackageKind::Msi && existing.is_some_and(|inst| inst.source == InstallSource::Msi),
+        Some(Downgrade::Reinstall { .. } | Downgrade::WithoutWayBack) => {
+            kind == PackageKind::Msi && existing.is_some_and(|inst| inst.source == InstallSource::Msi)
+        }
         Some(Downgrade::KeepOldCopy) => keeps_old_copy(kind, existing, previous),
     }
 }
@@ -310,7 +315,7 @@ fn install_at_with_profile(
                 let (file, sha256) = download(previous, asset, job)?;
                 Some((file, sha256, previous.version_label()))
             }
-            Some(Downgrade::KeepOldCopy) | None => None,
+            Some(Downgrade::KeepOldCopy | Downgrade::WithoutWayBack) | None => None,
         };
         // The checksum is kept for the Windows all-users route, which checks the held package again.
         let (file, sha256) = download(release, asset, job)?;
@@ -425,17 +430,27 @@ fn install_at_with_profile(
             // An update lands in the same Windows Installer context as the copy being replaced:
             // per-machine needs elevation, per-user must not duplicate itself per-machine. A
             // fresh install passes no context and takes the package's own default.
-            let failure = match &rollback {
-                Some((previous, previous_sha256, previous_version)) => windows::downgrade_msi(
+            let installed = existing.and_then(|inst| inst.version.as_ref()).map(ToString::to_string).unwrap_or_default();
+            let failure = match (&rollback, job.downgrade) {
+                (Some((previous, previous_sha256, previous_version)), _) => windows::downgrade_msi(
                     app,
                     windows::Package { file: &file, sha256: &sha256, version: &version },
-                    windows::Package { file: previous, sha256: previous_sha256, version: previous_version },
+                    windows::Restore::Package(windows::Package { file: previous, sha256: previous_sha256, version: previous_version }),
                     destination.as_deref(),
                     msi_scope,
                     job.stop,
                     &mut *job.phase,
                 ),
-                None => windows::run_msi(
+                (None, Some(Downgrade::WithoutWayBack)) => windows::downgrade_msi(
+                    app,
+                    windows::Package { file: &file, sha256: &sha256, version: &version },
+                    windows::Restore::Nothing { installed: &installed },
+                    destination.as_deref(),
+                    msi_scope,
+                    job.stop,
+                    &mut *job.phase,
+                ),
+                (None, _) => windows::run_msi(
                     app,
                     windows::Package { file: &file, sha256: &sha256, version: &version },
                     destination.as_deref(),
@@ -926,7 +941,7 @@ fn download_turn(app: &CraftApp, asset: &Asset, job: &mut Job<'_>) -> Result<Opt
     let here = |asset: &Asset| crate::http::finished(&download_path(job.paths, asset), asset.size);
     let put_back_here = match job.downgrade {
         Some(Downgrade::Reinstall { asset, .. }) => here(asset),
-        Some(Downgrade::KeepOldCopy) | None => true,
+        Some(Downgrade::KeepOldCopy | Downgrade::WithoutWayBack) | None => true,
     };
     let place = job.place.take();
     if here(asset) && put_back_here {
@@ -2666,15 +2681,41 @@ pub mod windows {
         pub version: &'a str,
     }
 
+    /// What a downgrade puts back if the chosen version doesn't go in.
+    pub(super) enum Restore<'a> {
+        /// The installed version's package (or the pre-release the person agreed to).
+        Package(Package<'a>),
+        /// Nothing: the `installed` version isn't published any more, and the person agreed to go
+        /// back without a way back.
+        Nothing { installed: &'a str },
+    }
+
+    impl Restore<'_> {
+        /// The version the messages name as the one installed before.
+        fn version(&self) -> &str {
+            match self {
+                Self::Package(package) => package.version,
+                Self::Nothing { installed } => installed,
+            }
+        }
+
+        fn package(&self) -> Option<&Package<'_>> {
+            match self {
+                Self::Package(package) => Some(package),
+                Self::Nothing { .. } => None,
+            }
+        }
+    }
+
     /// Goes back to `chosen` from a newer installed copy, which the app packages won't install
     /// over: removes it, installs `chosen` in the same folder and context, and puts `previous`
-    /// back if that does not finish (see [`msi_downgrade`]). An all-users copy does all three
-    /// under one permission prompt, or not at all; a per-user copy needs none, and runs them one
-    /// by one in a single turn of the installer queue.
+    /// back if that does not finish and there is a package for it (see [`msi_downgrade`]). An
+    /// all-users copy does all three under one permission prompt, or not at all; a per-user copy
+    /// needs none, and runs them one by one in a single turn of the installer queue.
     pub(super) fn downgrade_msi(
         app: &CraftApp,
         chosen: Package<'_>,
-        previous: Package<'_>,
+        previous: Restore<'_>,
         destination: Option<&Path>,
         scope: Option<MsiScope>,
         stop: &Stop,
@@ -2684,7 +2725,7 @@ pub mod windows {
         // removal step removes, so a registration that appears afterwards is never removed behind
         // the listing's back.
         let installs = crate::detect::windows::msi_installs(app);
-        let previous_numbers = super::version::parse(previous.version);
+        let previous_numbers = super::version::parse(previous.version());
         if scope == Some(MsiScope::PerMachine) {
             let mut elevated = None;
             let started = in_turn(stop, phase, JobPhase::Installing, || {
@@ -2696,7 +2737,7 @@ pub mod windows {
             }
             // Separate prompts are no fallback: refusing a later one would leave no app at all.
             return match elevated {
-                Some(ended) => msi_downgrade::report(ended, app.name, chosen.version, previous.version)
+                Some(ended) => msi_downgrade::report(ended, app.name, chosen.version, previous.version(), previous.package().is_some())
                     .map_err(|failed| reported(app, failed, previous_numbers.as_ref())),
                 None => Err(super::Failure { error: msi_downgrade::no_session(app.name, chosen.version), put_back: None }),
             };
@@ -2706,13 +2747,14 @@ pub mod windows {
         // carries a message out, so what the installer reported is kept beside it.
         let mut failed = None;
         let started = in_turn(stop, phase, JobPhase::Installing, || {
+            let mut reinstall = previous.package().map(|previous| move || run_direct(previous.file, destination, scope));
             msi_downgrade::run(msi_downgrade::Steps {
                 app: app.name,
                 chosen: chosen.version,
-                previous: previous.version,
+                previous: previous.version(),
                 remove: &mut || remove_listed(app, &installs),
                 install_chosen: &mut || run_direct(chosen.file, destination, scope),
-                reinstall_previous: &mut || run_direct(previous.file, destination, scope),
+                reinstall_previous: reinstall.as_mut().map(|r| r as &mut dyn FnMut() -> Result<(), String>),
             })
             .map_err(|stopped| {
                 let message = stopped.error.clone();
@@ -2742,18 +2784,21 @@ pub mod windows {
         super::Failure { error: failed.error, put_back }
     }
 
-    /// The one-prompt route: both packages held unchanged and checked again, then one elevated
+    /// The one-prompt route: the packages held unchanged and checked again, then one elevated
     /// session removes, installs and if needed puts back. `installs` is the downgrade's one listing,
     /// which is what the session removes. `None` when that session can't start.
     fn downgrade_elevated(
         app: &CraftApp,
         chosen: &Package<'_>,
-        previous: &Package<'_>,
+        previous: &Restore<'_>,
         destination: Option<&Path>,
         scope: Option<MsiScope>,
         installs: &[crate::detect::windows::MsiInstall],
     ) -> Result<Option<msi_downgrade::Ended>, String> {
-        let _held = (msi_batch::hold(chosen.file, chosen.sha256)?, msi_batch::hold(previous.file, previous.sha256)?);
+        let _held = (
+            msi_batch::hold(chosen.file, chosen.sha256)?,
+            previous.package().map(|previous| msi_batch::hold(previous.file, previous.sha256)).transpose()?,
+        );
         if installs.is_empty() {
             return Err(format!("{} isn't registered with the Windows Installer", app.name));
         }
@@ -2762,7 +2807,7 @@ pub mod windows {
             msi_batch::text(&msiexec())?,
             &removals,
             &msi_batch::line(chosen.file, destination, scope)?,
-            &msi_batch::line(previous.file, destination, scope)?,
+            previous.package().map(|previous| msi_batch::line(previous.file, destination, scope)).transpose()?.as_deref(),
         );
         let root =
             std::env::var_os("SystemRoot").map(PathBuf::from).filter(|root| root.is_absolute()).ok_or("SystemRoot is not set to an absolute path")?;
