@@ -2407,7 +2407,7 @@ fn run_move(
     Ok(if moved.left_behind == 0 {
         format!("{} was moved to {place}", app.name)
     } else {
-        format!("{} was moved to {place}. Some files of the old copy could not be removed.", app.name)
+        format!("{} was moved to {place}. Some files of the old copy were left in the old folder.", app.name)
     })
 }
 

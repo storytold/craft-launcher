@@ -95,7 +95,8 @@ pub fn shown(path: &Path) -> String {
 pub struct Moved {
     /// The record of the copy in its new place (already committed).
     pub record: Record,
-    /// Files of the old copy that could not be removed. The app runs from the new place.
+    /// Files of the old copy that stayed: not removable, or written after they were copied. The
+    /// app runs from the new place.
     pub left_behind: usize,
 }
 
@@ -201,7 +202,15 @@ impl Written {
 }
 
 #[cfg(windows)]
-fn copy_tree(root: &Path, to: &Path, folders: &[PathBuf], files: &[PathBuf], stop: &Stop, written: &mut Written) -> Result<(), String> {
+fn copy_tree(
+    root: &Path,
+    to: &Path,
+    folders: &[PathBuf],
+    files: &[PathBuf],
+    stop: &Stop,
+    written: &mut Written,
+    copied: &mut Vec<Option<Stamp>>,
+) -> Result<(), String> {
     let failed = |what: &Path, e: std::io::Error| format!("couldn't write {} ({e})", what.display());
     // Only `create_dir` succeeding makes a folder this move's own.
     for folder in std::iter::once(to.to_path_buf()).chain(folders.iter().map(|folder| to.join(folder))) {
@@ -212,6 +221,8 @@ fn copy_tree(root: &Path, to: &Path, folders: &[PathBuf], files: &[PathBuf], sto
         stop.check().map_err(|_| STOPPED.to_string())?;
         let target = to.join(file);
         let mut input = std::fs::File::open(root.join(file)).map_err(|e| format!("couldn't read {} ({e})", root.join(file).display()))?;
+        // Taken before the first byte is read, so a write during the copy shows as a change too.
+        copied.push(input.metadata().ok().and_then(|meta| stamp(&meta)));
         let mut output = std::fs::OpenOptions::new().write(true).create_new(true).open(&target).map_err(|e| failed(&target, e))?;
         written.files.push(target.clone());
         std::io::copy(&mut input, &mut output).map_err(|e| failed(&target, e))?;
@@ -219,11 +230,31 @@ fn copy_tree(root: &Path, to: &Path, folders: &[PathBuf], files: &[PathBuf], sto
     Ok(())
 }
 
-/// Removes the old copy: the listed files, then the folders they emptied. Returns how many files
-/// stayed. A file that arrived after the listing keeps its folder.
+/// A file's size and when it was last written: what tells a copied file from one written since.
 #[cfg(windows)]
-fn remove_listed(root: &Path, folders: &[PathBuf], files: &[PathBuf]) -> usize {
-    let left = files.iter().filter(|file| std::fs::remove_file(root.join(file)).is_err()).count();
+type Stamp = (u64, std::time::SystemTime);
+
+#[cfg(windows)]
+fn stamp(meta: &std::fs::Metadata) -> Option<Stamp> {
+    Some((meta.len(), meta.modified().ok()?))
+}
+
+/// Removes the old copy: the listed files, then the folders they emptied. Returns how many files
+/// stayed. A file that arrived after the listing keeps its folder. A file written after it was
+/// copied (`copied` holds each file's stamp at its copy) stays too: the old copy can still be
+/// started from a shortcut during the move, and what the app saved then exists nowhere else.
+#[cfg(windows)]
+fn remove_listed(root: &Path, folders: &[PathBuf], files: &[PathBuf], copied: &[Option<Stamp>]) -> usize {
+    let unchanged =
+        |path: &Path, at_copy: &Option<Stamp>| at_copy.is_some() && std::fs::symlink_metadata(path).ok().and_then(|meta| stamp(&meta)) == *at_copy;
+    let left = files
+        .iter()
+        .zip(copied)
+        .filter(|(file, at_copy)| {
+            let path = root.join(file);
+            !unchanged(&path, at_copy) || std::fs::remove_file(path).is_err()
+        })
+        .count();
     for folder in folders.iter().rev() {
         let _ = std::fs::remove_dir(root.join(folder));
     }
@@ -263,15 +294,15 @@ pub(crate) fn move_portable(
         return Err("There isn't enough free space on that disk.".into());
     }
     let moved = rebased(record, root, &to)?;
-    let mut written = Written::default();
-    let switched = copy_tree(root, &to, &folders, &files, stop, &mut written)
+    let (mut written, mut copied) = (Written::default(), Vec::with_capacity(files.len()));
+    let switched = copy_tree(root, &to, &folders, &files, stop, &mut written, &mut copied)
         .and_then(|()| stop.check().map_err(|_| STOPPED.to_string()))
         .and_then(|()| commit(&moved));
     if let Err(error) = switched {
         written.undo();
         return Err(error);
     }
-    Ok(Moved { record: moved, left_behind: remove_listed(root, &folders, &files) })
+    Ok(Moved { record: moved, left_behind: remove_listed(root, &folders, &files, &copied) })
 }
 
 /// Moves a one-file app (an AppImage) into `new_dir`. `integrate(new, old)` writes the menu
@@ -435,6 +466,21 @@ mod tests {
             assert_eq!(updated.path, moved.record.path);
             crate::portable::remove(app, &updated).unwrap();
             assert!(!updated.path.exists());
+        }
+
+        #[test]
+        fn a_file_the_old_copy_wrote_during_the_move_is_not_removed() {
+            let (f, app) = fixture();
+            let old_settings = f.paths.apps().join("photocraft").join("data").join("deep").join("settings.json");
+            // The old copy, started from a shortcut, saves between the copy and the removal.
+            let moved = move_portable(app, &f.record, &f.picked, &Stop::default(), &mut |_| {
+                std::fs::write(&old_settings, b"personal, and changed since").map_err(|e| e.to_string())
+            })
+            .unwrap();
+            assert_eq!(moved.left_behind, 1);
+            assert_eq!(std::fs::read(&old_settings).unwrap(), b"personal, and changed since", "the newer file is still there");
+            assert!(!f.record.path.exists(), "the unchanged files are gone");
+            assert!(moved.record.path.exists());
         }
 
         #[test]
