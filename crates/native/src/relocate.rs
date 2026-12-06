@@ -87,11 +87,13 @@ pub fn shown(path: &Path) -> String {
     path.display().to_string()
 }
 
-/// Whether `folder` is `other` or a folder inside it, also when one of them is reached through a
-/// link.
+/// Whether `folder` is `other` or a folder inside it. Where both are there, links and `..` are
+/// followed first; a folder that is not there yet is told by its name alone.
 pub fn within(folder: &Path, other: &Path) -> bool {
-    let real = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    folder.starts_with(other) || real(folder).starts_with(real(other))
+    match (std::fs::canonicalize(folder), std::fs::canonicalize(other)) {
+        (Ok(folder), Ok(other)) => folder.starts_with(other),
+        _ => folder.starts_with(other),
+    }
 }
 
 /// What a finished move left.
@@ -405,7 +407,9 @@ mod tests {
         for inside in [downloads.clone(), downloads.join("deep"), downloads.join("not there yet")] {
             assert!(within(&inside, &downloads), "{}", inside.display());
         }
-        for outside in [root.path().to_path_buf(), root.path().join("downloads beside")] {
+        let beside = root.path().join("downloads beside");
+        std::fs::create_dir(&beside).unwrap();
+        for outside in [root.path().to_path_buf(), beside, downloads.join("..").join("downloads beside")] {
             assert!(!within(&outside, &downloads), "{}", outside.display());
         }
     }
