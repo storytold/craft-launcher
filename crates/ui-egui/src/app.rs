@@ -340,6 +340,9 @@ pub struct LauncherUi {
     /// What happened to each app's shortcuts the last time its custom icon was put on them.
     /// An app that is missing here is still to do (see `sync_app_shortcuts`).
     pub(crate) shortcut_icons: std::collections::HashMap<&'static str, crate::ShortcutIcon>,
+    /// Apps whose Reset could not put every shortcut back. Until Reset works or a new icon is
+    /// chosen, their entry in `shortcut_icons` stays, so nothing puts the icon back.
+    pub(crate) shortcut_resets_unfinished: std::collections::HashSet<&'static str>,
     /// The CJK language whose system font is installed, if any.
     /// Set when such a language comes into use, then kept for the session.
     pub(crate) cjk_font: Option<crate::i18n::Lang>,
@@ -499,6 +502,7 @@ impl LauncherUi {
             fonts_ready: false,
             custom_icons_loaded: false,
             shortcut_icons: std::collections::HashMap::new(),
+            shortcut_resets_unfinished: std::collections::HashSet::new(),
             cjk_font,
             sent_options: None,
             sent_order: Vec::new(),
@@ -1011,9 +1015,9 @@ impl LauncherUi {
                 }
                 // The app is somewhere else (a move, or another copy): its shortcuts may have been
                 // made again without the custom icon, so `sync_app_shortcuts` looks at it again.
-                // Not after a failure: a Reset that could not finish must not have the icon put
-                // back on the shortcuts it did restore.
-                if moved && self.shortcut_icons.get(app.as_str()) != Some(&crate::ShortcutIcon::Failed) {
+                // Not while a Reset is unfinished: the icon must not go back on the shortcuts it
+                // did restore.
+                if moved && !self.shortcut_resets_unfinished.contains(app.as_str()) {
                     self.shortcut_icons.remove(app.as_str());
                 }
                 true
@@ -1965,10 +1969,15 @@ mod tests {
         assert!(launcher.shortcut_icons.contains_key(id), "the same place again changes nothing");
         launcher.handle(found("/apps/new/photocraft"));
         assert!(!launcher.shortcut_icons.contains_key(id), "after a move the row no longer says its shortcuts are updated");
-        // A Reset that failed part way is remembered over a move, so the icon is not put back.
+        // An icon that could not be put on is tried again in the new place.
         launcher.shortcut_icons.insert(id, crate::ShortcutIcon::Failed);
         launcher.handle(found("/apps/old/photocraft"));
-        assert_eq!(launcher.shortcut_icons.get(id), Some(&crate::ShortcutIcon::Failed));
+        assert!(!launcher.shortcut_icons.contains_key(id));
+        // A Reset that failed part way is remembered over a move, so the icon is not put back.
+        launcher.shortcut_icons.insert(id, crate::ShortcutIcon::Failed);
+        launcher.shortcut_resets_unfinished.insert(id);
+        launcher.handle(found("/apps/new/photocraft"));
+        assert!(launcher.shortcut_icons.contains_key(id));
     }
 
     #[test]
