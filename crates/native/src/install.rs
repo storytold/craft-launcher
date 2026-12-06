@@ -1994,6 +1994,8 @@ mod tree {
                 directories.push(entry);
             } else if kind.is_file() {
                 entry.unpack_in(staging).map_err(|e| format!("couldn't unpack archive entry ({e})"))?;
+            } else if kind.is_pax_global_extensions() {
+                // Archive-wide metadata (`git archive` writes the commit here); nothing to unpack.
             } else {
                 // Symlinks and hardlinks could redirect a later write outside the staging folder,
                 // and device/FIFO entries have no place in an app package (audit: launcher #3).
@@ -3188,6 +3190,33 @@ mod tests {
             b.into_inner().unwrap().finish().unwrap();
         }
         assert!(tree::unpack(app, &file, &dir.path().join("staging")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tree_unpack_skips_a_global_pax_header() {
+        let app = CraftApp::by_id("wordcraft").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("pax.tar.gz");
+        {
+            let enc = flate2::write::GzEncoder::new(std::fs::File::create(&file).unwrap(), flate2::Compression::default());
+            let mut b = tar::Builder::new(enc);
+            let record = b"19 comment=abcdefg\n";
+            let mut h = tar::Header::new_ustar();
+            h.set_entry_type(tar::EntryType::XGlobalHeader);
+            h.set_size(record.len() as u64);
+            h.set_mode(0o644);
+            h.set_cksum();
+            b.append_data(&mut h, "pax_global_header", &record[..]).unwrap();
+            let mut h = tar::Header::new_gnu();
+            h.set_size(2);
+            h.set_mode(0o755);
+            h.set_cksum();
+            b.append_data(&mut h, "wordcraft-0.3.0-freebsd-x86_64/bin/wordcraft", &b"hi"[..]).unwrap();
+            b.into_inner().unwrap().finish().unwrap();
+        }
+        let root = tree::unpack(app, &file, &dir.path().join("staging")).unwrap();
+        assert!(root.join("bin/wordcraft").is_file());
     }
 
     #[cfg(unix)]
