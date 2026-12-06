@@ -167,7 +167,21 @@ fn chosen_downloads(choice: &std::path::Path) -> Option<PathBuf> {
 /// Whether `path` itself is a link (a symbolic link, or a Windows junction). The cache is cleared
 /// and aged out by the launcher, which must never happen to the folder a link points at.
 fn is_link(path: &std::path::Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|meta| crate::portable::linked(&meta))
+    std::fs::symlink_metadata(path).is_ok_and(|meta| linked(&meta))
+}
+
+/// Whether `meta`, read without following, is a link: a symbolic link anywhere, and on Windows
+/// any reparse point, which covers a junction too.
+pub(crate) fn linked(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
+    }
 }
 
 /// Writes `bytes` to `path` via a temporary file and a rename, so a crash never leaves half a file.
