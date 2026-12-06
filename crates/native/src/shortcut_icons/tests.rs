@@ -199,6 +199,41 @@ mod windows {
     }
 
     #[test]
+    fn a_moved_apps_launcher_made_shortcut_follows_it_and_others_stay() {
+        let (f, app) = fixture();
+        let (own, _) = f.folders();
+        let moved = f.exe.parent().unwrap().with_file_name("moved").join("photocraft.exe");
+        std::fs::create_dir_all(moved.parent().unwrap()).unwrap();
+        std::fs::write(&moved, b"MZ").unwrap();
+        crate::process::create_desktop_shortcut_in(&f.desktop, app.name, &f.exe).unwrap();
+        // The record's spelling of the two places, as the move passes them.
+        let (old, new) = (std::fs::canonicalize(&f.exe).unwrap(), std::fs::canonicalize(&moved).unwrap());
+
+        assert_eq!(retarget_in(&own, app, &old, &new, &f.backups), 1);
+        let bytes = std::fs::read(f.shortcut()).unwrap();
+        assert!(rewritable(&bytes, dunce::simplified(&new)) && !rewritable(&bytes, dunce::simplified(&old)));
+        assert_eq!(retarget_in(&own, app, &old, &new, &f.backups), 0, "a shortcut that opens something else is not ours to write");
+        assert_eq!(std::fs::read(f.shortcut()).unwrap(), bytes);
+
+        // A folder with a letter outside ASCII: the writer stores that name another way, and the
+        // shortcut it makes must still be known as the launcher's at the next move.
+        let far = moved.parent().unwrap().with_file_name("Zoë").join("photocraft.exe");
+        std::fs::create_dir_all(far.parent().unwrap()).unwrap();
+        std::fs::write(&far, b"MZ").unwrap();
+        let far = std::fs::canonicalize(&far).unwrap();
+        assert_eq!(retarget_in(&own, app, &new, &far, &f.backups), 1);
+        assert!(rewritable(&std::fs::read(f.shortcut()).unwrap(), dunce::simplified(&far)));
+        assert_eq!(retarget_in(&own, app, &far, &new, &f.backups), 1, "a shortcut into that folder follows the app out of it again");
+        assert_eq!(std::fs::read(f.shortcut()).unwrap(), bytes);
+
+        // A shortcut the person set up would lose its properties if it were made again.
+        let theirs = f.customized("--safe-mode");
+        std::fs::write(f.shortcut(), &theirs).unwrap();
+        assert_eq!(retarget_in(&own, app, &std::fs::canonicalize(&f.exe).unwrap(), &new, &f.backups), 0);
+        assert_eq!(std::fs::read(f.shortcut()).unwrap(), theirs);
+    }
+
+    #[test]
     fn shared_and_foreign_shortcuts_are_left_alone() {
         let (f, app) = fixture();
         let (own, shared) = f.folders();

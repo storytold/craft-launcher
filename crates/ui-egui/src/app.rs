@@ -125,6 +125,11 @@ pub trait Host {
     fn clear_download_cache(&mut self) -> Result<(), String> {
         Err("not supported here".into())
     }
+    /// Starts moving the downloads into a folder of the launcher's own inside `parent`, or back
+    /// to the default folder for `None`. The result arrives in [`Self::storage`].
+    fn move_download_cache(&mut self, _parent: Option<&str>) -> Result<(), String> {
+        Err("not supported here".into())
+    }
     /// Shows the downloads cache or the install folder (`apps_folder`) in the file manager.
     fn open_storage_folder(&mut self, _folder: crate::StorageFolder, _apps_folder: Option<&str>) -> Result<(), String> {
         Err("not supported here".into())
@@ -335,6 +340,9 @@ pub struct LauncherUi {
     /// What happened to each app's shortcuts the last time its custom icon was put on them.
     /// An app that is missing here is still to do (see `sync_app_shortcuts`).
     pub(crate) shortcut_icons: std::collections::HashMap<&'static str, crate::ShortcutIcon>,
+    /// Apps whose Reset could not put every shortcut back. Until Reset works or a new icon is
+    /// chosen, their entry in `shortcut_icons` stays, so nothing puts the icon back.
+    pub(crate) shortcut_resets_unfinished: std::collections::HashSet<&'static str>,
     /// The CJK language whose system font is installed, if any.
     /// Set when such a language comes into use, then kept for the session.
     pub(crate) cjk_font: Option<crate::i18n::Lang>,
@@ -494,6 +502,7 @@ impl LauncherUi {
             fonts_ready: false,
             custom_icons_loaded: false,
             shortcut_icons: std::collections::HashMap::new(),
+            shortcut_resets_unfinished: std::collections::HashSet::new(),
             cjk_font,
             sent_options: None,
             sent_order: Vec::new(),
@@ -991,9 +1000,19 @@ impl LauncherUi {
                 true
             }
             Event::Detected { app, installed } => {
+                let place = |copy: &Option<artcraft_launcher_core::Installed>| copy.as_ref().map(|copy| copy.location.clone());
+                let mut moved = false;
                 if let Some(e) = self.entry_mut(&app) {
+                    moved = e.detected && place(&e.installed) != place(&installed);
                     e.installed = installed;
                     e.detected = true;
+                }
+                // The app is somewhere else (a move, or another copy): its shortcuts may have been
+                // made again without the custom icon, so `sync_app_shortcuts` looks at it again.
+                // Not while a Reset is unfinished: the icon must not go back on the shortcuts it
+                // did restore.
+                if moved && !self.shortcut_resets_unfinished.contains(app.as_str()) {
+                    self.shortcut_icons.remove(app.as_str());
                 }
                 true
             }
@@ -1914,6 +1933,39 @@ mod tests {
         let ctx = egui::Context::default();
         crate::framework::install_headless(&ctx);
         (LauncherUi::new(&ctx, Box::new(backend), settings), sent, ctx)
+    }
+
+    #[test]
+    fn an_app_found_in_another_place_has_its_shortcut_icon_looked_at_again() {
+        let id = "photocraft";
+        let (mut launcher, _, _) = launcher();
+        let found = |location: &str| Event::Detected {
+            app: id.to_owned(),
+            installed: Some(artcraft_launcher_core::Installed {
+                version: None,
+                source: artcraft_launcher_core::InstallSource::Launcher,
+                location: location.into(),
+                package: None,
+                externally_managed: false,
+                origin: None,
+                installation: None,
+            }),
+        };
+        launcher.handle(found("/apps/old/photocraft"));
+        launcher.shortcut_icons.insert(id, crate::ShortcutIcon::Updated);
+        launcher.handle(found("/apps/old/photocraft"));
+        assert!(launcher.shortcut_icons.contains_key(id), "the same place again changes nothing");
+        launcher.handle(found("/apps/new/photocraft"));
+        assert!(!launcher.shortcut_icons.contains_key(id), "after a move the row no longer says its shortcuts are updated");
+        // An icon that could not be put on is tried again in the new place.
+        launcher.shortcut_icons.insert(id, crate::ShortcutIcon::Failed);
+        launcher.handle(found("/apps/old/photocraft"));
+        assert!(!launcher.shortcut_icons.contains_key(id));
+        // A Reset that failed part way is remembered over a move, so the icon is not put back.
+        launcher.shortcut_icons.insert(id, crate::ShortcutIcon::Failed);
+        launcher.shortcut_resets_unfinished.insert(id);
+        launcher.handle(found("/apps/new/photocraft"));
+        assert!(launcher.shortcut_icons.contains_key(id));
     }
 
     #[test]

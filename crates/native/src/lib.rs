@@ -12,6 +12,7 @@ mod agents_access;
 pub mod ai_connections;
 pub mod ai_models;
 pub mod backend;
+pub mod cache_gate;
 #[cfg(any(windows, test))]
 mod claude_desktop;
 pub mod desktop_entry;
@@ -51,6 +52,7 @@ pub mod portable;
 pub mod process;
 pub mod proxy;
 pub mod queue;
+pub mod relocate;
 pub mod screenshots;
 pub mod self_update;
 pub mod shortcut_icons;
