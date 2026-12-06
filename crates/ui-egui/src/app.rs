@@ -1011,7 +1011,9 @@ impl LauncherUi {
                 }
                 // The app is somewhere else (a move, or another copy): its shortcuts may have been
                 // made again without the custom icon, so `sync_app_shortcuts` looks at it again.
-                if moved {
+                // Not after a failure: a Reset that could not finish must not have the icon put
+                // back on the shortcuts it did restore.
+                if moved && self.shortcut_icons.get(app.as_str()) != Some(&crate::ShortcutIcon::Failed) {
                     self.shortcut_icons.remove(app.as_str());
                 }
                 true
@@ -1963,6 +1965,10 @@ mod tests {
         assert!(launcher.shortcut_icons.contains_key(id), "the same place again changes nothing");
         launcher.handle(found("/apps/new/photocraft"));
         assert!(!launcher.shortcut_icons.contains_key(id), "after a move the row no longer says its shortcuts are updated");
+        // A Reset that failed part way is remembered over a move, so the icon is not put back.
+        launcher.shortcut_icons.insert(id, crate::ShortcutIcon::Failed);
+        launcher.handle(found("/apps/old/photocraft"));
+        assert_eq!(launcher.shortcut_icons.get(id), Some(&crate::ShortcutIcon::Failed));
     }
 
     #[test]
