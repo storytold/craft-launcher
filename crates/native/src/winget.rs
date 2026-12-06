@@ -215,8 +215,9 @@ mod tests {
         let machine = commands("ArtCraft.FilmCraft", &Operation::Install, Scope::Machine).unwrap_or_default();
         let user = commands("ArtCraft.FilmCraft", &Operation::Upgrade, Scope::User).unwrap_or_default();
         let (machine, user) = (machine.concat(), user.concat());
-        assert_eq!(user.first().map(String::as_str), Some("upgrade"));
-        assert!(user.windows(2).any(|w| w == ["--scope", "user"]), "{user:?}");
+        let changed: Vec<_> = machine.iter().zip(&user).filter(|(m, u)| m != u).collect();
+        let (install, upgrade, m, u) = (&"install".to_owned(), &"upgrade".to_owned(), &"machine".to_owned(), &"user".to_owned());
+        assert_eq!(changed, [(install, upgrade), (m, u)], "{machine:?} {user:?}");
         assert_eq!(machine.len(), user.len());
     }
 
