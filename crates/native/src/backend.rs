@@ -3506,6 +3506,22 @@ impl Backend for NativeBackend {
         Ok(rx)
     }
 
+    fn saved_extension_catalog(&self) -> Option<artcraft_launcher_core::extensions::CatalogPage> {
+        crate::extension_cache::load(&crate::extension_cache::path(&self.paths))
+    }
+
+    fn save_extension_catalog(&self, catalog: &artcraft_launcher_core::extensions::CatalogPage) {
+        let Some(bytes) = crate::extension_cache::encode(catalog) else { return };
+        let saves = &crate::extension_cache::SAVES;
+        // One writer at a time, newest copy last: two threads could finish in either order.
+        if saves.submit(crate::extension_cache::path(&self.paths), bytes)
+            && std::thread::Builder::new().name("extension-cache".into()).spawn(|| saves.write_all()).is_err()
+        {
+            // A thread that cannot start only costs the copy; the next first page saves again.
+            saves.give_up();
+        }
+    }
+
     fn has_active_jobs(&self) -> bool {
         !self.shared.jobs.lock().unwrap_or_else(PoisonError::into_inner).is_empty()
     }

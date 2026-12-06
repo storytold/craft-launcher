@@ -20,6 +20,8 @@ mod app;
 mod back_to_top;
 mod bar;
 mod bell;
+mod boxes;
+mod buttons;
 mod card_order;
 mod card_parts;
 mod catalog_layout;
@@ -52,6 +54,7 @@ mod nightly;
 mod nightly_sort;
 mod notes;
 mod notes_inline;
+pub mod perf;
 pub mod settings;
 mod settings_advanced;
 mod settings_agents;
@@ -66,6 +69,7 @@ mod settings_general;
 mod settings_storage;
 mod settings_updates;
 mod sheet;
+mod table;
 pub mod theme;
 mod toggle;
 mod version_menu;
@@ -74,7 +78,7 @@ mod versions;
 mod views;
 mod widgets;
 
-pub use app::{Host, LauncherUi, Page, TitleBar};
+pub use app::{Drawn, Host, LauncherUi, Page, TitleBar};
 pub use i18n::{
     Lang, LangInfo, current, detect_system_lang_in_background, fmt, has, lang_from_tag, message, msg, set_current, set_system_locales, system_lang,
     t, t_id, tn, tr, tr_ctx, tr_id, trn,
