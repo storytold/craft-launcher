@@ -133,22 +133,20 @@ impl Platform {
     }
 
     pub fn label(self) -> String {
-        match self.os {
-            Os::MacOs => "macOS".into(),
-            os => format!("{} {}", os.label(), self.arch.label()),
-        }
+        format!("{} {}", self.os.label(), self.arch.label())
     }
 
     /// Asset platform tokens to try, best first. Windows on ARM and 64-bit Windows can fall back
-    /// to emulated builds; macOS prefers universal, then native builds. Apple silicon can fall
-    /// back to Intel builds, but Intel Macs cannot run ARM builds.
+    /// to emulated builds; macOS prefers native builds and falls back to universal builds for
+    /// older releases. Apple silicon can also fall back to Intel builds, but Intel Macs cannot
+    /// run ARM builds.
     fn tokens(self) -> &'static [&'static str] {
         match (self.os, self.arch) {
             (Os::Windows, Arch::X64) => &["windows-x64", "windows-x86"],
             (Os::Windows, Arch::X86) => &["windows-x86"],
             (Os::Windows, Arch::Arm64) => &["windows-arm64", "windows-x64", "windows-x86"],
-            (Os::MacOs, Arch::X64) => &["macos-universal", "macos-x86_64"],
-            (Os::MacOs, Arch::Arm64) => &["macos-universal", "macos-aarch64", "macos-arm64", "macos-x86_64"],
+            (Os::MacOs, Arch::X64) => &["macos-x86_64", "macos-universal"],
+            (Os::MacOs, Arch::Arm64) => &["macos-aarch64", "macos-arm64", "macos-universal", "macos-x86_64"],
             (Os::Linux, Arch::X64) => &["linux-x86_64"],
             (Os::Linux, Arch::Arm64) => &["linux-aarch64"],
             (Os::Linux, Arch::Riscv64) => &["linux-riscv64"],
@@ -303,16 +301,62 @@ mod tests {
     ];
 
     #[test]
-    fn macos_prefers_the_published_universal_build() {
-        // PhotoCraft v0.9.0's GitHub metadata, trimmed to its desktop DMG.
+    fn macos_prefers_native_builds_over_universal_and_keeps_fallback() {
+        // PhotoCraft v0.9.0's GitHub metadata ships only a universal DMG; both macOS arches fall back to it.
         let mut r = crate::release::parse_github_release(include_str!("../tests/fixtures/photocraft-release.json"), "storytold/photocraft").unwrap();
-        // Split builds must not outrank the published universal DMG, even when listed first.
-        r.assets.splice(0..0, release(&["photocraft-0.9.0-macos-arm64.dmg", "photocraft-0.9.0-macos-x86_64.dmg"]).assets);
         for arch in [Arch::X64, Arch::Arm64] {
             let (asset, kind) = pick_asset(&r, &["photocraft"], Platform { os: Os::MacOs, arch }, &[PackageKind::Dmg]).unwrap();
             assert_eq!(asset.name, "photocraft-0.9.0-macos-universal.dmg");
             assert_eq!(kind, PackageKind::Dmg);
         }
+
+        // Bridge release: native per-arch DMGs outrank universal even when universal is listed first.
+        r.assets.extend(release(&["photocraft-0.9.0-macos-aarch64.dmg", "photocraft-0.9.0-macos-x86_64.dmg"]).assets);
+        for (arch, expected) in [(Arch::Arm64, "photocraft-0.9.0-macos-aarch64.dmg"), (Arch::X64, "photocraft-0.9.0-macos-x86_64.dmg")] {
+            let (asset, kind) = pick_asset(&r, &["photocraft"], Platform { os: Os::MacOs, arch }, &[PackageKind::Dmg]).unwrap();
+            assert_eq!(asset.name, expected);
+            assert_eq!(kind, PackageKind::Dmg);
+        }
+
+        // Legacy macos-arm64 token also outranks universal on Apple Silicon while Intel falls back to universal.
+        let arm64_bridge = release(&["photocraft-0.9.0-macos-universal.dmg", "photocraft-0.9.0-macos-arm64.dmg"]);
+        assert_eq!(
+            pick_asset(&arm64_bridge, &["photocraft"], Platform { os: Os::MacOs, arch: Arch::Arm64 }, &[PackageKind::Dmg])
+                .map(|(a, _)| a.name.as_str()),
+            Some("photocraft-0.9.0-macos-arm64.dmg")
+        );
+        assert_eq!(
+            pick_asset(&arm64_bridge, &["photocraft"], Platform { os: Os::MacOs, arch: Arch::X64 }, &[PackageKind::Dmg])
+                .map(|(a, _)| a.name.as_str()),
+            Some("photocraft-0.9.0-macos-universal.dmg")
+        );
+
+        // macOS platform labels distinguish Apple Silicon from Intel.
+        assert_ne!(Platform { os: Os::MacOs, arch: Arch::Arm64 }.label(), Platform { os: Os::MacOs, arch: Arch::X64 }.label());
+        assert!(Platform { os: Os::MacOs, arch: Arch::Arm64 }.label().contains(Arch::Arm64.label()));
+        assert!(Platform { os: Os::MacOs, arch: Arch::X64 }.label().contains(Arch::X64.label()));
+    }
+
+    #[test]
+    fn artcraft_studio_prefers_per_arch_macos_dmgs_and_refuses_arm_on_intel() {
+        let pick = |names: &[&str], arch| {
+            let r = release(names);
+            pick_asset(&r, &["artcraft"], Platform { os: Os::MacOs, arch }, &[PackageKind::Dmg]).map(|(a, _)| a.name.clone())
+        };
+
+        // Bridge release with universal first: native per-arch DMGs win.
+        let bridge = &["ArtCraft_0.43.0_universal.dmg", "ArtCraft_0.43.0_aarch64.dmg", "ArtCraft_0.43.0_x64.dmg"];
+        assert_eq!(pick(bridge, Arch::Arm64).as_deref(), Some("ArtCraft_0.43.0_aarch64.dmg"));
+        assert_eq!(pick(bridge, Arch::X64).as_deref(), Some("ArtCraft_0.43.0_x64.dmg"));
+
+        // Per-arch only Studio release (post-universal).
+        let split = &["ArtCraft_0.43.0_aarch64.dmg", "ArtCraft_0.43.0_x64.dmg"];
+        assert_eq!(pick(split, Arch::Arm64).as_deref(), Some("ArtCraft_0.43.0_aarch64.dmg"));
+        assert_eq!(pick(split, Arch::X64).as_deref(), Some("ArtCraft_0.43.0_x64.dmg"));
+
+        // Intel never selects an aarch64-only Studio DMG.
+        assert_eq!(pick(&["ArtCraft_0.43.0_aarch64.dmg"], Arch::X64), None);
+        assert_eq!(pick(&["ArtCraft_0.43.0_aarch64.dmg"], Arch::Arm64).as_deref(), Some("ArtCraft_0.43.0_aarch64.dmg"));
     }
 
     #[test]
