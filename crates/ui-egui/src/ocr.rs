@@ -43,18 +43,32 @@ impl OcrTab {
                 Err(TryRecvError::Empty) => {}
             }
         }
+        // Every install that finished since the last pass is announced, failures included.
+        let mut results = Vec::new();
+        let mut failed = false;
         for (name, result) in done {
             self.installing.remove(name);
             let label = Pack::by_name(name).map_or(name, |p| p.label);
-            self.status = Some(match result {
-                Ok(()) => (fmt(tl!("Installed {pack}."), &[("pack", label)]), false),
-                Err(why) => (fmt(tl!("{pack} wasn't installed: {why}"), &[("pack", label), ("why", &why)]), true),
+            results.push(match result {
+                Ok(()) => fmt(tl!("Installed {pack}."), &[("pack", label)]),
+                Err(why) => {
+                    failed = true;
+                    fmt(tl!("{pack} wasn't installed: {why}"), &[("pack", label), ("why", &why)])
+                }
             });
             self.folder = None;
+        }
+        if !results.is_empty() {
+            self.status = Some((results.join(" "), failed));
         }
         if !self.installing.is_empty() {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
         }
+    }
+
+    /// The page is opening: read the folder again, since another Craft app may have changed it.
+    pub(crate) fn opened(&mut self) {
+        self.folder = None;
     }
 
     pub(crate) fn ui(&mut self, ui: &mut Ui, backend: &dyn Backend, ai_connections: bool) -> Option<OcrAction> {
@@ -94,7 +108,7 @@ impl OcrTab {
             }
             ui.add_space(12.0);
             for pack in PINNED {
-                self.pack_row(ui, backend, pack, folder.installed(pack.name), &t);
+                self.pack_row(ui, backend, pack, folder.state(pack), &t);
                 widgets::rule(ui, 1.0);
             }
             self.own_packs(ui, backend, &folder, &t);
@@ -117,15 +131,7 @@ impl OcrTab {
         action
     }
 
-    fn pack_row(
-        &mut self,
-        ui: &mut Ui,
-        backend: &dyn Backend,
-        pack: &'static Pack,
-        installed: Option<&artcraft_launcher_core::ocr::Installed>,
-        t: &Tokens,
-    ) {
-        let state = pack.state(installed);
+    fn pack_row(&mut self, ui: &mut Ui, backend: &dyn Backend, pack: &'static Pack, (state, skipped): (PackState, Option<&str>), t: &Tokens) {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.set_max_width((ui.available_width() - 200.0).max(160.0));
@@ -142,9 +148,10 @@ impl OcrTab {
                 );
                 ui.label(RichText::new(details).small().color(t.muted));
                 let state_text = match state {
-                    PackState::Available => tl!("Not installed"),
-                    PackState::Installed => tl!("Installed"),
-                    PackState::Different => tl!("Installed: a different version"),
+                    PackState::Available => tl!("Not installed").to_owned(),
+                    PackState::Installed => tl!("Installed").to_owned(),
+                    PackState::Different => tl!("Installed: a different version").to_owned(),
+                    PackState::Damaged => fmt(tl!("Apps skip this folder: {why}"), &[("why", skipped.unwrap_or_default())]),
                 };
                 ui.label(RichText::new(state_text).small().color(t.muted));
             });
@@ -159,7 +166,7 @@ impl OcrTab {
                 }
                 let (text, kind) = match state {
                     PackState::Available => (tl!("Install"), widgets::Kind::Primary),
-                    PackState::Different => (tl!("Replace"), widgets::Kind::Secondary),
+                    PackState::Different | PackState::Damaged => (tl!("Replace"), widgets::Kind::Secondary),
                     PackState::Installed => return,
                 };
                 let label = fmt(tl!("{action} {pack}"), &[("action", text), ("pack", pack.label)]);
@@ -244,11 +251,26 @@ mod tests {
     use artcraft_launcher_core::protocol::{Capabilities, Command, Event};
     use std::cell::RefCell;
 
+    /// An install's answer, kept until the test sends it.
+    type HeldReply = (std::sync::mpsc::SyncSender<Result<(), String>>, Result<(), String>);
+
     #[derive(Default)]
     struct Fake {
         folder: RefCell<Folder>,
         installs: RefCell<Vec<String>>,
         removes: RefCell<Vec<String>>,
+        /// The pack whose install fails.
+        failing: Option<&'static str>,
+        /// Installs answer only when the test calls `finish`, rather than at once.
+        held: Option<RefCell<Vec<HeldReply>>>,
+    }
+
+    impl Fake {
+        fn finish(&self) {
+            for (tx, result) in self.held.as_ref().map(|h| h.take()).unwrap_or_default() {
+                let _ = tx.send(result);
+            }
+        }
     }
 
     impl Backend for Fake {
@@ -258,7 +280,11 @@ mod tests {
         fn ocr_install(&self, name: &str) -> Result<InstallReply, String> {
             self.installs.borrow_mut().push(name.to_owned());
             let (tx, rx) = std::sync::mpsc::sync_channel(1);
-            let _ = tx.send(Ok(()));
+            let result = if self.failing == Some(name) { Err("the download stopped".to_owned()) } else { Ok(()) };
+            match &self.held {
+                Some(held) => held.borrow_mut().push((tx, result)),
+                None => drop(tx.send(result)),
+            }
             Ok(rx)
         }
         fn ocr_remove(&self, name: &str) -> Result<u64, String> {
@@ -326,5 +352,39 @@ mod tests {
         h.run();
         assert_eq!(h.state().1.removes.borrow().as_slice(), [pack.name]);
         assert!(h.query_by_label(&format!("Install {}", pack.label)).is_some(), "the removed pack is offered again");
+    }
+
+    #[test]
+    fn installs_that_finish_together_are_each_announced() {
+        use egui_kittest::kittest::Queryable;
+        let (fails, works) = (&PINNED[0], &PINNED[1]);
+        let mut h = harness(Fake { failing: Some(fails.name), held: Some(RefCell::default()), ..Fake::default() });
+        h.run();
+        // While installs run the spinners keep repainting, so the frames are stepped.
+        h.get_by_label(&format!("Install {}", fails.label)).click();
+        h.run_steps(2);
+        h.get_by_label(&format!("Install {}", works.label)).click();
+        h.run_steps(2);
+        assert_eq!(h.state().1.installs.borrow().len(), 2);
+        // Both answer before the page's next pass.
+        h.state().1.finish();
+        h.run();
+        assert!(h.query_by_label_contains(&format!("{} wasn't installed", fails.label)).is_some(), "the failure must not be lost");
+        assert!(h.query_by_label_contains(&format!("Installed {}.", works.label)).is_some(), "nor the success");
+    }
+
+    #[test]
+    fn a_pack_apps_skip_says_why_and_offers_replace_and_remove() {
+        use egui_kittest::kittest::Queryable;
+        let pack = PINNED[0];
+        let fake = Fake::default();
+        fake.folder.borrow_mut().packs.push(FolderPack { manifest: Err("text-detection.onnx is missing".to_owned()), ..installed(&pack) });
+        let mut h = harness(fake);
+        h.run();
+        assert!(h.query_by_label_contains("text-detection.onnx is missing").is_some(), "the row must say why apps skip it");
+        assert!(h.query_by_label(&format!("Remove {}", pack.label)).is_some());
+        h.get_by_label(&format!("Replace {}", pack.label)).click();
+        h.run();
+        assert_eq!(h.state().1.installs.borrow().as_slice(), [pack.name], "Replace repairs the folder");
     }
 }

@@ -37,7 +37,8 @@ pub struct Found {
 
 /// The pack folders in `dir`, sorted by folder name. A missing `dir` is an empty list. Hidden
 /// folders (staging and leftovers) and links are skipped; a folder without a manifest is an
-/// unfinished install and is skipped too.
+/// unfinished install and is skipped too. A folder that can't be read, or whose manifest lists a
+/// file that isn't there, is listed with the reason apps skip it, never left out.
 pub fn list(dir: &Path) -> Result<Vec<Found>, String> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -45,19 +46,25 @@ pub fn list(dir: &Path) -> Result<Vec<Found>, String> {
         Err(e) => return Err(format!("couldn't read {} ({e})", dir.display())),
     };
     let mut found = Vec::new();
-    for entry in entries.flatten().take(MAX_PACKS.saturating_mul(4)) {
+    for entry in entries.take(MAX_PACKS.saturating_mul(4)) {
+        // An entry without a name could be any pack, so the whole listing is refused.
+        let entry = entry.map_err(|e| format!("couldn't read {} ({e})", dir.display()))?;
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
-        if name.starts_with('.') || !entry.file_type().is_ok_and(|t| t.is_dir()) {
+        if name.starts_with('.') {
             continue;
         }
         let folder = entry.path();
-        let manifest_path = folder.join(MANIFEST_FILE);
-        if !std::fs::symlink_metadata(&manifest_path).is_ok_and(|m| m.is_file()) {
-            continue;
-        }
-        let manifest = read_manifest(&manifest_path)
-            .and_then(|m| if m.name == name { Ok(m) } else { Err(format!("the manifest names {:?}, not its folder {name:?}", m.name)) });
+        let manifest = match entry.file_type() {
+            Ok(kind) if !kind.is_dir() => continue,
+            Ok(_) => match std::fs::symlink_metadata(folder.join(MANIFEST_FILE)) {
+                Ok(meta) if meta.is_file() => read_pack(&folder, name),
+                Ok(_) => Err(format!("{MANIFEST_FILE} is not a plain file")),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => Err(format!("couldn't read {} ({e})", folder.display())),
+            },
+            Err(e) => Err(format!("couldn't read {} ({e})", folder.display())),
+        };
         found.push(Found { size: folder_size(&folder), folder, manifest });
         if found.len() >= MAX_PACKS {
             break;
@@ -65,6 +72,24 @@ pub fn list(dir: &Path) -> Result<Vec<Found>, String> {
     }
     found.sort_by(|a, b| a.folder.cmp(&b.folder));
     Ok(found)
+}
+
+/// The manifest of the pack folder `name`, once it names that folder and every file it lists is
+/// there. Contents aren't hashed here: apps check them before reading, and the listing stays quick.
+fn read_pack(folder: &Path, name: &str) -> Result<Installed, String> {
+    let manifest = read_manifest(&folder.join(MANIFEST_FILE))?;
+    if manifest.name != name {
+        return Err(format!("the manifest names {:?}, not its folder {name:?}", manifest.name));
+    }
+    for (path, _) in &manifest.files {
+        match std::fs::symlink_metadata(folder.join(path)) {
+            Ok(meta) if meta.is_file() => {}
+            Ok(_) => return Err(format!("{path} is not a plain file")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(format!("{path} is missing")),
+            Err(e) => return Err(format!("couldn't read {path} ({e})")),
+        }
+    }
+    Ok(manifest)
 }
 
 fn read_manifest(path: &Path) -> Result<Installed, String> {
@@ -115,8 +140,9 @@ pub fn install(dir: &Path, pack: &Pack, mut fetch: impl FnMut(&PackFile, &Path) 
         // Last: an app only offers a folder that has its manifest.
         std::fs::write(staging.join(MANIFEST_FILE), pack.manifest()).map_err(|e| format!("couldn't write the manifest ({e})"))?;
         let target = dir.join(pack.name);
-        let old = dir.join(format!(".{}.old", pack.name));
-        remove_tree(&old)?;
+        // A name nothing has, so an earlier copy that couldn't be deleted (a file another app
+        // still has open, or something that isn't a folder) never blocks a replace.
+        let old = unused_path(dir, &format!(".{}.old", pack.name));
         if target.exists() {
             std::fs::rename(&target, &old).map_err(|e| format!("couldn't move the installed {} aside ({e})", pack.name))?;
         }
@@ -125,12 +151,48 @@ pub fn install(dir: &Path, pack: &Pack, mut fetch: impl FnMut(&PackFile, &Path) 
             let _ = std::fs::rename(&old, &target);
             return Err(format!("couldn't move {} into place ({e})", pack.name));
         }
-        remove_tree(&old)
+        Ok(())
     })();
-    if result.is_err() {
-        let _ = remove_tree(&staging);
+    match result {
+        // The new pack is in place. Deleting the old copies is tidying, not part of the install:
+        // what can't go now stays hidden, and the next install tries again.
+        Ok(()) => sweep_old_copies(dir, pack.name),
+        Err(_) => {
+            let _ = remove_tree(&staging);
+        }
     }
     result
+}
+
+/// `dir/base`, or `dir/base-1`, `dir/base-2`… when that is taken.
+fn unused_path(dir: &Path, base: &str) -> PathBuf {
+    let mut path = dir.join(base);
+    let mut n = 1u32;
+    while std::fs::symlink_metadata(&path).is_ok() && n < 1000 {
+        path = dir.join(format!("{base}-{n}"));
+        n = n.saturating_add(1);
+    }
+    path
+}
+
+/// Deletes what [`unused_path`] named for the pack `name`'s old copies, as far as it can.
+fn sweep_old_copies(dir: &Path, name: &str) {
+    let base = format!(".{name}.old");
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten().take(4096) {
+        let file_name = entry.file_name();
+        let Some(file_name) = file_name.to_str() else { continue };
+        let ours = file_name == base
+            || file_name
+                .strip_prefix(&base)
+                .and_then(|r| r.strip_prefix('-'))
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        if ours {
+            let path = entry.path();
+            let _ =
+                if entry.file_type().is_ok_and(|t| t.is_dir()) { remove_tree(&path) } else { std::fs::remove_file(&path).map_err(|e| e.to_string()) };
+        }
+    }
 }
 
 /// Removes the pack folder `name` from `dir` and returns the bytes freed. Refuses a name that
@@ -241,5 +303,71 @@ mod tests {
         let found = list(dir.path()).unwrap();
         assert!(found[0].manifest.as_ref().is_err_and(|e| e.contains("renamed")), "{found:?}");
         assert!(remove(dir.path(), "renamed").is_err());
+    }
+
+    #[test]
+    fn a_pack_missing_a_listed_file_is_reported_and_can_still_be_replaced_or_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let pack = pack(real_sha());
+        install(dir.path(), &pack, write_bytes(BYTES)).unwrap();
+        std::fs::remove_file(dir.path().join("test-pack/sub/model.onnx")).unwrap();
+        let found = list(dir.path()).unwrap();
+        assert!(
+            found[0].manifest.as_ref().is_err_and(|e| e.contains("sub/model.onnx")),
+            "a pack apps would skip must not list as installed: {found:?}"
+        );
+        install(dir.path(), &pack, write_bytes(BYTES)).unwrap();
+        assert_eq!(pack.state(list(dir.path()).unwrap()[0].manifest.as_ref().ok()), PackState::Installed, "installing again repairs it");
+        std::fs::remove_file(dir.path().join("test-pack/sub/model.onnx")).unwrap();
+        assert!(remove(dir.path(), pack.name).is_ok(), "a damaged pack can still be removed");
+    }
+
+    #[test]
+    fn an_old_copy_that_cannot_be_deleted_neither_fails_the_install_nor_blocks_the_next() {
+        let dir = tempfile::tempdir().unwrap();
+        let pack = pack(real_sha());
+        install(dir.path(), &pack, write_bytes(BYTES)).unwrap();
+        // Something that isn't a folder where the old copy would go.
+        std::fs::write(dir.path().join(".test-pack.old"), b"not a folder").unwrap();
+        install(dir.path(), &pack, write_bytes(BYTES)).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            // The installed copy's files can't be deleted once it moves aside, like files another
+            // app still has open on Windows.
+            let sub = dir.path().join("test-pack/sub");
+            std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o555)).unwrap();
+            let replaced = install(dir.path(), &pack, write_bytes(BYTES));
+            let again = install(dir.path(), &pack, write_bytes(BYTES));
+            for entry in std::fs::read_dir(dir.path()).unwrap().flatten() {
+                let _ = std::fs::set_permissions(entry.path().join("sub"), std::fs::Permissions::from_mode(0o755));
+            }
+            assert_eq!(replaced, Ok(()), "the new pack was in place, so the install succeeded");
+            assert_eq!(again, Ok(()), "a stuck old copy must not block the next replace");
+        }
+        assert_eq!(pack.state(list(dir.path()).unwrap()[0].manifest.as_ref().ok()), PackState::Installed);
+        install(dir.path(), &pack, write_bytes(BYTES)).unwrap();
+        let leftovers: Vec<_> =
+            std::fs::read_dir(dir.path()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with('.')).collect();
+        assert!(leftovers.is_empty(), "old copies are deleted once they can be: {leftovers:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pack_folder_that_cannot_be_read_is_listed_with_why_not_left_out() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        install(dir.path(), &pack(real_sha()), write_bytes(BYTES)).unwrap();
+        let folder = dir.path().join("test-pack");
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let readable = std::fs::symlink_metadata(folder.join(MANIFEST_FILE)).is_ok();
+        let found = list(dir.path());
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+        if readable {
+            return; // Running as a user that permissions don't stop.
+        }
+        let found = found.unwrap();
+        assert_eq!(found.len(), 1, "an unreadable pack must not vanish from the list");
+        assert!(found[0].manifest.is_err(), "{found:?}");
     }
 }

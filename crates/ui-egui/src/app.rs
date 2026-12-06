@@ -1434,6 +1434,10 @@ impl LauncherUi {
     }
 
     pub fn set_page(&mut self, page: Page) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if page == Page::Ocr && self.page != Page::Ocr {
+            self.ocr.opened();
+        }
         self.page =
             if (cfg!(target_arch = "wasm32") && matches!(page, Page::Fonts | Page::Ocr)) || (page == Page::Extensions && !self.flags.extensions) {
                 Page::Apps

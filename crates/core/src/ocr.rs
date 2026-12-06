@@ -105,6 +105,9 @@ pub enum PackState {
     /// A folder of that name lists other files: an older or newer release, or one the user made.
     /// Installing replaces it.
     Different,
+    /// A folder of that name that apps skip: its manifest can't be read, or a file it lists is
+    /// missing. Installing replaces it.
+    Damaged,
 }
 
 const TESSDATA_LICENCE: &str = "Apache-2.0";
@@ -233,9 +236,13 @@ pub struct FolderPack {
 }
 
 impl Folder {
-    /// The readable manifest of the pack folder `name`.
-    pub fn installed(&self, name: &str) -> Option<&Installed> {
-        self.packs.iter().find(|p| p.folder == name).and_then(|p| p.manifest.as_ref().ok())
+    /// How `pack` stands here, and why apps skip its folder when they do.
+    pub fn state(&self, pack: &Pack) -> (PackState, Option<&str>) {
+        match self.packs.iter().find(|p| p.folder == pack.name).map(|p| &p.manifest) {
+            None => (PackState::Available, None),
+            Some(Ok(installed)) => (pack.state(Some(installed)), None),
+            Some(Err(why)) => (PackState::Damaged, Some(why)),
+        }
     }
 }
 

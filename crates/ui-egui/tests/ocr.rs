@@ -1,8 +1,8 @@
 //! The OCR page against the real pack folder code and real downloads (craft-launcher#1821).
 //! It needs the network, so it only runs when asked:
 //! `ARTCRAFT_LAUNCHER_SNAPSHOTS=<dir>` saves screenshots there, and the packs install into
-//! `CRAFT_OCR_MODELS`, which must name a throwaway folder (the test refuses to run otherwise, so it
-//! never touches the shared folder other Craft apps read).
+//! `CRAFT_OCR_MODELS`, which must name a missing or empty folder (the test refuses to run
+//! otherwise, so it never touches packs other Craft apps read).
 #![cfg(not(target_arch = "wasm32"))]
 
 use std::path::{Path, PathBuf};
@@ -111,12 +111,11 @@ fn wait_for(h: &mut Harness<'_, Option<LauncherUi>>, label: &str, limit: Duratio
 fn screenshots() {
     let Some(shots) = std::env::var_os("ARTCRAFT_LAUNCHER_SNAPSHOTS").map(PathBuf::from) else { return };
     let packs = std::env::var_os(artcraft_launcher_core::ocr::FOLDER_ENV).map(PathBuf::from).filter(|p| p.is_absolute());
-    let Some(packs) = packs else { panic!("set CRAFT_OCR_MODELS to a throwaway folder") };
+    let Some(packs) = packs else { panic!("set CRAFT_OCR_MODELS to a missing or empty folder") };
+    let empty = std::fs::read_dir(&packs).map_or_else(|e| e.kind() == std::io::ErrorKind::NotFound, |mut entries| entries.next().is_none());
+    assert!(empty, "CRAFT_OCR_MODELS ({}) must be missing or empty, so no pack another app uses is touched", packs.display());
     let ocrs = Pack::by_name("ocrs-latin").unwrap();
     let french = Pack::by_name("tesseract-fra").unwrap();
-    for name in [ocrs.name, french.name] {
-        let _ = ocr_models::remove(&packs, name);
-    }
     let mut h = launcher(&packs, artcraft_launcher_ui_egui::theme::ThemeChoice::Light);
     h.run_steps(6);
     snapshot(&mut h, &shots, "ocr-1-nothing-installed");
