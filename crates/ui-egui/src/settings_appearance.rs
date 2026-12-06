@@ -131,8 +131,9 @@ impl LauncherUi {
             if !entry.detected || self.shortcut_icons.contains_key(app.id) || crate::icons::custom(ctx, app.id).is_none() {
                 continue;
             }
-            let location = entry.installed.as_ref().map(|installed| installed.location.as_str());
-            let state = host.sync_app_shortcut(app, location, true).unwrap_or_else(|error| {
+            // Not installed yet: it is done once it is, not marked done now with nothing to change.
+            let Some(location) = entry.installed.as_ref().map(|installed| installed.location.as_str()) else { continue };
+            let state = host.sync_app_shortcut(app, Some(location), true).unwrap_or_else(|error| {
                 failures.push(format!("{}: {error}", app.name));
                 ShortcutIcon::Failed
             });
@@ -149,10 +150,17 @@ impl LauncherUi {
         let mut failures = Vec::new();
         for app in apps {
             let location = self.entry(app.id).and_then(|entry| entry.installed.as_ref()).map(|installed| installed.location.clone());
-            if let Err(error) = host.sync_app_shortcut(app, location.as_deref(), false) {
-                failures.push(format!("{}: {error}", app.name));
+            match host.sync_app_shortcut(app, location.as_deref(), false) {
+                Ok(_) => {
+                    self.shortcut_icons.remove(app.id);
+                }
+                // Kept as done, not taken out: taking it out would have `sync_app_shortcuts` put
+                // the icon back on the shortcuts that were restored, before Reset is tried again.
+                Err(error) => {
+                    failures.push(format!("{}: {error}", app.name));
+                    self.shortcut_icons.insert(app.id, ShortcutIcon::Failed);
+                }
             }
-            self.shortcut_icons.remove(app.id);
         }
         let done = failures.is_empty();
         if !done {
@@ -214,7 +222,8 @@ impl LauncherUi {
                     line.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         // Named for the app, so two "Set icon" buttons are not the same control to a screen reader.
                         let label = if custom { tl!("Change") } else { tl!("Set icon") };
-                        let change = widgets::button(ui, label, Kind::Secondary, 96.0).on_hover_text(app.name);
+                        let change =
+                            widgets::labelled_button(ui, label, &format!("{label} · {}", app.name), Kind::Secondary, 96.0).on_hover_text(app.name);
                         let result = if change.clicked() {
                             host.change_app_icon(app).map(|image| {
                                 if let Some(image) = image {
@@ -222,7 +231,11 @@ impl LauncherUi {
                                     new_icon = Some(app.id);
                                 }
                             })
-                        } else if custom && widgets::button(ui, tl!("Reset"), Kind::Secondary, 74.0).on_hover_text(app.name).clicked() {
+                        } else if custom
+                            && widgets::labelled_button(ui, tl!("Reset"), &format!("{} · {}", tl!("Reset"), app.name), Kind::Secondary, 74.0)
+                                .on_hover_text(app.name)
+                                .clicked()
+                        {
                             // Done below, shortcuts first: it needs `self` whole.
                             reset = Some(app);
                             Ok(())
