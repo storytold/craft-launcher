@@ -33,6 +33,27 @@ fn the_app_list_has_every_app_with_a_cli_started_as_plain_mcp() {
     assert_eq!(v["version"], 1);
 }
 
+/// The list agents read leaves out an app that is not allowed, but discovery must still find
+/// what was written for it: a Flatpak app's last known CLI is read back from there.
+#[test]
+fn an_app_left_out_of_the_list_is_still_remembered_as_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let cli = |name: &str| dir.path().join(name);
+    std::fs::write(cli("photocraft-cli.exe"), []).unwrap();
+    std::fs::write(cli("vectorcraft-cli.exe"), []).unwrap();
+    let services: Vec<_> = ["photocraft", "vectorcraft"].into_iter().filter_map(|id| native_entry(app(id), cli(id).to_str().unwrap())).collect();
+    let list = dir.path().join("list");
+    let only_vectorcraft = crate::agents_access::Access::new(false, vec!["vectorcraft".into()]);
+    write_allowed(&list, &only_vectorcraft, &services).unwrap();
+    let (listed, _) = craft_ai_agents::load(&list).unwrap().unwrap();
+    assert!(listed.iter().all(|entry| entry.id != "photocraft"), "an app left out is not in the list agents read: {listed:?}");
+    assert_eq!(found_before(&list), services, "every app found is remembered");
+    // A folder written before the launcher kept this: the list is all there is.
+    let older = dir.path().join("older");
+    write_apps(&older, &services).unwrap();
+    assert_eq!(found_before(&older), services);
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn flatpak_apps_use_the_bundled_cli_in_the_detected_installation() {

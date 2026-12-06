@@ -41,6 +41,29 @@ pub fn write_apps(dir: &Path, services: &[AppEntry]) -> Result<(), String> {
     craft_ai_agents::write(dir, services)
 }
 
+/// The folder, inside the one that holds the app list, where the launcher keeps every app it
+/// last found.
+const FOUND_DIR: &str = "found";
+
+/// Write the app list agents read: the apps `access` allows, and no others. Every app found is
+/// written beside it first ([`found_before`]), because the list no longer names an app that is
+/// left out, and discovery reads a Flatpak app's last known CLI back from what was written.
+fn write_allowed(dir: &Path, access: &crate::agents_access::Access, services: &[AppEntry]) -> Result<(), String> {
+    // Only Linux reads it back. A failed write costs that fallback and nothing else.
+    if cfg!(any(test, target_os = "linux")) {
+        let _ = craft_ai_agents::write(&dir.join(FOUND_DIR), services);
+    }
+    write_apps(dir, &access.filter(services))
+}
+
+/// Every app found when the list was last written, allowed or not. A folder from before the
+/// launcher kept this has only the list itself, which then named every app.
+#[cfg(any(test, target_os = "linux"))]
+fn found_before(dir: &Path) -> Vec<AppEntry> {
+    let read = |from: &Path| craft_ai_agents::load(from).ok().flatten().map(|(apps, _)| apps);
+    read(&dir.join(FOUND_DIR)).or_else(|| read(dir)).unwrap_or_default()
+}
+
 /// Remove the app list in `dir`. A missing list is fine.
 pub fn remove_apps(dir: &Path) -> Result<(), String> {
     craft_ai_agents::remove(dir)
@@ -198,7 +221,7 @@ pub fn unregister(config: &Path, gateway: &Path) -> Result<(), String> {
 /// The backend supplies detection so tests can substitute their own installed copies.
 pub fn installed_apps(detect: impl Fn(&CraftApp) -> Option<artcraft_launcher_core::Installed>) -> Vec<AppEntry> {
     #[cfg(target_os = "linux")]
-    let previous = mcp_dir().and_then(|dir| craft_ai_agents::load(&dir).ok().flatten()).map(|(apps, _)| apps).unwrap_or_default();
+    let previous = mcp_dir().map(|dir| found_before(&dir)).unwrap_or_default();
     artcraft_launcher_core::SUITE
         .iter()
         .filter_map(|app| {
@@ -424,7 +447,7 @@ pub fn state(services: &[AppEntry]) -> McpAgents {
         let access = dir.as_deref().map(crate::agents_access::load).unwrap_or_default();
         let on = flag_on && dir.as_deref().is_some_and(enabled);
         if on && let Some(d) = &dir {
-            let _ = write_apps(d, &access.filter(services));
+            let _ = write_allowed(d, &access, services);
             if let Some(src) = locate_gateway() {
                 let _ = install_gateway(&src, d);
             }
@@ -488,7 +511,7 @@ pub fn set_enabled(on: bool, services: &[AppEntry]) -> Result<(), String> {
         }
         let src = locate_gateway().ok_or(NO_GATEWAY)?;
         install_gateway(&src, &dir)?;
-        return write_apps(&dir, &crate::agents_access::load(&dir).filter(services));
+        return write_allowed(&dir, &crate::agents_access::load(&dir), services);
     }
     let mut first_error = remove_apps(&dir).err();
     for c in CLIENTS {
@@ -513,7 +536,7 @@ pub fn set_access(all: bool, apps: Vec<String>, services: &[AppEntry]) -> Result
     let access = crate::agents_access::Access::new(all, apps);
     crate::agents_access::save(&dir, &access)?;
     if flag_on() && enabled(&dir) {
-        return write_apps(&dir, &access.filter(services));
+        return write_allowed(&dir, &access, services);
     }
     Ok(())
 }
