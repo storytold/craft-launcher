@@ -149,22 +149,25 @@ fn keep_backup(backups: &Path, app: &CraftApp, shortcut: &Path, old: &[u8], new:
     let folder = backup.parent().ok_or("no backup folder")?;
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     let ours = backup.exists() && is_last_write(backups, app, shortcut, old);
+    // Both files are published whole ([`replace`]): a full disk or a stop part way leaves the
+    // backup and the record that were there, never an empty or half-written one.
     if !ours {
-        std::fs::write(&backup, old).map_err(|e| e.to_string())?;
+        replace(&backup, old)?;
     }
     // Recorded before the shortcut is written. A shortcut that is the person's and is not
     // written after all does not match the record, so Reset leaves it alone. One that already
     // holds the launcher's write stays in the record beside the new one: if the write fails, or
     // the launcher stops before it, Reset still knows that shortcut and puts the first bytes back.
     let record = if ours { format!("{}\n{}", fingerprint(old), fingerprint(new)) } else { fingerprint(new) };
-    std::fs::write(written_path(backups, app, shortcut), record).map_err(|e| e.to_string())
+    replace(&written_path(backups, app, shortcut), record.as_bytes())
 }
 
 /// After `new` is on `shortcut`: the record names only `new`. Left undone (a full disk), the
-/// record still names `new`, and the write before it, which the shortcut no longer holds.
+/// record is the one [`keep_backup`] published: it still names `new`, and the write before it,
+/// which the shortcut no longer holds.
 #[cfg(any(windows, target_os = "linux"))]
 fn settle_record(backups: &Path, app: &CraftApp, shortcut: &Path, new: &[u8]) {
-    let _ = std::fs::write(written_path(backups, app, shortcut), fingerprint(new));
+    let _ = replace(&written_path(backups, app, shortcut), fingerprint(new).as_bytes());
 }
 
 /// Drops what is kept for `shortcut`, and the app's backup folder once it is empty.
@@ -354,14 +357,20 @@ pub fn restore(app: &CraftApp, backups: &Path) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
         let Some(own) = desktop_files(app).0 else { return Ok(()) };
-        if let Some(original) = read_small(&backup_path(backups, app, &own)).and_then(|b| String::from_utf8(b).ok())
-            && std::fs::symlink_metadata(&own).is_ok()
-        {
-            // An entry that cannot be read keeps its backup, so Reset can be tried again.
-            let text = read_small(&own).and_then(|b| String::from_utf8(b).ok()).ok_or("the menu entry couldn't be read")?;
-            // An entry written again since (an update, or the person's own icon) is left as it is.
-            if crate::desktop_entry::is_ours(&text) && is_last_write(backups, app, &own, desktop_icon(&text).unwrap_or_default().as_bytes()) {
-                replace(&own, with_desktop_icon(&text, (!original.is_empty()).then_some(original.as_str())).as_bytes())?;
+        if let Some(original) = read_small(&backup_path(backups, app, &own)).and_then(|b| String::from_utf8(b).ok()) {
+            match std::fs::symlink_metadata(&own) {
+                // The entry is gone: there is nothing to put back.
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                // It cannot be looked at now: the backup stays, so Reset can be tried again.
+                Err(error) => return Err(format!("the menu entry couldn't be read ({error})")),
+                Ok(_) => {
+                    // An entry that cannot be read keeps its backup too.
+                    let text = read_small(&own).and_then(|b| String::from_utf8(b).ok()).ok_or("the menu entry couldn't be read")?;
+                    // An entry written again since (an update, or the person's own icon) is left as it is.
+                    if crate::desktop_entry::is_ours(&text) && is_last_write(backups, app, &own, desktop_icon(&text).unwrap_or_default().as_bytes()) {
+                        replace(&own, with_desktop_icon(&text, (!original.is_empty()).then_some(original.as_str())).as_bytes())?;
+                    }
+                }
             }
         }
         forget_backup(backups, app, &own);
