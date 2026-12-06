@@ -333,9 +333,9 @@ pub fn apply(app: &CraftApp, program: &Path, icon: &Path, backups: &Path) -> Res
                     // launcher writes the entry again on every update, with a new `Exec=`.
                     keep_backup(backups, app, &own, desktop_icon(&text).unwrap_or_default().as_bytes(), icon.as_bytes())?;
                     // A move or an update writes this entry too, with a new `Exec=`: text read
-                    // before that must not go back over it.
-                    // shortcut: the check and the rename below are two calls, so a write between
-                    // them is still lost; share one lock with the installer queue if that shows up.
+                    // before that must not go back over it. They hold the same lock for their
+                    // write, so nothing is written between this check and the rename below.
+                    let _entry = crate::desktop_entry::writing();
                     if read_small(&own).and_then(|bytes| String::from_utf8(bytes).ok()).as_deref() != Some(text.as_str()) {
                         return Err("the menu entry changed while the icon was being set. Try again.".into());
                     }
@@ -371,6 +371,8 @@ pub fn restore(app: &CraftApp, backups: &Path) -> Result<(), String> {
                 // It cannot be looked at now: the backup stays, so Reset can be tried again.
                 Err(error) => return Err(format!("the menu entry couldn't be read ({error})")),
                 Ok(_) => {
+                    // Read and written under the lock an install, update or move writes under.
+                    let _entry = crate::desktop_entry::writing();
                     // An entry that cannot be read keeps its backup too.
                     let text = read_small(&own).and_then(|b| String::from_utf8(b).ok()).ok_or("the menu entry couldn't be read")?;
                     // An entry written again since (an update, or the person's own icon) is left as it is.

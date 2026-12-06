@@ -13,6 +13,14 @@ use std::path::Path;
 
 use artcraft_launcher_core::CraftApp;
 
+/// Held by whoever reads a menu entry and then writes or removes it: an install, an update or a
+/// move writing a new `Exec=`, and the icon setting writing a new `Icon=`. Without it, text one
+/// of them read before the other wrote could go back over the newer entry.
+pub(crate) fn writing() -> std::sync::MutexGuard<'static, ()> {
+    static ENTRIES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ENTRIES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// The key that marks an entry as written by the launcher.
 pub const MARKER: &str = "X-ArtCraft-Launcher=true";
 
