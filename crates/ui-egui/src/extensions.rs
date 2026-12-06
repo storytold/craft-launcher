@@ -7,11 +7,17 @@ use crate::i18n::fmt;
 use crate::theme::Tokens;
 use crate::widgets;
 
+mod load;
+
 #[derive(Default)]
 pub(crate) struct Extensions {
     pending: Option<CatalogReply>,
     page: Option<Result<CatalogPage, String>>,
     offset: u32,
+    /// The saved page was looked for; it is only wanted once, on the first load.
+    seeded: bool,
+    /// `page` holds the saved page while a fresh one is on its way.
+    refreshing: bool,
     pub(crate) filter: String,
     publisher: Option<bool>,
     host: String,
@@ -34,28 +40,6 @@ impl Extensions {
         self.host.clear();
         self.category.clear();
         self.kind = "theme".to_owned();
-    }
-
-    pub fn load(&mut self, ctx: &egui::Context, backend: &dyn Backend) {
-        if self.page.is_none() && self.pending.is_none() {
-            self.request_started = crate::perf::now_ms();
-            match backend.extension_catalog(self.offset) {
-                Ok(rx) => self.pending = Some(rx),
-                Err(message) => self.page = Some(Err(message)),
-            }
-        }
-        if let Some(rx) = &self.pending {
-            match rx.try_recv() {
-                Ok(result) => self.page = Some(result),
-                Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    ctx.request_repaint_after(std::time::Duration::from_millis(100));
-                    return;
-                }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.page = Some(Err(tl!("Connection lost").to_owned())),
-            }
-            self.pending = None;
-            crate::perf::record("event.extensions.request", crate::perf::now_ms() - self.request_started);
-        }
     }
 
     pub fn search(&self, query: &str) -> Vec<(String, String)> {
@@ -179,7 +163,8 @@ impl Extensions {
             return;
         }
         self.load(ui.ctx(), backend);
-        if self.pending.is_some() {
+        // A saved page stays in sight while the fresh one is on its way.
+        if self.pending.is_some() && !self.refreshing {
             ui.spinner();
             return;
         }
@@ -397,14 +382,12 @@ impl Extensions {
         let next = page.next_offset.filter(|n| *n > self.offset);
         ui.horizontal(|ui| {
             if self.offset > 0 && ui.button(tl!("Previous")).clicked() {
-                self.offset = self.offset.saturating_sub(24);
-                self.page = None;
+                self.turn_to(self.offset.saturating_sub(24));
             }
             if let Some(next) = next
                 && ui.button(tl!("Next")).clicked()
             {
-                self.offset = next;
-                self.page = None;
+                self.turn_to(next);
             }
         });
     }

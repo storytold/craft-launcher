@@ -533,6 +533,15 @@ pub trait Backend {
         Err("Marketplace browsing is unavailable.".to_owned())
     }
 
+    /// The page kept by the last [`Backend::save_extension_catalog`], so Extensions can show
+    /// listings at once while it asks for fresh ones. Must be quick: one small local read.
+    fn saved_extension_catalog(&self) -> Option<crate::extensions::CatalogPage> {
+        None
+    }
+
+    /// Keeps the catalog's first page for the next launch. Must not block.
+    fn save_extension_catalog(&self, _catalog: &crate::extensions::CatalogPage) {}
+
     /// Admitted mutation/Open jobs, including the gap before their first progress event.
     /// Must be a cheap in-memory query; metadata discovery is not an active job.
     fn has_active_jobs(&self) -> bool {
