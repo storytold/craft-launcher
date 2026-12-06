@@ -304,7 +304,12 @@ pub(crate) fn move_portable(
     }
     let moved = rebased(record, root, &to)?;
     let (mut written, mut copied) = (Written::default(), Vec::with_capacity(files.len()));
+    // The program is looked for in the copy: one that left the old folder after the record was
+    // checked was not listed, and the new record must not name a file that is not there.
+    let program_came =
+        |()| if moved.path.is_file() { Ok(()) } else { Err(format!("{} is missing its program, so it was left where it is.", app.name)) };
     let switched = copy_tree(root, &to, &folders, &files, stop, &mut written, &mut copied)
+        .and_then(program_came)
         .and_then(|()| stop.check().map_err(|_| STOPPED.to_string()))
         .and_then(|()| commit(&moved));
     if let Err(error) = switched {
