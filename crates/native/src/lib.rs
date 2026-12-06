@@ -55,6 +55,7 @@ pub mod self_update;
 pub mod single_instance;
 pub mod source;
 pub mod storage;
+pub mod winget;
 
 pub use backend::NativeBackend;
 
