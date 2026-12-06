@@ -31,7 +31,7 @@ struct Log {
     causes: BTreeMap<String, u32>,
     /// egui's number for the last frame counted, so a frame drawn in several passes counts once.
     counted: Option<u64>,
-    /// The page the last counted frame showed: the frame the time and the spans belong to.
+    /// The page the last UI pass drew ([`drew`]): the frame the time and the spans belong to.
     page: String,
 }
 
@@ -58,8 +58,15 @@ fn open() -> Option<Mutex<Log>> {
     }))
 }
 
-/// Counts this frame. Call at the start of each UI pass, with the page the window shows.
-pub fn frame(ctx: &egui::Context, frame: &eframe::Frame, page: &dyn std::fmt::Debug) {
+/// Notes the page a UI pass drew. Call after each pass: a click in the pass can change the
+/// page before it is drawn, so the page at the start of the pass may not be the one on screen.
+pub fn drew(page: &dyn std::fmt::Debug) {
+    let Some(log) = LOG.get_or_init(open) else { return };
+    log.lock().unwrap_or_else(PoisonError::into_inner).page = format!("{page:?}");
+}
+
+/// Counts this frame. Call at the start of each UI pass, and [`drew`] after it.
+pub fn frame(ctx: &egui::Context, frame: &eframe::Frame) {
     let Some(log) = LOG.get_or_init(open) else { return };
     let mut log = log.lock().unwrap_or_else(PoisonError::into_inner);
     // egui can run the UI again for the same frame (`request_discard`). The frame counts once,
@@ -69,8 +76,8 @@ pub fn frame(ctx: &egui::Context, frame: &eframe::Frame, page: &dyn std::fmt::De
         return;
     }
     log.counted = Some(nr);
-    // The time and the spans read below are the previous frame's, so its page names them.
-    let page = std::mem::replace(&mut log.page, format!("{page:?}"));
+    // The time and the spans read below are the previous frame's, so the page it drew names them.
+    let page = log.page.clone();
     if log.since.elapsed() >= Duration::from_secs(1) && log.frames > 0 {
         let causes: Vec<String> = log.causes.iter().map(|(cause, count)| format!("{count}x {cause}")).collect();
         let line = format!(
