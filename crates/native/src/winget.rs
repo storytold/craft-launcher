@@ -75,7 +75,8 @@ pub struct BadArgument(pub String);
 /// The `winget.exe` command lines for one app, by exact ID (D1), from the community source only,
 /// with no dependencies and no prompts. They run in order, and a failure skips the rest: one call,
 /// or for a downgrade a `show` of the older version (so nothing is removed when the source lacks
-/// it), an uninstall, and an install of that version.
+/// it), an uninstall, and an install of that version. `show` proves the version exists, not that
+/// it has an installer for this scope: that rare case still leaves the app uninstalled.
 pub fn commands(id: &str, operation: &Operation, scope: Scope) -> Result<Vec<Vec<String>>, BadArgument> {
     let package = [
         "--id",
