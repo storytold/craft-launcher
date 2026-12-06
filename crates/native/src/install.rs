@@ -1995,7 +1995,19 @@ mod tree {
             } else if kind.is_file() {
                 entry.unpack_in(staging).map_err(|e| format!("couldn't unpack archive entry ({e})"))?;
             } else if kind.is_pax_global_extensions() {
-                // Archive-wide metadata (`git archive` writes the commit here); nothing to unpack.
+                // Archive-wide metadata; `git archive` writes only a `comment` (the commit). Other
+                // keys such as `size` or `path` would apply to later entries in POSIX pax, which
+                // the tar crate ignores, so refuse them rather than extract something else.
+                if entry.size() > 64 * 1024 {
+                    return Err("archive has an oversized global pax header".into());
+                }
+                let extensions = entry.pax_extensions().map_err(|e| format!("invalid pax header ({e})"))?;
+                for extension in extensions.into_iter().flatten() {
+                    let extension = extension.map_err(|e| format!("invalid pax header ({e})"))?;
+                    if extension.key().ok() != Some("comment") {
+                        return Err("archive has a global pax header that sets more than a comment".into());
+                    }
+                }
             } else {
                 // Symlinks and hardlinks could redirect a later write outside the staging folder,
                 // and device/FIFO entries have no place in an app package (audit: launcher #3).
@@ -3217,6 +3229,32 @@ mod tests {
         }
         let root = tree::unpack(app, &file, &dir.path().join("staging")).unwrap();
         assert!(root.join("bin/wordcraft").is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tree_unpack_refuses_a_global_pax_header_that_sets_size() {
+        let app = CraftApp::by_id("wordcraft").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("pax.tar.gz");
+        {
+            let enc = flate2::write::GzEncoder::new(std::fs::File::create(&file).unwrap(), flate2::Compression::default());
+            let mut b = tar::Builder::new(enc);
+            let record = b"9 size=4\n";
+            let mut h = tar::Header::new_ustar();
+            h.set_entry_type(tar::EntryType::XGlobalHeader);
+            h.set_size(record.len() as u64);
+            h.set_mode(0o644);
+            h.set_cksum();
+            b.append_data(&mut h, "pax_global_header", &record[..]).unwrap();
+            let mut h = tar::Header::new_gnu();
+            h.set_size(2);
+            h.set_mode(0o755);
+            h.set_cksum();
+            b.append_data(&mut h, "wordcraft-0.3.0-freebsd-x86_64/bin/wordcraft", &b"hi"[..]).unwrap();
+            b.into_inner().unwrap().finish().unwrap();
+        }
+        assert!(tree::unpack(app, &file, &dir.path().join("staging")).is_err());
     }
 
     #[cfg(unix)]
