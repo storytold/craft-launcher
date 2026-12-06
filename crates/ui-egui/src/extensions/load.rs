@@ -48,7 +48,9 @@ impl Extensions {
         let refreshing = std::mem::take(&mut self.refreshing);
         match result {
             Ok(page) => {
-                if self.offset == 0 && !page.items.is_empty() {
+                // An empty first page is kept too: it replaces listings that are gone, and the
+                // backend reads an empty copy back as no copy.
+                if self.offset == 0 {
                     backend.save_extension_catalog(&page);
                 }
                 self.page = Some(Ok(page));
@@ -166,6 +168,18 @@ mod tests {
         assert!(lists(&harness, "Fresh") && !lists(&harness, "Saved"), "the fresh page takes its place");
         assert_eq!(backend.0.borrow().kept, [["Fresh"]], "and is kept for the next launch");
         assert_eq!(backend.0.borrow().asked.len(), 1, "nothing more is asked for");
+    }
+
+    /// A catalog that has emptied must not come back from the saved copy on the next launch.
+    #[test]
+    fn an_empty_fresh_page_replaces_the_saved_copy() {
+        let backend = Fake::default();
+        backend.0.borrow_mut().saved = Some(page("Saved", None));
+        let mut harness = shown(&backend);
+        answer(&backend, 0, Ok(CatalogPage { items: Vec::new(), next_offset: None, total: Some(0) }));
+        harness.run_steps(3);
+        assert!(!lists(&harness, "Saved"), "the listing that is gone leaves the page");
+        assert_eq!(backend.0.borrow().kept, [Vec::<String>::new()], "and the empty page is handed back to keep");
     }
 
     #[test]
