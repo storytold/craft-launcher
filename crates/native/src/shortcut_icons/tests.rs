@@ -215,6 +215,17 @@ mod windows {
         assert_eq!(retarget_in(&own, app, &old, &new, &f.backups), 0, "a shortcut that opens something else is not ours to write");
         assert_eq!(std::fs::read(f.shortcut()).unwrap(), bytes);
 
+        // A folder with a letter outside ASCII: the writer stores that name another way, and the
+        // shortcut it makes must still be known as the launcher's at the next move.
+        let far = moved.parent().unwrap().with_file_name("Zoë").join("photocraft.exe");
+        std::fs::create_dir_all(far.parent().unwrap()).unwrap();
+        std::fs::write(&far, b"MZ").unwrap();
+        let far = std::fs::canonicalize(&far).unwrap();
+        assert_eq!(retarget_in(&own, app, &new, &far, &f.backups), 1);
+        assert!(rewritable(&std::fs::read(f.shortcut()).unwrap(), dunce::simplified(&far)));
+        assert_eq!(retarget_in(&own, app, &far, &new, &f.backups), 1, "a shortcut into that folder follows the app out of it again");
+        assert_eq!(std::fs::read(f.shortcut()).unwrap(), bytes);
+
         // A shortcut the person set up would lose its properties if it were made again.
         let theirs = f.customized("--safe-mode");
         std::fs::write(f.shortcut(), &theirs).unwrap();
