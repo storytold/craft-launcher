@@ -251,22 +251,34 @@ fn stamp(meta: &std::fs::Metadata) -> Option<Stamp> {
     Some((meta.len(), meta.modified().ok()?))
 }
 
+/// Removes `path` when it still has the stamp it was copied with, and says whether it did. The
+/// file is held open from the check to the removal, shared with readers and with the removal
+/// only: a program that has it open for writing makes the open fail, and none can open it for
+/// writing while it is held, so no write falls between the check and the removal.
+#[cfg(windows)]
+fn remove_unchanged(path: &Path, at_copy: Option<Stamp>) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    /// Others may read the file or mark it for removal, but not write it.
+    const FILE_SHARE_READ_DELETE: u32 = 0x1 | 0x4;
+    /// Opens a link itself instead of the file it points at.
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    let Some(at_copy) = at_copy else { return false };
+    let Ok(held) = std::fs::File::options().read(true).share_mode(FILE_SHARE_READ_DELETE).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(path)
+    else {
+        return false;
+    };
+    held.metadata().ok().and_then(|meta| stamp(&meta)) == Some(at_copy) && std::fs::remove_file(path).is_ok()
+}
+
 /// Removes the old copy: the listed files, then the folders they emptied. Returns how many files
 /// stayed. A file that arrived after the listing keeps its folder. A file written after it was
-/// copied (`copied` holds each file's stamp at its copy) stays too: the old copy can still be
-/// started from a shortcut during the move, and what the app saved then exists nowhere else.
+/// copied (`copied` holds each file's stamp at its copy) stays too, and so does one a program
+/// has open for writing: the old copy can still be started from a shortcut during the move, and
+/// what the app saved then exists nowhere else.
 #[cfg(windows)]
 fn remove_listed(root: &Path, folders: &[PathBuf], files: &[PathBuf], copied: &[Option<Stamp>]) -> usize {
-    let unchanged =
-        |path: &Path, at_copy: &Option<Stamp>| at_copy.is_some() && std::fs::symlink_metadata(path).ok().and_then(|meta| stamp(&meta)) == *at_copy;
-    let left = files
-        .iter()
-        .zip(copied)
-        .filter(|(file, at_copy)| {
-            let path = root.join(file);
-            !unchanged(&path, at_copy) || std::fs::remove_file(path).is_err()
-        })
-        .count();
+    let left = files.iter().zip(copied).filter(|(file, at_copy)| !remove_unchanged(&root.join(file), **at_copy)).count();
     for folder in folders.iter().rev() {
         let _ = std::fs::remove_dir(root.join(folder));
     }
@@ -498,6 +510,19 @@ mod tests {
             assert_eq!(std::fs::read(&old_settings).unwrap(), b"personal, and changed since", "the newer file is still there");
             assert!(!f.record.path.exists(), "the unchanged files are gone");
             assert!(moved.record.path.exists());
+        }
+
+        #[test]
+        fn a_file_the_old_copy_has_open_for_writing_is_not_removed() {
+            let (f, app) = fixture();
+            let old_settings = f.paths.apps().join("photocraft").join("data").join("deep").join("settings.json");
+            // The old copy has its settings open and has not written yet: the stamp is unchanged.
+            let open = std::fs::File::options().write(true).open(&old_settings).unwrap();
+            let moved = move_portable(app, &f.record, &f.picked, &Stop::default(), &mut |_| Ok(())).unwrap();
+            assert_eq!(moved.left_behind, 1);
+            drop(open);
+            assert!(old_settings.exists(), "the file a program could still write is there");
+            assert!(!f.record.path.exists(), "the other files are gone");
         }
 
         #[test]
