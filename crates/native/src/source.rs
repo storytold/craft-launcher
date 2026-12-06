@@ -513,7 +513,7 @@ impl GitHubSource {
         if self.limited() {
             return None;
         }
-        let until = (*self.over_budget_until.lock().unwrap_or_else(PoisonError::into_inner)).filter(|u| *u > now)?;
+        let until = self.over_budget_until().filter(|u| *u > now)?;
         Some(over_budget_why(until, now))
     }
 
@@ -535,6 +535,16 @@ impl GitHubSource {
 
     fn cached_in(&self, query: &ReleaseQuery, prereleases: bool) -> Option<LatestRelease> {
         self.entry(query, prereleases).map(|e| e.release.map_or(LatestRelease::None, LatestRelease::Found))
+    }
+
+    /// When the launcher's own GitHub budget next lets a request through, if it has a say: it
+    /// only governs requests that reach GitHub itself, and an accelerated one doesn't, so its
+    /// timestamp is kept but not reported while an accelerator is in force.
+    fn over_budget_until(&self) -> Option<i64> {
+        if self.http.mirror_prefix().is_some() {
+            return None;
+        }
+        *self.over_budget_until.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -570,9 +580,8 @@ impl ReleaseSource for GitHubSource {
     }
 
     fn rate_limited_until(&self) -> Option<i64> {
-        let over_budget = *self.over_budget_until.lock().unwrap_or_else(PoisonError::into_inner);
         // A hold learned on another route is not this one's, so the footer says nothing about it.
-        self.hold_until().max(over_budget).filter(|u| *u > crate::now())
+        self.hold_until().max(self.over_budget_until()).filter(|u| *u > crate::now())
     }
 
     fn save(&self) {
