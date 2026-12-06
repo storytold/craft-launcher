@@ -15,6 +15,7 @@ pub mod desktop_entry;
 pub mod detect;
 mod download_counts;
 pub mod downloads;
+mod extension_cache;
 pub mod feed_throttle;
 pub mod flags;
 mod github_budget;
