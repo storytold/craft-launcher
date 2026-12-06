@@ -140,8 +140,9 @@ fn info_target(info: &[u8]) -> Option<String> {
 }
 
 /// The path a target id list spells, when the list is in the plain form the launcher's writer
-/// makes: This PC, a drive, then one item for each folder and the file, each with an ASCII
-/// name. `None` for a list in any other form: its target cannot be told from here.
+/// makes: This PC, a drive, then one item for each folder and the file. A name is ASCII, or
+/// UTF-16 in the item type the writer uses for a name it cannot put in ASCII. `None` for a list
+/// in any other form: its target cannot be told from here.
 fn id_list_target(bytes: &[u8], layout: &Layout) -> Option<String> {
     if layout.flags & HAS_ID_LIST == 0 {
         return None;
@@ -150,6 +151,11 @@ fn id_list_target(bytes: &[u8], layout: &Layout) -> Option<String> {
     let text = |item: &[u8], from: usize| {
         let rest = item.get(from..)?;
         ansi(&rest[..rest.iter().position(|byte| *byte == 0)?]).filter(|name| !name.is_empty())
+    };
+    let wide = |item: &[u8], from: usize| {
+        let rest = item.get(from..)?;
+        let units = rest.as_chunks::<2>().0;
+        utf16(&rest[..units.iter().position(|unit| *unit == [0, 0])? * 2]).filter(|name| !name.is_empty())
     };
     let (mut at, mut parts) = (0, Vec::new());
     for index in 0.. {
@@ -163,6 +169,8 @@ fn id_list_target(bytes: &[u8], layout: &Layout) -> Option<String> {
             (1, 0x2F) => parts.push(text(item, 3)?.trim_end_matches('\\').to_string()),
             // A folder or a file: the name follows the size, date and attributes.
             (2.., 0x31 | 0x32) => parts.push(text(item, 14)?),
+            // The same two, with the name in UTF-16.
+            (2.., 0x35 | 0x36) => parts.push(wide(item, 14)?),
             _ => return None,
         }
         at += size;

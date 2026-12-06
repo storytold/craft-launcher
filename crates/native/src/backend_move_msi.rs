@@ -79,6 +79,13 @@ pub(super) fn run(
         .into_iter()
         .find(|install| installed.package.as_deref() == Some(install.product_code.as_str()) && install.scope == MsiScope::PerUser)
         .ok_or_else(|| format!("Windows could not confirm that {} is installed for your account only. Nothing was changed.", app.name))?;
+    // The registration must be the copy the person chose to move: it can have been installed
+    // again somewhere else since the launcher last looked, and `from` would then name the wrong
+    // folder for everything after this.
+    let chosen = registered.exe.as_deref().is_some_and(|listed| crate::portable::same_windows_path(listed, exe));
+    if !chosen || registered.version != installed.version {
+        return Err(format!("{} changed since the launcher last looked at it. Nothing was changed. Try the move again.", app.name));
+    }
     if crate::process::is_running(exe) {
         return Err(format!("{} is running. Quit it, then try again.", app.name));
     }
