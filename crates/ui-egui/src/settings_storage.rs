@@ -141,7 +141,7 @@ fn disk_bar(ui: &mut Ui, used: f32, caption: &str) {
 
 impl LauncherUi {
     /// A download is running, paused or waiting to be installed: its file is in the cache.
-    fn downloads_in_use(&self) -> bool {
+    pub(crate) fn downloads_in_use(&self) -> bool {
         self.entries.iter().any(|entry| entry.job.is_some() || entry.paused.is_some() || entry.ready || entry.interrupted)
     }
 
