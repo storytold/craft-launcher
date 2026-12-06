@@ -323,6 +323,7 @@ filter	Installed	დაინსტალირებული
 
 # Plural forms for Georgian (one|other; a noun after a numeral stays singular, so both forms match)
 @plural	{n} app|{n} apps	{n} აპლიკაცია|{n} აპლიკაცია
+@plural	{count} download|{count} downloads	{count} ჩამოტვირთვა|{count} ჩამოტვირთვა
 @plural	{n} min ago|{n} min ago	{n} წუთის წინ|{n} წუთის წინ
 @plural	{n} h ago|{n} h ago	{n} საათის წინ|{n} საათის წინ
 @plural	{n} day ago|{n} days ago	{n} დღის წინ|{n} დღის წინ
@@ -620,6 +621,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	ვინილის, ტრ�
 	General	ზოგადი
 	Storage	საცავი
 	Overview	მიმოხილვა
+	Gallery	Gallery
 	Manage	მართვა
 	Discover	აღმოჩენა
 	View	ხედი
@@ -690,3 +692,31 @@ stencilcraft	Vinyl, stencil and laser cut studio	ვინილის, ტრ�
 	{count} extensions	{count} extensions
 	By {name}	ავტორი: {name}
 	Current Version	დაინსტალირებული ვერსია
+	Available Version	Available Version
+	Search apps, fonts	Search apps, fonts
+	AI connections	AI connections
+	AI provider connections are not configurable in this build yet.	AI provider connections are not configurable in this build yet.
+	Release	Release
+	App size	App size
+	Beta	Beta
+	Support	Support
+	Source code	Source code
+	App website	App website
+	Release history	Release history
+	What's new in {version}	What's new in {version}
+	Released {date} · {channel}	Released {date} · {channel}
+	Installing {version} keeps it pinned.	Installing {version} keeps it pinned.
+	Files saved by a newer version may not open in an older one.	Files saved by a newer version may not open in an older one.
+	Pause	Pause
+	Downloading {name} {version}	Downloading {name} {version}
+	Nightly settings	ღამის აწყობების პარამეტრები
+	Build {id}	აწყობა {id}
+	Custom	Custom
+	Lock card order	Lock card order
+	Unlock card order	Unlock card order
+	Back to top	Back to top
+	Installed with	Installed with
+	Pinned to {version}	Pinned to {version}
+	Location	Location
+	Copy path	Copy path
+	Launch options	Launch options

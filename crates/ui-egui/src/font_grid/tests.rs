@@ -1,0 +1,123 @@
+use super::*;
+use craft_font_manager::store::{Call, FakeStore};
+
+/// Installs Abel from the grid into a fake store in a folder named for `name`, after `prepare`
+/// sets the store up, and returns the store and the job's result.
+/// The fake writes a family to a folder named for the family (`Abel`), while the store writes it
+/// to the family's index folder (`abel`). With `in_store_folder`, that folder is made while the
+/// install is running, so the store lists it only once the install has started; without it, the
+/// store holds no folder for the family.
+fn install_abel(name: &str, in_store_folder: bool, prepare: impl FnOnce(&FakeStore)) -> (Arc<FakeStore>, Result<Installed, String>) {
+    let dir = std::env::temp_dir().join(format!("font-grid-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let index = craft_font_manager::index::bundled().unwrap();
+    let abel = index.family("Abel").unwrap().clone();
+    let files = abel.files.iter().map(|f| (f.path.clone(), epaint_default_fonts::UBUNTU_LIGHT.to_vec())).collect();
+    let fake = Arc::new(FakeStore::new(&dir, files));
+    fake.allow_downloads(true).unwrap();
+    prepare(&fake);
+    let store: Arc<dyn Installer> = fake.clone();
+    let mut grid = FontGrid { index: Some(Arc::new(index)), ..FontGrid::default() };
+    let item = LibraryFamily {
+        family: abel.family.clone(),
+        source_id: abel.source.clone(),
+        script: String::new(),
+        category: String::new(),
+        styles_count: abel.files.len(),
+        variable: false,
+        source: String::new(),
+        installed: false,
+        favourite: false,
+    };
+    if in_store_folder {
+        fake.hold();
+    }
+    grid.start(&item, &store, &egui::Context::default());
+    if in_store_folder {
+        // The held download waits inside the install, so the folder appears after the install began.
+        while !fake.calls().iter().any(|call| matches!(call, Call::Install(_))) {
+            std::thread::yield_now();
+        }
+        std::fs::create_dir_all(dir.join(abel.dir())).unwrap();
+        fake.release();
+    }
+    let (_, rx) = grid.job.take().unwrap();
+    let result = rx.recv().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    (fake, result)
+}
+
+#[test]
+fn an_install_from_the_grid_makes_the_family_available_to_all_apps() {
+    let (fake, result) = install_abel("share", true, |_| {});
+    assert_eq!(result, Ok(Installed::Done));
+    assert!(fake.is_available_to_all("Abel", &[]), "the grid's install skipped the copy into the OS font folder");
+}
+
+#[test]
+fn an_install_whose_folder_is_gone_shares_nothing() {
+    let (fake, result) = install_abel("gone", false, |_| {});
+    assert_eq!(result, Ok(Installed::Gone), "sharing ran without the installed source's folder");
+    assert_eq!(fake.available_to_all_choice("Abel", &[]), None, "the sharing choice was recorded for a family of the same name");
+    assert!(!fake.is_available_to_all("Abel", &[]), "a family of the same name was copied into the OS font folder");
+}
+
+#[test]
+fn a_refused_copy_from_the_grid_is_reported() {
+    let (fake, result) = install_abel("refused", true, |fake| {
+        let conflict = craft_font_manager::store::Conflict { postscript: Some("Abel-Regular".into()), path: "/fonts/Abel-Regular.ttf".into() };
+        fake.refuse_next(vec![conflict]);
+    });
+    assert_eq!(result, Ok(Installed::CopyRefused), "the refused copy was not reported");
+    assert!(!fake.is_available_to_all("Abel", &[]));
+}
+
+#[test]
+fn a_new_install_clears_the_last_notice() {
+    let dir = std::env::temp_dir().join(format!("font-grid-notice-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let index = craft_font_manager::index::bundled().unwrap();
+    let abel = index.family("Abel").unwrap().clone();
+    let files = abel.files.iter().map(|f| (f.path.clone(), epaint_default_fonts::UBUNTU_LIGHT.to_vec())).collect();
+    let fake = Arc::new(FakeStore::new(&dir, files));
+    fake.allow_downloads(true).unwrap();
+    fake.hold();
+    let store: Arc<dyn Installer> = fake.clone();
+    let refused = tl!("Installed for the Craft apps only: the copy into the system font folder was refused").to_owned();
+    let mut grid = FontGrid { index: Some(Arc::new(index)), message: Some(refused), ..FontGrid::default() };
+    let item = LibraryFamily {
+        family: abel.family.clone(),
+        source_id: abel.source.clone(),
+        script: String::new(),
+        category: String::new(),
+        styles_count: abel.files.len(),
+        variable: false,
+        source: String::new(),
+        installed: false,
+        favourite: false,
+    };
+    grid.start(&item, &store, &egui::Context::default());
+    let message = grid.message.clone();
+    fake.release();
+    if let Some((_, rx)) = grid.job.take() {
+        let _ = rx.recv();
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(message, None, "the earlier notice stayed while the next install ran");
+}
+
+#[test]
+fn sharing_targets_the_folder_of_the_installed_source() {
+    let root = std::path::PathBuf::from("store");
+    let families = vec![
+        ("Abel".to_owned(), vec![root.join("first").join("abel")]),
+        ("Abel".to_owned(), vec![root.join("second").join("abel")]),
+        ("Abril".to_owned(), vec![root.join("abril")]),
+    ];
+    assert_eq!(store_folder(families.clone(), "second/abel"), vec![root.join("second").join("abel")]);
+    assert_eq!(store_folder(families, "first/abel"), vec![root.join("first").join("abel")]);
+    let families = vec![("Abel".to_owned(), vec![root.join("custom").join("abel")]), ("Abel".to_owned(), vec![root.join("abel")])];
+    assert_eq!(store_folder(families, "abel"), vec![root.join("abel")], "a folder of another source ending in the same path was shared");
+}

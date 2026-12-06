@@ -93,6 +93,11 @@ pub enum Command {
     FetchScreenshots {
         app: String,
     },
+    /// Report each app's lifetime download total, one [`Event::DownloadCount`] per app whose total
+    /// is known: saved totals at once, then any older than a day asked again from GitHub at the
+    /// lowest priority, skipped while the GitHub budget is short. The desktop backend also does
+    /// this by itself after each update check. Asking again while one is running does nothing.
+    FetchDownloadCounts,
     /// Change how the backend behaves.
     Configure(BackendOptions),
     /// The app ids in the order they are on screen. Downloads run one at a time, and those
@@ -320,6 +325,11 @@ pub enum Event {
         app: String,
         result: Result<Vec<Release>, String>,
     },
+    /// How many times every file of every release of `app`'s own repository has been downloaded.
+    DownloadCount {
+        app: String,
+        total: u64,
+    },
     /// The latest ArtCraft Launcher release, when it's newer than this one.
     LauncherUpdate(Release),
     /// The new launcher is in place (or will be, once this one exits): quit now so it can start.
@@ -467,9 +477,10 @@ pub struct McpClientState {
 
 /// AI agents and the Craft apps: the `craft-ai-mcp` gateway (found beside the launcher?), the
 /// switch, and the MCP clients.
-#[derive(Clone, Debug, PartialEq, Default)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct McpAgents {
-    /// The `AI-MCP` feature flag: without it Settings shows nothing about agents.
+    /// Whether AI agents are enabled for this build (`AI-MCP` defaults on in the launcher unless
+    /// explicitly disabled in `ArtCraft/flags.toml` or `CRAFT_FLAGS`).
     pub flag_on: bool,
     pub gateway_found: bool,
     pub enabled: bool,
@@ -478,6 +489,24 @@ pub struct McpAgents {
     pub clients: Vec<McpClientState>,
     /// The gateway clients start, while agents are on: what Copy puts in a configuration.
     pub gateway: Option<String>,
+}
+
+impl Default for McpAgents {
+    fn default() -> Self {
+        Self { flag_on: true, gateway_found: false, enabled: false, apps: 0, clients: Vec::new(), gateway: None }
+    }
+}
+
+/// Optional launcher surfaces gated by `craft-flags` (`ArtCraft/flags.toml` or `CRAFT_FLAGS`).
+/// Every flag defaults to `false` on Stable until explicitly enabled.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FeatureFlags {
+    /// Extensions (`craft.ing`) marketplace tab, Settings item, Search group, and community CTA.
+    pub extensions: bool,
+    /// Settings -> AI connections category (`AI-CONNECTIONS`).
+    pub ai_connections: bool,
+    /// ThemeCraft live sync and Theme dropdown in Settings -> Appearance (`THEMECRAFT-SYNC`).
+    pub themecraft_sync: bool,
 }
 
 /// What a backend can do on this platform.
@@ -532,6 +561,10 @@ pub trait Backend {
         None
     }
     fn capabilities(&self) -> Capabilities;
+    /// Feature flags for optional launcher surfaces (all off by default on Stable).
+    fn feature_flags(&self) -> FeatureFlags {
+        FeatureFlags::default()
+    }
     /// The machine apps would be installed on (on the web: the visitor's, best guess).
     fn platform(&self) -> Option<Platform>;
     /// The cached package format and published bytes the next install would download.

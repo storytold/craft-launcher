@@ -593,3 +593,19 @@ stencilcraft	Vinyl, stencil and laser cut studio	סטודיו לחיתוך וי�
 	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ מעבר   Enter פתיחה   Esc סגירה
 loopcraft	Pattern-based music workstation	תחנת עבודה מוזיקלית מבוססת תבניות
 notecraft	Notes, notebooks and canvas pages	הערות, מחברות ודפי קנבס
+	AI connections	חיבורי AI
+	AI provider connections are not configurable in this build yet.	לא ניתן להגדיר חיבורי ספקי AI בגרסה זו עדיין.
+	Available Version	גרסה זמינה
+	Build {id}	בנייה {id}
+	By {name}	מאת {name}
+	Copy path	העתקת נתיב
+	Current Version	גרסה נוכחית
+	Custom	מותאם אישית
+	Gallery	גלריה
+	Installed with	הותקן באמצעות
+	Launch options	אפשרויות הפעלה
+	Location	מיקום
+	Nightly settings	הגדרות Nightly
+	Pinned to {version}	מוצמד לגרסה {version}
+	Search apps, fonts	חיפוש יישומים, גופנים
+@plural	{count} download|{count} downloads	{count} הורדה|{count} הורדות|{count} הורדות

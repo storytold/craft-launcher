@@ -507,22 +507,33 @@ impl Http {
     }
 
     pub(crate) fn extension_catalog(&self, offset: u32) -> Result<artcraft_launcher_core::extensions::CatalogPage, String> {
-        let url = format!("https://craft.ing/api/v1/catalog?limit=24&offset={offset}");
-        #[cfg(any(test, feature = "test-support"))]
-        let fetched = if let Some(transport) = &self.test_transport {
-            transport.requests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(url.clone());
-            (transport.get)(&url, 512 * 1024)
-        } else {
-            Self::get_bytes_with(&self.no_redirect, &url, 512 * 1024)
+        use artcraft_launcher_core::extensions::{CatalogPage, MARKETPLACE};
+
+        const PAGE_SIZE: usize = 24;
+        let query = format!("limit={PAGE_SIZE}&offset={offset}");
+        let bridge = format!("{MARKETPLACE}/api/v1/launcher/catalog?{query}");
+        let bytes = match self.extension_catalog_bytes(&bridge)? {
+            Some(bytes) => bytes,
+            None => {
+                let legacy = format!("{MARKETPLACE}/api/v1/catalog?{query}");
+                self.extension_catalog_bytes(&legacy)?.ok_or("The extension catalog was not found.")?
+            }
         };
-        #[cfg(not(any(test, feature = "test-support")))]
-        let fetched = Self::get_bytes_with(&self.no_redirect, &url, 512 * 1024);
-        let bytes = fetched.map_err(|error| error.why)?.ok_or("The extension catalog was not found.")?;
-        let page: artcraft_launcher_core::extensions::CatalogPage = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-        if page.items.len() > 24 {
+        let page: CatalogPage = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+        if page.items.len() > PAGE_SIZE {
             return Err("The extension catalog returned too many listings.".into());
         }
         Ok(page)
+    }
+
+    fn extension_catalog_bytes(&self, url: &str) -> Result<Option<Vec<u8>>, String> {
+        const MAX_RESPONSE_BYTES: usize = 512 * 1024;
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(transport) = &self.test_transport {
+            transport.requests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(url.to_owned());
+            return (transport.get)(url, MAX_RESPONSE_BYTES).map_err(|error| error.why);
+        }
+        Self::get_bytes_with(&self.no_redirect, url, MAX_RESPONSE_BYTES).map_err(|error| error.why)
     }
 
     /// Catalog resources remain on the pinned HTTPS website; redirect responses are refused.
@@ -994,7 +1005,7 @@ fn host(url: &str) -> &str {
 /// resolution, no route, a refused connection, a dropped handshake, nothing within the timeout.
 /// Kept next to the errors it describes so the two can't drift apart. (`Http::attempt`'s
 /// "couldn't connect" is deliberately outside it: that one never leaves the download loop.)
-const UNREACHABLE: &str = "couldn't reach";
+pub(crate) const UNREACHABLE: &str = "couldn't reach";
 
 /// Whether one of this module's GETs ended without the host completing an answer, as opposed to
 /// answering with something unwelcome (an HTTP status, a body that couldn't be read). A caller
@@ -1046,14 +1057,39 @@ pub(crate) mod tests {
                 return Ok(Some(br#"{"items":[],"next_offset":null}"#.to_vec()));
             }
             let listing = |kind: &str| {
-                format!(r#"{{"kind":"{kind}","name":"{kind}","summary":"","namespace":{{"handle":"studio","display_name":"Studio"}},"path_slug":"{kind}"}}"#)
+                format!(r#"{{"kind":"{kind}","name":"{kind}","summary":"","namespace":{{"handle":"studio","display_name":"Studio"}},"path_slug":"{kind}","featured":true}}"#)
             };
             Ok(Some(format!(r#"{{"items":[{},{},{}],"next_offset":null}}"#, listing("plugin"), listing("theme"), listing("app")).into_bytes()))
         });
         let page = http.extension_catalog(48).unwrap();
         let kinds: Vec<_> = page.items.iter().map(|item| item.details.kind.as_str()).collect();
         assert_eq!(kinds, ["plugin", "theme", "app"], "every listing kind reaches the Extensions view");
-        assert_eq!(*requests.lock().unwrap(), ["https://craft.ing/api/v1/catalog?limit=24&offset=48"]);
+        assert!(page.items[0].details.featured);
+        assert_eq!(*requests.lock().unwrap(), ["https://craft.ing/api/v1/launcher/catalog?limit=24&offset=48"]);
+    }
+
+    #[test]
+    fn the_extension_catalog_falls_back_only_when_the_bridge_is_missing() {
+        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let http = Http::new().unwrap().with_test_transport(requests.clone(), |url, _| {
+            if url.contains("/launcher/catalog") {
+                if url.ends_with("offset=0") {
+                    return Ok(None);
+                }
+                return Err(FeedError::failed("Craft Hub answered HTTP 503"));
+            }
+            Ok(Some(br#"{"items":[],"next_offset":null,"total":0}"#.to_vec()))
+        });
+        assert!(http.extension_catalog(0).unwrap().items.is_empty());
+        assert!(http.extension_catalog(24).is_err());
+        assert_eq!(
+            *requests.lock().unwrap(),
+            [
+                "https://craft.ing/api/v1/launcher/catalog?limit=24&offset=0",
+                "https://craft.ing/api/v1/catalog?limit=24&offset=0",
+                "https://craft.ing/api/v1/launcher/catalog?limit=24&offset=24",
+            ]
+        );
     }
 
     /// The launcher's own budget holding back nightly discovery isn't a server backoff: it isn't
