@@ -1973,6 +1973,7 @@ pub(crate) mod linux {
             return written;
         };
         let desktop = desktop_path(data, app);
+        let _entry = crate::desktop_entry::writing();
         let replace = match std::fs::read_to_string(&desktop) {
             Ok(old) => {
                 crate::desktop_entry::is_ours(&old)
@@ -2004,6 +2005,7 @@ pub(crate) mod linux {
     /// launcher's record lists it.
     pub(crate) fn unintegrate_from(data: &Path, app: &CraftApp, appimage: &Path, record: Option<&Record>) {
         let desktop = desktop_path(data, app);
+        let entry = crate::desktop_entry::writing();
         if let Ok(text) = std::fs::read_to_string(&desktop) {
             let program = crate::desktop_entry::exec_program(&text).map(PathBuf::from);
             let runs_removed = program.as_deref() == Some(appimage);
@@ -2012,6 +2014,7 @@ pub(crate) mod linux {
                 let _ = std::fs::remove_file(&desktop);
             }
         }
+        drop(entry);
         let icon = icon_path(data, app);
         if record.is_some_and(|r| r.files.contains(&icon)) {
             let _ = std::fs::remove_file(&icon);
