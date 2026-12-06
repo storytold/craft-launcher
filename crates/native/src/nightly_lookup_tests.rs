@@ -462,17 +462,17 @@ fn metadata_keeps_attempt_and_verified_success_distinct_without_body_or_token_ca
     let later = NOW + EVERY;
     assert!(!state.begin(std::slice::from_ref(&key), &Default::default(), later, false, true).is_empty());
     state.attempt(&key, later);
-    let error = Outcome::Indeterminate(NightlyHttpError { over_budget: false, why: "offline".into(), retry_at: Some(later + 120) });
+    let error = Outcome::Indeterminate(NightlyHttpError { over_budget: false, why: "offline".into(), retry_at: Some(later + 120), route: None });
     let (record, _) = state.persist_outcome(&paths, &key, later, &error).unwrap();
     state.finish();
     assert_eq!(record.attempted_at, Some(later));
     assert_eq!(record.verified_at, Some(NOW));
-    assert!(record.status(false).stale);
+    assert!(record.status(false, None).stale);
     assert_eq!(record.tag, Some(tag(20)));
     assert!(!state.fresh(&key, later));
     let restored = State::load(&paths);
     assert_eq!(restored.record(&key).verified_at, Some(NOW));
-    assert!(restored.record(&key).status(false).stale);
+    assert!(restored.record(&key).status(false, None).stale);
     let disk = std::fs::read_to_string(paths.nightly_checks()).unwrap();
     assert!(!disk.contains("assets"));
     assert!(!disk.contains("source_commit"));
@@ -501,7 +501,11 @@ fn six_hour_boundaries_manual_coalescing_and_clock_rollback_are_explicit() {
     );
     state.attempt(&key, NOW - 60);
     state.finish();
-    state.outcome(&key, NOW, &Outcome::Indeterminate(NightlyHttpError { over_budget: false, why: "limited".into(), retry_at: Some(NOW + 120) }));
+    state.outcome(
+        &key,
+        NOW,
+        &Outcome::Indeterminate(NightlyHttpError { over_budget: false, why: "limited".into(), retry_at: Some(NOW + 120), route: None }),
+    );
     assert!(
         state.begin(std::slice::from_ref(&key), &Default::default(), NOW - 120, true, true).is_empty(),
         "rollback never bypasses an absolute server backoff"
@@ -1125,7 +1129,7 @@ fn catalog_first_lookup_respects_backoff_and_falls_back_if_descriptor_is_unavail
             installed: false,
             fallback_used: &mut used,
         },
-        &mut |_, _, _, _| Err(NightlyHttpError { over_budget: false, why: "server backoff".into(), retry_at: Some(NOW + 600) }),
+        &mut |_, _, _, _| Err(NightlyHttpError { over_budget: false, why: "server backoff".into(), retry_at: Some(NOW + 600), route: None }),
         &|| Duration::ZERO,
         &|| true,
     )
@@ -1224,7 +1228,7 @@ fn queued_apps_keep_previous_attempts_across_process_exit_and_server_backoff() {
             &paths,
             "first",
             NOW,
-            &Outcome::Indeterminate(NightlyHttpError { over_budget: false, why: "offline".into(), retry_at: Some(NOW + 120) }),
+            &Outcome::Indeterminate(NightlyHttpError { over_budget: false, why: "offline".into(), retry_at: Some(NOW + 120), route: None }),
         )
         .unwrap();
     // Simulate a restart before the other two queued apps reached a lookup.
@@ -1233,6 +1237,130 @@ fn queued_apps_keep_previous_attempts_across_process_exit_and_server_backoff() {
     assert_eq!(restarted.record("second").attempted_at, None);
     assert!(restarted.begin(&keys, &Default::default(), NOW + 119, false, true).is_empty());
     assert_eq!(restarted.begin(&keys, &Default::default(), NOW + 120, false, true), vec!["second", "third"]);
+}
+
+#[test]
+fn a_refusal_holds_back_only_the_address_that_gave_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = Paths::under(&temp.path().canonicalize().unwrap()).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+    let keys = vec!["first".to_string()];
+    let accelerator = "https://gh-proxy.org/";
+    let mut state = State::default();
+    state.set_route(Some(accelerator.into()));
+    assert_eq!(state.begin(&keys, &Default::default(), NOW, false, true), keys);
+    state
+        .persist_outcome(
+            &paths,
+            "first",
+            NOW,
+            &Outcome::Indeterminate(NightlyHttpError {
+                over_budget: false,
+                why: "limited".into(),
+                retry_at: Some(NOW + 600),
+                route: Some(accelerator.into()),
+            }),
+        )
+        .unwrap();
+    state.finish();
+    // The accelerator's refusal is its own: the wait keeps it from asking again...
+    assert!(state.begin(&keys, &Default::default(), NOW + 1, true, true).is_empty());
+    // ...while GitHub directly was never told to wait, so it may ask now.
+    state.set_route(None);
+    assert_eq!(state.begin(&keys, &Default::default(), NOW + 1, true, true), keys);
+    state.finish();
+    // Switching back finds the accelerator's wait still standing rather than cleared.
+    state.set_route(Some(accelerator.into()));
+    assert!(state.begin(&keys, &Default::default(), NOW + 2, true, true).is_empty());
+    assert_eq!(state.begin(&keys, &Default::default(), NOW + 601, true, true), keys);
+}
+
+#[test]
+fn a_builds_verification_wait_belongs_to_the_address_that_gave_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = Paths::under(&temp.path().canonicalize().unwrap()).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+    let (feed, _, _) = catalog_fixture(&tag(20), true);
+    let listing = catalog_listing(&feed, app(), None).unwrap();
+    let accelerator = "https://gh-proxy.org/";
+    let mut state = State::default();
+    state.set_route(Some(accelerator.into()));
+    state.persist_outcome(&paths, "app", NOW, &Outcome::Listed(Box::new(listing))).unwrap();
+    state
+        .persist_outcome(
+            &paths,
+            "app",
+            NOW,
+            &Outcome::VerificationFailed {
+                tag: tag(20),
+                error: NightlyHttpError { why: "limited".into(), retry_at: Some(NOW + 3600), over_budget: false, route: Some(accelerator.into()) },
+            },
+        )
+        .unwrap();
+    // The accelerator's wait holds the build back on the accelerator...
+    assert!(state.record("app").verification_retry(&tag(20), Some(accelerator), NOW + 1).is_some());
+    assert_eq!(state.record("app").status(true, Some(accelerator)).verification_retry_at, Some(NOW + 3600));
+    // ...and nowhere else, so switching address asks the same build again.
+    assert!(state.record("app").verification_retry(&tag(20), None, NOW + 1).is_none());
+    assert!(state.record("app").status(true, None).verification_retry_at.is_none());
+    // A direct refusal is the direct address's own: it does not become the accelerator's wait.
+    state.set_route(None);
+    state
+        .persist_outcome(
+            &paths,
+            "app",
+            NOW + 10,
+            &Outcome::VerificationFailed {
+                tag: tag(20),
+                error: NightlyHttpError { why: "limited".into(), retry_at: Some(NOW + 600), over_budget: false, route: None },
+            },
+        )
+        .unwrap();
+    assert_eq!(state.record("app").verification_retry(&tag(20), None, NOW + 11), Some(NOW + 600));
+    assert_eq!(
+        state.record("app").verification_retry(&tag(20), Some(accelerator), NOW + 11),
+        Some(NOW + 3600),
+        "the accelerator keeps its own, later deadline"
+    );
+    // Both waits survive a reload, so switching back after a restart restores the accelerator's.
+    let reloaded = State::load(&paths);
+    assert_eq!(reloaded.record("app").verification_retry(&tag(20), Some(accelerator), NOW + 11), Some(NOW + 3600));
+    assert_eq!(reloaded.record("app").verification_retry(&tag(20), None, NOW + 11), Some(NOW + 600));
+}
+
+#[test]
+fn a_builds_own_refusal_survives_the_bound_that_keeps_the_file_small() {
+    let accelerator = Some("https://gh-proxy.org/".to_string());
+    let build = tag(20);
+    let mut record = Record::default();
+    // The accelerator's wait holds the published slot with a deadline no direct refusal beats.
+    record.hold_verification(&build, NOW + 3600, accelerator.clone());
+    // Other addresses' waits on the same build fill the history, because only a repeat refusal from
+    // the same address replaces one.
+    for (step, until) in [NOW + 900, NOW + 800, NOW + 700, NOW + 600].into_iter().enumerate() {
+        record.hold_verification(&build, until, Some(format!("https://mirror{step}.example/")));
+    }
+    assert_eq!(record.verification_routes.len(), MAX_VERIFICATION_ROUTES);
+    // Every stored wait names the same build, and this refusal's deadline is earlier than all of
+    // them: evicting the earliest deadline would throw away the wait just recorded.
+    record.hold_verification(&build, NOW + 300, None);
+    assert_eq!(
+        record.verification_retry(&build, None, NOW + 1),
+        Some(NOW + 300),
+        "the refusal just recorded still holds back the address that gave it"
+    );
+    assert!(record.verification_routes.len() <= MAX_VERIFICATION_ROUTES, "the history stays inside its bound");
+    assert_eq!(record.verification_retry(&build, accelerator.as_deref(), NOW + 1), Some(NOW + 3600), "the accelerator keeps its own wait");
+}
+
+#[test]
+fn a_repeated_refusal_from_one_address_does_not_grow_the_history() {
+    let accelerator = Some("https://gh-proxy.org/".to_string());
+    let build = tag(20);
+    let mut record = Record::default();
+    record.hold_verification(&build, NOW + 3600, accelerator.clone());
+    record.hold_verification(&build, NOW + 900, None);
+    record.hold_verification(&build, NOW + 600, None);
+    assert_eq!(record.verification_retry(&build, None, NOW + 1), Some(NOW + 600), "the newer refusal is the one that holds");
+    assert_eq!(record.verification_routes.len(), 1, "one wait per build and address");
 }
 
 #[test]
@@ -1297,7 +1425,7 @@ fn review_followup_live_and_replayed_omissions_share_one_expiry_boundary() {
         let record = state.outcome("app", now, &Outcome::NotListed { published_at: NOW });
         assert_eq!(accepted, record.complete, "age {age}: an omission the sweep accepts must also be a complete result");
         assert_eq!(accepted, state.fresh("app", now), "age {age}");
-        assert_eq!(accepted, record.status(true).valid_until.is_some_and(|until| now <= until), "age {age}");
+        assert_eq!(accepted, record.status(true, None).valid_until.is_some_and(|until| now <= until), "age {age}");
     }
 }
 
@@ -1356,18 +1484,18 @@ fn review_verification_deadline_is_exact_durable_and_independent_of_catalog_cade
             NOW,
             &Outcome::VerificationFailed {
                 tag: tag(20),
-                error: NightlyHttpError { why: "limited".into(), retry_at: Some(NOW + 3600), over_budget: false },
+                error: NightlyHttpError { why: "limited".into(), retry_at: Some(NOW + 3600), over_budget: false, route: None },
             },
         )
         .unwrap();
     let mut reloaded = State::load(&paths);
     assert!(reloaded.backoff(NOW + 1).is_none());
-    assert!(reloaded.record("app").verification_retry(&tag(20), NOW + 1).is_some());
-    assert!(reloaded.record("app").verification_retry(&tag(30), NOW + 1).is_none());
-    assert!(reloaded.record("app").verification_retry(&tag(20), NOW + 3601).is_none());
+    assert!(reloaded.record("app").verification_retry(&tag(20), None, NOW + 1).is_some());
+    assert!(reloaded.record("app").verification_retry(&tag(30), None, NOW + 1).is_none());
+    assert!(reloaded.record("app").verification_retry(&tag(20), None, NOW + 3601).is_none());
     reloaded.persist_outcome(&paths, "app", NOW + 1, &Outcome::Listed(Box::new(listing))).unwrap();
     assert!(reloaded.fresh("app", NOW + 1));
-    assert!(reloaded.record("app").verification_retry(&tag(20), NOW + 1).is_some(), "catalog refresh cannot clear descriptor backoff");
+    assert!(reloaded.record("app").verification_retry(&tag(20), None, NOW + 1).is_some(), "catalog refresh cannot clear descriptor backoff");
 }
 
 /// Authored old-format fixture: deliberately not serialized from the current `Record`.
@@ -1443,6 +1571,7 @@ fn review_current_catalog_and_exact_build_holds_survive_load_and_repaired_reread
                     over_budget: false,
                     why: "ArtCraft catalog Retry-After".into(),
                     retry_at: Some(NOW + 120),
+                    route: None,
                 }),
             )
             .unwrap();
@@ -1455,7 +1584,7 @@ fn review_current_catalog_and_exact_build_holds_survive_load_and_repaired_reread
                 NOW,
                 &Outcome::VerificationFailed {
                     tag: tag(20),
-                    error: NightlyHttpError { over_budget: false, why: "descriptor Retry-After".into(), retry_at: Some(NOW + 3600) },
+                    error: NightlyHttpError { over_budget: false, why: "descriptor Retry-After".into(), retry_at: Some(NOW + 3600), route: None },
                 },
             )
             .unwrap();
@@ -1475,7 +1604,10 @@ fn review_current_catalog_and_exact_build_holds_survive_load_and_repaired_reread
         restored.prepare(&paths).unwrap();
         assert_eq!(serde_json::to_value(Metadata { records: restored.records.clone() }).unwrap(), serialized);
         assert_eq!(restored.backoff(NOW), original.backoff(NOW));
-        assert_eq!(restored.record("build").verification_retry(&tag(20), NOW), original.record("build").verification_retry(&tag(20), NOW));
+        assert_eq!(
+            restored.record("build").verification_retry(&tag(20), None, NOW),
+            original.record("build").verification_retry(&tag(20), None, NOW)
+        );
     }
 }
 
@@ -1485,7 +1617,7 @@ fn review_record_status_bounds_match_build_and_absence_freshness_without_promoti
         for tag in [None, Some("v1.0.0-nightly.20261120.20.1.gabcdefabcdef".to_owned())] {
             let mut state = State::default();
             state.records.insert("app/platform".into(), Record { verified_at: Some(verified_at), complete: true, tag, ..Default::default() });
-            let status = state.record("app/platform").status(state.fresh("app/platform", verified_at));
+            let status = state.record("app/platform").status(state.fresh("app/platform", verified_at), None);
             let until = status.valid_until.unwrap();
             assert!(state.fresh("app/platform", until));
             assert!(status.current_verified_at(until).is_some());

@@ -133,7 +133,10 @@ pub struct GitHubSource {
     http: Http,
     cache: Mutex<CacheFile>,
     cache_path: std::path::PathBuf,
-    limited_until: Mutex<Option<i64>>,
+    /// GitHub's own hold on the API, one entry per route it was learned on (Unix seconds). A hold
+    /// is GitHub's answer to one address, so switching accelerator starts from nothing while the
+    /// other route's hold is still there if the user switches back.
+    limited_until: Mutex<BTreeMap<Option<String>, i64>>,
     /// The launcher's own GitHub budget held a request back until this time (Unix seconds). Unlike
     /// [`limited_until`](Self::limited_until) it stops nothing: the budget decides each request
     /// by its priority. It only tells the footer when GitHub is next asked.
@@ -158,7 +161,7 @@ impl GitHubSource {
             http,
             cache: Mutex::new(cache),
             cache_path,
-            limited_until: Mutex::new(None),
+            limited_until: Mutex::new(BTreeMap::new()),
             over_budget_until: Mutex::new(None),
             pages_quiet_until: Mutex::new(None),
             saving: Mutex::new(()),
@@ -190,8 +193,22 @@ impl GitHubSource {
     }
 
     fn limited(&self) -> bool {
-        let until = *self.limited_until.lock().unwrap_or_else(PoisonError::into_inner);
-        until.is_some_and(|u| u > crate::now())
+        self.hold_until().is_some()
+    }
+
+    /// GitHub's hold on the route in force now, if it hasn't run out.
+    fn hold_until(&self) -> Option<i64> {
+        let holds = self.limited_until.lock().unwrap_or_else(PoisonError::into_inner);
+        // A hold belongs to the address that gave it: another accelerator is another address and
+        // has refused nothing, so its versions can be asked for right away.
+        holds.get(&self.http.mirror_prefix()).copied().filter(|until| *until > crate::now())
+    }
+
+    /// Records GitHub's hold from a request that went out on `route`. Kept per route, so a slow
+    /// answer arriving after the user switched accelerators neither holds the new one back nor
+    /// wipes the old one's.
+    fn note_limited(&self, reset: Option<i64>, route: Option<String>) {
+        self.limited_until.lock().unwrap_or_else(PoisonError::into_inner).insert(route, retry_at(reset, crate::now()));
     }
 
     fn ask_api(&self, query: &ReleaseQuery, prereleases: bool) -> Result<Option<Answer>, String> {
@@ -239,8 +256,8 @@ impl GitHubSource {
                                     release = release::parse_github_release_list(&text, repo, true)?;
                                     full = page_len(&text)? >= per_page;
                                 }
-                                Fetched::RateLimited { reset } => {
-                                    *self.limited_until.lock().unwrap_or_else(PoisonError::into_inner) = Some(retry_at(reset, crate::now()));
+                                Fetched::RateLimited { reset, route } => {
+                                    self.note_limited(reset, route);
                                     return Ok(None);
                                 }
                                 Fetched::OverBudget { until } => {
@@ -276,8 +293,8 @@ impl GitHubSource {
                 self.store(repo, Entry { etag: None, release: None, prereleases, fetched_at: crate::now() });
                 Ok(Some(found(None)))
             }
-            Fetched::RateLimited { reset } => {
-                *self.limited_until.lock().unwrap_or_else(PoisonError::into_inner) = Some(retry_at(reset, crate::now()));
+            Fetched::RateLimited { reset, route } => {
+                self.note_limited(reset, route);
                 Ok(None)
             }
             Fetched::OverBudget { until } => {
@@ -310,8 +327,8 @@ impl GitHubSource {
                     page_len(&text)? >= VERSIONS_PAGE
                 }
                 Fetched::NotFound if page == 1 => false,
-                Fetched::RateLimited { reset } => {
-                    *self.limited_until.lock().unwrap_or_else(PoisonError::into_inner) = Some(retry_at(reset, crate::now()));
+                Fetched::RateLimited { reset, route } => {
+                    self.note_limited(reset, route);
                     return Err("GitHub's request limit was reached. Try again later.".into());
                 }
                 Fetched::OverBudget { until } => {
@@ -496,7 +513,7 @@ impl GitHubSource {
         if self.limited() {
             return None;
         }
-        let until = (*self.over_budget_until.lock().unwrap_or_else(PoisonError::into_inner)).filter(|u| *u > now)?;
+        let until = self.over_budget_until().filter(|u| *u > now)?;
         Some(over_budget_why(until, now))
     }
 
@@ -518,6 +535,16 @@ impl GitHubSource {
 
     fn cached_in(&self, query: &ReleaseQuery, prereleases: bool) -> Option<LatestRelease> {
         self.entry(query, prereleases).map(|e| e.release.map_or(LatestRelease::None, LatestRelease::Found))
+    }
+
+    /// When the launcher's own GitHub budget next lets a request through, if it has a say: it
+    /// only governs requests that reach GitHub itself, and an accelerated one doesn't, so its
+    /// timestamp is kept but not reported while an accelerator is in force.
+    fn over_budget_until(&self) -> Option<i64> {
+        if self.http.mirror_prefix().is_some() {
+            return None;
+        }
+        *self.over_budget_until.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -553,9 +580,8 @@ impl ReleaseSource for GitHubSource {
     }
 
     fn rate_limited_until(&self) -> Option<i64> {
-        let limited = *self.limited_until.lock().unwrap_or_else(PoisonError::into_inner);
-        let over_budget = *self.over_budget_until.lock().unwrap_or_else(PoisonError::into_inner);
-        limited.max(over_budget).filter(|u| *u > crate::now())
+        // A hold learned on another route is not this one's, so the footer says nothing about it.
+        self.hold_until().max(self.over_budget_until()).filter(|u| *u > crate::now())
     }
 
     fn save(&self) {
@@ -820,12 +846,35 @@ mod tests {
         let budget = source.ask_api_with(&q(REPO), false, |_, _| Ok(Fetched::OverBudget { until }));
         assert!(budget.is_err(), "{budget:?}");
         assert!(source.held_back_why().is_some_and(|why| why.contains("The launcher has used its GitHub requests")));
-        let refused = source.ask_api_with(&q(REPO), false, |_, _| Ok(Fetched::RateLimited { reset: Some(until) }));
+        let refused = source.ask_api_with(&q(REPO), false, |_, _| Ok(Fetched::RateLimited { reset: Some(until), route: None }));
         assert!(matches!(refused, Ok(None)), "{refused:?}");
         assert!(source.limited());
         assert!(source.held_back_why().is_none(), "GitHub refused, so this isn't a budget hold");
         let versions = source.versions(&q(REPO));
         assert!(matches!(&versions, Err(why) if why.contains("GitHub's request limit")), "{versions:?}");
+    }
+
+    #[test]
+    fn a_refusal_belongs_to_the_route_that_gave_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = GitHubSource::new(Http::new().unwrap(), dir.path().join("releases.json"));
+        let until = crate::now() + 600;
+        let refused = source.ask_api_with(&q(REPO), false, |_, _| Ok(Fetched::RateLimited { reset: Some(until), route: None }));
+        assert!(matches!(refused, Ok(None)), "{refused:?}");
+        assert!(source.limited(), "github refused the direct route");
+
+        // Another accelerator is another address, and has refused nothing.
+        source.http.set_github_mirror(Some("https://gh-proxy.org/".into()));
+        assert!(!source.limited(), "a hold learned on one route doesn't stop another");
+        assert_eq!(source.rate_limited_until(), None, "and the footer says nothing about it");
+
+        // An answer to a request that went out on the old route can't hold the new one back.
+        source.note_limited(Some(until), None);
+        assert!(!source.limited(), "the old route's refusal is not this route's");
+
+        // And it doesn't wipe it either: switching back finds the old route's hold still standing.
+        source.http.set_github_mirror(None);
+        assert!(source.limited(), "the direct route's hold survived the other route's refusal");
     }
 
     #[test]

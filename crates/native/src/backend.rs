@@ -166,8 +166,9 @@ struct Shared {
     /// A detection pass is running; another request waits for the next one.
     detecting: AtomicBool,
     last_check: Mutex<Option<i64>>,
-    /// When a forced check last asked GitHub (Unix seconds), for [`FORCED_REUSE`].
-    last_forced: Mutex<Option<i64>>,
+    /// The route a forced check last asked GitHub on, and when (Unix seconds), for
+    /// [`FORCED_REUSE`]. A different route is a different answer to ask for.
+    last_forced: Mutex<Option<(Option<String>, i64)>>,
     /// Set while a check the user pressed reuses the last forced check's answers: it still looks
     /// past a feed that is behind GitHub, so it can't swap GitHub's newer answer for the feed's.
     reusing_forced: AtomicBool,
@@ -1033,6 +1034,7 @@ impl NativeBackend {
                         over_budget: false,
                         why: "The signed Developer Builds catalog is unavailable or has no current candidate. Refresh before installing; retained copies can still be opened.".into(),
                         retry_at: None,
+                        route: None,
                     })
                 };
                 match start_nightly_lookup(&shared, &key, generation, now, held, &outcome) {
@@ -1120,7 +1122,8 @@ impl NativeBackend {
             return;
         }
         let pressed = force;
-        let force = self.shared.forced_now(force, now);
+        let route = self.options().github_mirror;
+        let force = self.shared.forced_now(force, Some(route.as_str()).filter(|r| !r.is_empty()), now);
         self.shared.reusing_forced.store(pressed && !force, Ordering::SeqCst);
         let shared = self.shared.clone();
         let busy = BusyGuard { shared: shared.clone(), flag: BusyFlag::Checking };
@@ -1773,6 +1776,7 @@ fn publish_nightly_result(
             over_budget: false,
             why: "The signed catalog omission expired before publication.".into(),
             retry_at: None,
+            route: None,
         });
     }
     #[cfg(test)]
@@ -1783,6 +1787,7 @@ fn publish_nightly_result(
                 over_budget: false,
                 why: "Nightly discovery would regress the previous verified SemVer selection; it was kept stale.".into(),
                 retry_at: None,
+                route: None,
             });
         }
     }
@@ -1798,6 +1803,7 @@ fn publish_nightly_result(
                 over_budget: false,
                 why: format!("Could not persist Nightly result metadata: {error}"),
                 retry_at: state.record(&key).retry_at,
+                route: state.record(&key).retry_route,
             });
             state.record(&key)
         }
@@ -1974,6 +1980,7 @@ fn run_nightly_install(
             why: "The selected build has no verified separate-profile package for this platform. Refresh before installing.".into(),
             retry_at: None,
             over_budget: false,
+            route: None,
         })
     });
     let verified = match result {
@@ -2635,7 +2642,7 @@ fn nightly_status_with_state(
     });
     // A recovered listing contradicts an older absence until its persisted result is reconciled.
     let source_fresh = listing.map_or(record.no_compatible_build(), |(fresh, ..)| fresh);
-    let mut status = record.status(enabled && state.fresh(&key, now) && source_fresh);
+    let mut status = record.status(enabled && state.fresh(&key, now) && source_fresh, state.route());
     if let Some((_, from, until)) = listing {
         // Both signed bounds, apart from the check time: a clock before the reconciliation is
         // not current either, as Native admission agrees.
@@ -3037,15 +3044,15 @@ impl Shared {
     /// forced check pressed again within [`FORCED_REUSE`] of the last forced one still finishes,
     /// but reuses what that one asked GitHub. Only a forced check opens the window: one right after
     /// an automatic check (at launch, say) or a settings change still asks.
-    fn forced_now(&self, force: bool, now: i64) -> bool {
+    fn forced_now(&self, force: bool, route: Option<&str>, now: i64) -> bool {
         if !force {
             return false;
         }
         let mut last = self.last_forced.lock().unwrap_or_else(PoisonError::into_inner);
-        if last.is_some_and(|t| (0..FORCED_REUSE).contains(&(now - t))) {
+        if last.as_ref().is_some_and(|(asked, t)| asked.as_deref() == route && (0..FORCED_REUSE).contains(&(now - t))) {
             return false;
         }
-        *last = Some(now);
+        *last = Some((route.map(str::to_owned), now));
         true
     }
 }
@@ -3731,12 +3738,27 @@ impl Backend for NativeBackend {
                         .collect();
                     options.install_locations = Default::default(); // No stable/custom destination may leak into this context.
                 }
+                // An unusable accelerator address falls back to GitHub directly rather than
+                // breaking every request; the settings page is where it gets reported.
+                options.github_mirror = artcraft_launcher_core::github_mirror::normalize(&options.github_mirror).ok().flatten().unwrap_or_default();
+                if let Some(http) = &self.http {
+                    http.set_github_mirror(Some(options.github_mirror.clone()).filter(|m| !m.is_empty()));
+                }
+                // Nightly holds follow the address that gave them: another route is another answer
+                // to ask for, and switching back restores the wait it left behind.
+                self.shared
+                    .nightly_state
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .set_route(Some(options.github_mirror.clone()).filter(|m| !m.is_empty()));
                 let changed_pre = {
                     let mut o = self.shared.options.lock().unwrap_or_else(PoisonError::into_inner);
                     let changed = o.prereleases != options.prereleases
                         || o.versions != options.versions
                         || o.launcher_version != options.launcher_version
-                        || o.nightly_enabled != options.nightly_enabled;
+                        || o.nightly_enabled != options.nightly_enabled
+                        // Another route is another answer to ask for.
+                        || o.github_mirror != options.github_mirror;
                     if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable {
                         install::DOWNLOADS.set_limit(options.simultaneous_downloads.into());
                     }
@@ -4716,10 +4738,23 @@ prerelease = true
     fn only_a_recent_forced_check_makes_a_forced_check_reuse_answers() {
         let shared = shared();
         *shared.last_check.lock().unwrap() = Some(NOW - 30);
-        assert!(shared.forced_now(true, NOW), "an automatic check doesn't stand in for a forced one");
-        assert!(!shared.forced_now(true, NOW + 60), "pressed again at once: reused");
-        assert!(!shared.forced_now(false, NOW + 61));
-        assert!(shared.forced_now(true, NOW + FORCED_REUSE), "asks again after the window");
+        assert!(shared.forced_now(true, None, NOW), "an automatic check doesn't stand in for a forced one");
+        assert!(!shared.forced_now(true, None, NOW + 60), "pressed again at once: reused");
+        assert!(!shared.forced_now(false, None, NOW + 61));
+        assert!(shared.forced_now(true, None, NOW + FORCED_REUSE), "asks again after the window");
+    }
+
+    /// A forced check that failed on one route must not stand in for the next one: the answer is
+    /// another route's to give, so switching the accelerator asks again at once.
+    #[test]
+    fn a_forced_check_on_another_route_is_asked_again() {
+        let shared = shared();
+        let accelerator = Some("https://gh-proxy.org/");
+        assert!(shared.forced_now(true, None, NOW), "the first forced check asks");
+        assert!(!shared.forced_now(true, None, NOW + 60), "the same route at once reuses it");
+        assert!(shared.forced_now(true, accelerator, NOW + 60), "a new route asks again, window or not");
+        assert!(!shared.forced_now(true, accelerator, NOW + 90), "and then reuses its own answer");
+        assert!(shared.forced_now(true, None, NOW + 100), "going back to GitHub asks GitHub again");
     }
 
     /// An app following the nightly is asked about at most every three hours, the saved version
@@ -6363,7 +6398,9 @@ fn nightly_selection_impl(
     if state.record(&crate::nightly_lookup::key(app, platform)).tag.as_deref() != Some(listing.release.tag.as_str()) {
         return Err("The cached Developer Build does not match the last catalog check. Refresh before installing.".into());
     }
-    if enforce_retry && state.record(&crate::nightly_lookup::key(app, platform)).verification_retry(&listing.release.tag, crate::now()).is_some() {
+    if enforce_retry
+        && state.record(&crate::nightly_lookup::key(app, platform)).verification_retry(&listing.release.tag, state.route(), crate::now()).is_some()
+    {
         return Err(
             "Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait."
                 .into(),

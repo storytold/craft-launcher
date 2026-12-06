@@ -168,6 +168,9 @@ pub struct BackendOptions {
     pub nightly_enabled: bool,
     /// Downloads that may run at once (1 to 4; 0 for no limit).
     pub simultaneous_downloads: u8,
+    /// A GitHub accelerator to fetch through (`https://gh-proxy.org/`), empty for GitHub directly.
+    /// Every GitHub URL is asked of it instead; see [`crate::github_mirror`].
+    pub github_mirror: String,
 }
 
 /// The answer to "what's the latest release of this app?".

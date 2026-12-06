@@ -24,14 +24,37 @@ pub enum Fetched {
     /// `If-None-Match` matched: the saved copy is current.
     NotModified,
     NotFound,
-    /// GitHub's API refused: out of quota until `reset` (Unix seconds), if it said.
+    /// GitHub's API refused: out of quota until `reset` (Unix seconds), if it said. `route` is the
+    /// accelerator the refusal came through (`None` for GitHub directly), so a caller can record
+    /// the hold against the address that gave it rather than whatever is configured by then.
     RateLimited {
         reset: Option<i64>,
+        route: Option<String>,
     },
     /// Not asked: the launcher's own GitHub budget is spent for this priority until `until`.
     OverBudget {
         until: i64,
     },
+}
+
+/// One request resolved to the address it actually goes to.
+struct Routed<'a> {
+    physical: std::borrow::Cow<'a, str>,
+    agent: &'a ureq::Agent,
+    /// It goes through the user's accelerator rather than to GitHub itself.
+    accelerated: bool,
+}
+
+impl Routed<'_> {
+    /// The request to send for this route.
+    ///
+    /// Over an accelerator HTTPS is required on **every** hop, so a `Location: http://…` can't
+    /// drop the rest of the transfer to plaintext where anything on the path could rewrite it.
+    /// Direct requests keep the agent's own policy, which still allows loopback fixtures.
+    fn get(&self, url: &str) -> ureq::RequestBuilder<ureq::typestate::WithoutBody> {
+        let req = self.agent.get(url);
+        if self.accelerated { req.config().https_only(true).build() } else { req }
+    }
 }
 
 #[derive(Clone)]
@@ -44,6 +67,9 @@ pub struct Http {
     direct: ureq::Agent,
     direct_download: ureq::Agent,
     token: Option<String>,
+    /// The user's GitHub accelerator prefix (`https://gh-proxy.org/`), or `None` for GitHub
+    /// directly. Shared by every clone, so a new choice reaches workers already running.
+    github_mirror: std::sync::Arc<std::sync::RwLock<Option<String>>>,
     nightly_mirror: Option<NightlyMirror>,
     #[cfg(any(test, feature = "test-support"))]
     test_transport: Option<TestTransport>,
@@ -65,6 +91,8 @@ struct TestTransport {
 pub(crate) struct NightlyHttpError {
     pub why: String,
     pub retry_at: Option<i64>,
+    /// The accelerator that gave this refusal, so its wait holds back only that address.
+    pub route: Option<String>,
     /// The launcher's own GitHub budget refused the request: no server was asked, nothing should be
     /// persisted as a failure, and the app keeps its place in the queue.
     pub over_budget: bool,
@@ -226,6 +254,7 @@ impl Http {
             direct,
             direct_download,
             token,
+            github_mirror: std::sync::Arc::new(std::sync::RwLock::new(None)),
             nightly_mirror: None,
             #[cfg(any(test, feature = "test-support"))]
             test_transport: None,
@@ -265,12 +294,40 @@ impl Http {
         self.test_transport.is_some()
     }
 
-    fn request<'a>(&'a self, logical: &'a str, default: &'a ureq::Agent) -> Result<(std::borrow::Cow<'a, str>, &'a ureq::Agent), String> {
+    fn request<'a>(&'a self, logical: &'a str, default: &'a ureq::Agent) -> Result<Routed<'a>, String> {
+        let prefix = self.mirror_prefix();
+        self.request_routed(logical, prefix.as_deref(), default)
+    }
+
+    /// [`request`](Self::request) over a route the caller already resolved, so admission, the
+    /// agent and the address all come from one reading of the setting.
+    fn request_routed<'a>(&'a self, logical: &'a str, prefix: Option<&str>, default: &'a ureq::Agent) -> Result<Routed<'a>, String> {
         self.intercept_test_request(logical)?;
-        match &self.nightly_mirror {
-            Some(mirror) => Ok((std::borrow::Cow::Owned(mirror.request_url(logical)?), &mirror.agent)),
-            None => Ok((std::borrow::Cow::Borrowed(logical), default)),
+        if let Some(mirror) = &self.nightly_mirror {
+            return Ok(Routed { physical: std::borrow::Cow::Owned(mirror.request_url(logical)?), agent: &mirror.agent, accelerated: false });
         }
+        if let Some(physical) = prefix.and_then(|prefix| artcraft_launcher_core::github_mirror::rewrite(prefix, logical)) {
+            return Ok(Routed { physical: std::borrow::Cow::Owned(physical), agent: default, accelerated: true });
+        }
+        Ok(Routed { physical: std::borrow::Cow::Borrowed(logical), agent: default, accelerated: false })
+    }
+
+    /// `url` as the user's accelerator serves it, or `None` when it goes to GitHub directly.
+    #[cfg(test)]
+    fn accelerated(&self, url: &str) -> Option<String> {
+        artcraft_launcher_core::github_mirror::rewrite(self.mirror_prefix()?.as_str(), url)
+    }
+
+    /// The accelerator in force now, if any. Read once per request: the prefix can change between
+    /// two reads, and one request must be admitted, routed and decoded by the same one.
+    pub(crate) fn mirror_prefix(&self) -> Option<String> {
+        self.github_mirror.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+
+    /// Sets the accelerator every later request goes through, or `None` for GitHub directly.
+    /// Already-running workers pick it up: the prefix is shared, not copied.
+    pub fn set_github_mirror(&self, prefix: Option<String>) {
+        *self.github_mirror.write().unwrap_or_else(std::sync::PoisonError::into_inner) = prefix;
     }
 
     fn intercept_test_request(&self, logical: &str) -> Result<(), String> {
@@ -293,9 +350,12 @@ impl Http {
 
     /// Whether a request to `url` counts against the GitHub budget: GitHub API requests made
     /// without a token. A token has its own, far larger limit (5000 an hour) that isn't shared
-    /// with the network, so the budget doesn't cap it.
-    fn budgeted(&self, url: &str) -> bool {
-        self.token.is_none() && url.starts_with("https://api.github.com/")
+    /// with the network, so the budget doesn't cap it. An accelerated request doesn't reach
+    /// GitHub at all, so it isn't counted either.
+    fn budgeted(&self, url: &str, prefix: Option<&str>) -> bool {
+        self.token.is_none()
+            && url.starts_with("https://api.github.com/")
+            && artcraft_launcher_core::github_mirror::rewrite(prefix.unwrap_or_default(), url).is_none()
     }
 
     /// GET a GitHub API resource, revalidating with `etag` when given, for the user.
@@ -305,30 +365,38 @@ impl Http {
 
     /// [`get_api`](Self::get_api), counted against the GitHub budget for `priority`.
     pub fn get_api_as(&self, url: &str, etag: Option<&str>, priority: artcraft_launcher_core::release::Priority) -> Result<Fetched, String> {
-        if self.budgeted(url)
+        // One route for the whole request: admission, agent and address must agree even if the
+        // setting changes while this is in flight.
+        let prefix = self.mirror_prefix();
+        if self.budgeted(url, prefix.as_deref())
             && let Err(until) = self.budget.take(priority, crate::now())
         {
             return Ok(Fetched::OverBudget { until });
         }
+        let routed = self.request_routed(url, prefix.as_deref(), &self.small)?;
+        let physical = &routed.physical;
         // A request carrying the token must not follow a redirect: a cross-origin `Location`
-        // could otherwise forward the bearer token. Requests without one keep the old behaviour.
-        let agent = if self.token.is_some() && url.starts_with("https://api.github.com/") { &self.no_redirect } else { &self.small };
-        let (physical, agent) = self.request(url, agent)?;
-        let mut req = agent.get(physical.as_ref()).header("Accept", "application/vnd.github+json").header("X-GitHub-Api-Version", "2022-11-28");
+        // could otherwise forward the bearer token. One routed through an accelerator carries no
+        // token at all, so it may follow like any other.
+        let carries_token = self.token.is_some() && physical.as_ref() == url && url.starts_with("https://api.github.com/");
+        let mut req = if carries_token { self.no_redirect.get(physical.as_ref()) } else { routed.get(physical.as_ref()) }
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28");
         if let Some(tag) = etag {
             req = req.header("If-None-Match", tag);
         }
-        if let Some(token) = &self.token
-            && physical == url
-            && url.starts_with("https://api.github.com/")
-        {
+        if carries_token && let Some(token) = &self.token {
             req = req.header("Authorization", &format!("Bearer {token}"));
         }
         let mut resp = req.call().map_err(|e| format!("{UNREACHABLE} GitHub ({e})"))?;
         let header = |name: &str| resp.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
         let status = resp.status().as_u16();
         let count = |name: &str| header(name).and_then(|v| v.trim().parse::<i64>().ok());
-        self.budget.observe(count("x-ratelimit-remaining"), count("x-ratelimit-reset"), crate::now());
+        // An accelerator's quota is its own: recording it as the user's direct quota would hold
+        // back requests GitHub would have served.
+        if physical.as_ref() == url {
+            self.budget.observe(count("x-ratelimit-remaining"), count("x-ratelimit-reset"), crate::now());
+        }
         match status {
             200 => {
                 let etag = header("etag");
@@ -342,7 +410,8 @@ impl Http {
                 let reset = header("x-ratelimit-reset").and_then(|r| r.trim().parse::<i64>().ok());
                 let retry_after = header("retry-after").and_then(|r| r.trim().parse::<i64>().ok());
                 match refused_until(status, remaining.as_deref(), reset, retry_after, crate::now()) {
-                    Some(reset) => Ok(Fetched::RateLimited { reset }),
+                    // The route is the one this request actually went out on, not one read now.
+                    Some(reset) => Ok(Fetched::RateLimited { reset, route: prefix }),
                     None => Err(format!("GitHub refused the request (HTTP {status})")),
                 }
             }
@@ -368,8 +437,8 @@ impl Http {
     /// GET a small text file (following redirects).
     pub fn get_text(&self, url: &str) -> Result<Option<String>, String> {
         let agent = if is_loopback(url) { &self.direct } else { &self.small };
-        let (physical, agent) = self.request(url, agent)?;
-        let mut resp = agent.get(physical.as_ref()).call().map_err(|e| format!("{UNREACHABLE} {} ({e})", host(url)))?;
+        let routed = self.request(url, agent)?;
+        let mut resp = routed.get(routed.physical.as_ref()).call().map_err(|e| format!("{UNREACHABLE} {} ({e})", host(url)))?;
         match resp.status().as_u16() {
             200 => read_text_capped(&mut resp, MAX_SMALL).map(Some).map_err(|e| format!("unreadable answer ({e})")),
             404 => Ok(None),
@@ -382,8 +451,8 @@ impl Http {
     /// on the body when the length wasn't announced or was wrong.
     pub fn get_bytes(&self, url: &str, max: usize) -> Result<Option<Vec<u8>>, String> {
         let agent = if is_loopback(url) { &self.direct } else { &self.small };
-        let (physical, agent) = self.request(url, agent)?;
-        Self::get_bytes_with(agent, physical.as_ref(), max).map_err(|e| e.why)
+        let routed = self.request(url, agent)?;
+        Self::get_bytes_with(routed.get(routed.physical.as_ref()), url, max).map_err(|e| e.why)
     }
 
     /// Nightly-only transport: one bounded decoded body and one elapsed-time budget, including
@@ -405,17 +474,25 @@ impl Http {
         _lookup_now: i64,
         priority: artcraft_launcher_core::release::Priority,
     ) -> Result<Option<Vec<u8>>, NightlyHttpError> {
-        if self.budgeted(url)
+        // One route for admission and dispatch: a setting changed mid-flight must not let the
+        // budget hold back a request that an accelerator would have carried for free.
+        let prefix = self.mirror_prefix();
+        if self.budgeted(url, prefix.as_deref())
             && let Err(until) = self.budget.take(priority, crate::now())
         {
             // Not a server backoff: no `retry_at`, so the refusal isn't saved as one and a later
             // check the user asks for still goes to the budget at its own priority (#713).
             log::info!("GitHub budget: nightly discovery held back until {until}");
-            return Err(NightlyHttpError { over_budget: true, why: "The launcher's GitHub budget is spent for now.".into(), retry_at: None });
+            return Err(NightlyHttpError {
+                over_budget: true,
+                why: "The launcher's GitHub budget is spent for now.".into(),
+                retry_at: None,
+                route: None,
+            });
         }
         // The lookup timestamp predates admission/queueing and network I/O. It cannot anchor
         // a server's relative wait. Sample the wall clock only after receiving its response.
-        self.nightly_get_with_receipt_clock(url, max, timeout, crate::now)
+        self.nightly_get_with_receipt_clock(url, max, timeout, prefix.as_deref(), crate::now)
     }
 
     fn nightly_get_with_receipt_clock(
@@ -423,6 +500,7 @@ impl Http {
         url: &str,
         max: usize,
         timeout: Duration,
+        prefix: Option<&str>,
         receipt_now: impl Fn() -> i64,
     ) -> Result<Option<Vec<u8>>, NightlyHttpError> {
         #[cfg(any(test, feature = "test-support"))]
@@ -431,21 +509,23 @@ impl Http {
             return (transport.get)(url, max).map_err(|error| NightlyHttpError {
                 why: error.why,
                 retry_at: error.retry_after.map(|wait| receipt_now().saturating_add(wait)),
+                route: prefix.map(str::to_owned),
                 over_budget: false,
             });
         }
         let started = std::time::Instant::now();
-        let failed = |why: String| NightlyHttpError { over_budget: false, why, retry_at: None };
+        let failed = |why: String| NightlyHttpError { over_budget: false, why, retry_at: None, route: None };
         let api = url.starts_with("https://api.github.com/");
         let default = if is_loopback(url) { &self.direct } else { &self.small };
-        let (physical, agent) = self.request(url, default).map_err(failed)?;
+        let routed = self.request_routed(url, prefix, default).map_err(failed)?;
+        let physical = routed.physical.as_ref();
         let mut current = physical.to_string();
         for redirects in 0..=3 {
             // ureq derives Basic auth from URL userinfo, so reject it on every hop, too.
             nightly_safe_url(&current).map_err(failed)?;
             let remaining =
                 timeout.checked_sub(started.elapsed()).filter(|d| !d.is_zero()).ok_or_else(|| failed("Nightly request timed out".into()))?;
-            let mut req = agent.get(&current).config().timeout_global(Some(remaining)).max_redirects(0).build();
+            let mut req = routed.agent.get(&current).config().timeout_global(Some(remaining)).max_redirects(0).build();
             if api {
                 req = req.header("Accept", "application/vnd.github+json").header("X-GitHub-Api-Version", "2022-11-28");
                 if physical == url
@@ -457,7 +537,8 @@ impl Http {
             }
             let mut resp = req.call().map_err(|e| failed(format!("{UNREACHABLE} Nightly resource ({e})")))?;
             let header = |name: &str| resp.headers().get(name).and_then(|v| v.to_str().ok());
-            if api {
+            // Only GitHub's own answer carries the user's direct quota; an accelerator's is its own.
+            if api && physical == url {
                 let count = |name: &str| header(name).and_then(|v| v.trim().parse::<i64>().ok());
                 self.budget.observe(count("x-ratelimit-remaining"), count("x-ratelimit-reset"), crate::now());
             }
@@ -484,7 +565,12 @@ impl Http {
                     } else {
                         retry.or_else(|| (status == 429).then(|| now.saturating_add(60)))
                     };
-                    return Err(NightlyHttpError { over_budget: false, why: format!("Nightly resource answered HTTP {status}"), retry_at });
+                    return Err(NightlyHttpError {
+                        over_budget: false,
+                        why: format!("Nightly resource answered HTTP {status}"),
+                        retry_at,
+                        route: prefix.map(str::to_owned),
+                    });
                 }
                 status @ (301 | 302 | 303 | 307 | 308) => {
                     // API redirects are refused even without a token. The fixed debug mirror
@@ -533,7 +619,7 @@ impl Http {
             transport.requests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(url.to_owned());
             return (transport.get)(url, MAX_RESPONSE_BYTES).map_err(|error| error.why);
         }
-        Self::get_bytes_with(&self.no_redirect, url, MAX_RESPONSE_BYTES).map_err(|error| error.why)
+        Self::get_bytes_with(self.no_redirect.get(url), url, MAX_RESPONSE_BYTES).map_err(|error| error.why)
     }
 
     /// Catalog resources remain on the pinned HTTPS website; redirect responses are refused.
@@ -550,11 +636,11 @@ impl Http {
         if !url.starts_with("https://getartcraft.com/") {
             return Err(FeedError::failed("catalog resources must use the pinned HTTPS website"));
         }
-        Self::get_bytes_with(&self.no_redirect, url, max)
+        Self::get_bytes_with(self.no_redirect.get(url), url, max)
     }
 
-    fn get_bytes_with(agent: &ureq::Agent, url: &str, max: usize) -> Result<Option<Vec<u8>>, FeedError> {
-        let mut resp = agent.get(url).call().map_err(|e| FeedError::failed(format!("{UNREACHABLE} {} ({e})", host(url))))?;
+    fn get_bytes_with(req: ureq::RequestBuilder<ureq::typestate::WithoutBody>, url: &str, max: usize) -> Result<Option<Vec<u8>>, FeedError> {
+        let mut resp = req.call().map_err(|e| FeedError::failed(format!("{UNREACHABLE} {} ({e})", host(url))))?;
         match resp.status().as_u16() {
             200 => {
                 let announced = resp.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
@@ -576,11 +662,25 @@ impl Http {
     }
 
     /// Where `url` redirects to, without following it.
+    ///
+    /// Through an accelerator the `Location` comes back wearing its prefix, so it is taken off
+    /// again: callers compare it with `https://github.com/...` to read the release tag.
     pub fn redirect_target(&self, url: &str) -> Result<Option<String>, String> {
         self.intercept_test_request(url)?;
-        let resp = self.no_redirect.head(url).call().map_err(|e| format!("{UNREACHABLE} {} ({e})", host(url)))?;
+        // One prefix for both halves: the request is routed by it and the answer decoded by it, so
+        // a change made while the request is in flight can't leave the two disagreeing.
+        let prefix = self.mirror_prefix();
+        let physical = prefix.as_deref().and_then(|p| artcraft_launcher_core::github_mirror::rewrite(p, url));
+        // Not followed, so the only hop to guard is this one: over an accelerator it must be HTTPS.
+        let req = self.no_redirect.head(physical.as_deref().unwrap_or(url));
+        let req = if physical.is_some() { req.config().https_only(true).build() } else { req };
+        let resp = req.call().map_err(|e| format!("{UNREACHABLE} {} ({e})", host(url)))?;
         match resp.status().as_u16() {
-            300..=399 => Ok(resp.headers().get("location").and_then(|v| v.to_str().ok()).map(str::to_string)),
+            300..=399 => Ok(resp
+                .headers()
+                .get("location")
+                .and_then(|v| v.to_str().ok())
+                .map(|l| redirect_location(l, physical.as_deref().unwrap_or(url), prefix.as_deref()))),
             404 => Ok(None),
             s => Err(format!("{} answered HTTP {s}", host(url))),
         }
@@ -682,8 +782,8 @@ impl Http {
         let retry = |error: String, progressed: bool| AttemptError::Retry { error, progressed };
         // Binaries are already compressed; ask for the bytes exactly as published.
         let agent = if is_loopback(url) { &self.direct_download } else { &self.download };
-        let (physical, agent) = self.request(url, agent).map_err(AttemptError::Fatal)?;
-        let mut req = agent.get(physical.as_ref()).header("Accept-Encoding", "identity");
+        let routed = self.request(url, agent).map_err(AttemptError::Fatal)?;
+        let mut req = routed.get(routed.physical.as_ref()).header("Accept-Encoding", "identity");
         if have > 0 {
             req = req.header("Range", &format!("bytes={have}-"));
         }
@@ -1022,6 +1122,28 @@ fn host(url: &str) -> &str {
     url.split_once("://").and_then(|(_, rest)| rest.split('/').next()).unwrap_or(url)
 }
 
+/// `location` without the accelerator prefix it came back with.
+fn strip_prefix(location: &str, prefix: &str) -> String {
+    match location.strip_prefix(prefix) {
+        Some(rest) => rest.to_string(),
+        None => location.to_string(),
+    }
+}
+
+/// Where a `Location` header points, read as the GitHub URL it stands for.
+///
+/// A relative Location is resolved against `asked`, the address the request actually went to, so a
+/// hop an accelerator reported reads the same as one GitHub gave: callers compare the answer with
+/// `https://github.com/...` to find the release tag. An absolute accelerator location keeps its
+/// prefix taken off, as before.
+fn redirect_location(location: &str, asked: &str, prefix: Option<&str>) -> String {
+    let Ok(resolved) = nightly_redirect(asked, location) else { return location.to_string() };
+    match prefix {
+        Some(prefix) => strip_prefix(&resolved, prefix),
+        None => resolved,
+    }
+}
+
 /// How every error in this module starts when the request didn't complete at all: no name
 /// resolution, no route, a refused connection, a dropped handshake, nothing within the timeout.
 /// Kept next to the errors it describes so the two can't drift apart. (`Http::attempt`'s
@@ -1146,10 +1268,11 @@ pub(crate) mod tests {
         let mut http = Http::new().unwrap();
         http.token = None;
         let url = "https://api.github.com/repos/storytold/photocraft/releases/latest";
-        assert!(http.budgeted(url));
+        assert!(http.budgeted(url, None));
+        assert!(!http.budgeted(url, Some("https://gh-proxy.org/")), "an accelerator reaches no GitHub quota");
         http.token = Some("test-only-not-a-real-token".into());
-        assert!(!http.budgeted(url));
-        assert!(!http.budgeted("https://github.com/storytold/photocraft/releases"), "only the API counts");
+        assert!(!http.budgeted(url, None));
+        assert!(!http.budgeted("https://github.com/storytold/photocraft/releases", None), "only the API counts");
     }
 
     #[test]
@@ -1309,7 +1432,7 @@ pub(crate) mod tests {
             ("500 Server Error", "Retry-After: 90\r\n", None),
         ] {
             let (base, seen, worker) = nightly_fixture(vec![(Duration::ZERO, nightly_response(status, headers, b""))]);
-            let error = Http::new().unwrap().nightly_get_with_receipt_clock(&base, 8, Duration::from_secs(2), || now).unwrap_err();
+            let error = Http::new().unwrap().nightly_get_with_receipt_clock(&base, 8, Duration::from_secs(2), None, || now).unwrap_err();
             assert!(error.why.contains(status.split_whitespace().next().unwrap()), "{}", error.why);
             assert_eq!(error.retry_at, expected);
             assert!(seen.recv_timeout(Duration::from_secs(2)).unwrap().starts_with("GET / "));
@@ -1357,7 +1480,7 @@ pub(crate) mod tests {
             let samples = std::cell::Cell::new(0);
             let error = Http::new()
                 .unwrap()
-                .nightly_get_with_receipt_clock(&base, 8, Duration::from_secs(2), || {
+                .nightly_get_with_receipt_clock(&base, 8, Duration::from_secs(2), None, || {
                     samples.set(samples.get() + 1);
                     clock.load(Ordering::SeqCst)
                 })
@@ -1521,7 +1644,7 @@ pub(crate) mod tests {
         let (base, seen, worker) =
             nightly_fixture(vec![(Duration::ZERO, nightly_response("429 Too Many Requests", "Retry-After: 1800\r\nContent-Length: 0\r\n", b""))]);
         let http = Http::new().unwrap();
-        let error = Http::get_bytes_with(&http.direct, &base, 1024).unwrap_err();
+        let error = Http::get_bytes_with(http.direct.get(&base), &base, 1024).unwrap_err();
         assert!(error.throttled);
         assert_eq!(error.retry_after, Some(1800));
         seen.recv_timeout(Duration::from_secs(2)).unwrap();
@@ -1549,6 +1672,24 @@ pub(crate) mod tests {
         assert_eq!(host("https://api.github.com/repos/storytold/wordcraft"), "api.github.com");
         assert_eq!(host("http://127.0.0.1:8080"), "127.0.0.1:8080");
         assert_eq!(host("not a url"), "not a url");
+    }
+
+    #[test]
+    fn a_redirect_reads_as_the_github_url_it_stands_for() {
+        let asked = "https://gh-proxy.org/https://github.com/storytold/photocraft/releases/latest";
+        let prefix = Some("https://gh-proxy.org/");
+        // A relative hop an accelerator reported resolves against the address actually asked — its
+        // own `/https://github.com/...` path — and the prefix then comes off, so the caller reads
+        // the tag-bearing GitHub URL whichever route answered.
+        assert_eq!(redirect_location("tag/v1.2.3", asked, prefix), "https://github.com/storytold/photocraft/releases/tag/v1.2.3");
+        // An absolute accelerator location keeps working, as does a direct GitHub one.
+        assert_eq!(
+            redirect_location("https://gh-proxy.org/https://github.com/storytold/photocraft/releases/tag/v1.2.3", asked, prefix),
+            "https://github.com/storytold/photocraft/releases/tag/v1.2.3"
+        );
+        let direct = "https://github.com/storytold/photocraft/releases/latest";
+        assert_eq!(redirect_location(direct, direct, None), direct);
+        assert_eq!(redirect_location("tag/v1.2.3", direct, None), "https://github.com/storytold/photocraft/releases/tag/v1.2.3");
     }
 
     #[test]
@@ -2002,7 +2143,10 @@ pub(crate) mod tests {
             "HTTP/1.1 403 Forbidden\r\nx-ratelimit-remaining: 41\r\nx-ratelimit-reset: {}\r\nretry-after: 60\r\n",
             now + 50 * 60
         ));
-        let Fetched::RateLimited { reset: Some(until) } = Http::new().unwrap().get_api(&url, None).unwrap() else { panic!("not rate limited") };
+        let Fetched::RateLimited { reset: Some(until), route } = Http::new().unwrap().get_api(&url, None).unwrap() else {
+            panic!("not rate limited")
+        };
+        assert_eq!(route, None, "this request went to GitHub directly");
         assert!((now + 60..now + 120).contains(&until), "limited for {} s", until - now);
     }
 
@@ -2011,7 +2155,7 @@ pub(crate) mod tests {
         let now = crate::now();
         let reset = now + 31 * 60;
         let url = answer_once(format!("HTTP/1.1 403 Forbidden\r\nx-ratelimit-remaining: 0\r\nx-ratelimit-reset: {reset}\r\n"));
-        assert_eq!(Http::new().unwrap().get_api(&url, None).unwrap(), Fetched::RateLimited { reset: Some(reset) });
+        assert_eq!(Http::new().unwrap().get_api(&url, None).unwrap(), Fetched::RateLimited { reset: Some(reset), route: None });
     }
 
     #[test]
@@ -2033,6 +2177,46 @@ pub(crate) mod tests {
     #[test]
     fn partial_files_are_named_after_the_file_and_size() {
         assert_eq!(part_path(Path::new("/d/photocraft.dmg"), 9), Path::new("/d/photocraft.dmg.9.part"));
+    }
+
+    /// A redirect comes back through the accelerator wearing its prefix, and the callers compare
+    /// the answer with `https://github.com/{repo}/releases/tag/` to read the release tag. GitHub's
+    /// own addresses are the only ones that move; the feed and the catalog stay put.
+    #[test]
+    fn an_accelerator_carries_github_and_leaves_the_rest_alone() {
+        let http = Http::new().unwrap();
+        let release = "https://github.com/storytold/photocraft/releases/latest";
+        assert_eq!(http.accelerated(release), None, "github directly by default");
+
+        http.set_github_mirror(Some("https://gh-proxy.org/".into()));
+        assert_eq!(http.accelerated(release).as_deref(), Some("https://gh-proxy.org/https://github.com/storytold/photocraft/releases/latest"));
+        assert_eq!(http.accelerated("https://getartcraft.com/launcher-catalog.toml"), None);
+
+        // The answer to an accelerated redirect is handed back as GitHub's own address, decoded
+        // with the same prefix the request was routed by.
+        let location = "https://gh-proxy.org/https://github.com/storytold/photocraft/releases/tag/v0.6.0";
+        assert_eq!(strip_prefix(location, "https://gh-proxy.org/"), "https://github.com/storytold/photocraft/releases/tag/v0.6.0");
+
+        http.set_github_mirror(None);
+        assert_eq!(http.accelerated(release), None, "clearing it goes straight to GitHub again");
+        assert_eq!(strip_prefix(location, "https://other.example/"), location, "and leaves a location it didn't prefix alone");
+    }
+
+    /// The accelerator address is HTTPS-only, but a redirect is a second hop: one that sends the
+    /// request to plain HTTP would hand the rest of the transfer to anything on the path, which
+    /// can rewrite the release metadata and the files it names. ureq refuses the hop before it
+    /// connects, so this needs no server.
+    #[test]
+    fn an_accelerated_request_refuses_a_plain_http_hop() {
+        let http = Http::new().unwrap();
+        let routed = Routed { physical: std::borrow::Cow::Borrowed("http://127.0.0.1:9/x"), agent: &http.small, accelerated: true };
+        let error = routed.get("http://127.0.0.1:9/x").call().unwrap_err().to_string();
+        assert!(error.contains("https only"), "{error}");
+
+        // A direct request keeps the agent's own policy, so loopback fixtures still work.
+        let direct = Routed { physical: std::borrow::Cow::Borrowed("http://127.0.0.1:9/x"), agent: &http.direct, accelerated: false };
+        let error = direct.get("http://127.0.0.1:9/x").call().unwrap_err().to_string();
+        assert!(!error.contains("https only"), "{error}");
     }
 
     #[test]
