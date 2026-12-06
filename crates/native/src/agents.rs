@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use artcraft_launcher_core::protocol::{McpAgents, McpClient, McpClientState};
+use artcraft_launcher_core::protocol::{McpAccess, McpAgents, McpAppAccess, McpClient, McpClientState};
 use serde_json::{Map, Value, json};
 
 use artcraft_launcher_core::CraftApp;
@@ -39,6 +39,33 @@ pub fn enabled(dir: &Path) -> bool {
 /// Write (or refresh) the app list in `dir`.
 pub fn write_apps(dir: &Path, services: &[AppEntry]) -> Result<(), String> {
     craft_ai_agents::write(dir, services)
+}
+
+/// The folder, inside the one that holds the app list, where the launcher keeps every app it
+/// last found.
+const FOUND_DIR: &str = "found";
+
+/// Write the app list agents read: the apps `access` allows, and no others. Every app found is
+/// written beside it first ([`found_before`]), because the list no longer names an app that is
+/// left out, and discovery reads a Flatpak app's last known CLI back from what was written.
+fn write_allowed(dir: &Path, access: &crate::agents_access::Access, services: &[AppEntry]) -> Result<(), String> {
+    // Only Linux reads it back. A failed write costs that fallback and nothing else.
+    if cfg!(any(test, target_os = "linux")) {
+        let _ = craft_ai_agents::write(&dir.join(FOUND_DIR), services);
+    }
+    write_apps(dir, &access.filter(services))
+}
+
+/// Every entry last written for an app, allowed or not: those of the list agents read, then those
+/// of the found apps. An app can be in both, and either write can have failed, so neither is
+/// taken as the newer one here: [`flatpak_entry`] uses the first that matches the installation
+/// it detects today.
+#[cfg(any(test, target_os = "linux"))]
+fn found_before(dir: &Path) -> Vec<AppEntry> {
+    let read = |from: &Path| craft_ai_agents::load(from).ok().flatten().map(|(apps, _)| apps).unwrap_or_default();
+    let mut apps = read(dir);
+    apps.extend(read(&dir.join(FOUND_DIR)));
+    apps
 }
 
 /// Remove the app list in `dir`. A missing list is fine.
@@ -198,7 +225,7 @@ pub fn unregister(config: &Path, gateway: &Path) -> Result<(), String> {
 /// The backend supplies detection so tests can substitute their own installed copies.
 pub fn installed_apps(detect: impl Fn(&CraftApp) -> Option<artcraft_launcher_core::Installed>) -> Vec<AppEntry> {
     #[cfg(target_os = "linux")]
-    let previous = mcp_dir().and_then(|dir| craft_ai_agents::load(&dir).ok().flatten()).map(|(apps, _)| apps).unwrap_or_default();
+    let previous = mcp_dir().map(|dir| found_before(&dir)).unwrap_or_default();
     artcraft_launcher_core::SUITE
         .iter()
         .filter_map(|app| {
@@ -209,8 +236,8 @@ pub fn installed_apps(detect: impl Fn(&CraftApp) -> Option<artcraft_launcher_cor
                 if crate::process::in_sandbox() {
                     return None;
                 }
-                let prior = previous.iter().find(|entry| entry.id == app.id);
-                return flatpak_entry(app, &installed, crate::process::which("flatpak")?, flatpak_agent_args(app).ok()?, prior, |info| {
+                let prior: Vec<&AppEntry> = previous.iter().filter(|entry| entry.id == app.id).collect();
+                return flatpak_entry(app, &installed, crate::process::which("flatpak")?, flatpak_agent_args(app).ok()?, &prior, |info| {
                     crate::process::run_command(info, "flatpak", std::time::Duration::from_secs(3))
                 });
             }
@@ -230,7 +257,7 @@ fn flatpak_entry(
     installed: &artcraft_launcher_core::Installed,
     flatpak: PathBuf,
     agent_args: Vec<String>,
-    previous: Option<&AppEntry>,
+    previous: &[&AppEntry],
     probe: impl FnOnce(std::process::Command) -> Result<String, String>,
 ) -> Option<AppEntry> {
     let id = installed.package.as_deref()?;
@@ -246,7 +273,7 @@ fn flatpak_entry(
         // Detection still found this installation. A failed location probe alone doesn't
         // invalidate its last known CLI. Rebuild the arguments with today's registry settings.
         _ => {
-            let prior = previous.filter(|entry| {
+            let prior = previous.iter().find(|entry| {
                 entry.command == flatpak && entry.args.starts_with(&["run".into(), scope.clone()]) && entry.args.ends_with(&[id.into(), "mcp".into()])
             })?;
             let command = prior.args.get(2)?;
@@ -260,9 +287,9 @@ fn flatpak_entry(
 }
 
 #[cfg(target_os = "linux")]
-const FLATPAK_REGISTRY_OVERRIDE: &str = "AI agents are unavailable for this Flatpak app because CRAFT_MCP_DIR points to a custom registry.";
+const FLATPAK_REGISTRY_OVERRIDE: &str = "MCP connections are unavailable for this Flatpak app because CRAFT_MCP_DIR points to a custom registry.";
 #[cfg(target_os = "linux")]
-const FLATPAK_REGISTRY_SETUP_FAILED: &str = "AI agents are unavailable for this Flatpak app because the shared registry could not be prepared.";
+const FLATPAK_REGISTRY_SETUP_FAILED: &str = "MCP connections are unavailable for this Flatpak app because the shared registry could not be prepared.";
 
 /// Share the same agent consent with the Flatpak window and the CLI that talks to it. Flatpak
 /// uses a private XDG config directory, so expose only the registry directory, read-only.
@@ -417,16 +444,19 @@ fn lock() -> MutexGuard<'static, ()> {
 pub fn state(services: &[AppEntry]) -> McpAgents {
     let flag_on = flag_on();
     let dir = mcp_dir();
-    let on = {
+    let (on, access) = {
         let _guard = lock();
+        // Read under the lock: a choice `set_access` is saving must not be written over here
+        // with the one from before it.
+        let access = dir.as_deref().map(crate::agents_access::load).unwrap_or_default();
         let on = flag_on && dir.as_deref().is_some_and(enabled);
         if on && let Some(d) = &dir {
-            let _ = write_apps(d, services);
+            let _ = write_allowed(d, &access, services);
             if let Some(src) = locate_gateway() {
                 let _ = install_gateway(&src, d);
             }
         }
-        on
+        (on, access)
     };
     let clients = CLIENTS
         .iter()
@@ -442,7 +472,17 @@ pub fn state(services: &[AppEntry]) -> McpAgents {
         })
         .collect();
     let gateway = dir.as_deref().filter(|_| on).map(gateway_copy).filter(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned());
-    McpAgents { flag_on, gateway_found: locate_gateway().is_some(), enabled: on, gateway, apps: services.len(), clients }
+    let apps = services.iter().map(|app| McpAppAccess { id: app.id.clone(), name: app.name.clone(), allowed: access.allows(&app.id) }).collect();
+    let access = McpAccess { all: access.all, apps, editable: ACCESS_EDITABLE };
+    McpAgents {
+        flag_on,
+        gateway_found: locate_gateway().is_some(),
+        enabled: on,
+        gateway,
+        apps: access.apps.iter().filter(|a| a.allowed).count(),
+        access,
+        clients,
+    }
 }
 
 /// AI agents are visible and usable by default in the launcher (`#1654`, `INV-12`), while still
@@ -475,7 +515,7 @@ pub fn set_enabled(on: bool, services: &[AppEntry]) -> Result<(), String> {
         }
         let src = locate_gateway().ok_or(NO_GATEWAY)?;
         install_gateway(&src, &dir)?;
-        return write_apps(&dir, services);
+        return write_allowed(&dir, &crate::agents_access::load(&dir), services);
     }
     let mut first_error = remove_apps(&dir).err();
     for c in CLIENTS {
@@ -488,6 +528,26 @@ pub fn set_enabled(on: bool, services: &[AppEntry]) -> Result<(), String> {
     // A client still running the copy keeps it busy on Windows; it goes next time.
     let _ = std::fs::remove_file(gateway_copy(&dir));
     first_error.map_or(Ok(()), Err)
+}
+
+/// Whether App access can be changed. Off until the gateway (storytold/craft-ai-integrations)
+/// checks the app list on each call: today a running gateway keeps the apps it started with, so
+/// taking an app away would not reach it. The saved choice is still read and shown.
+pub const ACCESS_EDITABLE: bool = false;
+
+/// Save which installed apps agents can use, and, while agents are on, write the app list again.
+/// A gateway reads that list when it starts, so one already running keeps the apps it started
+/// with until its client connects again (storytold/craft-ai-integrations would have to check the
+/// list on each call to change that). The App access dialog says so.
+pub fn set_access(all: bool, apps: Vec<String>, services: &[AppEntry]) -> Result<(), String> {
+    let dir = mcp_dir().ok_or("couldn't find the per-user configuration folder")?;
+    let _guard = lock();
+    let access = crate::agents_access::Access::new(all, apps);
+    crate::agents_access::save(&dir, &access)?;
+    if flag_on() && enabled(&dir) {
+        return write_allowed(&dir, &access, services);
+    }
+    Ok(())
 }
 
 /// Add the gateway entry to `client`, or remove it. Adding needs agents on; the entry names the
@@ -503,7 +563,7 @@ pub fn set_client(client: McpClient, added: bool) -> Result<(), String> {
     }
     let _guard = lock();
     if !enabled(&dir) {
-        return Err("turn on \"Let AI agents use Craft apps\" first".into());
+        return Err("turn on \"Allow MCP connections to Craft apps\" first".into());
     }
     let copy = gateway_copy(&dir);
     let gateway = match locate_gateway() {

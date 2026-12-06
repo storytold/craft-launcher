@@ -1,0 +1,310 @@
+//! Settings > Storage: the downloads cache, the room each installed app takes, where new apps
+//! are installed, and the "Disk & folders" card beside them (Jeremy's design, 05/12).
+//!
+//! Invariants: every number comes from the host (`Host::storage`), which measures off the UI
+//! thread; a number that is not known yet is not drawn, never guessed. The page shows nothing it
+//! cannot do: there is no row for a feature the launcher does not have.
+
+use egui::{RichText, Ui, vec2};
+
+use crate::app::{Host, LauncherUi};
+use crate::i18n::fmt;
+use crate::settings_dialog::{context_card, note, setting_row};
+use crate::settings_general::{card_scroll, fill_height, folder, row_divider, rows_card};
+use crate::theme::Tokens;
+use crate::widgets::{self, Kind, human_bytes};
+
+/// One app in "Space used by apps", and the fewest the list shows. The list is last on the page
+/// and grows past that to the bottom of it.
+const APP_ROW_H: f32 = 44.0;
+const APP_ROWS_SHOWN: f32 = 6.0;
+/// A row of "Storage locations".
+const LOCATION_ROW_H: f32 = 60.0;
+
+/// The disk new apps are installed on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Disk {
+    /// The drive's letter on Windows (`C:`); `None` where disks have no short name.
+    pub name: Option<String>,
+    /// Bytes this account can still use, and the disk's size.
+    pub free: u64,
+    pub total: u64,
+}
+
+/// What the host knows about storage. Sizes are in bytes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Storage {
+    /// The folder downloads are kept in, shortened for display, and what it holds.
+    pub cache_folder: String,
+    pub cache_bytes: u64,
+    pub disk: Option<Disk>,
+    /// Each measured app's id and the room its installed copy takes.
+    pub app_bytes: Vec<(String, u64)>,
+    /// The first measurement has not finished: `app_bytes` and `cache_bytes` are not known yet.
+    pub measuring: bool,
+}
+
+/// A folder [`Host::open_storage_folder`] can show in the file manager.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StorageFolder {
+    Apps,
+    Cache,
+    /// The font store every Craft app shares. The host finds it itself.
+    Fonts,
+}
+
+/// What the page handed the card beside it this frame: the host's answer and the install folder.
+#[derive(Clone)]
+struct Shown {
+    storage: Storage,
+    apps_folder: Option<String>,
+}
+
+fn shown_id() -> egui::Id {
+    egui::Id::unique("settings-storage-shown")
+}
+
+/// A row of "Storage locations": a name, its folder on a plate of its own in the monospace face,
+/// and its buttons at the right. `help` is the hover text of the folder; a row has no help line.
+fn location_row(ui: &mut Ui, name: &str, path: &str, help: &str, buttons: impl FnOnce(&mut Ui)) {
+    let t = Tokens::get(ui.ctx());
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), LOCATION_ROW_H), egui::Sense::hover());
+    let mut line = ui.new_child(egui::UiBuilder::new().id_salt(name).max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
+    buttons(&mut line);
+    line.add_space(8.0);
+    line.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+        ui.spacing_mut().item_spacing.y = 5.0;
+        ui.add_space(8.0);
+        ui.strong(name);
+        let plate = egui::Frame::new().fill(t.sunken).stroke(egui::Stroke::new(1.0, t.line)).inner_margin(egui::Margin::symmetric(8, 3));
+        let shown = plate.show(ui, |ui| ui.add(egui::Label::new(RichText::new(path).monospace().size(12.0).color(t.ink)).truncate())).inner;
+        if !help.is_empty() {
+            shown.on_hover_text(help);
+        }
+    });
+    row_divider(ui, rect.x_range(), rect.top(), rect.bottom());
+}
+
+/// The Open button of a "Storage locations" row. Returns why the folder could not be opened.
+fn open_button(ui: &mut Ui, name: &str, enabled: bool, open: impl FnOnce() -> Result<(), String>) -> Option<String> {
+    let label = fmt(tl!("Open {name}"), &[("name", name)]);
+    let button = ui.add_enabled_ui(enabled, |ui| widgets::labelled_button(ui, tl!("Open"), &label, Kind::Secondary, 76.0)).inner;
+    if !button.clicked() {
+        return None;
+    }
+    open().err().map(|e| fmt(tl!("Couldn't open the folder: {e}"), &[("e", &e)]))
+}
+
+/// The used part of a disk as a bar, named for a screen reader by `caption`.
+fn disk_bar(ui: &mut Ui, used: f32, caption: &str) {
+    let t = Tokens::get(ui.ctx());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), egui::Sense::hover());
+    ui.painter().rect_filled(rect, 0.0, t.control);
+    let mut fill = rect;
+    fill.set_width(rect.width() * used.clamp(0.0, 1.0));
+    ui.painter().rect_filled(fill, 0.0, t.accent);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, true, caption));
+}
+
+impl LauncherUi {
+    /// A download is running, paused or waiting to be installed: its file is in the cache.
+    pub(crate) fn downloads_in_use(&self) -> bool {
+        self.entries.iter().any(|entry| entry.job.is_some() || entry.paused.is_some() || entry.ready || entry.interrupted)
+    }
+
+    pub(crate) fn settings_storage(&mut self, ui: &mut Ui, host: &mut dyn Host) {
+        if !self.caps.manage_apps {
+            return;
+        }
+        let t = Tokens::get(ui.ctx());
+        let default_folder = self.suite_default_folder(host);
+        let custom = self.settings.install_locations.root.clone();
+        let apps_folder = custom.clone().or(default_folder);
+        let installed: Vec<(String, String)> =
+            self.entries.iter().filter_map(|entry| Some((entry.app.id.to_owned(), entry.installed.as_ref()?.location.clone()))).collect();
+        let storage = host.storage(&installed, apps_folder.as_deref());
+        ui.ctx().data_mut(|data| match &storage {
+            Some(storage) => {
+                data.insert_temp(shown_id(), Shown { storage: storage.clone(), apps_folder: apps_folder.clone() });
+            }
+            None => data.remove::<Shown>(shown_id()),
+        });
+        let mut failure = None;
+        let mut cleared = false;
+
+        if let Some(storage) = &storage {
+            rows_card(ui, |ui| {
+                let size = if storage.measuring { tl!("Measuring…").to_owned() } else { human_bytes(storage.cache_bytes) };
+                let helper = fmt(tl!("{size} of paused and unfinished downloads. They are removed after 30 days."), &[("size", &size)]);
+                setting_row(ui, tl!("Downloads cache"), &helper, |ui, _| {
+                    let busy = self.downloads_in_use();
+                    let clear = ui
+                        .add_enabled_ui(!busy && storage.cache_bytes > 0, |ui| widgets::button(ui, tl!("Clear cache"), Kind::Secondary, 124.0))
+                        .inner;
+                    if busy {
+                        clear.clone().on_disabled_hover_text(tl!("Finish or cancel downloads before clearing the cache"));
+                    }
+                    if clear.clicked() {
+                        match host.clear_download_cache() {
+                            Ok(()) => cleared = true,
+                            Err(e) => failure = Some(fmt(tl!("Couldn't clear the cache: {e}"), &[("e", &e)])),
+                        }
+                    }
+                });
+            });
+            ui.add_space(24.0);
+        }
+
+        ui.horizontal(|ui| {
+            ui.label(widgets::heading(tl!("Storage locations"), 15.0, t.ink));
+        });
+        ui.add_space(10.0);
+        rows_card(ui, |ui| {
+            if self.custom_install_folders() {
+                let path = apps_folder.clone().unwrap_or_else(|| tl!("System default").to_owned());
+                let help = if self.platform.is_some_and(|p| p.os == artcraft_launcher_core::Os::Linux) {
+                    tl!("On Linux, custom folders use AppImage format.")
+                } else {
+                    tl!("New installs use this folder. Updates stay in their current location.")
+                };
+                location_row(ui, tl!("Installed apps"), &path, help, |ui| {
+                    if widgets::button(ui, tl!("Change"), Kind::Secondary, 96.0).clicked()
+                        && let Some(picked) = host.pick_folder(apps_folder.as_deref())
+                    {
+                        self.settings.install_locations.root = Some(picked);
+                    }
+                    if custom.is_some() && widgets::button(ui, tl!("Use default"), Kind::Secondary, 110.0).clicked() {
+                        self.settings.install_locations.root = None;
+                    }
+                    let opened = open_button(ui, tl!("Installed apps"), apps_folder.is_some(), || {
+                        host.open_storage_folder(StorageFolder::Apps, apps_folder.as_deref())
+                    });
+                    failure = opened.or(failure.take());
+                });
+            } else {
+                location_row(ui, tl!("Installed apps"), tl!("The system manages install locations here."), "", |_| {});
+            }
+            if let Some(storage) = &storage {
+                location_row(ui, tl!("Installer cache"), &storage.cache_folder, "", |ui| {
+                    let opened = open_button(ui, tl!("Installer cache"), true, || host.open_storage_folder(StorageFolder::Cache, None));
+                    failure = opened.or(failure.take());
+                });
+            }
+        });
+        ui.add_space(14.0);
+        // How new apps are packaged, as before: only where this system offers a choice.
+        match self.platform.map(|p| p.os) {
+            Some(artcraft_launcher_core::Os::Windows) => self.windows_kinds(ui),
+            Some(artcraft_launcher_core::Os::Linux) => self.linux_kinds(ui),
+            _ => {}
+        }
+        // Last, so the list can take the rest of the page.
+        if let Some(storage) = &storage {
+            ui.add_space(24.0);
+            self.app_sizes(ui, storage);
+            ui.add_space(14.0);
+        }
+
+        if cleared {
+            self.toast_from_ui(tl!("Downloads cache cleared"), false);
+        }
+        if let Some(message) = failure {
+            self.toast_from_ui(message, true);
+        }
+    }
+
+    /// "Space used by apps": the total, then each measured app, largest first.
+    fn app_sizes(&self, ui: &mut Ui, storage: &Storage) {
+        let t = Tokens::get(ui.ctx());
+        ui.label(widgets::heading(tl!("Space used by apps"), 15.0, t.ink));
+        ui.add_space(10.0);
+        let mut sizes: Vec<(&'static artcraft_launcher_core::CraftApp, u64)> =
+            storage.app_bytes.iter().filter_map(|(id, bytes)| Some((self.entry(id)?.app, *bytes))).collect();
+        sizes.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.name.cmp(b.0.name)));
+        rows_card(ui, |ui| {
+            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), egui::Sense::hover());
+            let mut line = ui
+                .new_child(egui::UiBuilder::new().id_salt("app-sizes-total").max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
+            if storage.measuring {
+                // Folders are being walked off this thread: the list below is empty until then.
+                line.add(egui::Spinner::new().size(16.0).color(t.muted));
+                line.label(RichText::new(tl!("Measuring…")).color(t.muted));
+            } else {
+                let total = human_bytes(sizes.iter().map(|(_, bytes)| bytes).sum());
+                line.label(widgets::heading(&fmt(tl!("{size} in total"), &[("size", &total)]), 15.0, t.ink));
+                line.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let count = fmt(tl!("{count} installed"), &[("count", &sizes.len().to_string())]);
+                    ui.label(RichText::new(count).size(12.0).color(t.muted));
+                });
+            }
+            let height = fill_height(ui, APP_ROWS_SHOWN * APP_ROW_H);
+            card_scroll(ui, "app-sizes", height, |ui| {
+                for (app, bytes) in &sizes {
+                    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), APP_ROW_H), egui::Sense::hover());
+                    let mut line =
+                        ui.new_child(egui::UiBuilder::new().id_salt(app.id).max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
+                    if let Some(image) = crate::icons::app_image(line.ctx(), app.id, true) {
+                        line.add(image.fit_to_exact_size(vec2(24.0, 24.0)));
+                    }
+                    line.add_space(4.0);
+                    line.label(app.name);
+                    line.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(human_bytes(*bytes)).monospace().size(12.0).color(t.muted));
+                    });
+                    row_divider(ui, rect.x_range(), rect.top(), rect.bottom());
+                }
+            });
+        });
+    }
+
+    /// The card beside Storage: the disk's free room and the two folders. `false` when the host
+    /// reports no storage (the web build), so the default card shows instead.
+    pub(crate) fn settings_storage_card(&mut self, ui: &mut Ui, host: &mut dyn Host) -> bool {
+        let Some(Shown { storage, apps_folder }) = ui.ctx().data(|data| data.get_temp::<Shown>(shown_id())) else {
+            return false;
+        };
+        let mut failure = None;
+        context_card(ui, tl!("Disk & folders"), 0.0, |ui| {
+            let t = Tokens::get(ui.ctx());
+            if let Some(disk) = &storage.disk {
+                let name = disk.name.as_ref().map_or_else(|| tl!("Disk").to_owned(), |name| fmt(tl!("Drive {name}"), &[("name", name)]));
+                let free = fmt(tl!("{size} free"), &[("size", &human_bytes(disk.free))]);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(&name).size(13.0).color(t.ink));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.strong(&free));
+                });
+                let used = disk.total.saturating_sub(disk.free);
+                let caption = fmt(tl!("{used} used of {total}"), &[("used", &human_bytes(used)), ("total", &human_bytes(disk.total))]);
+                disk_bar(ui, if disk.total == 0 { 0.0 } else { used as f32 / disk.total as f32 }, &format!("{name}: {caption}"));
+                ui.add_space(4.0);
+                note(ui, &caption);
+                ui.separator();
+            }
+            if let Some(apps) = &apps_folder {
+                folder(ui, tl!("Installed apps"), apps);
+                ui.add_space(6.0);
+            }
+            folder(ui, tl!("Installer cache"), &storage.cache_folder);
+            ui.separator();
+            ui.horizontal(|ui| {
+                let width = ((ui.available_width() - ui.spacing().item_spacing.x) / 2.0).floor();
+                let apps = ui.add_enabled_ui(apps_folder.is_some(), |ui| widgets::button(ui, tl!("Open apps"), Kind::Secondary, width)).inner;
+                if apps.clicked()
+                    && let Err(e) = host.open_storage_folder(StorageFolder::Apps, apps_folder.as_deref())
+                {
+                    failure = Some(e);
+                }
+                if widgets::button(ui, tl!("Open cache"), Kind::Secondary, width).clicked()
+                    && let Err(e) = host.open_storage_folder(StorageFolder::Cache, None)
+                {
+                    failure = Some(e);
+                }
+            });
+        });
+        if let Some(e) = failure {
+            self.toast_from_ui(fmt(tl!("Couldn't open the folder: {e}"), &[("e", &e)]), true);
+        }
+        true
+    }
+}

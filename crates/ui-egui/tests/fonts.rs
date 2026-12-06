@@ -21,7 +21,7 @@ use craft_font_manager::store::{FakeStore, PreviewStore};
 use craft_font_manager::{Catalog, FontEnv, Options};
 use egui::accesskit::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::{By, Queryable};
+use egui_kittest::kittest::{By, NodeT, Queryable};
 
 struct Quiet;
 
@@ -296,16 +296,8 @@ fn preview_settings_are_set_in_settings() {
     open_font_settings(&mut h);
     assert_eq!(service(), None, "the fake store has no default server");
 
-    // The server field is collapsed under "Advanced".
-    assert!(h.query_all_by_label("Font preview server").next().is_none(), "the server field starts collapsed");
-    assert!(h.query_all_by_label("Show font previews").next().is_some(), "the previews switch stays visible");
-    // Pick the collapsing header inside the Fonts pane, not the sidebar "Advanced" category.
-    let preview_x = h.get_by_role_and_label(Role::Switch, "Show font previews").rect().left();
-    h.get_all_by_label("Advanced")
-        .find(|n| n.rect().left() >= preview_x - 8.0)
-        .unwrap_or_else(|| panic!("no Font preview Advanced header"))
-        .click_accesskit();
-    settle(&mut h);
+    // The server field is a row of the card, beside the previews switch.
+    assert!(h.query_all_by_label("Show font previews").next().is_some(), "the previews switch is there");
     let field = "Font preview server";
     h.get_by_role_and_label(Role::TextInput, field).focus();
     h.step();
@@ -355,7 +347,7 @@ fn wait_for_sources(h: &mut Harness<'_, Option<LauncherUi>>) {
     h.step();
     for _ in 0..400 {
         h.step();
-        if h.state().as_ref().and_then(|l| l.fonts_panel()).is_some_and(|p| !p.fetching_sources()) {
+        if h.state().as_ref().is_some_and(|l| !l.fetching_font_sources()) {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
@@ -373,6 +365,24 @@ fn search(h: &mut Harness<'_, Option<LauncherUi>>, text: &str) {
 fn install_abel(h: &mut Harness<'_, Option<LauncherUi>>) {
     search(h, "abel");
     click(h, "Install");
+}
+
+/// The tab reads the shared consent every few seconds, so another Craft app can turn downloads
+/// off between two reads. A click then finds the store refusing, and the page must follow at
+/// once instead of leaving a live-looking button that does nothing.
+#[test]
+fn a_click_the_store_refuses_turns_install_off_at_once() {
+    let (mut h, store) = launcher("consent-revoked", "en");
+    craft_font_manager::store::Installer::allow_downloads(&*store, true).unwrap();
+    fonts_page(&mut h);
+    let install = |h: &Harness<'_, Option<LauncherUi>>| h.get_all_by_label("Install").next().is_some_and(|n| n.accesskit_node().is_disabled());
+    assert!(!install(&h), "Install is on while downloads are allowed");
+    craft_font_manager::store::Installer::allow_downloads(&*store, false).unwrap();
+    // Two frames only: one takes the click, the next shows the answer. A longer wait would let
+    // the tab's own reread turn the button off and hide a click that is not acted on.
+    h.get_all_by_label("Install").next().unwrap().click();
+    h.run_steps(2);
+    assert!(install(&h), "the refused click did not turn Install off");
 }
 
 fn open_card(h: &mut Harness<'_, Option<LauncherUi>>, family: &str) {

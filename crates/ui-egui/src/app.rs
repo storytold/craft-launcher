@@ -82,6 +82,38 @@ pub trait Host {
     fn discord_url(&self) -> &'static str {
         artcraft_launcher_core::catalog::DISCORD_URL
     }
+    /// Where the launcher runs from and keeps its files, for Settings › General. `None` where
+    /// there is nothing to show (the web build). Asked while Settings draws, so it must be quick.
+    fn runtime(&self) -> Option<crate::Runtime> {
+        None
+    }
+    /// Shows one of the launcher's own folders in the file manager.
+    fn open_runtime_folder(&mut self, _folder: crate::RuntimeFolder) -> Result<(), String> {
+        Err("not supported here".into())
+    }
+    /// Asks where to save a copy of the settings file and writes it there, for Settings ›
+    /// Advanced. `Ok(false)` when the person cancels.
+    fn export_settings(&mut self) -> Result<bool, String> {
+        Err("not supported here".into())
+    }
+    /// The saved AI connections, for Settings > AI connections. `None` where the shell cannot read
+    /// them (the web build). Asked while Settings draws, so it must be quick.
+    fn ai_connections(&mut self) -> Option<artcraft_launcher_core::ai_connections::AiConnections> {
+        None
+    }
+    /// What Settings > Storage shows, for the installed `apps` (id and location) and the folder
+    /// new apps go in. `None` where the shell cannot measure (the web build).
+    fn storage(&mut self, _apps: &[(String, String)], _apps_folder: Option<&str>) -> Option<crate::Storage> {
+        None
+    }
+    /// Removes the downloads the launcher is not using.
+    fn clear_download_cache(&mut self) -> Result<(), String> {
+        Err("not supported here".into())
+    }
+    /// Shows the downloads cache or the install folder (`apps_folder`) in the file manager.
+    fn open_storage_folder(&mut self, _folder: crate::StorageFolder, _apps_folder: Option<&str>) -> Result<(), String> {
+        Err("not supported here".into())
+    }
     /// Quit the launcher for real (not just hide to the tray).
     fn quit(&mut self) {}
 }
@@ -95,6 +127,26 @@ pub enum Page {
     /// Craft Font Manager (desktop only).
     Fonts,
     Extensions,
+}
+
+/// What a pass drew in the window's main area. Settings and the Pre-Release channel draw there
+/// in place of the page, so a timing of the pass must not be named after the page under them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Drawn {
+    /// No content: the pass that waits for a font, or a launcher that has not drawn yet.
+    Nothing,
+    Settings,
+    Nightly,
+    Page(Page),
+}
+
+impl std::fmt::Display for Drawn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Page(page) => write!(f, "{page:?}"),
+            other => write!(f, "{other:?}"),
+        }
+    }
 }
 
 pub(crate) struct Toast {
@@ -194,6 +246,8 @@ pub struct LauncherUi {
     /// The MCP client just added here, which only loads the entry when it starts: Settings offers
     /// to restart it until that is done or the entry is removed.
     pub(crate) mcp_restart_offer: Option<artcraft_launcher_core::protocol::McpClient>,
+    /// The App access modal of Settings > AI agents, while it is open.
+    pub(crate) agent_access: Option<crate::settings_agents_access::AccessDraft>,
     pub(crate) caps: Capabilities,
     pub(crate) flags: FeatureFlags,
     pub(crate) platform: Option<Platform>,
@@ -279,6 +333,8 @@ pub struct LauncherUi {
     /// The URL or deep link to open when Discord is clicked.
     pub(crate) discord_url: &'static str,
     pub(crate) page: Page,
+    /// What the last pass drew ([`Self::drawn`]).
+    drawn: Drawn,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fonts: crate::fonts::FontsTab,
     #[cfg(not(target_arch = "wasm32"))]
@@ -374,6 +430,7 @@ impl LauncherUi {
             mcp_agents: McpAgents::default(),
             mcp_requested: false,
             mcp_restart_offer: None,
+            agent_access: None,
             caps,
             flags,
             platform,
@@ -426,6 +483,7 @@ impl LauncherUi {
             auto_update_attempted: std::collections::BTreeSet::new(),
             discord_url: artcraft_launcher_core::catalog::DISCORD_URL,
             page: Page::Apps,
+            drawn: Drawn::Nothing,
             #[cfg(not(target_arch = "wasm32"))]
             fonts: crate::fonts::FontsTab::new(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1223,6 +1281,8 @@ impl LauncherUi {
     pub fn ui(&mut self, ui: &mut egui::Ui, host: &mut dyn Host) {
         let ctx = ui.ctx().clone();
         self.begin_ui_frame(&ctx);
+        // Until a branch below draws content, this pass drew none (the font gate returns early).
+        self.drawn = Drawn::Nothing;
         // The Fonts page's own sheet and prompt read their Escape from the runtime.
         #[cfg(not(target_arch = "wasm32"))]
         if self.page != Page::Fonts || self.nightly.active || self.dialog.is_some() {
@@ -1295,10 +1355,20 @@ impl LauncherUi {
             let room = ui.available_rect_before_wrap();
             let layout = crate::catalog_layout::CatalogLayout::new(room.width(), self.settings.icon_size);
             let settings_page = matches!(self.dialog, Some(Dialog::Settings));
+            // The header has drawn, so its clicks are in. A click in the content below changes
+            // `page` for the next pass only, so each branch notes what it draws before it draws.
+            self.drawn = if settings_page {
+                Drawn::Settings
+            } else if self.nightly.active {
+                Drawn::Nightly
+            } else {
+                Drawn::Page(self.page)
+            };
             let width = if settings_page { layout.rail.min(1360.0) } else { layout.rail };
             let rail = egui::Rect::from_center_size(room.center(), egui::vec2(width, room.height()));
             if !settings_page && !self.nightly.active && (self.page == Page::Apps || (self.page == Page::Extensions && !self.flags.extensions)) {
                 self.set_page(Page::Apps);
+                self.drawn = Drawn::Page(self.page);
                 #[cfg(not(target_arch = "wasm32"))]
                 self.fonts.hidden();
                 self.apps_page(ui, room, rail, header_has_search);
@@ -1325,6 +1395,8 @@ impl LauncherUi {
                         self.apps_search(ui, ui.available_width());
                     });
                 }
+                // A search result opened above can change the page before its branch draws.
+                self.drawn = Drawn::Page(self.page);
                 let library_page = self.page != Page::Apps;
                 if !library_page {
                     let top = if header_has_search { 24 } else { 12 };
@@ -1473,6 +1545,13 @@ impl LauncherUi {
         self.page
     }
 
+    /// What the last pass drew. It differs from [`Self::page`] while Settings or the Pre-Release
+    /// channel is in front, and for the one pass in which a click in the page's own content
+    /// opened another page, so a timing of that pass names what did the work.
+    pub fn drawn(&self) -> Drawn {
+        self.drawn
+    }
+
     /// Supply a read-only local catalog and installed inventory for a deterministic preview.
     pub fn preview_extensions(&mut self, catalog: artcraft_launcher_core::extensions::CatalogPage, installed: Vec<String>) {
         self.extensions.fixture(catalog, installed);
@@ -1515,6 +1594,12 @@ impl LauncherUi {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn fonts_panel(&self) -> Option<&craft_font_manager::FontsPanel> {
         self.fonts.panel()
+    }
+
+    /// Whether Settings is downloading the font sources' indexes again (tests wait for it).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn fetching_font_sources(&self) -> bool {
+        self.fonts.fetching_sources()
     }
 
     /// Test hook for the filtered/sorted catalog ids currently shown.
@@ -2056,6 +2141,16 @@ mod tests {
         assert_eq!(installs(&sent), 1, "the early return must flush what was already pending: {:?}", sent.borrow());
         frame(&mut launcher, &ctx, 0.25);
         assert_eq!(installs(&sent), 1, "the following pass must not repeat it: {:?}", sent.borrow());
+    }
+
+    #[test]
+    /// The font-gate pass draws no content, so a timing of it is not named after a page.
+    fn the_font_gate_pass_draws_nothing() {
+        let (mut launcher, _sent, ctx) = launcher();
+        frame(&mut launcher, &ctx, 0.0);
+        assert_eq!(launcher.drawn(), Drawn::Nothing, "the gate returns before any content");
+        frame(&mut launcher, &ctx, 0.25);
+        assert_ne!(launcher.drawn(), Drawn::Nothing, "the pass after it draws a page");
     }
 
     #[test]
