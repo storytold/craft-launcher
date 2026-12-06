@@ -142,23 +142,23 @@ pub fn nav_icon(ui: &mut Ui, icon: egui::ImageSource<'static>, tip: &str, height
 
 pub(crate) fn nav_icon_joined(ui: &mut Ui, icon: egui::ImageSource<'static>, tip: &str, height: f32, busy: bool, joined_left: bool) -> Response {
     let t = Tokens::get(ui.ctx());
-    let joined = ui.ctx().content_rect().width() >= 1200.0 && height == 40.0;
-    let size = if joined { vec2(36.0, 36.0) } else { vec2(height, height) };
-    if joined && joined_left {
-        ui.add_space(-JOINED_OVERLAP);
+    if ui.ctx().content_rect().width() >= 1200.0 && height == 40.0 {
+        // Joined: the shared icon square, as in the toolbar.
+        if joined_left {
+            ui.add_space(-JOINED_OVERLAP);
+        }
+        let resp = crate::buttons::square(ui, crate::buttons::Mark::Image(icon), crate::buttons::Tone::Raised, busy);
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !busy, tip));
+        return resp.on_hover_text(tip);
     }
-    let (rect, resp) = ui.allocate_exact_size(size, if busy { Sense::hover() } else { Sense::click() });
+    let (rect, resp) = ui.allocate_exact_size(vec2(height, height), if busy { Sense::hover() } else { Sense::click() });
     let p = ui.painter();
     let hovered = resp.hovered() && !busy;
-    // Fill first, then the edges, so the hover fill never hides a shared divider.
-    if joined || hovered {
-        p.rect_filled(rect, CornerRadius::ZERO, if hovered { t.hover } else { t.control });
+    // Fill first, then the edge, so the hover fill never hides the divider.
+    if hovered {
+        p.rect_filled(rect, CornerRadius::ZERO, t.hover);
     }
-    if joined {
-        p.rect_stroke(rect, CornerRadius::ZERO, t.hairline(), egui::StrokeKind::Inside);
-    } else {
-        p.vline(rect.left() + 0.5, rect.y_range(), t.hairline());
-    }
+    p.vline(rect.left() + 0.5, rect.y_range(), t.hairline());
     if busy {
         egui::Spinner::new().size(16.0).color(t.muted).paint_at(ui, Rect::from_center_size(rect.center(), vec2(16.0, 16.0)));
     } else {

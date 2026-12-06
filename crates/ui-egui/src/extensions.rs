@@ -28,6 +28,8 @@ pub(crate) struct Extensions {
     detail: Option<(String, String)>,
     installed: Option<Vec<String>>,
     pub(crate) installed_only: bool,
+    /// When the catalog request was sent (`perf::now_ms`), for the frame log.
+    request_started: f64,
 }
 
 impl Extensions {

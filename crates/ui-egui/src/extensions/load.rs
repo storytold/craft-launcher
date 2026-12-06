@@ -23,6 +23,7 @@ impl Extensions {
             }
         }
         if (self.page.is_none() || self.refreshing) && self.pending.is_none() {
+            self.request_started = crate::perf::now_ms();
             match backend.extension_catalog(self.offset) {
                 Ok(rx) => self.pending = Some(rx),
                 Err(message) => self.arrived(Err(message), backend),
@@ -38,6 +39,7 @@ impl Extensions {
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => Err(tl!("Connection lost").to_owned()),
             };
             self.pending = None;
+            crate::perf::record("event.extensions.request", crate::perf::now_ms() - self.request_started);
             self.arrived(result, backend);
         }
     }

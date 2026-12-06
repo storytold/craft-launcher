@@ -6781,6 +6781,11 @@ fn global_search_up_and_enter_open_a_visible_result_from_a_hidden_focused_one() 
     h.run_steps(4);
     assert!(h.query_by_label("↑ ↓ Move   Enter Open   Esc Close").is_none(), "Up and Enter must open the visible result and close the results");
     assert_eq!(h.state().as_ref().expect("launcher").page(), artcraft_launcher_ui_egui::Page::Extensions, "the opened result must be an extension");
+    assert_eq!(
+        h.state().as_ref().expect("launcher").drawn(),
+        artcraft_launcher_ui_egui::Drawn::Page(artcraft_launcher_ui_egui::Page::Extensions),
+        "and Extensions is what the pass drew"
+    );
     // The Extensions page shows the opened extension's name as its filter chip.
     let chip = |name: &str| h.query_by_role_and_label(egui::accesskit::Role::Button, &format!("{name} ×")).is_some();
     assert!(chip("Craft Ext Three"), "the opened result must be the extension Up selected");
@@ -6951,6 +6956,49 @@ fn feature_flags_default_off_and_ai_agents_visible_on_stable() {
     h.run_steps(4);
     assert!(h.query_by_role_and_label(egui::accesskit::Role::ComboBox, "Theme").is_none(), "Theme dropdown stays gated off");
     assert!(h.query_by_label("Open Extensions").is_none(), "Appearance ThemeCraft CTA stays hidden when Extensions flag is off");
+}
+
+#[test]
+fn a_click_in_the_page_leaves_the_drawn_page_as_the_one_that_drew() {
+    use artcraft_launcher_ui_egui::{Drawn, Page};
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(4);
+    h.state_mut().as_mut().unwrap().set_feature_flags(artcraft_launcher_core::protocol::FeatureFlags { extensions: true, ..Default::default() });
+    h.run_steps(4);
+    h.get_by_label("Community").click();
+    h.run_steps(4);
+    h.get_by_label("Open Extensions").click();
+    // Stop on the pass that takes the click: Apps drew it, and Extensions draws the next one.
+    for _ in 0..4 {
+        h.step();
+        if h.state().as_ref().unwrap().page() == Page::Extensions {
+            break;
+        }
+    }
+    let ui = h.state().as_ref().unwrap();
+    assert_eq!(ui.page(), Page::Extensions, "the click must open Extensions");
+    assert_eq!(ui.drawn(), Drawn::Page(Page::Apps), "the pass that took the click drew Apps");
+    h.step();
+    assert_eq!(h.state().as_ref().unwrap().drawn(), Drawn::Page(Page::Extensions));
+}
+
+/// Settings and the Pre-Release channel draw in place of the page, so a pass that drew one of
+/// them is not named after the page under it.
+#[test]
+fn settings_and_nightly_are_drawn_in_their_own_name() {
+    use artcraft_launcher_ui_egui::{Drawn, Page};
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.state_mut().as_mut().unwrap().settings.nightly_enabled = true;
+    h.run_steps(4);
+    h.get_by_label("Nightly").click();
+    h.run_steps(4);
+    let ui = h.state().as_ref().unwrap();
+    assert_eq!((ui.drawn(), ui.page()), (Drawn::Nightly, Page::Apps));
+    h.get_by_label("Settings").click();
+    h.run_steps(6);
+    assert_eq!(h.state().as_ref().unwrap().drawn(), Drawn::Settings);
 }
 
 #[test]
