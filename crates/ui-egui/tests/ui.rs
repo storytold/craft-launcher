@@ -6938,7 +6938,9 @@ fn font_grid_filter_survives_closing_the_popover_and_can_be_cleared() {
     h.run_steps(3);
     assert!(h.query_by_label("Favourites · Example Fixed").is_none());
     h.get_by_label("Favourites · Example Variable");
-    h.get_by_label("Reset filters").click();
+    h.get_by_label("Filters · 1");
+    h.get_by_label("1 of 2 fonts");
+    h.get_by_label("Clear all").click();
     h.run_steps(3);
     h.get_by_label("Favourites · Example Fixed");
     h.get_by_label("Filters").click();
@@ -7163,7 +7165,7 @@ fn extension_filter_dropdown_picks_a_host_inside_the_filters_popover() {
     h.event(button(false));
     h.run_steps(3);
     assert!(h.query_by_label("Reset filters").is_none(), "one click outside both menus closes the popover");
-    h.get_by_label("Filters").click();
+    h.get_by_label("Filters · 1").click();
     h.run_steps(3);
     h.get_by_label("Reset filters");
     h.state_mut().as_mut().expect("launcher").set_page(artcraft_launcher_ui_egui::Page::Apps);
@@ -7173,7 +7175,7 @@ fn extension_filter_dropdown_picks_a_host_inside_the_filters_popover() {
     assert!(h.query_by_label("Reset filters").is_none(), "the popover does not reopen after its page was hidden");
     h.get(egui_kittest::kittest::By::new().role(egui::accesskit::Role::ComboBox).value("All types")).click();
     h.run_steps(3);
-    h.get_by_label("Filters").click();
+    h.get_by_label("Filters · 1").click();
     h.run_steps(3);
     h.get_by_label("Reset filters");
     h.get(egui_kittest::kittest::By::new().role(egui::accesskit::Role::ComboBox).value("figcraft")).click();
@@ -7206,7 +7208,7 @@ fn extension_filter_dropdown_picks_a_host_inside_the_filters_popover() {
     h.run_steps(3);
     assert!(egui::Popup::is_any_open(&h.ctx), "the toolbar dropdown opens with the keyboard");
     assert!(h.query_by_label("Reset filters").is_none(), "opening another popup with the keyboard closes Filters");
-    h.get_by_label("Filters").focus();
+    h.get_by_label("Filters · 1").focus();
     h.run_steps(2);
     h.key_press(egui::Key::Enter);
     h.run_steps(3);

@@ -389,7 +389,7 @@ impl LauncherUi {
                     JobPhase::Verifying => (None, tl!("Verifying…").to_string()),
                     JobPhase::Queued => (None, tl!("Waiting for another download…").to_string()),
                     JobPhase::Waiting => (None, tl!("Waiting for other installs…").to_string()),
-                    JobPhase::Installing | JobPhase::Removing => (None, tl!("Installing, then restarting…").to_string()),
+                    JobPhase::Installing | JobPhase::Removing | JobPhase::Moving => (None, tl!("Installing, then restarting…").to_string()),
                 };
                 // Another app's install can hang on a password prompt: the wait can be called off.
                 if phase == JobPhase::Waiting
@@ -656,7 +656,7 @@ impl LauncherUi {
             .align(egui::RectAlign::BOTTOM_START)
             .width(field.rect.width())
             .gap(4.0)
-            .frame(egui::Frame::new().fill(Tokens::get(ui.ctx()).surface).stroke(Tokens::get(ui.ctx()).hairline()).inner_margin(8))
+            .frame(crate::boxes::surface(&Tokens::get(ui.ctx())).inner_margin(8))
             .accessible_name(tl!("Search apps"))
             .show(|ui| {
                 ui.set_min_width((field.rect.width() - 16.0).max(80.0));
@@ -847,11 +847,10 @@ impl LauncherUi {
             Some(Hit::Font(name)) => {
                 self.set_page(Page::Fonts);
                 self.fonts.grid.query = name;
-                self.fonts.grid.full_library = false;
             }
             Some(Hit::Extension(name)) if self.flags.extensions => {
                 self.set_page(Page::Extensions);
-                self.extensions.installed_only = false;
+                self.extensions.tab = crate::extensions::Tab::Discover;
                 self.extensions.filter = name;
             }
             Some(Hit::Extension(_)) | None => {}
@@ -1918,18 +1917,22 @@ impl LauncherUi {
             JobPhase::Waiting => (None, tl!("Waiting for another app…").into(), rgb(entry.app.color)),
             JobPhase::Installing => (None, tl!("Installing…").into(), rgb(entry.app.color)),
             JobPhase::Removing => (None, tl!("Removing…").into(), rgb(entry.app.color)),
+            JobPhase::Moving => (None, tl!("Moving…").into(), rgb(entry.app.color)),
         };
         let downloading = matches!(phase, JobPhase::Downloading { .. } | JobPhase::Reconnecting { .. });
         // A job waiting for its download or for the installer hasn't started it yet, so it can
         // still be called off.
         let waiting = matches!(phase, JobPhase::Queued | JobPhase::Waiting);
+        // A move can be called off while it copies; the backend ignores it once the app has
+        // been switched to the new folder. It cannot be paused.
+        let moving = matches!(phase, JobPhase::Moving);
         // Waiting has one square button beside the bar, like the menu otherwise.
         widgets::progress(ui, fraction, &caption, color, if downloading { bar_w } else { main_w });
         if downloading && widgets::glyph_button(ui, widgets::Glyph::Pause, tl!("Pause download")).clicked() {
             self.act_command(Command::Pause { app: id.to_string() });
         }
-        if (downloading || waiting)
-            && widgets::glyph_button(ui, widgets::Glyph::Close, if waiting { tl!("Cancel") } else { tl!("Cancel download") }).clicked()
+        if (downloading || waiting || moving)
+            && widgets::glyph_button(ui, widgets::Glyph::Close, if downloading { tl!("Cancel download") } else { tl!("Cancel") }).clicked()
         {
             self.act_command(Command::Cancel { app: id.to_string() });
         }

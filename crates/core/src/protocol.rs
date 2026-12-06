@@ -64,6 +64,12 @@ pub enum Command {
     Uninstall {
         app: String,
     },
+    /// Move an installed copy the launcher owns into `folder`, keeping the app usable if the
+    /// move stops part way. Refused for a copy the system's installer or a package manager owns.
+    Move {
+        app: String,
+        folder: String,
+    },
     /// Start an installed app, passing `args` (the user's launch flags) on its command line.
     Launch {
         app: String,
@@ -242,6 +248,8 @@ pub enum JobPhase {
     /// Waiting on the OS installer (MSI) or copying files.
     Installing,
     Removing,
+    /// Copying an installed app to another folder.
+    Moving,
 }
 
 /// A partly downloaded file waiting to be resumed.
@@ -561,13 +569,13 @@ pub trait Backend {
         Err("Marketplace browsing is unavailable.".to_owned())
     }
 
-    /// The page kept by the last [`Backend::save_extension_catalog`], so Extensions can show
+    /// The catalog kept by the last [`Backend::save_extension_catalog`], so Extensions can show
     /// listings at once while it asks for fresh ones. Must be quick: one small local read.
     fn saved_extension_catalog(&self) -> Option<crate::extensions::CatalogPage> {
         None
     }
 
-    /// Keeps the catalog's first page for the next launch. Must not block.
+    /// Keeps a whole catalog, read from the first page on, for the next launch. Must not block.
     fn save_extension_catalog(&self, _catalog: &crate::extensions::CatalogPage) {}
 
     /// Admitted mutation/Open jobs, including the gap before their first progress event.

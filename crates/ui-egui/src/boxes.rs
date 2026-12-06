@@ -20,9 +20,7 @@ pub(crate) fn sunken(t: &Tokens) -> Frame {
     Frame::new().fill(t.sunken).inner_margin(12)
 }
 
-/// A divider across the room that is left, between groups of content. Only the Fonts page uses
-/// it so far, and the web build has no Fonts page.
-#[cfg(not(target_arch = "wasm32"))]
+/// A divider across the room that is left, between groups of content.
 pub(crate) fn rule(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
     rule_at(ui, rect.x_range(), rect.bottom());

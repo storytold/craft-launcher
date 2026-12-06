@@ -1,5 +1,5 @@
-//! The last first page of the craft.ing catalog, kept on disk so Extensions shows listings at
-//! once on the next launch while it asks for fresh ones.
+//! The last whole craft.ing catalog, kept on disk so Extensions shows listings at once on the
+//! next launch while it asks for fresh ones.
 //!
 //! The file is a convenience copy of public listings, not a trusted source: it is read with a
 //! size cap and parsed by the same types as a network answer, and a listing can still only lead
@@ -11,7 +11,7 @@ use artcraft_launcher_core::extensions::CatalogPage;
 
 use crate::paths::{Paths, write_atomic};
 
-/// Far above a real page of listings, and small enough to read on the UI thread.
+/// Ten pages at the response cap of one page each would be 5 MiB; real pages are far smaller.
 const MAX_BYTES: usize = 2 * 1024 * 1024;
 
 pub(crate) fn path(paths: &Paths) -> PathBuf {
