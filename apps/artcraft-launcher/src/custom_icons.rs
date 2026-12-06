@@ -91,15 +91,13 @@ fn fingerprint(bytes: &[u8]) -> String {
     format!("{hash:016x}")
 }
 
-/// The `.ico` copies of `app`'s custom icon in `folder`, which only this module writes.
-fn ico_files(folder: &Path, app: &CraftApp) -> Vec<PathBuf> {
-    let prefix = format!("{}-", app.id);
-    let ours = |name: &str| name.starts_with(&prefix) && name.ends_with(".ico");
-    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
-    entries.map(|entry| entry.path()).filter(|path| path.file_name().and_then(|n| n.to_str()).is_some_and(ours)).collect()
-}
-
 /// The custom icon `png` as an `.ico` beside it, written if it is not there yet.
+///
+/// An `.ico` written here is never removed, not for a new picture and not by Reset. A shortcut
+/// the launcher left alone can still name it: one the person renamed is not found again, and one
+/// they edited is theirs and keeps its icon. Removing the file would leave that shortcut blank.
+// shortcut: each picture chosen leaves one small file in the profile; sweep them once the
+// launcher can list every shortcut that names one.
 fn ico_for(app: &CraftApp, png: &Path) -> Result<PathBuf, String> {
     let bytes = std::fs::read(png).map_err(|e| e.to_string())?;
     let ico = png.with_file_name(format!("{}-{}.ico", app.id, fingerprint(&bytes)));
@@ -125,18 +123,10 @@ pub fn sync_shortcut(app: &CraftApp, location: Option<&Path>, on: bool) -> Resul
         Some(location) => {
             // Windows reads `.ico`; a Linux menu entry takes the PNG itself.
             let icon = if cfg!(windows) { ico_for(app, &png)? } else { png.clone() };
-            let outcome = shortcut_icons::apply(app, location, &icon, &backups)?;
-            // Only now are older pictures unused: until `apply` the shortcuts showed them.
-            for old in ico_files(folder, app).into_iter().filter(|old| *old != icon) {
-                let _ = std::fs::remove_file(old);
-            }
-            outcome
+            shortcut_icons::apply(app, location, &icon, &backups)?
         }
         None => {
             shortcut_icons::restore(app, &backups)?;
-            for old in ico_files(folder, app) {
-                let _ = std::fs::remove_file(old);
-            }
             Outcome::NoneFound
         }
     };
@@ -168,14 +158,15 @@ mod tests {
     }
 
     #[test]
-    fn ico_files_are_found_by_app() {
+    fn a_new_picture_keeps_the_ico_of_the_one_before() {
         let folder = tempfile::tempdir().unwrap();
-        let (photo, pdf) = (CraftApp::by_id("photocraft").unwrap(), CraftApp::by_id("pdfcraft").unwrap());
-        for name in ["photocraft-0011.ico", "photocraft.png", "pdfcraft-0011.ico", "photocraft-notes.txt"] {
-            std::fs::write(folder.path().join(name), b"x").unwrap();
-        }
-        assert_eq!(ico_files(folder.path(), photo), vec![folder.path().join("photocraft-0011.ico")]);
-        assert_eq!(ico_files(folder.path(), pdf), vec![folder.path().join("pdfcraft-0011.ico")]);
+        let (app, png) = (CraftApp::by_id("photocraft").unwrap(), folder.path().join("photocraft.png"));
+        DynamicImage::new_rgba8(32, 32).write_to(&mut File::create(&png).unwrap(), ImageFormat::Png).unwrap();
+        let first = ico_for(app, &png).unwrap();
+        DynamicImage::new_rgba8(48, 48).write_to(&mut File::create(&png).unwrap(), ImageFormat::Png).unwrap();
+        let second = ico_for(app, &png).unwrap();
+        assert_ne!(first, second, "a new picture is a new file");
+        assert!(first.is_file() && second.is_file(), "a shortcut left alone may still name the first");
     }
 
     #[test]
