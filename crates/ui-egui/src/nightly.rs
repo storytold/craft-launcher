@@ -82,6 +82,34 @@ fn list_actions_width(ui: &Ui, offer_install: bool, installed: bool, gap: f32) -
         .sum()
 }
 
+/// The Nightly table's headings, in the heading row `head`. `version` is where a row's build line
+/// starts. Each heading has a slot of its own and is cut short inside it, so two never share
+/// space and none widens the table: the first ends before `version`, the last (the actions) takes
+/// its own width at the right, up to half of what follows `version`, and the middle one has what
+/// is left between them. With `stacked` rows no column lines up under the last two, so the first
+/// heading stands alone.
+fn table_headings(ui: &mut Ui, head: egui::Rect, version: f32, stacked: bool, labels: [&str; 3]) {
+    const GAP: f32 = 14.0;
+    let color = Tokens::get(ui.ctx()).table_heading();
+    let mut place = |label: &str, from: f32, to: f32, at_right: bool| -> Option<egui::Rect> {
+        let slot = egui::Rect::from_x_y_ranges(from..=to, head.y_range());
+        if slot.width() <= 0.0 {
+            return None;
+        }
+        let layout = if at_right { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) };
+        let mut column = ui.new_child(egui::UiBuilder::new().id_salt(("nightly-heading", label)).max_rect(slot).layout(layout));
+        Some(crate::widgets::hud_elided(&mut column, label, color, slot.width()).rect)
+    };
+    let [app, build, actions] = labels;
+    if stacked {
+        place(app, head.left(), head.right(), false);
+        return;
+    }
+    place(app, head.left(), version - GAP, false);
+    let actions_left = place(actions, version + (head.right() - version) / 2.0, head.right(), true).map_or(head.right(), |rect| rect.left());
+    place(build, version, actions_left - GAP, false);
+}
+
 /// The width a card's build line needs to show all of its text.
 fn build_line_width(ui: &Ui, footer: &Footer, tokens: &Tokens) -> f32 {
     ui.painter().layout_no_wrap(footer.meta.clone(), egui::FontId::proportional(12.0), tokens.muted).size().x.ceil()
@@ -1013,24 +1041,11 @@ impl LauncherUi {
                     crate::table::header_band(ui, egui::Rect::from_x_y_ranges(edges, head.y_range()));
                     // Where a row puts its build line (`nightly_card_body`): after the icon and the name.
                     let version = head.left() + ICON + GAP + ((head.width() - ICON - GAP) * 0.38).max(160.0) + GAP;
-                    let headings = [
-                        (head.left()..=version, egui::Align::Min, tl!("App")),
-                        (version..=head.right(), egui::Align::Min, tl!("Version")),
-                        (version..=head.right(), egui::Align::Max, tl!("Actions")),
-                    ];
-                    for (x, side, label) in headings {
-                        let layout = if side == egui::Align::Max {
-                            egui::Layout::right_to_left(egui::Align::Center)
-                        } else {
-                            egui::Layout::left_to_right(egui::Align::Center)
-                        };
-                        let place = egui::Rect::from_x_y_ranges(x, head.y_range());
-                        // A child of its own, clipped to its column: a heading wider than a narrow
-                        // column must not widen the table.
-                        let mut column = ui.new_child(egui::UiBuilder::new().id_salt(("nightly-heading", label)).max_rect(place).layout(layout));
-                        column.shrink_clip_rect(place);
-                        crate::table::heading(&mut column, label);
-                    }
+                    // A row puts its build line and actions below its name when the actions do not
+                    // fit beside it. Rows differ in their actions, so the columns hold for every
+                    // row only when the widest set fits.
+                    let stacked = head.right() - version < list_actions_width(ui, true, true, GAP);
+                    table_headings(ui, head, version, stacked, [tl!("App"), tl!("Version"), tl!("Actions")]);
                     for (index, entry) in visible.iter().enumerate() {
                         let row = egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 10)).show(ui, |ui| {
                             ui.spacing_mut().item_spacing = content_spacing;
@@ -3088,6 +3103,54 @@ mod polish_tests {
         let wide = table(1180.0);
         let (update, open) = (wide.get_by_label("Update").rect(), wide.get_by_label("Open").rect());
         assert!((update.top() - open.top()).abs() <= 1.0 && open.right() <= update.left(), "a wide row keeps one line: {open:?} {update:?}");
+    }
+
+    /// The headings' rects by label, with `labels` drawn in a heading row `width` wide whose build
+    /// column starts 200 points in.
+    fn headings(width: f32, stacked: bool, labels: [&'static str; 3]) -> Vec<Option<egui::Rect>> {
+        let mut harness = egui_kittest::Harness::builder()
+            .with_context_setup(crate::framework::install_headless)
+            .with_size(egui::vec2(width + 40.0, 120.0))
+            .allow_missing_glyphs()
+            .build_ui(move |ui| {
+                let (head, _) = ui.allocate_exact_size(egui::vec2(width, crate::table::HEADER_H), egui::Sense::hover());
+                super::table_headings(ui, head, head.left() + 200.0, stacked, labels);
+            });
+        harness.run_steps(3);
+        labels.iter().map(|label| harness.query_all_by_label(label).next().map(|node| node.rect())).collect()
+    }
+
+    #[test]
+    fn the_table_headings_never_share_space_and_only_the_first_stands_over_stacked_rows() {
+        // Labels as long as a translation can make them, in a heading row too narrow for them.
+        let long = ["Application", "Version of the developer build", "Actions you can take on it"];
+        for labels in [["App", "Version", "Actions"], long] {
+            let rects = headings(420.0, false, labels);
+            let [Some(app), Some(version), Some(actions)] = rects[..] else {
+                panic!("every heading shows beside the others: {rects:?}");
+            };
+            assert!(app.right() <= version.left() && version.right() <= actions.left(), "{labels:?} overlap: {app:?} {version:?} {actions:?}");
+            assert!(actions.right() <= app.left() + 420.0 + 0.5, "{labels:?}: the last heading stays inside the row: {actions:?}");
+        }
+        let rects = headings(300.0, true, long);
+        assert!(rects[0].is_some() && rects[1].is_none() && rects[2].is_none(), "stacked rows have one heading: {rects:?}");
+    }
+
+    #[test]
+    fn a_narrow_table_shows_one_heading_and_a_wide_one_all_three() {
+        let table = |width: f32| {
+            let card = Card { installed: Some(Some(OLDER)), installable: Some(true), ..current() };
+            let mut harness = page(width, ThemeChoice::Light, card, Rc::default());
+            harness.state_mut().as_mut().unwrap().settings.view = crate::settings::ViewMode::Table;
+            harness.run_steps(5);
+            harness
+        };
+        let shows = |harness: &egui_kittest::Harness<'_, Option<LauncherUi>>, label: &str| harness.query_all_by_label(label).next().is_some();
+        // 320 points is the width at which the same row stacks (`a_narrow_table_row_keeps_its_actions_inside_the_row`).
+        let narrow = table(320.0);
+        assert!(shows(&narrow, "App") && !shows(&narrow, "Version") && !shows(&narrow, "Actions"), "rows that stack have one heading");
+        let wide = table(1180.0);
+        assert!(shows(&wide, "App") && shows(&wide, "Version") && shows(&wide, "Actions"), "rows on one line have a heading a column");
     }
 
     #[test]

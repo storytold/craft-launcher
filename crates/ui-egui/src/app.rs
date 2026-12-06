@@ -1002,9 +1002,17 @@ impl LauncherUi {
                 true
             }
             Event::Detected { app, installed } => {
+                let place = |copy: &Option<artcraft_launcher_core::Installed>| copy.as_ref().map(|copy| copy.location.clone());
+                let mut moved = false;
                 if let Some(e) = self.entry_mut(&app) {
+                    moved = e.detected && place(&e.installed) != place(&installed);
                     e.installed = installed;
                     e.detected = true;
+                }
+                // The app is somewhere else (a move, or another copy): its shortcuts may have been
+                // made again without the custom icon, so `sync_app_shortcuts` looks at it again.
+                if moved {
+                    self.shortcut_icons.remove(app.as_str());
                 }
                 true
             }
@@ -1931,6 +1939,30 @@ mod tests {
         let ctx = egui::Context::default();
         crate::framework::install_headless(&ctx);
         (LauncherUi::new(&ctx, Box::new(backend), settings), sent, ctx)
+    }
+
+    #[test]
+    fn an_app_found_in_another_place_has_its_shortcut_icon_looked_at_again() {
+        let id = "photocraft";
+        let (mut launcher, _, _) = launcher();
+        let found = |location: &str| Event::Detected {
+            app: id.to_owned(),
+            installed: Some(artcraft_launcher_core::Installed {
+                version: None,
+                source: artcraft_launcher_core::InstallSource::Launcher,
+                location: location.into(),
+                package: None,
+                externally_managed: false,
+                origin: None,
+                installation: None,
+            }),
+        };
+        launcher.handle(found("/apps/old/photocraft"));
+        launcher.shortcut_icons.insert(id, crate::ShortcutIcon::Updated);
+        launcher.handle(found("/apps/old/photocraft"));
+        assert!(launcher.shortcut_icons.contains_key(id), "the same place again changes nothing");
+        launcher.handle(found("/apps/new/photocraft"));
+        assert!(!launcher.shortcut_icons.contains_key(id), "after a move the row no longer says its shortcuts are updated");
     }
 
     #[test]

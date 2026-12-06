@@ -21,6 +21,8 @@
 //! - An install that fails puts the same package back in the old folder, and "put back" is said
 //!   on the same proof as "moved": Windows lists that version for this account in the old folder
 //!   ([`Steps::confirm_back`]). The installer ending well is not that proof.
+//! - A removal that fails is "nothing was changed" on that same proof only. Windows Installer can
+//!   fail part way with its rollback switched off, and then the message says the app needs a look.
 //! - This is NOT copy-first, unlike a file move (`crate::relocate`): Windows Installer has no
 //!   second copy to keep. If the launcher or the PC stops between the removal and the install,
 //!   no app is installed until the person installs it again. The messages never claim otherwise.
@@ -44,7 +46,8 @@ pub(super) struct Steps<'a> {
     pub remove: &'a mut dyn FnMut() -> Result<(), String>,
     pub install_new: &'a mut dyn FnMut() -> Result<(), String>,
     pub put_back: &'a mut dyn FnMut() -> Result<(), String>,
-    /// Whether the put-back left the app where it was before. Its error is a whole sentence.
+    /// Whether the app is where it was before: asked after a put-back, and after a removal that
+    /// failed. Its error is a whole sentence.
     pub confirm_back: &'a mut dyn FnMut() -> Result<(), String>,
 }
 
@@ -54,7 +57,16 @@ pub(super) struct Steps<'a> {
 pub(super) fn run(steps: Steps<'_>) -> Result<(), String> {
     let Steps { app, from, to, check, confirm, remove, install_new, put_back, confirm_back } = steps;
     check().map_err(|why| format!("{why} Nothing was changed."))?;
-    remove().map_err(|why| format!("{app} couldn't be removed from {from} ({why}), so nothing was changed."))?;
+    if let Err(why) = remove() {
+        // A removal can fail part way (Windows Installer's rollback can be switched off), so
+        // "nothing was changed" is said only when Windows still lists the app as it was.
+        return Err(match confirm_back() {
+            Ok(()) => format!("{app} couldn't be removed from {from} ({why}), so nothing was changed."),
+            Err(_) => format!(
+                "{app} couldn't be removed from {from} ({why}), and Windows no longer lists it there as it was. Open {app} to check it, and install it again from the launcher if it does not start."
+            ),
+        });
+    }
     let why = match install_new() {
         // Not put back: the installer finished, so the app is installed. Where is in the error.
         Ok(()) => return confirm(),
@@ -231,9 +243,18 @@ mod tests {
     #[test]
     fn a_removal_that_fails_changes_nothing() {
         let (result, ran) = moved(Err("cancelled"), Ok(()), Ok(()));
-        assert_eq!(ran, ["check", "remove"], "nothing is installed over a copy that is still there");
+        assert_eq!(ran, ["check", "remove", "confirm back"], "nothing is installed over a copy that is still there");
         let error = result.unwrap_err();
         assert!(error.contains("cancelled") && error.contains("nothing was changed"), "{error}");
+    }
+
+    #[test]
+    fn a_removal_that_fails_part_way_is_not_called_unchanged() {
+        let gone = "Windows doesn't list FilmCraft.";
+        let (result, ran) = stepped(Ok(()), Err("error 1603"), Err("must not run"), Err("must not run"), Err("must not run"), Err(gone));
+        assert_eq!(ran, ["check", "remove", "confirm back"], "nothing is installed after a removal that did not finish");
+        let error = result.unwrap_err();
+        assert!(error.contains("error 1603") && error.contains("no longer lists") && !error.contains("nothing was changed"), "{error}");
     }
 
     #[test]
