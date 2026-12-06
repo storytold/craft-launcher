@@ -27,11 +27,12 @@ use crate::widgets::{self, Kind};
 /// The UI library and its version, for the diagnostics. A test checks it against `Cargo.lock`.
 const UI_ENGINE: &str = "egui 0.37";
 
-/// The settings after Reset: every default, except the one choice that stands for something outside
-/// the settings file. Nightly consent stays, so installed Nightly copies stay in view and turning
-/// it off still goes through its own action.
+/// The settings after Reset: every default, except two choices that stand for things outside the
+/// settings file. Nightly consent stays, so installed Nightly copies stay in view and turning it
+/// off still goes through its own action. The shortcut switch stays, because custom icons stay
+/// and their shortcuts would otherwise be left changed with the switch showing off.
 fn reset_settings(current: &Settings) -> Settings {
-    Settings { nightly_enabled: current.nightly_enabled, ..Settings::default() }
+    Settings { nightly_enabled: current.nightly_enabled, update_app_shortcuts: current.update_app_shortcuts, ..Settings::default() }
 }
 
 impl LauncherUi {
@@ -304,15 +305,20 @@ mod tests {
         assert_eq!(verdict.accesskit_node().live(), egui::accesskit::Live::Polite, "the verdict is announced when it changes");
     }
 
-    /// Reset must not quietly turn off the choice that stands for something outside the settings
-    /// file, and must put an ordinary setting back.
+    /// Reset must not quietly turn off the two choices that stand for things outside the
+    /// settings file, and must put an ordinary setting back.
     #[test]
-    fn reset_keeps_nightly_consent_only() {
+    fn reset_keeps_nightly_consent_and_the_shortcut_switch_only() {
         let defaults = Settings::default();
-        let changed =
-            Settings { nightly_enabled: !defaults.nightly_enabled, hide_community_apps: !defaults.hide_community_apps, ..Settings::default() };
+        let changed = Settings {
+            nightly_enabled: !defaults.nightly_enabled,
+            update_app_shortcuts: !defaults.update_app_shortcuts,
+            hide_community_apps: !defaults.hide_community_apps,
+            ..Settings::default()
+        };
         let after = reset_settings(&changed);
         assert_eq!(after.nightly_enabled, changed.nightly_enabled);
+        assert_eq!(after.update_app_shortcuts, changed.update_app_shortcuts);
         assert_eq!(after.hide_community_apps, defaults.hide_community_apps);
     }
 }

@@ -53,6 +53,8 @@ pub mod proxy;
 pub mod queue;
 pub mod screenshots;
 pub mod self_update;
+pub mod shortcut_icons;
+pub mod shortcut_lnk;
 pub mod single_instance;
 pub mod source;
 pub mod storage;

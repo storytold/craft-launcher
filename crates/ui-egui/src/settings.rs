@@ -117,6 +117,9 @@ pub struct Settings {
     pub icon_size: IconSize,
     pub compact_density: bool,
     pub text_scale_pct: Option<u16>,
+    /// Also show a custom app icon on the person's own desktop and menu shortcuts to the app.
+    /// Off until asked for: it rewrites files outside the launcher's profile.
+    pub update_app_shortcuts: bool,
     pub filter: Filter,
     pub sort: SortKey,
     pub sort_descending: bool,
@@ -365,6 +368,7 @@ impl Default for Settings {
             icon_size: IconSize::Medium,
             compact_density: false,
             text_scale_pct: None,
+            update_app_shortcuts: false,
             filter: Filter::All,
             sort: SortKey::Suite,
             sort_descending: false,

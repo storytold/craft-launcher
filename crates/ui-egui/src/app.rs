@@ -68,6 +68,21 @@ pub trait Host {
     fn reset_app_icon(&mut self, _app: &artcraft_launcher_core::CraftApp) -> Result<(), String> {
         Ok(())
     }
+    /// The person's own shortcuts to an app can show its custom icon here, so the "Update app
+    /// shortcuts" switch applies.
+    fn app_shortcuts_supported(&self) -> bool {
+        false
+    }
+    /// Shows `app`'s custom icon on the person's own shortcuts to it (`on`), or puts those
+    /// shortcuts back as they were. `location` is where the app is installed, if it is.
+    fn sync_app_shortcut(
+        &mut self,
+        _app: &artcraft_launcher_core::CraftApp,
+        _location: Option<&str>,
+        _on: bool,
+    ) -> Result<crate::ShortcutIcon, String> {
+        Ok(crate::ShortcutIcon::NoneFound)
+    }
     fn pick_folder(&mut self, _initial: Option<&str>) -> Option<String> {
         None
     }
@@ -317,6 +332,9 @@ pub struct LauncherUi {
     /// weights before then would abort.
     fonts_ready: bool,
     custom_icons_loaded: bool,
+    /// What happened to each app's shortcuts the last time its custom icon was put on them.
+    /// An app that is missing here is still to do (see `sync_app_shortcuts`).
+    pub(crate) shortcut_icons: std::collections::HashMap<&'static str, crate::ShortcutIcon>,
     /// The CJK language whose system font is installed, if any.
     /// Set when such a language comes into use, then kept for the session.
     pub(crate) cjk_font: Option<crate::i18n::Lang>,
@@ -475,6 +493,7 @@ impl LauncherUi {
             applied_motion: None,
             fonts_ready: false,
             custom_icons_loaded: false,
+            shortcut_icons: std::collections::HashMap::new(),
             cjk_font,
             sent_options: None,
             sent_order: Vec::new(),
@@ -883,6 +902,7 @@ impl LauncherUi {
                 self.toast(failures.join("\n"), true);
             }
         }
+        self.sync_app_shortcuts(ctx, host);
         // Messages made here (toasts, alerts) are drawn later, so use the language the UI can
         // actually show: English where the system has no CJK face for the preference.
         set_current(effective_lang(&self.settings.language));
