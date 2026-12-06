@@ -43,6 +43,5 @@ pub(crate) fn heading(ui: &mut Ui, label: &str) -> egui::Response {
 
 /// The divider under a row: 1 px across `x`, its lower edge at `bottom`.
 pub(crate) fn rule(ui: &Ui, x: impl Into<Rangef>, bottom: f32) {
-    let t = Tokens::get(ui.ctx());
-    ui.painter().rect_filled(Rect::from_x_y_ranges(x, bottom - 1.0..=bottom), 0.0, t.table_divider);
+    crate::boxes::rule_at(ui, x, bottom);
 }

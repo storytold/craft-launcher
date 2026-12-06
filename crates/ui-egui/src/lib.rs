@@ -20,6 +20,7 @@ mod app;
 mod back_to_top;
 mod bar;
 mod bell;
+mod boxes;
 mod card_order;
 mod card_parts;
 mod catalog_layout;
