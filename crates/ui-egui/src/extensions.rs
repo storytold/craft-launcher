@@ -49,6 +49,8 @@ pub(crate) struct Extensions {
     failure: Option<String>,
     /// Requests sent for the window on show.
     requests: u32,
+    /// The offset the latest request asked for: a reply must name a next offset past it.
+    asked: u32,
     /// Where each window before this one started, oldest first: what Previous returns to.
     earlier: Vec<u32>,
 }
