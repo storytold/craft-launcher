@@ -34,7 +34,9 @@ pub(crate) struct OcrTab {
 }
 
 impl OcrTab {
-    fn poll(&mut self, ui: &Ui) {
+    /// Picks up finished installs. The launcher calls it every frame, whether or not the page
+    /// shows, so [`OcrTab::busy`] ends when the last install does.
+    pub(crate) fn poll(&mut self, ctx: &egui::Context) {
         let mut done = Vec::new();
         for (name, reply) in &self.installing {
             match reply.try_recv() {
@@ -62,8 +64,13 @@ impl OcrTab {
             self.status = Some((results.join(" "), failed));
         }
         if !self.installing.is_empty() {
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
+    }
+
+    /// An install is running: quitting now would cut it short.
+    pub(crate) fn busy(&self) -> bool {
+        !self.installing.is_empty()
     }
 
     /// The page is opening: read the folder again, since another Craft app may have changed it.
@@ -73,7 +80,7 @@ impl OcrTab {
 
     pub(crate) fn ui(&mut self, ui: &mut Ui, backend: &dyn Backend, ai_connections: bool) -> Option<OcrAction> {
         let t = Tokens::get(ui.ctx());
-        self.poll(ui);
+        self.poll(ui.ctx());
         if self.folder.is_none() {
             self.folder = Some(backend.ocr_folder());
         }
@@ -151,7 +158,7 @@ impl OcrTab {
                     PackState::Available => tl!("Not installed").to_owned(),
                     PackState::Installed => tl!("Installed").to_owned(),
                     PackState::Different => tl!("Installed: a different version").to_owned(),
-                    PackState::Damaged => fmt(tl!("Apps skip this folder: {why}"), &[("why", skipped.unwrap_or_default())]),
+                    PackState::Damaged | PackState::Unreadable => fmt(tl!("Apps skip this folder: {why}"), &[("why", skipped.unwrap_or_default())]),
                 };
                 ui.label(RichText::new(state_text).small().color(t.muted));
             });
@@ -161,12 +168,13 @@ impl OcrTab {
                     ui.label(RichText::new(tl!("Installing…")).color(t.muted));
                     return;
                 }
-                if state != PackState::Available {
+                // Removing needs a manifest naming the folder, so an unreadable one is only replaced.
+                if !matches!(state, PackState::Available | PackState::Unreadable) {
                     self.remove_button(ui, backend, pack.name, pack.label);
                 }
                 let (text, kind) = match state {
                     PackState::Available => (tl!("Install"), widgets::Kind::Primary),
-                    PackState::Different | PackState::Damaged => (tl!("Replace"), widgets::Kind::Secondary),
+                    PackState::Different | PackState::Damaged | PackState::Unreadable => (tl!("Replace"), widgets::Kind::Secondary),
                     PackState::Installed => return,
                 };
                 let label = fmt(tl!("{action} {pack}"), &[("action", text), ("pack", pack.label)]);
@@ -205,6 +213,9 @@ impl OcrTab {
                                 &[("engine", &m.engine), ("languages", &m.languages.join(", ")), ("size", &widgets::human_bytes(other.size))],
                             );
                             ui.label(RichText::new(details).small().color(t.muted));
+                            if let Some(why) = &other.problem {
+                                ui.label(RichText::new(fmt(tl!("Apps skip this folder: {why}"), &[("why", why)])).small().color(t.muted));
+                            }
                         }
                         Err(why) => {
                             ui.label(RichText::new(&other.folder).strong().color(t.ink));
@@ -308,7 +319,7 @@ mod tests {
     }
 
     fn installed(pack: &Pack) -> FolderPack {
-        FolderPack { folder: pack.name.to_owned(), manifest: parse_manifest(&pack.manifest()), size: pack.size() }
+        FolderPack { folder: pack.name.to_owned(), manifest: parse_manifest(&pack.manifest()), problem: None, size: pack.size() }
     }
 
     fn harness(fake: Fake) -> egui_kittest::Harness<'static, (OcrTab, Fake)> {
@@ -374,17 +385,49 @@ mod tests {
     }
 
     #[test]
-    fn a_pack_apps_skip_says_why_and_offers_replace_and_remove() {
+    fn a_pack_apps_skip_says_why_and_offers_only_what_will_work() {
         use egui_kittest::kittest::Queryable;
-        let pack = PINNED[0];
+        let (missing, unreadable) = (PINNED[0], PINNED[1]);
         let fake = Fake::default();
-        fake.folder.borrow_mut().packs.push(FolderPack { manifest: Err("text-detection.onnx is missing".to_owned()), ..installed(&pack) });
+        let custom = Pack { name: "my-pack", label: "My pack", ..PINNED[2] };
+        for (pack, manifest, problem) in [
+            (&missing, parse_manifest(&missing.manifest()), Some("text-detection.onnx is missing")),
+            (&unreadable, Err("line 2: expected key = value".to_owned()), None),
+            (&custom, parse_manifest(&custom.manifest()), Some("fra.traineddata is missing")),
+        ] {
+            fake.folder.borrow_mut().packs.push(FolderPack { manifest, problem: problem.map(str::to_owned), ..installed(pack) });
+        }
         let mut h = harness(fake);
         h.run();
-        assert!(h.query_by_label_contains("text-detection.onnx is missing").is_some(), "the row must say why apps skip it");
-        assert!(h.query_by_label(&format!("Remove {}", pack.label)).is_some());
-        h.get_by_label(&format!("Replace {}", pack.label)).click();
+        for why in ["text-detection.onnx is missing", "expected key = value", "fra.traineddata is missing"] {
+            assert!(h.query_by_label_contains(why).is_some(), "each row must say why apps skip it: {why}");
+        }
+        assert!(h.query_by_label(&format!("Remove {}", missing.label)).is_some(), "a pack with a missing file can be removed");
+        assert!(h.query_by_label(&format!("Remove {}", custom.label)).is_some(), "so can one that isn't on the list");
+        assert!(
+            h.query_by_label(&format!("Remove {}", unreadable.label)).is_none(),
+            "removing needs a readable manifest, so a button for it would always fail"
+        );
+        h.get_by_label(&format!("Replace {}", missing.label)).click();
         h.run();
-        assert_eq!(h.state().1.installs.borrow().as_slice(), [pack.name], "Replace repairs the folder");
+        h.get_by_label(&format!("Replace {}", unreadable.label)).click();
+        h.run();
+        assert_eq!(h.state().1.installs.borrow().as_slice(), [missing.name, unreadable.name], "Replace repairs either");
+    }
+
+    #[test]
+    fn an_install_keeps_the_launcher_busy_until_it_answers_even_off_the_page() {
+        use egui_kittest::kittest::Queryable;
+        let pack = &PINNED[1];
+        let mut h = harness(Fake { held: Some(RefCell::default()), ..Fake::default() });
+        h.run();
+        h.get_by_label(&format!("Install {}", pack.label)).click();
+        h.run_steps(2);
+        assert!(h.state().0.busy(), "quitting now would cut the download short");
+        h.state().1.finish();
+        // The launcher polls every frame, whether or not the page is drawn.
+        let ctx = h.ctx.clone();
+        h.state_mut().0.poll(&ctx);
+        assert!(!h.state().0.busy());
     }
 }

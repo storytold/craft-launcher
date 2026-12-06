@@ -29,6 +29,7 @@ impl Backend for OcrBackend {
             .map(|f| FolderPack {
                 folder: f.folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
                 manifest: f.manifest,
+                problem: f.problem,
                 size: f.size,
             })
             .collect();

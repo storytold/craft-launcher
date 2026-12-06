@@ -31,6 +31,8 @@ pub struct Found {
     pub folder: PathBuf,
     /// The manifest, or why it couldn't be read.
     pub manifest: Result<Installed, String>,
+    /// Why apps skip the pack although its manifest reads: a file it lists is missing.
+    pub problem: Option<String>,
     /// Bytes in the folder's plain files (links are not followed or counted).
     pub size: u64,
 }
@@ -65,7 +67,8 @@ pub fn list(dir: &Path) -> Result<Vec<Found>, String> {
             },
             Err(e) => Err(format!("couldn't read {} ({e})", folder.display())),
         };
-        found.push(Found { size: folder_size(&folder), folder, manifest });
+        let problem = manifest.as_ref().ok().and_then(|m| missing_file(&folder, m));
+        found.push(Found { size: folder_size(&folder), folder, manifest, problem });
         if found.len() >= MAX_PACKS {
             break;
         }
@@ -74,22 +77,25 @@ pub fn list(dir: &Path) -> Result<Vec<Found>, String> {
     Ok(found)
 }
 
-/// The manifest of the pack folder `name`, once it names that folder and every file it lists is
-/// there. Contents aren't hashed here: apps check them before reading, and the listing stays quick.
+/// The manifest of the pack folder `name`, once it names that folder.
 fn read_pack(folder: &Path, name: &str) -> Result<Installed, String> {
     let manifest = read_manifest(&folder.join(MANIFEST_FILE))?;
     if manifest.name != name {
         return Err(format!("the manifest names {:?}, not its folder {name:?}", manifest.name));
     }
-    for (path, _) in &manifest.files {
-        match std::fs::symlink_metadata(folder.join(path)) {
-            Ok(meta) if meta.is_file() => {}
-            Ok(_) => return Err(format!("{path} is not a plain file")),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(format!("{path} is missing")),
-            Err(e) => return Err(format!("couldn't read {path} ({e})")),
-        }
-    }
     Ok(manifest)
+}
+
+/// Why apps would skip the pack in `folder`: the first file its manifest lists that isn't there as
+/// a plain file. Contents aren't hashed here: apps check them before reading, and the listing stays
+/// quick.
+fn missing_file(folder: &Path, manifest: &Installed) -> Option<String> {
+    manifest.files.iter().find_map(|(path, _)| match std::fs::symlink_metadata(folder.join(path)) {
+        Ok(meta) if meta.is_file() => None,
+        Ok(_) => Some(format!("{path} is not a plain file")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(format!("{path} is missing")),
+        Err(e) => Some(format!("couldn't read {path} ({e})")),
+    })
 }
 
 fn read_manifest(path: &Path) -> Result<Installed, String> {
@@ -142,7 +148,7 @@ pub fn install(dir: &Path, pack: &Pack, mut fetch: impl FnMut(&PackFile, &Path) 
         let target = dir.join(pack.name);
         // A name nothing has, so an earlier copy that couldn't be deleted (a file another app
         // still has open, or something that isn't a folder) never blocks a replace.
-        let old = unused_path(dir, &format!(".{}.old", pack.name));
+        let old = unused_path(dir, &format!(".{}.old", pack.name))?;
         if target.exists() {
             std::fs::rename(&target, &old).map_err(|e| format!("couldn't move the installed {} aside ({e})", pack.name))?;
         }
@@ -164,15 +170,13 @@ pub fn install(dir: &Path, pack: &Pack, mut fetch: impl FnMut(&PackFile, &Path) 
     result
 }
 
-/// `dir/base`, or `dir/base-1`, `dir/base-2`… when that is taken.
-fn unused_path(dir: &Path, base: &str) -> PathBuf {
-    let mut path = dir.join(base);
-    let mut n = 1u32;
-    while std::fs::symlink_metadata(&path).is_ok() && n < 1000 {
-        path = dir.join(format!("{base}-{n}"));
-        n = n.saturating_add(1);
-    }
-    path
+/// `dir/base`, or the first of `dir/base-1`, `dir/base-2`… that nothing has. A name the system
+/// can't check counts as free, and the move into it then reports why.
+fn unused_path(dir: &Path, base: &str) -> Result<PathBuf, String> {
+    std::iter::once(dir.join(base))
+        .chain((1..=u32::MAX).map(|n| dir.join(format!("{base}-{n}"))))
+        .find(|path| std::fs::symlink_metadata(path).is_err())
+        .ok_or_else(|| format!("no free name for {base} in {}", dir.display()))
 }
 
 /// Deletes what [`unused_path`] named for the pack `name`'s old copies, as far as it can.
@@ -313,11 +317,14 @@ mod tests {
         std::fs::remove_file(dir.path().join("test-pack/sub/model.onnx")).unwrap();
         let found = list(dir.path()).unwrap();
         assert!(
-            found[0].manifest.as_ref().is_err_and(|e| e.contains("sub/model.onnx")),
+            found[0].problem.as_ref().is_some_and(|e| e.contains("sub/model.onnx")),
             "a pack apps would skip must not list as installed: {found:?}"
         );
+        assert!(found[0].manifest.is_ok(), "its manifest still reads, so the page can offer to remove it");
         install(dir.path(), &pack, write_bytes(BYTES)).unwrap();
-        assert_eq!(pack.state(list(dir.path()).unwrap()[0].manifest.as_ref().ok()), PackState::Installed, "installing again repairs it");
+        let found = list(dir.path()).unwrap();
+        assert_eq!(found[0].problem, None, "installing again repairs it");
+        assert_eq!(pack.state(found[0].manifest.as_ref().ok()), PackState::Installed);
         std::fs::remove_file(dir.path().join("test-pack/sub/model.onnx")).unwrap();
         assert!(remove(dir.path(), pack.name).is_ok(), "a damaged pack can still be removed");
     }
@@ -350,6 +357,18 @@ mod tests {
         let leftovers: Vec<_> =
             std::fs::read_dir(dir.path()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with('.')).collect();
         assert!(leftovers.is_empty(), "old copies are deleted once they can be: {leftovers:?}");
+    }
+
+    #[test]
+    fn a_replace_finds_a_free_name_past_a_thousand_taken_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let pack = pack(real_sha());
+        install(dir.path(), &pack, write_bytes(BYTES)).unwrap();
+        std::fs::write(dir.path().join(".test-pack.old"), b"taken").unwrap();
+        for n in 1..=1000 {
+            std::fs::write(dir.path().join(format!(".test-pack.old-{n}")), b"taken").unwrap();
+        }
+        assert_eq!(install(dir.path(), &pack, write_bytes(BYTES)), Ok(()), "the old copy needs a name nothing has");
     }
 
     #[cfg(unix)]

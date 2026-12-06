@@ -3460,6 +3460,7 @@ impl Backend for NativeBackend {
             .map(|found| artcraft_launcher_core::ocr::FolderPack {
                 folder: found.folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
                 manifest: found.manifest,
+                problem: found.problem,
                 size: found.size,
             })
             .collect();

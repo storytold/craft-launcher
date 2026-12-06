@@ -105,9 +105,12 @@ pub enum PackState {
     /// A folder of that name lists other files: an older or newer release, or one the user made.
     /// Installing replaces it.
     Different,
-    /// A folder of that name that apps skip: its manifest can't be read, or a file it lists is
-    /// missing. Installing replaces it.
+    /// A folder of that name that apps skip although its manifest reads: a file it lists is
+    /// missing. Installing replaces it; removing deletes it.
     Damaged,
+    /// A folder of that name whose manifest can't be read or names another folder, so apps skip
+    /// it. Installing replaces it; it can't be removed from the page, since nothing says it's a pack.
+    Unreadable,
 }
 
 const TESSDATA_LICENCE: &str = "Apache-2.0";
@@ -231,6 +234,8 @@ pub struct FolderPack {
     pub folder: String,
     /// Its manifest, or why it couldn't be read.
     pub manifest: Result<Installed, String>,
+    /// Why apps skip it although its manifest reads: a file the manifest lists is missing.
+    pub problem: Option<String>,
     /// Bytes on disk.
     pub size: u64,
 }
@@ -238,10 +243,11 @@ pub struct FolderPack {
 impl Folder {
     /// How `pack` stands here, and why apps skip its folder when they do.
     pub fn state(&self, pack: &Pack) -> (PackState, Option<&str>) {
-        match self.packs.iter().find(|p| p.folder == pack.name).map(|p| &p.manifest) {
-            None => (PackState::Available, None),
-            Some(Ok(installed)) => (pack.state(Some(installed)), None),
-            Some(Err(why)) => (PackState::Damaged, Some(why)),
+        let Some(found) = self.packs.iter().find(|p| p.folder == pack.name) else { return (PackState::Available, None) };
+        match (&found.manifest, &found.problem) {
+            (Err(why), _) => (PackState::Unreadable, Some(why)),
+            (Ok(_), Some(why)) => (PackState::Damaged, Some(why)),
+            (Ok(installed), None) => (pack.state(Some(installed)), None),
         }
     }
 }
