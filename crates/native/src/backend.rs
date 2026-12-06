@@ -822,7 +822,11 @@ impl NativeBackend {
             let snapshot = shared.host.snapshot();
             let manifest = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).clone();
             for app in artcraft_launcher_core::hosted_catalog::apps().iter().filter(|a| platform.is_none_or(|p| a.runs_on(p.os))) {
+                let revision = shared.job_revision(app.id);
                 let found = shared.host.detect(app, &manifest, &snapshot);
+                if overtaken(&shared, app.id, revision, manifest.apps.get(app.id)) {
+                    continue;
+                }
                 publish_detected(app, found, &shared, platform);
             }
             // Downloads paused (or cut off by quitting) in an earlier run.
@@ -2356,6 +2360,16 @@ fn run_install(
         }
     }
     Ok(installed_text(app, existing.is_some(), &release))
+}
+
+/// Whether a job took `app` up, or its install record changed, since a detection read them
+/// (`revision`, `record`). What that detection found is then the copy as it was before: a move
+/// switches the record and removes the old copy. The job reports the app itself when it ends, so
+/// the older answer is dropped instead of being published after it.
+// shortcut: a job admitted before the detection read its revision, and that changes no record
+// (a Windows Installer move), is not seen here; give jobs an end revision if that order shows up.
+fn overtaken(shared: &Shared, app: &str, revision: u64, record: Option<&crate::manifest::Record>) -> bool {
+    shared.job_revision(app) != revision || shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).apps.get(app) != record
 }
 
 /// Saves `record` as the launcher's record of `app`. The copy in memory changes only once the
@@ -5132,6 +5146,28 @@ prerelease = true
     }
 
     const APP: &str = "photocraft";
+
+    #[test]
+    fn a_detection_is_dropped_once_the_apps_record_changed_under_it() {
+        let root = tempfile::tempdir().unwrap();
+        let backend = backend(root.path(), Platform { os: Os::Windows, arch: Arch::X64 }, None);
+        let app = CraftApp::by_id(APP).unwrap();
+        // What a detection reads before it looks for the app.
+        let revision = backend.shared.job_revision(APP);
+        let read = backend.shared.manifest.lock().unwrap().apps.get(APP).cloned();
+        assert!(!overtaken(&backend.shared, APP, revision, read.as_ref()), "with nothing changed, what it finds is published");
+        // A move switches the record while the detection is still looking at the old copy.
+        let moved = crate::manifest::Record {
+            version: "0.4.0".into(),
+            kind: PackageKind::PortableZip,
+            path: root.path().join("moved").join("photocraft.exe"),
+            installed_at: 1,
+            files: vec![],
+            needs_root: false,
+        };
+        commit_record(app, &backend.shared, &backend.paths, &moved).unwrap();
+        assert!(overtaken(&backend.shared, APP, revision, read.as_ref()), "the old copy's answer must not follow the move's");
+    }
 
     /// A PhotoCraft release with one file per platform and format, so whichever this machine
     /// installs is there.
