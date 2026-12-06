@@ -7,7 +7,8 @@
 //! Before anything changes, both packages are downloaded and checked against their published
 //! checksums: the chosen one, and the installed version's own, to put back (or, for a copy whose
 //! version has no release of its own, the pre-release with its numbers that the person agreed to).
-//! Then:
+//! A copy whose release was withdrawn has nothing to put back: it goes back only once the person
+//! agreed to that, and a failure then leaves the app uninstalled. Then:
 //! 1. The installed copy is removed. If that fails, nothing has changed.
 //! 2. The chosen version is installed in the same folder and context. If that fails, the
 //!    installed version goes back in from its package.
@@ -39,7 +40,8 @@ pub(super) struct Steps<'a> {
     pub previous: &'a str,
     pub remove: &'a mut dyn FnMut() -> Result<(), Removal>,
     pub install_chosen: &'a mut dyn FnMut() -> Result<(), String>,
-    pub reinstall_previous: &'a mut dyn FnMut() -> Result<(), String>,
+    /// `None` when `previous` isn't published any more and the person agreed to go back anyway.
+    pub reinstall_previous: Option<&'a mut dyn FnMut() -> Result<(), String>>,
 }
 
 /// A removal that stopped: its error, and whether an earlier registration was already removed (an
@@ -109,6 +111,9 @@ pub(super) fn run(steps: Steps<'_>) -> Result<(), Failed> {
             return Err(Failed::without_put_back(error));
         }
         let why = reason(&error);
+        let Some(reinstall_previous) = reinstall_previous else {
+            return Err(Failed::without_put_back(partly_removed_nothing_to_put_back(app, previous, &why)));
+        };
         return match reinstall_previous() {
             Ok(()) => Err(Failed::partial_removal_put_back(partly_removed_put_back(app, previous, &why))),
             Err(again) => Err(Failed::without_put_back(partly_removed_not_put_back(app, previous, &why, &reason(&again)))),
@@ -117,6 +122,9 @@ pub(super) fn run(steps: Steps<'_>) -> Result<(), Failed> {
     let why = match install_chosen() {
         Ok(()) => return Ok(()),
         Err(e) => reason(&e),
+    };
+    let Some(reinstall_previous) = reinstall_previous else {
+        return Err(Failed::without_put_back(nothing_to_put_back(app, chosen, previous, &why)));
     };
     match reinstall_previous() {
         Ok(()) => Err(Failed::completed_removal_put_back(put_back(app, chosen, previous, &why))),
@@ -138,6 +146,18 @@ fn partly_removed_put_back(app: &str, previous: &str, why: &str) -> String {
 
 fn partly_removed_not_put_back(app: &str, previous: &str, why: &str, again: &str) -> String {
     format!("{app} {previous} couldn't be fully removed ({why}), and putting it back failed too ({again}). Install {app} again from the launcher.")
+}
+
+fn nothing_to_put_back(app: &str, chosen: &str, previous: &str, why: &str) -> String {
+    format!(
+        "{app} {chosen} couldn't be installed ({why}), and {previous} isn't published any more, so it couldn't be put back. Install {app} again from the launcher."
+    )
+}
+
+fn partly_removed_nothing_to_put_back(app: &str, previous: &str, why: &str) -> String {
+    format!(
+        "{app} {previous} couldn't be fully removed ({why}), and it isn't published any more, so it couldn't be put back. Install {app} again from the launcher."
+    )
 }
 
 /// An all-users downgrade whose one-prompt session could not start: nothing was removed.
@@ -162,10 +182,13 @@ const PARTLY_REMOVED_NOT_PUT_BACK: i32 = 5;
 
 /// The elevated session: removes each installed registration (`remove`, `msiexec` arguments),
 /// installs `chosen`, and on failure installs `previous`, all through `program`. A removal that
-/// fails after another succeeded also installs `previous`. It exits 0 when the chosen version went
-/// in, or with one of the codes [`ended`] reads.
-pub(super) fn script(program: &str, remove: &[String], chosen: &str, previous: &str) -> String {
+/// fails after another succeeded also installs `previous`. With no `previous` (nothing published to
+/// put back), a failure ends the session as a put-back that failed. It exits 0 when the chosen
+/// version went in, or with one of the codes [`ended`] reads.
+pub(super) fn script(program: &str, remove: &[String], chosen: &str, previous: Option<&str>) -> String {
     let list = remove.iter().map(|l| msi_batch::quoted(l)).collect::<Vec<_>>().join(",");
+    // 4095 is no Windows Installer code: `Code` caps every code above 4094 to it.
+    let back = previous.map_or_else(|| "4095".to_string(), |previous| format!("Run {}", msi_batch::quoted(previous)));
     format!(
         "$ErrorActionPreference = 'Stop'\n\
          $ProgressPreference = 'SilentlyContinue'\n\
@@ -179,7 +202,7 @@ pub(super) fn script(program: &str, remove: &[String], chosen: &str, previous: &
          \x20 $code = Run $arguments\n\
          \x20 if (-not (Fine $code)) {{\n\
          \x20   if ($removed -eq 0) {{ exit (Ended {REMOVAL_FAILED} $code 0) }}\n\
-         \x20   $back = Run {previous}\n\
+         \x20   $back = {back}\n\
          \x20   if (Fine $back) {{ exit (Ended {PARTLY_REMOVED_PUT_BACK} $code 0) }}\n\
          \x20   exit (Ended {PARTLY_REMOVED_NOT_PUT_BACK} $code $back)\n\
          \x20 }}\n\
@@ -187,12 +210,11 @@ pub(super) fn script(program: &str, remove: &[String], chosen: &str, previous: &
          }}\n\
          $code = Run {chosen}\n\
          if (Fine $code) {{ exit 0 }}\n\
-         $back = Run {previous}\n\
+         $back = {back}\n\
          if (Fine $back) {{ exit (Ended {PUT_BACK} $code 0) }}\n\
          exit (Ended {NOT_PUT_BACK} $code $back)\n",
         program = msi_batch::quoted(program),
         chosen = msi_batch::quoted(chosen),
-        previous = msi_batch::quoted(previous),
     )
 }
 
@@ -239,8 +261,8 @@ pub(super) fn ended(code: Option<i32>) -> Ended {
 }
 
 /// What a finished elevated downgrade means for the person. `LaunchFailed` is not passed here:
-/// the caller reports [`no_session`] instead.
-pub(super) fn report(ended: Ended, app: &str, chosen: &str, previous: &str) -> Result<(), Failed> {
+/// the caller reports [`no_session`] instead. `with_package`: the session had a package to put back.
+pub(super) fn report(ended: Ended, app: &str, chosen: &str, previous: &str, with_package: bool) -> Result<(), Failed> {
     // Inside the session permission was already given: a cancel there is the progress window's.
     let msiexec = |code: i32| match super::explain(Some(code)).err().unwrap_or_default() {
         e if e == CANCELLED => "it was cancelled".to_string(),
@@ -253,8 +275,14 @@ pub(super) fn report(ended: Ended, app: &str, chosen: &str, previous: &str) -> R
             Err(Failed::without_put_back(format!("{app} {previous} couldn't be removed ({}), so nothing was changed.", msiexec(code))))
         }
         Ended::PutBack(code) => Err(Failed::completed_removal_put_back(put_back(app, chosen, previous, &msiexec(code)))),
+        Ended::NotPutBack { install, .. } if !with_package => {
+            Err(Failed::without_put_back(nothing_to_put_back(app, chosen, previous, &msiexec(install))))
+        }
         Ended::NotPutBack { install, back } => Err(Failed::without_put_back(not_put_back(app, chosen, previous, &msiexec(install), &msiexec(back)))),
         Ended::PartlyRemovedPutBack(code) => Err(Failed::partial_removal_put_back(partly_removed_put_back(app, previous, &msiexec(code)))),
+        Ended::PartlyRemovedNotPutBack { removal, .. } if !with_package => {
+            Err(Failed::without_put_back(partly_removed_nothing_to_put_back(app, previous, &msiexec(removal))))
+        }
         Ended::PartlyRemovedNotPutBack { removal, back } => {
             Err(Failed::without_put_back(partly_removed_not_put_back(app, previous, &msiexec(removal), &msiexec(back))))
         }

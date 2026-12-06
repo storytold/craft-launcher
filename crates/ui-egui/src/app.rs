@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use artcraft_launcher_core::protocol::{
     Backend, BackendOptions, CANCELLED, Capabilities, Command, Event, FeatureFlags, INSTALL_CANCELLED, JobPhase, LatestRelease, McpAgents, PAUSED,
-    Source, is_paused,
+    Source, WayBack, is_paused,
 };
 use artcraft_launcher_core::release::Release;
 use artcraft_launcher_core::status::AppStatus;
@@ -146,13 +146,13 @@ pub(crate) enum Dialog {
         app: String,
         path: String,
     },
-    /// Going back to `chosen` can only put `fallback` back if it fails (see
+    /// Going back to `chosen` can only put `fallback` back if it fails, or nothing (see
     /// [`Event::GoBackFallback`](artcraft_launcher_core::protocol::Event::GoBackFallback)).
     GoBackFallback {
         app: String,
         installed: String,
         chosen: String,
-        fallback: String,
+        fallback: WayBack,
     },
     Settings,
     LauncherUpdate(artcraft_launcher_core::Release),
@@ -791,7 +791,7 @@ impl LauncherUi {
 
     /// Installs the release `tag` the person picked by name ([`Command::InstallChosen`]), and keeps
     /// the request so Resume repeats it.
-    pub(crate) fn install_chosen(&mut self, id: &str, tag: String, fallback: Option<String>) {
+    pub(crate) fn install_chosen(&mut self, id: &str, tag: String, fallback: Option<WayBack>) {
         self.keep_version_choice(id);
         let command = Command::InstallChosen { app: id.to_string(), tag, fallback };
         self.chosen_installs.insert(id.to_string(), command.clone());

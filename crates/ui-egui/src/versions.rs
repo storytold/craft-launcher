@@ -231,35 +231,17 @@ impl LauncherUi {
             .or_else(|| self.no_way_back(entry, tag))
     }
 
-    /// Why going back from a Windows Installer copy to `tag` won't start, from the published list
-    /// the UI has: no release can be put back if it fails
-    /// ([`restore_point`](artcraft_launcher_core::rollback::restore_point), the backend's rule).
-    /// `None` when that isn't known yet, or when going back would start or ask first.
-    /// A system package (Debian, RPM, pacman) never goes back: the backend has no way to put the
-    /// installed version back if it fails.
+    /// Why going back to `tag` won't start. A system package (Debian, RPM, pacman) never goes
+    /// back: the backend has no way to put the installed version back if it fails. A Windows
+    /// Installer copy whose release isn't published any more asks first instead
+    /// ([`Event::GoBackFallback`](artcraft_launcher_core::protocol::Event::GoBackFallback)).
+    /// `None` when going back would start or ask first.
     pub(crate) fn no_way_back(&self, entry: &crate::model::AppEntry, tag: &str) -> Option<String> {
-        use artcraft_launcher_core::InstallSource::{Deb, Msi, Pacman, Rpm};
-        use artcraft_launcher_core::rollback::{RestorePoint, restore_point};
+        use artcraft_launcher_core::InstallSource::{Deb, Pacman, Rpm};
         let installed = entry.installed.as_ref()?;
         let have = installed.version.as_ref()?;
-        let older = |chosen: &version::Version| version::is_newer(have, chosen);
-        if matches!(installed.source, Deb | Rpm | Pacman) && version::parse(tag).is_some_and(|chosen| older(&chosen)) {
-            return Some(crate::fmt(
-                tl!("Going back to an older version of {app} isn't available for this kind of install yet."),
-                &[("app", entry.app.name)],
-            ));
-        }
-        if installed.source != Msi {
-            return None;
-        }
-        let releases = self.version_lists.get(entry.app.id)?.as_ref().ok()?;
-        let chosen = releases.iter().find(|r| r.tag == tag)?;
-        // The UI can't see the launcher's record of the copy; the backend refuses that case itself.
-        (older(chosen.version.as_ref()?) && restore_point(releases, installed, chosen, false) == RestorePoint::None).then(|| {
-            crate::fmt(
-                tl!("{app} {version} isn't published any more, so it couldn't be put back if going back fails."),
-                &[("app", entry.app.name), ("version", &have.to_string())],
-            )
+        (matches!(installed.source, Deb | Rpm | Pacman) && version::parse(tag).is_some_and(|chosen| version::is_newer(have, &chosen))).then(|| {
+            crate::fmt(tl!("Going back to an older version of {app} isn't available for this kind of install yet."), &[("app", entry.app.name)])
         })
     }
 
