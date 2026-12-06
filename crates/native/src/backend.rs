@@ -1312,7 +1312,8 @@ impl NativeBackend {
         // Held from here until the job ends: the job downloads into the downloads folder and
         // installs from it, so the folder must not be moved or cleared under it (Settings >
         // Storage, Reset). Refused, not queued, while such a change runs: see `cache_gate`.
-        let cache = if uninstall || launching || moving {
+        // A move holds it too: moving a Windows Installer copy downloads its package first.
+        let cache = if uninstall || launching {
             None
         } else {
             match crate::cache_gate::enter(&self.paths) {

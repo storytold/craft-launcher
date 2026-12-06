@@ -2800,6 +2800,9 @@ pub mod windows {
     /// removes it, installs `msi` (its own version's checked package) there, and puts it back in
     /// `from` if that does not finish (see [`msi_move`]). All three run in one turn of the
     /// installer queue, as the current user: `msiexec` directly, never elevated.
+    ///
+    /// The download and the wait for the queue may have taken minutes, so the turn starts by
+    /// checking again what the move was prepared on, and ends by asking Windows where the app is.
     pub(crate) fn move_per_user(
         app: &CraftApp,
         msi: &Path,
@@ -2815,11 +2818,31 @@ pub mod windows {
             return Err(format!("{} is installed for all users. Moving it needs the launcher's signed helper.", app.name));
         }
         let shown = |path: &Path| path.display().to_string();
+        // Windows' record of this one product right now, whatever context it is in.
+        let listed =
+            || crate::detect::windows::msi_installs(app).into_iter().find(|now| now.product_code.eq_ignore_ascii_case(&install.product_code));
+        let mut check = || {
+            msi_move::still(app.name, install, listed().as_ref())?;
+            if install.exe.as_deref().is_some_and(process::is_running) {
+                return Err(format!("{} is running. Quit it, then try again.", app.name));
+            }
+            if !msi.is_file() {
+                return Err(format!("The installer of {} is no longer in the downloads folder.", app.name));
+            }
+            if std::fs::symlink_metadata(to).is_ok() || !to.parent().is_some_and(Path::is_dir) {
+                return Err(format!("{} can no longer be used as the new folder.", to.display()));
+            }
+            // Where the package goes back to if the install fails: it must still be a folder the
+            // installer can be given.
+            msi_folder_argument(from).map(drop).map_err(|why| format!("{why}."))
+        };
         in_turn(stop, phase, JobPhase::Moving, || {
             msi_move::run(msi_move::Steps {
                 app: app.name,
                 from: &shown(from),
                 to: &shown(to),
+                check: &mut check,
+                confirm: &mut || msi_move::arrived(app.name, install, listed().as_ref(), to),
                 remove: &mut || remove_listed(app, std::slice::from_ref(install)).map_err(|removal| removal.error),
                 install_new: &mut || run_direct(msi, Some(to), Some(MsiScope::PerUser)),
                 put_back: &mut || run_direct(msi, Some(from), Some(MsiScope::PerUser)),

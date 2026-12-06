@@ -7,6 +7,12 @@
 //!   for all users is refused: its move needs elevation, which waits for the signed helper.
 //! - The package is the installed version's own, from its published release, checked against the
 //!   release checksum. A version that is not published any more cannot be moved.
+//! - Windows Installer keeps only the numbers of a version, so `0.24.0` and `0.24.0-rc.1` are
+//!   registered alike. Where both are published, the numbers do not say which one is installed:
+//!   only the launcher's own record of that registration does. Without it the move is refused,
+//!   since installing "the same version" again could quietly swap one release for the other.
+//! - What is checked here is checked again right before the removal, and the result is confirmed
+//!   with Windows before it is reported ([`crate::install::msi_move`]).
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -17,16 +23,41 @@ use artcraft_launcher_core::{CraftApp, Installed, PackageKind};
 
 use super::{MoveJob, Shared, load_feed, planned_asset, release_query};
 use crate::install::{self, Job, MsiScope};
-use crate::manifest::Record;
+use crate::manifest::{InstalledRelease, Record};
 use crate::paths::Paths;
 
 const STOPPED: &str = "The move was stopped. Nothing was changed.";
 
+/// Why no published release can be named as the installed copy's own.
+#[derive(Debug, PartialEq, Eq)]
+enum NoPackage {
+    /// No release with that version is published.
+    Unpublished,
+    /// A release and a pre-release share the installed numbers, and no record says which it is.
+    Ambiguous,
+}
+
 /// The published release an installed copy is: the one with exactly its version. Never a
 /// Developer Build, and never a guess from the numbers alone.
-fn release_of<'a>(releases: &'a [Release], installed: &Installed) -> Option<&'a Release> {
-    let have = installed.version.as_ref()?;
-    releases.iter().find(|release| !artcraft_launcher_core::release::is_nightly(release) && release.version.as_ref() == Some(have))
+///
+/// `installed` is as detection reads it, so a version with a pre-release label already comes
+/// from the launcher's record. A version of numbers only is the stable release for certain when
+/// `recorded` describes this very registration, or when no pre-release with those numbers is
+/// published; otherwise it could be either, and neither is picked.
+fn release_of<'a>(releases: &'a [Release], installed: &Installed, recorded: Option<&InstalledRelease>) -> Result<&'a Release, NoPackage> {
+    let have = installed.version.as_ref().ok_or(NoPackage::Unpublished)?;
+    let stable = |release: &&Release| !artcraft_launcher_core::release::is_nightly(release);
+    let same_numbers = |release: &&Release| {
+        release
+            .version
+            .as_ref()
+            .is_some_and(|version| !version.pre.is_empty() && (version.major, version.minor, version.patch) == (have.major, have.minor, have.patch))
+    };
+    let settled = !have.pre.is_empty() || crate::detect::record_describes(Some(installed), recorded);
+    if !settled && releases.iter().filter(stable).any(|release| same_numbers(&release)) {
+        return Err(NoPackage::Ambiguous);
+    }
+    releases.iter().filter(stable).find(|release| release.version.as_ref() == Some(have)).ok_or(NoPackage::Unpublished)
 }
 
 /// Moves the per-user Windows Installer copy `installed` into `<folder>\<App name>`.
@@ -63,7 +94,14 @@ pub(super) fn run(
         .and_then(|source| source.versions(&release_query(load_feed(paths).as_ref(), app)))
         .map_err(|e| format!("couldn't find the installer of {} {version} to move it ({e}), so nothing was changed.", app.name))?;
     let unpublished = || format!("{} {version} isn't published any more, so it can't be installed in another folder. Nothing was changed.", app.name);
-    let release = release_of(&releases, installed).ok_or_else(unpublished)?;
+    let recorded = shared.manifest.lock().unwrap_or_else(std::sync::PoisonError::into_inner).releases.get(app.id).cloned();
+    let release = release_of(&releases, installed, recorded.as_ref()).map_err(|why| match why {
+        NoPackage::Unpublished => unpublished(),
+        NoPackage::Ambiguous => format!(
+            "Windows doesn't say whether {} {version} is the release or a pre-release with the same number, and the launcher didn't install it, so it can't tell which to install in another folder. Nothing was changed. Update or reinstall {} from the launcher, then move it.",
+            app.name, app.name
+        ),
+    })?;
     let platform = fetch.platform.ok_or_else(unpublished)?;
     let (asset, _) = planned_asset(app, release, platform, fetch.options, Some(installed), record)
         .filter(|(_, kind)| *kind == PackageKind::Msi)
@@ -99,20 +137,12 @@ pub(super) fn run(
     install::windows::move_per_user(app, &package, &registered, from, &to, stop, &mut phase)
         .map_err(|e| if e == artcraft_launcher_core::protocol::CANCELLED { STOPPED.to_string() } else { e })?;
 
-    // Windows' own answer, not the folder that was asked for.
-    let now = crate::detect::windows::msi_installs(app).into_iter().find(|install| install.product_code == registered.product_code);
-    let landed = now.and_then(|install| install.exe).and_then(|exe| exe.parent().map(Path::to_path_buf));
+    // `move_per_user` has confirmed with Windows that this version is now in `to`.
     let shown = |path: &Path| crate::relocate::shown(path);
-    Ok(match landed {
-        Some(landed) if crate::portable::same_windows_path(&landed, &to) || landed.starts_with(&to) => {
-            if from.exists() {
-                format!("{} was moved to {}. Files it did not install are still in {}.", app.name, shown(&to), shown(from))
-            } else {
-                format!("{} was moved to {}", app.name, shown(&to))
-            }
-        }
-        Some(landed) => format!("{} was installed again, but Windows put it in {} and not in {}.", app.name, shown(&landed), shown(&to)),
-        None => format!("{} was installed again, but Windows doesn't say where. Check it opens.", app.name),
+    Ok(if from.exists() {
+        format!("{} was moved to {}. Files it did not install are still in {}.", app.name, shown(&to), shown(from))
+    } else {
+        format!("{} was moved to {}", app.name, shown(&to))
     })
 }
 
@@ -126,22 +156,53 @@ mod tests {
         Release { tag: format!("v{v}"), version: version::parse(v), prerelease: v.contains('-'), ..Default::default() }
     }
 
-    #[test]
-    fn only_the_release_with_exactly_the_installed_version_is_its_package() {
-        let releases = [release("0.25.0"), release("0.24.0-rc.1"), release("0.23.0")];
-        let installed = |v: &str| Installed {
+    const CODE: &str = "{11111111-2222-3333-4444-555555555555}";
+
+    fn installed(v: &str) -> Installed {
+        Installed {
             version: version::parse(v),
             source: InstallSource::Msi,
             location: String::new(),
-            package: None,
+            package: Some(CODE.into()),
             externally_managed: false,
             origin: None,
             installation: None,
-        };
-        assert_eq!(release_of(&releases, &installed("0.23.0")).map(|r| r.tag.as_str()), Some("v0.23.0"));
-        assert_eq!(release_of(&releases, &installed("0.24.0-rc.1")).map(|r| r.tag.as_str()), Some("v0.24.0-rc.1"));
+        }
+    }
+
+    fn tag(found: Result<&Release, NoPackage>) -> Result<&str, NoPackage> {
+        found.map(|release| release.tag.as_str())
+    }
+
+    #[test]
+    fn only_the_release_with_exactly_the_installed_version_is_its_package() {
+        let releases = [release("0.25.0"), release("0.24.0-rc.1"), release("0.23.0")];
+        assert_eq!(tag(release_of(&releases, &installed("0.23.0"), None)), Ok("v0.23.0"));
+        assert_eq!(tag(release_of(&releases, &installed("0.24.0-rc.1"), None)), Ok("v0.24.0-rc.1"));
         // Windows keeps only the numbers of a release candidate: nothing proves which one it is.
-        assert_eq!(release_of(&releases, &installed("0.24.0")), None);
-        assert_eq!(release_of(&releases, &installed("0.22.0")), None);
+        assert!(release_of(&releases, &installed("0.24.0"), None).is_err());
+        assert_eq!(release_of(&releases, &installed("0.22.0"), None), Err(NoPackage::Unpublished));
+    }
+
+    #[test]
+    fn a_release_and_a_release_candidate_with_the_same_numbers_need_a_record_to_tell_apart() {
+        let releases = [release("0.24.0"), release("0.24.0-rc.1"), release("0.23.0")];
+        let record = |v: &str, package: &str| InstalledRelease { tag: format!("v{v}"), version: v.into(), package: package.into() };
+
+        // Installed outside the launcher: Windows says 0.24.0 for the release and for the
+        // candidate alike, so the stable package is not assumed.
+        assert_eq!(release_of(&releases, &installed("0.24.0"), None), Err(NoPackage::Ambiguous));
+        // A record of another registration, or of other numbers, settles nothing about this one.
+        let other_copy = record("0.24.0", "{99999999-2222-3333-4444-555555555555}");
+        assert_eq!(release_of(&releases, &installed("0.24.0"), Some(&other_copy)), Err(NoPackage::Ambiguous));
+        assert_eq!(release_of(&releases, &installed("0.24.0"), Some(&record("0.23.0", CODE))), Err(NoPackage::Ambiguous));
+
+        // The launcher installed the release: its record of this registration says so.
+        assert_eq!(tag(release_of(&releases, &installed("0.24.0"), Some(&record("0.24.0", CODE)))), Ok("v0.24.0"));
+        // The launcher installed the candidate: detection already reads its label from the record.
+        let candidate = crate::detect::with_recorded_release(installed("0.24.0"), Some(&record("0.24.0-rc.1", CODE)));
+        assert_eq!(tag(release_of(&releases, &candidate, Some(&record("0.24.0-rc.1", CODE)))), Ok("v0.24.0-rc.1"));
+        // Numbers no pre-release shares are not in doubt.
+        assert_eq!(tag(release_of(&releases, &installed("0.23.0"), None)), Ok("v0.23.0"));
     }
 }
