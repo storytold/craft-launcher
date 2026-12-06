@@ -371,8 +371,8 @@ impl FontGrid {
     }
 
     pub fn show(&mut self, ui: &mut Ui, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>, settings: &mut FontSettings) {
-        self.refresh(catalog, store);
-        self.poll_previews(ui, store);
+        crate::perf::span("fonts.refresh", || self.refresh(catalog, store));
+        crate::perf::span("fonts.poll_previews", || self.poll_previews(ui, store));
         if let Some((_, rx)) = &self.job {
             match rx.try_recv() {
                 Ok(result) => {
