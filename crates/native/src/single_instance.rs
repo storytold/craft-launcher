@@ -283,11 +283,21 @@ fn constant_time_eq(a: &str, b: &str) -> bool {
     core::hint::black_box(diff) == 0
 }
 
+/// How long the listener waits after a failed accept. Accepting can keep failing, for example
+/// while the process has no file descriptors left, and retrying at once would keep a core busy
+/// until it recovers.
+const ACCEPT_RETRY: Duration = Duration::from_millis(100);
+
+/// The connections `incoming` accepts, calling `wait` after each failed accept.
+fn accepted<T>(incoming: impl Iterator<Item = std::io::Result<T>>, mut wait: impl FnMut()) -> impl Iterator<Item = T> {
+    incoming.filter_map(move |stream| stream.map_err(|_| wait()).ok())
+}
+
 /// Answers other starts on `listener` until the receiver is dropped.
 fn listen(listener: TcpListener, ours: Option<Version>, token: Option<String>, wake: Wake) -> Receiver<Request> {
     let (tx, rx) = channel();
     std::thread::spawn(move || {
-        for mut stream in listener.incoming().flatten() {
+        for mut stream in accepted(listener.incoming(), || std::thread::sleep(ACCEPT_RETRY)) {
             let Some(request) = handle_incoming(&mut stream, ours.as_ref(), token.as_deref()) else { continue };
             drop(stream);
             if tx.send(request).is_err() {
@@ -803,5 +813,17 @@ mod tests {
         assert_eq!(port_for(false), PORT);
         assert_eq!(port_for(true), WSL_PORT);
         assert_ne!(port_for(true), port_for(false));
+    }
+
+    /// A failed accept is followed by a wait before the next one, so a listener that keeps
+    /// failing does not spin, and the connections around the failures still come through.
+    #[test]
+    fn a_failed_accept_waits_before_the_next() {
+        let failed = || Err(std::io::Error::other("no file descriptors left"));
+        let incoming = vec![failed(), Ok(1), failed(), failed(), Ok(2)];
+        let mut waits = 0;
+        let connections: Vec<i32> = accepted(incoming.into_iter(), || waits += 1).collect();
+        assert_eq!(connections, [1, 2]);
+        assert_eq!(waits, 3, "one wait per failed accept");
     }
 }
