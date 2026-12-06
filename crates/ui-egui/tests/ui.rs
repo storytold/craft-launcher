@@ -4512,6 +4512,25 @@ fn control_wheel_zooms_the_main_ui() {
 }
 
 #[test]
+/// A plain wheel or trackpad scroll over the main UI never zooms it, on a Mac too.
+fn a_plain_wheel_does_not_zoom_the_main_ui() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    let before = h.ctx.zoom_factor();
+    h.input_mut().events.push(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        phase: egui::TouchPhase::Move,
+        delta: egui::vec2(0.0, 100.0),
+        modifiers: egui::Modifiers::NONE,
+        source: egui::MouseWheelSource::Trackpad,
+    });
+    h.step();
+    next_frame_input(&mut h);
+    h.run_steps(2);
+    assert_eq!(h.ctx.zoom_factor(), before, "a scroll with no modifier scrolls");
+}
+
+#[test]
 /// Pinching over the main UI zooms it, on a Mac too.
 fn pinch_zooms_the_main_ui() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
