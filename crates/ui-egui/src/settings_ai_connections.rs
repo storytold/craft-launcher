@@ -48,7 +48,7 @@ fn subtitle(c: &AiConnection) -> String {
 /// One saved connection: its name and facts, its state, and Manage (off) at the right.
 fn connection_row(ui: &mut Ui, index: usize, c: &AiConnection) {
     let t = Tokens::get(ui.ctx());
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), CONNECTION_ROW_H), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), crate::settings_dialog::scaled(ui, CONNECTION_ROW_H)), egui::Sense::hover());
     let mut line = ui
         .new_child(egui::UiBuilder::new().id_salt(("ai-connection", index)).max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
     line.vertical(|ui| {
@@ -59,10 +59,10 @@ fn connection_row(ui: &mut Ui, index: usize, c: &AiConnection) {
             ui.strong(&c.name);
             if c.default {
                 ui.add_space(8.0);
-                ui.label(RichText::new(tl!("Default")).size(11.0).color(t.muted));
+                ui.label(RichText::new(tl!("Default")).size(crate::settings_dialog::scaled(ui, 11.0)).color(t.muted));
             }
         });
-        ui.label(RichText::new(subtitle(c)).size(12.0).color(t.muted));
+        ui.label(RichText::new(subtitle(c)).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted));
     });
     line.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.add_enabled_ui(false, |ui| {
@@ -73,7 +73,7 @@ fn connection_row(ui: &mut Ui, index: usize, c: &AiConnection) {
         ui.allocate_ui_with_layout(vec2(STATE_W, theme::CONTROL_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
             // The word carries the state; the colour only repeats it.
             let (state, ink) = if c.enabled { (tl!("On"), t.muted) } else { (tl!("Off"), t.warn) };
-            ui.label(RichText::new(state).size(13.0).color(ink));
+            ui.label(RichText::new(state).size(crate::settings_dialog::scaled(ui, 13.0)).color(ink));
         });
     });
     row_divider(ui, rect.x_range(), rect.top(), rect.bottom());
@@ -81,7 +81,7 @@ fn connection_row(ui: &mut Ui, index: usize, c: &AiConnection) {
 
 /// One app and the connections it chose, in a choice that is off.
 fn app_row(ui: &mut Ui, app_use: &AiAppUse) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), APP_ROW_H), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), crate::settings_dialog::scaled(ui, APP_ROW_H)), egui::Sense::hover());
     let mut line = ui
         .new_child(egui::UiBuilder::new().id_salt(("ai-app", &app_use.app)).max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
     if let Some(image) = crate::icons::app_image(line.ctx(), &app_use.app, true) {
@@ -92,12 +92,8 @@ fn app_row(ui: &mut Ui, app_use: &AiAppUse) {
     let label = line.label(name).id;
     line.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.add_enabled_ui(false, |ui| {
-            egui::ComboBox::from_id_salt(("ai-app-choice", &app_use.app))
-                .selected_text(app_use.connections.join(", "))
-                .width(CHOICE_W.min(ui.available_width()))
-                .show_ui(ui, |_| {})
-                .response
-                .labelled_by(label)
+            let width = CHOICE_W.min(ui.available_width());
+            crate::settings_dialog::picker(ui, ("ai-app-choice", &app_use.app), app_use.connections.join(", "), width, label, |_| {})
                 .on_disabled_hover_text(coming_later());
         });
     });
@@ -123,9 +119,9 @@ impl LauncherUi {
             widgets::button(ui, tl!("Add connection"), Kind::Secondary, 162.0).on_disabled_hover_text(coming_later());
         });
         ui.add_space(8.0);
-        ui.add(egui::Label::new(RichText::new(coming_later()).size(12.0).color(t.muted)).wrap());
+        ui.add(egui::Label::new(RichText::new(coming_later()).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted)).wrap());
         ui.add_space(24.0);
-        ui.label(widgets::heading(tl!("Which app uses which"), 15.0, t.ink));
+        ui.label(widgets::heading(tl!("Which app uses which"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
         ui.add_space(10.0);
         rows_card(ui, |ui| {
             for app_use in &shown.apps {
@@ -153,7 +149,7 @@ impl LauncherUi {
             fact(ui, tl!("Saved keys"), &keys);
             fact(ui, tl!("Local connections"), &shown.connections.iter().filter(|c| c.local).count().to_string());
             ui.add_space(14.0);
-            ui.label(widgets::heading(tl!("Feature flag"), 15.0, t.ink));
+            ui.label(widgets::heading(tl!("Feature flag"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
             ui.add_space(6.0);
             fact(ui, tl!("Flag key"), FLAG_KEY);
             fact(ui, tl!("Default"), tl!("Hidden (off)"));

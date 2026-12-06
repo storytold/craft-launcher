@@ -26,6 +26,8 @@ struct Measured {
     cache_bytes: u64,
     app_bytes: Vec<(String, u64)>,
     app_moves: Vec<(String, MoveSupport)>,
+    /// The shared AI models folder, when the person has one.
+    models_folder: Option<PathBuf>,
     finished: Option<Instant>,
     running: bool,
     /// The downloads are being moved, and why the last move failed (reported once).
@@ -104,11 +106,21 @@ impl StorageInfo {
                 });
                 let app_bytes = apps.iter().zip(&each).map(|((id, _), (bytes, _))| (id.clone(), *bytes)).collect();
                 let app_moves = apps.iter().zip(&each).filter_map(|((id, _), (_, support))| Some((id.clone(), (*support)?))).collect();
+                let models_folder = artcraft_launcher_native::ai_models::shared_folder();
                 let mut measured = shared.lock().unwrap_or_else(PoisonError::into_inner);
                 // A move may have started or failed meanwhile: its state is not this worker's.
                 let (moving, move_failure) = (measured.moving, measured.move_failure.take());
-                *measured =
-                    Measured { apps, cache_bytes, app_bytes, app_moves, finished: Some(Instant::now()), running: false, moving, move_failure };
+                *measured = Measured {
+                    apps,
+                    cache_bytes,
+                    app_bytes,
+                    app_moves,
+                    models_folder,
+                    finished: Some(Instant::now()),
+                    running: false,
+                    moving,
+                    move_failure,
+                };
             });
         }
         let disk_of = apps_folder.map(PathBuf::from).unwrap_or_else(|| paths.cache.clone());
@@ -122,6 +134,7 @@ impl StorageInfo {
             disk,
             app_bytes: measured.app_bytes.clone(),
             app_moves: measured.app_moves.clone(),
+            models_folder: measured.models_folder.as_deref().map(crate::runtime_info::shorten_known),
             measuring: measured.finished.is_none(),
         })
     }
@@ -176,8 +189,8 @@ impl StorageInfo {
     }
 }
 
-/// Shows the downloads cache, the folder new apps are installed in or the shared font folder in the
-/// file manager.
+/// Shows the downloads cache, the folder new apps are installed in, the shared AI models folder
+/// or the shared font folder in the file manager.
 pub fn open(folder: StorageFolder, apps_folder: Option<&str>) -> Result<(), String> {
     let target = match folder {
         StorageFolder::Cache => {
@@ -186,6 +199,8 @@ pub fn open(folder: StorageFolder, apps_folder: Option<&str>) -> Result<(), Stri
             downloads
         }
         StorageFolder::Apps => PathBuf::from(apps_folder.ok_or("no install folder is set")?),
+        // Asked again here, never taken from the page: the page only holds text to show.
+        StorageFolder::Models => artcraft_launcher_native::ai_models::shared_folder().ok_or("no shared models folder is set")?,
         StorageFolder::Fonts => artcraft_launcher_ui_egui::font_store_folder().ok_or("this computer has no shared font folder")?,
     };
     // Only a folder that is there: the path comes from a setting, and "open" would run a file.
