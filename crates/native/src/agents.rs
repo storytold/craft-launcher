@@ -56,12 +56,19 @@ fn write_allowed(dir: &Path, access: &crate::agents_access::Access, services: &[
     write_apps(dir, &access.filter(services))
 }
 
-/// Every app found when the list was last written, allowed or not. A folder from before the
-/// launcher kept this has only the list itself, which then named every app.
+/// Every app known from what was last written, allowed or not: the list agents read, then each
+/// found app the list does not name. The list's entry wins, because the list is written after
+/// the found apps and so is never the older of the two, even when writing the found apps failed.
 #[cfg(any(test, target_os = "linux"))]
 fn found_before(dir: &Path) -> Vec<AppEntry> {
-    let read = |from: &Path| craft_ai_agents::load(from).ok().flatten().map(|(apps, _)| apps);
-    read(&dir.join(FOUND_DIR)).or_else(|| read(dir)).unwrap_or_default()
+    let read = |from: &Path| craft_ai_agents::load(from).ok().flatten().map(|(apps, _)| apps).unwrap_or_default();
+    let mut apps = read(dir);
+    for entry in read(&dir.join(FOUND_DIR)) {
+        if apps.iter().all(|known| known.id != entry.id) {
+            apps.push(entry);
+        }
+    }
+    apps
 }
 
 /// Remove the app list in `dir`. A missing list is fine.

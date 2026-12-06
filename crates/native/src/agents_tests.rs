@@ -47,11 +47,17 @@ fn an_app_left_out_of_the_list_is_still_remembered_as_found() {
     write_allowed(&list, &only_vectorcraft, &services).unwrap();
     let (listed, _) = craft_ai_agents::load(&list).unwrap().unwrap();
     assert!(listed.iter().all(|entry| entry.id != "photocraft"), "an app left out is not in the list agents read: {listed:?}");
-    assert_eq!(found_before(&list), services, "every app found is remembered");
+    let ids = |apps: Vec<AppEntry>| apps.into_iter().map(|entry| entry.id).collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(ids(found_before(&list)), ids(services.clone()), "every app found is remembered");
     // A folder written before the launcher kept this: the list is all there is.
     let older = dir.path().join("older");
     write_apps(&older, &services).unwrap();
-    assert_eq!(found_before(&older), services);
+    assert_eq!(ids(found_before(&older)), ids(services.clone()));
+    // The found apps could not be written while the list was: the list's newer entry is still known.
+    let stale = dir.path().join("stale");
+    write_allowed(&stale, &only_vectorcraft, &services[1..]).unwrap();
+    write_apps(&stale, &services).unwrap();
+    assert_eq!(ids(found_before(&stale)), ids(services));
 }
 
 #[cfg(target_os = "linux")]
