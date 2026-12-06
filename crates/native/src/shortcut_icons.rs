@@ -332,6 +332,13 @@ pub fn apply(app: &CraftApp, program: &Path, icon: &Path, backups: &Path) -> Res
                     // What is kept and recorded is the `Icon=` value, not the whole entry: the
                     // launcher writes the entry again on every update, with a new `Exec=`.
                     keep_backup(backups, app, &own, desktop_icon(&text).unwrap_or_default().as_bytes(), icon.as_bytes())?;
+                    // A move or an update writes this entry too, with a new `Exec=`: text read
+                    // before that must not go back over it.
+                    // shortcut: the check and the rename below are two calls, so a write between
+                    // them is still lost; share one lock with the installer queue if that shows up.
+                    if read_small(&own).and_then(|bytes| String::from_utf8(bytes).ok()).as_deref() != Some(text.as_str()) {
+                        return Err("the menu entry changed while the icon was being set. Try again.".into());
+                    }
                     replace(&own, with_desktop_icon(&text, Some(icon)).as_bytes())?;
                     settle_record(backups, app, &own, icon.as_bytes());
                 }
