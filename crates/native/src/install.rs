@@ -2851,6 +2851,9 @@ pub mod windows {
     ) -> Result<(), String> {
         // Removing an all-users registration from here would raise Windows' permission prompt
         // for each step, the trap `msi_downgrade` describes. That move waits for the signed helper.
+        if !install.confirmed {
+            return Err(format!("Windows could not confirm that {} is installed for your account only. Nothing was changed.", app.name));
+        }
         if install.scope != MsiScope::PerUser {
             return Err(format!("{} is installed for all users. Moving it needs the launcher's signed helper.", app.name));
         }

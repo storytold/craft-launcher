@@ -300,6 +300,11 @@ pub mod windows {
         /// Who the copy is installed for, as Windows Installer registers it. Only when that gives
         /// no single answer is it the context of the uninstall record that named the copy.
         pub scope: crate::install::MsiScope,
+        /// Whether `scope` is the strict answer an update keeps (`msi_context::update_scope`), and
+        /// `exe` was therefore looked up in that context. False when Windows Installer ran and gave
+        /// no context or two: `scope` is then only the record's hive, enough to list and open the
+        /// copy, and never proof of who owns it. Anything that removes or moves a copy asks for this.
+        pub confirmed: bool,
     }
 
     /// Where the uninstall records of an MSI are kept: the machine's (both registry views) and the account's own.
@@ -310,14 +315,14 @@ pub mod windows {
     }
 
     /// Who the copy behind one uninstall record is installed for, and the registry root its folder
-    /// and program are looked up in. Windows Installer's own registration (`probed`) decides: a copy
-    /// installed for one account can leave its uninstall record with the machine's, and its folder
-    /// is then recorded under the account. Only when Windows Installer gives no single answer does
-    /// the record's own hive decide, with the view it was read in.
-    pub(super) fn registered_root(probed: Option<crate::install::MsiScope>, hive: HKEY, flags: u32) -> (crate::install::MsiScope, HKEY, u32) {
+    /// and program are looked up in. The strict answer (`confirmed`, from Windows Installer's own
+    /// registration) decides: a copy installed for one account can leave its uninstall record with
+    /// the machine's, and its folder is then recorded under the account. Only without that answer
+    /// does the record's own hive decide, with the view it was read in.
+    pub(super) fn registered_root(confirmed: Option<crate::install::MsiScope>, hive: HKEY, flags: u32) -> (crate::install::MsiScope, HKEY, u32) {
         use crate::install::MsiScope;
         let recorded = record_context(hive);
-        match probed {
+        match confirmed {
             Some(MsiScope::PerUser) if recorded != MsiScope::PerUser => (MsiScope::PerUser, HKEY_CURRENT_USER, 0),
             Some(MsiScope::PerMachine) if recorded != MsiScope::PerMachine => (MsiScope::PerMachine, HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY),
             _ => (recorded, hive, flags),
@@ -369,10 +374,13 @@ pub mod windows {
                 }
                 let version = key.get_value::<String, _>("DisplayVersion").ok().and_then(|v| version::parse(&v));
                 let location: String = key.get_value("InstallLocation").unwrap_or_default();
-                let (scope, hive, flags) = registered_root(crate::msi_context::probe(&code).ok(), hive, flags);
+                // The same strict check an update uses: an answer that is missing or doubled confirms nothing.
+                let confirmed =
+                    crate::msi_context::update_scope(true, Some(&code), crate::msi_context::probe, |code| record_scope(app, code)).ok().flatten();
+                let (scope, hive, flags) = registered_root(confirmed, hive, flags);
                 let exe =
                     exe_path(app, (!location.is_empty()).then(|| PathBuf::from(location)).or_else(|| install_dir(app, hive, flags)), hive, flags);
-                out.push(MsiInstall { product_code: code, version, exe, scope });
+                out.push(MsiInstall { product_code: code, version, exe, scope, confirmed: confirmed.is_some() });
             }
         }
         out.sort_by(|a, b| super::newest_first(a.version.as_ref(), b.version.as_ref()));

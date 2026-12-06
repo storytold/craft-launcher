@@ -30,6 +30,9 @@
 //!   not be inside the app's own folder ([`destination`]).
 //! - Per-user copies only, through `msiexec` called directly as the current user: no elevation
 //!   and no script interpreter (craft-launcher#974). A copy for all users is refused before this.
+//! - "Per-user" is Windows Installer's own answer (`MsiInstall::confirmed`), asked again before
+//!   the removal and at each confirmation. A context read only from the uninstall record's hive,
+//!   after Windows Installer gave none or two, refuses the move.
 
 #![cfg_attr(not(windows), allow(dead_code))]
 
@@ -126,6 +129,10 @@ pub(super) fn still(app_name: &str, before: &Registration, now: Option<&Registra
     use crate::portable::same_windows_path;
     let changed = |what: &str| Err(format!("{app_name} {what} while the move was getting ready."));
     let Some(now) = now else { return changed("was removed or updated") };
+    // The record's hive alone is not proof of whose copy this is: Windows Installer must say so.
+    if !now.confirmed {
+        return changed("could no longer be confirmed as installed for your account only");
+    }
     if now.scope != super::MsiScope::PerUser {
         return changed("became an install for all users");
     }
@@ -160,7 +167,7 @@ pub(super) fn arrived(app_name: &str, before: &Registration, now: Option<&Regist
             folder.display()
         ));
     }
-    if now.scope != super::MsiScope::PerUser || now.version != before.version {
+    if !now.confirmed || now.scope != super::MsiScope::PerUser || now.version != before.version {
         return Err(format!("{app_name} is in {place}, but not as the same version for your account only. Check it in the launcher."));
     }
     Ok(())
@@ -301,7 +308,15 @@ mod tests {
             version: artcraft_launcher_core::version::parse(version),
             exe: exe.map(std::path::PathBuf::from),
             scope,
+            confirmed: true,
         }
+    }
+
+    /// A registration whose context Windows Installer did not confirm: per-user by its uninstall
+    /// record's hive only.
+    #[cfg(windows)]
+    fn unconfirmed(version: &str, exe: &str) -> Registration {
+        Registration { confirmed: false, ..registration(version, crate::install::MsiScope::PerUser, Some(exe)) }
     }
 
     #[cfg(windows)]
@@ -317,6 +332,7 @@ mod tests {
         assert!(refused(None).contains("removed or updated"));
         assert!(refused(Some(registration("0.25.0", PerUser, Some(old)))).contains("updated"));
         assert!(refused(Some(registration("0.24.0", PerMachine, Some(old)))).contains("all users"));
+        assert!(refused(Some(unconfirmed("0.24.0", old))).contains("confirmed"), "the record's hive alone removes nothing");
         assert!(refused(Some(registration("0.24.0", PerUser, Some(r"D:\Else\filmcraft.exe")))).contains("moved"));
         assert!(refused(Some(registration("0.24.0", PerUser, None))).contains("moved"), "a place Windows no longer gives is not the same place");
     }
@@ -360,6 +376,7 @@ mod tests {
         assert!(landed(Some(registration("0.24.0", PerUser, None))).unwrap_err().contains("doesn't say where"));
         assert!(landed(Some(registration("0.25.0", PerUser, Some(r"D:\Apps\FilmCraft\filmcraft.exe")))).is_err(), "another version");
         assert!(landed(Some(registration("0.24.0", PerMachine, Some(r"D:\Apps\FilmCraft\filmcraft.exe")))).is_err(), "for all users");
+        assert!(landed(Some(unconfirmed("0.24.0", r"D:\Apps\FilmCraft\filmcraft.exe"))).is_err(), "per-user by the record's hive only");
     }
 
     #[cfg(windows)]
