@@ -77,13 +77,15 @@ pub fn reset(app: &CraftApp) -> Result<(), String> {
     }
 }
 
-/// Shortcuts to an app can show its custom icon on this system: Windows `.lnk` files, the menu
-/// entry of a Linux AppImage, and on macOS the app bundle itself.
-pub const SHORTCUTS_SUPPORTED: bool = shortcut_icons::SUPPORTED || cfg!(target_os = "macos");
+/// Shortcuts to an app can show its custom icon on this system: Windows `.lnk` files and the
+/// menu entry of a Linux AppImage. Not on macOS: the only place for it there is the app bundle
+/// itself, and a write into the bundle is not a shortcut of the person's own. It would need a
+/// record of the icon the bundle had, so it can be undone, and a check that the bundle's
+/// signature still holds.
+pub const SHORTCUTS_SUPPORTED: bool = shortcut_icons::SUPPORTED;
 
 /// A short, stable name for `bytes` (FNV-1a). It names the `.ico` after the picture in it, so a
 /// new picture is a new file: Windows keeps showing the old icon for a path it has drawn before.
-#[cfg(not(target_os = "macos"))]
 fn fingerprint(bytes: &[u8]) -> String {
     let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3));
     format!("{hash:016x}")
@@ -98,7 +100,6 @@ fn ico_files(folder: &Path, app: &CraftApp) -> Vec<PathBuf> {
 }
 
 /// The custom icon `png` as an `.ico` beside it, written if it is not there yet.
-#[cfg(not(target_os = "macos"))]
 fn ico_for(app: &CraftApp, png: &Path) -> Result<PathBuf, String> {
     let bytes = std::fs::read(png).map_err(|e| e.to_string())?;
     let ico = png.with_file_name(format!("{}-{}.ico", app.id, fingerprint(&bytes)));
@@ -114,31 +115,6 @@ fn ico_for(app: &CraftApp, png: &Path) -> Result<PathBuf, String> {
     Ok(ico)
 }
 
-/// The app bundle that holds `location`: macOS draws a custom icon on the bundle folder.
-#[cfg(target_os = "macos")]
-fn bundle(location: &Path) -> Option<&Path> {
-    location.ancestors().find(|path| path.extension().is_some_and(|e| e == "app"))
-}
-
-/// Sets (`Some`) or clears the custom icon macOS draws for the bundle at `location`, through
-/// AppKit's own call. It writes an icon file inside the bundle, as Finder's Get Info does, so it
-/// works only where this account may write the bundle.
-#[cfg(target_os = "macos")]
-fn set_bundle_icon(location: &Path, png: Option<&Path>) -> Result<bool, String> {
-    use objc2::AllocAnyThread;
-    use objc2_app_kit::{NSImage, NSWorkspace, NSWorkspaceIconCreationOptions};
-    use objc2_foundation::NSString;
-    let Some(bundle) = bundle(location).and_then(Path::to_str) else { return Ok(false) };
-    let image = match png {
-        Some(png) => {
-            let path = png.to_str().ok_or("the icon path isn't valid Unicode")?;
-            Some(NSImage::initWithContentsOfFile(NSImage::alloc(), &NSString::from_str(path)).ok_or("macOS couldn't read the icon")?)
-        }
-        None => None,
-    };
-    Ok(NSWorkspace::sharedWorkspace().setIcon_forFile_options(image.as_deref(), &NSString::from_str(bundle), NSWorkspaceIconCreationOptions(0)))
-}
-
 /// Shows `app`'s custom icon on the person's own shortcuts to it (`on`), or puts them back.
 /// `location` is where the app is installed, if it is. With no custom icon, `on` puts them back.
 pub fn sync_shortcut(app: &CraftApp, location: Option<&Path>, on: bool) -> Result<ShortcutIcon, String> {
@@ -147,29 +123,17 @@ pub fn sync_shortcut(app: &CraftApp, location: Option<&Path>, on: bool) -> Resul
     let backups = folder.join("shortcut-backups");
     let outcome = match location.filter(|_| on && png.is_file()) {
         Some(location) => {
-            // shortcut: macOS sets the bundle icon again at each launcher start; keep a record of
-            // the picture last set if that write ever shows up as a cost.
-            #[cfg(target_os = "macos")]
-            let outcome = if set_bundle_icon(location, Some(&png))? { Outcome::Updated } else { Outcome::NoneFound };
-            #[cfg(not(target_os = "macos"))]
-            let outcome = {
-                // Windows reads `.ico`; a Linux menu entry takes the PNG itself.
-                let icon = if cfg!(windows) { ico_for(app, &png)? } else { png.clone() };
-                let outcome = shortcut_icons::apply(app, location, &icon, &backups)?;
-                // Only now are older pictures unused: until `apply` the shortcuts showed them.
-                for old in ico_files(folder, app).into_iter().filter(|old| *old != icon) {
-                    let _ = std::fs::remove_file(old);
-                }
-                outcome
-            };
+            // Windows reads `.ico`; a Linux menu entry takes the PNG itself.
+            let icon = if cfg!(windows) { ico_for(app, &png)? } else { png.clone() };
+            let outcome = shortcut_icons::apply(app, location, &icon, &backups)?;
+            // Only now are older pictures unused: until `apply` the shortcuts showed them.
+            for old in ico_files(folder, app).into_iter().filter(|old| *old != icon) {
+                let _ = std::fs::remove_file(old);
+            }
             outcome
         }
         None => {
-            #[cfg(target_os = "macos")]
-            if let Some(location) = location {
-                set_bundle_icon(location, None)?;
-            }
-            shortcut_icons::restore(app, location, &backups)?;
+            shortcut_icons::restore(app, &backups)?;
             for old in ico_files(folder, app) {
                 let _ = std::fs::remove_file(old);
             }
@@ -214,7 +178,6 @@ mod tests {
         assert_eq!(ico_files(folder.path(), pdf), vec![folder.path().join("pdfcraft-0011.ico")]);
     }
 
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_png_becomes_an_ico_windows_can_read() {
         assert_ne!(fingerprint(b"one"), fingerprint(b"two"));

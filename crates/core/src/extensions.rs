@@ -1,17 +1,17 @@
 //! Public craft.ing discovery metadata. Listings can only lead to project pages.
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 pub const MARKETPLACE: &str = "https://craft.ing";
 pub type CatalogReply = std::sync::mpsc::Receiver<Result<CatalogPage, String>>;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub struct CatalogPage {
     pub items: Vec<Listing>,
     pub next_offset: Option<u32>,
     pub total: Option<usize>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub struct Listing {
     #[serde(flatten)]
     pub details: ListingDetails,
@@ -23,7 +23,7 @@ pub struct Listing {
     pub compatibility: Vec<Compatibility>,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ListingDetails {
     pub kind: String,
@@ -37,13 +37,13 @@ pub struct ListingDetails {
     pub review_count: u32,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub struct Publisher {
     pub handle: String,
     pub display_name: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub struct Compatibility {
     pub host: String,
 }

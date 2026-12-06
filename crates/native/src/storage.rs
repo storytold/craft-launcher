@@ -102,12 +102,13 @@ pub fn disk_space(path: &Path) -> Option<(u64, u64)> {
 /// finished ones kept after an install that failed. Files touched in the last minute stay, as in
 /// the launcher's own clean-up, so a running download is never cut.
 ///
-/// An error says how many files could not be removed, so the caller does not report a cache
-/// that is still there as cleared.
+/// An error says how many files could not be removed, or that the folder could not be read, so
+/// the caller does not report a cache that is still there as cleared.
 pub fn clear_downloads(downloads: &Path) -> Result<(), String> {
-    match crate::http::clean_downloads(downloads, std::time::Duration::ZERO, std::time::Duration::ZERO) {
-        0 => Ok(()),
-        refused => Err(format!("{refused} files could not be removed")),
+    match crate::http::try_clean_downloads(downloads, std::time::Duration::ZERO, std::time::Duration::ZERO) {
+        Ok(0) => Ok(()),
+        Ok(refused) => Err(format!("{refused} files could not be removed")),
+        Err(why) => Err(format!("{} could not be read: {why}", downloads.display())),
     }
 }
 
@@ -215,5 +216,16 @@ mod tests {
         std::fs::File::options().write(true).open(&old).unwrap().set_modified(earlier).unwrap();
         assert!(clear_downloads(root.path()).is_ok());
         assert!(!old.exists() && fresh.exists());
+    }
+
+    /// Clear cache must not say "cleared" about a folder it could not look into.
+    #[test]
+    fn a_folder_that_cannot_be_read_is_an_error_and_a_missing_one_is_not() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(clear_downloads(&root.path().join("never-made")).is_ok());
+        // A file where the folder should be: reading it as a folder fails on every platform.
+        let blocked = root.path().join("downloads");
+        std::fs::write(&blocked, b"x").unwrap();
+        assert!(clear_downloads(&blocked).is_err());
     }
 }
