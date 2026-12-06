@@ -33,6 +33,9 @@ const MAX_PAGE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 pub(crate) const MAX_TIME: Duration = Duration::from_secs(30);
 const MAX_RECORDS: usize = 64;
+/// One build is verified through at most a direct address and one accelerator, so a route list is
+/// a handful of entries rather than a log.
+const MAX_VERIFICATION_ROUTES: usize = 4;
 const MAX_METADATA: u64 = 64 * 1024;
 
 /// Only per-app GitHub enumeration spends the automatic discovery allowance. Installed apps
@@ -314,6 +317,10 @@ pub(crate) struct Record {
     pub retry_route: Option<String>,
     /// Descriptor backoff is bound to one exact release, not the ArtCraft catalog scheduler.
     pub verification: Option<VerificationRetry>,
+    /// Every other address's verification wait on the same build, so one address's refusal never
+    /// costs another its deadline and switching back restores it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub verification_routes: Vec<VerificationRetry>,
     /// A bounded display identity only, never an install token or cached release.
     pub tag: Option<String>,
     pub message: Option<String>,
@@ -332,7 +339,41 @@ pub(crate) struct VerificationRetry {
 
 impl Record {
     pub(crate) fn verification_retry(&self, tag: &str, route: Option<&str>, now: i64) -> Option<i64> {
-        self.verification.as_ref().filter(|retry| retry.tag == tag && retry.until > now && retry.route.as_deref() == route).map(|retry| retry.until)
+        std::iter::once(self.verification.as_ref())
+            .flatten()
+            .chain(self.verification_routes.iter())
+            .filter(|retry| retry.tag == tag && retry.until > now && retry.route.as_deref() == route)
+            .map(|retry| retry.until)
+            .max()
+    }
+
+    /// Stores a verification wait for exactly the route that gave it, leaving every other route's
+    /// unexpired wait on the same build alone. The wait in `verification` is the one the published
+    /// status reads, so the route it already belongs to keeps that slot.
+    fn hold_verification(&mut self, tag: &str, until: i64, route: Option<String>, now: i64) {
+        // Expired waits for this build on this route are not a hold anyone needs any more.
+        self.verification_routes.retain(|retry| retry.until > now || retry.tag != tag || retry.route != route);
+        if self.verification.as_ref().is_some_and(|retry| retry.route == route) {
+            self.verification = Some(VerificationRetry { tag: tag.into(), until, route });
+            return;
+        }
+        self.verification_routes.push(VerificationRetry { tag: tag.into(), until, route });
+        // Keep the latest deadline in the published slot so a single-route reader still sees the
+        // wait it must honour; every other route waits in `verification_routes`.
+        if self.verification.as_ref().is_none_or(|current| current.until < until)
+            && let Some(previous) = self.verification.replace(self.verification_routes.swap_remove(self.verification_routes.len() - 1))
+        {
+            self.verification_routes.push(previous);
+        }
+        // Only a direct address and the configured accelerator are ever in play; drop the earliest
+        // deadline first if a record ever holds more, so the file stays inside its bound.
+        while self.verification_routes.len() > MAX_VERIFICATION_ROUTES {
+            let earliest = self.verification_routes.iter().enumerate().min_by_key(|(_, retry)| retry.until).map(|(index, _)| index);
+            match earliest {
+                Some(index) => self.verification_routes.swap_remove(index),
+                None => break,
+            };
+        }
     }
 
     /// Until when this record's server backoff holds back `route`, if it holds it at all.
@@ -356,16 +397,23 @@ impl Record {
             attempted_at: self.attempted_at,
             verified_at: self.verified_at,
             retry_at: self.retry_at,
-            verification_retry_at: self
-                .verification
-                .as_ref()
-                .filter(|retry| self.tag.as_ref() == Some(&retry.tag) && retry.route.as_deref() == route)
-                .map(|retry| retry.until),
+            verification_retry_at: self.verification_wait(route),
             valid_from: None,
             valid_until: self.verified_at.map(|at| at.saturating_add(lifetime - 1)),
             stale: !fresh,
             message: self.message.clone(),
         }
+    }
+
+    /// The verification wait recorded for `route` on the build this record currently names.
+    fn verification_wait(&self, route: Option<&str>) -> Option<i64> {
+        let tag = self.tag.as_deref()?;
+        std::iter::once(self.verification.as_ref())
+            .flatten()
+            .chain(self.verification_routes.iter())
+            .filter(|retry| retry.tag == tag && retry.route.as_deref() == route)
+            .map(|retry| retry.until)
+            .max()
     }
 
     /// `expires` is the last second the signed source behind this record is current (its
@@ -454,6 +502,8 @@ impl State {
         if data.records.len() > MAX_RECORDS
             || data.records.iter().any(|(key, record)| {
                 key.len() > 256
+                    // A route list is a handful of addresses, never a growing log.
+                    || record.verification_routes.len() > MAX_VERIFICATION_ROUTES
                     || record.message.as_ref().is_some_and(|text| text.len() > 512)
                     || record.tag.as_ref().is_some_and(|tag| {
                         tag.len() > 64
@@ -467,8 +517,9 @@ impl State {
                     })
                     || record
                         .verification
-                        .as_ref()
-                        .is_some_and(|retry| retry.tag.len() > 64 || version::parse(&retry.tag).is_none() || retry.until < 0)
+                        .iter()
+                        .chain(&record.verification_routes)
+                        .any(|retry| retry.tag.len() > 64 || version::parse(&retry.tag).is_none() || retry.until < 0)
                     || [record.attempted_at, record.verified_at, record.retry_at].into_iter().flatten().any(|at| at < 0)
             })
         {
@@ -695,6 +746,9 @@ impl State {
                 if record.verification.is_some() {
                     self.records.entry(key.into()).or_default().verification = record.verification.clone();
                 }
+                if !record.verification_routes.is_empty() {
+                    self.records.entry(key.into()).or_default().verification_routes = record.verification_routes.clone();
+                }
                 self.outcome(
                     key,
                     now,
@@ -740,11 +794,12 @@ impl State {
             }
             Outcome::VerificationFailed { tag, error } => {
                 let server_wait = error.retry_at.filter(|at| *at > now);
-                let until = record.verification_retry(tag, route.as_deref(), now).into_iter().chain(server_wait).max();
+                // The refusal belongs to the address that actually answered. A direct refusal
+                // carries no route and must not be credited to the accelerator this sweep used.
+                let refused_by = error.route.clone();
+                let until = record.verification_retry(tag, refused_by.as_deref(), now).into_iter().chain(server_wait).max();
                 if let Some(until) = until {
-                    // The refusal's own route wins: it is the address that actually answered.
-                    let refused_by = error.route.clone().or_else(|| route.clone());
-                    record.verification = Some(VerificationRetry { tag: tag.clone(), until, route: refused_by });
+                    record.hold_verification(tag, until, refused_by, now);
                 }
                 // A server's Retry-After on this exact recorded build is a time hold, not evidence
                 // against its signed listing: the listing stays current and the hold is published

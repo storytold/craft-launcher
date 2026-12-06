@@ -1275,6 +1275,58 @@ fn a_refusal_holds_back_only_the_address_that_gave_it() {
 }
 
 #[test]
+fn a_builds_verification_wait_belongs_to_the_address_that_gave_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = Paths::under(&temp.path().canonicalize().unwrap()).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+    let (feed, _, _) = catalog_fixture(&tag(20), true);
+    let listing = catalog_listing(&feed, app(), None).unwrap();
+    let accelerator = "https://gh-proxy.org/";
+    let mut state = State::default();
+    state.set_route(Some(accelerator.into()));
+    state.persist_outcome(&paths, "app", NOW, &Outcome::Listed(Box::new(listing))).unwrap();
+    state
+        .persist_outcome(
+            &paths,
+            "app",
+            NOW,
+            &Outcome::VerificationFailed {
+                tag: tag(20),
+                error: NightlyHttpError { why: "limited".into(), retry_at: Some(NOW + 3600), over_budget: false, route: Some(accelerator.into()) },
+            },
+        )
+        .unwrap();
+    // The accelerator's wait holds the build back on the accelerator...
+    assert!(state.record("app").verification_retry(&tag(20), Some(accelerator), NOW + 1).is_some());
+    assert_eq!(state.record("app").status(true, Some(accelerator)).verification_retry_at, Some(NOW + 3600));
+    // ...and nowhere else, so switching address asks the same build again.
+    assert!(state.record("app").verification_retry(&tag(20), None, NOW + 1).is_none());
+    assert!(state.record("app").status(true, None).verification_retry_at.is_none());
+    // A direct refusal is the direct address's own: it does not become the accelerator's wait.
+    state.set_route(None);
+    state
+        .persist_outcome(
+            &paths,
+            "app",
+            NOW + 10,
+            &Outcome::VerificationFailed {
+                tag: tag(20),
+                error: NightlyHttpError { why: "limited".into(), retry_at: Some(NOW + 600), over_budget: false, route: None },
+            },
+        )
+        .unwrap();
+    assert_eq!(state.record("app").verification_retry(&tag(20), None, NOW + 11), Some(NOW + 600));
+    assert_eq!(
+        state.record("app").verification_retry(&tag(20), Some(accelerator), NOW + 11),
+        Some(NOW + 3600),
+        "the accelerator keeps its own, later deadline"
+    );
+    // Both waits survive a reload, so switching back after a restart restores the accelerator's.
+    let reloaded = State::load(&paths);
+    assert_eq!(reloaded.record("app").verification_retry(&tag(20), Some(accelerator), NOW + 11), Some(NOW + 3600));
+    assert_eq!(reloaded.record("app").verification_retry(&tag(20), None, NOW + 11), Some(NOW + 600));
+}
+
+#[test]
 fn changed_descriptor_metadata_on_same_tag_does_not_reuse_old_token() {
     let (feed, _, body) = catalog_fixture(&tag(20), true);
     let mut release = catalog_candidate(&feed, app(), NOW + 1, None).unwrap();
