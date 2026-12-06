@@ -7,9 +7,9 @@
 //! first page on is handed back to the backend to keep for next time.
 //!
 //! Invariants: a window is the listings from `offset` on, loaded by at most [`MAX_REQUESTS`]
-//! requests and closed once it holds [`WINDOW`] listings. A page held here never names a next
-//! offset inside its own window, and an empty reply always ends the catalog, so loading cannot
-//! ask for the same listings twice. A failure after listings arrived keeps them: loading halts
+//! requests and closed once it holds [`WINDOW`] listings. A reply must name a next offset past the
+//! one its request asked for, however few listings it brought, and an empty reply always ends
+//! the catalog, so the offsets asked for only rise and none is asked for twice. A failure after listings arrived keeps them: loading halts
 //! until Retry, and a halted window is never saved as a whole catalog.
 use artcraft_launcher_core::extensions::CatalogPage;
 use artcraft_launcher_core::protocol::Backend;
@@ -24,11 +24,12 @@ const WINDOW: usize = 240;
 /// short pages, and a catalog that hands out less stops here with Next still offered.
 const MAX_REQUESTS: u32 = 20;
 
-/// Makes `page`, the window that starts at `offset`, safe to page from: an empty page ends the
-/// catalog whatever offset it names next, and so does a next offset inside the window.
-fn bounded(page: &mut CatalogPage, offset: u32) {
-    let end = offset as usize + page.items.len();
-    if page.items.is_empty() || page.next_offset.is_some_and(|next| (next as usize) < end) {
+/// Makes `page`, the reply to a request for offset `asked`, safe to page from: an empty page
+/// ends the catalog whatever offset it names next, and so does a next offset that is not past
+/// `asked`. The count of listings plays no part, so a short page cannot hide a cursor that
+/// stands still.
+fn bounded(page: &mut CatalogPage, asked: u32) {
+    if page.items.is_empty() || page.next_offset.is_some_and(|next| next <= asked) {
         page.next_offset = None;
     }
 }
@@ -66,6 +67,7 @@ impl Extensions {
             && let Some(offset) = self.wanted()
         {
             self.requests += 1;
+            self.asked = offset;
             self.request_started = crate::perf::now_ms();
             self.load_started.get_or_insert(self.request_started);
             match backend.extension_catalog(offset) {
@@ -103,19 +105,15 @@ impl Extensions {
 
     /// Adds a reply to the window being loaded.
     fn take(&mut self, mut more: CatalogPage) {
-        let offset = self.offset;
+        bounded(&mut more, self.asked);
         let held = if self.refreshing { &mut self.incoming } else { &mut self.page };
         match held {
             Some(Ok(page)) => {
-                page.next_offset = if more.items.is_empty() { None } else { more.next_offset };
+                page.next_offset = more.next_offset;
                 page.total = more.total.or(page.total);
                 page.items.append(&mut more.items);
-                bounded(page, offset);
             }
-            _ => {
-                bounded(&mut more, offset);
-                *held = Some(Ok(more));
-            }
+            _ => *held = Some(Ok(more)),
         }
     }
 
@@ -401,6 +399,19 @@ mod tests {
         loaded(&mut extensions, &backend);
         assert_eq!(names(&extensions), ["A", "B"]);
         assert_eq!(offsets(&backend), [0, 1], "offset 1 is not asked for a second time");
+    }
+
+    /// Short pages leave the count of listings far behind the cursor, so only the cursor itself
+    /// can show that it stopped moving.
+    #[test]
+    fn a_short_page_that_repeats_its_cursor_ends_the_loading() {
+        let backend = Fake::default();
+        backend.0.borrow_mut().serve = Some(|offset| page(&offset.to_string(), Some(24)));
+        let mut extensions = Extensions::default();
+        loaded(&mut extensions, &backend);
+        assert_eq!(offsets(&backend), [0, 24], "offset 24 is asked for once, though it names itself next");
+        assert_eq!(names(&extensions), ["0", "24"], "both short pages are held");
+        assert!(matches!(&extensions.page, Some(Ok(page)) if page.next_offset.is_none()), "and no Next leads back to the same page");
     }
 
     #[test]

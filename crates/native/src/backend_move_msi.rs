@@ -60,6 +60,17 @@ fn release_of<'a>(releases: &'a [Release], installed: &Installed, recorded: Opti
     releases.iter().filter(stable).find(|release| release.version.as_ref() == Some(have)).ok_or(NoPackage::Unpublished)
 }
 
+/// Whether the version Windows lists now, `listed`, is the one detection read for `installed`.
+///
+/// Windows keeps only the numbers, and detection puts a pre-release label back from the
+/// launcher's record of that registration. The listed version is read the same way before the
+/// two are compared, so a recorded release candidate is still itself and other numbers are not.
+fn same_version(listed: Option<&artcraft_launcher_core::version::Version>, installed: &Installed, recorded: Option<&InstalledRelease>) -> bool {
+    let now = Installed { version: listed.cloned(), ..installed.clone() };
+    let read = crate::detect::recorded_full_version(&now, recorded).or(now.version);
+    read == installed.version
+}
+
 /// Moves the per-user Windows Installer copy `installed` into `<folder>\<App name>`.
 pub(super) fn run(
     app: &CraftApp,
@@ -83,7 +94,8 @@ pub(super) fn run(
     // again somewhere else since the launcher last looked, and `from` would then name the wrong
     // folder for everything after this.
     let chosen = registered.exe.as_deref().is_some_and(|listed| crate::portable::same_windows_path(listed, exe));
-    if !chosen || registered.version != installed.version {
+    let recorded = shared.manifest.lock().unwrap_or_else(std::sync::PoisonError::into_inner).releases.get(app.id).cloned();
+    if !chosen || !same_version(registered.version.as_ref(), installed, recorded.as_ref()) {
         return Err(format!("{} changed since the launcher last looked at it. Nothing was changed. Try the move again.", app.name));
     }
     if crate::process::is_running(exe) {
@@ -101,7 +113,6 @@ pub(super) fn run(
         .and_then(|source| source.versions(&release_query(load_feed(paths).as_ref(), app)))
         .map_err(|e| format!("couldn't find the installer of {} {version} to move it ({e}), so nothing was changed.", app.name))?;
     let unpublished = || format!("{} {version} isn't published any more, so it can't be installed in another folder. Nothing was changed.", app.name);
-    let recorded = shared.manifest.lock().unwrap_or_else(std::sync::PoisonError::into_inner).releases.get(app.id).cloned();
     let release = release_of(&releases, installed, recorded.as_ref()).map_err(|why| match why {
         NoPackage::Unpublished => unpublished(),
         NoPackage::Ambiguous => format!(
@@ -211,5 +222,22 @@ mod tests {
         assert_eq!(tag(release_of(&releases, &candidate, Some(&record("0.24.0-rc.1", CODE)))), Ok("v0.24.0-rc.1"));
         // Numbers no pre-release shares are not in doubt.
         assert_eq!(tag(release_of(&releases, &installed("0.23.0"), None)), Ok("v0.23.0"));
+    }
+
+    /// Windows lists a recorded release candidate by its numbers alone, and that is no change.
+    #[test]
+    fn a_recorded_release_candidate_is_still_itself_and_other_numbers_are_a_change() {
+        let record = |v: &str| InstalledRelease { tag: format!("v{v}"), version: v.into(), package: CODE.into() };
+        let listed = |v: &str| version::parse(v);
+        let candidate = crate::detect::with_recorded_release(installed("0.24.0"), Some(&record("0.24.0-rc.1")));
+        assert!(candidate.version.as_ref().is_some_and(|version| !version.pre.is_empty()), "detection reads the label from the record");
+
+        assert!(same_version(listed("0.24.0").as_ref(), &candidate, Some(&record("0.24.0-rc.1"))), "the same numbers under the same record");
+        assert!(!same_version(listed("0.25.0").as_ref(), &candidate, Some(&record("0.24.0-rc.1"))), "an update since is a change");
+        assert!(!same_version(listed("0.24.0").as_ref(), &candidate, None), "and so is a record that has gone");
+        assert!(!same_version(None, &candidate, Some(&record("0.24.0-rc.1"))), "or a version Windows no longer gives");
+
+        assert!(same_version(listed("0.23.0").as_ref(), &installed("0.23.0"), None), "a release needs no record");
+        assert!(!same_version(listed("0.24.0").as_ref(), &installed("0.23.0"), None));
     }
 }
