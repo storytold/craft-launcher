@@ -102,29 +102,42 @@ pub fn disk_space(path: &Path) -> Option<(u64, u64)> {
 /// finished ones kept after an install that failed. Files touched in the last minute stay, as in
 /// the launcher's own clean-up, so a running download is never cut.
 ///
-/// An error says how many files could not be removed, so the caller does not report a cache
-/// that is still there as cleared.
+/// An error says how many files could not be removed, or that the folder could not be read, so
+/// the caller does not report a cache that is still there as cleared.
 pub fn clear_downloads(downloads: &Path) -> Result<(), String> {
-    match crate::http::clean_downloads(downloads, std::time::Duration::ZERO, std::time::Duration::ZERO) {
-        0 => Ok(()),
-        refused => Err(format!("{refused} files could not be removed")),
+    match crate::http::try_clean_downloads(downloads, std::time::Duration::ZERO, std::time::Duration::ZERO) {
+        Ok(0) => Ok(()),
+        Ok(refused) => Err(format!("{refused} files could not be removed")),
+        Err(why) => Err(format!("{} could not be read: {why}", downloads.display())),
     }
 }
 
 /// Copies every download in `from` into `to` and returns the names copied. Nothing is removed:
 /// the caller switches the launcher to `to` first and removes the originals after
 /// ([`remove_moved`]), so a move that stops part way leaves one complete folder in use.
-/// Links and folders are skipped, and a file already in `to` is kept.
+/// Links and folders are skipped.
+///
+/// A name already in `to` counts as copied only when it holds the same bytes. Anything else of
+/// that name is someone else's file: the move is refused before a single file is copied, since
+/// carrying on would leave the launcher reading that file as its download while the caller
+/// removes the real one.
 pub fn copy_downloads(from: &Path, to: &Path) -> Result<Vec<std::ffi::OsString>, String> {
     std::fs::create_dir_all(to).map_err(|e| format!("couldn't create {} ({e})", to.display()))?;
-    let mut copied = Vec::new();
-    for entry in std::fs::read_dir(from).into_iter().flatten().flatten() {
-        if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
-            continue;
+    let files: Vec<_> =
+        std::fs::read_dir(from).into_iter().flatten().flatten().filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file())).collect();
+    for entry in &files {
+        let target = to.join(entry.file_name());
+        if std::fs::symlink_metadata(&target).is_ok()
+            && !same_contents(&entry.path(), &target).map_err(|e| format!("couldn't read {} ({e})", target.display()))?
+        {
+            return Err(format!("{} already holds a different {}", to.display(), entry.file_name().to_string_lossy()));
         }
+    }
+    let mut copied = Vec::new();
+    for entry in files {
         let name = entry.file_name();
         let target = to.join(&name);
-        if !target.exists() {
+        if std::fs::symlink_metadata(&target).is_err() {
             // Under a temporary name first: a copy cut short must not look like a finished download.
             let temp = tempfile::NamedTempFile::new_in(to).map_err(|e| e.to_string())?;
             std::fs::copy(entry.path(), temp.path()).map_err(|e| format!("couldn't copy {} ({e})", entry.path().display()))?;
@@ -133,6 +146,43 @@ pub fn copy_downloads(from: &Path, to: &Path) -> Result<Vec<std::ffi::OsString>,
         copied.push(name);
     }
     Ok(copied)
+}
+
+/// Whether the ordinary file `b` holds the same bytes as the file `a`.
+fn same_contents(a: &Path, b: &Path) -> std::io::Result<bool> {
+    use std::io::BufRead;
+    let (meta_a, meta_b) = (std::fs::symlink_metadata(a)?, std::fs::symlink_metadata(b)?);
+    if !meta_b.is_file() || meta_a.len() != meta_b.len() {
+        return Ok(false);
+    }
+    let (mut a, mut b) = (std::io::BufReader::new(std::fs::File::open(a)?), std::io::BufReader::new(std::fs::File::open(b)?));
+    loop {
+        let (left, right) = (a.fill_buf()?, b.fill_buf()?);
+        let count = left.len().min(right.len());
+        if count == 0 {
+            return Ok(left.is_empty() && right.is_empty());
+        }
+        if left.get(..count) != right.get(..count) {
+            return Ok(false);
+        }
+        a.consume(count);
+        b.consume(count);
+    }
+}
+
+/// Whether `a` and `b` are one folder, however each path is spelled: another letter case, a
+/// short name, `..`, or a link or junction on the way. A folder that is not there yet is
+/// compared by its parent and its name. Two paths that cannot be resolved are not the same.
+// shortcut: paths are resolved, not compared by volume and file id, so two drive letters mapped
+// to one network share read as different folders; compare ids if that is ever reported.
+pub fn same_folder(a: &Path, b: &Path) -> bool {
+    fn real(path: &Path) -> Option<PathBuf> {
+        match dunce::canonicalize(path) {
+            Ok(real) => Some(real),
+            Err(_) => Some(dunce::canonicalize(path.parent()?).ok()?.join(path.file_name()?)),
+        }
+    }
+    matches!((real(a), real(b)), (Some(a), Some(b)) if a == b)
 }
 
 /// Removes from `from` the files [`copy_downloads`] copied. A file that could not be removed
@@ -154,17 +204,60 @@ mod tests {
         std::fs::create_dir_all(from.join("folder")).unwrap();
         std::fs::create_dir_all(&to).unwrap();
         std::fs::write(from.join("a.msi"), b"new").unwrap();
-        std::fs::write(from.join("b.msi"), b"from").unwrap();
-        std::fs::write(to.join("b.msi"), b"already there").unwrap();
+        std::fs::write(from.join("b.msi"), b"left by an earlier move").unwrap();
+        std::fs::write(to.join("b.msi"), b"left by an earlier move").unwrap();
 
         let copied = copy_downloads(&from, &to).unwrap();
         assert!(from.join("a.msi").exists(), "nothing is removed until the switch");
         assert_eq!(std::fs::read(to.join("a.msi")).unwrap(), b"new");
-        assert_eq!(std::fs::read(to.join("b.msi")).unwrap(), b"already there");
+        assert_eq!(copied.len(), 2, "the same file already there counts as copied");
         std::fs::write(from.join("late.msi"), b"arrived during the move").unwrap();
         remove_moved(&from, &copied);
         assert!(!from.join("a.msi").exists() && from.join("late.msi").exists() && from.join("folder").exists());
         assert_eq!(std::fs::read_dir(&to).unwrap().count(), 2, "no temporary file is left");
+    }
+
+    #[test]
+    fn a_different_file_of_the_same_name_stops_the_move_before_anything_is_copied() {
+        let root = tempfile::tempdir().unwrap();
+        let (from, to) = (root.path().join("from"), root.path().join("to"));
+        for folder in [&from, &to] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        std::fs::write(from.join("a.msi"), b"ours").unwrap();
+        std::fs::write(from.join("b.msi"), b"our installer").unwrap();
+        // The same length, so only the bytes tell them apart.
+        std::fs::write(to.join("b.msi"), b"not installer").unwrap();
+
+        let refused = copy_downloads(&from, &to).unwrap_err();
+        assert!(refused.contains("b.msi"), "{refused}");
+        assert!(!to.join("a.msi").exists(), "nothing was copied");
+        assert_eq!(std::fs::read(to.join("b.msi")).unwrap(), b"not installer");
+        assert_eq!(std::fs::read(from.join("b.msi")).unwrap(), b"our installer", "the caller never gets to remove it");
+
+        // A folder of that name is not our download either.
+        std::fs::remove_file(to.join("b.msi")).unwrap();
+        std::fs::create_dir(to.join("b.msi")).unwrap();
+        assert!(copy_downloads(&from, &to).is_err());
+    }
+
+    #[test]
+    fn one_folder_is_the_same_folder_however_its_path_is_spelled() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("Big disk").join("downloads");
+        std::fs::create_dir_all(folder.join("inner")).unwrap();
+        assert!(same_folder(&folder, &folder.join("inner").join("..")));
+        assert!(same_folder(&root.path().join("Big disk").join("new"), &folder.join("..").join("new")), "not there yet: by parent and name");
+        assert!(!same_folder(&folder, &folder.join("inner")));
+        assert!(!same_folder(&folder, &root.path().join("missing").join("downloads")), "unresolved is not the same");
+        #[cfg(windows)]
+        assert!(same_folder(&folder, &root.path().join("BIG DISK").join("DOWNLOADS")), "Windows paths ignore case");
+        #[cfg(unix)]
+        {
+            let link = root.path().join("link");
+            std::os::unix::fs::symlink(&folder, &link).unwrap();
+            assert!(same_folder(&folder, &link));
+        }
     }
 
     #[test]
@@ -215,5 +308,16 @@ mod tests {
         std::fs::File::options().write(true).open(&old).unwrap().set_modified(earlier).unwrap();
         assert!(clear_downloads(root.path()).is_ok());
         assert!(!old.exists() && fresh.exists());
+    }
+
+    /// Clear cache must not say "cleared" about a folder it could not look into.
+    #[test]
+    fn a_folder_that_cannot_be_read_is_an_error_and_a_missing_one_is_not() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(clear_downloads(&root.path().join("never-made")).is_ok());
+        // A file where the folder should be: reading it as a folder fails on every platform.
+        let blocked = root.path().join("downloads");
+        std::fs::write(&blocked, b"x").unwrap();
+        assert!(clear_downloads(&blocked).is_err());
     }
 }

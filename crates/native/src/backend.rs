@@ -814,7 +814,11 @@ impl NativeBackend {
             let busy = busy;
             // Leftovers from interrupted installs or older versions of the launcher. A paused
             // download stays a month; a finished one kept after a failed install, a week.
-            http::clean_downloads(&paths.downloads(), Duration::from_secs(30 * 86_400), Duration::from_secs(7 * 86_400));
+            // Not while the folder is being moved or cleared: a file removed here could be one
+            // the move is copying. It runs again at the next detection.
+            if let Ok(_cache) = crate::cache_gate::enter(&paths) {
+                http::clean_downloads(&paths.downloads(), Duration::from_secs(30 * 86_400), Duration::from_secs(7 * 86_400));
+            }
             let snapshot = shared.host.snapshot();
             let manifest = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).clone();
             for app in artcraft_launcher_core::hosted_catalog::apps().iter().filter(|a| platform.is_none_or(|p| a.runs_on(p.os))) {
@@ -1305,6 +1309,25 @@ impl NativeBackend {
                 "install/update"
             }
         );
+        // Held from here until the job ends: the job downloads into the downloads folder and
+        // installs from it, so the folder must not be moved or cleared under it (Settings >
+        // Storage, Reset). Refused, not queued, while such a change runs: see `cache_gate`.
+        // A move holds it too: moving a Windows Installer copy downloads its package first.
+        let cache = if uninstall || launching {
+            None
+        } else {
+            match crate::cache_gate::enter(&self.paths) {
+                Ok(cache) => Some(cache),
+                Err(error) => {
+                    if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
+                        self.shared.emit(Event::NightlyJobRefused { app: app.id.into(), operation: work.nightly_operation(), error });
+                    } else {
+                        self.shared.emit(Event::JobFinished { app: app.id.into(), result: Err(error) });
+                    }
+                    return None;
+                }
+            }
+        };
         #[cfg(test)]
         tests::note_job_preparation("job reservation");
         let stop = Arc::new(Stop::default());
@@ -1339,6 +1362,7 @@ impl NativeBackend {
         Some(Box::new(move || {
             spawn(Box::new(move || {
                 let job = job;
+                let _cache = cache;
                 let existing = shared.installed.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
                 let record = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).apps.get(app.id).cloned();
                 let result = if let Work::Launch(args) = &work {
@@ -5212,6 +5236,30 @@ prerelease = true
             planned_asset(app, &release, platform, &options, Some(&existing), None),
             planned_asset(app, &release, platform, &system, Some(&existing), None)
         );
+    }
+
+    #[test]
+    fn an_install_job_and_a_change_to_the_downloads_folder_never_overlap() {
+        let root = tempfile::tempdir().unwrap();
+        let backend = backend(root.path(), Platform { os: Os::Windows, arch: Arch::X64 }, None);
+        // Not an app `update_all_takes_every_place_before_any_worker_starts` puts in the download
+        // line, which every test in this process shares.
+        let app = artcraft_launcher_core::SUITE.iter().rev().find(|app| app.runs_on(Os::Windows)).unwrap().id;
+        let finished =
+            || backend.shared.events.lock().unwrap().iter().filter(|event| matches!(event, Event::JobFinished { result: Err(_), .. })).count();
+
+        // A move, clear or reset holds the folder: no install or update starts under it.
+        let change = crate::cache_gate::change(&backend.paths).unwrap();
+        assert!(backend.prepare_job(app, Work::Install(None)).is_none());
+        assert!(backend.shared.jobs.lock().unwrap().is_empty(), "nothing is reserved for the refused job");
+        assert_eq!(finished(), 1, "the person is told why");
+        drop(change);
+
+        // A job holds the folder from when it is admitted, before its thread runs, to its end.
+        let job = backend.prepare_job(app, Work::Install(None)).expect("the folder is free again");
+        assert!(crate::cache_gate::change(&backend.paths).is_err(), "no move or clear under an admitted job");
+        drop(job);
+        assert!(crate::cache_gate::change(&backend.paths).is_ok());
     }
 
     #[test]
