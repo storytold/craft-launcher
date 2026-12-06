@@ -5,6 +5,7 @@
 //! thread; a number that is not known yet is not drawn, never guessed. The page shows nothing it
 //! cannot do: there is no row for a feature the launcher does not have.
 
+use artcraft_launcher_core::protocol::{Command, JobPhase};
 use egui::{RichText, Ui, vec2};
 
 use crate::app::{Host, LauncherUi};
@@ -37,11 +38,52 @@ pub struct Storage {
     /// The folder downloads are kept in, shortened for display, and what it holds.
     pub cache_folder: String,
     pub cache_bytes: u64,
+    /// The person chose the downloads folder (so "Use default" applies).
+    pub cache_custom: bool,
+    /// The downloads are being moved to another folder right now.
+    pub cache_moving: bool,
+    /// Why the last move failed, reported once.
+    pub cache_failure: Option<String>,
     pub disk: Option<Disk>,
     /// Each measured app's id and the room its installed copy takes.
     pub app_bytes: Vec<(String, u64)>,
+    /// Each measured app's id and whether its installed copy can be moved.
+    pub app_moves: Vec<(String, MoveSupport)>,
+    /// The folder the Craft apps share AI models in, shortened for display. `None` until the
+    /// person sets one up in an app: the row is not drawn for a folder that is not there.
+    pub models_folder: Option<String>,
     /// The first measurement has not finished: `app_bytes` and `cache_bytes` are not known yet.
     pub measuring: bool,
+}
+
+/// Whether "Move" applies to an installed copy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MoveSupport {
+    /// The launcher unpacked this copy itself and can move its files.
+    Yes,
+    /// Installed for every account: moving it needs elevation, which the launcher does not do yet.
+    AllUsers,
+    /// Installed by the system's installer for this account: the launcher has that installer
+    /// remove it and install it again in the new folder.
+    PerUser,
+    /// The system, a package manager or the person keeps this copy.
+    No,
+}
+
+impl MoveSupport {
+    /// Why the Move button is off, for its hover text.
+    fn reason(self) -> Option<&'static str> {
+        match self {
+            Self::Yes | Self::PerUser => None,
+            Self::AllUsers => Some(tl!("Installed for all users. Moving it needs the launcher's signed helper, which is not available yet.")),
+            Self::No => Some(tl!("The system's installer keeps this copy, so the launcher can't move it.")),
+        }
+    }
+
+    /// What Move does when it is not a plain move of files, for the hover text of the button.
+    fn hint(self) -> Option<&'static str> {
+        (self == Self::PerUser).then(|| tl!("Windows removes this app, then installs it again in the folder you pick. That needs a connection."))
+    }
 }
 
 /// A folder [`Host::open_storage_folder`] can show in the file manager.
@@ -49,6 +91,8 @@ pub struct Storage {
 pub enum StorageFolder {
     Apps,
     Cache,
+    /// The shared AI models folder. The host finds it itself.
+    Models,
     /// The font store every Craft app shares. The host finds it itself.
     Fonts,
 }
@@ -68,7 +112,7 @@ fn shown_id() -> egui::Id {
 /// and its buttons at the right. `help` is the hover text of the folder; a row has no help line.
 fn location_row(ui: &mut Ui, name: &str, path: &str, help: &str, buttons: impl FnOnce(&mut Ui)) {
     let t = Tokens::get(ui.ctx());
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), LOCATION_ROW_H), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), crate::settings_dialog::scaled(ui, LOCATION_ROW_H)), egui::Sense::hover());
     let mut line = ui.new_child(egui::UiBuilder::new().id_salt(name).max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
     buttons(&mut line);
     line.add_space(8.0);
@@ -76,8 +120,12 @@ fn location_row(ui: &mut Ui, name: &str, path: &str, help: &str, buttons: impl F
         ui.spacing_mut().item_spacing.y = 5.0;
         ui.add_space(8.0);
         ui.strong(name);
-        let plate = egui::Frame::new().fill(t.sunken).stroke(egui::Stroke::new(1.0, t.line)).inner_margin(egui::Margin::symmetric(8, 3));
-        let shown = plate.show(ui, |ui| ui.add(egui::Label::new(RichText::new(path).monospace().size(12.0).color(t.ink)).truncate())).inner;
+        let plate = crate::boxes::plate(&t).inner_margin(egui::Margin::symmetric(8, 3));
+        let shown = plate
+            .show(ui, |ui| {
+                ui.add(egui::Label::new(RichText::new(path).monospace().size(crate::settings_dialog::scaled(ui, 12.0)).color(t.ink)).truncate())
+            })
+            .inner;
         if !help.is_empty() {
             shown.on_hover_text(help);
         }
@@ -129,19 +177,21 @@ impl LauncherUi {
             }
             None => data.remove::<Shown>(shown_id()),
         });
-        let mut failure = None;
+        let mut failure =
+            storage.as_ref().and_then(|storage| storage.cache_failure.as_ref()).map(|e| fmt(tl!("Couldn't move the downloads: {e}"), &[("e", e)]));
         let mut cleared = false;
+        // Clearing or moving the cache under a download would cut that download.
+        let cache_free = !self.downloads_in_use() && storage.as_ref().is_some_and(|storage| !storage.cache_moving);
 
         if let Some(storage) = &storage {
             rows_card(ui, |ui| {
                 let size = if storage.measuring { tl!("Measuring…").to_owned() } else { human_bytes(storage.cache_bytes) };
                 let helper = fmt(tl!("{size} of paused and unfinished downloads. They are removed after 30 days."), &[("size", &size)]);
                 setting_row(ui, tl!("Downloads cache"), &helper, |ui, _| {
-                    let busy = self.downloads_in_use();
                     let clear = ui
-                        .add_enabled_ui(!busy && storage.cache_bytes > 0, |ui| widgets::button(ui, tl!("Clear cache"), Kind::Secondary, 124.0))
+                        .add_enabled_ui(cache_free && storage.cache_bytes > 0, |ui| widgets::button(ui, tl!("Clear cache"), Kind::Secondary, 124.0))
                         .inner;
-                    if busy {
+                    if !cache_free {
                         clear.clone().on_disabled_hover_text(tl!("Finish or cancel downloads before clearing the cache"));
                     }
                     if clear.clicked() {
@@ -156,7 +206,7 @@ impl LauncherUi {
         }
 
         ui.horizontal(|ui| {
-            ui.label(widgets::heading(tl!("Storage locations"), 15.0, t.ink));
+            ui.label(widgets::heading(tl!("Storage locations"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
         });
         ui.add_space(10.0);
         rows_card(ui, |ui| {
@@ -185,10 +235,46 @@ impl LauncherUi {
                 location_row(ui, tl!("Installed apps"), tl!("The system manages install locations here."), "", |_| {});
             }
             if let Some(storage) = &storage {
-                location_row(ui, tl!("Installer cache"), &storage.cache_folder, "", |ui| {
+                // A move in progress is said where the folder is: the folder is about to change.
+                let (path, help) = if storage.cache_moving {
+                    (tl!("Moving downloads…"), "")
+                } else {
+                    (storage.cache_folder.as_str(), tl!("Change moves the downloads there, into a folder of the launcher's own."))
+                };
+                location_row(ui, tl!("Installer cache"), path, help, |ui| {
+                    ui.add_enabled_ui(cache_free, |ui| {
+                        // `None`: back to the default folder.
+                        let mut target = None;
+                        if widgets::button(ui, tl!("Change"), Kind::Secondary, 96.0).clicked()
+                            && let Some(picked) = host.pick_folder(None)
+                        {
+                            target = Some(Some(picked));
+                        }
+                        if storage.cache_custom && widgets::button(ui, tl!("Use default"), Kind::Secondary, 110.0).clicked() {
+                            target = Some(None);
+                        }
+                        if let Some(target) = target
+                            && let Err(e) = host.move_download_cache(target.as_deref())
+                        {
+                            failure = Some(fmt(tl!("Couldn't move the downloads: {e}"), &[("e", &e)]));
+                        }
+                    });
                     let opened = open_button(ui, tl!("Installer cache"), true, || host.open_storage_folder(StorageFolder::Cache, None));
                     failure = opened.or(failure.take());
                 });
+                // Shown, not moved: craft-ai owns this folder and has no way to move it yet.
+                if let Some(models) = &storage.models_folder {
+                    location_row(
+                        ui,
+                        tl!("Shared AI models"),
+                        models,
+                        tl!("Model files the Craft apps share. Change the folder in an app's AI settings."),
+                        |ui| {
+                            let opened = open_button(ui, tl!("Shared AI models"), true, || host.open_storage_folder(StorageFolder::Models, None));
+                            failure = opened.or(failure.take());
+                        },
+                    );
+                }
             }
         });
         ui.add_space(14.0);
@@ -201,7 +287,7 @@ impl LauncherUi {
         // Last, so the list can take the rest of the page.
         if let Some(storage) = &storage {
             ui.add_space(24.0);
-            self.app_sizes(ui, storage);
+            self.app_sizes(ui, storage, host);
             ui.add_space(14.0);
         }
 
@@ -213,16 +299,18 @@ impl LauncherUi {
         }
     }
 
-    /// "Space used by apps": the total, then each measured app, largest first.
-    fn app_sizes(&self, ui: &mut Ui, storage: &Storage) {
+    /// "Space used by apps": the total, then each measured app, largest first, each with its
+    /// Move button. Move asks for a folder and hands the work to the backend ([`Command::Move`]).
+    fn app_sizes(&mut self, ui: &mut Ui, storage: &Storage, host: &mut dyn Host) {
         let t = Tokens::get(ui.ctx());
-        ui.label(widgets::heading(tl!("Space used by apps"), 15.0, t.ink));
+        ui.label(widgets::heading(tl!("Space used by apps"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
         ui.add_space(10.0);
         let mut sizes: Vec<(&'static artcraft_launcher_core::CraftApp, u64)> =
             storage.app_bytes.iter().filter_map(|(id, bytes)| Some((self.entry(id)?.app, *bytes))).collect();
         sizes.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.name.cmp(b.0.name)));
+        let mut moves = Vec::new();
         rows_card(ui, |ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), egui::Sense::hover());
+            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), crate::settings_dialog::scaled(ui, 54.0)), egui::Sense::hover());
             let mut line = ui
                 .new_child(egui::UiBuilder::new().id_salt("app-sizes-total").max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
             if storage.measuring {
@@ -231,16 +319,17 @@ impl LauncherUi {
                 line.label(RichText::new(tl!("Measuring…")).color(t.muted));
             } else {
                 let total = human_bytes(sizes.iter().map(|(_, bytes)| bytes).sum());
-                line.label(widgets::heading(&fmt(tl!("{size} in total"), &[("size", &total)]), 15.0, t.ink));
+                line.label(widgets::heading(&fmt(tl!("{size} in total"), &[("size", &total)]), crate::settings_dialog::scaled(ui, 15.0), t.ink));
                 line.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let count = fmt(tl!("{count} installed"), &[("count", &sizes.len().to_string())]);
-                    ui.label(RichText::new(count).size(12.0).color(t.muted));
+                    ui.label(RichText::new(count).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted));
                 });
             }
-            let height = fill_height(ui, APP_ROWS_SHOWN * APP_ROW_H);
+            let height = fill_height(ui, crate::settings_dialog::scaled(ui, APP_ROWS_SHOWN * APP_ROW_H));
             card_scroll(ui, "app-sizes", height, |ui| {
                 for (app, bytes) in &sizes {
-                    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), APP_ROW_H), egui::Sense::hover());
+                    let (rect, _) =
+                        ui.allocate_exact_size(vec2(ui.available_width(), crate::settings_dialog::scaled(ui, APP_ROW_H)), egui::Sense::hover());
                     let mut line =
                         ui.new_child(egui::UiBuilder::new().id_salt(app.id).max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
                     if let Some(image) = crate::icons::app_image(line.ctx(), app.id, true) {
@@ -248,17 +337,39 @@ impl LauncherUi {
                     }
                     line.add_space(4.0);
                     line.label(app.name);
+                    let job = self.entry(app.id).and_then(|entry| entry.job);
+                    let support = storage.app_moves.iter().find(|(id, _)| id == app.id).map_or(MoveSupport::No, |(_, support)| *support);
+                    let reason = if job.is_some() { Some(tl!("Wait until this app's current job has finished.")) } else { support.reason() };
                     line.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add_space(8.0);
-                        ui.label(RichText::new(human_bytes(*bytes)).monospace().size(12.0).color(t.muted));
+                        ui.add_enabled_ui(reason.is_none(), |ui| {
+                            let name = fmt(tl!("Move {name}"), &[("name", app.name)]);
+                            let button = widgets::labelled_button(ui, tl!("Move"), &name, Kind::Secondary, 76.0);
+                            if let Some(reason) = reason {
+                                button.clone().on_disabled_hover_text(reason);
+                            } else if let Some(hint) = support.hint() {
+                                button.clone().on_hover_text(hint);
+                            }
+                            if button.clicked()
+                                && let Some(folder) = host.pick_folder(None)
+                            {
+                                moves.push(Command::Move { app: app.id.to_owned(), folder });
+                            }
+                        });
+                        ui.add_space(8.0);
+                        let size = if job == Some(JobPhase::Moving) { tl!("Moving…").to_owned() } else { human_bytes(*bytes) };
+                        ui.label(RichText::new(size).monospace().size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted));
                     });
                     row_divider(ui, rect.x_range(), rect.top(), rect.bottom());
                 }
             });
         });
+        for command in moves {
+            self.act_command(command);
+        }
     }
 
-    /// The card beside Storage: the disk's free room and the two folders. `false` when the host
+    /// The card beside Storage: the disk's free room and the folders. `false` when the host
     /// reports no storage (the web build), so the default card shows instead.
     pub(crate) fn settings_storage_card(&mut self, ui: &mut Ui, host: &mut dyn Host) -> bool {
         let Some(Shown { storage, apps_folder }) = ui.ctx().data(|data| data.get_temp::<Shown>(shown_id())) else {
@@ -271,7 +382,7 @@ impl LauncherUi {
                 let name = disk.name.as_ref().map_or_else(|| tl!("Disk").to_owned(), |name| fmt(tl!("Drive {name}"), &[("name", name)]));
                 let free = fmt(tl!("{size} free"), &[("size", &human_bytes(disk.free))]);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(&name).size(13.0).color(t.ink));
+                    ui.label(RichText::new(&name).size(crate::settings_dialog::scaled(ui, 13.0)).color(t.ink));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.strong(&free));
                 });
                 let used = disk.total.saturating_sub(disk.free);
@@ -286,6 +397,10 @@ impl LauncherUi {
                 ui.add_space(6.0);
             }
             folder(ui, tl!("Installer cache"), &storage.cache_folder);
+            if let Some(models) = &storage.models_folder {
+                ui.add_space(6.0);
+                folder(ui, tl!("Shared AI models"), models);
+            }
             ui.separator();
             ui.horizontal(|ui| {
                 let width = ((ui.available_width() - ui.spacing().item_spacing.x) / 2.0).floor();
@@ -301,6 +416,12 @@ impl LauncherUi {
                     failure = Some(e);
                 }
             });
+            if storage.models_folder.is_some()
+                && widgets::button(ui, tl!("Open models"), Kind::Secondary, ui.available_width()).clicked()
+                && let Err(e) = host.open_storage_folder(StorageFolder::Models, None)
+            {
+                failure = Some(e);
+            }
         });
         if let Some(e) = failure {
             self.toast_from_ui(fmt(tl!("Couldn't open the folder: {e}"), &[("e", &e)]), true);

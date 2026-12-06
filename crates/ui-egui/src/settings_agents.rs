@@ -34,9 +34,9 @@ fn logo(client: McpClient) -> egui::ImageSource<'static> {
 /// Text on a plate of its own in the monospace face: a configuration to read, not to edit.
 fn snippet_plate(ui: &mut Ui, text: &str) {
     let t = Tokens::get(ui.ctx());
-    egui::Frame::new().fill(t.sunken).stroke(t.hairline()).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
+    crate::boxes::plate(&t).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.add(egui::Label::new(RichText::new(text).monospace().size(11.0).color(t.ink)).wrap());
+        ui.add(egui::Label::new(RichText::new(text).monospace().size(crate::settings_dialog::scaled(ui, 11.0)).color(t.ink)).wrap());
     });
 }
 
@@ -70,15 +70,16 @@ impl LauncherUi {
         }
         ui.add_space(24.0);
         ui.horizontal(|ui| {
-            ui.label(widgets::heading(tl!("MCP clients"), 15.0, t.ink));
+            ui.label(widgets::heading(tl!("MCP clients"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let help = tl!("Adds the Craft apps to that client. Restart the client afterwards.");
-                ui.add(egui::Label::new(RichText::new(help).size(12.0).color(t.muted)).truncate());
+                ui.add(egui::Label::new(RichText::new(help).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted)).truncate());
             });
         });
         ui.add_space(10.0);
         rows_card(ui, |ui| {
-            card_scroll(ui, "agent-apps", CLIENTS_SHOWN * CLIENT_ROW_H, |ui| {
+            let list_height = crate::settings_dialog::scaled(ui, CLIENTS_SHOWN * CLIENT_ROW_H);
+            card_scroll(ui, "agent-apps", list_height, |ui| {
                 let mut found = false;
                 for client in agents.clients.iter().filter(|c| c.installed || c.added) {
                     found = true;
@@ -117,7 +118,7 @@ impl LauncherUi {
     /// only for a client that is installed, while the gateway is there to add.
     fn client_row(&mut self, ui: &mut Ui, c: &McpClientState, can_add: bool) {
         let t = Tokens::get(ui.ctx());
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), CLIENT_ROW_H), egui::Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), crate::settings_dialog::scaled(ui, CLIENT_ROW_H)), egui::Sense::hover());
         let mut line = ui.new_child(egui::UiBuilder::new().id_salt(&c.name).max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
         line.add(egui::Image::new(logo(c.client)).fit_to_exact_size(vec2(28.0, 28.0)).tint(t.ink));
         line.add_space(12.0);
@@ -127,7 +128,7 @@ impl LauncherUi {
             ui.strong(&c.name);
             // A client that is listed is installed, or has our entry left from when it was.
             let (state, ink) = if c.added { (tl!("Added"), t.accent_ink) } else { (tl!("Installed"), t.muted) };
-            ui.label(RichText::new(state).size(12.0).color(ink));
+            ui.label(RichText::new(state).size(crate::settings_dialog::scaled(ui, 12.0)).color(ink));
         });
         line.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(8.0);

@@ -879,6 +879,17 @@ impl Host for DesktopHost {
     fn reset_app_icon(&mut self, app: &artcraft_launcher_core::CraftApp) -> Result<(), String> {
         custom_icons::reset(app)
     }
+    fn app_shortcuts_supported(&self) -> bool {
+        custom_icons::SHORTCUTS_SUPPORTED
+    }
+    fn sync_app_shortcut(
+        &mut self,
+        app: &artcraft_launcher_core::CraftApp,
+        location: Option<&str>,
+        on: bool,
+    ) -> Result<artcraft_launcher_ui_egui::ShortcutIcon, String> {
+        custom_icons::sync_shortcut(app, location.map(Path::new), on)
+    }
     fn pick_folder(&mut self, initial: Option<&str>) -> Option<String> {
         let mut dialog = rfd::FileDialog::new();
         if let Some(folder) = nearest_existing_folder(initial) {
@@ -933,6 +944,10 @@ impl Host for DesktopHost {
 
     fn clear_download_cache(&mut self) -> Result<(), String> {
         self.storage.clear_cache()
+    }
+
+    fn move_download_cache(&mut self, parent: Option<&str>) -> Result<(), String> {
+        self.storage.move_cache(parent.map(PathBuf::from))
     }
 
     fn open_storage_folder(&mut self, folder: artcraft_launcher_ui_egui::StorageFolder, apps_folder: Option<&str>) -> Result<(), String> {

@@ -58,7 +58,6 @@ impl FontsTab {
     fn sources_changed(&mut self) {
         self.sources.index = None;
         self.grid.reload_index();
-        self.reload_panel_index();
     }
 
     fn poll_sources(&mut self) {
