@@ -56,9 +56,10 @@ pub fn mentions(haystack: &[u8], needle: &str) -> bool {
 
 /// Whether the `.lnk` in `bytes` opens `exe`: it names the program file and its folder.
 pub fn points_at(bytes: &[u8], exe: &Path) -> bool {
-    let name = exe.file_name().and_then(|n| n.to_str());
-    let folder = exe.parent().and_then(Path::to_str);
-    matches!((name, folder), (Some(name), Some(folder)) if mentions(bytes, name) && mentions(bytes, folder))
+    // A shortcut stores a Windows path, so the split is on a Windows separator on every host:
+    // `Path` on Linux reads a whole `C:\...` path as one name with no folder.
+    let split = exe.to_str().and_then(|text| text.rsplit_once(['\\', '/']));
+    matches!(split, Some((folder, name)) if mentions(bytes, name) && mentions(bytes, folder))
 }
 
 /// Whether the `.lnk` in `bytes` can be written again without losing anything: a shell link that
