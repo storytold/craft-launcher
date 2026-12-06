@@ -1209,11 +1209,8 @@ impl LauncherUi {
         if menu {
             widgets::context_menu_popup(&open, !has_details, |ui| self.menu_items(ui, &entry, &status, true, true));
         }
-        let hover_time = if self.reduce_motion { 0.0 } else { ui.style().animation_time };
-        let hover = ui.ctx().animate_bool_with_time(ui.scope_id().with(("card-hover", id)), ui.rect_contains_pointer(rect), hover_time);
-        let border =
-            if focused { Stroke::new(2.0, t.accent_ink) } else { Stroke::new(1.0, t.hairline().color.lerp_to_gamma(t.card_hover_border, hover)) };
-        ui.painter().rect(rect, CornerRadius::ZERO, t.surface, border, egui::StrokeKind::Inside);
+        // The shared card surface: its edge lights on hover and takes the accent on focus.
+        crate::card_parts::surface(ui, rect, crate::card_parts::hover(ui, rect, ("card-hover", id)), focused);
         // The drag mark on the card's left edge, above the card's own click (Jeremy, 05/12).
         self.order_mark(ui, crate::card_order::card_mark_zone(rect), app.id, app.name);
         // No transfer edge on cards: the card's own progress bar already shows the transfer, and a
