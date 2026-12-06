@@ -2045,6 +2045,7 @@ impl LauncherUi {
             Primary::Download(_) => self.download_label(),
             Primary::Unavailable(label) => label.to_string(),
             Primary::Retry(label, _) | Primary::Update(label) => label,
+            Primary::OpenHosted(_) => tl!("Open").to_string(),
             Primary::Install | Primary::Open => tl!("Install").to_string(),
         };
         widgets::button_width(ui, &label, 80.0)
