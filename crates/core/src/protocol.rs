@@ -116,6 +116,12 @@ pub enum Command {
         client: McpClient,
         added: bool,
     },
+    /// Choose which installed apps agents can use: every one (`all`), or only `apps` (ids). The
+    /// gateway's app list is written again to match.
+    McpSetAccess {
+        all: bool,
+        apps: Vec<String>,
+    },
     /// Quit an MCP client and start it again, so it loads the entry just added.
     McpRestartClient {
         client: McpClient,
@@ -475,6 +481,26 @@ pub struct McpClientState {
     pub restartable: bool,
 }
 
+/// One installed app agents can work with, and whether the person lets them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct McpAppAccess {
+    pub id: String,
+    pub name: String,
+    pub allowed: bool,
+}
+
+/// Which installed apps agents can use: every one (`all`, with those installed later), or only
+/// the ones marked `allowed`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct McpAccess {
+    pub all: bool,
+    pub apps: Vec<McpAppAccess>,
+    /// Whether the choice can be changed here. It is `false` until the gateway checks the list on
+    /// each call: a gateway that is already running keeps the apps it started with, so a change
+    /// would not take an app away from it.
+    pub editable: bool,
+}
+
 /// AI agents and the Craft apps: the `craft-ai-mcp` gateway (found beside the launcher?), the
 /// switch, and the MCP clients.
 #[derive(Clone, Debug, PartialEq)]
@@ -484,8 +510,10 @@ pub struct McpAgents {
     pub flag_on: bool,
     pub gateway_found: bool,
     pub enabled: bool,
-    /// How many installed apps agents can reach (those with a CLI).
+    /// How many installed apps agents can reach (those with a CLI that the person allows).
     pub apps: usize,
+    /// The installed apps with a CLI, and the person's choice among them.
+    pub access: McpAccess,
     pub clients: Vec<McpClientState>,
     /// The gateway clients start, while agents are on: what Copy puts in a configuration.
     pub gateway: Option<String>,
@@ -493,7 +521,7 @@ pub struct McpAgents {
 
 impl Default for McpAgents {
     fn default() -> Self {
-        Self { flag_on: true, gateway_found: false, enabled: false, apps: 0, clients: Vec::new(), gateway: None }
+        Self { flag_on: true, gateway_found: false, enabled: false, apps: 0, clients: Vec::new(), gateway: None, access: McpAccess::default() }
     }
 }
 

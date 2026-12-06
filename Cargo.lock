@@ -360,6 +360,7 @@ version = "0.20.7"
 dependencies = [
  "artcraft-launcher-core",
  "craft-ai-agents",
+ "craft-ai-core",
  "craft-flags",
  "craft-nightly",
  "craft-update",
@@ -1185,6 +1186,16 @@ version = "0.1.0"
 source = "git+https://github.com/storytold/craft-ai-integrations?rev=0d76ea02a06299a5a6eee1993863fbcafe9c2cc3#0d76ea02a06299a5a6eee1993863fbcafe9c2cc3"
 dependencies = [
  "dirs 7.0.0",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "craft-ai-core"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-ai-integrations?rev=0d76ea02a06299a5a6eee1993863fbcafe9c2cc3#0d76ea02a06299a5a6eee1993863fbcafe9c2cc3"
+dependencies = [
+ "chrono",
  "serde",
  "serde_json",
 ]

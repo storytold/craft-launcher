@@ -1,15 +1,18 @@
-//! The Fonts page: Craft Font Manager's panel, and the download consent and
-//! preview settings the Settings dialog shows. Desktop only: the web build has no font store.
+//! The Fonts page: the launcher's own font grid, Craft Font Manager's panel as its table, and the
+//! download consent, preview settings and font sources the Settings dialog shows (the sources are
+//! drawn in `font_sources.rs`). Desktop only: the web build has no font store.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use crate::i18n::fmt;
 use crate::settings::FontSettings;
+use crate::settings_dialog::setting_row;
+use crate::settings_general::switch_row;
 use crate::theme::Tokens;
-use craft_font_manager::craft_font_catalog::Watch;
+use craft_font_manager::craft_font_catalog::{Watch, font_store_dir};
 use craft_font_manager::store::{Installer, NoStore, PREVIEW_SERVICE_ENV, PreviewServiceSource, SuiteStore};
-use craft_font_manager::{Catalog, FontSources, FontsPanel, FontsPanelSettings, FontsPanelView, Options, Preset};
+use craft_font_manager::{Catalog, FontsPanel, FontsPanelSettings, FontsPanelView, Options, Preset};
 
 fn to_panel(settings: &FontSettings) -> FontsPanelSettings {
     let preset = match settings.preset.as_str() {
@@ -63,6 +66,32 @@ struct PreviewField {
     read_at: f64,
 }
 
+/// The shared font store, for the card beside Settings > Fonts.
+#[derive(Clone)]
+pub(crate) struct StoreSummary {
+    pub families: usize,
+    /// The size of the installed families' files.
+    pub bytes: u64,
+    pub folder: Option<String>,
+}
+
+/// The shared font store's folder on this computer, for the shell to open it. `None` where there
+/// is no per-user folder.
+pub fn font_store_folder() -> Option<std::path::PathBuf> {
+    font_store_dir(Catalog::global().env())
+}
+
+/// The size of the files in one installed family's folder. Folders inside it are not followed:
+/// the store keeps a family's files flat.
+fn folder_bytes(folder: &std::path::Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(folder) else { return 0 };
+    entries.flatten().filter_map(|entry| entry.metadata().ok()).filter(|meta| meta.is_file()).map(|meta| meta.len()).sum()
+}
+
+fn preview_server_id(ui: &egui::Ui) -> egui::Id {
+    ui.make_persistent_id("font-preview-server")
+}
+
 pub(crate) struct FontsTab {
     pub grid: crate::font_grid::FontGrid,
     catalog: Arc<Catalog>,
@@ -78,6 +107,10 @@ pub(crate) struct FontsTab {
     watch: Option<Watch>,
     /// Whether the panel has been given the launcher's default filters.
     default_filters: bool,
+    /// "Font sources" in Settings.
+    sources: sources::State,
+    craft_only: Option<(Option<bool>, f64)>,
+    summary: Option<(StoreSummary, f64)>,
 }
 
 /// The launcher's defaults for the shared store: previews from the default server, and downloads
@@ -108,6 +141,9 @@ impl FontsTab {
             preview: None,
             watch: None,
             default_filters: false,
+            sources: Default::default(),
+            craft_only: None,
+            summary: None,
         }
     }
 
@@ -123,6 +159,9 @@ impl FontsTab {
             preview: None,
             watch: None,
             default_filters: false,
+            sources: Default::default(),
+            craft_only: None,
+            summary: None,
         }
     }
 
@@ -169,12 +208,13 @@ impl FontsTab {
         }
     }
 
-    /// The panel reads the preview settings again on its next frame.
+    /// The preview settings were saved: show what the store now holds. The panel reads the
+    /// preview settings again on its next frame.
     fn preview_settings_changed(&mut self, now: f64) {
+        self.preview = Some(self.read_preview_field(now));
         if let Some(panel) = self.panel.as_mut() {
             panel.reload_preview_settings();
         }
-        self.preview = Some(self.read_preview_field(now));
     }
 
     fn preview_error(&mut self, error: String) {
@@ -199,68 +239,107 @@ impl FontsTab {
         }
     }
 
-    /// The previews switch and the preview server field, for the Settings dialog. The address is
-    /// saved when the field loses focus or on Enter; both are read again from the store every
-    /// few seconds while the field isn't being edited.
-    pub(crate) fn preview_settings_ui(&mut self, ui: &mut egui::Ui) {
-        let t = Tokens::get(ui.ctx());
+    /// Reads the preview settings again from the store every few seconds, unless the server field
+    /// is being edited or shows why its address was refused.
+    fn fresh_preview(&mut self, ui: &egui::Ui) {
         let now = ui.input(|i| i.time);
-        let id = ui.make_persistent_id("font-preview-server");
-        let focused = ui.memory(|m| m.has_focus(id));
+        let focused = ui.memory(|m| m.has_focus(preview_server_id(ui)));
         let stale = self.preview.as_ref().is_none_or(|f| f.error.is_none() && !focused && !(0.0..CONSENT_RECHECK_SECS).contains(&(now - f.read_at)));
         if stale {
             self.preview = Some(self.read_preview_field(now));
         }
+    }
+
+    /// The previews switch, as a row of the Settings card.
+    pub(crate) fn previews_switch_row(&mut self, ui: &mut egui::Ui) {
+        self.fresh_preview(ui);
         let Some(field) = self.preview.as_mut() else { return };
         let mut enabled = field.enabled;
-        let toggled = ui.add(crate::toggle::Toggle::new(&mut enabled, tl!("Show font previews"))).changed();
+        let help = tl!("Fonts you haven't installed show a preview from the font server.");
+        if !switch_row(ui, &mut enabled, tl!("Show font previews"), help).changed() {
+            return;
+        }
+        match self.installer.set_previews_enabled(enabled) {
+            // Only the switch changed: a refused address typed meanwhile stays, with its error.
+            Ok(()) => {
+                field.enabled = enabled;
+                if let Some(panel) = self.panel.as_mut() {
+                    panel.reload_preview_settings();
+                }
+            }
+            Err(e) => self.preview_error(fmt(tl!("Couldn't change the font previews setting: {e}"), &[("e", &e.to_string())])),
+        }
+    }
+
+    /// The preview server field, as a row of the Settings card. The address is saved when the
+    /// field loses focus or on Enter. Why it was refused, or that the environment sets it, is
+    /// under the row.
+    pub(crate) fn preview_server_row(&mut self, ui: &mut egui::Ui) {
+        let t = Tokens::get(ui.ctx());
+        let now = ui.input(|i| i.time);
+        let id = preview_server_id(ui);
+        self.fresh_preview(ui);
+        let Some(field) = self.preview.as_mut() else { return };
         let from_env = field.source == PreviewServiceSource::Env;
+        let mut lost_focus = false;
+        let help = tl!("Empty uses the default server. Installs try it first.");
+        setting_row(ui, tl!("Font preview server"), help, |ui, label| {
+            let width = ui.available_width().min(340.0);
+            let edit = egui::TextEdit::singleline(&mut field.text).id(id).hint_text(tl!("Default")).desired_width(width);
+            let response = ui.add_enabled(!from_env, edit).labelled_by(label).on_hover_text(DEFAULT_PREVIEW_SERVICE);
+            if response.changed() {
+                field.error = None;
+            }
+            lost_focus = response.lost_focus();
+        });
         let small = |ui: &mut egui::Ui, text: &str, color: egui::Color32| {
             ui.add(egui::Label::new(egui::RichText::new(text).size(12.0).color(color)).wrap());
+            ui.add_space(10.0);
         };
-        // The server address is for people who host their own: collapsed, and held open while the
-        // address is refused or fixed by the environment so the reason stays visible.
-        let force_open = (field.error.is_some() || from_env).then_some(true);
-        let response = egui::CollapsingHeader::new(tl!("Advanced"))
-            .id_salt("font-preview-advanced")
-            .open(force_open)
-            .show(ui, |ui| {
-                let label = ui.label(tl!("Font preview server"));
-                let edit = egui::TextEdit::singleline(&mut field.text).id(id).hint_text(DEFAULT_PREVIEW_SERVICE).desired_width(f32::INFINITY);
-                let response = ui.add_enabled(!from_env, edit).labelled_by(label.id);
-                if response.changed() {
-                    field.error = None;
-                }
-                if let Some(error) = &field.error {
-                    small(ui, error, t.bad);
-                }
-                if from_env {
-                    small(ui, &fmt(tl!("Set by {name} in the environment."), &[("name", PREVIEW_SERVICE_ENV)]), t.muted);
-                }
-                small(
-                    ui,
-                    tl!(
-                        "Fonts you haven't installed show their previews from this server, and installs try it first. Empty uses the default server."
-                    ),
-                    t.muted,
-                );
-                response
-            })
-            .body_returned;
-        if toggled {
-            match self.installer.set_previews_enabled(enabled) {
-                // Only the switch changed: a refused address typed meanwhile stays, with its error.
-                Ok(()) => {
-                    field.enabled = enabled;
-                    if let Some(panel) = self.panel.as_mut() {
-                        panel.reload_preview_settings();
-                    }
-                }
-                Err(e) => self.preview_error(fmt(tl!("Couldn't change the font previews setting: {e}"), &[("e", &e.to_string())])),
+        if let Some(error) = &field.error {
+            small(ui, error, t.bad);
+        }
+        if from_env {
+            small(ui, &fmt(tl!("Set by {name} in the environment."), &[("name", PREVIEW_SERVICE_ENV)]), t.muted);
+        }
+        if lost_focus {
+            self.apply_preview_server(now);
+        }
+    }
+
+    /// Whether a new font stays in the Craft apps only; `None` where fonts can't be copied into
+    /// the system's font folder, so there is nothing to choose. Read at most every few seconds.
+    pub(crate) fn craft_apps_only(&mut self, now: f64) -> Option<bool> {
+        match self.craft_only {
+            Some((only, at)) if (0.0..CONSENT_RECHECK_SECS).contains(&(now - at)) => only,
+            _ => {
+                let only = self.installer.available_to_all_supported().then(|| self.installer.craft_apps_only());
+                self.craft_only = Some((only, now));
+                only
             }
         }
-        if response.is_some_and(|r| r.lost_focus()) {
-            self.apply_preview_server(now);
+    }
+
+    /// Saves [`Self::craft_apps_only`]. Fonts already installed keep their own choice.
+    pub(crate) fn set_craft_apps_only(&mut self, only: bool) -> Result<(), String> {
+        self.craft_only = None;
+        self.installer.set_craft_apps_only(only).map_err(|e| e.to_string())
+    }
+
+    /// What the shared store holds, measured at most every few seconds.
+    pub(crate) fn store_summary(&mut self, now: f64) -> StoreSummary {
+        match &self.summary {
+            Some((summary, at)) if (0.0..CONSENT_RECHECK_SECS).contains(&(now - at)) => summary.clone(),
+            _ => {
+                let families = self.installer.store_families();
+                let summary = StoreSummary {
+                    families: families.len(),
+                    bytes: families.iter().flat_map(|(_, folders)| folders).map(|folder| folder_bytes(folder)).sum(),
+                    folder: font_store_dir(self.catalog.env()).map(|dir| dir.to_string_lossy().into_owned()),
+                };
+                self.summary = Some((summary.clone(), now));
+                summary
+            }
         }
     }
 
@@ -333,9 +412,11 @@ impl FontsTab {
         }
     }
 
-    /// The font sources, for the Settings dialog.
-    pub(crate) fn sources_ui(&mut self, ui: &mut egui::Ui, host: &craft_host::Host, settings: &FontSettings) {
-        FontSources::new(self.panel_mut(host, settings)).show(ui);
+    /// The table reads the font indexes again once it is built: the user's sources changed.
+    fn reload_panel_index(&mut self) {
+        if let Some(panel) = self.panel.as_mut() {
+            panel.set_index(self.installer.indexes().map_err(|e| e.to_string()));
+        }
     }
 
     /// The panel, once the page has shown.
@@ -343,6 +424,9 @@ impl FontsTab {
         self.panel.as_ref()
     }
 }
+
+#[path = "font_sources.rs"]
+mod sources;
 
 #[cfg(test)]
 mod tests {

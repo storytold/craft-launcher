@@ -12,9 +12,11 @@ mod hiding;
 mod logging;
 mod mock;
 mod motion;
+mod runtime_info;
 mod settings_file;
 #[cfg(target_os = "macos")]
 mod spaces;
+mod storage_info;
 #[cfg(target_os = "linux")]
 mod system_theme;
 mod tray;
@@ -822,6 +824,11 @@ struct DesktopHost {
     /// Settings asks once per app's package, and the macOS answer probes the disk. There are
     /// only a handful of distinct questions (format and architecture).
     default_folders: Vec<DefaultFolderAnswer>,
+    /// The folders Settings › General shows, worked out once: Settings asks on every frame.
+    runtime: Option<artcraft_launcher_ui_egui::Runtime>,
+    storage: storage_info::StorageInfo,
+    /// The saved AI connections and when they were read: Settings asks on every frame.
+    ai_connections: Option<(std::time::Instant, artcraft_launcher_core::ai_connections::AiConnections)>,
 }
 
 impl Host for DesktopHost {
@@ -899,6 +906,39 @@ impl Host for DesktopHost {
         artcraft_launcher_native::process::discord_url()
     }
 
+    fn runtime(&self) -> Option<artcraft_launcher_ui_egui::Runtime> {
+        self.runtime.clone()
+    }
+
+    fn open_runtime_folder(&mut self, folder: artcraft_launcher_ui_egui::RuntimeFolder) -> Result<(), String> {
+        runtime_info::open(folder)
+    }
+
+    fn export_settings(&mut self) -> Result<bool, String> {
+        let settings = settings_file::path(APP_ID).ok_or("the settings file is unavailable")?;
+        runtime_info::export_settings(&settings)
+    }
+
+    fn storage(&mut self, apps: &[(String, String)], apps_folder: Option<&str>) -> Option<artcraft_launcher_ui_egui::Storage> {
+        self.storage.snapshot(apps, apps_folder)
+    }
+
+    fn ai_connections(&mut self) -> Option<artcraft_launcher_core::ai_connections::AiConnections> {
+        // The store is a small file; it is read again at most every two seconds.
+        if self.ai_connections.as_ref().is_none_or(|(read, _)| read.elapsed() > Duration::from_secs(2)) {
+            self.ai_connections = Some((std::time::Instant::now(), artcraft_launcher_native::ai_connections::read()));
+        }
+        self.ai_connections.as_ref().map(|(_, connections)| connections.clone())
+    }
+
+    fn clear_download_cache(&mut self) -> Result<(), String> {
+        self.storage.clear_cache()
+    }
+
+    fn open_storage_folder(&mut self, folder: artcraft_launcher_ui_egui::StorageFolder, apps_folder: Option<&str>) -> Result<(), String> {
+        storage_info::open(folder, apps_folder)
+    }
+
     fn quit(&mut self) {
         self.quit = true;
     }
@@ -940,7 +980,14 @@ impl Launcher {
             system_theme: system_theme::Monitor::default(),
             ui: LauncherUi::new(&windowless, backend, Settings::default()),
             tray: None,
-            host: DesktopHost { tray: false, quit: false, default_folders: Vec::new() },
+            host: DesktopHost {
+                tray: false,
+                quit: false,
+                default_folders: Vec::new(),
+                runtime: runtime_info::runtime(),
+                storage: storage_info::StorageInfo::default(),
+                ai_connections: None,
+            },
             starts,
             windowless,
             run_again,

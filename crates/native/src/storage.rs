@@ -1,0 +1,179 @@
+//! The numbers Settings > Storage shows: how much room a folder takes, how much a disk has left,
+//! and which folder counts as "the app" for an installed copy.
+//!
+//! Invariants: nothing here follows a link (a junction inside an app folder must not pull another
+//! disk into the count), and a walk stops at [`MAX_ENTRIES`], so a wrong folder cannot stall the
+//! launcher. Sizes are what the files hold, not what the disk allocates for them.
+
+use std::path::{Path, PathBuf};
+
+/// A walk gives up after this many files and folders. An app has a few thousand.
+const MAX_ENTRIES: usize = 400_000;
+
+/// How this system lays out an installed app, for [`measured_path`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layout {
+    /// Each app has its own folder, and the recorded location is the program inside it.
+    Windows,
+    /// The app is a bundle (`Name.app`), and the recorded location is the bundle or inside it.
+    MacOs,
+    /// The recorded location is one file (an AppImage), or a program a package put among others.
+    Other,
+}
+
+/// The layout of the system the launcher runs on.
+pub const LAYOUT: Layout = if cfg!(windows) {
+    Layout::Windows
+} else if cfg!(target_os = "macos") {
+    Layout::MacOs
+} else {
+    Layout::Other
+};
+
+/// The file or folder whose size stands for the app installed at `location`. `own_apps` is where
+/// the launcher unpacks apps itself (`Paths::apps`): a location in there counts its whole folder.
+// shortcut: on Linux a package's files outside the program (in /usr/share) are not counted;
+// ask the package manager for the installed size if that number is ever wanted.
+pub fn measured_path(location: &Path, layout: Layout, own_apps: &Path) -> PathBuf {
+    if let Ok(inside) = location.strip_prefix(own_apps)
+        && let Some(app) = inside.components().next()
+    {
+        return own_apps.join(app);
+    }
+    match layout {
+        // A program straight in a drive's root or in a folder of many apps has no folder of its own.
+        Layout::Windows => match location.parent() {
+            Some(folder) if folder.parent().is_some_and(|above| above.parent().is_some()) => folder.to_path_buf(),
+            _ => location.to_path_buf(),
+        },
+        Layout::MacOs => location.ancestors().find(|path| path.extension().is_some_and(|e| e == "app")).unwrap_or(location).to_path_buf(),
+        Layout::Other => location.to_path_buf(),
+    }
+}
+
+/// The bytes held by the file at `path`, or by every file under the folder at `path`.
+pub fn tree_size(path: &Path) -> u64 {
+    let mut total = 0;
+    let mut pending = vec![path.to_path_buf()];
+    let mut seen = 0usize;
+    while let Some(next) = pending.pop() {
+        let Ok(meta) = std::fs::symlink_metadata(&next) else { continue };
+        seen += 1;
+        if seen > MAX_ENTRIES {
+            break;
+        }
+        if meta.is_file() {
+            total += meta.len();
+        } else if meta.is_dir() {
+            pending.extend(std::fs::read_dir(&next).into_iter().flatten().flatten().map(|entry| entry.path()));
+        }
+    }
+    total
+}
+
+/// The nearest folder at or above `path` that exists: a disk is asked about a folder on it, and
+/// an install folder may not have been made yet.
+pub fn existing_folder(path: &Path) -> Option<&Path> {
+    path.ancestors().find(|folder| folder.is_dir())
+}
+
+/// The room left for this account on the disk that holds `path`, and the disk's size, in bytes.
+pub fn disk_space(path: &Path) -> Option<(u64, u64)> {
+    let folder = existing_folder(path)?;
+    #[cfg(windows)]
+    {
+        let (mut free, mut total) = (0u64, 0u64);
+        winsafe::GetDiskFreeSpaceEx(folder.to_str(), Some(&mut free), Some(&mut total), None).ok()?;
+        Some((free, total))
+    }
+    #[cfg(unix)]
+    {
+        let stat = rustix::fs::statvfs(folder).ok()?;
+        Some((stat.f_bavail.saturating_mul(stat.f_frsize), stat.f_blocks.saturating_mul(stat.f_frsize)))
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = folder;
+        None
+    }
+}
+
+/// Removes the downloads the launcher is not writing right now: paused and unfinished files, and
+/// finished ones kept after an install that failed. Files touched in the last minute stay, as in
+/// the launcher's own clean-up, so a running download is never cut.
+///
+/// An error says how many files could not be removed, or that the folder could not be read, so
+/// the caller does not report a cache that is still there as cleared.
+pub fn clear_downloads(downloads: &Path) -> Result<(), String> {
+    match crate::http::try_clean_downloads(downloads, std::time::Duration::ZERO, std::time::Duration::ZERO) {
+        Ok(0) => Ok(()),
+        Ok(refused) => Err(format!("{refused} files could not be removed")),
+        Err(why) => Err(format!("{} could not be read: {why}", downloads.display())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_measured_path_is_the_apps_own_folder_never_a_shared_one() {
+        let own = Path::new("data").join("apps");
+        // A root this platform parses as one, so the test means the same on every runner.
+        let root = Path::new(if cfg!(windows) { "C:\\" } else { "/" });
+        let windows = root.join("Program Files").join("ArtCraft").join("PhotoCraft");
+        assert_eq!(measured_path(&windows.join("photocraft.exe"), Layout::Windows, &own), windows);
+        let loose = root.join("Tools").join("photocraft.exe");
+        assert_eq!(measured_path(&loose, Layout::Windows, &own), loose, "a folder straight under the root is shared");
+
+        let bundle = Path::new("/Applications").join("PhotoCraft.app");
+        assert_eq!(measured_path(&bundle.join("Contents").join("MacOS").join("photocraft"), Layout::MacOs, &own), bundle);
+        let packaged = Path::new("/usr").join("bin").join("photocraft");
+        assert_eq!(measured_path(&packaged, Layout::Other, &own), packaged, "never all of /usr/bin");
+        assert_eq!(measured_path(&own.join("wordcraft").join("bin").join("wordcraft"), Layout::Other, &own), own.join("wordcraft"));
+    }
+
+    #[test]
+    fn a_tree_is_the_sum_of_its_files_and_a_file_is_itself() {
+        let root = tempfile::tempdir().unwrap();
+        let deep = root.path().join("a").join("b");
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(root.path().join("one"), [0u8; 10]).unwrap();
+        std::fs::write(deep.join("two"), [0u8; 32]).unwrap();
+        assert_eq!(tree_size(root.path()), 42);
+        assert_eq!(tree_size(&deep.join("two")), 32);
+        assert_eq!(tree_size(&root.path().join("missing")), 0);
+    }
+
+    #[test]
+    fn a_disk_is_asked_through_the_nearest_folder_that_exists() {
+        let root = tempfile::tempdir().unwrap();
+        let not_yet = root.path().join("Apps").join("ArtCraft");
+        assert_eq!(existing_folder(&not_yet), Some(root.path()));
+        let (free, total) = disk_space(&not_yet).unwrap();
+        assert!(total > 0 && free <= total);
+    }
+
+    #[test]
+    fn clearing_keeps_a_download_that_is_being_written() {
+        let root = tempfile::tempdir().unwrap();
+        let (old, fresh) = (root.path().join("old.msi"), root.path().join("fresh.msi.10.part"));
+        std::fs::write(&old, b"x").unwrap();
+        std::fs::write(&fresh, b"x").unwrap();
+        let earlier = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        std::fs::File::options().write(true).open(&old).unwrap().set_modified(earlier).unwrap();
+        assert!(clear_downloads(root.path()).is_ok());
+        assert!(!old.exists() && fresh.exists());
+    }
+
+    /// Clear cache must not say "cleared" about a folder it could not look into.
+    #[test]
+    fn a_folder_that_cannot_be_read_is_an_error_and_a_missing_one_is_not() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(clear_downloads(&root.path().join("never-made")).is_ok());
+        // A file where the folder should be: reading it as a folder fails on every platform.
+        let blocked = root.path().join("downloads");
+        std::fs::write(&blocked, b"x").unwrap();
+        assert!(clear_downloads(&blocked).is_err());
+    }
+}

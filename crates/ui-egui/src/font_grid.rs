@@ -148,6 +148,14 @@ impl FontGrid {
         self.fixture = true;
     }
 
+    /// Reads the font indexes again on the next frame the page shows: the user's sources changed.
+    pub(crate) fn reload_index(&mut self) {
+        if !self.fixture {
+            self.initialized = false;
+            self.installed_generation = None;
+        }
+    }
+
     fn refresh(&mut self, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>) {
         if self.fixture {
             return;

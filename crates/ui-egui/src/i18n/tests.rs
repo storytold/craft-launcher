@@ -150,13 +150,14 @@ fn complete_catalogs_cover_every_ui_literal() {
         include_str!("../nightly.rs"),
         include_str!("../settings.rs"),
         include_str!("../settings_dialog.rs"),
+        include_str!("../settings_general.rs"),
         include_str!("../version_menu.rs"),
         include_str!("../views.rs"),
         include_str!("../widgets.rs"),
         // The desktop shell's tray menu and tooltip.
         include_str!("../../../../apps/artcraft-launcher/src/tray.rs"),
     ];
-    let mut keys = BTreeSet::from([crate::nightly::NIGHTLY_INTRO_TEMPLATE, crate::nightly::NIGHTLY_INTRO_WARNING]);
+    let mut keys = BTreeSet::new();
     for source in sources {
         // `t("…")` calls, not `fmt(`, `.get(` and the like.
         for (i, _) in source.match_indices("t(\"") {
@@ -648,8 +649,8 @@ fn language_labels_come_from_the_registry() {
     assert_eq!(Settings::language_label(Lang::JA.code(), Some(Lang::JA)), "Japanese (日本語)");
     assert_eq!(Settings::language_label(Lang::KA.code(), None), "Georgian");
     assert_eq!(Settings::language_label(Lang::KA.code(), Some(Lang::KA)), "Georgian (ქართული)");
-    assert_eq!(Settings::language_label(Settings::LANGUAGE_AUTO, None), "Auto");
-    assert_eq!(Settings::language_label("xx", None), "Auto");
+    assert_eq!(Settings::language_label(Settings::LANGUAGE_AUTO, None), "Automatic");
+    assert_eq!(Settings::language_label("xx", None), "Automatic");
 }
 
 // The parser.
