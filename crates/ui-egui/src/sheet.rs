@@ -80,25 +80,26 @@ pub(crate) fn accent_scroll(ui: &mut Ui, t: &Tokens, bar: Color32) -> egui::Visu
     page
 }
 
-/// Two columns of equal width a `gap` apart when `wide`; otherwise `left` then `right`, stacked.
-pub(crate) fn columns(ui: &mut Ui, wide: bool, gap: f32, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut Ui)) {
-    if !wide {
-        left(ui);
-        right(ui);
-        return;
+/// The details card's scroll bar, from Jeremy's mockup (03/12): a 3 px grey handle 5 px in from
+/// the card's border, with no track. Returns the visuals to put back inside the scroll area's
+/// contents, as [`accent_scroll`] does.
+pub(crate) fn quiet_scroll(ui: &mut Ui, t: &Tokens) -> egui::Visuals {
+    let scroll = &mut ui.spacing_mut().scroll;
+    *scroll = egui::style::ScrollStyle::solid();
+    scroll.bar_width = 3.0;
+    scroll.bar_inner_margin = 4.0;
+    scroll.bar_outer_margin = 5.0;
+    scroll.handle_min_length = 32.0;
+    let page = ui.visuals().clone();
+    let v = ui.visuals_mut();
+    v.extreme_bg_color = Color32::TRANSPARENT;
+    v.widgets.inactive.bg_fill = t.muted;
+    v.widgets.hovered.bg_fill = t.muted;
+    v.widgets.active.bg_fill = t.muted;
+    for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active] {
+        w.corner_radius = egui::CornerRadius::ZERO;
     }
-    let w = ((ui.available_width() - gap) / 2.0).floor();
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = gap;
-        ui.vertical(|ui| {
-            ui.set_width(w);
-            left(ui);
-        });
-        ui.vertical(|ui| {
-            ui.set_width(w);
-            right(ui);
-        });
-    });
+    page
 }
 
 /// A titled box: a hairline frame with a small caps heading, for one group of settings.

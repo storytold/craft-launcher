@@ -9,32 +9,31 @@ use std::sync::Arc;
 use artcraft_launcher_core::details::AppDetails;
 use artcraft_launcher_core::platform::pick_asset;
 use artcraft_launcher_core::protocol::Command;
-use artcraft_launcher_core::status::AppStatus;
-use egui::{Color32, CornerRadius, Id, Margin, Order, Rect, RichText, Sense, Stroke, Ui, emath::easing, pos2, vec2};
+use egui::{CornerRadius, Id, Margin, Order, Rect, RichText, Sense, Stroke, Ui, emath::easing, pos2, vec2};
 
 use crate::app::LauncherUi;
 use crate::i18n::{current, tr_ctx};
 use crate::model::AppEntry;
-use crate::theme::{self, Tokens, rgb};
+use crate::theme::{self, Tokens};
 use crate::views::date_text;
 use crate::widgets::{self, Glyph, Kind};
 
 /// Screenshots are 8:5.
-const SHOT_ASPECT: f32 = 0.625;
+pub(crate) const SHOT_ASPECT: f32 = 0.625;
 const PAD: f32 = theme::PAD;
-/// As tall as the name, headline, "Like …" and version lines beside it, so the icon fills the row.
-const ICON: f32 = 76.0;
+/// The room between the header's rule and the tabs.
+const TABS_TOP: i8 = 12;
 /// The previous / next buttons over a picture.
 const ARROW: f32 = 36.0;
 const SLIDE_SECS: f32 = 0.22;
-/// The width of the main button and its menu in the page's top, when the page is wide.
-const ACTION_W: f32 = 300.0;
 const PLATFORM_ICON_SIZE: f32 = 18.0;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DetailTab {
     #[default]
     Overview,
+    /// The app's pictures. Offered only when the app has some.
+    Gallery,
     Notes,
     Manage,
 }
@@ -101,7 +100,7 @@ impl LauncherUi {
     }
 
     /// Why the picture couldn't be had, if that is what happened to it.
-    fn failure(&self, app: &str, key: &str) -> Option<String> {
+    pub(crate) fn failure(&self, app: &str, key: &str) -> Option<String> {
         match self.pictures.get(&(app.to_string(), key.to_string())) {
             Some(Picture::Failed(why)) => Some(why.clone()),
             _ => None,
@@ -109,7 +108,7 @@ impl LauncherUi {
     }
 
     /// The picture to draw, once it has arrived.
-    fn picture_source(&self, app: &str, key: &str) -> Option<egui::ImageSource<'static>> {
+    pub(crate) fn picture_source(&self, app: &str, key: &str) -> Option<egui::ImageSource<'static>> {
         match self.pictures.get(&(app.to_string(), key.to_string())) {
             Some(Picture::Ready(bytes)) => Some(egui::ImageSource::Bytes {
                 uri: format!("bytes://screenshots/{app}/{key}.jpg").into(),
@@ -122,6 +121,7 @@ impl LauncherUi {
     /// Draws the drawer for `self.detail`, sliding in and out. Call it every frame, after the
     /// main panels, so it covers them.
     pub(crate) fn details_drawer(&mut self, ctx: &egui::Context) {
+        self.revert_left_preview();
         if let Some(id) = &self.detail
             && self.detail_shown.as_ref() != Some(id)
         {
@@ -159,8 +159,10 @@ impl LauncherUi {
         let t = Tokens::get(ctx);
         // Keep both the page and its hit-blocking backdrop below the launcher header.
         let area = crate::sheet::content_rect(ctx);
-        let width = (area.width() - 32.0).clamp(320.0, 960.0).min(area.width());
-        let height = (area.height() - 16.0).clamp(1.0, 712.0);
+        // One size on every tab, so the card never changes shape under the pointer: large enough
+        // for the pictures, short of filling the window.
+        let width = (area.width() - 32.0).clamp(320.0, 1120.0).min(area.width());
+        let height = (area.height() - 16.0).clamp(1.0, 800.0);
         let panel = Rect::from_center_size(area.center() + vec2(0.0, (1.0 - k) * 24.0), vec2(width, height));
         self.details_scrim(ctx, area, k, &t);
         self.details_page(ctx, details, &id, panel, k, &t);
@@ -197,7 +199,7 @@ impl LauncherUi {
                 ui.scope_builder(egui::UiBuilder::new().max_rect(interior), |ui| {
                     ui.set_clip_rect(clip);
                     // One scroll position per app, so the next app opens at its top.
-                    let page_visuals = crate::sheet::accent_scroll(ui, t, t.app_ink(entry.app));
+                    let page_visuals = crate::sheet::quiet_scroll(ui, t);
                     // Anchor the track to the drawer edge even when a child needs extra width.
                     // Reserve a gutter so the track never paints over the controls.
                     let scroll = &mut ui.spacing_mut().scroll;
@@ -206,63 +208,73 @@ impl LauncherUi {
                     scroll.floating_allocated_width = scroll.bar_width + scroll.bar_inner_margin;
                     scroll.dormant_handle_opacity = 1.0;
                     scroll.active_handle_opacity = 1.0;
-                    scroll.dormant_background_opacity = 1.0;
-                    scroll.active_background_opacity = 1.0;
-                    scroll.interact_background_opacity = 1.0;
+                    // No track behind the handle (the mockup shows the handle alone).
+                    scroll.dormant_background_opacity = 0.0;
+                    scroll.active_background_opacity = 0.0;
+                    scroll.interact_background_opacity = 0.0;
+                    let gutter = scroll.floating_allocated_width;
+                    // Wide and tall: the header stays at the top and folds as the page scrolls
+                    // under it (details_collapse.rs). Otherwise it scrolls away with the page.
                     let fixed = wide && interior.height() >= 480.0;
                     let scroll_id = ("details-scroll", id, self.detail_tab as u8);
-                    let state = egui::scroll_area::State::load(ctx, ui.make_persistent_id(scroll_id));
-                    let compact = fixed && state.is_some_and(|s| s.clamped_offset().y > 32.0);
-                    if fixed {
-                        if compact {
-                            egui::Frame::new().inner_margin(16).show(ui, |ui| {
-                                ui.set_min_height(if entry.job.is_some() { 80.0 } else { 40.0 });
-                                ui.horizontal(|ui| {
-                                    widgets::wordmark(ui, entry.app, 18.0);
-                                    self.hero_top_row(ui, (previous.as_deref(), next.as_deref()), t);
-                                });
-                                if entry.job.is_some() {
-                                    ui.horizontal(|ui| {
-                                        self.actions_in(
-                                            ui,
-                                            &entry,
-                                            &entry.status(self.platform, self.caps.manage_apps),
-                                            ui.available_width(),
-                                            crate::views::Place::Details,
-                                        )
-                                    });
-                                }
-                            });
-                        } else {
-                            self.details_hero(ui, &entry, details, t, (previous.as_deref(), next.as_deref()), wide);
-                        }
-                    }
-                    let footer = if fixed { 72.0 } else { 0.0 };
+                    // The id the scroll area files its state under: `id_salt` wraps the salt in an
+                    // `IdSalt`, so loading by the bare tuple found nothing and the header never folded.
+                    let state = egui::scroll_area::State::load(ctx, ui.make_persistent_id(egui::IdSalt::new(scroll_id)));
+                    let offset = state.map_or(0.0, |s| s.clamped_offset().y);
+                    let top = ui.cursor().top();
+                    // Clear of the scroll bar, which the header is drawn over.
+                    let header = Rect::from_min_size(pos2(interior.left(), top), vec2((interior.width() - gutter).max(1.0), 0.0));
+                    let fold = fixed.then(|| crate::details_collapse::Fold::new(ui, header, offset, &entry, self.caps.manage_apps));
+                    let footer = if fixed { crate::details_wide::FOOTER_H } else { 0.0 };
+                    // The scroll area starts at the card's top in both layouts, so its bar runs
+                    // from just under the top border.
                     egui::ScrollArea::vertical()
                         .id_salt(scroll_id)
                         .max_width(interior.width())
-                        .max_height((interior.bottom() - ui.cursor().top() - footer).max(1.0))
+                        .max_height((interior.bottom() - top - footer).max(1.0))
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             *ui.visuals_mut() = page_visuals;
                             ui.set_width(ui.available_width());
                             ui.spacing_mut().item_spacing.y = 8.0;
-                            if !fixed {
+                            if let Some(fold) = &fold {
+                                // Under the header the page neither shows nor takes the pointer.
+                                let mut clip = ui.clip_rect();
+                                clip.min.y = clip.min.y.max(top + fold.height);
+                                ui.set_clip_rect(clip);
+                                ui.add_space(fold.full);
+                            } else {
                                 self.details_hero(ui, &entry, details, t, (previous.as_deref(), next.as_deref()), wide);
                             }
-                            egui::Frame::new().inner_margin(Margin::same(PAD as i8)).show(ui, |ui| {
+                            // Less room above the tabs than at the sides: the header's rule is right above.
+                            egui::Frame::new().inner_margin(Margin { top: TABS_TOP, ..Margin::same(PAD as i8) }).show(ui, |ui| {
                                 use DetailTab::*;
-                                let tabs = [(Overview, tl!("Overview")), (Notes, tl!("Release notes")), (Manage, tl!("Manage"))];
+                                // The pictures have a tab of their own beside Overview, so the Overview
+                                // reads without scrolling past them. An app with none has no such tab.
+                                let has_pictures = !details.shots.is_empty();
+                                if self.detail_tab == Gallery && !has_pictures {
+                                    self.detail_tab = Overview;
+                                }
+                                let mut tabs = vec![(Overview, tl!("Overview"), 104.0)];
+                                if has_pictures {
+                                    tabs.push((Gallery, tl!("Gallery"), 93.0));
+                                }
+                                tabs.extend([(Notes, tl!("Release notes"), 133.0), (Manage, tl!("Manage"), 93.0)]);
+                                let sizes: Vec<_> = tabs.iter().map(|&(_, _, width)| vec2(width, 34.0)).collect();
+                                let tabs: Vec<_> =
+                                    tabs.into_iter().map(|(tab, label, _)| (tab, widgets::Cell { label, tip: label, count: None })).collect();
                                 ui.horizontal_wrapped(|ui| {
-                                    widgets::cells(
-                                        ui,
-                                        &mut self.detail_tab,
-                                        &tabs.map(|(tab, label)| (tab, widgets::Cell { label, tip: label, count: None })),
-                                    );
+                                    if crate::details_wide::mockup_layout(ui.ctx()) {
+                                        // The mockup marks the chosen tab by its lighter fill alone.
+                                        widgets::cells_filled(ui, &mut self.detail_tab, &tabs, &sizes);
+                                    } else {
+                                        widgets::cells(ui, &mut self.detail_tab, &tabs);
+                                    }
                                 });
                                 ui.add_space(16.0);
                                 match self.detail_tab {
                                     Overview => self.details_body(ui, &entry, details, wide, t),
+                                    Gallery => self.gallery(ui, details, t),
                                     Notes => self.detail_release_history(ui, &entry),
                                     Manage => self.detail_management(ui, &entry),
                                 }
@@ -271,8 +283,14 @@ impl LauncherUi {
                                 }
                             });
                         });
-                    if fixed {
+                    if fixed && crate::details_wide::mockup_layout(ctx) {
+                        self.details_footer(ui, entry.app, t);
+                    } else if fixed {
                         egui::Frame::new().inner_margin(Margin::symmetric(24, 12)).show(ui, |ui| link_buttons(ui, entry.app));
+                    }
+                    if let Some(fold) = &fold {
+                        // Drawn after the page, so it lies above it.
+                        self.folding_header(ui, fold, &entry, details, (previous.as_deref(), next.as_deref()), t);
                     }
                 });
             });
@@ -289,10 +307,14 @@ impl LauncherUi {
             }
             _ => entry.release().map(std::slice::from_ref).unwrap_or_default(),
         };
-        if releases.is_empty() {
+        // An app whose nightlies install separately (the Nightly page) lists only its own
+        // releases here, as its version dropdown does: the published list holds both.
+        let separate = entry.app.has_separate_nightly_channel();
+        let shown: Vec<_> = releases.iter().filter(|r| !(separate && artcraft_launcher_core::release::separate_channel_nightly(r))).collect();
+        if shown.is_empty() {
             ui.label(tl!("No release published yet"));
         }
-        for release in releases {
+        for release in shown {
             ui.heading(&release.tag);
             if let Some(at) = release.published_at {
                 ui.label(date_text(at));
@@ -302,81 +324,21 @@ impl LauncherUi {
         }
     }
 
-    fn detail_management(&mut self, ui: &mut Ui, entry: &AppEntry) {
-        let id = entry.app.id;
-        if widgets::button(ui, tl!("Choose version"), Kind::Secondary, 0.0).clicked() {
-            self.open_versions(id);
-        }
-        if let Some(install) = &entry.installed {
-            ui.label(&install.location);
-            if self.caps.manage_apps {
-                let status = entry.status(self.platform, true);
-                self.menu_open(ui, id);
-                self.menu_installed(ui, entry, &status, self.caps.reveal_label);
-            }
-        }
-    }
-
-    /// The page below the hero: the story, pictures, features and release facts, in two columns
-    /// when the card is wide (release facts under both when there are pictures to make columns)
-    /// and stacked when it isn't.
+    /// The Overview tab: the story, features and release facts, in two columns when the card is
+    /// wide and stacked when it isn't. The pictures are on the Gallery tab.
     fn details_body(&mut self, ui: &mut Ui, entry: &AppEntry, details: &AppDetails, wide: bool, t: &Tokens) {
         ui.set_width(ui.available_width());
-        if wide && ui.ctx().content_rect().width() >= 1200.0 {
-            let width = ui.available_width();
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 24.0;
-                ui.vertical(|ui| {
-                    ui.set_width((width * 0.62).floor());
-                    ui.spacing_mut().item_spacing.y = 14.0;
-                    ui.label(widgets::heading(tl!("About this app"), 16.0, t.ink));
-                    for paragraph in details.paragraphs() {
-                        ui.add(egui::Label::new(RichText::new(tr_ctx(current(), entry.app.id, paragraph)).color(t.muted)).wrap());
-                    }
-                    if let Some(release) = entry.release() {
-                        ui.add_space(8.0);
-                        ui.label(widgets::heading(&format!("{} · {}", tl!("Release notes"), release.version_label()), 16.0, t.ink));
-                        if let Some(at) = release.published_at {
-                            ui.small(date_text(at));
-                        }
-                        crate::notes::show_in_details(ui, &release.notes);
-                    }
-                });
-                ui.vertical(|ui| {
-                    ui.set_width((width * 0.38 - 24.0).floor());
-                    ui.spacing_mut().item_spacing.y = 12.0;
-                    ui.label(widgets::heading(tl!("Installation"), 16.0, t.ink));
-                    let size = self.backend.download_size(entry.app.id).map(|(_, bytes)| widgets::human_bytes(bytes));
-                    let date = entry.release().and_then(|r| r.published_at).map(date_text);
-                    for (label, value) in [
-                        (tl!("Installed version"), entry.installed_label()),
-                        (tl!("Latest version"), entry.latest_label()),
-                        (tl!("Released"), date),
-                        (tl!("Download"), size),
-                    ] {
-                        if let Some(value) = value {
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new(label).color(t.muted));
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(value));
-                            });
-                        }
-                    }
-                    self.request_versions(entry.app.id);
-                    let label = ui.label(tl!("Choose version"));
-                    self.version_combo(ui, entry.app.id, entry.app, ui.available_width(), label.id);
-                });
-            });
+        if wide && crate::details_wide::mockup_layout(ui.ctx()) {
+            self.wide_overview(ui, entry, details, t);
             ui.add_space(20.0);
-            features(ui, details, entry.app, t);
-            if !details.shots.is_empty() {
-                self.gallery(ui, details, t, rgb(entry.app.color));
-            }
+            // A plain heading like the others on this layout, not the numbered eyebrow.
+            ui.label(widgets::heading(tl!("Features"), 16.0, t.ink));
+            feature_boxes(ui, details, entry.app, t);
             return;
         }
-        let app_color = rgb(entry.app.color);
-        if wide && details.shots.is_empty() {
-            // No pictures to fill the left side: the story and features share it, and the
-            // release facts take the right, so neither side is left empty.
+        if wide {
+            // The story and features share the left, and the release facts take the right, so
+            // neither side is left empty.
             let gap = theme::COLUMN_GAP;
             let total = ui.available_width();
             let left_w = ((total - gap) * 0.58).floor();
@@ -398,36 +360,7 @@ impl LauncherUi {
                     self.release_section(ui, entry, details, t, 2);
                 });
             });
-        } else if wide {
-            let gap = theme::COLUMN_GAP;
-            let total = ui.available_width();
-            let left_w = ((total - gap) * 0.58).floor();
-            let right_w = total - gap - left_w;
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                ui.vertical(|ui| {
-                    ui.set_width(left_w);
-                    ui.spacing_mut().item_spacing.y = 8.0;
-                    self.gallery(ui, details, t, app_color);
-                    ui.add_space(8.0);
-                    for p in details.paragraphs() {
-                        ui.add(egui::Label::new(RichText::new(tr_ctx(current(), details.id, p)).size(14.5).color(t.ink)).wrap());
-                    }
-                });
-                ui.vertical(|ui| {
-                    ui.set_width(right_w);
-                    ui.spacing_mut().item_spacing.y = 8.0;
-                    features(ui, details, entry.app, t);
-                });
-            });
-            // The release gets the full width under both columns, so neither column
-            // is left with an empty tail: its facts sit in one row of four.
-            ui.add_space(22.0);
-            ui.painter().hline(ui.max_rect().x_range(), ui.cursor().top() - 11.0, t.hairline());
-            self.release_section(ui, entry, details, t, 4);
         } else {
-            self.gallery(ui, details, t, app_color);
-            ui.add_space(8.0);
             for p in details.paragraphs() {
                 ui.add(egui::Label::new(RichText::new(tr_ctx(current(), details.id, p)).size(14.5).color(t.ink)).wrap());
             }
@@ -484,7 +417,8 @@ impl LauncherUi {
             }
         }
         let shots = details.shots.len();
-        if shots > 1 && !ctx.egui_wants_keyboard_input() {
+        // The arrows flip pictures only while one is enlarged; the Gallery tab shows them all.
+        if self.detail_zoom && shots > 1 && !ctx.egui_wants_keyboard_input() {
             if ctx.input(|i| i.key_pressed(egui::Key::ArrowRight)) {
                 self.flip_shot(shots, true);
             }
@@ -515,120 +449,6 @@ impl LauncherUi {
         });
     }
 
-    /// The drawer's top: a wash of the app's colour under a 2 px rule, the close button, the name,
-    /// version and main button, and the app's links.
-    fn details_hero(&mut self, ui: &mut Ui, entry: &AppEntry, details: &AppDetails, t: &Tokens, around: (Option<&str>, Option<&str>), wide: bool) {
-        let status = entry.status(self.platform, self.caps.manage_apps);
-        if wide && ui.ctx().content_rect().width() >= 1200.0 {
-            let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), 232.0), Sense::hover());
-            ui.painter().rect_filled(area, CornerRadius::ZERO, t.surface);
-            let close = Rect::from_min_size(area.right_top() + vec2(-172.0, 16.0), vec2(152.0, 36.0));
-            let mut tools = ui.new_child(egui::UiBuilder::new().max_rect(close).layout(egui::Layout::left_to_right(egui::Align::Center)));
-            self.hero_top_row(&mut tools, around, t);
-            let icon = Rect::from_min_size(area.min + vec2(28.0, 52.0), vec2(76.0, 76.0));
-            if let Some(image) = crate::icons::app_image(ui.ctx(), entry.app.id, true) {
-                image.corner_radius(16).paint_at(ui, icon);
-            }
-            let identity = Rect::from_min_max(icon.right_top() + vec2(20.0, 0.0), area.right_bottom() - vec2(80.0, 85.0));
-            let mut text = ui.new_child(egui::UiBuilder::new().max_rect(identity).layout(egui::Layout::top_down(egui::Align::Min)));
-            widgets::wordmark(&mut text, entry.app, 24.0);
-            text.label(tr_ctx(current(), entry.app.id, entry.app.tagline));
-            text.small(crate::i18n::fmt(tl!("by {name}"), &[("name", entry.app.publisher)]));
-            let action = Rect::from_min_size(area.right_bottom() - vec2(340.0, 76.0), vec2(312.0, 36.0));
-            let mut actions = ui.new_child(egui::UiBuilder::new().max_rect(action).layout(egui::Layout::left_to_right(egui::Align::Center)));
-            self.actions_in(&mut actions, entry, &status, action.width(), crate::views::Place::Details);
-            if let Some(f) = entry.transfer_progress() {
-                ui.painter().rect_filled(
-                    Rect::from_min_size(area.left_bottom() - vec2(0.0, 2.0), vec2(f * area.width(), 2.0)),
-                    CornerRadius::ZERO,
-                    t.transfer_active,
-                );
-            }
-            ui.painter().hline(area.x_range(), area.bottom() - 0.5, t.hairline());
-            return;
-        }
-        let hero = egui::Frame::new().fill(t.surface).inner_margin(Margin::same(PAD as i8)).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                widgets::hud(ui, tl!("App details"), t.faint);
-                self.hero_top_row(ui, around, t);
-            });
-            self.hero_identity(ui, entry, details, &status, t, wide);
-            ui.add_space(14.0);
-            // The menu leaves out the links: they are the buttons right below.
-            if !wide {
-                let row_w = ui.available_width();
-                ui.horizontal(|ui| self.actions_in(ui, entry, &status, row_w, crate::views::Place::Details));
-            }
-        });
-        let r = hero.response.rect;
-        ui.painter().hline(r.x_range(), r.bottom() - 0.5, t.hairline());
-    }
-
-    /// The close button and the previous / next pair, right-aligned in the hero's top row.
-    fn hero_top_row(&mut self, ui: &mut Ui, around: (Option<&str>, Option<&str>), t: &Tokens) {
-        // Right to left: next, then previous, so they read as a pair before the close.
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if widgets::glyph_button(ui, Glyph::Close, tl!("Close (Esc)")).clicked() {
-                self.detail = None;
-                self.detail_catalog_navigation = false;
-            }
-            if let (_, Some(next)) = around
-                && step_button(ui, false, tl!("Next app"), t)
-            {
-                self.detail = Some(next.to_string());
-            }
-            if let (Some(previous), _) = around
-                && step_button(ui, true, tl!("Previous app"), t)
-            {
-                self.detail = Some(previous.to_string());
-            }
-        });
-    }
-
-    /// The icon, name, headline and version line, with the main action button beside them when
-    /// the page is wide.
-    fn hero_identity(&mut self, ui: &mut Ui, entry: &AppEntry, details: &AppDetails, status: &AppStatus, t: &Tokens, wide: bool) {
-        let app = entry.app;
-        let hero_w = ui.available_width();
-        ui.horizontal(|ui| {
-            if let Some(icon) = crate::icons::app(app.id) {
-                // Decorative: the wordmark beside it carries the app name.
-                ui.add(egui::Image::new(icon).fit_to_exact_size(vec2(ICON, ICON)));
-            }
-            ui.add_space(8.0);
-            // Beside the buttons when the page is wide: the text keeps what they leave.
-            let text_w = if wide { (hero_w - ICON - 16.0 - ACTION_W - 24.0).max(200.0) } else { (hero_w - ICON - 16.0).max(40.0) };
-            ui.vertical(|ui| {
-                ui.set_width(text_w);
-                ui.spacing_mut().item_spacing.y = 5.0;
-                ui.horizontal(|ui| {
-                    widgets::wordmark(ui, app, theme::PAGE_TITLE);
-                    if self.is_nightly_only(entry) {
-                        widgets::badge(ui, tl!("Nightly only"), t.accent_ink);
-                    }
-                });
-                ui.add(egui::Label::new(RichText::new(tr_ctx(current(), details.id, details.headline)).size(15.0).color(t.ink)).wrap());
-                // "Version 0.5.0 · Oct 8, 2026", or the installed-versus-latest line.
-                let version = crate::views::version_line(entry, status);
-                if !version.trim().is_empty() {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(version).size(12.5).color(t.muted));
-                        self.version_lock(ui, app.id);
-                    });
-                }
-            });
-            if wide {
-                // The main button and its menu, at the right, level with the name.
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.allocate_ui_with_layout(vec2(ACTION_W, theme::CONTROL_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        self.actions_in(ui, entry, status, ACTION_W, crate::views::Place::Details);
-                    });
-                });
-            }
-        });
-    }
-
     /// The facts of the latest release in cells, then its notes.
     fn release_section(&self, ui: &mut Ui, entry: &AppEntry, details: &AppDetails, t: &Tokens, per_row: usize) {
         widgets::eyebrow(ui, "02", tl!("Latest release"));
@@ -655,7 +475,8 @@ impl LauncherUi {
         .collect::<Vec<_>>();
         let per_row = per_row.min(facts.len().max(1));
         for pair in facts.chunks(per_row) {
-            let boxes = ui.columns(per_row, |cols| {
+            // A last row with fewer facts shares the width among those it has, so no row ends in a hole.
+            let boxes = ui.columns(pair.len(), |cols| {
                 cols.iter_mut()
                     .zip(pair)
                     .map(|(col, (label, value, platforms))| {
@@ -724,6 +545,10 @@ impl LauncherUi {
                 let ink = theme::backdrop_ink(190);
                 let galley = widgets::hud_galley(ui, &caption, ink);
                 let caption_at = pos2(rect.center().x - galley.size().x / 2.0, pic.bottom() + 14.0);
+                // The caption is drawn, so it is named here: it is the only place that says which
+                // picture is showing, now that the Gallery behind shows them all at once.
+                let named = ui.interact(Rect::from_min_size(caption_at, galley.size()), Id::unique("lightbox-caption"), Sense::hover());
+                named.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &caption));
                 ui.painter().galley(caption_at, galley, ink);
 
                 if count > 1 {
@@ -748,83 +573,11 @@ impl LauncherUi {
                 }
             });
     }
-
-    /// The lead screenshot, its caption, and a row of thumbnails to switch between them. A picture
-    /// that hasn't arrived is a frame of the same size saying so, so nothing moves when it does.
-    fn gallery(&mut self, ui: &mut Ui, details: &AppDetails, t: &Tokens, app_color: Color32) {
-        let Some(&current) = details.shots.get(self.detail_shot).or(details.shots.first()) else { return };
-        let w = ui.available_width();
-        let pic = match self.picture_source(details.id, current.key) {
-            Some(lead) => {
-                let image = ui.add(egui::Image::new(lead).fit_to_exact_size(vec2(w, w * SHOT_ASPECT)).sense(Sense::click()));
-                image.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tl!("Enlarge picture")));
-                let rect = image.rect;
-                // The arrows below are added after the picture, so they keep their own clicks.
-                if image.on_hover_cursor(egui::CursorIcon::ZoomIn).on_hover_text(tl!("Click to enlarge")).clicked() {
-                    self.detail_zoom = true;
-                }
-                rect
-            }
-            None => {
-                let (rect, _) = ui.allocate_exact_size(vec2(w, w * SHOT_ASPECT), Sense::hover());
-                let failed = self.failure(details.id, current.key);
-                placeholder(ui, rect, Id::unique("lead-placeholder"), failed.as_deref(), t, false);
-                rect
-            }
-        };
-        ui.painter().rect_stroke(pic, CornerRadius::ZERO, t.hairline(), egui::StrokeKind::Inside);
-        let count = details.shots.len();
-        if count < 2 {
-            widgets::hud(ui, current.caption, t.faint);
-            return;
-        }
-        // Previous and next, over the sides of the picture.
-        let y = pic.center().y - ARROW / 2.0;
-        let prev = Rect::from_min_size(pos2(pic.left() + 10.0, y), vec2(ARROW, ARROW));
-        let next = Rect::from_min_size(pos2(pic.right() - 10.0 - ARROW, y), vec2(ARROW, ARROW));
-        if arrow_button(ui, prev, Id::unique("shot-prev"), true, tl!("Previous picture (←)"), t) {
-            self.flip_shot(count, false);
-        }
-        if arrow_button(ui, next, Id::unique("shot-next"), false, tl!("Next picture (→)"), t) {
-            self.flip_shot(count, true);
-        }
-        widgets::hud(ui, &format!("{} · {}/{count}", current.caption, self.detail_shot.min(count - 1) + 1), t.faint);
-        let gap = 8.0;
-        let thumb_w = ((w - gap * (count as f32 - 1.0)) / count as f32).floor().max(1.0);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            for (i, shot) in details.shots.iter().enumerate() {
-                let selected = i == self.detail_shot;
-                let size = vec2(thumb_w, thumb_w * SHOT_ASPECT);
-                let resp = match self.picture_source(details.id, shot.key) {
-                    Some(src) => ui.add(egui::Image::new(src).fit_to_exact_size(size).sense(Sense::click())),
-                    // Too small for words: a blank frame, still there to pick.
-                    None => {
-                        let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-                        ui.painter().rect_filled(rect, CornerRadius::ZERO, t.sunken);
-                        resp
-                    }
-                };
-                // The other pictures sit under a veil of the page's own background (a little lighter on hover):
-                // they fade toward the page, not toward grey, in both themes.
-                if !selected {
-                    let veil = if resp.hovered() { 0.25 } else { 0.55 };
-                    ui.painter().rect_filled(resp.rect, CornerRadius::ZERO, t.bg.gamma_multiply(veil));
-                }
-                let stroke = if selected { Stroke::new(2.0, app_color) } else { t.hairline() };
-                ui.painter().rect_stroke(resp.rect, CornerRadius::ZERO, stroke, egui::StrokeKind::Inside);
-                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, shot.caption));
-                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(shot.caption).clicked() {
-                    self.detail_shot = i;
-                }
-            }
-        });
-    }
 }
 
 /// What stands in for a picture that isn't here: a frame of the picture's size saying why. `failed`
 /// is the reason the picture couldn't be had; without one it is still on its way.
-fn placeholder(ui: &mut Ui, rect: Rect, id: Id, failed: Option<&str>, t: &Tokens, over_backdrop: bool) {
+pub(crate) fn placeholder(ui: &mut Ui, rect: Rect, id: Id, failed: Option<&str>, t: &Tokens, over_backdrop: bool) {
     let text = if failed.is_some() { tl!("Pictures couldn't be loaded. Reopen this page to try again.") } else { tl!("Loading pictures…") };
     ui.painter().rect_filled(rect, CornerRadius::ZERO, if over_backdrop { theme::backdrop_panel() } else { t.sunken });
     let ink = if over_backdrop { theme::backdrop_ink(190) } else { t.faint };
@@ -835,21 +588,6 @@ fn placeholder(ui: &mut Ui, rect: Rect, id: Id, failed: Option<&str>, t: &Tokens
     if let Some(why) = failed {
         resp.on_hover_text(why);
     }
-}
-
-/// A square header-style button with a chevron: previous (`left`) or next app. True when clicked.
-fn step_button(ui: &mut Ui, left: bool, tip: &str, t: &Tokens) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(vec2(theme::CONTROL_H, theme::CONTROL_H), Sense::click());
-    let (fill, ink) = if resp.hovered() { (t.invert_bg, t.invert_fg) } else { (Color32::TRANSPARENT, t.muted) };
-    let painter = ui.painter();
-    painter.rect(rect, CornerRadius::ZERO, fill, t.hairline(), egui::StrokeKind::Inside);
-    let (c, s) = (rect.center(), if left { -1.0 } else { 1.0 });
-    painter.add(egui::Shape::line(
-        vec![pos2(c.x - s * 3.0, c.y - 5.5), pos2(c.x + s * 3.0, c.y), pos2(c.x - s * 3.0, c.y + 5.5)],
-        Stroke::new(1.75, ink),
-    ));
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip).clicked()
 }
 
 /// The app's links as a row of buttons each as wide as its label; the ↗ says each opens the
@@ -870,6 +608,11 @@ fn link_buttons(ui: &mut Ui, app: &CraftApp) {
 fn features(ui: &mut Ui, details: &AppDetails, app: &CraftApp, t: &Tokens) {
     widgets::eyebrow(ui, "01", tl!("Features"));
     ui.add_space(4.0);
+    feature_boxes(ui, details, app, t);
+}
+
+/// The feature cells, one hairline box each.
+fn feature_boxes(ui: &mut Ui, details: &AppDetails, app: &CraftApp, t: &Tokens) {
     for (i, f) in details.features.iter().enumerate() {
         egui::Frame::new().stroke(t.hairline()).inner_margin(theme::BOX_MARGIN).show(ui, |ui| {
             ui.set_width(ui.available_width());

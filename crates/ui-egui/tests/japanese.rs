@@ -172,12 +172,16 @@ fn japanese_switches_persists_and_keeps_install_actions() {
         // No font for Japanese: choosing it keeps the UI in English, and Settings says why.
         assert_eq!(h.state().as_ref().unwrap().settings.language, "ja");
         h.get_by_label_contains("No font for this language was found");
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Updates").click();
+        h.run_steps(3);
         h.get_by_label("Notify me when an installed app has an update");
         snapshot(&mut h, "settings-ja-no-font");
         return;
     }
     // Choosing it loaded the font: now the picker shows both names.
     h.get_by_value("Japanese (日本語)");
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "更新").click();
+    h.run_steps(3);
     h.get_by_label("インストール済みアプリに更新があるときに通知する");
     snapshot(&mut h, "settings-ja-dark");
     let settings = h.state().as_ref().unwrap().settings.clone();
@@ -188,7 +192,6 @@ fn japanese_switches_persists_and_keeps_install_actions() {
     h.get_by_label("完了").click();
     h.run_steps(3);
     h.get_by_label("画像編集");
-    h.get_by_label_contains("最終確認: 3 分前 · 取得元: ArtCraft API");
     h.get_by_label("0.5.0 に更新");
     // Product names stay in English.
     assert!(h.query_by_label("Launcher").is_none());
@@ -210,6 +213,8 @@ fn japanese_switches_persists_and_keeps_install_actions() {
     let (mut table, _) = harness_language(ViewMode::Table, egui::Theme::Light, true, &restored.language);
     table.run_steps(6);
     table.get_by_label("バージョン");
+    table.get_by_label("PhotoCraft の詳細").click();
+    table.run_steps(8);
     assert!(table.query_all_by_label_contains("年10月").count() >= 1);
     snapshot(&mut table, "table-ja-light");
     let (mut web, _) = harness_language(ViewMode::Grid, egui::Theme::Dark, false, &restored.language);

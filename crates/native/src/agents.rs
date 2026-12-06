@@ -445,9 +445,19 @@ pub fn state(services: &[AppEntry]) -> McpAgents {
     McpAgents { flag_on, gateway_found: locate_gateway().is_some(), enabled: on, gateway, apps: services.len(), clients }
 }
 
-/// Whether the `AI-MCP` feature flag is on (`ArtCraft/flags.toml`, `CRAFT_FLAGS`).
+/// AI agents are visible and usable by default in the launcher (`#1654`, `INV-12`), while still
+/// honouring an explicit `AI-MCP = false` in `ArtCraft/flags.toml` or `CRAFT_FLAGS=-AI-MCP`.
+const LAUNCHER_AI_MCP: craft_flags::Flag = craft_flags::Flag { default: true, ..craft_flags::AI_MCP };
+
+/// Evaluate [`flag_on`] against an already-loaded [`craft_flags::Flags`].
+pub(crate) fn flag_on_in(flags: &craft_flags::Flags) -> bool {
+    flags.enabled(&LAUNCHER_AI_MCP)
+}
+
+/// Whether AI agents are enabled in the launcher (`AI-MCP` defaults on unless explicitly turned off
+/// in `ArtCraft/flags.toml` or `CRAFT_FLAGS`).
 pub fn flag_on() -> bool {
-    craft_flags::load().enabled(&craft_flags::AI_MCP)
+    flag_on_in(&craft_flags::load())
 }
 
 const NO_FLAG: &str = "the AI-MCP feature flag is off (ArtCraft/flags.toml or CRAFT_FLAGS)";

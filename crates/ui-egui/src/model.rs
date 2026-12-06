@@ -23,6 +23,8 @@ pub enum TransferState {
 pub struct AppEntry {
     pub app: &'static CraftApp,
     pub(crate) downloads_label: Option<String>,
+    /// Lifetime downloads of every release of the app's own repo, once the backend has sent it.
+    pub(crate) downloads: Option<u64>,
     pub latest: Option<LatestRelease>,
     pub installed: Option<Installed>,
     /// Detection has answered at least once.
@@ -66,6 +68,7 @@ impl AppEntry {
         Self {
             app,
             downloads_label: None,
+            downloads: None,
             latest: None,
             installed: None,
             detected: false,

@@ -68,6 +68,11 @@ impl Paths {
         self.cache.join("github-budget.json")
     }
 
+    /// Each app repo's lifetime download total and when GitHub was last asked for it.
+    pub fn download_counts(&self) -> PathBuf {
+        self.cache.join("download-counts.json")
+    }
+
     /// The last answer from ArtCraft's release feed, for an instant first paint and as a fallback.
     pub fn feed_cache(&self) -> PathBuf {
         self.cache.join("feed.json")
