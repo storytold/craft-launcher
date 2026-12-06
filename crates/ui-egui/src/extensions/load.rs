@@ -149,8 +149,11 @@ impl Extensions {
             };
             self.page = Some(Ok(fresh));
         }
+        // A window the request limit cut short is less than loading can hold, so it does not
+        // replace the copy kept from a fuller load.
         if self.offset == 0
             && let Some(Ok(page)) = &self.page
+            && (page.next_offset.is_none() || page.items.len() >= WINDOW)
         {
             backend.save_extension_catalog(page);
         }
@@ -426,6 +429,7 @@ mod tests {
         assert!(asked < 60, "loading stopped of its own accord: {asked} requests");
         assert_eq!(names(&extensions).len(), asked, "every reply's listing is held");
         assert!(matches!(&extensions.page, Some(Ok(page)) if page.next_offset == Some(asked as u32)), "and Next still leads on");
+        assert!(backend.0.borrow().kept.is_empty(), "a window cut short by the limit does not replace the kept catalog");
     }
 
     #[test]

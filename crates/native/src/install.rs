@@ -2836,17 +2836,23 @@ pub mod windows {
             // installer can be given.
             msi_folder_argument(from).map(drop).map_err(|why| format!("{why}."))
         };
+        // Proof that the app is in `place`: Windows lists it there, and its program is on the disk.
+        let in_place = |place: &Path| {
+            let now = listed();
+            msi_move::arrived(app.name, install, now.as_ref(), place)?;
+            msi_move::program_there(app.name, now.as_ref())
+        };
         in_turn(stop, phase, JobPhase::Moving, || {
             msi_move::run(msi_move::Steps {
                 app: app.name,
                 from: &shown(from),
                 to: &shown(to),
                 check: &mut check,
-                confirm: &mut || msi_move::arrived(app.name, install, listed().as_ref(), to),
+                confirm: &mut || in_place(to),
                 remove: &mut || remove_listed(app, std::slice::from_ref(install)).map_err(|removal| removal.error),
                 install_new: &mut || run_direct(msi, Some(to), Some(MsiScope::PerUser)),
                 put_back: &mut || run_direct(msi, Some(from), Some(MsiScope::PerUser)),
-                confirm_back: &mut || msi_move::arrived(app.name, install, listed().as_ref(), from),
+                confirm_back: &mut || in_place(from),
             })
         })
     }
