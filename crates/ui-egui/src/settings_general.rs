@@ -147,7 +147,8 @@ pub(crate) fn fact(ui: &mut Ui, key: &str, value: &str) {
     ui.horizontal(|ui| {
         ui.label(RichText::new(key).size(12.0).color(t.muted));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(RichText::new(value).size(12.0).color(t.ink));
+            // Wrapped: a long value takes more lines in the room beside the key, and never runs over it.
+            ui.add(egui::Label::new(RichText::new(value).size(12.0).color(t.ink)).wrap());
         });
     });
 }
@@ -306,7 +307,7 @@ mod tests {
     use egui_kittest::Harness;
     use egui_kittest::kittest::{NodeT, Queryable};
 
-    use super::switch_row;
+    use super::{fact, switch_row};
 
     /// The whole row is the switch: one node carries the title, and a click on it flips the value.
     #[test]
@@ -342,5 +343,21 @@ mod tests {
         harness.get_by_label("Discover nightly builds").click();
         harness.run();
         assert!(!*harness.state());
+    }
+
+    /// A value too long for the line wraps in the room beside its key (a list of saved keys, for
+    /// one); before, it ran left over the key.
+    #[test]
+    fn a_long_fact_stays_clear_of_its_key() {
+        let value = "2 (OpenAI, ArtCraft Omni API key)";
+        let mut harness = Harness::new_ui(|ui| {
+            ui.set_width(200.0);
+            fact(ui, "Saved keys", value);
+        });
+        harness.run();
+        let key = harness.get_by_label("Saved keys").rect();
+        let value = harness.get_by_label(value).rect();
+        assert!(value.left() >= key.right(), "the value runs over its key: {key:?} and {value:?}");
+        assert!(value.height() > key.height(), "the value did not wrap, so the card was wide enough and the test checks nothing");
     }
 }
