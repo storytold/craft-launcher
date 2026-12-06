@@ -14,7 +14,8 @@ use wasm_bindgen::{JsCast as _, JsValue, closure::Closure};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{Blob, Document, Event, EventTarget, HtmlAnchorElement, HtmlElement, HtmlIFrameElement, HtmlInputElement, Window};
 
-use api::{AppId, Failure, Project, Session};
+use crate::hosted_session::{Session, SessionUpdate, SessionVerification};
+use api::{AppId, Failure, Project};
 use panel::Panel;
 use providers::{
     Connection, OpenRequest, ProviderEvent, ProviderSession, Registration, Request, Resource, SaveCapture, SaveChoice, SaveDialog, SaveResult,
@@ -109,6 +110,7 @@ struct Workspace {
     panel: Panel,
     route: Option<EditorRoute>,
     session: RefCell<Option<Session>>,
+    session_verification: SessionVerification,
     editors: RefCell<Vec<api::Editor>>,
     projects: RefCell<Vec<Project>>,
     jobs: RefCell<Vec<api::Release>>,
@@ -152,6 +154,7 @@ impl Workspace {
             panel,
             route,
             session: RefCell::new(None),
+            session_verification: SessionVerification::default(),
             editors: RefCell::new(Vec::new()),
             projects: RefCell::new(Vec::new()),
             jobs: RefCell::new(Vec::new()),
@@ -293,15 +296,29 @@ impl Workspace {
         }
         let state = Rc::clone(self);
         let generation = self.generation.get();
+        let verification = self.session_verification.begin();
         spawn_local(async move {
-            match api::session().await {
-                Ok(session) if state.current(generation) => {
-                    if state.session.borrow().as_ref().is_some_and(|previous| previous.namespace != session.namespace) {
-                        state.expire();
+            let refreshed = match api::session().await {
+                Ok(session) => Some(session),
+                Err(Failure::Http(401)) => None,
+                Err(_) => return,
+            };
+            if !state.current(generation) {
+                return;
+            }
+            let update = state.session_verification.apply(verification, &mut state.session.borrow_mut(), refreshed);
+            match update {
+                SessionUpdate::AccountDetailsChanged => {
+                    if state.session.borrow().as_ref().is_some_and(|session| !session.admin) {
+                        state.jobs.borrow_mut().clear();
+                        if state.view.get() == View::Updates {
+                            state.view.set(View::Files);
+                        }
                     }
+                    state.render_safely();
                 }
-                Err(Failure::Http(401)) if state.current(generation) => state.expire(),
-                _ => {}
+                SessionUpdate::Expire => state.expire(),
+                SessionUpdate::None => {}
             }
         });
     }

@@ -5,6 +5,8 @@ use wasm_bindgen::{JsCast as _, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Blob, Request, RequestInit, RequestMode, RequestRedirect, Response};
 
+use crate::hosted_session::Session;
+
 pub(super) const LOGIN: &str = "/api/server/v1/auth/login";
 const PREFIX: &str = "/api/server/v1";
 const FILE_LIMIT: usize = 80 * 1024 * 1024;
@@ -18,14 +20,6 @@ fn transfer_timeout_ms(size: u32) -> u32 {
     // Match the server's four-minute body budget at the file limit and leave time for its reply.
     let scaled_ms = size.div_ceil(1024) * 3;
     (TRANSFER_OVERHEAD_MS + scaled_ms).clamp(TRANSFER_TIMEOUT_MS, MAX_TRANSFER_TIMEOUT_MS)
-}
-
-#[derive(Clone, Debug, Deserialize)]
-pub(super) struct Session {
-    pub(super) namespace: String,
-    pub(super) label: String,
-    pub(super) admin: bool,
-    csrf: String,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
