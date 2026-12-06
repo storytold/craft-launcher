@@ -53,7 +53,7 @@ fn an_app_left_out_of_the_list_is_still_remembered_as_found() {
     let older = dir.path().join("older");
     write_apps(&older, &services).unwrap();
     assert_eq!(ids(found_before(&older)), ids(services.clone()));
-    // The found apps could not be written while the list was: the list's newer entry is still known.
+    // The found apps could not be written while the list was: what the list names is still known.
     let stale = dir.path().join("stale");
     write_allowed(&stale, &only_vectorcraft, &services[1..]).unwrap();
     write_apps(&stale, &services).unwrap();
@@ -94,10 +94,10 @@ fi
         installation: Some("extra".into()),
     };
     let probe = |cmd| crate::process::run_command(cmd, "flatpak", std::time::Duration::from_secs(3));
-    assert!(flatpak_entry(app, &installed, flatpak.clone(), Vec::new(), None, probe).is_none(), "a GUI-only package is left out");
+    assert!(flatpak_entry(app, &installed, flatpak.clone(), Vec::new(), &[], probe).is_none(), "a GUI-only package is left out");
 
     std::fs::write(bin.join("photocraft-cli"), []).unwrap();
-    let entry = flatpak_entry(app, &installed, flatpak.clone(), Vec::new(), None, probe).unwrap();
+    let entry = flatpak_entry(app, &installed, flatpak.clone(), Vec::new(), &[], probe).unwrap();
     let list = dir.path().join("list");
     write_apps(&list, &[entry]).unwrap();
     let (apps, skipped) = craft_ai_agents::load(&list).unwrap().unwrap();
@@ -109,15 +109,21 @@ fi
 
     let fail = |_| Err("flatpak timed out".into());
     let current_args = vec!["--env=CRAFT_FLAGS=AI-MCP,AI-MODELS".into()];
-    let retried = flatpak_entry(app, &installed, flatpak.clone(), current_args.clone(), Some(entry), fail).unwrap();
+    let retried = flatpak_entry(app, &installed, flatpak.clone(), current_args.clone(), &[entry], fail).unwrap();
     assert_eq!(retried.args[..3], entry.args[..3]);
     assert_eq!(retried.args[3..4], current_args);
     assert_eq!(retried.args[4..], entry.args[3..]);
 
     let other_installation = Installed { installation: Some("user".into()), ..installed.clone() };
-    assert!(flatpak_entry(app, &other_installation, flatpak.clone(), Vec::new(), Some(entry), fail).is_none());
+    assert!(flatpak_entry(app, &other_installation, flatpak.clone(), Vec::new(), &[entry], fail).is_none());
+    // Two remembered entries for the app, the first from another installation: the one that
+    // matches today's installation is used, wherever it stands.
+    let mut elsewhere = entry.clone();
+    elsewhere.args[1] = "--installation=elsewhere".into();
+    let matched = flatpak_entry(app, &installed, flatpak.clone(), Vec::new(), &[&elsewhere, entry], fail).unwrap();
+    assert_eq!(matched.args, entry.args);
     std::fs::remove_file(bin.join("photocraft-cli")).unwrap();
-    assert!(flatpak_entry(app, &installed, flatpak, Vec::new(), Some(entry), probe).is_none(), "a successful probe proves the CLI is gone");
+    assert!(flatpak_entry(app, &installed, flatpak, Vec::new(), &[entry], probe).is_none(), "a successful probe proves the CLI is gone");
 }
 
 #[cfg(target_os = "linux")]

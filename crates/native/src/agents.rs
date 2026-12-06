@@ -56,18 +56,15 @@ fn write_allowed(dir: &Path, access: &crate::agents_access::Access, services: &[
     write_apps(dir, &access.filter(services))
 }
 
-/// Every app known from what was last written, allowed or not: the list agents read, then each
-/// found app the list does not name. The list's entry wins, because the list is written after
-/// the found apps and so is never the older of the two, even when writing the found apps failed.
+/// Every entry last written for an app, allowed or not: those of the list agents read, then those
+/// of the found apps. An app can be in both, and either write can have failed, so neither is
+/// taken as the newer one here: [`flatpak_entry`] uses the first that matches the installation
+/// it detects today.
 #[cfg(any(test, target_os = "linux"))]
 fn found_before(dir: &Path) -> Vec<AppEntry> {
     let read = |from: &Path| craft_ai_agents::load(from).ok().flatten().map(|(apps, _)| apps).unwrap_or_default();
     let mut apps = read(dir);
-    for entry in read(&dir.join(FOUND_DIR)) {
-        if apps.iter().all(|known| known.id != entry.id) {
-            apps.push(entry);
-        }
-    }
+    apps.extend(read(&dir.join(FOUND_DIR)));
     apps
 }
 
@@ -239,8 +236,8 @@ pub fn installed_apps(detect: impl Fn(&CraftApp) -> Option<artcraft_launcher_cor
                 if crate::process::in_sandbox() {
                     return None;
                 }
-                let prior = previous.iter().find(|entry| entry.id == app.id);
-                return flatpak_entry(app, &installed, crate::process::which("flatpak")?, flatpak_agent_args(app).ok()?, prior, |info| {
+                let prior: Vec<&AppEntry> = previous.iter().filter(|entry| entry.id == app.id).collect();
+                return flatpak_entry(app, &installed, crate::process::which("flatpak")?, flatpak_agent_args(app).ok()?, &prior, |info| {
                     crate::process::run_command(info, "flatpak", std::time::Duration::from_secs(3))
                 });
             }
@@ -260,7 +257,7 @@ fn flatpak_entry(
     installed: &artcraft_launcher_core::Installed,
     flatpak: PathBuf,
     agent_args: Vec<String>,
-    previous: Option<&AppEntry>,
+    previous: &[&AppEntry],
     probe: impl FnOnce(std::process::Command) -> Result<String, String>,
 ) -> Option<AppEntry> {
     let id = installed.package.as_deref()?;
@@ -276,7 +273,7 @@ fn flatpak_entry(
         // Detection still found this installation. A failed location probe alone doesn't
         // invalidate its last known CLI. Rebuild the arguments with today's registry settings.
         _ => {
-            let prior = previous.filter(|entry| {
+            let prior = previous.iter().find(|entry| {
                 entry.command == flatpak && entry.args.starts_with(&["run".into(), scope.clone()]) && entry.args.ends_with(&[id.into(), "mcp".into()])
             })?;
             let command = prior.args.get(2)?;
