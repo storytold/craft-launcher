@@ -88,7 +88,9 @@ pub(super) fn run(
     // Listed once: this registration is what the move removes, and no other.
     let registered = crate::detect::windows::msi_installs(app)
         .into_iter()
-        .find(|install| installed.package.as_deref() == Some(install.product_code.as_str()) && install.scope == MsiScope::PerUser)
+        .find(|install| {
+            installed.package.as_deref() == Some(install.product_code.as_str()) && install.confirmed && install.scope == MsiScope::PerUser
+        })
         .ok_or_else(|| format!("Windows could not confirm that {} is installed for your account only. Nothing was changed.", app.name))?;
     // The registration must be the copy the person chose to move: it can have been installed
     // again somewhere else since the launcher last looked, and `from` would then name the wrong
