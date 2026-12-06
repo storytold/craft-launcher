@@ -1327,6 +1327,41 @@ fn a_builds_verification_wait_belongs_to_the_address_that_gave_it() {
 }
 
 #[test]
+fn a_builds_own_refusal_survives_the_bound_that_keeps_the_file_small() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = Paths::under(&temp.path().canonicalize().unwrap()).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+    let (feed, _, _) = catalog_fixture(&tag(20), true);
+    let listing = catalog_listing(&feed, app(), None).unwrap();
+    let accelerator = "https://gh-proxy.org/";
+    let refused = |run: u64, until: i64, route: Option<&str>| Outcome::VerificationFailed {
+        tag: tag(run),
+        error: NightlyHttpError { why: "limited".into(), retry_at: Some(until), over_budget: false, route: route.map(str::to_owned) },
+    };
+    let mut state = State::default();
+    // The accelerator holds the published slot with a deadline no direct refusal beats, so every
+    // direct refusal is recorded in the history instead of replacing it.
+    state.set_route(Some(accelerator.into()));
+    state.persist_outcome(&paths, "photocraft", NOW, &refused(20, NOW + 3600, Some(accelerator))).unwrap();
+    // Older builds' direct refusals pile up there, because the history only drops a wait when the
+    // same build is refused again on the same address.
+    state.set_route(None);
+    for (step, run) in [21u64, 22, 23, 24].into_iter().enumerate() {
+        state.persist_outcome(&paths, "photocraft", NOW + step as i64, &refused(run, NOW + 900 - step as i64 * 100, None)).unwrap();
+        state.persist_outcome(&paths, "photocraft", NOW + step as i64, &Outcome::Listed(Box::new(listing.clone()))).unwrap();
+    }
+    assert_eq!(state.record("photocraft").verification_routes.len(), MAX_VERIFICATION_ROUTES);
+    // The history is full, and this refusal's deadline is earlier than every one held there, so
+    // evicting the earliest deadline would throw away the wait just recorded.
+    state.persist_outcome(&paths, "photocraft", NOW + 10, &refused(25, NOW + 300, None)).unwrap();
+    assert_eq!(
+        state.record("photocraft").verification_retry(&tag(25), None, NOW + 11),
+        Some(NOW + 300),
+        "the refusal just recorded still holds back the address that gave it"
+    );
+    assert!(state.record("photocraft").verification_routes.len() <= MAX_VERIFICATION_ROUTES, "the history stays inside its bound");
+}
+
+#[test]
 fn changed_descriptor_metadata_on_same_tag_does_not_reuse_old_token() {
     let (feed, _, body) = catalog_fixture(&tag(20), true);
     let mut release = catalog_candidate(&feed, app(), NOW + 1, None).unwrap();

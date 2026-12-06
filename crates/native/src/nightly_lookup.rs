@@ -365,10 +365,14 @@ impl Record {
         {
             self.verification_routes.push(previous);
         }
-        // Only a direct address and the configured accelerator are ever in play; drop the earliest
-        // deadline first if a record ever holds more, so the file stays inside its bound.
+        // Only a direct address and the configured accelerator are ever in play, but a record can
+        // outlive the build it names; if it ever holds more than the bound, other builds' waits go
+        // first, earliest deadline among them, so the file stays inside its bound.
         while self.verification_routes.len() > MAX_VERIFICATION_ROUTES {
-            let earliest = self.verification_routes.iter().enumerate().min_by_key(|(_, retry)| retry.until).map(|(index, _)| index);
+            // Evicting the refusal that prompted this call would hand the same rate-limited address
+            // the very next request, so the build just recorded is the last one to go.
+            let earliest =
+                self.verification_routes.iter().enumerate().min_by_key(|(_, retry)| (retry.tag == tag, retry.until)).map(|(index, _)| index);
             match earliest {
                 Some(index) => self.verification_routes.swap_remove(index),
                 None => break,
