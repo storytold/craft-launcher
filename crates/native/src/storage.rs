@@ -101,8 +101,14 @@ pub fn disk_space(path: &Path) -> Option<(u64, u64)> {
 /// Removes the downloads the launcher is not writing right now: paused and unfinished files, and
 /// finished ones kept after an install that failed. Files touched in the last minute stay, as in
 /// the launcher's own clean-up, so a running download is never cut.
-pub fn clear_downloads(downloads: &Path) {
-    crate::http::clean_downloads(downloads, std::time::Duration::ZERO, std::time::Duration::ZERO);
+///
+/// An error says how many files could not be removed, so the caller does not report a cache
+/// that is still there as cleared.
+pub fn clear_downloads(downloads: &Path) -> Result<(), String> {
+    match crate::http::clean_downloads(downloads, std::time::Duration::ZERO, std::time::Duration::ZERO) {
+        0 => Ok(()),
+        refused => Err(format!("{refused} files could not be removed")),
+    }
 }
 
 #[cfg(test)]
@@ -155,7 +161,7 @@ mod tests {
         std::fs::write(&fresh, b"x").unwrap();
         let earlier = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
         std::fs::File::options().write(true).open(&old).unwrap().set_modified(earlier).unwrap();
-        clear_downloads(root.path());
+        assert!(clear_downloads(root.path()).is_ok());
         assert!(!old.exists() && fresh.exists());
     }
 }

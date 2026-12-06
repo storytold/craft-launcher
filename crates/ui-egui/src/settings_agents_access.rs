@@ -94,13 +94,19 @@ impl LauncherUi {
         } else {
             fmt(tl!("{count} of {total} installed apps. New apps stay off until you turn them on."), &[("count", &allowed), ("total", &total)])
         };
+        // Rule 15: the reason is in the row's own text, not only in a hover.
+        let editable = access.editable;
+        let help = if editable { help } else { format!("{help} {}", tl!("Changing this comes later.")) };
         ui.add_space(24.0);
         ui.label(widgets::heading(tl!("App access"), 15.0, t.ink));
         ui.add_space(10.0);
         let mut open = false;
         rows_card(ui, |ui| {
             setting_row(ui, tl!("Apps MCP clients can use"), &help, |ui, _| {
-                open = widgets::labelled_button(ui, tl!("Change"), tl!("Change app access"), Kind::Secondary, 108.0).clicked();
+                let button = ui
+                    .add_enabled_ui(editable, |ui| widgets::labelled_button(ui, tl!("Change"), tl!("Change app access"), Kind::Secondary, 108.0))
+                    .inner;
+                open = button.clicked();
             });
         });
         if open {

@@ -275,6 +275,12 @@ fn harness_with_discord(discord_url: Option<&'static str>) -> (Harness<'static, 
     )
 }
 
+thread_local! {
+    /// How often this test's host was asked to clear the downloads cache. Each test has its own
+    /// thread, so its own count.
+    static CACHE_CLEARS: Cell<u32> = const { Cell::new(0) };
+}
+
 #[allow(clippy::too_many_arguments)] // Test fixture inputs vary independently across existing cases.
 /// Builds a harness with the full fixture matrix (events, view, theme, manage mode, scale, title
 /// bar, pictures, platform and Discord URL), forces English labels, and returns the recorded
@@ -297,6 +303,10 @@ fn harness_full(
         }
         fn discord_url(&self) -> &'static str {
             self.1.unwrap_or(artcraft_launcher_core::catalog::DISCORD_URL)
+        }
+        fn clear_download_cache(&mut self) -> Result<(), String> {
+            CACHE_CLEARS.with(|clears| clears.set(clears.get() + 1));
+            Ok(())
         }
     }
     // Integration tests compile without cfg!(test), so system_lang() picks up the
@@ -6214,12 +6224,41 @@ fn launcher_version_padlock_confirms_and_returns_to_settings() {
     assert!(sent.borrow().iter().any(|c| matches!(c, Command::Configure(options) if options.launcher_version == VersionTrack::Stable)));
 }
 
+/// Until the backend says the choice can be changed, Change is off and opens nothing, and the row
+/// says so in its own text.
+#[test]
+fn app_access_change_is_off_while_the_backend_says_it_cannot_be_changed() {
+    use artcraft_launcher_core::protocol::{McpAccess, McpAgents, McpAppAccess};
+    let apps = vec![McpAppAccess { id: "photocraft".into(), name: "PhotoCraft".into(), allowed: true }];
+    let agents = McpAgents {
+        flag_on: true,
+        gateway_found: true,
+        enabled: true,
+        apps: 1,
+        access: McpAccess { all: true, apps, editable: false },
+        ..Default::default()
+    };
+    let mut evs = events();
+    evs.push(Event::Mcp { agents });
+    let (mut h, sent) = harness_with(evs, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+    h.run_steps(6);
+    open_settings_category(&mut h, "MCP connections");
+    h.get_by_label("Change app access").scroll_to_me();
+    h.run_steps(6);
+    assert!(h.get_by_label("Change app access").accesskit_node().is_disabled(), "Change is off");
+    assert!(h.query_by_label_contains("Changing this comes later.").is_some(), "the row says why");
+    h.get_by_label("Change app access").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Only apps I choose").is_none(), "the dialog does not open");
+    assert!(!sent.borrow().iter().any(|c| matches!(c, Command::McpSetAccess { .. })), "nothing is sent");
+}
+
 /// Settings › AI agents › App access: Change opens the modal, and Done sends the apps left ticked.
 #[test]
 fn app_access_modal_sends_only_the_apps_left_ticked() {
     use artcraft_launcher_core::protocol::{McpAccess, McpAgents, McpAppAccess};
     let app = |id: &str, name: &str| McpAppAccess { id: id.into(), name: name.into(), allowed: true };
-    let access = McpAccess { all: true, apps: vec![app("photocraft", "PhotoCraft"), app("wordcraft", "WordCraft")] };
+    let access = McpAccess { all: true, apps: vec![app("photocraft", "PhotoCraft"), app("wordcraft", "WordCraft")], editable: true };
     let agents = McpAgents { flag_on: true, gateway_found: true, enabled: true, apps: 2, access, ..Default::default() };
     let mut evs = events();
     evs.push(Event::Mcp { agents });
@@ -7795,4 +7834,23 @@ fn reset_the_launcher_asks_before_it_changes_a_setting() {
     h.run_steps(3);
     assert!(!changed(&h), "the second click resets the setting");
     h.get_by_label("Reset…");
+}
+
+/// The harness has a paused download and a package that waits to be installed, and both keep
+/// their file in the cache. Reset still resets the settings, leaves the cache alone and says why.
+#[test]
+fn reset_leaves_the_cache_alone_while_a_download_needs_it() {
+    use egui::accesskit::Role;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(4);
+    let default = Settings::default().hide_community_apps;
+    h.state_mut().as_mut().unwrap().settings.hide_community_apps = !default;
+    open_settings_category(&mut h, "Advanced");
+    h.get_by_label("Reset…").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, "Reset").click();
+    h.run_steps(3);
+    assert_eq!(h.state().as_ref().unwrap().settings.hide_community_apps, default, "the settings are reset");
+    assert_eq!(CACHE_CLEARS.get(), 0, "the cache is not cleared under a paused download");
 }
