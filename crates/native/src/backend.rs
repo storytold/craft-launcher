@@ -826,10 +826,16 @@ impl NativeBackend {
             if let Ok(_cache) = crate::cache_gate::enter(&paths) {
                 http::clean_downloads(&paths.downloads(), Duration::from_secs(30 * 86_400), Duration::from_secs(7 * 86_400));
             }
+            // Each app's revision is read before anything else is: the snapshot and the records
+            // are then no older than it, so a job that changes an app after this is always seen.
+            let apps: Vec<_> = artcraft_launcher_core::hosted_catalog::apps()
+                .iter()
+                .filter(|a| platform.is_none_or(|p| a.runs_on(p.os)))
+                .map(|app| (app, shared.job_revision(app.id)))
+                .collect();
             let snapshot = shared.host.snapshot();
             let manifest = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).clone();
-            for app in artcraft_launcher_core::hosted_catalog::apps().iter().filter(|a| platform.is_none_or(|p| a.runs_on(p.os))) {
-                let revision = shared.job_revision(app.id);
+            for (app, revision) in apps {
                 let found = shared.host.detect(app, &manifest, &snapshot);
                 // Asked while the report is held, so no job's report can come between the
                 // question and this answer: one that ends later reports after it.
