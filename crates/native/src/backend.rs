@@ -3825,6 +3825,8 @@ fn run_mcp(shared: &Shared, cmd: Command) {
     let apps = detected_apps(shared);
     let result = match cmd {
         Command::McpSetAgents { enabled } => crate::agents::set_enabled(enabled, &apps),
+        // Refused here too, so no other sender of the command can change what the page cannot.
+        Command::McpSetAccess { .. } if !crate::agents::ACCESS_EDITABLE => Err("App access cannot be changed yet.".to_owned()),
         Command::McpSetAccess { all, apps: chosen } => crate::agents::set_access(all, chosen, &apps),
         Command::McpSetClient { client, added } => crate::agents::set_client(client, added),
         Command::McpRestartClient { client } => crate::agents::restart_client(client),

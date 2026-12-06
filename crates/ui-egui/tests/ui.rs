@@ -6224,12 +6224,41 @@ fn launcher_version_padlock_confirms_and_returns_to_settings() {
     assert!(sent.borrow().iter().any(|c| matches!(c, Command::Configure(options) if options.launcher_version == VersionTrack::Stable)));
 }
 
+/// Until the backend says the choice can be changed, Change is off and opens nothing, and the row
+/// says so in its own text.
+#[test]
+fn app_access_change_is_off_while_the_backend_says_it_cannot_be_changed() {
+    use artcraft_launcher_core::protocol::{McpAccess, McpAgents, McpAppAccess};
+    let apps = vec![McpAppAccess { id: "photocraft".into(), name: "PhotoCraft".into(), allowed: true }];
+    let agents = McpAgents {
+        flag_on: true,
+        gateway_found: true,
+        enabled: true,
+        apps: 1,
+        access: McpAccess { all: true, apps, editable: false },
+        ..Default::default()
+    };
+    let mut evs = events();
+    evs.push(Event::Mcp { agents });
+    let (mut h, sent) = harness_with(evs, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+    h.run_steps(6);
+    open_settings_category(&mut h, "MCP connections");
+    h.get_by_label("Change app access").scroll_to_me();
+    h.run_steps(6);
+    assert!(h.get_by_label("Change app access").accesskit_node().is_disabled(), "Change is off");
+    assert!(h.query_by_label_contains("Changing this comes later.").is_some(), "the row says why");
+    h.get_by_label("Change app access").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Only apps I choose").is_none(), "the dialog does not open");
+    assert!(!sent.borrow().iter().any(|c| matches!(c, Command::McpSetAccess { .. })), "nothing is sent");
+}
+
 /// Settings › AI agents › App access: Change opens the modal, and Done sends the apps left ticked.
 #[test]
 fn app_access_modal_sends_only_the_apps_left_ticked() {
     use artcraft_launcher_core::protocol::{McpAccess, McpAgents, McpAppAccess};
     let app = |id: &str, name: &str| McpAppAccess { id: id.into(), name: name.into(), allowed: true };
-    let access = McpAccess { all: true, apps: vec![app("photocraft", "PhotoCraft"), app("wordcraft", "WordCraft")] };
+    let access = McpAccess { all: true, apps: vec![app("photocraft", "PhotoCraft"), app("wordcraft", "WordCraft")], editable: true };
     let agents = McpAgents { flag_on: true, gateway_found: true, enabled: true, apps: 2, access, ..Default::default() };
     let mut evs = events();
     evs.push(Event::Mcp { agents });
