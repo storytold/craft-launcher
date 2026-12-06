@@ -27,11 +27,26 @@ pub fn normalize(input: &str) -> Result<Option<String>, &'static str> {
     if scheme != "http" && scheme != "https" {
         return Err(INVALID);
     }
-    if rest.is_empty() || rest.contains(['?', '#', '@', '\\', '%', ' ']) || rest.split('/').any(|part| matches!(part, "." | "..")) {
+    if rest.is_empty()
+        || rest.contains(['?', '#', '@', '\\', '%', ' '])
+        || rest.chars().any(char::is_control)
+        || rest.split('/').any(|part| matches!(part, "." | ".."))
+    {
         return Err(INVALID);
     }
-    let host = rest.split('/').next().unwrap_or_default();
+    // The authority is `host` or `host:port`; a port that isn't one would only fail much later,
+    // inside the transport, as a request that cannot be sent at all.
+    let authority = rest.split('/').next().unwrap_or_default();
+    let (host, port) = match authority.split_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (authority, None),
+    };
     if !host.contains('.') {
+        return Err(INVALID);
+    }
+    if let Some(port) = port
+        && (port.is_empty() || port.len() > 5 || !port.bytes().all(|b| b.is_ascii_digit()) || port.parse::<u16>().is_err())
+    {
         return Err(INVALID);
     }
     Ok(Some(format!("{scheme}://{}/", rest.trim_end_matches('/'))))
@@ -39,6 +54,10 @@ pub fn normalize(input: &str) -> Result<Option<String>, &'static str> {
 
 /// `url` as the accelerator serves it, or `None` when this isn't a GitHub URL it would carry.
 pub fn rewrite(prefix: &str, url: &str) -> Option<String> {
+    // No prefix is no accelerator: the request goes where it already points.
+    if prefix.is_empty() {
+        return None;
+    }
     let rest = url.strip_prefix("https://")?;
     let host = rest.split('/').next()?;
     GITHUB_HOSTS.contains(&host).then(|| format!("{prefix}{url}"))
@@ -77,9 +96,24 @@ mod tests {
             "https://gh-proxy.org/%2e%2e/",
             "https://gh-proxy.org/a b",
             "https://localhost",
+            // A port that isn't one: the transport would fail on every request instead.
+            "https://gh-proxy.org:abc",
+            "https://gh-proxy.org:",
+            "https://gh-proxy.org:70000",
+            // Interior control characters. A trailing tab is just trailing whitespace, trimmed
+            // like a trailing space, so it is not one of these.
+            "https://gh-proxy\t.org",
+            "https://gh-proxy.org/\tx",
+            "https://gh-proxy.org/\u{7f}x",
         ] {
             assert!(normalize(bad).is_err(), "{bad} must be refused");
         }
+    }
+
+    #[test]
+    fn a_port_and_a_path_prefix_survive_normalization() {
+        assert_eq!(normalize("https://gh-proxy.org:8443").unwrap().as_deref(), Some("https://gh-proxy.org:8443/"));
+        assert_eq!(normalize("https://proxy.example:8080/gh").unwrap().as_deref(), Some("https://proxy.example:8080/gh/"));
     }
 
     #[test]
