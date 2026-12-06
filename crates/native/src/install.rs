@@ -2846,6 +2846,7 @@ pub mod windows {
                 remove: &mut || remove_listed(app, std::slice::from_ref(install)).map_err(|removal| removal.error),
                 install_new: &mut || run_direct(msi, Some(to), Some(MsiScope::PerUser)),
                 put_back: &mut || run_direct(msi, Some(from), Some(MsiScope::PerUser)),
+                confirm_back: &mut || msi_move::arrived(app.name, install, listed().as_ref(), from),
             })
         })
     }
