@@ -176,10 +176,16 @@ fn same_contents(a: &Path, b: &Path) -> std::io::Result<bool> {
 // shortcut: paths are resolved, not compared by volume and file id, so two drive letters mapped
 // to one network share read as different folders; compare ids if that is ever reported.
 pub fn same_folder(a: &Path, b: &Path) -> bool {
+    // Windows resolves without the `\\?\` prefix, as the rest of the crate does; `dunce` is a
+    // Windows-only dependency, and elsewhere the standard call gives the same answer.
+    #[cfg(windows)]
+    use dunce::canonicalize;
+    #[cfg(not(windows))]
+    use std::fs::canonicalize;
     fn real(path: &Path) -> Option<PathBuf> {
-        match dunce::canonicalize(path) {
+        match canonicalize(path) {
             Ok(real) => Some(real),
-            Err(_) => Some(dunce::canonicalize(path.parent()?).ok()?.join(path.file_name()?)),
+            Err(_) => Some(canonicalize(path.parent()?).ok()?.join(path.file_name()?)),
         }
     }
     matches!((real(a), real(b)), (Some(a), Some(b)) if a == b)
