@@ -65,10 +65,22 @@ fn an_appimage_moves_with_its_menu_entry_and_a_failed_switch_puts_both_back() {
     assert_eq!(*entries.borrow(), [new.clone(), old.clone()], "the menu entry opens the old copy again");
 
     // A menu entry that still runs the old copy: nothing is switched and the old copy stays.
-    let mut unwritten = |_: &Path, _: &Path| Err("menu entry".to_string());
+    let mut unwritten = |for_copy: &Path, _: &Path| if for_copy == old { Ok(vec![]) } else { Err("menu entry".to_string()) };
     let kept = move_file(&before, &to, &Stop::default(), &mut unwritten, &mut |_| panic!("nothing may be switched"));
     assert_eq!(kept, Err("menu entry".into()));
     assert!(old.exists() && !new.exists());
+
+    // The switch fails and so does putting the menu entry back: the entry may still run the
+    // new copy, so that copy is kept and the error names it.
+    let calls = std::cell::Cell::new(0);
+    let mut one_way = |_: &Path, _: &Path| {
+        calls.set(calls.get() + 1);
+        if calls.get() == 1 { Ok(vec![PathBuf::from("menu-entry")]) } else { Err("menu entry".to_string()) }
+    };
+    let both = move_file(&before, &to, &Stop::default(), &mut one_way, &mut |_| Err("disk full".into())).unwrap_err();
+    assert!(old.exists() && new.exists(), "neither copy is removed");
+    assert!(both.starts_with("disk full") && both.contains(&new.display().to_string()), "{both}");
+    std::fs::remove_file(&new).unwrap();
 
     let moved = move_file(&before, &to, &Stop::default(), &mut integrate, &mut |_| Ok(())).unwrap();
     assert_eq!((moved.record.path.clone(), moved.left_behind), (new.clone(), 0));
