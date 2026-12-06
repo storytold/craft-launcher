@@ -21,8 +21,6 @@
 
 #![cfg_attr(not(windows), allow(dead_code))]
 
-use std::path::{Path, PathBuf};
-
 /// The three Windows Installer steps of a move, and the names the messages use.
 pub(super) struct Steps<'a> {
     pub app: &'a str,
@@ -57,8 +55,11 @@ pub(super) fn run(steps: Steps<'_>) -> Result<(), String> {
 /// out. `from` is the folder the app is in now. The folder must be new: an installer writing into
 /// a folder that is already there would mix the app with files that are not its own, and removing
 /// the app later could take them.
-pub(crate) fn destination(app_name: &str, from: &Path, picked: &Path) -> Result<PathBuf, String> {
+/// Windows only, as Windows Installer is: the path rules it uses (`portable`) are too.
+#[cfg(windows)]
+pub(crate) fn destination(app_name: &str, from: &std::path::Path, picked: &std::path::Path) -> Result<std::path::PathBuf, String> {
     use crate::portable::{resolve_missing, same_windows_path, validate_directory};
+    use std::path::Path;
     validate_directory(picked)?;
     if !picked.is_dir() {
         return Err(format!("{} isn't a folder.", picked.display()));
@@ -139,8 +140,10 @@ mod tests {
         assert!(!error.contains("was put back"), "{error}");
     }
 
+    #[cfg(windows)]
     #[test]
     fn the_new_folder_is_a_new_folder_named_after_the_app_outside_the_old_one() {
+        use std::path::Path;
         let root = tempfile::tempdir().unwrap();
         let base = root.path().canonicalize().unwrap();
         let (old, picked) = (base.join("Old").join("FilmCraft"), base.join("Big disk"));
