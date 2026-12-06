@@ -92,7 +92,7 @@ pub struct Tokens {
     pub menu_item_hover: Color32,
     /// A borderless surface button under the pointer (`surfaceButtonHoverBg`).
     pub surface_button_hover: Color32,
-    /// The [`crate::toggle::Toggle`] track when on and off, and its knob.
+    /// The switch track (`crate::toggle`) when on and off, and its knob.
     pub toggle_track_on: Color32,
     pub toggle_track_off: Color32,
     pub toggle_knob: Color32,

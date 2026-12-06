@@ -3506,6 +3506,22 @@ impl Backend for NativeBackend {
         Ok(rx)
     }
 
+    fn saved_extension_catalog(&self) -> Option<artcraft_launcher_core::extensions::CatalogPage> {
+        crate::extension_cache::load(&crate::extension_cache::path(&self.paths))
+    }
+
+    fn save_extension_catalog(&self, catalog: &artcraft_launcher_core::extensions::CatalogPage) {
+        let Some(bytes) = crate::extension_cache::encode(catalog) else { return };
+        let saves = &crate::extension_cache::SAVES;
+        // One writer at a time, newest copy last: two threads could finish in either order.
+        if saves.submit(crate::extension_cache::path(&self.paths), bytes)
+            && std::thread::Builder::new().name("extension-cache".into()).spawn(|| saves.write_all()).is_err()
+        {
+            // A thread that cannot start only costs the copy; the next first page saves again.
+            saves.give_up();
+        }
+    }
+
     fn has_active_jobs(&self) -> bool {
         !self.shared.jobs.lock().unwrap_or_else(PoisonError::into_inner).is_empty()
     }
@@ -3531,6 +3547,7 @@ impl Backend for NativeBackend {
                 | Command::CreateDesktopShortcut { .. }
                 | Command::McpState
                 | Command::McpSetAgents { .. }
+                | Command::McpSetAccess { .. }
                 | Command::McpSetClient { .. }
                 | Command::McpRestartClient { .. }
                 | Command::ListVersions { .. } => return,
@@ -3749,7 +3766,11 @@ impl Backend for NativeBackend {
                     self.check(self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable);
                 }
             }
-            cmd @ (Command::McpState | Command::McpSetAgents { .. } | Command::McpSetClient { .. } | Command::McpRestartClient { .. }) => {
+            cmd @ (Command::McpState
+            | Command::McpSetAgents { .. }
+            | Command::McpSetAccess { .. }
+            | Command::McpSetClient { .. }
+            | Command::McpRestartClient { .. }) => {
                 // Detection can run package-manager queries for seconds (flatpak on Linux):
                 // never on the UI thread that sends commands.
                 let shared = self.shared.clone();
@@ -3820,6 +3841,9 @@ fn run_mcp(shared: &Shared, cmd: Command) {
     let apps = detected_apps(shared);
     let result = match cmd {
         Command::McpSetAgents { enabled } => crate::agents::set_enabled(enabled, &apps),
+        // Refused here too, so no other sender of the command can change what the page cannot.
+        Command::McpSetAccess { .. } if !crate::agents::ACCESS_EDITABLE => Err("App access cannot be changed yet.".to_owned()),
+        Command::McpSetAccess { all, apps: chosen } => crate::agents::set_access(all, chosen, &apps),
         Command::McpSetClient { client, added } => crate::agents::set_client(client, added),
         Command::McpRestartClient { client } => crate::agents::restart_client(client),
         _ => Ok(()),

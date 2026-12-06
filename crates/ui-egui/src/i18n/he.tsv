@@ -246,7 +246,7 @@ month	Dec	דצמ׳
 	{done} of {total} downloaded	{done} מתוך {total} הורדו
 	{done} downloaded	{done} הורדו
 	Checking for updates…	בדיקת עדכונים…
-	Downloads the new version, replaces this one and opens it again	מוריד את הגרסה החדשה, מחליף את הנוכחית ופותח אותה מחדש
+	Downloads the new version, replaces this one and opens it again	הורדת הגרסה החדשה, החלפת הגרסה הנוכחית ופתיחה מחדש
 	Couldn't check for updates: {f}	לא ניתן לבדוק עדכונים: {f}
 	GitHub repository	מאגר GitHub
 	ArtCraft	ArtCraft
@@ -609,3 +609,249 @@ notecraft	Notes, notebooks and canvas pages	הערות, מחברות ודפי ק
 	Pinned to {version}	מוצמד לגרסה {version}
 	Search apps, fonts	חיפוש יישומים, גופנים
 @plural	{count} download|{count} downloads	{count} הורדה|{count} הורדות|{count} הורדות
+	Filter extensions	סינון הרחבות
+	No matching extensions	אין הרחבות תואמות
+	Connection lost	החיבור אבד
+	Installed for the Craft apps only: the copy into the system font folder was refused	הותקן עבור יישומי Craft בלבד: ההעתקה לתיקיית הגופנים של המערכת נדחתה
+	The font is no longer installed, so it was not shared	הגופן אינו מותקן עוד, ולכן לא שותף
+	Previous	הקודם
+	Next	הבא
+	Discover	גילוי
+	All fonts	כל הגופנים
+	Favourites	מועדפים
+	Filters	מסננים
+	Search fonts	חיפוש גופנים
+	Make every pixel yours	התאמה אישית של כל פיקסל
+	Variable fonts	גופנים משתנים
+	No fonts found	לא נמצאו גופנים
+	Top rated	בעלי הדירוג הגבוה ביותר
+	Browse by Craft app	עיון לפי יישום Craft
+	New on craft.ing	חדש ב-craft.ing
+	All categories	כל הקטגוריות
+	Works with	עובד עם
+	Themes and presets	ערכות נושא והגדרות קבועות מראש
+	Show less	הצגת פחות
+	View all	הצגת הכול
+	Featured	מומלצים
+	{count} styles	{count} סגנונות
+	View details	הצגת פרטים
+	Catalog source	מקור הקטלוג
+	Reset filters	איפוס מסננים
+	Script	כתב
+	Any script	כל כתב
+	Any language	כל שפה
+	Source	מקור
+	All sources	כל המקורות
+	Catalog order	סדר הקטלוג
+	Styles	סגנונות
+	Category	קטגוריה
+	All types	כל הסוגים
+	{count} extensions	{count} הרחבות
+	Release	גרסה
+	App size	גודל היישום
+	Beta	בטא
+	Support	תמיכה
+	Source code	קוד מקור
+	App website	אתר היישום
+	Release history	היסטוריית גרסאות
+	What's new in {version}	מה חדש בגרסה {version}
+	Released {date} · {channel}	פורסם ב-{date} · {channel}
+	Installing {version} keeps it pinned.	התקנת {version} שומרת עליה מוצמדת.
+	Files saved by a newer version may not open in an older one.	קבצים שנשמרו בגרסה חדשה יותר עלולים שלא להיפתח בגרסה ישנה יותר.
+	Pause	השהיה
+	Downloading {name} {version}	הורדת {name} {version}
+	Lock card order	נעילת סדר הכרטיסים
+	Unlock card order	שחרור נעילת סדר הכרטיסים
+	Back to top	חזרה לראש הדף
+	Keep running in the tray	המשך פעולה במגש המערכת
+	When you close the window. Open or quit it from the tray icon.	בעת סגירת החלון. ניתן לפתוח או לסגור את היישום מסמל מגש המערכת.
+	Open on the current desktop	פתיחה בשולחן העבודה הנוכחי
+	Shows the window on the desktop you are using.	מציג את החלון בשולחן העבודה הפעיל כעת.
+	Opens ArtCraft Launcher when you sign in.	פתיחת ArtCraft Launcher בעת הכניסה למערכת.
+	Start with Windows	הפעלה עם Windows
+	Start at login	הפעלה בעת הכניסה
+	Only show apps made by the Craft team.	הצגת יישומים שנוצרו בידי צוות Craft בלבד.
+	Open Discord	פתיחת Discord
+	The launcher follows your system language unless you pick one.	תוכנת ההפעלה משתמשת בשפת המערכת אלא אם נבחרה שפה אחרת.
+	Automatic	אוטומטי
+	Runtime & folders	סביבת ריצה ותיקיות
+	Tray status	מצב מגש המערכת
+	Active	פעיל
+	On	פעיל
+	Off	כבוי
+	Install scope	היקף התקנה
+	Per user	למשתמש הנוכחי
+	All users	לכל המשתמשים
+	Program folder	תיקיית התוכנית
+	Config & logs	הגדרות ויומנים
+	Open config	פתיחת הגדרות
+	Open logs	פתיחת יומנים
+	Couldn't open the folder: {e}	לא ניתן לפתוח את התיקייה: {e}
+	How often the launcher looks for new versions.	תדירות בדיקת גרסאות חדשות.
+	Install updates automatically	התקנת עדכונים אוטומטית
+	Downloads and installs app updates in the background.	הורדה והתקנה של עדכוני יישומים ברקע.
+	Notify me when an update is ready	התראה כאשר עדכון מוכן
+	Shows a notification when an installed app has an update.	הצגת התראה כאשר קיים עדכון ליישום מותקן.
+	Ask for permission once	בקשת הרשאה פעם אחת
+	One prompt covers every app when you update them all.	אישור אחד מכסה את כל היישומים בעת עדכון כולל.
+	Release channel	ערוץ הפצה
+	Beta gets features early and can replace your stable installation. Each app can override this.	ערוץ הבטא מספק תכונות מוקדמות ועלול להחליף את ההתקנה היציבה. כל יישום יכול לעקוף הגדרה זו.
+	Default channel	ערוץ ברירת המחדל
+	Check now	בדיקה עכשיו
+	Stay on the newest version, or keep one you choose.	הישארות בגרסה החדשה ביותר או שמירה על גרסה נבחרת.
+	Version {version} is available	גרסה {version} זמינה
+	Up to date · checked {ago}	מעודכן · נבדק לפני {ago}
+	Full release notes	הערות שחרור מלאות
+	Scales text only. Controls and icons stay the same size.	שינוי קנה המידה של הטקסט בלבד. פקדים וסמלים נשארים באותו גודל.
+	Sets app icon size on cards in Apps and Nightly.	קביעת גודל סמל היישום בכרטיסים ביישומים וב-Nightly.
+	ArtCraft apps only · Community apps keep their own icons	יישומי ArtCraft בלבד · יישומי קהילה שומרים על הסמלים שלהם
+	Custom icon	סמל מותאם אישית
+	Default icon	סמל ברירת מחדל
+	Change	שינוי
+	Reset	איפוס
+	Live preview	תצוגה מקדימה חיה
+	Mode, Density, Text size and Icon size change this preview as you choose them. Text size scales text only; Icon size scales app icons.	המצב, הצפיפות, גודל הטקסט וגודל הסמל מעדכנים תצוגה מקדימה זו מיד עם בחירתם. גודל הטקסט משפיע על טקסט בלבד; גודל הסמל משפיע על סמלי היישומים.
+	Measuring…	מדידה…
+	{size} of paused and unfinished downloads. They are removed after 30 days.	{size} של הורדות מושהות ושלא הושלמו. הן מוסרות לאחר 30 יום.
+	Downloads cache	מטמון הורדות
+	Clear cache	ניקוי מטמון
+	Finish or cancel downloads before clearing the cache	יש לסיים או לבטל הורדות לפני ניקוי המטמון
+	Couldn't clear the cache: {e}	לא ניתן לנקות את המטמון: {e}
+	Storage locations	מיקומי אחסון
+	Installed apps	יישומים מותקנים
+	Installer cache	מטמון התקנות
+	Downloads cache cleared	מטמון ההורדות נוקה
+	Space used by apps	נפח בשימוש יישומים
+	{size} in total	{size} בסך הכול
+	{count} installed	{count} מותקנים
+	Disk & folders	כונן ותיקיות
+	Disk	כונן
+	Drive {name}	כונן {name}
+	{size} free	{size} פנוי
+	{used} used of {total}	{used} בשימוש מתוך {total}
+	Open apps	פתיחת יישומים
+	Open cache	פתיחת מטמון
+	Open {name}	פתיחת {name}
+	Agent apps	יישומי סוכנים
+	MCP config preview	תצוגה מקדימה של תצורת MCP
+	Snippet copied by Copy JSON	הקטע שהועתק באמצעות העתקת JSON
+	No supported AI app was found on this computer.	לא נמצא יישום AI נתמך במחשב זה.
+	The configuration shows here while the Craft gateway is installed.	התצורה מוצגת כאן כל עוד שער Craft מותקן.
+	Fonts download from their sources only when you install one. Every Craft app shares this setting.	גופנים יורדים ממקורותיהם רק בעת התקנת גופן. כל יישומי Craft חולקים הגדרה זו.
+	Fonts you haven't installed show a preview from the font server.	גופנים שטרם הותקנו מציגים תצוגה מקדימה משרת הגופנים.
+	Off: installing also copies fonts to your system's fonts folder, for all apps. Fonts already installed keep their own setting.	כבוי: ההתקנה מעתיקה גופנים גם לתיקיית הגופנים של המערכת עבור כל היישומים. גופנים שכבר הותקנו שומרים על ההגדרה שלהם.
+	Keep fonts in Craft apps only	שמירת גופנים ליישומי Craft בלבד
+	Couldn't change where new fonts go: {e}	לא ניתן לשנות את יעד ההתקנה של גופנים חדשים: {e}
+	Empty uses the default server. Installs try it first.	שדה ריק משתמש בשרת ברירת המחדל. ההתקנות מנסות אותו תחילה.
+	Default	ברירת מחדל
+	Shared fonts	גופנים משותפים
+	This computer has no shared font folder.	במחשב זה אין תיקיית גופנים משותפת.
+	Shared folder	תיקייה משותפת
+	Every Craft app reads its fonts from this folder.	כל יישום Craft קורא את הגופנים שלו מתיקייה זו.
+	Open fonts folder	פתיחת תיקיית הגופנים
+	Font sources	מקורות גופנים
+	Built-in index	אינדקס מובנה
+	Remove {source}	הסרת {source}
+	Not curated	ללא אוצרות
+	Changed since added	השתנה מאז ההוספה
+	The index at this address isn't the one first downloaded from it. Check the source before installing from it.	האינדקס בכתובת זו אינו זהה לאינדקס שהורד ממנה במקור. יש לבדוק את המקור לפני התקנה ממנו.
+	Add a source	הוספת מקור
+	Index address	כתובת אינדקס
+	A source you add isn't reviewed: add only indexes you trust. Every font is still checked against its index before it is used.	מקור שנוסף ידנית אינו נסקר: יש להוסיף רק אינדקסים מהימנים. כל גופן עדיין נבדק מול האינדקס שלו לפני השימוש.
+	Downloading the sources…	הורדת המקורות…
+	Update sources	עדכון מקורות
+	Allow downloads to update	מתן אפשרות לעדכון הורדות
+	Added. It downloads once downloads are allowed.	נוסף. ההורדה תתחיל לאחר מתן אפשרות להורדות.
+	The source couldn't be added: {error}	לא ניתן להוסיף את המקור: {error}
+	The source couldn't be removed: {error}	לא ניתן להסיר את המקור: {error}
+	{families} across {sources}	{families} מתוך {sources}
+	Update extensions automatically	עדכון הרחבות אוטומטי
+	Coming later. The launcher does not install or update extensions yet.	יגיע בהמשך. תוכנת ההפעלה אינה מתקינה או מעדכנת הרחבות עדיין.
+	Extra plugin folder	תיקיית תוספים נוספת
+	Coming later. The launcher does not load plugins from a folder yet.	יגיע בהמשך. תוכנת ההפעלה אינה טוענת תוספים מתיקייה עדיין.
+	Safety	בטיחות
+	Extensions from other makers	הרחבות ממפתחים אחרים
+	Coming later, once review and signing are in place.	יגיע בהמשך, לאחר השלמת מנגנון הבדיקה והחתימה.
+	The launcher lists extensions from craft.ing. It does not install or track them yet.	תוכנת ההפעלה מציגה הרחבות מ-craft.ing. היא אינה מתקינה או עוקבת אחריהן עדיין.
+	Network	רשת
+	Proxy	שרת פרוקסי
+	System	מערכת
+	Uses the proxy environment variables, then the system proxy. Automatic configuration is not supported.	שימוש במשתני הסביבה של הפרוקסי ולאחר מכן בפרוקסי המערכת. תצורה אוטומטית אינה נתמכת.
+	Reset the launcher	איפוס תוכנת ההפעלה
+	Reset…	איפוס…
+	This cannot be undone.	פעולה זו אינה ניתנת לביטול.
+	Puts every setting back to its default and clears the download cache. Installed apps and your files stay.	השבת כל ההגדרות לברירת המחדל וניקוי מטמון ההורדות. היישומים המותקנים והקבצים האישיים נשמרים.
+	Settings were reset.	ההגדרות אופסו.
+	Settings were reset. The download cache was not cleared: {e}	ההגדרות אופסו. מטמון ההורדות לא נוקה: {e}
+	Diagnostics	אבחון
+	Platform	פלטפורמה
+	Unknown	לא ידוע
+	Before you reset, copy the settings file from the config folder.	לפני האיפוס, מומלץ להעתיק את קובץ ההגדרות מתיקיית התצורה.
+	Copy diagnostics	העתקת נתוני אבחון
+	Diagnostics copied.	נתוני האבחון הועתקו.
+	Coming later. The launcher shows the connections saved for the Craft apps. It cannot add, change or test one yet.	יגיע בהמשך. תוכנת ההפעלה מציגה את החיבורים השמורים עבור יישומי Craft. היא אינה יכולה להוסיף, לשנות או לבדוק חיבור עדיין.
+	On this computer	במחשב זה
+	Online	מקוון
+	Key saved	המפתח נשמר
+	Manage {name}	ניהול {name}
+	No AI connection is saved yet.	טרם נשמר חיבור AI.
+	Add connection	הוספת חיבור
+	Which app uses which	איזה יישום משתמש באיזה חיבור
+	No app has chosen a connection of its own.	אף יישום לא בחר חיבור ייעודי משלו.
+	Apps without a choice of their own use the default connection.	יישומים ללא בחירה ייעודית משתמשים בחיבור ברירת המחדל.
+	Credentials & routing	אישורים וניתוב
+	Saved keys	מפתחות שמורים
+	Local connections	חיבורים מקומיים
+	Feature flag	דגל תכונה
+	Flag key	מפתח דגל
+	Hidden (off)	מוסתר (כבוי)
+	This page shows only while the flag is on.	דף זה מוצג רק כאשר הדגל מופעל.
+	Test all connections	בדיקת כל החיבורים
+	All {count} installed apps. An app you install later is included.	כל {count} היישומים המותקנים. יישום שיותקן בהמשך ייכלל גם הוא.
+	{count} of {total} installed apps. New apps stay off until you turn them on.	{count} מתוך {total} יישומים מותקנים. יישומים חדשים נשארים כבויים עד להפעלתם ידנית.
+	Apps agents can use	יישומים הזמינים לסוכנים
+	Change app access	שינוי גישת יישומים
+	Changing this comes later.	האפשרות לשינוי הגדרה זו תגיע בהמשך.
+	Choose which Craft apps AI agents can use.	בחירת יישומי Craft הזמינים לסוכני AI.
+	All installed apps	כל היישומים המותקנים
+	Includes apps you install later.	כולל יישומים שיותקנו בהמשך.
+	Only apps I choose	רק יישומים שנבחרו
+	New apps stay off until you turn them on.	יישומים חדשים נשארים כבויים עד להפעלתם ידנית.
+	Search installed apps	חיפוש יישומים מותקנים
+	No installed Craft app works with agents yet.	אף יישום Craft מותקן אינו תומך בסוכנים עדיין.
+	No app matches the search.	אף יישום אינו תואם לחיפוש.
+	{count} of {total} apps	{count} מתוך {total} יישומים
+	MCP connections	חיבורי MCP
+	Allow MCP connections to Craft apps	מתן אפשרות לחיבורי MCP ליישומי Craft
+	MCP clients	לקוחות MCP
+	Apps MCP clients can use	יישומים הזמינים ללקוחות MCP
+	Choose which Craft apps MCP clients can use.	בחירת יישומי Craft הזמינים ללקוחות MCP.
+	No installed Craft app works with MCP yet.	אף יישום Craft מותקן אינו תומך ב-MCP עדיין.
+	While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no MCP client can reach them, and the entries added here are removed.	כאשר אפשרות זו פעילה, יישומי AI התומכים ב-MCP, כגון Claude, Cursor או LM Studio, יכולים לעבוד עם כל יישום Craft מותקן דרך רשומה אחת. כאשר היא כבויה, אף לקוח MCP אינו יכול לגשת אליהם, והרשומות שנוספו כאן מוסרות.
+	Nightly builds are on	גרסאות Nightly פעילות
+	Nightly builds are off	גרסאות Nightly כבויות
+	Experimental apps with separate installations, settings and data.	יישומים ניסיוניים עם התקנות, הגדרות ונתונים נפרדים.
+	Turning this off keeps installed Nightly copies and their data.	כיבוי אפשרות זו שומר על עותקי Nightly המותקנים ועל הנתונים שלהם.
+	Turn off Nightly builds	כיבוי גרסאות Nightly
+	Enable Nightly builds…	הפעלת גרסאות Nightly…
+	Nightly apps don't take MCP connections yet.	יישומי Nightly אינם מקבלים חיבורי MCP עדיין.
+	Enable Nightly builds first. Stays off by default even when Nightly builds are enabled.	יש להפעיל גרסאות Nightly תחילה. נשאר כבוי כברירת מחדל גם כאשר גרסאות Nightly פעילות.
+	Allow MCP connections for Nightly apps	מתן אפשרות לחיבורי MCP ליישומי Nightly
+	Uses the Windows setting unless you set one.	שימוש בהגדרת Windows אלא אם נקבעה הגדרה ייעודית.
+	Clears settings and caches. Installed apps and your files stay.	ניקוי הגדרות ומטמונים. היישומים המותקנים והקבצים האישיים נשמרים.
+	Diagnostics & backup	אבחון וגיבוי
+	UI engine	מנוע ממשק משתמש
+	Config file	קובץ תצורה
+	Before resetting	לפני האיפוס
+	Export a copy of app.ron or grab diagnostics before resetting launcher state.	ייצוא עותק של app.ron או העתקת נתוני אבחון לפני איפוס מצב תוכנת ההפעלה.
+	Export settings…	ייצוא הגדרות…
+	Settings exported.	ההגדרות יוצאו.
+	Couldn't export the settings: {e}	לא ניתן לייצא את ההגדרות: {e}
+	Enable Nightly builds?	האם להפעיל גרסאות Nightly?
+	Experimental builds may crash or lose unsaved work.	גרסאות ניסיוניות עלולות לקרוס או לאבד עבודה שלא נשמרה.
+	Each Nightly installs alongside its Stable app, with separate settings and data.	כל גרסת Nightly מותקנת לצד היישום היציב שלה, עם הגדרות ונתונים נפרדים.
+	Back up important files. Files saved in Nightly may not open in Stable.	יש לגבות קבצים חשובים. קבצים שנשמרו ב-Nightly עלולים שלא להיפתח בגרסה היציבה.
+	Enabling discovery does not install any apps.	הפעלת הגילוי אינה מתקינה יישומים כלשהם.
+	Enable Nightly builds	הפעלת גרסאות Nightly
+	API & Local Models	API ומודלים מקומיים
+	A change applies the next time an AI app connects. One that is running keeps the apps it started with.	השינוי יחול בפעם הבאה שיישום AI יתחבר. יישום שכבר פועל ממשיך עם היישומים שאיתם הופעל.

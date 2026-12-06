@@ -16,7 +16,7 @@ use crate::widgets::{self, Kind};
 pub(super) fn font_preview_bar(ui: &mut Ui, settings: &mut FontSettings) {
     let tokens = Tokens::get(ui.ctx());
     let preset_sample = super::preset_sample(&settings.preset);
-    egui::Frame::new().fill(tokens.surface).stroke(tokens.hairline()).inner_margin(egui::Margin::symmetric(13, 0)).show(ui, |ui| {
+    crate::boxes::surface(&tokens).inner_margin(egui::Margin::symmetric(13, 0)).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.set_min_height(34.0);
             let preview_label = ui.label(RichText::new(tl!("Preview")).size(11.0).color(tokens.muted));
@@ -100,11 +100,6 @@ fn preview_size_slider(ui: &mut Ui, size: &mut u16, tokens: Tokens) {
         )
         .selectable(false),
     );
-}
-
-fn filter_rule(ui: &mut Ui, tokens: Tokens) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
-    ui.painter().rect_filled(rect, 0.0, tokens.table_divider);
 }
 
 fn font_sort_row(ui: &mut Ui, sort: &mut FontOrder) {
@@ -266,7 +261,7 @@ impl FontGrid {
                 });
             });
         });
-        filter_rule(ui, t);
+        crate::boxes::rule(ui);
         egui::Frame::new().inner_margin(egui::Margin::symmetric(FILTER_PANEL_INSET, 14)).show(ui, |ui| {
             let heading = ui.label(RichText::new(tl!("Search fonts")).size(FILTER_LABEL_SIZE).color(t.muted));
             ui.add_space(4.0);
@@ -275,17 +270,17 @@ impl FontGrid {
             ui.add_space(10.0);
             self.filter_choices(ui);
             ui.add_space(10.0);
-            filter_rule(ui, t);
+            crate::boxes::rule(ui);
             ui.add_space(6.0);
             variable_switch(ui, &mut self.variable_only);
             ui.add_space(6.0);
-            filter_rule(ui, t);
+            crate::boxes::rule(ui);
             ui.add_space(9.0);
             ui.label(RichText::new(tl!("Sort by")).size(FILTER_LABEL_SIZE).color(t.muted));
             ui.add_space(5.0);
             font_sort_row(ui, &mut self.sort);
         });
-        filter_rule(ui, t);
+        crate::boxes::rule(ui);
         let needle = self.query.trim().to_lowercase();
         let matching = self.families.iter().filter(|family| self.matches(family, settings, &needle)).count();
         egui::Frame::new().inner_margin(egui::Margin::symmetric(FILTER_PANEL_INSET, 9)).show(ui, |ui| {
