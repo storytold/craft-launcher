@@ -57,6 +57,8 @@ fn the_first_bytes_are_kept_until_the_shortcut_is_someone_elses_again() {
     keep_backup(&backups, app, &shortcut, b"theirs", b"ours 3").unwrap();
     assert_eq!(kept(), b"theirs");
     assert!(!is_last_write(&backups, app, &shortcut, b"theirs") && !is_last_write(&backups, app, &shortcut, b"ours 2"));
+    // Each was published whole, under its own name: no part-written file is left beside them.
+    assert_eq!(std::fs::read_dir(backups.join(app.id)).unwrap().count(), 2);
 
     forget_backup(&backups, app, &shortcut);
     assert!(!backups.join(app.id).exists() && !is_last_write(&backups, app, &shortcut, b"ours 3"));
