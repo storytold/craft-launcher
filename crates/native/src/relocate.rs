@@ -68,13 +68,12 @@ fn installer_support(app: &CraftApp, location: &str) -> Support {
     else {
         return Support::Managed;
     };
-    let scope = crate::msi_context::update_scope(true, Some(&install.product_code), crate::msi_context::probe, |code| {
-        crate::detect::windows::record_scope(app, code)
-    });
-    match scope {
-        Ok(Some(MsiScope::PerMachine)) => Support::AllUsers,
-        Ok(Some(MsiScope::PerUser)) => Support::PerUser,
-        _ => Support::Managed,
+    // The strict answer the listing itself was read with, so the context and the program's
+    // place are one reading.
+    match (install.confirmed, install.scope) {
+        (false, _) => Support::Managed,
+        (true, MsiScope::PerMachine) => Support::AllUsers,
+        (true, MsiScope::PerUser) => Support::PerUser,
     }
 }
 
