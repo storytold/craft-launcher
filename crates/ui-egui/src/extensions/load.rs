@@ -2,7 +2,8 @@
 //!
 //! The first load shows the catalog the backend saved on an earlier launch, if there is one, and
 //! asks for a fresh one behind it. The saved listings stay in sight until the whole fresh catalog
-//! has arrived, then give way to it in one step; a refresh that fails leaves them in place.
+//! has arrived, then give way to it in one step; a refresh that fails leaves them in place, with
+//! the reason and Retry under them.
 //! Without a saved catalog the page fills as each request lands. A whole catalog read from the
 //! first page on is handed back to the backend to keep for next time.
 //!
@@ -117,17 +118,17 @@ impl Extensions {
         }
     }
 
-    /// A request was refused or failed. Listings already in sight stay there and loading halts:
-    /// the saved catalog is not paged on from its own cursor, and a fresh window keeps what it
-    /// has, with the message and Retry under it. Only a window with nothing to show becomes the
-    /// error.
+    /// A request was refused or failed. Listings already in sight stay there and loading halts,
+    /// with the message and Retry under them: the saved catalog is not paged on from its own
+    /// cursor, and a fresh window keeps what it has. Only a window with nothing to show becomes
+    /// the error.
     fn fail(&mut self, message: String) {
         if self.refreshing {
-            // shortcut: a failed refresh keeps the saved listings and says nothing; add a
-            // "could not refresh" note (a new translated string) if stale listings mislead.
-            self.refreshing = false;
+            // Still a refresh, with nothing fresh held: Retry asks from the first page again,
+            // not from the saved catalog's cursor.
             self.incoming = None;
             self.halted = true;
+            self.failure = Some(message);
         } else if matches!(&self.page, Some(Ok(page)) if !page.items.is_empty()) {
             self.halted = true;
             self.failure = Some(message);
@@ -349,9 +350,17 @@ mod tests {
         answer(&backend, 0, Err("offline".into()));
         harness.run_steps(3);
         assert!(lists(&harness, "Saved"), "the saved listing stays");
-        assert!(harness.query_by_label("offline").is_none(), "with no error in its place");
+        assert!(harness.query_by_label("offline").is_some(), "with the reason under it");
         assert!(backend.0.borrow().kept.is_empty(), "and nothing overwrites the saved page");
         assert_eq!(offsets(&backend), [0], "nothing pages on from the saved page's own cursor");
+        // Retry is a refresh again: it asks from the first page, and the fresh catalog then
+        // takes the saved one's place.
+        harness.get_by_label("Retry").click();
+        harness.run_steps(3);
+        assert_eq!(offsets(&backend), [0, 0]);
+        answer(&backend, 1, Ok(page("Fresh", None)));
+        harness.run_steps(3);
+        assert!(lists(&harness, "Fresh") && !lists(&harness, "Saved"));
     }
 
     /// A catalog of 300 listings in pages of 24, named by their offsets.
