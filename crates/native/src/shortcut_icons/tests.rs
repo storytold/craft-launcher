@@ -49,10 +49,14 @@ fn the_first_bytes_are_kept_until_the_shortcut_is_someone_elses_again() {
     // A second icon over our own write: the kept bytes are still the first ones.
     keep_backup(&backups, app, &shortcut, b"ours 1", b"ours 2").unwrap();
     assert_eq!(kept(), b"first");
+    // Until the shortcut is written, it may hold either: both are the launcher's.
+    assert!(is_last_write(&backups, app, &shortcut, b"ours 2") && is_last_write(&backups, app, &shortcut, b"ours 1"));
+    settle_record(&backups, app, &shortcut, b"ours 2");
     assert!(is_last_write(&backups, app, &shortcut, b"ours 2") && !is_last_write(&backups, app, &shortcut, b"ours 1"));
     // The person replaced the shortcut, then a new icon goes on: theirs is what is kept now.
     keep_backup(&backups, app, &shortcut, b"theirs", b"ours 3").unwrap();
     assert_eq!(kept(), b"theirs");
+    assert!(!is_last_write(&backups, app, &shortcut, b"theirs") && !is_last_write(&backups, app, &shortcut, b"ours 2"));
 
     forget_backup(&backups, app, &shortcut);
     assert!(!backups.join(app.id).exists() && !is_last_write(&backups, app, &shortcut, b"ours 3"));
@@ -130,6 +134,26 @@ mod windows {
         restore_in(&own, app, &f.backups).unwrap();
         assert_eq!(std::fs::read(f.shortcut()).unwrap(), original);
         assert!(!f.backups.join(app.id).exists());
+    }
+
+    #[test]
+    fn a_second_icon_that_is_not_written_leaves_reset_able_to_put_the_first_bytes_back() {
+        let (f, app) = fixture();
+        let (own, shared) = f.folders();
+        crate::process::create_desktop_shortcut_in(&f.desktop, app.name, &f.exe).unwrap();
+        let original = std::fs::read(f.shortcut()).unwrap();
+        assert_eq!(apply_in(&own, &shared, app, &f.exe, &f.icon, &f.backups), Ok(Outcome::Updated));
+        let first = std::fs::read(f.shortcut()).unwrap();
+
+        // The second change gets as far as its record, and the shortcut is never written.
+        let second = crate::shortcut_lnk::with_icon(&first, "second.ico").unwrap();
+        keep_backup(&f.backups, app, &f.shortcut(), &first, &second).unwrap();
+        assert_eq!(std::fs::read(f.shortcut()).unwrap(), first);
+
+        // A retry must not take the launcher's own first write for the person's shortcut.
+        keep_backup(&f.backups, app, &f.shortcut(), &first, &second).unwrap();
+        restore_in(&own, app, &f.backups).unwrap();
+        assert_eq!(std::fs::read(f.shortcut()).unwrap(), original);
     }
 
     #[test]

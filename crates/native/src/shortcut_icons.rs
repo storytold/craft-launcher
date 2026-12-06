@@ -130,27 +130,41 @@ fn replace(path: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether `current` is what the launcher last wrote to `shortcut`. It is not once the person,
-/// an installer or an update has replaced or edited the shortcut.
+/// Whether `current` is what the launcher last wrote to `shortcut`, or is writing now (the
+/// record holds both while a write is under way). It is not once the person, an installer or an
+/// update has replaced or edited the shortcut.
 #[cfg(any(windows, target_os = "linux"))]
 fn is_last_write(backups: &Path, app: &CraftApp, shortcut: &Path, current: &[u8]) -> bool {
-    read_small(&written_path(backups, app, shortcut)).is_some_and(|record| record == fingerprint(current).as_bytes())
+    let record = read_small(&written_path(backups, app, shortcut)).and_then(|bytes| String::from_utf8(bytes).ok());
+    record.is_some_and(|record| record.lines().any(|line| line == fingerprint(current)))
 }
 
 /// Before the launcher writes `new` to `shortcut`, which holds `old`: keeps `old` to put back,
 /// and records `new` as the launcher's write. A backup already kept stands while `old` is the
 /// launcher's own last write; otherwise `old` is the person's shortcut now, and replaces it.
+/// [`settle_record`] follows the write.
 #[cfg(any(windows, target_os = "linux"))]
 fn keep_backup(backups: &Path, app: &CraftApp, shortcut: &Path, old: &[u8], new: &[u8]) -> Result<(), String> {
     let backup = backup_path(backups, app, shortcut);
     let folder = backup.parent().ok_or("no backup folder")?;
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
-    if !(backup.exists() && is_last_write(backups, app, shortcut, old)) {
+    let ours = backup.exists() && is_last_write(backups, app, shortcut, old);
+    if !ours {
         std::fs::write(&backup, old).map_err(|e| e.to_string())?;
     }
-    // Recorded before the shortcut is written: if that write fails, the shortcut does not match
-    // the record, so Reset leaves it alone, which is right for a shortcut that was not changed.
-    std::fs::write(written_path(backups, app, shortcut), fingerprint(new)).map_err(|e| e.to_string())
+    // Recorded before the shortcut is written. A shortcut that is the person's and is not
+    // written after all does not match the record, so Reset leaves it alone. One that already
+    // holds the launcher's write stays in the record beside the new one: if the write fails, or
+    // the launcher stops before it, Reset still knows that shortcut and puts the first bytes back.
+    let record = if ours { format!("{}\n{}", fingerprint(old), fingerprint(new)) } else { fingerprint(new) };
+    std::fs::write(written_path(backups, app, shortcut), record).map_err(|e| e.to_string())
+}
+
+/// After `new` is on `shortcut`: the record names only `new`. Left undone (a full disk), the
+/// record still names `new`, and the write before it, which the shortcut no longer holds.
+#[cfg(any(windows, target_os = "linux"))]
+fn settle_record(backups: &Path, app: &CraftApp, shortcut: &Path, new: &[u8]) {
+    let _ = std::fs::write(written_path(backups, app, shortcut), fingerprint(new));
 }
 
 /// Drops what is kept for `shortcut`, and the app's backup folder once it is empty.
@@ -200,6 +214,7 @@ fn apply_in(own: &[(PathBuf, u8)], shared: &[(PathBuf, u8)], app: &CraftApp, exe
         if new != old {
             keep_backup(backups, app, &shortcut, &old, &new)?;
             replace(&shortcut, &new)?;
+            settle_record(backups, app, &shortcut, &new);
         }
         updated = true;
     }
@@ -315,6 +330,7 @@ pub fn apply(app: &CraftApp, program: &Path, icon: &Path, backups: &Path) -> Res
                     // launcher writes the entry again on every update, with a new `Exec=`.
                     keep_backup(backups, app, &own, desktop_icon(&text).unwrap_or_default().as_bytes(), icon.as_bytes())?;
                     replace(&own, with_desktop_icon(&text, Some(icon)).as_bytes())?;
+                    settle_record(backups, app, &own, icon.as_bytes());
                 }
                 Ok(Outcome::Updated)
             }
