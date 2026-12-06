@@ -1328,7 +1328,9 @@ impl NativeBackend {
         // Held from here until the job ends: the job downloads into the downloads folder and
         // installs from it, so the folder must not be moved or cleared under it (Settings >
         // Storage, Reset). Refused, not queued, while such a change runs: see `cache_gate`.
-        // A move holds it too: moving a Windows Installer copy downloads its package first.
+        // A move holds it too: moving a Windows Installer copy downloads its package first, and
+        // the app's folder and the downloads folder are checked against each other, so neither
+        // may change place under that check.
         let cache = if uninstall || launching {
             None
         } else {
@@ -2427,6 +2429,10 @@ fn run_move(
     // The downloads folder is cleared and moved as a whole: an app inside it would go with it.
     if crate::relocate::within(std::path::Path::new(job.folder), &paths.downloads()) {
         return Err("That folder is where the launcher keeps its downloads. Choose another folder.".into());
+    }
+    // A portable app's folder moves whole: downloads kept inside it would leave the launcher.
+    if record.is_some_and(|record| crate::relocate::overlaps(record, &paths.downloads())) {
+        return Err("The launcher keeps its downloads with this app. Move the downloads to another folder first.".into());
     }
     #[cfg(windows)]
     if crate::relocate::support(app, &installed.location, record) == crate::relocate::Support::PerUser {
