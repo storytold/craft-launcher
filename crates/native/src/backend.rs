@@ -1328,8 +1328,9 @@ impl NativeBackend {
         // Held from here until the job ends: the job downloads into the downloads folder and
         // installs from it, so the folder must not be moved or cleared under it (Settings >
         // Storage, Reset). Refused, not queued, while such a change runs: see `cache_gate`.
-        // A move holds it too: the app's folder and the downloads folder are checked against
-        // each other, and neither may change place under that check.
+        // A move holds it too: moving a Windows Installer copy downloads its package first, and
+        // the app's folder and the downloads folder are checked against each other, so neither
+        // may change place under that check.
         let cache = if uninstall || launching {
             None
         } else {
@@ -1403,7 +1404,8 @@ impl NativeBackend {
                     }
                 } else if let Work::Move(folder) = &work {
                     shared.emit(Event::Progress { app: app.id.to_string(), phase: JobPhase::Moving });
-                    run_move(app, &shared, &paths, existing.as_ref(), record.as_ref(), folder, &stop)
+                    let job = MoveJob { folder, stop: &stop, http: http.as_ref(), platform, options: &options, source: source.as_deref() };
+                    run_move(app, &shared, &paths, existing.as_ref(), record.as_ref(), &job)
                 } else {
                     let (approved, batch) = match &work {
                         Work::Replace(path) => (Some(path.as_str()), None),
@@ -2399,26 +2401,44 @@ fn commit_record(app: &CraftApp, shared: &Shared, paths: &Paths, record: &crate:
     Ok(())
 }
 
+/// One move: the folder the person picked and the job's stop. The rest is what a Windows
+/// Installer copy needs to fetch its own package; nothing else about a move uses the network.
+#[cfg_attr(not(windows), allow(dead_code))]
+struct MoveJob<'a> {
+    folder: &'a str,
+    stop: &'a Stop,
+    http: Option<&'a Http>,
+    platform: Option<Platform>,
+    options: &'a BackendOptions,
+    source: Option<&'a dyn ReleaseSource>,
+}
+
 /// [`Command::Move`]: moves the launcher's own copy of `app` into `folder` (see
-/// [`crate::relocate`]). The record switches only once the whole copy is in the new place.
+/// [`crate::relocate`]). The record switches only once the whole copy is in the new place. A
+/// Windows Installer copy for this account is installed again in the new folder instead (see
+/// `backend_move_msi.rs`): that one is not copy-first.
 fn run_move(
     app: &CraftApp,
     shared: &Shared,
     paths: &Paths,
     existing: Option<&Installed>,
     record: Option<&crate::manifest::Record>,
-    folder: &str,
-    stop: &Stop,
+    job: &MoveJob<'_>,
 ) -> Result<String, String> {
     let installed = existing.ok_or_else(|| format!("{} isn't installed", app.name))?;
     // The downloads folder is cleared and moved as a whole: an app inside it would go with it.
-    if crate::relocate::within(std::path::Path::new(folder), &paths.downloads()) {
+    if crate::relocate::within(std::path::Path::new(job.folder), &paths.downloads()) {
         return Err("That folder is where the launcher keeps its downloads. Choose another folder.".into());
     }
     // A portable app's folder moves whole: downloads kept inside it would leave the launcher.
     if record.is_some_and(|record| crate::relocate::overlaps(record, &paths.downloads())) {
         return Err("The launcher keeps its downloads with this app. Move the downloads to another folder first.".into());
     }
+    #[cfg(windows)]
+    if crate::relocate::support(app, &installed.location, record) == crate::relocate::Support::PerUser {
+        return move_msi::run(app, shared, paths, installed, record, job);
+    }
+    let MoveJob { folder, stop, .. } = *job;
     let mut commit = |record: &crate::manifest::Record| commit_record(app, shared, paths, record);
     let moved = crate::relocate::move_install(app, &installed.location, record, std::path::Path::new(folder), &paths.cache, stop, &mut commit)?;
     let place = moved.record.path.parent().map_or_else(|| folder.to_string(), crate::relocate::shown);
@@ -3986,6 +4006,11 @@ fn detected_apps(shared: &Shared) -> Vec<crate::agents::AppEntry> {
     let snapshot = shared.host.snapshot();
     crate::agents::installed_apps(|app| shared.host.detect(app, &manifest, &snapshot))
 }
+
+/// Moving a per-user Windows Installer copy to another folder.
+#[cfg(windows)]
+#[path = "backend_move_msi.rs"]
+mod move_msi;
 
 #[cfg(test)]
 #[path = "backend_nightly_phase1_tests.rs"]
