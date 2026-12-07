@@ -514,9 +514,11 @@ pub struct McpAccess {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct McpAgents {
     /// Whether agents can be used here: the `AI-MCP` flag is on (`ArtCraft/flags.toml` or
-    /// `CRAFT_FLAGS`; it is off by default), or agents are already on, so they can be turned off.
+    /// `CRAFT_FLAGS`; it is off by default), or agents are already on and nothing turns the flag
+    /// off by name.
     pub flag_on: bool,
     pub gateway_found: bool,
+    /// Whether agents are on: the app list is on disk. With `flag_on` false it can only go off.
     pub enabled: bool,
     /// How many installed apps agents can reach (those with a CLI that the person allows).
     pub apps: usize,
@@ -528,10 +530,11 @@ pub struct McpAgents {
 }
 
 impl McpAgents {
-    /// Whether Settings shows the page: agents can be used here, or a client still holds the
-    /// entry the launcher added (turning agents off could not remove it), so it can be removed.
+    /// Whether Settings shows the page: agents can be used here, or something is left to take
+    /// away. That is agents still on while the flag is turned off by name, or a client that
+    /// still holds the entry the launcher added (turning agents off could not remove it).
     pub fn offered(&self) -> bool {
-        self.flag_on || self.clients.iter().any(|c| c.added)
+        self.flag_on || self.enabled || self.clients.iter().any(|c| c.added)
     }
 }
 

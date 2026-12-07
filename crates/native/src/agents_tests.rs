@@ -470,3 +470,21 @@ fn agents_already_on_stay_usable_without_the_flag_until_turned_off() {
     let flag = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = true\n"), None);
     assert!(available_in(&flag, Some(dir.path())) && available_in(&flag, None), "the flag allows it whatever is on disk");
 }
+
+/// `AI-MCP = false` and `CRAFT_FLAGS=-AI-MCP` are a person's own no: agents that are on are not
+/// used, where leaving the flag unnamed keeps them in use.
+#[test]
+fn agents_already_on_are_not_used_when_the_flag_is_turned_off_by_name() {
+    let dir = tempfile::tempdir().unwrap();
+    write_apps(dir.path(), &[]).unwrap();
+    let unnamed = craft_flags::Flags::from_parts(Some("[flags]\nAI-MODELS = false\n"), None);
+    assert!(available_in(&unnamed, Some(dir.path())), "a file that does not name the flag changes nothing");
+
+    let file_off = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = false\n"), None);
+    assert!(!available_in(&file_off, Some(dir.path())), "AI-MCP = false");
+    let env_off = craft_flags::Flags::from_parts(None, Some("-AI-MCP"));
+    assert!(!available_in(&env_off, Some(dir.path())), "CRAFT_FLAGS=-AI-MCP");
+    let env_over_file = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = true\n"), Some("-AI-MCP"));
+    assert!(!available_in(&env_over_file, Some(dir.path())), "CRAFT_FLAGS wins over the file");
+    assert!(enabled(dir.path()), "the app list is left for Settings to show and remove");
+}

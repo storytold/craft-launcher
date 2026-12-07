@@ -449,9 +449,14 @@ pub fn state(services: &[AppEntry]) -> McpAgents {
         // Read under the lock: a choice `set_access` is saving must not be written over here
         // with the one from before it.
         let access = dir.as_deref().map(crate::agents_access::load).unwrap_or_default();
-        // Agents that are on stay on without the flag ([`available_in`]), and so stay refreshed.
+        // Agents that are on stay in use without the flag ([`available_in`]), and so stay
+        // refreshed. Turned off by name, they are shown as on so they can be turned off, and
+        // nothing is written for them.
         let on = dir.as_deref().is_some_and(enabled);
-        if on && let Some(d) = &dir {
+        if on
+            && flag_on
+            && let Some(d) = &dir
+        {
             let _ = write_allowed(d, &access, services);
             if let Some(src) = locate_gateway() {
                 let _ = install_gateway(&src, d);
@@ -472,7 +477,7 @@ pub fn state(services: &[AppEntry]) -> McpAgents {
             }
         })
         .collect();
-    let gateway = dir.as_deref().filter(|_| on).map(gateway_copy).filter(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned());
+    let gateway = dir.as_deref().filter(|_| on && flag_on).map(gateway_copy).filter(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned());
     let apps = services.iter().map(|app| McpAppAccess { id: app.id.clone(), name: app.name.clone(), allowed: access.allows(&app.id) }).collect();
     let access = McpAccess { all: access.all, apps, editable: ACCESS_EDITABLE };
     McpAgents {
@@ -505,17 +510,26 @@ pub fn flag_on() -> bool {
     flag_on_in(&craft_flags::load())
 }
 
+/// Whether the file or `CRAFT_FLAGS` turns `AI-MCP` off by name, as opposed to not naming it.
+fn turned_off_in(flags: &craft_flags::Flags) -> bool {
+    !flags.enabled(&craft_flags::Flag { default: true, ..craft_flags::AI_MCP })
+}
+
 /// Whether agents can be used, and turned on, here: the flag is on, or agents are already on in
-/// `dir`.
+/// `dir` and nothing turns the flag off by name.
 ///
 /// A person who turned agents on while the page was shown to everyone has an app list and client
 /// entries on disk. Hiding the page from them would leave that access in place with no way to
 /// take it away, and would stop the list following the installed apps. So for them agents work
-/// as before until they turn them off; after that it needs the flag. A client entry that turning
-/// off could not remove does not count here: Settings still lists it with Remove
-/// (`McpAgents::offered`), and nothing can be turned on from it.
+/// as before until they turn them off; after that it needs the flag.
+///
+/// `AI-MCP = false` or `CRAFT_FLAGS=-AI-MCP` is a person's own no, and it wins: nothing is
+/// refreshed, added or passed to a Flatpak app. Settings still shows what is on disk, so the
+/// switch can go off and each entry can be removed (`McpAgents::offered`). The same holds for a
+/// client entry that turning off could not remove: it can be removed, and nothing can be turned
+/// on from it.
 pub(crate) fn available_in(flags: &craft_flags::Flags, dir: Option<&Path>) -> bool {
-    flag_on_in(flags) || dir.is_some_and(enabled)
+    flag_on_in(flags) || !turned_off_in(flags) && dir.is_some_and(enabled)
 }
 
 fn available(dir: Option<&Path>) -> bool {
@@ -566,7 +580,7 @@ pub fn set_access(all: bool, apps: Vec<String>, services: &[AppEntry]) -> Result
     let _guard = lock();
     let access = crate::agents_access::Access::new(all, apps);
     crate::agents_access::save(&dir, &access)?;
-    if enabled(&dir) {
+    if enabled(&dir) && available(Some(&dir)) {
         return write_allowed(&dir, &access, services);
     }
     Ok(())

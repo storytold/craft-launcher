@@ -41,8 +41,10 @@ impl LauncherUi {
         let t = Tokens::get(ui.ctx());
         let agents = self.mcp_agents.clone();
         // Turning agents off removes every entry added here, but one can be left when its client's
-        // configuration could not be written. Such a client stays listed, with Remove alone.
-        let left_only = !agents.enabled;
+        // configuration could not be written. Such a client stays listed, with Remove alone. The
+        // same holds while agents are on and the flag is turned off by name: what is there can be
+        // taken away, and nothing can be added or copied.
+        let left_only = !agents.enabled || !agents.flag_on;
         let entry_left = agents.clients.iter().any(|c| c.added);
         if !agents.gateway_found {
             note(ui, tl!("The Craft gateway (craft-ai-mcp) is not installed beside the launcher."));
