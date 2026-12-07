@@ -8010,3 +8010,24 @@ fn a_compact_storage_location_holds_its_folder_at_the_largest_text_size() {
         middle - name.top()
     );
 }
+
+/// The frame in which Compact is chosen is Compact already: the Density control, drawn before the
+/// choice was known, is not shown at its Comfortable height for one more frame.
+#[test]
+fn the_frame_that_chooses_compact_is_drawn_compact() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(4);
+    open_settings_category(&mut h, "Appearance");
+    let comfortable = h.get_by_label("Compact").rect().height();
+    h.get_by_label("Compact").click();
+    for _ in 0..4 {
+        h.step();
+        if h.state().as_ref().unwrap().settings.compact_density {
+            break;
+        }
+    }
+    assert!(h.state().as_ref().unwrap().settings.compact_density, "the click chose Compact");
+    let compact = h.get_by_label("Compact").rect().height();
+    assert!(compact < comfortable, "the control is shorter in the frame of the choice: {compact} against {comfortable}");
+}

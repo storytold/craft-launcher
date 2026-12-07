@@ -90,7 +90,13 @@ impl LauncherUi {
             });
             setting_row(ui, tl!("Density"), tl!("Comfortable gives controls more room."), |ui, _| {
                 let options = [(true, cell(tl!("Compact"))), (false, cell(tl!("Comfortable")))];
+                let previous = self.settings.compact_density;
                 widgets::cells_filled(ui, &mut self.settings.compact_density, &options, &[crate::settings_dialog::choice(ui, HALF); 2]);
+                if self.settings.compact_density != previous {
+                    // What this pass drew so far has the old density. Draw the pass again, so the
+                    // frame that is shown is one density from top to bottom.
+                    ui.ctx().request_discard("the density changed");
+                }
             });
             setting_row(ui, tl!("Text size"), tl!("Scales text only. Controls and icons stay the same size."), |ui, label| {
                 let mut pct = self.settings.text_scale_pct.unwrap_or(100);
