@@ -61,10 +61,7 @@ impl Extensions {
         let categories: std::collections::BTreeSet<_> =
             items.iter().filter_map(|item| item.details.category.clone()).filter(|s| !s.is_empty()).collect();
         filter_panel::section(ui, |ui| {
-            let heading = filter_panel::label(ui, tl!("Filter extensions"));
-            ui.add_space(4.0);
-            ui.add(egui::TextEdit::singleline(&mut self.filter).desired_width(ui.available_width()).hint_text(tl!("Filter extensions")))
-                .labelled_by(heading.id);
+            filter_panel::search(ui, tl!("Filter extensions"), &mut self.filter);
             ui.add_space(10.0);
             // shortcut: an app shows as the catalog names it ("photocraft"), upgrade to the app's
             // own name when the popover test in tests/ui.rs can change with it.
