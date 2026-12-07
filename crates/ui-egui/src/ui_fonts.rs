@@ -23,8 +23,8 @@ fn figtree_face(weight: f32, scale: f32) -> FontData {
     FontData::from_static(FIGTREE).tweak(FontTweak { coords, scale, ..Default::default() })
 }
 
-/// Builds the launcher's `UiFonts` configuration on desktop, with `SystemCandidates` for
-/// on-demand script coverage (Devanagari/Hindi, other Indic scripts, etc.).
+/// Builds the launcher's `UiFonts` configuration on desktop (on-demand `SystemCandidates`
+/// loading is installed separately by [`install`]).
 pub(crate) fn ui_fonts(scale: f32, ui_language: &str) -> UiFonts<'static> {
     let mut emoji = Emoji::default();
     if let Some(mut mono) = noto_emoji() {
@@ -41,7 +41,6 @@ pub(crate) fn ui_fonts(scale: f32, ui_language: &str) -> UiFonts<'static> {
         .emoji(emoji)
         .ui_language(ui_language)
         .system_fonts(SystemFonts::Off)
-        .on_demand(Arc::new(SystemCandidates))
 }
 
 /// Installs the desktop font stack on `ctx`, keeping `cjk` when a CJK/Georgian language is active

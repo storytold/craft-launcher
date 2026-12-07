@@ -394,13 +394,13 @@ pub fn install_fonts(ctx: &egui::Context, cjk: Option<Lang>) {
     }
 }
 
-/// The font stack both the native and the web app use.
+/// The font stack used by the web build and font-stack tests (the desktop build uses
+/// [`crate::ui_fonts::install`] instead).
 ///
 /// It starts from egui's `default_fonts` and enables `monochrome_emoji_fonts` at the workspace
 /// level, so arbitrary release-note, feed and alert text keeps the monochrome emoji coverage 0.36
 /// provided on every target, web included. The fixed gear and refresh controls stay painter-drawn
-/// [`crate::widgets::Glyph`]s rather than font glyphs. The one optional extra is a system CJK face,
-/// added only when the desktop selected a CJK language; neither a CJK face nor a system-font
+/// [`crate::widgets::Glyph`]s rather than font glyphs. Neither a CJK face nor a system-font
 /// provider is bundled.
 #[cfg(any(target_arch = "wasm32", test))]
 fn font_definitions(cjk: Option<Lang>) -> FontDefinitions {
