@@ -855,3 +855,32 @@ notecraft	Notes, notebooks and canvas pages	הערות, מחברות ודפי ק
 	Enable Nightly builds	הפעלת גרסאות Nightly
 	API & Local Models	API ומודלים מקומיים
 	A change applies the next time an AI app connects. One that is running keeps the apps it started with.	השינוי יחול בפעם הבאה שיישום AI יתחבר. יישום שכבר פועל ממשיך עם היישומים שאיתם הופעל.
+	Update app shortcuts	עדכון קיצורי דרך של יישומים
+	Also update desktop and Start menu shortcut icons when you set a custom app icon	עדכון סמלי קיצורי הדרך בשולחן העבודה ובתפריט התחלה בעת הגדרת סמל יישום מותאם אישית
+	Also update the app's menu icon when you set a custom app icon	עדכון סמל היישום בתפריט בעת הגדרת סמל יישום מותאם אישית
+	Shortcut updated	קיצור הדרך עודכן
+	Shortcut is shared by all users	קיצור הדרך משותף לכל המשתמשים
+	No shortcut to update	אין קיצור דרך לעדכון
+	Shortcut not updated	קיצור הדרך לא עודכן
+	Couldn't move the downloads: {e}	לא ניתן היה להעביר את ההורדות: {e}
+	Moving downloads…	העברת ההורדות…
+	Change moves the downloads there, into a folder of the launcher's own.	שינוי מעביר את ההורדות לשם, אל תיקייה ייעודית של תוכנת ההפעלה.
+	Moving…	העברה…
+	Installed for all users. Moving it needs the launcher's signed helper, which is not available yet.	מותקן עבור כל המשתמשים. העברתו דורשת את רכיב העזר החתום של תוכנת ההפעלה, שטרם זמין.
+	The system's installer keeps this copy, so the launcher can't move it.	מתקין המערכת שומר עותק זה, ולכן תוכנת ההפעלה אינה יכולה להעביר אותו.
+	Wait until this app's current job has finished.	יש להמתין לסיום הפעולה הנוכחית של יישום זה.
+	Move {name}	העברת {name}
+	Move	העברה
+	Windows removes this app, then installs it again in the folder you pick. That needs a connection.	Windows מסירה יישום זה ומתקינה אותו מחדש בתיקייה שנבחרה. פעולה זו דורשת חיבור לרשת.
+	Works with app	עובד עם היישום
+	Publisher (craft.ing)	מפרסם (craft.ing)
+	Official	רשמי
+	{count} matching on craft.ing	{count} תוצאות תואמות ב-craft.ing
+	List	רשימה
+	Font	גופן
+	Styles & source	סגנונות ומקור
+	Clear all	ניקוי הכול
+	{matched} of {total} fonts	{matched} מתוך {total} גופנים
+	Shared AI models	מודלי AI משותפים
+	Model files the Craft apps share. Change the folder in an app's AI settings.	קובצי מודלים שיישומי Craft משתפים. ניתן לשנות את התיקייה בהגדרות ה-AI של יישום.
+	Open models	פתיחת מודלים

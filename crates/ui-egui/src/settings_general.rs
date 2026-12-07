@@ -83,7 +83,7 @@ pub(crate) fn card_scroll(ui: &mut Ui, id: &str, max_height: f32, rows: impl FnO
 /// The box a group of [`setting_row`]s and [`switch_row`]s sits in.
 pub(crate) fn rows_card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
     let t = Tokens::get(ui.ctx());
-    egui::Frame::new().fill(t.surface).stroke(t.hairline()).inner_margin(egui::Margin::symmetric(ROWS_CARD_SIDE, 4)).show(ui, |ui| {
+    crate::boxes::surface(&t).inner_margin(egui::Margin::symmetric(ROWS_CARD_SIDE, 4)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 0.0;
         let key = egui::Id::unique("rows-card-top");
@@ -125,9 +125,11 @@ pub(crate) fn switch_row(ui: &mut Ui, on: &mut bool, title: &str, helper: &str) 
     let text_width = (width - toggle::TRACK.x - SWITCH_GAP).max(0.0);
     let title_font = egui::TextStyle::Body.resolve(ui.style());
     let title_galley = ui.painter().layout(title.to_owned(), title_font, ui.visuals().strong_text_color(), text_width);
-    let helper_galley = (!helper.is_empty()).then(|| ui.painter().layout(helper.to_owned(), egui::FontId::proportional(12.0), t.muted, text_width));
+    let helper_galley = (!helper.is_empty())
+        .then(|| ui.painter().layout(helper.to_owned(), egui::FontId::proportional(crate::settings_dialog::scaled(ui, 12.0)), t.muted, text_width));
     let text_height = title_galley.size().y + helper_galley.as_ref().map_or(0.0, |galley| 3.0 + galley.size().y);
-    let (rect, mut response) = ui.allocate_exact_size(vec2(width, (text_height + 24.0).max(ROW_MIN_H)), egui::Sense::click());
+    let (rect, mut response) =
+        ui.allocate_exact_size(vec2(width, (text_height + 24.0).max(crate::settings_dialog::scaled(ui, ROW_MIN_H))), egui::Sense::click());
     if response.clicked() {
         *on = !*on;
         response.mark_changed();
@@ -162,10 +164,10 @@ pub(crate) fn fact(ui: &mut Ui, key: &str, value: &str) {
     let row_layout = if rtl { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) };
     let val_layout = if rtl { egui::Layout::left_to_right(egui::Align::Center) } else { egui::Layout::right_to_left(egui::Align::Center) };
     ui.with_layout(row_layout, |ui| {
-        ui.label(RichText::new(key).size(12.0).color(t.muted));
+        ui.label(RichText::new(key).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted));
         ui.with_layout(val_layout, |ui| {
             // Wrapped: a long value takes more lines in the room beside the key, and never runs over it.
-            ui.add(egui::Label::new(RichText::new(value).size(12.0).color(t.ink)).wrap());
+            ui.add(egui::Label::new(RichText::new(value).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.ink)).wrap());
         });
     });
 }
@@ -173,8 +175,8 @@ pub(crate) fn fact(ui: &mut Ui, key: &str, value: &str) {
 /// A folder of the runtime card: its name, then the path in the monospace face, wrapped.
 pub(crate) fn folder(ui: &mut Ui, name: &str, path: &str) {
     let t = Tokens::get(ui.ctx());
-    ui.label(RichText::new(name).size(13.0).color(t.ink));
-    ui.add(egui::Label::new(RichText::new(path).monospace().size(11.0).color(t.muted)).wrap());
+    ui.label(RichText::new(name).size(crate::settings_dialog::scaled(ui, 13.0)).color(t.ink));
+    ui.add(egui::Label::new(RichText::new(path).monospace().size(crate::settings_dialog::scaled(ui, 11.0)).color(t.muted)).wrap());
 }
 
 impl LauncherUi {
@@ -222,7 +224,7 @@ impl LauncherUi {
         self.language_font_warning(ui);
         ui.add_space(24.0);
         let t = Tokens::get(ui.ctx());
-        ui.label(widgets::heading(tl!("Community"), 15.0, t.ink));
+        ui.label(widgets::heading(tl!("Community"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
         ui.add_space(10.0);
         rows_card(ui, |ui| {
             setting_row(ui, tl!("Join the ArtCraft Discord"), tl!("Questions, ideas and news from the ArtCraft team"), |ui, _| {
@@ -240,17 +242,13 @@ impl LauncherUi {
         let mut lang_code = self.settings.language.clone();
         let installed = self.cjk_font;
         setting_row(ui, tl!("Language"), tl!("The launcher follows your system language unless you pick one."), |ui, label| {
-            egui::ComboBox::from_id_salt("language")
-                .selected_text(Settings::language_label(&lang_code, installed))
-                .width(172.0)
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut lang_code, Settings::LANGUAGE_AUTO.to_string(), tl!("Automatic"));
-                    for lang in crate::i18n::Lang::for_picker() {
-                        ui.selectable_value(&mut lang_code, lang.code().to_string(), Settings::language_label(lang.code(), installed));
-                    }
-                })
-                .response
-                .labelled_by(label);
+            let shown = Settings::language_label(&lang_code, installed);
+            crate::settings_dialog::picker(ui, "language", shown, 172.0, label, |ui| {
+                ui.selectable_value(&mut lang_code, Settings::LANGUAGE_AUTO.to_string(), tl!("Automatic"));
+                for lang in crate::i18n::Lang::for_picker() {
+                    ui.selectable_value(&mut lang_code, lang.code().to_string(), Settings::language_label(lang.code(), installed));
+                }
+            });
         });
         if lang_code != self.settings.language {
             self.settings.language = lang_code;
@@ -277,7 +275,7 @@ impl LauncherUi {
                  Installing one (for example {font_example}) and restarting fixes it."
             );
             ui.add_space(8.0);
-            ui.add(egui::Label::new(RichText::new(text).size(12.0).color(Tokens::get(ui.ctx()).warn)).wrap());
+            ui.add(egui::Label::new(RichText::new(text).size(crate::settings_dialog::scaled(ui, 12.0)).color(Tokens::get(ui.ctx()).warn)).wrap());
         }
     }
 

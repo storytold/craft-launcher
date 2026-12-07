@@ -82,6 +82,34 @@ fn list_actions_width(ui: &Ui, offer_install: bool, installed: bool, gap: f32) -
         .sum()
 }
 
+/// The Nightly table's headings, in the heading row `head`. `version` is where a row's build line
+/// starts. Each heading has a slot of its own and is cut short inside it, so two never share
+/// space and none widens the table: the first ends before `version`, the last (the actions) takes
+/// its own width at the right, up to half of what follows `version`, and the middle one has what
+/// is left between them. With `stacked` rows no column lines up under the last two, so the first
+/// heading stands alone.
+fn table_headings(ui: &mut Ui, head: egui::Rect, version: f32, stacked: bool, labels: [&str; 3]) {
+    const GAP: f32 = 14.0;
+    let color = Tokens::get(ui.ctx()).table_heading();
+    let mut place = |label: &str, from: f32, to: f32, at_right: bool| -> Option<egui::Rect> {
+        let slot = egui::Rect::from_x_y_ranges(from..=to, head.y_range());
+        if slot.width() <= 0.0 {
+            return None;
+        }
+        let layout = if at_right { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) };
+        let mut column = ui.new_child(egui::UiBuilder::new().id_salt(("nightly-heading", label)).max_rect(slot).layout(layout));
+        Some(crate::widgets::hud_elided(&mut column, label, color, slot.width()).rect)
+    };
+    let [app, build, actions] = labels;
+    if stacked {
+        place(app, head.left(), head.right(), false);
+        return;
+    }
+    place(app, head.left(), version - GAP, false);
+    let actions_left = place(actions, version + (head.right() - version) / 2.0, head.right(), true).map_or(head.right(), |rect| rect.left());
+    place(build, version, actions_left - GAP, false);
+}
+
 /// The width a card's build line needs to show all of its text.
 fn build_line_width(ui: &Ui, footer: &Footer, tokens: &Tokens) -> f32 {
     ui.painter().layout_no_wrap(footer.meta.clone(), egui::FontId::proportional(12.0), tokens.muted).size().x.ceil()
@@ -120,7 +148,7 @@ fn build_line(ui: &mut Ui, footer: &Footer, tokens: &Tokens, size: egui::Vec2, i
     }
 }
 
-/// A card's build line: an optional state ("Installed"), then the build. No download size and no
+/// A card's build line: an optional state ("Last seen"), then the build. No download size and no
 /// lifetime download total: Nightly does not need them (Jeremy, 04/12 and 05/12).
 fn build_meta(state: Option<&str>, version: Option<&str>) -> String {
     let build = version.map(|v| nightly_build_label(v).unwrap_or_else(|| v.to_owned()));
@@ -149,6 +177,7 @@ fn nightly_job_progress(phase: JobPhase) -> (Option<f32>, String) {
         JobPhase::Waiting => (None, tl!("Waiting for other installs…").to_string()),
         JobPhase::Installing => (None, tl!("Installing…").to_string()),
         JobPhase::Removing => (None, tl!("Removing…").to_string()),
+        JobPhase::Moving => (None, tl!("Moving…").to_string()),
     }
 }
 
@@ -703,10 +732,8 @@ impl LauncherUi {
 
     /// The toolbar's way to the Nightly settings.
     fn nightly_settings_button(&mut self, ui: &mut Ui) {
-        let label = tl!("Nightly settings");
-        let size = egui::vec2(crate::widgets::button_width(ui, label, 0.0), 36.0);
         // The toolbar's hairline, as on Update all beside it (Jeremy, 05/12).
-        if crate::widgets::sized_button(ui, label, label, crate::widgets::Kind::Toolbar, size).clicked() {
+        if crate::bar::text_button(ui, tl!("Nightly settings")).clicked() {
             self.dialog = Some(crate::app::Dialog::Settings);
         }
     }
@@ -964,7 +991,7 @@ impl LauncherUi {
                     ui.add(
                         egui::Label::new(tl!("Separate installs, settings and data. Turning this off keeps installed copies and their data.")).wrap(),
                     );
-                    if ui.button(tl!("Turn off developer builds")).clicked() {
+                    if crate::widgets::button(ui, tl!("Turn off developer builds"), crate::widgets::Kind::Secondary, 0.0).clicked() {
                         self.act(UiAction::NightlyConsent(false));
                     }
                 });
@@ -979,7 +1006,7 @@ impl LauncherUi {
                         .wrap(),
                     );
                     // Only Settings may enable the channel; this page only manages retained copies.
-                    if ui.button(tl!("Settings")).clicked() {
+                    if crate::widgets::button(ui, tl!("Settings"), crate::widgets::Kind::Secondary, 0.0).clicked() {
                         self.dialog = Some(crate::app::Dialog::Settings);
                     }
                 });
@@ -1002,17 +1029,35 @@ impl LauncherUi {
                 ui.add_space(12.0);
             }
             if self.settings.view == crate::settings::ViewMode::Table {
-                // One bordered row per app; rows overlap by their hairline so borders stay single.
-                let frame = crate::boxes::surface(&tokens).inner_margin(egui::Margin::symmetric(16, 10));
-                ui.spacing_mut().item_spacing.y = -1.0;
+                // The frame, heading row and dividers every table shares (`table.rs`), as on Apps.
+                use crate::table::{HEADER_H, SIDE};
+                const ICON: f32 = 36.0;
+                const GAP: f32 = 14.0;
                 let content_spacing = egui::vec2(ui.spacing().item_spacing.x, 4.0);
-                for entry in &visible {
-                    frame.show(ui, |ui| {
-                        ui.spacing_mut().item_spacing = content_spacing;
-                        ui.set_width(ui.available_width());
-                        ui.push_id(entry.app.id, |ui| self.nightly_card(ui, entry, enabled, now, 36.0, true));
-                    });
-                }
+                crate::table::frame(ui, SIDE, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    let (head, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), HEADER_H), egui::Sense::hover());
+                    let edges = head.x_range().expand(f32::from(SIDE));
+                    crate::table::header_band(ui, egui::Rect::from_x_y_ranges(edges, head.y_range()));
+                    // Where a row puts its build line (`nightly_card_body`): after the icon and the name.
+                    let version = head.left() + ICON + GAP + ((head.width() - ICON - GAP) * 0.38).max(160.0) + GAP;
+                    // A row puts its build line and actions below its name when the actions do not
+                    // fit beside it. Rows differ in their actions, so the columns hold for every
+                    // row only when the widest set fits.
+                    let stacked = head.right() - version < list_actions_width(ui, true, true, GAP);
+                    table_headings(ui, head, version, stacked, [tl!("App"), tl!("Version"), tl!("Actions")]);
+                    for (index, entry) in visible.iter().enumerate() {
+                        let row = egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 10)).show(ui, |ui| {
+                            ui.spacing_mut().item_spacing = content_spacing;
+                            ui.set_width(ui.available_width());
+                            ui.push_id(entry.app.id, |ui| self.nightly_card(ui, entry, enabled, now, ICON, true));
+                        });
+                        if index + 1 < visible.len() {
+                            crate::table::rule(ui, edges, row.response.rect.bottom());
+                        }
+                    }
+                });
+                ui.add_space(24.0);
                 return;
             }
             // The same grid as the Apps page (`views::grid_block`): row heights, gaps and card
@@ -1133,7 +1178,8 @@ impl LauncherUi {
             Some(candidate) if installed => (None, Some(candidate)),
             Some(candidate) if can_install => (None, Some(candidate)),
             Some(candidate) => (Some(tl!("Last seen")), Some(candidate)),
-            None if installed => (Some(tl!("Installed")), installed_version.as_deref()),
+            // No "Installed": the Open button already says it (Jeremy, 06/12).
+            None if installed => (None, installed_version.as_deref()),
             None => (None, None),
         };
         let meta = build_meta(state, shown);
@@ -1211,7 +1257,8 @@ impl LauncherUi {
         let rect = ui.max_rect();
         ui.allocate_rect(rect, egui::Sense::hover());
         let geometry = CardGeometry::new(rect, icon_size, true);
-        ui.painter().rect(rect, 0.0, tokens.surface, tokens.hairline(), egui::StrokeKind::Inside);
+        // The same surface as an Apps card: its edge lights on hover.
+        crate::card_parts::surface(ui, rect, crate::card_parts::hover(ui, rect, ("nightly-card-hover", entry.app.id)), false);
         // The same drag mark as an Apps card (`card_order`).
         self.order_mark(ui, crate::card_order::card_mark_zone(rect), entry.app.id, entry.app.name);
         let part = |ui: &mut Ui, salt: &'static str, rect: egui::Rect, layout: Layout| {
@@ -1364,13 +1411,13 @@ impl LauncherUi {
                 ui.add(egui::Label::new(tl!("Only this developer build will be removed. Stable copies and user data are kept.")).wrap());
                 ui.add_space(16.0);
                 ui.horizontal_wrapped(|ui| {
-                    let no = ui.button(tl!("Cancel"));
+                    let no = crate::widgets::button(ui, tl!("Cancel"), crate::widgets::Kind::Secondary, 0.0);
                     if self.nightly.uninstall_focus {
                         no.request_focus();
                         self.nightly.uninstall_focus = false;
                     }
                     cancel = no.clicked();
-                    remove = ui.button(tl!("Uninstall developer build")).clicked();
+                    remove = crate::widgets::button(ui, tl!("Uninstall developer build"), crate::widgets::Kind::Danger, 0.0).clicked();
                 });
             });
             if remove {
@@ -3058,6 +3105,54 @@ mod polish_tests {
         assert!((update.top() - open.top()).abs() <= 1.0 && open.right() <= update.left(), "a wide row keeps one line: {open:?} {update:?}");
     }
 
+    /// The headings' rects by label, with `labels` drawn in a heading row `width` wide whose build
+    /// column starts 200 points in.
+    fn headings(width: f32, stacked: bool, labels: [&'static str; 3]) -> Vec<Option<egui::Rect>> {
+        let mut harness = egui_kittest::Harness::builder()
+            .with_context_setup(crate::framework::install_headless)
+            .with_size(egui::vec2(width + 40.0, 120.0))
+            .allow_missing_glyphs()
+            .build_ui(move |ui| {
+                let (head, _) = ui.allocate_exact_size(egui::vec2(width, crate::table::HEADER_H), egui::Sense::hover());
+                super::table_headings(ui, head, head.left() + 200.0, stacked, labels);
+            });
+        harness.run_steps(3);
+        labels.iter().map(|label| harness.query_all_by_label(label).next().map(|node| node.rect())).collect()
+    }
+
+    #[test]
+    fn the_table_headings_never_share_space_and_only_the_first_stands_over_stacked_rows() {
+        // Labels as long as a translation can make them, in a heading row too narrow for them.
+        let long = ["Application", "Version of the developer build", "Actions you can take on it"];
+        for labels in [["App", "Version", "Actions"], long] {
+            let rects = headings(420.0, false, labels);
+            let [Some(app), Some(version), Some(actions)] = rects[..] else {
+                panic!("every heading shows beside the others: {rects:?}");
+            };
+            assert!(app.right() <= version.left() && version.right() <= actions.left(), "{labels:?} overlap: {app:?} {version:?} {actions:?}");
+            assert!(actions.right() <= app.left() + 420.0 + 0.5, "{labels:?}: the last heading stays inside the row: {actions:?}");
+        }
+        let rects = headings(300.0, true, long);
+        assert!(rects[0].is_some() && rects[1].is_none() && rects[2].is_none(), "stacked rows have one heading: {rects:?}");
+    }
+
+    #[test]
+    fn a_narrow_table_shows_one_heading_and_a_wide_one_all_three() {
+        let table = |width: f32| {
+            let card = Card { installed: Some(Some(OLDER)), installable: Some(true), ..current() };
+            let mut harness = page(width, ThemeChoice::Light, card, Rc::default());
+            harness.state_mut().as_mut().unwrap().settings.view = crate::settings::ViewMode::Table;
+            harness.run_steps(5);
+            harness
+        };
+        let shows = |harness: &egui_kittest::Harness<'_, Option<LauncherUi>>, label: &str| harness.query_all_by_label(label).next().is_some();
+        // 320 points is the width at which the same row stacks (`a_narrow_table_row_keeps_its_actions_inside_the_row`).
+        let narrow = table(320.0);
+        assert!(shows(&narrow, "App") && !shows(&narrow, "Version") && !shows(&narrow, "Actions"), "rows that stack have one heading");
+        let wide = table(1180.0);
+        assert!(shows(&wide, "App") && shows(&wide, "Version") && shows(&wide, "Actions"), "rows on one line have a heading a column");
+    }
+
     #[test]
     fn review_followup_card_install_names_the_build_it_shows() {
         for (installed, label) in [(None, "Install"), (Some(Some(OLDER)), "Update")] {
@@ -3180,8 +3275,10 @@ mod polish_tests {
             assert!(harness.query_by_label("Check for updates to see what’s available.").is_none());
             harness.get_by_role_and_label(egui::accesskit::Role::DisclosureTriangle, "Check details");
             // The card still names the build it last saw; its exact version is on hover.
-            let state = if installed.is_some() { "Installed · " } else { "Last seen · " };
-            assert!(harness.query_all_by_label_contains(state).count() >= 1, "the line says {state}");
+            // An installed copy's line is the build alone; a build not installed says "Last seen".
+            let last_seen = harness.query_all_by_label_contains("Last seen · ").count();
+            assert_eq!(last_seen >= 1, installed.is_none(), "only a build that is not installed says Last seen");
+            assert!(harness.query_by_label_contains("Installed · ").is_none(), "the line does not say Installed");
             hover_build_line(&mut harness, "Build f0e5170");
             harness.get_by_label_contains(CURRENT);
             assert!(harness.query_by_label("Not checked yet").is_none());
@@ -3212,13 +3309,13 @@ mod polish_tests {
         assert!(harness.query_by_label_contains(EARLIER_SAME_DAY).is_none(), "the offer names the available build");
         harness.state_mut().as_mut().unwrap().nightly.statuses.get_mut("photocraft").unwrap().stale = true;
         harness.run_steps(5);
-        assert!(harness.query_all_by_label_contains("Installed · ").count() >= 1, "the line says Installed");
+        assert!(harness.query_by_label_contains("Installed · ").is_none(), "the line does not say Installed");
         hover_build_line(&mut harness, "Build f0e5170");
         harness.get_by_label_contains(EARLIER_SAME_DAY);
         assert!(harness.query_by_label_contains(CURRENT).is_none(), "don’t show a stale candidate next to an installed copy");
         harness.state_mut().as_mut().unwrap().settings.nightly_enabled = false;
         harness.run_steps(5);
-        assert!(harness.query_all_by_label_contains("Installed · ").count() >= 1, "the line says Installed");
+        assert!(harness.query_by_label_contains("Installed · ").is_none(), "the line does not say Installed");
         hover_build_line(&mut harness, "Build f0e5170");
         harness.get_by_label_contains(EARLIER_SAME_DAY);
         assert!(harness.query_by_label_contains(CURRENT).is_none());

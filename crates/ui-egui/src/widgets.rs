@@ -143,38 +143,51 @@ pub(crate) const JOINED_OVERLAP: f32 = 1.0;
 /// hover fill (no inverted white). In the wide header (`height` 40) the Bell and Gear are joined
 /// 36 × 36 cells: pass `joined_left` for a cell with another joined cell on its right, which then
 /// overlaps it by [`JOINED_OVERLAP`] so the pair reads 72 × 36 with one divider. While `busy` it
-/// shows a spinner and can't be clicked.
+/// shows a spinner and can't be clicked. A `selected` cell (its page or panel is open) is drawn as
+/// a selected header tab and reads out as selected.
 pub fn nav_icon(ui: &mut Ui, icon: egui::ImageSource<'static>, tip: &str, height: f32, busy: bool) -> Response {
-    nav_icon_joined(ui, icon, tip, height, busy, false)
+    nav_icon_joined(ui, icon, tip, height, busy, false, false)
 }
 
-pub(crate) fn nav_icon_joined(ui: &mut Ui, icon: egui::ImageSource<'static>, tip: &str, height: f32, busy: bool, joined_left: bool) -> Response {
+pub(crate) fn nav_icon_joined(
+    ui: &mut Ui,
+    icon: egui::ImageSource<'static>,
+    tip: &str,
+    height: f32,
+    busy: bool,
+    joined_left: bool,
+    selected: bool,
+) -> Response {
     let t = Tokens::get(ui.ctx());
     if ui.ctx().content_rect().width() >= 1200.0 && height == 40.0 {
         // Joined: the shared icon square, as in the toolbar.
         if joined_left {
             ui.add_space(-JOINED_OVERLAP);
         }
-        let resp = crate::buttons::square(ui, crate::buttons::Mark::Image(icon), crate::buttons::Tone::Raised, busy);
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !busy, tip));
+        let tone = if selected { crate::buttons::Tone::Selected } else { crate::buttons::Tone::Raised };
+        let resp = crate::buttons::square(ui, crate::buttons::Mark::Image(icon), tone, busy);
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, !busy, selected, tip));
         return resp.on_hover_text(tip);
     }
     let (rect, resp) = ui.allocate_exact_size(vec2(height, height), if busy { Sense::hover() } else { Sense::click() });
     let p = ui.painter();
     let hovered = resp.hovered() && !busy;
     // Fill first, then the edge, so the hover fill never hides the divider.
-    if hovered {
+    if selected {
+        p.rect_filled(rect, CornerRadius::ZERO, t.segment_selected);
+        p.rect_filled(rect.with_min_y(rect.bottom() - 2.0), CornerRadius::ZERO, t.accent);
+    } else if hovered {
         p.rect_filled(rect, CornerRadius::ZERO, t.hover);
     }
     p.vline(rect.left() + 0.5, rect.y_range(), t.hairline());
     if busy {
         egui::Spinner::new().size(16.0).color(t.muted).paint_at(ui, Rect::from_center_size(rect.center(), vec2(16.0, 16.0)));
     } else {
-        let tint = if hovered { t.ink_strong } else { t.muted };
+        let tint = if hovered || selected { t.ink_strong } else { t.muted };
         egui::Image::new(icon).tint(tint).paint_at(ui, Rect::from_center_size(rect.center(), vec2(16.0, 16.0)));
     }
     paint_focus(ui, &resp, &t);
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !busy, tip));
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, !busy, selected, tip));
     let resp = resp.on_hover_text(tip);
     if busy { resp } else { resp.on_hover_cursor(egui::CursorIcon::PointingHand) }
 }
@@ -1127,11 +1140,7 @@ fn styled_menu<R>(popup: egui::Popup<'_>, ctx: &egui::Context, add_contents: imp
 /// [`filter_dropdown`]. Opening the popover closes any other open popup. A click outside the
 /// popover and its open dropdown closes both, and the
 /// popover is closed when it comes back after a pass in which its button was not drawn.
-pub fn filter_popover(button: &Response, add_contents: impl FnOnce(&mut Ui)) {
-    filter_popover_with_frame(button, None, add_contents);
-}
-
-pub(crate) fn filter_popover_with_frame(button: &Response, frame: Option<(egui::Frame, f32)>, add_contents: impl FnOnce(&mut Ui)) {
+pub(crate) fn filter_popover(button: &Response, frame: Option<(egui::Frame, f32)>, add_contents: impl FnOnce(&mut Ui)) {
     let ctx = &button.ctx;
     let id = button.id.with("filter-popover");
     let pass = ctx.cumulative_pass_nr();

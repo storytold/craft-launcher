@@ -1,9 +1,9 @@
-//! What every catalogue card shares: the surface with its
-//! hover and focus edge ([`surface`], [`hover`]), the row gap and the geometry, plus
+//! What every catalogue card shares (Apps, Nightly, Fonts, Extensions): the surface with its
+//! hover and focus edge ([`surface`], [`framed`], [`hover`]), the row gap and the geometry, plus
 //! the small pieces of an app card's text: the version in its top strip, the publisher, the
 //! download total, and the short description and last-updated line in its body.
 //!
-//! Invariants: a card is drawn on [`surface`], never on a page's own rectangle;
+//! Invariants: a card is drawn on [`surface`] or in [`framed`], never on a page's own rectangle;
 //! nothing is drawn that has no content; dates come from `views::date_text`; colours come only
 //! from the theme tokens.
 
@@ -182,6 +182,21 @@ fn edge(t: &crate::theme::Tokens, hover: f32, focused: bool) -> egui::Stroke {
 pub(crate) fn surface(ui: &Ui, rect: egui::Rect, hover: f32, focused: bool) {
     let t = crate::theme::Tokens::get(ui.ctx());
     ui.painter().rect(rect, egui::CornerRadius::ZERO, t.surface, edge(&t, hover, focused), egui::StrokeKind::Inside);
+}
+
+/// A card as tall as its content, for a page that lays its cards out in columns: the same
+/// surface and hover edge as [`surface`], `margin` inside it. `salt` names the card.
+pub(crate) fn framed<R>(
+    ui: &mut Ui,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    margin: egui::Margin,
+    add_contents: impl FnOnce(&mut Ui) -> R,
+) -> egui::InnerResponse<R> {
+    let t = crate::theme::Tokens::get(ui.ctx());
+    let card = crate::boxes::surface(&t).inner_margin(margin).show(ui, add_contents);
+    let rect = card.response.rect;
+    ui.painter().rect_stroke(rect, egui::CornerRadius::ZERO, edge(&t, hover(ui, rect, salt), false), egui::StrokeKind::Inside);
+    card
 }
 
 /// The gap between two rows of cards.

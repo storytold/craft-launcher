@@ -756,6 +756,13 @@ stencilcraft	Vinyl, stencil and laser cut studio	Estúdio de vinil, estêncil e 
 	Reset	Reset
 	Live preview	Live preview
 	Mode, Density, Text size and Icon size change this preview as you choose them. Text size scales text only; Icon size scales app icons.	Mode, Density, Text size and Icon size change this preview as you choose them. Text size scales text only; Icon size scales app icons.
+	Update app shortcuts	Update app shortcuts
+	Also update desktop and Start menu shortcut icons when you set a custom app icon	Also update desktop and Start menu shortcut icons when you set a custom app icon
+	Also update the app's menu icon when you set a custom app icon	Also update the app's menu icon when you set a custom app icon
+	Shortcut updated	Shortcut updated
+	Shortcut is shared by all users	Shortcut is shared by all users
+	No shortcut to update	No shortcut to update
+	Shortcut not updated	Shortcut not updated
 	Measuring…	Measuring…
 	{size} of paused and unfinished downloads. They are removed after 30 days.	{size} of paused and unfinished downloads. They are removed after 30 days.
 	Downloads cache	Downloads cache
@@ -776,6 +783,15 @@ stencilcraft	Vinyl, stencil and laser cut studio	Estúdio de vinil, estêncil e 
 	{used} used of {total}	{used} used of {total}
 	Open apps	Open apps
 	Open cache	Open cache
+	Couldn't move the downloads: {e}	Couldn't move the downloads: {e}
+	Moving downloads…	Moving downloads…
+	Change moves the downloads there, into a folder of the launcher's own.	Change moves the downloads there, into a folder of the launcher's own.
+	Moving…	Moving…
+	Installed for all users. Moving it needs the launcher's signed helper, which is not available yet.	Installed for all users. Moving it needs the launcher's signed helper, which is not available yet.
+	The system's installer keeps this copy, so the launcher can't move it.	The system's installer keeps this copy, so the launcher can't move it.
+	Wait until this app's current job has finished.	Wait until this app's current job has finished.
+	Move {name}	Move {name}
+	Move	Move
 	Open {name}	Open {name}
 	Agent apps	Agent apps
 	MCP config preview	MCP config preview
@@ -900,3 +916,16 @@ stencilcraft	Vinyl, stencil and laser cut studio	Estúdio de vinil, estêncil e 
 	Enable Nightly builds	Enable Nightly builds
 	API & Local Models	API & Local Models
 	A change applies the next time an AI app connects. One that is running keeps the apps it started with.	A change applies the next time an AI app connects. One that is running keeps the apps it started with.
+	Windows removes this app, then installs it again in the folder you pick. That needs a connection.	Windows removes this app, then installs it again in the folder you pick. That needs a connection.
+	Works with app	Works with app
+	Publisher (craft.ing)	Publisher (craft.ing)
+	Official	Official
+	{count} matching on craft.ing	{count} matching on craft.ing
+	List	List
+	Font	Font
+	Styles & source	Styles & source
+	Clear all	Clear all
+	{matched} of {total} fonts	{matched} of {total} fonts
+	Shared AI models	Shared AI models
+	Model files the Craft apps share. Change the folder in an app's AI settings.	Model files the Craft apps share. Change the folder in an app's AI settings.
+	Open models	Open models

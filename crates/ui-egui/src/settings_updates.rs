@@ -25,7 +25,7 @@ const CHANNEL_CELL: egui::Vec2 = vec2(118.0, 40.0);
 /// A group's heading between two cards.
 fn group_heading(ui: &mut Ui, text: &str) {
     ui.add_space(24.0);
-    ui.label(widgets::heading(text, 15.0, Tokens::get(ui.ctx()).ink));
+    ui.label(widgets::heading(text, crate::settings_dialog::scaled(ui, 15.0), Tokens::get(ui.ctx()).ink));
     ui.add_space(10.0);
 }
 
@@ -37,16 +37,11 @@ impl LauncherUi {
         rows_card(ui, |ui| {
             let mut every = self.settings.check_every;
             setting_row(ui, tl!("Check for updates"), tl!("How often the launcher looks for new versions."), |ui, label| {
-                egui::ComboBox::from_id_salt("every")
-                    .selected_text(every.label())
-                    .width(PICKER_W)
-                    .show_ui(ui, |ui| {
-                        for e in CheckEvery::ALL {
-                            ui.selectable_value(&mut every, e, e.label());
-                        }
-                    })
-                    .response
-                    .labelled_by(label);
+                crate::settings_dialog::picker(ui, "every", every.label(), PICKER_W, label, |ui| {
+                    for e in CheckEvery::ALL {
+                        ui.selectable_value(&mut every, e, e.label());
+                    }
+                });
             });
             self.settings.check_every = every;
             if self.caps.manage_apps
@@ -82,17 +77,13 @@ impl LauncherUi {
                     tl!("Simultaneous downloads"),
                     tl!("Downloads running together share your connection, so each one is slower."),
                     |ui, label| {
-                        egui::ComboBox::from_id_salt("at_once")
-                            .selected_text(if at_once == 0 { no_limit.clone() } else { at_once.to_string() })
-                            .width(PICKER_W)
-                            .show_ui(ui, |ui| {
-                                for n in 1..=4 {
-                                    ui.selectable_value(&mut at_once, n, n.to_string());
-                                }
-                                ui.selectable_value(&mut at_once, 0, no_limit.clone());
-                            })
-                            .response
-                            .labelled_by(label);
+                        let shown = if at_once == 0 { no_limit.clone() } else { at_once.to_string() };
+                        crate::settings_dialog::picker(ui, "at_once", shown, PICKER_W, label, |ui| {
+                            for n in 1..=4 {
+                                ui.selectable_value(&mut at_once, n, n.to_string());
+                            }
+                            ui.selectable_value(&mut at_once, 0, no_limit.clone());
+                        });
                     },
                 );
                 self.settings.simultaneous_downloads = at_once;
@@ -170,7 +161,7 @@ impl LauncherUi {
                 Some(at) => format!("{} · {channel}", fmt(tl!("Released {date}"), &[("date", &crate::views::date_text(at))])),
                 None => channel.to_string(),
             };
-            ui.label(RichText::new(released).size(12.0).color(t.muted));
+            ui.label(RichText::new(released).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted));
             if !release.notes.trim().is_empty() {
                 ui.add_space(12.0);
                 egui::ScrollArea::vertical().id_salt("whats-new-notes").max_height(260.0).show(ui, |ui| {

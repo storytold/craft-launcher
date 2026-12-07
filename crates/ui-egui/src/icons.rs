@@ -121,6 +121,7 @@ pub fn glyph(name: &str) -> Option<ImageSource<'static>> {
         "sliders-horizontal" => egui::include_image!("../../../assets/ui-icons/sliders-horizontal.svg"),
         "square" => egui::include_image!("../../../assets/ui-icons/square.svg"),
         "star" => egui::include_image!("../../../assets/ui-icons/star.svg"),
+        "star-filled" => egui::include_image!("../../../assets/ui-icons/star-filled.svg"),
         "x" => egui::include_image!("../../../assets/ui-icons/x.svg"),
         _ => return None,
     })
