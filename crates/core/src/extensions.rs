@@ -1,8 +1,33 @@
-//! Public craft.ing discovery metadata. Listings can only lead to project pages.
+//! Public craft.ing discovery metadata and the native extension manager's responses.
 use serde::{Deserialize, Serialize};
 
 pub const MARKETPLACE: &str = "https://craft.ing";
 pub type CatalogReply = std::sync::mpsc::Receiver<Result<CatalogPage, String>>;
+pub type PackageReply = std::sync::mpsc::Receiver<Result<Option<PackageOffer>, String>>;
+
+/// The native backend checks the confirmed digest against a fresh signed offer before acting.
+pub enum PackageAction {
+    Inspect,
+    Install { sha256: String },
+    SetEnabled { sha256: String, app: String, enabled: bool },
+}
+
+/// Display data returned by the native backend. Marketplace JSON cannot populate it.
+pub struct PackageOffer {
+    pub name: String,
+    pub extension_id: String,
+    pub version: String,
+    pub kind: String,
+    pub sha256: String,
+    pub size: u64,
+    pub installed: bool,
+    pub apps: Vec<PackageApp>,
+}
+
+pub struct PackageApp {
+    pub id: String,
+    pub enabled: bool,
+}
 
 #[derive(Deserialize, Serialize)]
 pub struct CatalogPage {
@@ -26,6 +51,7 @@ pub struct Listing {
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ListingDetails {
+    pub public_id: Option<String>,
     pub kind: String,
     pub category: Option<String>,
     pub official: bool,

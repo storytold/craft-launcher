@@ -1,4 +1,4 @@
-//! Read-only project discovery. All platform-specific transport belongs to the backend.
+//! Project discovery and signed package actions through the platform backend.
 use artcraft_launcher_core::extensions::{CatalogPage, CatalogReply, MARKETPLACE};
 use artcraft_launcher_core::protocol::Backend;
 use egui::Ui;
@@ -8,10 +8,10 @@ use crate::theme::Tokens;
 use crate::widgets;
 
 mod load;
+mod package;
 mod parts;
 
-/// The page's three views. Only Discover has a source today: the launcher does not install or
-/// track extensions, so Installed and Updates say so instead of showing a count.
+/// The page's three views. Signed package actions are available in Discover details.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Tab {
     #[default]
@@ -33,6 +33,7 @@ pub(crate) struct Extensions {
     kind: String,
     expanded_shelves: [bool; 2],
     detail: Option<(String, String)>,
+    package: Option<package::PackagePanel>,
     installed: Option<Vec<String>>,
     pub(crate) tab: Tab,
     /// When the first catalog request and the latest one were sent (`perf::now_ms`), for the frame log.
@@ -160,8 +161,14 @@ impl Extensions {
             return;
         }
         let t = Tokens::get(ui.ctx());
+        let manage_packages = backend.extension_packages_available();
         if self.untracked() {
-            ui.label(egui::RichText::new(tl!("The launcher lists extensions from craft.ing. It does not install or track them yet.")).color(t.muted));
+            let message = if manage_packages {
+                tl!("Manage extensions from their details in Discover.")
+            } else {
+                tl!("The launcher lists extensions from craft.ing. It does not install or track them yet.")
+            };
+            ui.label(egui::RichText::new(message).color(t.muted));
             return;
         }
         self.load(ui.ctx(), backend);
@@ -240,7 +247,11 @@ impl Extensions {
                                 ui.set_width(ui.available_width() * 0.40);
                                 ui.strong(&item.name);
                                 ui.small(&item.summary);
-                                Self::project_link(ui, item);
+                                if manage_packages && item.details.public_id.is_some() {
+                                    Self::details_button(ui, item, &mut self.detail);
+                                } else {
+                                    Self::project_link(ui, item);
+                                }
                             });
                             ui.vertical(|ui| {
                                 ui.set_width(240.0_f32.min(ui.available_width() * 0.4));
@@ -417,7 +428,8 @@ impl Extensions {
                 for row in items[..count].chunks(cols) {
                     ui.columns(cols, |cells| {
                         for (cell, item) in cells.iter_mut().zip(row) {
-                            Self::card(cell, item, 150.0, &t);
+                            let detail = (manage_packages && item.details.public_id.is_some()).then_some(&mut self.detail);
+                            Self::card(cell, item, 150.0, &t, detail);
                         }
                     });
                     ui.add_space((crate::card_parts::CARD_ROW_GAP - ui.spacing().item_spacing.y).max(0.0));
@@ -447,6 +459,14 @@ impl Extensions {
                     if let Some(size) = &item.details.size_label {
                         ui.label(size);
                     }
+                    if manage_packages && let Some(project) = &item.details.public_id {
+                        if self.package.as_ref().is_none_or(|panel| panel.project != *project) {
+                            self.package = Some(package::PackagePanel::open(project, backend));
+                        }
+                        if let Some(panel) = &mut self.package {
+                            panel.show(ui, backend);
+                        }
+                    }
                     if let Some(url) = item.project_page()
                         && ui.link("craft.ing ↗").clicked()
                     {
@@ -459,9 +479,11 @@ impl Extensions {
                 dialog.response.clone().accessible_name(&item.name);
                 if dialog.should_close() {
                     self.detail = None;
+                    self.package = None;
                 }
             } else {
                 self.detail = None;
+                self.package = None;
             }
         }
         let next = page.next_offset.filter(|n| *n > self.offset);

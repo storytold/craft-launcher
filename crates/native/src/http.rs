@@ -314,7 +314,7 @@ impl Http {
         // could otherwise forward the bearer token. Requests without one keep the old behaviour.
         let agent = if self.token.is_some() && url.starts_with("https://api.github.com/") { &self.no_redirect } else { &self.small };
         let (physical, agent) = self.request(url, agent)?;
-        let mut req = agent.get(physical.as_ref()).header("Accept", "application/vnd.github+json").header("X-GitHub-Api-Version", "2022-11-28");
+        let mut req = agent.get(&*physical).header("Accept", "application/vnd.github+json").header("X-GitHub-Api-Version", "2022-11-28");
         if let Some(tag) = etag {
             req = req.header("If-None-Match", tag);
         }
@@ -369,7 +369,7 @@ impl Http {
     pub fn get_text(&self, url: &str) -> Result<Option<String>, String> {
         let agent = if is_loopback(url) { &self.direct } else { &self.small };
         let (physical, agent) = self.request(url, agent)?;
-        let mut resp = agent.get(physical.as_ref()).call().map_err(|e| format!("{UNREACHABLE} {} ({e})", host(url)))?;
+        let mut resp = agent.get(&*physical).call().map_err(|e| format!("{UNREACHABLE} {} ({e})", host(url)))?;
         match resp.status().as_u16() {
             200 => read_text_capped(&mut resp, MAX_SMALL).map(Some).map_err(|e| format!("unreadable answer ({e})")),
             404 => Ok(None),
@@ -527,13 +527,16 @@ impl Http {
     }
 
     fn extension_catalog_bytes(&self, url: &str) -> Result<Option<Vec<u8>>, String> {
-        const MAX_RESPONSE_BYTES: usize = 512 * 1024;
+        self.extension_metadata_bytes(url, 512 * 1024)
+    }
+
+    pub(crate) fn extension_metadata_bytes(&self, url: &str, max: usize) -> Result<Option<Vec<u8>>, String> {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(transport) = &self.test_transport {
             transport.requests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(url.to_owned());
-            return (transport.get)(url, MAX_RESPONSE_BYTES).map_err(|error| error.why);
+            return (transport.get)(url, max).map_err(|error| error.why);
         }
-        Self::get_bytes_with(&self.no_redirect, url, MAX_RESPONSE_BYTES).map_err(|error| error.why)
+        Self::get_bytes_with(&self.no_redirect, url, max).map_err(|error| error.why)
     }
 
     /// Catalog resources remain on the pinned HTTPS website; redirect responses are refused.
@@ -683,7 +686,7 @@ impl Http {
         // Binaries are already compressed; ask for the bytes exactly as published.
         let agent = if is_loopback(url) { &self.direct_download } else { &self.download };
         let (physical, agent) = self.request(url, agent).map_err(AttemptError::Fatal)?;
-        let mut req = agent.get(physical.as_ref()).header("Accept-Encoding", "identity");
+        let mut req = agent.get(&*physical).header("Accept-Encoding", "identity");
         if have > 0 {
             req = req.header("Range", &format!("bytes={have}-"));
         }
