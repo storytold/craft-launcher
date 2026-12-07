@@ -525,7 +525,7 @@ impl Http {
             nightly_safe_url(&current).map_err(failed)?;
             let remaining =
                 timeout.checked_sub(started.elapsed()).filter(|d| !d.is_zero()).ok_or_else(|| failed("Nightly request timed out".into()))?;
-            let mut req = routed.agent.get(&current).config().timeout_global(Some(remaining)).max_redirects(0).build();
+            let mut req = routed.get(&current).config().timeout_global(Some(remaining)).max_redirects(0).build();
             if api {
                 req = req.header("Accept", "application/vnd.github+json").header("X-GitHub-Api-Version", "2022-11-28");
                 if physical == url

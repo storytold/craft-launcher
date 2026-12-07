@@ -234,8 +234,24 @@ impl GitHubSource {
             }
             Err(e) => log::debug!("{repo}: couldn't read the latest-release redirect: {e}"),
         }
+        // A check asks this for every app in turn, so a refusal has to be recorded the way
+        // `ask_api` records one: otherwise the API is asked again for the next app, and again for
+        // the one after that, each one turned away. A hold already known on this route skips the
+        // ask outright.
+        if self.limited() {
+            log::debug!("{repo}: the API is on hold, so the newest tag is unknown");
+            return None;
+        }
         match fetch(&format!("https://api.github.com/repos/{repo}/releases/latest")) {
             Ok(Fetched::Body { text, .. }) => release::parse_github_release(&text, repo).ok().map(|release| release.tag),
+            Ok(Fetched::RateLimited { reset, route }) => {
+                self.note_limited(reset, route);
+                None
+            }
+            Ok(Fetched::OverBudget { until }) => {
+                self.note_over_budget(until);
+                None
+            }
             Ok(other) => {
                 log::debug!("{repo}: the API gave no latest release to read a tag from ({other:?})");
                 None
@@ -927,6 +943,36 @@ mod tests {
         // no tag either. Neither is an error, just nothing to compare.
         let tag = source.newest_tag_with(REPO, |_| Ok(Some(format!("https://github.com/{REPO}/releases"))), |_| Ok(Fetched::NotFound));
         assert_eq!(tag, None);
+    }
+
+    /// A refusal from the fallback has to be recorded like any other, or a check that walks every
+    /// app asks the API again for each one after the first turned it away.
+    #[test]
+    fn a_refused_fallback_holds_the_api_back_for_the_next_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = GitHubSource::new(Http::new().unwrap(), dir.path().join("releases.json"));
+        let blind = |_: &str| Err::<Option<String>, String>("github.com answered HTTP 200".into());
+
+        // GitHub refused the API itself.
+        let until = crate::now() + 600;
+        let tag = source.newest_tag_with(REPO, blind, |_| Ok(Fetched::RateLimited { reset: Some(until), route: None }));
+        assert_eq!(tag, None);
+        assert!(source.limited(), "GitHub's refusal is recorded");
+        let asked = Cell::new(false);
+        let tag = source.newest_tag_with("storytold/effectcraft", blind, |_| {
+            asked.set(true);
+            Ok(Fetched::NotFound)
+        });
+        assert_eq!(tag, None);
+        assert!(!asked.get(), "a held API isn't asked for the next app");
+
+        // The launcher's own budget held it back instead.
+        let dir = tempfile::tempdir().unwrap();
+        let source = GitHubSource::new(Http::new().unwrap(), dir.path().join("releases.json"));
+        let over = crate::now() + 600;
+        let tag = source.newest_tag_with(REPO, blind, |_| Ok(Fetched::OverBudget { until: over }));
+        assert_eq!(tag, None);
+        assert_eq!(source.rate_limited_until(), Some(over), "the footer can say when GitHub is next asked");
     }
 
     #[test]
