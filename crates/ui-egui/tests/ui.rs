@@ -7904,3 +7904,18 @@ fn reset_leaves_the_cache_alone_while_a_download_needs_it() {
     assert_eq!(h.state().as_ref().unwrap().settings.hide_community_apps, default, "the settings are reset");
     assert_eq!(CACHE_CLEARS.get(), 0, "the cache is not cleared under a paused download");
 }
+
+/// Settings > Appearance offers the header's logo styles as a grid of tiles: a click on a tile
+/// chooses its style.
+#[test]
+fn appearance_logo_grid_chooses_the_header_logo_style() {
+    use artcraft_launcher_ui_egui::brand::LogoStyle;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 1100.0));
+    h.run_steps(6);
+    open_settings_category(&mut h, "Appearance");
+    assert_ne!(h.state().as_ref().unwrap().settings.logo, LogoStyle::Mark, "the test must change the style");
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "A mark").click();
+    h.run_steps(3);
+    assert_eq!(h.state().as_ref().unwrap().settings.logo, LogoStyle::Mark, "the clicked tile's style is chosen");
+}
