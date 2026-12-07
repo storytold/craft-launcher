@@ -299,7 +299,8 @@ impl LauncherUi {
                     widgets::window_buttons(ui, h);
                     ui.add_space(win_gap);
                 }
-                if widgets::nav_icon(ui, crate::icons::settings(), tl!("Settings"), utility, false).clicked() {
+                let in_settings = matches!(self.dialog, Some(Dialog::Settings));
+                if widgets::nav_icon_joined(ui, crate::icons::settings(), tl!("Settings"), utility, false, false, in_settings).clicked() {
                     self.dialog = Some(Dialog::Settings);
                 }
                 self.bell(ui, utility);
@@ -389,7 +390,7 @@ impl LauncherUi {
                     JobPhase::Verifying => (None, tl!("Verifying…").to_string()),
                     JobPhase::Queued => (None, tl!("Waiting for another download…").to_string()),
                     JobPhase::Waiting => (None, tl!("Waiting for other installs…").to_string()),
-                    JobPhase::Installing | JobPhase::Removing => (None, tl!("Installing, then restarting…").to_string()),
+                    JobPhase::Installing | JobPhase::Removing | JobPhase::Moving => (None, tl!("Installing, then restarting…").to_string()),
                 };
                 // Another app's install can hang on a password prompt: the wait can be called off.
                 if phase == JobPhase::Waiting
@@ -656,7 +657,7 @@ impl LauncherUi {
             .align(egui::RectAlign::BOTTOM_START)
             .width(field.rect.width())
             .gap(4.0)
-            .frame(egui::Frame::new().fill(Tokens::get(ui.ctx()).surface).stroke(Tokens::get(ui.ctx()).hairline()).inner_margin(8))
+            .frame(crate::boxes::surface(&Tokens::get(ui.ctx())).inner_margin(8))
             .accessible_name(tl!("Search apps"))
             .show(|ui| {
                 ui.set_min_width((field.rect.width() - 16.0).max(80.0));
@@ -847,11 +848,10 @@ impl LauncherUi {
             Some(Hit::Font(name)) => {
                 self.set_page(Page::Fonts);
                 self.fonts.grid.query = name;
-                self.fonts.grid.full_library = false;
             }
             Some(Hit::Extension(name)) if self.flags.extensions => {
                 self.set_page(Page::Extensions);
-                self.extensions.installed_only = false;
+                self.extensions.tab = crate::extensions::Tab::Discover;
                 self.extensions.filter = name;
             }
             Some(Hit::Extension(_)) | None => {}
@@ -875,10 +875,21 @@ impl LauncherUi {
         });
     }
 
+    /// The header tab to mark as selected: `Some(None)` is Nightly, and `None` is no tab at all,
+    /// while Settings covers the pages and its own Gear is the selected control.
+    fn header_tab(&self) -> Option<Option<Page>> {
+        let in_settings = matches!(self.dialog, Some(Dialog::Settings));
+        (!in_settings).then_some((!self.nightly.active).then_some(self.page))
+    }
+
     fn header_pages(&mut self, ui: &mut Ui, choices: &[(Option<Page>, widgets::Cell<'static>)], sizes: &[egui::Vec2]) {
-        let mut active = (!self.nightly.active).then_some(self.page);
-        if widgets::cells_with_focus(ui, &mut active, choices, 0.0, std::mem::take(&mut self.nightly.focus_tab), sizes) {
-            self.open_header_page(active);
+        let mut active = self.header_tab();
+        let focus = std::mem::take(&mut self.nightly.focus_tab);
+        let tabs: Vec<_> =
+            choices.iter().map(|(page, cell)| (Some(*page), widgets::Cell { label: cell.label, tip: cell.tip, count: cell.count })).collect();
+        let row = ui.scope(|ui| widgets::cells_with_focus(ui, &mut active, &tabs, 0.0, focus, sizes));
+        if let (true, Some(page)) = (row.inner, active) {
+            self.open_header_page(page);
         }
     }
 
@@ -889,10 +900,10 @@ impl LauncherUi {
         if std::mem::take(&mut self.nightly.focus_tab) {
             response.request_focus();
         }
-        let active = (!self.nightly.active).then_some(self.page);
+        let active = self.header_tab();
         egui::Popup::menu(&response).show(|ui| {
             for (page, cell) in choices {
-                if ui.selectable_label(active == *page, cell.label).clicked() {
+                if ui.selectable_label(active == Some(*page), cell.label).clicked() {
                     self.open_header_page(*page);
                     ui.close();
                 }
@@ -1421,12 +1432,13 @@ impl LauncherUi {
                     // A pinned row leads its actions with the drag mark, unless the order is locked.
                     let marks = !self.settings.order_locked() && ids.iter().any(|id| self.settings.is_pinned(id));
                     let grip_slot = if marks { crate::card_order::MARK_SLOT_W + 8.0 } else { 0.0 };
-                    let controls_w = update_w + open_w + 16.0 + theme::TABLE_CONTROL_H + pin_slot + grip_slot;
+                    // Whole points, so no column edge falls between pixels (button widths follow the text).
+                    let controls_w = (update_w + open_w + 16.0 + theme::TABLE_CONTROL_H + pin_slot + grip_slot).ceil();
                     let show_description = avail_w >= 920.0;
                     let show_publisher = avail_w >= 740.0;
-                    let app_w = (avail_w * (256.0 / 1320.0)).max(180.0);
-                    let publisher_w = if show_publisher { (avail_w * (252.0 / 1320.0)).max(140.0) } else { 0.0 };
-                    let version_w = (avail_w * (174.0 / 1320.0)).max(118.0);
+                    let app_w = (avail_w * (256.0 / 1320.0)).max(180.0).round();
+                    let publisher_w = if show_publisher { (avail_w * (252.0 / 1320.0)).max(140.0).round() } else { 0.0 };
+                    let version_w = (avail_w * (174.0 / 1320.0)).max(118.0).round();
                     let min_w = app_w + if show_description { 100.0 } else { 0.0 } + publisher_w + version_w + controls_w;
                     let w = avail_w.max(min_w);
                     ui.set_min_width(w);
@@ -1918,18 +1930,22 @@ impl LauncherUi {
             JobPhase::Waiting => (None, tl!("Waiting for another app…").into(), rgb(entry.app.color)),
             JobPhase::Installing => (None, tl!("Installing…").into(), rgb(entry.app.color)),
             JobPhase::Removing => (None, tl!("Removing…").into(), rgb(entry.app.color)),
+            JobPhase::Moving => (None, tl!("Moving…").into(), rgb(entry.app.color)),
         };
         let downloading = matches!(phase, JobPhase::Downloading { .. } | JobPhase::Reconnecting { .. });
         // A job waiting for its download or for the installer hasn't started it yet, so it can
         // still be called off.
         let waiting = matches!(phase, JobPhase::Queued | JobPhase::Waiting);
+        // A move can be called off while it copies; the backend ignores it once the app has
+        // been switched to the new folder. It cannot be paused.
+        let moving = matches!(phase, JobPhase::Moving);
         // Waiting has one square button beside the bar, like the menu otherwise.
         widgets::progress(ui, fraction, &caption, color, if downloading { bar_w } else { main_w });
         if downloading && widgets::glyph_button(ui, widgets::Glyph::Pause, tl!("Pause download")).clicked() {
             self.act_command(Command::Pause { app: id.to_string() });
         }
-        if (downloading || waiting)
-            && widgets::glyph_button(ui, widgets::Glyph::Close, if waiting { tl!("Cancel") } else { tl!("Cancel download") }).clicked()
+        if (downloading || waiting || moving)
+            && widgets::glyph_button(ui, widgets::Glyph::Close, if downloading { tl!("Cancel download") } else { tl!("Cancel") }).clicked()
         {
             self.act_command(Command::Cancel { app: id.to_string() });
         }

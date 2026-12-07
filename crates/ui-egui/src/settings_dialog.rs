@@ -67,14 +67,31 @@ fn row(ui: &mut Ui, label: &str, control_width: f32, add: &mut dyn FnMut(&mut Ui
     }
 }
 
-/// A row of a settings card: its name and a line of help at the left, its control at the right
-/// (under them when the card is narrow), and the row divider (`settings_general::row_divider`).
+/// Settings grows with the window: its usual size up to [`SCALE_FROM`] points wide, then evenly
+/// larger up to [`SCALE_MAX`] at [`SCALE_TO`], so the text is not small on a large screen.
+const SCALE_FROM: f32 = 1440.0;
+const SCALE_TO: f32 = 2560.0;
+const SCALE_MAX: f32 = 1.25;
+
+/// How much larger Settings is drawn in a window `width` points wide.
+fn window_scale(width: f32) -> f32 {
+    1.0 + ((width - SCALE_FROM) / (SCALE_TO - SCALE_FROM)).clamp(0.0, 1.0) * (SCALE_MAX - 1.0)
+}
+
+/// `points` at the scale of the Settings page `ui` is in. The page sets its body text size from
+/// [`window_scale`] and every child inherits it, so the scale is read back from that size: text,
+/// row heights and column widths all follow the one number, and a `ui` outside Settings (a
+/// dialog that shares these helpers) keeps the scale 1.
+pub(crate) fn scaled(ui: &Ui, points: f32) -> f32 {
+    points * egui::TextStyle::Body.resolve(ui.style()).size / theme::BODY_SIZE
+}
+
 pub(crate) fn setting_row(ui: &mut Ui, label: &str, helper: &str, control: impl FnOnce(&mut Ui, egui::Id)) -> egui::Response {
     let width = ui.available_width();
     if width < 440.0 {
         return stacked_row(ui, label, helper, 10.0, control);
     }
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 62.0), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(width, scaled(ui, 62.0)), egui::Sense::hover());
     let mut line = ui.new_child(egui::UiBuilder::new().id_salt(label).max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
     let (id, helper) = line
         .vertical(|ui| {
@@ -108,18 +125,35 @@ pub(crate) fn stacked_row(ui: &mut Ui, label: &str, helper: &str, pad: f32, cont
     helper
 }
 
+/// A dropdown in a Settings row, drawn as the toolbar's (`bar::dropdown_style`). `shown` is the
+/// text of the chosen entry, `width` the width of the box and `label` the id of the row's visible
+/// name, which names the dropdown for assistive technology. `choices` fills the list.
+pub(crate) fn picker<R>(
+    ui: &mut Ui,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    shown: impl Into<egui::WidgetText>,
+    width: f32,
+    label: egui::Id,
+    choices: impl FnOnce(&mut Ui) -> R,
+) -> egui::Response {
+    ui.scope(|ui| {
+        crate::bar::dropdown_style(ui);
+        egui::ComboBox::from_id_salt(salt).selected_text(shown).width(width).show_ui(ui, choices).response.labelled_by(label)
+    })
+    .inner
+}
+
 pub(crate) fn note(ui: &mut Ui, text: &str) -> egui::Response {
     let t = Tokens::get(ui.ctx());
-    ui.label(RichText::new(text).size(12.0).color(t.muted));
-    ui.response()
+    ui.label(RichText::new(text).size(scaled(ui, 12.0)).color(t.muted))
 }
 
 pub(crate) fn context_card(ui: &mut Ui, title: &str, height: f32, body: impl FnOnce(&mut Ui)) {
     let t = Tokens::get(ui.ctx());
-    egui::Frame::new().fill(t.context_surface).stroke(t.hairline()).inner_margin(egui::Margin::symmetric(20, 18)).show(ui, |ui| {
+    crate::boxes::context(&t).inner_margin(egui::Margin::symmetric(20, 18)).show(ui, |ui| {
         ui.set_min_height((height - 38.0).max(0.0));
         ui.set_width(ui.available_width());
-        ui.label(widgets::heading(title, 15.0, t.ink));
+        ui.label(widgets::heading(title, crate::settings_dialog::scaled(ui, 15.0), t.ink));
         ui.add_space(10.0);
         body(ui);
     });
@@ -149,7 +183,13 @@ impl LauncherUi {
         ui.painter().rect(rect, 0.0, fill, t.hairline(), egui::StrokeKind::Inside);
         let text_pos = if size.x >= 160.0 { rect.left_center() + vec2(18.0, 0.0) } else { rect.center() };
         let align = if size.x >= 160.0 { egui::Align2::LEFT_CENTER } else { egui::Align2::CENTER_CENTER };
-        ui.painter().text(text_pos, align, section.label(), egui::FontId::new(14.0, theme::medium()), if active { t.ink } else { t.muted });
+        ui.painter().text(
+            text_pos,
+            align,
+            section.label(),
+            egui::FontId::new(crate::settings_dialog::scaled(ui, 14.0), theme::medium()),
+            if active { t.ink } else { t.muted },
+        );
         response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, section.label()));
         if response.gained_focus() {
             response.scroll_to_me(None);
@@ -247,6 +287,13 @@ impl LauncherUi {
     }
 
     pub(crate) fn settings_categories(&mut self, ui: &mut Ui, host: &mut dyn Host) -> bool {
+        let size = sheet::content_rect(ui.ctx()).size();
+        let scale = window_scale(size.x);
+        if scale > 1.0 {
+            for font in ui.style_mut().text_styles.values_mut() {
+                font.size *= scale;
+            }
+        }
         ui.set_width(ui.available_width());
         let icon = egui::Image::new(egui::include_image!("../../../assets/ui-icons/arrow-right.svg"))
             .fit_to_exact_size(vec2(18.0, 18.0))
@@ -267,11 +314,11 @@ impl LauncherUi {
         let t = Tokens::get(ui.ctx());
         if avail >= 640.0 {
             let (gap, sidebar, aside) = if avail >= 1160.0 {
-                (46.0, 240.0, Some(268.0))
+                (46.0, 240.0 * scale, Some(268.0 * scale))
             } else if avail >= 1040.0 {
-                (28.0, 200.0, Some(240.0))
+                (28.0, 200.0 * scale, Some(240.0 * scale))
             } else {
-                (24.0, 188.0, None)
+                (24.0, 188.0 * scale, None)
             };
             let center = match aside {
                 Some(aside) => (avail - sidebar - aside - 2.0 * gap).max(260.0),
@@ -285,7 +332,7 @@ impl LauncherUi {
                 ui.vertical(|ui| {
                     ui.set_width(sidebar);
                     ui.spacing_mut().item_spacing.y = 0.0;
-                    let row_height = if aside.is_some() { 42.0 } else { 40.0 };
+                    let row_height = scale * if aside.is_some() { 42.0 } else { 40.0 };
                     egui::ScrollArea::vertical().id_salt("settings-nav").max_height(height).show(ui, |ui| {
                         *ui.visuals_mut() = page.clone();
                         ui.set_width(ui.available_width());
@@ -328,7 +375,11 @@ impl LauncherUi {
                 for section in categories {
                     let text_w = ui
                         .painter()
-                        .layout_no_wrap(section.label().to_owned(), egui::FontId::new(14.0, theme::medium()), Tokens::get(ui.ctx()).ink)
+                        .layout_no_wrap(
+                            section.label().to_owned(),
+                            egui::FontId::new(crate::settings_dialog::scaled(ui, 14.0), theme::medium()),
+                            Tokens::get(ui.ctx()).ink,
+                        )
                         .size()
                         .x;
                     self.settings_nav_button(ui, section, vec2(text_w + 24.0, 36.0));
@@ -364,16 +415,11 @@ impl LauncherUi {
                 .or(Some(PackageKind::Msi));
             row(ui, tl!("Install new apps as"), 210.0, &mut |ui, label| {
                 let shown = choice.map_or_else(|| crate::i18n::t(PackageKind::Msi.label()), |kind| crate::i18n::t(kind.label()));
-                egui::ComboBox::from_id_salt("windows-kind")
-                    .selected_text(shown)
-                    .width(210.0)
-                    .show_ui(ui, |ui| {
-                        for kind in [PackageKind::Msi, PackageKind::PortableZip] {
-                            ui.selectable_value(&mut choice, Some(kind), crate::i18n::t(kind.label()));
-                        }
-                    })
-                    .response
-                    .labelled_by(label);
+                picker(ui, "windows-kind", shown, 210.0, label, |ui| {
+                    for kind in [PackageKind::Msi, PackageKind::PortableZip] {
+                        ui.selectable_value(&mut choice, Some(kind), crate::i18n::t(kind.label()));
+                    }
+                });
             });
             self.settings.preferred_kinds = choice.into_iter().collect();
             note(ui, tl!("Updates always use the format an app was installed with."));
@@ -400,22 +446,17 @@ impl LauncherUi {
             row(ui, tl!("Install new apps as"), 210.0, &mut |ui, label| {
                 let default_label = tl!("Auto");
                 let shown = choice.map_or(default_label, |k| crate::i18n::t(k.label()));
-                egui::ComboBox::from_id_salt("kind")
-                    .selected_text(shown)
-                    .width(210.0)
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut choice, None, default_label);
-                        for k in [PackageKind::Deb, PackageKind::Rpm, PackageKind::ArchPkg, PackageKind::Flatpak, PackageKind::AppImage] {
-                            ui.selectable_value(&mut choice, Some(k), crate::i18n::t(k.label()));
-                        }
-                        // The tarball is unpacked and run inside the launcher's own sandbox, so it
-                        // is only ever on offer there (as the fallback when the host has no Flatpak).
-                        if is_flatpak {
-                            ui.selectable_value(&mut choice, Some(PackageKind::TarGz), crate::i18n::t(PackageKind::TarGz.label()));
-                        }
-                    })
-                    .response
-                    .labelled_by(label);
+                picker(ui, "kind", shown, 210.0, label, |ui| {
+                    ui.selectable_value(&mut choice, None, default_label);
+                    for k in [PackageKind::Deb, PackageKind::Rpm, PackageKind::ArchPkg, PackageKind::Flatpak, PackageKind::AppImage] {
+                        ui.selectable_value(&mut choice, Some(k), crate::i18n::t(k.label()));
+                    }
+                    // The tarball is unpacked and run inside the launcher's own sandbox, so it
+                    // is only ever on offer there (as the fallback when the host has no Flatpak).
+                    if is_flatpak {
+                        ui.selectable_value(&mut choice, Some(PackageKind::TarGz), crate::i18n::t(PackageKind::TarGz.label()));
+                    }
+                });
             });
             if choice != original {
                 self.settings.preferred_kinds_explicit = Some(choice.is_some());
@@ -423,5 +464,25 @@ impl LauncherUi {
             }
             note(ui, tl!("Updates always use the format an app was installed with."));
         });
+    }
+}
+
+#[cfg(test)]
+mod scale_tests {
+    use super::{SCALE_FROM, SCALE_TO, window_scale};
+
+    /// Settings must not shrink in a small window, must grow as the window widens, and must stop growing.
+    #[test]
+    fn settings_grows_with_the_window_between_a_floor_and_a_cap() {
+        let (small, usual, middle, large, huge) = (
+            window_scale(800.0),
+            window_scale(SCALE_FROM),
+            window_scale((SCALE_FROM + SCALE_TO) / 2.0),
+            window_scale(SCALE_TO),
+            window_scale(SCALE_TO * 2.0),
+        );
+        assert!((small - usual).abs() < f32::EPSILON, "a small window keeps the usual size: {small} {usual}");
+        assert!(usual < middle && middle < large, "wider is larger: {usual} {middle} {large}");
+        assert!((huge - large).abs() < f32::EPSILON, "the growth stops: {large} {huge}");
     }
 }

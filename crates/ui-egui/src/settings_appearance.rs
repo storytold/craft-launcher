@@ -82,14 +82,9 @@ impl LauncherUi {
             setting_row(ui, tl!("Theme"), tl!("Launcher color palette."), |ui, label| {
                 if self.flags.themecraft_sync {
                     let mut selected = "ArtCraft";
-                    egui::ComboBox::from_id_salt("appearance-theme")
-                        .selected_text(selected)
-                        .width(PICKER_W)
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut selected, "ArtCraft", "ArtCraft");
-                        })
-                        .response
-                        .labelled_by(label);
+                    crate::settings_dialog::picker(ui, "appearance-theme", selected, PICKER_W, label, |ui| {
+                        ui.selectable_value(&mut selected, "ArtCraft", "ArtCraft");
+                    });
                 } else {
                     ui.label("ArtCraft");
                 }
@@ -100,16 +95,11 @@ impl LauncherUi {
             });
             setting_row(ui, tl!("Text size"), tl!("Scales text only. Controls and icons stay the same size."), |ui, label| {
                 let mut pct = self.settings.text_scale_pct.unwrap_or(100);
-                egui::ComboBox::from_id_salt("appearance-text-scale")
-                    .selected_text(format!("{pct}%"))
-                    .width(PICKER_W)
-                    .show_ui(ui, |ui| {
-                        for scale in [90, 100, 110, 125] {
-                            ui.selectable_value(&mut pct, scale, format!("{scale}%"));
-                        }
-                    })
-                    .response
-                    .labelled_by(label);
+                crate::settings_dialog::picker(ui, "appearance-text-scale", format!("{pct}%"), PICKER_W, label, |ui| {
+                    for scale in [90, 100, 110, 125] {
+                        ui.selectable_value(&mut pct, scale, format!("{scale}%"));
+                    }
+                });
                 if pct != self.settings.text_scale_pct.unwrap_or(100) {
                     self.settings.text_scale_pct = Some(pct);
                 }
@@ -163,12 +153,14 @@ impl LauncherUi {
             match host.sync_app_shortcut(app, location.as_deref(), false) {
                 Ok(_) => {
                     self.shortcut_icons.remove(app.id);
+                    self.shortcut_resets_unfinished.remove(app.id);
                 }
                 // Kept as done, not taken out: taking it out would have `sync_app_shortcuts` put
                 // the icon back on the shortcuts that were restored, before Reset is tried again.
                 Err(error) => {
                     failures.push(format!("{}: {error}", app.name));
                     self.shortcut_icons.insert(app.id, ShortcutIcon::Failed);
+                    self.shortcut_resets_unfinished.insert(app.id);
                 }
             }
         }
@@ -185,10 +177,10 @@ impl LauncherUi {
         let t = Tokens::get(ui.ctx());
         ui.add_space(10.0);
         ui.horizontal(|ui| {
-            ui.label(widgets::heading(tl!("Custom app icons"), 15.0, t.ink));
+            ui.label(widgets::heading(tl!("Custom app icons"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let note = tl!("ArtCraft apps only · Community apps keep their own icons");
-                ui.add(egui::Label::new(RichText::new(note).size(12.0).color(t.muted)).truncate());
+                ui.add(egui::Label::new(RichText::new(note).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted)).truncate());
             });
         });
         ui.add_space(10.0);
@@ -202,7 +194,7 @@ impl LauncherUi {
                 switched = switch_row(ui, &mut on, tl!("Update app shortcuts"), shortcuts_helper()).changed();
                 self.settings.update_app_shortcuts = on;
             }
-            let height = fill_height(ui, ICON_ROWS_SHOWN * ICON_ROW_H);
+            let height = fill_height(ui, crate::settings_dialog::scaled(ui, ICON_ROWS_SHOWN * ICON_ROW_H));
             card_scroll(ui, "custom-app-icons", height, |ui| {
                 for entry in &self.entries {
                     let app = entry.app;
@@ -211,7 +203,8 @@ impl LauncherUi {
                     if app.kind != artcraft_launcher_core::catalog::AppKind::Official || !self.in_filter(entry, crate::settings::Filter::All) {
                         continue;
                     }
-                    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), ICON_ROW_H), egui::Sense::hover());
+                    let (rect, _) =
+                        ui.allocate_exact_size(vec2(ui.available_width(), crate::settings_dialog::scaled(ui, ICON_ROW_H)), egui::Sense::hover());
                     let mut line =
                         ui.new_child(egui::UiBuilder::new().id_salt(app.id).max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
                     if let Some(image) = crate::icons::app_image(line.ctx(), app.id, true) {
@@ -226,7 +219,7 @@ impl LauncherUi {
                         let (state, ink) = if custom { (tl!("Custom icon"), t.accent_ink) } else { (tl!("Default icon"), t.muted) };
                         let shortcut = self.shortcut_icons.get(app.id).filter(|_| custom && self.settings.update_app_shortcuts);
                         let state = shortcut.map_or_else(|| state.to_owned(), |shortcut| format!("{state} · {}", shortcut.label()));
-                        ui.label(RichText::new(state).size(12.0).color(ink));
+                        ui.label(RichText::new(state).size(crate::settings_dialog::scaled(ui, 12.0)).color(ink));
                     });
                     line.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         // Named for the app, so two "Set icon" buttons are not the same control to a screen reader.
@@ -266,6 +259,7 @@ impl LauncherUi {
         // A new icon is put on the shortcuts by `sync_app_shortcuts`, on the next pass.
         if let Some(id) = new_icon {
             self.shortcut_icons.remove(id);
+            self.shortcut_resets_unfinished.remove(id);
         }
         // Reset puts the shortcuts back even with the switch off: they may hold an icon from
         // when it was on. The shortcuts come first, and the picture stays if they could not be
@@ -291,14 +285,14 @@ impl LauncherUi {
             let t = Tokens::get(ui.ctx());
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                ui.label(RichText::new(self.settings.theme.label()).size(12.0).color(t.accent_ink));
+                ui.label(RichText::new(self.settings.theme.label()).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.accent_ink));
                 let rest = format!(
                     " · {} · {}% · {}",
                     if self.settings.compact_density { tl!("Compact") } else { tl!("Comfortable") },
                     self.settings.text_scale_pct.unwrap_or(100),
                     icon_size_label(self.settings.icon_size)
                 );
-                ui.label(RichText::new(rest).size(12.0).color(t.muted));
+                ui.label(RichText::new(rest).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted));
             });
             ui.add_space(10.0);
             // Half the catalogue's icon for this setting: the sample is a small card.
@@ -306,7 +300,7 @@ impl LauncherUi {
             let version = self.entry(app.id).and_then(|entry| entry.installed_label());
             let mut open = false;
             egui::Frame::new().fill(t.bg).stroke(t.hairline()).inner_margin(12).show(ui, |ui| {
-                egui::Frame::new().fill(t.surface).stroke(t.hairline()).inner_margin(14).show(ui, |ui| {
+                crate::boxes::surface(&t).inner_margin(14).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
                         if let Some(image) = crate::icons::app_image(ui.ctx(), app.id, true) {
@@ -315,7 +309,7 @@ impl LauncherUi {
                         ui.vertical(|ui| {
                             widgets::wordmark(ui, app, 16.0);
                             if let Some(version) = version {
-                                ui.label(RichText::new(version).size(12.0).color(t.muted));
+                                ui.label(RichText::new(version).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted));
                             }
                         });
                     });
@@ -342,7 +336,7 @@ impl LauncherUi {
             let help = tl!(
                 "Mode, Density, Text size and Icon size change this preview as you choose them. Text size scales text only; Icon size scales app icons."
             );
-            ui.add(egui::Label::new(RichText::new(help).size(12.0).color(t.muted)).wrap());
+            ui.add(egui::Label::new(RichText::new(help).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted)).wrap());
         });
         context_card(ui, "ThemeCraft", 0.0, |ui| {
             let t = Tokens::get(ui.ctx());

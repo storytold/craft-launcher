@@ -1,6 +1,6 @@
-//! The Fonts page: the launcher's own font grid, Craft Font Manager's panel as its table, and the
-//! download consent, preview settings and font sources the Settings dialog shows (the sources are
-//! drawn in `font_sources.rs`). Desktop only: the web build has no font store.
+//! The Fonts page: the launcher's own font grid and list, and the download consent, preview
+//! settings and font sources the Settings dialog shows (the sources are drawn in `font_sources.rs`).
+//! Desktop only: the web build has no font store.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,36 +12,7 @@ use crate::settings_general::switch_row;
 use crate::theme::Tokens;
 use craft_font_manager::craft_font_catalog::{Watch, font_store_dir};
 use craft_font_manager::store::{Installer, NoStore, PREVIEW_SERVICE_ENV, PreviewServiceSource, SuiteStore};
-use craft_font_manager::{Catalog, FontsPanel, FontsPanelSettings, FontsPanelView, Options, Preset};
-
-fn to_panel(settings: &FontSettings) -> FontsPanelSettings {
-    let preset = match settings.preset.as_str() {
-        "alphabet" => Preset::Alphabet,
-        "numerals" => Preset::Numerals,
-        _ => Preset::Sentence,
-    };
-    let mut panel = FontsPanelSettings::default();
-    panel.sample = settings.sample.clone();
-    panel.preset = preset;
-    panel.size = f32::from(settings.size.clamp(8, 200));
-    panel.hide_download_note = settings.hide_download_note;
-    panel
-}
-
-fn from_panel(panel: &FontsPanelSettings, previous: &FontSettings) -> FontSettings {
-    let preset = match panel.preset {
-        Preset::Alphabet => "alphabet",
-        Preset::Numerals => "numerals",
-        _ => "sentence",
-    };
-    FontSettings {
-        favourites: previous.favourites.clone(),
-        sample: panel.sample.clone(),
-        preset: preset.into(),
-        size: panel.size.clamp(8.0, 200.0).round() as u16,
-        hide_download_note: panel.hide_download_note,
-    }
-}
+use craft_font_manager::{Catalog, Options};
 
 /// How often the consent is read again from the font store's settings file, which every Craft
 /// app shares.
@@ -96,17 +67,10 @@ pub(crate) struct FontsTab {
     pub grid: crate::font_grid::FontGrid,
     catalog: Arc<Catalog>,
     installer: Arc<dyn Installer>,
-    /// Built when the page first shows: reading the index and scanning the installed fonts wait
-    /// until then.
-    panel: Option<FontsPanel>,
-    /// What the panel is built from, when a test supplies it.
-    options: Option<Options>,
     consent: Option<(bool, f64)>,
     preview: Option<PreviewField>,
     /// Repaints the page when the catalog changes while the window is idle.
     watch: Option<Watch>,
-    /// Whether the panel has been given the launcher's default filters.
-    default_filters: bool,
     /// "Font sources" in Settings.
     sources: sources::State,
     craft_only: Option<(Option<bool>, f64)>,
@@ -135,12 +99,9 @@ impl FontsTab {
             grid: Default::default(),
             catalog,
             installer,
-            panel: None,
-            options: None,
             consent: None,
             preview: None,
             watch: None,
-            default_filters: false,
             sources: Default::default(),
             craft_only: None,
             summary: None,
@@ -153,12 +114,9 @@ impl FontsTab {
             grid: Default::default(),
             catalog: Arc::clone(&options.catalog),
             installer: Arc::clone(&options.installer),
-            panel: None,
-            options: Some(options),
             consent: None,
             preview: None,
             watch: None,
-            default_filters: false,
             sources: Default::default(),
             craft_only: None,
             summary: None,
@@ -177,15 +135,10 @@ impl FontsTab {
         }
     }
 
-    /// Saves the consent; once the page is built it goes through the panel, which reads the
-    /// consent again at once instead of after its own recheck.
+    /// Saves the consent.
     pub(crate) fn set_downloads_allowed(&mut self, allowed: bool) -> Result<(), String> {
         self.consent = None;
-        let result = match self.panel.as_mut() {
-            Some(panel) => panel.set_downloads_allowed(allowed),
-            None => self.installer.allow_downloads(allowed),
-        };
-        result.map_err(|e| e.to_string())
+        self.installer.allow_downloads(allowed).map_err(|e| e.to_string())
     }
 
     /// The server the user saved, or the environment's; empty while the default (shown as the
@@ -208,13 +161,9 @@ impl FontsTab {
         }
     }
 
-    /// The preview settings were saved: show what the store now holds. The panel reads the
-    /// preview settings again on its next frame.
+    /// The preview settings were saved: show what the store now holds.
     fn preview_settings_changed(&mut self, now: f64) {
         self.preview = Some(self.read_preview_field(now));
-        if let Some(panel) = self.panel.as_mut() {
-            panel.reload_preview_settings();
-        }
     }
 
     fn preview_error(&mut self, error: String) {
@@ -261,12 +210,7 @@ impl FontsTab {
         }
         match self.installer.set_previews_enabled(enabled) {
             // Only the switch changed: a refused address typed meanwhile stays, with its error.
-            Ok(()) => {
-                field.enabled = enabled;
-                if let Some(panel) = self.panel.as_mut() {
-                    panel.reload_preview_settings();
-                }
-            }
+            Ok(()) => field.enabled = enabled,
             Err(e) => self.preview_error(fmt(tl!("Couldn't change the font previews setting: {e}"), &[("e", &e.to_string())])),
         }
     }
@@ -351,77 +295,43 @@ impl FontsTab {
         }
     }
 
-    /// Stops the catalog watch while another page is drawn; the next [`FontsTab::ui`] restarts it.
+    /// Stops the catalog watch while another page is drawn; the next [`FontsTab::toolbar`] restarts it.
     pub(crate) fn hidden(&mut self) {
         self.watch = None;
     }
 
-    /// The panel, built on the first call: reading the indexes and scanning the installed fonts
-    /// wait until then. Its settings start as the launcher's, through the host's section it reads them from.
-    fn panel_mut(&mut self, host: &craft_host::Host, settings: &FontSettings) -> &mut FontsPanel {
-        self.panel.get_or_insert_with(|| {
-            let options = self.options.take().unwrap_or_else(|| {
-                self.catalog.scan_in_background();
-                let index = self.installer.indexes().map_err(|e| e.to_string());
-                Options::new(Arc::clone(&self.catalog), Arc::clone(&self.installer), index)
-            });
-            let initial = to_panel(settings);
-            host.set_setting(&initial);
-            let mut panel = FontsPanel::new(options);
-            panel.set_settings(initial);
-            // The launcher's Settings has the download switch.
-            panel.show_downloads_switch(false);
-            panel
-        })
-    }
-
-    /// Draws the page into `ui`.
-    pub(crate) fn ui(&mut self, ui: &mut egui::Ui, host: &craft_host::Host, settings: &mut FontSettings, language: &str) {
+    /// The page's toolbar: the tabs, the count, the category, Filters and the view button.
+    pub(crate) fn toolbar(&mut self, ui: &mut egui::Ui, settings: &mut FontSettings) {
         self.watch_catalog(ui.ctx());
+        self.poll_sources();
         if std::mem::take(&mut self.grid.consent_refused) {
             self.consent = None;
         }
         self.grid.downloads_allowed = self.downloads_allowed(ui.input(|i| i.time));
-        if !self.grid.full_library {
-            self.grid.show(ui, &self.catalog, &self.installer, settings);
-            return;
-        }
-        // One control-height row: a bare right-to-left layout centres in the full page height and
-        // pushes the table below the window.
-        let row = egui::vec2(ui.available_width(), crate::theme::CONTROL_H);
-        ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| self.grid.view_switch(ui));
-        if !self.grid.full_library {
-            ui.ctx().request_repaint();
-            return;
-        }
-        let first = !std::mem::replace(&mut self.default_filters, true);
-        let panel = self.panel_mut(host, settings);
-        if first {
-            panel.use_default_filters(language);
-        }
-        // The grid and the table share the launcher's preview settings. Apply an external
-        // edit in place, keeping the panel's filters, selected family and pending jobs.
-        let current = to_panel(settings);
-        if panel.settings() != &current {
-            panel.set_settings(current);
-        }
-        FontsPanelView::new(panel).show(ui);
-        let saved = from_panel(panel.settings(), settings);
-        if saved != *settings {
-            *settings = saved;
-        }
+        self.grid.toolbar(ui, &self.catalog, &self.installer, settings);
     }
 
-    /// The table reads the font indexes again once it is built: the user's sources changed.
-    fn reload_panel_index(&mut self) {
-        if let Some(panel) = self.panel.as_mut() {
-            panel.set_index(self.installer.indexes().map_err(|e| e.to_string()));
-        }
+    /// The page under its toolbar: the preview bar, then the grid or the framed list, as the
+    /// page's view button says.
+    pub(crate) fn body(&mut self, ui: &mut egui::Ui, settings: &mut FontSettings) {
+        self.grid.body(ui, &self.catalog, &self.installer, settings);
+    }
+}
+
+impl crate::app::LauncherUi {
+    /// The Fonts page, in the same shell as the Apps page: one scroll area, toolbar place and
+    /// Back to top.
+    pub(crate) fn fonts_shell(&mut self, ui: &mut egui::Ui, place: crate::app::PagePlace) {
+        let toolbar: fn(&mut Self, &mut egui::Ui) = |this, ui| this.fonts_toolbar(ui);
+        self.scrolling_page(ui, place, egui::ScrollArea::vertical(), "fonts-page", toolbar, |this, ui| this.fonts_body(ui));
     }
 
-    /// The panel, once the page has shown.
-    pub(crate) fn panel(&self) -> Option<&FontsPanel> {
-        self.panel.as_ref()
+    pub(crate) fn fonts_toolbar(&mut self, ui: &mut egui::Ui) {
+        self.fonts.toolbar(ui, &mut self.settings.fonts);
+    }
+
+    pub(crate) fn fonts_body(&mut self, ui: &mut egui::Ui) {
+        self.fonts.body(ui, &mut self.settings.fonts);
     }
 }
 

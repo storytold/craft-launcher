@@ -946,6 +946,10 @@ impl Host for DesktopHost {
         self.storage.clear_cache()
     }
 
+    fn move_download_cache(&mut self, parent: Option<&str>) -> Result<(), String> {
+        self.storage.move_cache(parent.map(PathBuf::from))
+    }
+
     fn open_storage_folder(&mut self, folder: artcraft_launcher_ui_egui::StorageFolder, apps_folder: Option<&str>) -> Result<(), String> {
         storage_info::open(folder, apps_folder)
     }

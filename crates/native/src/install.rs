@@ -978,6 +978,16 @@ pub(crate) fn download(release: &Release, asset: &Asset, job: &mut Job<'_>) -> R
     Ok((dest, sha))
 }
 
+/// Fetches `asset` of `release` for a job that is not an install (moving a Windows Installer
+/// copy): the same binding of file to release, the same turn in the download line and the same
+/// checksum check as an install. Returns the checked file.
+#[cfg(windows)]
+pub(crate) fn fetch_package(app: &CraftApp, release: &Release, asset: &Asset, job: &mut Job<'_>) -> Result<PathBuf, String> {
+    bind_artifact_version(app, release, asset)?;
+    let _turn = download_turn(app, asset, job)?;
+    download(release, asset, job).map(|(file, _)| file)
+}
+
 /// The file's line in the release's `SHA256SUMS.txt`. `Ok(None)` only when the release really
 /// publishes no checksum for it; a list that exists but can't be fetched is an error, so a
 /// network hiccup never downgrades the check.
@@ -1973,6 +1983,7 @@ pub(crate) mod linux {
             return written;
         };
         let desktop = desktop_path(data, app);
+        let _entry = crate::desktop_entry::writing();
         let replace = match std::fs::read_to_string(&desktop) {
             Ok(old) => {
                 crate::desktop_entry::is_ours(&old)
@@ -1992,6 +2003,24 @@ pub(crate) mod linux {
         written
     }
 
+    /// Whether the app's menu entry runs `program`. After [`integrate`], an entry that still
+    /// runs the copy it was to replace was not written. No entry, or one that runs something
+    /// else, is `Ok(false)`; an entry that is there and cannot be read is an error, because
+    /// what it runs is not known.
+    pub fn entry_runs(app: &CraftApp, program: &Path) -> std::io::Result<bool> {
+        host_data_dir().map_or(Ok(false), |data| entry_runs_in(&data, app, program))
+    }
+
+    /// [`entry_runs`] in the data folder `data`.
+    pub(crate) fn entry_runs_in(data: &Path, app: &CraftApp, program: &Path) -> std::io::Result<bool> {
+        let _entry = crate::desktop_entry::writing();
+        match std::fs::read_to_string(desktop_path(data, app)) {
+            Ok(text) => Ok(crate::desktop_entry::exec_program(&text).is_some_and(|runs| Path::new(&runs) == program)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
     /// Takes away what [`integrate`] added for the removed AppImage `appimage`.
     pub fn unintegrate(app: &CraftApp, appimage: &Path, record: Option<&Record>) {
         if let Some(data) = host_data_dir() {
@@ -2004,6 +2033,7 @@ pub(crate) mod linux {
     /// launcher's record lists it.
     pub(crate) fn unintegrate_from(data: &Path, app: &CraftApp, appimage: &Path, record: Option<&Record>) {
         let desktop = desktop_path(data, app);
+        let entry = crate::desktop_entry::writing();
         if let Ok(text) = std::fs::read_to_string(&desktop) {
             let program = crate::desktop_entry::exec_program(&text).map(PathBuf::from);
             let runs_removed = program.as_deref() == Some(appimage);
@@ -2012,6 +2042,7 @@ pub(crate) mod linux {
                 let _ = std::fs::remove_file(&desktop);
             }
         }
+        drop(entry);
         let icon = icon_path(data, app);
         if record.is_some_and(|r| r.files.contains(&icon)) {
             let _ = std::fs::remove_file(&icon);
@@ -2538,6 +2569,10 @@ fn explain(code: Option<i32>) -> Result<(), String> {
 #[cfg(any(windows, test))]
 mod msi_downgrade;
 
+/// Moving a per-user Windows Installer copy to another folder.
+#[cfg(any(windows, test))]
+pub(crate) mod msi_move;
+
 /// The root-owned list of files a system-wide FreeBSD tree install put down.
 #[cfg(any(target_os = "freebsd", all(unix, test)))]
 mod root_record;
@@ -2553,11 +2588,22 @@ pub mod msi_session;
 /// without starting an installer.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn msi_command(program: &Path, msi: &Path) -> Result<std::process::Command, String> {
+    msi_command_logging(program, msi, "/l*v")
+}
+
+/// The log switch of a run that follows a failed run of the same package: `+` adds to the log, so
+/// the failure an error message points to is still in it afterwards.
+#[cfg_attr(not(windows), allow(dead_code))]
+const LOG_AFTER_A_FAILURE: &str = "/l*v+";
+
+/// [`msi_command`] with the log switch given: a new log, or one added to.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn msi_command_logging(program: &Path, msi: &Path, log: &str) -> Result<std::process::Command, String> {
     let msi = msi_path(msi)?;
     let mut command = process::command(program);
     // A verbose log beside the package: Windows Installer's own errors (1603 above all) say
     // nothing without it.
-    command.arg("/i").arg(&msi).args(["/passive", "/norestart", "/l*v"]).arg(msi_log(&msi));
+    command.arg("/i").arg(&msi).args(["/passive", "/norestart", log]).arg(msi_log(&msi));
     Ok(command)
 }
 
@@ -2585,7 +2631,7 @@ pub mod windows {
 
     use super::{
         CraftApp, INSTALLER, JobPhase, MsiScope, Path, PathBuf, Stop, cancelled, explain, msi_batch, msi_command, msi_downgrade, msi_folder_argument,
-        msi_log, msi_scope_arguments, msi_session, process, turn,
+        msi_log, msi_move, msi_scope_arguments, msi_session, process, turn,
     };
 
     pub(super) fn msiexec() -> PathBuf {
@@ -2658,8 +2704,13 @@ pub mod windows {
     /// Runs one MSI by itself: `msiexec` asks for permission itself, and the prompt names the package's
     /// publisher.
     fn run_direct(msi: &Path, destination: Option<&Path>, scope: Option<MsiScope>) -> Result<(), String> {
+        run_logging(msi, destination, scope, "/l*v")
+    }
+
+    /// [`run_direct`] with the log switch given (`msi_command_logging`).
+    fn run_logging(msi: &Path, destination: Option<&Path>, scope: Option<MsiScope>, log: &str) -> Result<(), String> {
         use std::os::windows::process::CommandExt;
-        let mut command = msi_command(&msiexec(), msi)?;
+        let mut command = super::msi_command_logging(&msiexec(), msi, log)?;
         if let Some(dir) = destination {
             command.raw_arg(msi_folder_argument(dir)?);
         }
@@ -2810,6 +2861,72 @@ pub mod windows {
             }
         };
         Ok((ended != msi_downgrade::Ended::LaunchFailed).then_some(ended))
+    }
+
+    /// Moves the per-user copy `install` of `app` from the folder `from` into the new folder `to`:
+    /// removes it, installs `msi` (its own version's checked package) there, and puts it back in
+    /// `from` if that does not finish (see [`msi_move`]). All three run in one turn of the
+    /// installer queue, as the current user: `msiexec` directly, never elevated.
+    ///
+    /// The download and the wait for the queue may have taken minutes, so the turn starts by
+    /// checking again what the move was prepared on, and ends by asking Windows where the app is.
+    pub(crate) fn move_per_user(
+        app: &CraftApp,
+        msi: &Path,
+        install: &crate::detect::windows::MsiInstall,
+        from: &Path,
+        to: &Path,
+        stop: &Stop,
+        phase: &mut dyn FnMut(JobPhase),
+    ) -> Result<(), String> {
+        // Removing an all-users registration from here would raise Windows' permission prompt
+        // for each step, the trap `msi_downgrade` describes. That move waits for the signed helper.
+        if !install.confirmed {
+            return Err(format!("Windows could not confirm that {} is installed for your account only. Nothing was changed.", app.name));
+        }
+        if install.scope != MsiScope::PerUser {
+            return Err(format!("{} is installed for all users. Moving it needs the launcher's signed helper.", app.name));
+        }
+        let shown = |path: &Path| path.display().to_string();
+        // Windows' record of this one product right now, whatever context it is in.
+        let listed =
+            || crate::detect::windows::msi_installs(app).into_iter().find(|now| now.product_code.eq_ignore_ascii_case(&install.product_code));
+        let mut check = || {
+            msi_move::still(app.name, install, listed().as_ref())?;
+            if install.exe.as_deref().is_some_and(process::is_running) {
+                return Err(format!("{} is running. Quit it, then try again.", app.name));
+            }
+            if !msi.is_file() {
+                return Err(format!("The installer of {} is no longer in the downloads folder.", app.name));
+            }
+            if std::fs::symlink_metadata(to).is_ok() || !to.parent().is_some_and(Path::is_dir) {
+                return Err(format!("{} can no longer be used as the new folder.", to.display()));
+            }
+            // Where the package goes back to if the install fails: it must still be a folder the
+            // installer can be given.
+            msi_folder_argument(from).map(drop).map_err(|why| format!("{why}."))
+        };
+        // Proof that the app is in `place`: Windows lists it there, and its program is on the disk.
+        let in_place = |place: &Path| {
+            let now = listed();
+            msi_move::arrived(app.name, install, now.as_ref(), place)?;
+            msi_move::program_there(app.name, now.as_ref())
+        };
+        in_turn(stop, phase, JobPhase::Moving, || {
+            msi_move::run(msi_move::Steps {
+                app: app.name,
+                from: &shown(from),
+                to: &shown(to),
+                check: &mut check,
+                confirm: &mut || in_place(to),
+                remove: &mut || remove_listed(app, std::slice::from_ref(install)).map_err(|removal| removal.error),
+                install_new: &mut || run_direct(msi, Some(to), Some(MsiScope::PerUser)),
+                // The same package as the failed install, so the same log file: added to, or
+                // the log the failure message names would hold only the put-back.
+                put_back: &mut || run_logging(msi, Some(from), Some(MsiScope::PerUser), super::LOG_AFTER_A_FAILURE),
+                confirm_back: &mut || in_place(from),
+            })
+        })
     }
 
     pub fn uninstall_msi(app: &CraftApp, stop: &Stop, phase: &mut dyn FnMut(JobPhase)) -> Result<(), String> {
@@ -4139,6 +4256,25 @@ mod tests {
         std::fs::write(&desktop, "[Desktop Entry]\nExec=/usr/bin/wordcraft\n").unwrap();
         linux::unintegrate_from(&data, app, &new, Some(&rec));
         assert!(desktop.exists());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_menu_entry_that_cannot_be_read_is_told_from_one_that_runs_something_else() {
+        let app = CraftApp::by_id("wordcraft").unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("share");
+        let desktop = data.join("applications/ai.storyteller.wordcraft.desktop");
+        let program = root.path().join("wordcraft-0.3.0-linux-x86_64.AppImage");
+        std::fs::write(&program, b"").unwrap();
+
+        assert!(matches!(linux::entry_runs_in(&data, app, &program), Ok(false)), "no entry runs nothing");
+        linux::integrate_into(&data, app, &program, &[], None);
+        assert!(matches!(linux::entry_runs_in(&data, app, &program), Ok(true)));
+        assert!(matches!(linux::entry_runs_in(&data, app, &root.path().join("another.AppImage")), Ok(false)));
+        // What an entry that is not text runs is not known: that is not "runs something else".
+        std::fs::write(&desktop, b"\xff\xfe\xfd").unwrap();
+        assert!(linux::entry_runs_in(&data, app, &program).is_err());
     }
 
     #[cfg(target_os = "linux")]

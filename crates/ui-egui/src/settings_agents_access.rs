@@ -46,8 +46,10 @@ fn choice_row(ui: &mut Ui, on: bool, mark: Mark, title: &str, help: &str, height
     let width = ui.available_width();
     let text_width = (width - BOX - BOX_GAP).max(0.0);
     let ink = if ui.is_enabled() { t.ink } else { t.muted };
-    let title_galley = ui.painter().layout(title.to_owned(), egui::FontId::new(14.0, theme::medium()), ink, text_width);
-    let help_galley = (!help.is_empty()).then(|| ui.painter().layout(help.to_owned(), egui::FontId::proportional(12.0), t.muted, text_width));
+    let title_galley =
+        ui.painter().layout(title.to_owned(), egui::FontId::new(crate::settings_dialog::scaled(ui, 14.0), theme::medium()), ink, text_width);
+    let help_galley = (!help.is_empty())
+        .then(|| ui.painter().layout(help.to_owned(), egui::FontId::proportional(crate::settings_dialog::scaled(ui, 12.0)), t.muted, text_width));
     let text_height = title_galley.size().y + help_galley.as_ref().map_or(0.0, |galley| 3.0 + galley.size().y);
     let (rect, response) = ui.allocate_exact_size(vec2(width, (text_height + 12.0).max(height)), egui::Sense::click());
     let role = if mark == Mark::OneOf { egui::Role::RadioButton } else { egui::Role::CheckBox };
@@ -98,7 +100,7 @@ impl LauncherUi {
         let editable = access.editable;
         let help = if editable { help } else { format!("{help} {}", tl!("Changing this comes later.")) };
         ui.add_space(24.0);
-        ui.label(widgets::heading(tl!("App access"), 15.0, t.ink));
+        ui.label(widgets::heading(tl!("App access"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
         ui.add_space(10.0);
         let mut open = false;
         rows_card(ui, |ui| {
@@ -123,8 +125,7 @@ impl LauncherUi {
         };
         let t = Tokens::get(ctx);
         let apps = self.mcp_agents.access.apps.clone();
-        let frame =
-            egui::Frame::new().fill(t.bg).stroke(egui::Stroke::new(1.0, t.line_strong)).shadow(theme::shadow(&t)).inner_margin(theme::PAD as i8);
+        let frame = crate::sheet::frame(&t).inner_margin(theme::PAD as i8);
         let (mut done, mut cancel) = (false, false);
         let response = crate::sheet::modal(egui::Id::unique("agent-access")).frame(frame).show(ctx, |ui| {
             ui.set_width(520.0f32.min(ctx.content_rect().width() - 80.0));

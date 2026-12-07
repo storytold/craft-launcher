@@ -253,6 +253,57 @@ fn restore_in(own: &[(PathBuf, u8)], app: &CraftApp, backups: &Path) -> Result<(
     if unread { Err("a shortcut couldn't be read, so what it was before is kept for another try".into()) } else { Ok(()) }
 }
 
+/// A new `.lnk` that opens `exe` from its own folder, as the launcher's Desktop shortcut is made.
+#[cfg(windows)]
+fn lnk_bytes(exe: &Path, scratch: &Path) -> Result<Vec<u8>, String> {
+    // mslnk panics on a path that is not Unicode.
+    if exe.to_str().is_none() {
+        return Err("path isn't valid Unicode".into());
+    }
+    let mut link = mslnk::ShellLink::new(exe).map_err(|e| e.to_string())?;
+    link.set_working_dir(exe.parent().and_then(Path::to_str).map(str::to_string));
+    std::fs::create_dir_all(scratch).map_err(|e| e.to_string())?;
+    let folder = tempfile::tempdir_in(scratch).map_err(|e| e.to_string())?;
+    let file = folder.path().join("shortcut.lnk");
+    link.create_lnk(&file).map_err(|e| e.to_string())?;
+    std::fs::read(&file).map_err(|e| e.to_string())
+}
+
+/// [`retarget`] in the shortcut folders `own`.
+#[cfg(windows)]
+fn retarget_in(own: &[(PathBuf, u8)], app: &CraftApp, old: &Path, new: &Path, scratch: &Path) -> usize {
+    // Records keep the `\\?\` form of a path; a shortcut holds the plain one.
+    let (old, new) = (dunce::simplified(old), dunce::simplified(new));
+    let mut changed = 0;
+    for shortcut in shortcuts_in(own, app) {
+        let ours = read_small(&shortcut).is_some_and(|bytes| crate::shortcut_lnk::launcher_made(&bytes, old));
+        if ours && lnk_bytes(new, scratch).and_then(|bytes| replace(&shortcut, &bytes)).is_ok() {
+            changed += 1;
+        }
+    }
+    changed
+}
+
+/// After `app` moved from the program `old` to `new`: the shortcuts the launcher made that
+/// opened `old` open `new`, and the number changed is returned. A new target cannot be set in
+/// place, so the shortcut is made again, and only a shortcut in the shape the launcher makes
+/// qualifies: one a person or an installer set up has properties that would be lost, and keeps
+/// pointing at the old place. A custom icon goes back on at the next sync, with the shortcut as
+/// it is then as what Reset gives back. Best effort: a shortcut that cannot be written never
+/// fails the move. On Linux the menu entry is written again by the install code, so there is
+/// nothing to do here.
+pub fn retarget(app: &CraftApp, old: &Path, new: &Path, scratch: &Path) -> usize {
+    #[cfg(windows)]
+    {
+        retarget_in(&own_folders(), app, old, new, scratch)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, old, new, scratch);
+        0
+    }
+}
+
 /// The menu entry the launcher writes for `app`'s AppImage, and the system-wide one a package
 /// would install.
 #[cfg(target_os = "linux")]
@@ -281,6 +332,13 @@ pub fn apply(app: &CraftApp, program: &Path, icon: &Path, backups: &Path) -> Res
                     // What is kept and recorded is the `Icon=` value, not the whole entry: the
                     // launcher writes the entry again on every update, with a new `Exec=`.
                     keep_backup(backups, app, &own, desktop_icon(&text).unwrap_or_default().as_bytes(), icon.as_bytes())?;
+                    // A move or an update writes this entry too, with a new `Exec=`: text read
+                    // before that must not go back over it. They hold the same lock for their
+                    // write, so nothing is written between this check and the rename below.
+                    let _entry = crate::desktop_entry::writing();
+                    if read_small(&own).and_then(|bytes| String::from_utf8(bytes).ok()).as_deref() != Some(text.as_str()) {
+                        return Err("the menu entry changed while the icon was being set. Try again.".into());
+                    }
                     replace(&own, with_desktop_icon(&text, Some(icon)).as_bytes())?;
                     settle_record(backups, app, &own, icon.as_bytes());
                 }
@@ -313,6 +371,8 @@ pub fn restore(app: &CraftApp, backups: &Path) -> Result<(), String> {
                 // It cannot be looked at now: the backup stays, so Reset can be tried again.
                 Err(error) => return Err(format!("the menu entry couldn't be read ({error})")),
                 Ok(_) => {
+                    // Read and written under the lock an install, update or move writes under.
+                    let _entry = crate::desktop_entry::writing();
                     // An entry that cannot be read keeps its backup too.
                     let text = read_small(&own).and_then(|b| String::from_utf8(b).ok()).ok_or("the menu entry couldn't be read")?;
                     // An entry written again since (an update, or the person's own icon) is left as it is.

@@ -36,6 +36,7 @@ mod details_manage;
 mod details_wide;
 mod dialogs;
 mod extensions;
+mod filter_panel;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod font_grid;
 #[cfg(not(target_arch = "wasm32"))]
@@ -54,6 +55,7 @@ mod nightly;
 mod nightly_sort;
 mod notes;
 mod notes_inline;
+mod page_parts;
 pub mod perf;
 pub mod settings;
 mod settings_advanced;
@@ -86,4 +88,4 @@ pub use i18n::{
 pub use settings::{FontSettings, Settings};
 pub use settings_appearance::ShortcutIcon;
 pub use settings_general::{Runtime, RuntimeFolder};
-pub use settings_storage::{Disk, Storage, StorageFolder};
+pub use settings_storage::{Disk, MoveSupport, Storage, StorageFolder};
