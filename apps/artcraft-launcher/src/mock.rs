@@ -564,6 +564,7 @@ fn run(path: &Path, route: Option<String>, capture: Option<PathBuf>) -> Result<(
                     icon_url: None,
                     public_id: None,
                     cover_url: None,
+                    ..Default::default()
                 },
                 name: item.name,
                 summary: item.tagline,

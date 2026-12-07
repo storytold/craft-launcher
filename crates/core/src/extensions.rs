@@ -1,6 +1,10 @@
-//! Public craft.ing discovery metadata. A listing can only lead to its project page, and the only
-//! thing fetched for it is a thumbnail that craft.ing serves itself.
+//! Public craft.ing discovery metadata. The only thing fetched for a listing is a picture that
+//! craft.ing serves itself. A listing leads to its craft.ing project page and to the web links
+//! its publisher gave ([`Listing::links`]), which only ever open in the browser.
 use serde::{Deserialize, Serialize};
+
+mod meta;
+pub use meta::{Link, Trust};
 
 pub const MARKETPLACE: &str = "https://craft.ing";
 pub type CatalogReply = std::sync::mpsc::Receiver<Result<CatalogPage, String>>;
@@ -46,6 +50,42 @@ pub struct ListingDetails {
     /// The listing's cover as craft.ing's featured list names it ([`CatalogPage::apply_featured`]);
     /// only [`Listing::cover_url`] turns it into an address the launcher fetches.
     pub cover_url: Option<String>,
+    /// craft.ing checked this publisher and vouches for it, though it is not ArtCraft's own.
+    pub vetted_partner: bool,
+    /// How far craft.ing has checked the project ("unverified", ...), as craft.ing words it.
+    pub verification_status: Option<String>,
+    /// The longer text under the summary; read through [`Listing::description`].
+    pub description: Option<String>,
+    /// The publisher's own words for the project; read through [`Listing::tags`].
+    pub tags: Vec<String>,
+    /// When the project was listed, as RFC 3339; read through [`Listing::published_at`].
+    pub published_at: Option<String>,
+    /// The publisher's links. Publishers choose these addresses, so only [`Listing::links`]
+    /// turns one into a link the launcher offers, and the launcher never fetches one.
+    pub project_url: Option<String>,
+    pub source_url: Option<String>,
+    pub license_url: Option<String>,
+    pub wiki_url: Option<String>,
+    /// When craft.ing last confirmed the source link, as RFC 3339, and the forge it is on.
+    pub source_verified_at: Option<String>,
+    pub source_browser: Option<String>,
+    /// Where to get the project, by platform ("windows", "web"), and its community places by
+    /// name ("discord"); craft.ing sends a name with no address for a place the project lacks.
+    /// Kept as craft.ing sends them; nothing in the launcher offers them yet.
+    pub acquisition_links: std::collections::BTreeMap<String, Option<String>>,
+    pub community_links: std::collections::BTreeMap<String, Option<String>>,
+    /// The project's gallery, as craft.ing sends it. Kept; nothing in the launcher shows it yet.
+    pub screenshots: Vec<Screenshot>,
+}
+
+/// One picture of a project's gallery on craft.ing.
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Screenshot {
+    pub url: Option<String>,
+    pub alt: Option<String>,
+    pub label: Option<String>,
+    pub kind: Option<String>,
 }
 
 /// craft.ing's featured list (`/api/v1/featured`): only what the launcher reads of it.

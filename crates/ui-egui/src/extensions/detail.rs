@@ -1,7 +1,8 @@
-//! The details dialog of the Extensions page: one listing's facts, as craft.ing's catalog gives
-//! them, under the header every large dialog shares. It only reads the listing; its one action
-//! opens the project page on craft.ing.
-use artcraft_launcher_core::extensions::Listing;
+//! The details dialog of the Extensions page: one listing's facts, text, tags and links, as
+//! craft.ing's catalog gives them, under the header every large dialog shares. It only reads the
+//! listing; its actions open the project page on craft.ing or one of the publisher's own links
+//! in the browser (`Listing::links`).
+use artcraft_launcher_core::extensions::{Link, Listing};
 use egui::Ui;
 
 use super::thumbs::Thumbs;
@@ -30,8 +31,7 @@ fn facts(item: &Listing) -> Vec<(&'static str, Value)> {
     if let Some(category) = details.category.as_deref().filter(|category| !category.is_empty()) {
         facts.push((tl!("Category"), Value::Text(parts::kind_name(category))));
     }
-    let publisher = if details.official { tl!("Official") } else { tl!("Community") };
-    facts.push((tl!("Publisher"), Value::Text(format!("{} · {publisher}", item.namespace.display_name))));
+    facts.push((tl!("Publisher"), Value::Text(format!("{} · {}", item.namespace.display_name, parts::trust_name(item)))));
     if let Some(version) = &details.version {
         facts.push((tl!("Version"), Value::Text(version.clone())));
     }
@@ -44,7 +44,45 @@ fn facts(item: &Listing) -> Vec<(&'static str, Value)> {
     if !item.compatibility.is_empty() {
         facts.push((tl!("Works with"), Value::Hosts));
     }
+    if let Some(listed) = item.published_at() {
+        facts.push((tl!("Listed"), Value::Text(crate::views::date_text(listed))));
+    }
     facts
+}
+
+/// The listing's tags as small badges, then its publisher's links, each under its heading. A
+/// link shows where it leads on hover and opens in the browser.
+fn tags_and_links(ui: &mut Ui, item: &Listing, t: &Tokens) {
+    let tags: Vec<&str> = item.tags().collect();
+    if !tags.is_empty() {
+        widgets::hud(ui, tl!("Tags"), t.faint);
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+            for tag in tags {
+                widgets::badge(ui, tag, t.muted);
+            }
+        });
+        ui.add_space(12.0);
+    }
+    let links = item.links();
+    if !links.is_empty() {
+        widgets::hud(ui, tl!("Links"), t.faint);
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(18.0, 6.0);
+            for (kind, url) in links {
+                let name = match kind {
+                    Link::Website => tl!("Website"),
+                    Link::Source => tl!("Source code"),
+                    Link::Licence => tl!("License"),
+                    Link::Wiki => tl!("Wiki"),
+                };
+                widgets::hud_link(ui, name, url);
+            }
+        });
+        ui.add_space(12.0);
+    }
 }
 
 impl Extensions {
@@ -59,11 +97,15 @@ impl Extensions {
         let t = Tokens::get(ui.ctx());
         let dialog = crate::sheet::modal(egui::Id::unique("extension-details")).frame(crate::sheet::frame(&t)).show(ui.ctx(), |ui| {
             ui.set_width(560.0_f32.min(ui.ctx().content_rect().width() - 40.0));
-            crate::sheet::hero(ui, thumbs.picture(item), &item.name, &parts::eyebrow(item), |_| {});
+            crate::sheet::hero(ui, thumbs.picture(item), &item.name, &parts::eyebrow(item), |ui| parts::trust_badge(ui, item, &t));
             egui::Frame::new().inner_margin(egui::Margin::same(theme::PAD as i8)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 if !item.summary.is_empty() {
                     ui.add(egui::Label::new(egui::RichText::new(&item.summary).color(t.ink)).wrap());
+                    ui.add_space(14.0);
+                }
+                if let Some(description) = item.description() {
+                    ui.add(egui::Label::new(egui::RichText::new(description).color(t.muted)).wrap());
                     ui.add_space(14.0);
                 }
                 for pair in facts(item).chunks(2) {
@@ -87,6 +129,7 @@ impl Extensions {
                     });
                     ui.add_space(12.0);
                 }
+                tags_and_links(ui, item, &t);
                 if let (Some(count), Some(size)) = (&item.details.downloads_label, &item.details.size_label) {
                     ui.label(egui::RichText::new(fmt(tl!("{count} downloads · {size}"), &[("count", count), ("size", size)])).small().color(t.muted));
                 }

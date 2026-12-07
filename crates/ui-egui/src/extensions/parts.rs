@@ -34,6 +34,29 @@ pub(super) fn eyebrow(item: &Listing) -> String {
     parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")
 }
 
+/// Who stands behind a listing, in words: "Official", "Vetted Partner" or "Community".
+pub(super) fn trust_name(item: &Listing) -> &'static str {
+    use artcraft_launcher_core::extensions::Trust;
+    match item.trust() {
+        Trust::Official => tl!("Official"),
+        Trust::VettedPartner => tl!("Vetted Partner"),
+        Trust::Community => tl!("Community"),
+    }
+}
+
+/// The badge of a listing craft.ing vouches for: "Official" for ArtCraft's own, "Vetted Partner"
+/// for a publisher it checked. A community listing has none. The words carry the meaning; the
+/// colour only sets the two apart.
+pub(super) fn trust_badge(ui: &mut Ui, item: &Listing, t: &Tokens) {
+    use artcraft_launcher_core::extensions::Trust;
+    let color = match item.trust() {
+        Trust::Official => t.accent_ink,
+        Trust::VettedPartner => t.good,
+        Trust::Community => return,
+    };
+    widgets::badge(ui, trust_name(item), color);
+}
+
 /// A listing's platforms by the names the platform icons know, comma separated.
 pub(super) fn platforms(item: &Listing) -> String {
     let named = item.details.platforms.iter().map(|platform| match platform.to_ascii_lowercase().as_str() {
@@ -369,9 +392,7 @@ impl Extensions {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             rating_end(ui, item, t);
                             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                if item.details.official {
-                                    ui.label(egui::RichText::new(tl!("Official")).small().color(t.accent_ink));
-                                }
+                                trust_badge(ui, item, t);
                                 ui.add(egui::Label::new(crate::card_parts::byline(&item.namespace.display_name, t)).truncate());
                             });
                         });
