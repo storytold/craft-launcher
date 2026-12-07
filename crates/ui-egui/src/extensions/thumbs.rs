@@ -2,9 +2,9 @@
 //!
 //! The catalog names a picture per listing; the backend fetches the ones craft.ing serves itself
 //! (`Listing::thumbnail_url`) and keeps them on disk. A listing with no such picture, or whose
-//! picture has not arrived, could not be had or does not decode, shows the launcher's own icon for
-//! that app if it is one the launcher installs, and otherwise the icon of its kind, so a tile is
-//! never empty.
+//! picture has not arrived, is still being decoded, could not be had or does not decode, shows the
+//! launcher's own icon for that app if it is one the launcher installs, and otherwise the icon of
+//! its kind, so a tile is never empty.
 //!
 //! Invariants:
 //! - Bytes are checked with `thumbnail_ok` again here, so nothing reaches egui's image loader
@@ -103,11 +103,12 @@ impl Thumbs {
         Some((source, poll))
     }
 
-    /// The picture fetched from `url`, once it has arrived. `None` too for a picture the image
-    /// loader cannot decode, so that the caller draws the listing's icon in its place; one that is
-    /// still being decoded counts as a picture.
+    /// The picture fetched from `url`, once it has arrived and the image loader has decoded it.
+    /// `None` too for a picture the loader cannot decode and for one it is still decoding, so that
+    /// the caller draws the listing's icon in its place. The loader asks for a frame when it has
+    /// decoded a picture, so the picture takes the icon's place without input.
     fn source(&self, ctx: &egui::Context, url: Option<String>) -> Option<egui::ImageSource<'static>> {
-        self.loaded(ctx, url).map(|(source, _)| source)
+        self.loaded(ctx, url).filter(|(_, poll)| matches!(poll, egui::load::TexturePoll::Ready { .. })).map(|(source, _)| source)
     }
 
     /// A listing's picture for a dialog's header: its thumbnail, or the launcher's own icon when
@@ -146,8 +147,8 @@ impl Thumbs {
     }
 
     /// A listing's cover inside `rect`, whole and in its own proportions, on the tile's surface.
-    /// Until the cover arrives, and when it could not be had or does not decode, the listing's
-    /// tile stands in.
+    /// Until the cover arrives and is decoded, and when it could not be had or does not decode,
+    /// the listing's tile stands in.
     pub(super) fn cover(&self, ui: &mut Ui, item: &Listing, rect: egui::Rect, t: &Tokens) {
         ui.painter().rect_filled(rect, 0.0, t.context_surface);
         let Some(picture) = self.source(ui.ctx(), item.cover_url()) else {
