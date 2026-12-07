@@ -506,6 +506,36 @@ impl Http {
         Err(failed("Nightly redirect budget exhausted".into()))
     }
 
+    pub(crate) fn extension_catalog(&self, offset: u32) -> Result<artcraft_launcher_core::extensions::CatalogPage, String> {
+        use artcraft_launcher_core::extensions::{CatalogPage, MARKETPLACE};
+
+        const PAGE_SIZE: usize = 24;
+        let query = format!("limit={PAGE_SIZE}&offset={offset}");
+        let bridge = format!("{MARKETPLACE}/api/v1/launcher/catalog?{query}");
+        let bytes = match self.extension_catalog_bytes(&bridge)? {
+            Some(bytes) => bytes,
+            None => {
+                let legacy = format!("{MARKETPLACE}/api/v1/catalog?{query}");
+                self.extension_catalog_bytes(&legacy)?.ok_or("The extension catalog was not found.")?
+            }
+        };
+        let page: CatalogPage = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+        if page.items.len() > PAGE_SIZE {
+            return Err("The extension catalog returned too many listings.".into());
+        }
+        Ok(page)
+    }
+
+    fn extension_catalog_bytes(&self, url: &str) -> Result<Option<Vec<u8>>, String> {
+        const MAX_RESPONSE_BYTES: usize = 512 * 1024;
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(transport) = &self.test_transport {
+            transport.requests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(url.to_owned());
+            return (transport.get)(url, MAX_RESPONSE_BYTES).map_err(|error| error.why);
+        }
+        Self::get_bytes_with(&self.no_redirect, url, MAX_RESPONSE_BYTES).map_err(|error| error.why)
+    }
+
     /// Catalog resources remain on the pinned HTTPS website; redirect responses are refused.
     pub fn get_catalog_bytes(&self, url: &str, max: usize) -> Result<Option<Vec<u8>>, String> {
         self.get_catalog_feed_bytes(url, max).map_err(|e| e.why)
@@ -802,9 +832,26 @@ pub fn finished(dest: &Path, size: u64) -> bool {
 /// downloads untouched for `partial_max_age`, and finished ones (kept after a failed install)
 /// untouched for `finished_max_age` (they're for releases long since replaced, or given up on).
 /// Files written within the last minute are always kept, so a running download is never touched.
-pub fn clean_downloads(dir: &Path, partial_max_age: Duration, finished_max_age: Duration) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+///
+/// Returns how many files it meant to remove and could not; each one is logged. A folder that
+/// cannot be read is logged too and counts as nothing refused: housekeeping has no one to tell.
+pub fn clean_downloads(dir: &Path, partial_max_age: Duration, finished_max_age: Duration) -> usize {
+    try_clean_downloads(dir, partial_max_age, finished_max_age).unwrap_or_else(|why| {
+        log::warn!("could not read {}: {why}", dir.display());
+        0
+    })
+}
+
+/// [`clean_downloads`] for a caller that reports the result. A folder that is not there has
+/// nothing to remove; one that is there and cannot be read is an error, not a clean folder.
+pub fn try_clean_downloads(dir: &Path, partial_max_age: Duration, finished_max_age: Duration) -> std::io::Result<usize> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(why) => return Err(why),
+    };
     let now = std::time::SystemTime::now();
+    let mut refused = 0;
     for entry in entries.flatten() {
         let path = entry.path();
         let Ok(meta) = entry.metadata() else { continue };
@@ -825,9 +872,13 @@ pub fn clean_downloads(dir: &Path, partial_max_age: Duration, finished_max_age: 
         let max_age = if name.ends_with(".part") { partial_max_age } else { finished_max_age };
         if legacy_part || age > max_age {
             log::info!("removing stale download {}", path.display());
-            let _ = std::fs::remove_file(&path);
+            if let Err(why) = std::fs::remove_file(&path) {
+                log::warn!("could not remove {}: {why}", path.display());
+                refused += 1;
+            }
         }
     }
+    Ok(refused)
 }
 
 /// Throws away a paused download, and a finished one kept for another try at installing.
@@ -975,7 +1026,7 @@ fn host(url: &str) -> &str {
 /// resolution, no route, a refused connection, a dropped handshake, nothing within the timeout.
 /// Kept next to the errors it describes so the two can't drift apart. (`Http::attempt`'s
 /// "couldn't connect" is deliberately outside it: that one never leaves the download loop.)
-const UNREACHABLE: &str = "couldn't reach";
+pub(crate) const UNREACHABLE: &str = "couldn't reach";
 
 /// Whether one of this module's GETs ended without the host completing an answer, as opposed to
 /// answering with something unwelcome (an HTTP status, a body that couldn't be read). A caller
@@ -1016,6 +1067,51 @@ fn read_bytes_capped(resp: &mut ureq::http::Response<ureq::Body>, max: usize) ->
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// The Extensions view filters by kind and opens on themes from the theme picker, so the
+    /// catalog request must not narrow the listings to a single kind.
+    #[test]
+    fn the_extension_catalog_requests_every_kind() {
+        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let http = Http::new().unwrap().with_test_transport(requests.clone(), |url, _| {
+            if url.contains("kind=") {
+                return Ok(Some(br#"{"items":[],"next_offset":null}"#.to_vec()));
+            }
+            let listing = |kind: &str| {
+                format!(r#"{{"kind":"{kind}","name":"{kind}","summary":"","namespace":{{"handle":"studio","display_name":"Studio"}},"path_slug":"{kind}","featured":true}}"#)
+            };
+            Ok(Some(format!(r#"{{"items":[{},{},{}],"next_offset":null}}"#, listing("plugin"), listing("theme"), listing("app")).into_bytes()))
+        });
+        let page = http.extension_catalog(48).unwrap();
+        let kinds: Vec<_> = page.items.iter().map(|item| item.details.kind.as_str()).collect();
+        assert_eq!(kinds, ["plugin", "theme", "app"], "every listing kind reaches the Extensions view");
+        assert!(page.items[0].details.featured);
+        assert_eq!(*requests.lock().unwrap(), ["https://craft.ing/api/v1/launcher/catalog?limit=24&offset=48"]);
+    }
+
+    #[test]
+    fn the_extension_catalog_falls_back_only_when_the_bridge_is_missing() {
+        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let http = Http::new().unwrap().with_test_transport(requests.clone(), |url, _| {
+            if url.contains("/launcher/catalog") {
+                if url.ends_with("offset=0") {
+                    return Ok(None);
+                }
+                return Err(FeedError::failed("Craft Hub answered HTTP 503"));
+            }
+            Ok(Some(br#"{"items":[],"next_offset":null,"total":0}"#.to_vec()))
+        });
+        assert!(http.extension_catalog(0).unwrap().items.is_empty());
+        assert!(http.extension_catalog(24).is_err());
+        assert_eq!(
+            *requests.lock().unwrap(),
+            [
+                "https://craft.ing/api/v1/launcher/catalog?limit=24&offset=0",
+                "https://craft.ing/api/v1/catalog?limit=24&offset=0",
+                "https://craft.ing/api/v1/launcher/catalog?limit=24&offset=24",
+            ]
+        );
+    }
 
     /// The launcher's own budget holding back nightly discovery isn't a server backoff: it isn't
     /// saved as one, so the user's own check on the Developer Builds page still runs (#713).
