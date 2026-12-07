@@ -246,6 +246,7 @@ impl LauncherUi {
             JobPhase::Waiting => tl!("Waiting for another app…").to_owned(),
             JobPhase::Installing => tl!("Installing…").to_owned(),
             JobPhase::Removing => tl!("Removing…").to_owned(),
+            JobPhase::Moving => tl!("Moving…").to_owned(),
         };
         Some((line, entry.transfer_progress()))
     }

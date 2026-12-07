@@ -68,6 +68,21 @@ pub trait Host {
     fn reset_app_icon(&mut self, _app: &artcraft_launcher_core::CraftApp) -> Result<(), String> {
         Ok(())
     }
+    /// The person's own shortcuts to an app can show its custom icon here, so the "Update app
+    /// shortcuts" switch applies.
+    fn app_shortcuts_supported(&self) -> bool {
+        false
+    }
+    /// Shows `app`'s custom icon on the person's own shortcuts to it (`on`), or puts those
+    /// shortcuts back as they were. `location` is where the app is installed, if it is.
+    fn sync_app_shortcut(
+        &mut self,
+        _app: &artcraft_launcher_core::CraftApp,
+        _location: Option<&str>,
+        _on: bool,
+    ) -> Result<crate::ShortcutIcon, String> {
+        Ok(crate::ShortcutIcon::NoneFound)
+    }
     fn pick_folder(&mut self, _initial: Option<&str>) -> Option<String> {
         None
     }
@@ -82,6 +97,43 @@ pub trait Host {
     fn discord_url(&self) -> &'static str {
         artcraft_launcher_core::catalog::DISCORD_URL
     }
+    /// Where the launcher runs from and keeps its files, for Settings › General. `None` where
+    /// there is nothing to show (the web build). Asked while Settings draws, so it must be quick.
+    fn runtime(&self) -> Option<crate::Runtime> {
+        None
+    }
+    /// Shows one of the launcher's own folders in the file manager.
+    fn open_runtime_folder(&mut self, _folder: crate::RuntimeFolder) -> Result<(), String> {
+        Err("not supported here".into())
+    }
+    /// Asks where to save a copy of the settings file and writes it there, for Settings ›
+    /// Advanced. `Ok(false)` when the person cancels.
+    fn export_settings(&mut self) -> Result<bool, String> {
+        Err("not supported here".into())
+    }
+    /// The saved AI connections, for Settings > AI connections. `None` where the shell cannot read
+    /// them (the web build). Asked while Settings draws, so it must be quick.
+    fn ai_connections(&mut self) -> Option<artcraft_launcher_core::ai_connections::AiConnections> {
+        None
+    }
+    /// What Settings > Storage shows, for the installed `apps` (id and location) and the folder
+    /// new apps go in. `None` where the shell cannot measure (the web build).
+    fn storage(&mut self, _apps: &[(String, String)], _apps_folder: Option<&str>) -> Option<crate::Storage> {
+        None
+    }
+    /// Removes the downloads the launcher is not using.
+    fn clear_download_cache(&mut self) -> Result<(), String> {
+        Err("not supported here".into())
+    }
+    /// Starts moving the downloads into a folder of the launcher's own inside `parent`, or back
+    /// to the default folder for `None`. The result arrives in [`Self::storage`].
+    fn move_download_cache(&mut self, _parent: Option<&str>) -> Result<(), String> {
+        Err("not supported here".into())
+    }
+    /// Shows the downloads cache or the install folder (`apps_folder`) in the file manager.
+    fn open_storage_folder(&mut self, _folder: crate::StorageFolder, _apps_folder: Option<&str>) -> Result<(), String> {
+        Err("not supported here".into())
+    }
     /// Quit the launcher for real (not just hide to the tray).
     fn quit(&mut self) {}
 }
@@ -95,6 +147,26 @@ pub enum Page {
     /// Craft Font Manager (desktop only).
     Fonts,
     Extensions,
+}
+
+/// What a pass drew in the window's main area. Settings and the Pre-Release channel draw there
+/// in place of the page, so a timing of the pass must not be named after the page under them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Drawn {
+    /// No content: the pass that waits for a font, or a launcher that has not drawn yet.
+    Nothing,
+    Settings,
+    Nightly,
+    Page(Page),
+}
+
+impl std::fmt::Display for Drawn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Page(page) => write!(f, "{page:?}"),
+            other => write!(f, "{other:?}"),
+        }
+    }
 }
 
 pub(crate) struct Toast {
@@ -194,6 +266,8 @@ pub struct LauncherUi {
     /// The MCP client just added here, which only loads the entry when it starts: Settings offers
     /// to restart it until that is done or the entry is removed.
     pub(crate) mcp_restart_offer: Option<artcraft_launcher_core::protocol::McpClient>,
+    /// The App access modal of Settings > AI agents, while it is open.
+    pub(crate) agent_access: Option<crate::settings_agents_access::AccessDraft>,
     pub(crate) caps: Capabilities,
     pub(crate) flags: FeatureFlags,
     pub(crate) platform: Option<Platform>,
@@ -263,6 +337,12 @@ pub struct LauncherUi {
     /// weights before then would abort.
     fonts_ready: bool,
     custom_icons_loaded: bool,
+    /// What happened to each app's shortcuts the last time its custom icon was put on them.
+    /// An app that is missing here is still to do (see `sync_app_shortcuts`).
+    pub(crate) shortcut_icons: std::collections::HashMap<&'static str, crate::ShortcutIcon>,
+    /// Apps whose Reset could not put every shortcut back. Until Reset works or a new icon is
+    /// chosen, their entry in `shortcut_icons` stays, so nothing puts the icon back.
+    pub(crate) shortcut_resets_unfinished: std::collections::HashSet<&'static str>,
     /// The CJK language whose system font is installed, if any.
     /// Set when such a language comes into use, then kept for the session.
     pub(crate) cjk_font: Option<crate::i18n::Lang>,
@@ -279,6 +359,8 @@ pub struct LauncherUi {
     /// The URL or deep link to open when Discord is clicked.
     pub(crate) discord_url: &'static str,
     pub(crate) page: Page,
+    /// What the last pass drew ([`Self::drawn`]).
+    drawn: Drawn,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fonts: crate::fonts::FontsTab,
     #[cfg(not(target_arch = "wasm32"))]
@@ -337,10 +419,10 @@ fn update_check_due(last: Option<i64>, now: i64, every: i64) -> bool {
 /// Where a catalogue page is drawn: the whole panel under the header (`room`), the centred
 /// column its content keeps to (`rail`), and whether the header already holds the search field.
 #[derive(Clone, Copy)]
-struct PagePlace {
-    room: egui::Rect,
-    rail: egui::Rect,
-    header_has_search: bool,
+pub(crate) struct PagePlace {
+    pub(crate) room: egui::Rect,
+    pub(crate) rail: egui::Rect,
+    pub(crate) header_has_search: bool,
 }
 
 impl LauncherUi {
@@ -374,6 +456,7 @@ impl LauncherUi {
             mcp_agents: McpAgents::default(),
             mcp_requested: false,
             mcp_restart_offer: None,
+            agent_access: None,
             caps,
             flags,
             platform,
@@ -418,6 +501,8 @@ impl LauncherUi {
             applied_motion: None,
             fonts_ready: false,
             custom_icons_loaded: false,
+            shortcut_icons: std::collections::HashMap::new(),
+            shortcut_resets_unfinished: std::collections::HashSet::new(),
             cjk_font,
             sent_options: None,
             sent_order: Vec::new(),
@@ -426,6 +511,7 @@ impl LauncherUi {
             auto_update_attempted: std::collections::BTreeSet::new(),
             discord_url: artcraft_launcher_core::catalog::DISCORD_URL,
             page: Page::Apps,
+            drawn: Drawn::Nothing,
             #[cfg(not(target_arch = "wasm32"))]
             fonts: crate::fonts::FontsTab::new(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -507,11 +593,17 @@ impl LauncherUi {
                     Category::Advanced
                 };
             }
-            "/fonts?view=grid" => self.set_page(Page::Fonts),
+            "/fonts?view=grid" | "/fonts?view=list" => {
+                self.set_page(Page::Fonts);
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    self.fonts.grid.list = route.ends_with("view=list");
+                }
+            }
             "/extensions/discover" | "/extensions/installed" => {
                 self.flags.extensions = true;
                 self.set_page(Page::Extensions);
-                self.extensions.installed_only = route.ends_with("installed");
+                self.extensions.tab = if route.ends_with("installed") { crate::extensions::Tab::Installed } else { crate::extensions::Tab::Discover };
             }
             _ => return Err(format!("Unknown preview route {route}")),
         }
@@ -824,6 +916,7 @@ impl LauncherUi {
                 self.toast(failures.join("\n"), true);
             }
         }
+        self.sync_app_shortcuts(ctx, host);
         // Messages made here (toasts, alerts) are drawn later, so use the language the UI can
         // actually show: English where the system has no CJK face for the preference.
         set_current(effective_lang(&self.settings.language));
@@ -913,9 +1006,19 @@ impl LauncherUi {
                 true
             }
             Event::Detected { app, installed } => {
+                let place = |copy: &Option<artcraft_launcher_core::Installed>| copy.as_ref().map(|copy| copy.location.clone());
+                let mut moved = false;
                 if let Some(e) = self.entry_mut(&app) {
+                    moved = e.detected && place(&e.installed) != place(&installed);
                     e.installed = installed;
                     e.detected = true;
+                }
+                // The app is somewhere else (a move, or another copy): its shortcuts may have been
+                // made again without the custom icon, so `sync_app_shortcuts` looks at it again.
+                // Not while a Reset is unfinished: the icon must not go back on the shortcuts it
+                // did restore.
+                if moved && !self.shortcut_resets_unfinished.contains(app.as_str()) {
+                    self.shortcut_icons.remove(app.as_str());
                 }
                 true
             }
@@ -1222,6 +1325,8 @@ impl LauncherUi {
     pub fn ui(&mut self, ui: &mut egui::Ui, host: &mut dyn Host) {
         let ctx = ui.ctx().clone();
         self.begin_ui_frame(&ctx);
+        // Until a branch below draws content, this pass drew none (the font gate returns early).
+        self.drawn = Drawn::Nothing;
         // The Fonts page's own sheet and prompt read their Escape from the runtime.
         #[cfg(not(target_arch = "wasm32"))]
         if self.page != Page::Fonts || self.nightly.active || self.dialog.is_some() {
@@ -1294,10 +1399,20 @@ impl LauncherUi {
             let room = ui.available_rect_before_wrap();
             let layout = crate::catalog_layout::CatalogLayout::new(room.width(), self.settings.icon_size);
             let settings_page = matches!(self.dialog, Some(Dialog::Settings));
+            // The header has drawn, so its clicks are in. A click in the content below changes
+            // `page` for the next pass only, so each branch notes what it draws before it draws.
+            self.drawn = if settings_page {
+                Drawn::Settings
+            } else if self.nightly.active {
+                Drawn::Nightly
+            } else {
+                Drawn::Page(self.page)
+            };
             let width = if settings_page { layout.rail.min(1360.0) } else { layout.rail };
             let rail = egui::Rect::from_center_size(room.center(), egui::vec2(width, room.height()));
             if !settings_page && !self.nightly.active && (self.page == Page::Apps || (self.page == Page::Extensions && !self.flags.extensions)) {
                 self.set_page(Page::Apps);
+                self.drawn = Drawn::Page(self.page);
                 #[cfg(not(target_arch = "wasm32"))]
                 self.fonts.hidden();
                 self.apps_page(ui, room, rail, header_has_search);
@@ -1308,6 +1423,19 @@ impl LauncherUi {
                 #[cfg(not(target_arch = "wasm32"))]
                 self.fonts.hidden();
                 self.nightly_shell(ui, room, rail, header_has_search);
+                return;
+            }
+            // Extensions shares the Apps page's shell: one scroll area, toolbar place and Back to top.
+            if !settings_page && self.page == Page::Extensions && self.flags.extensions {
+                #[cfg(not(target_arch = "wasm32"))]
+                self.fonts.hidden();
+                self.extensions_shell(ui, room, rail, header_has_search);
+                return;
+            }
+            // So does Fonts (`fonts.rs`).
+            #[cfg(not(target_arch = "wasm32"))]
+            if !settings_page && self.page == Page::Fonts {
+                self.fonts_shell(ui, PagePlace { room, rail, header_has_search });
                 return;
             }
             ui.scope_builder(egui::UiBuilder::new().max_rect(rail), |ui| {
@@ -1324,27 +1452,16 @@ impl LauncherUi {
                         self.apps_search(ui, ui.available_width());
                     });
                 }
+                // A search result opened above can change the page before its branch draws.
+                self.drawn = Drawn::Page(self.page);
                 let library_page = self.page != Page::Apps;
                 if !library_page {
                     let top = if header_has_search { 24 } else { 12 };
                     egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top, bottom: 0 }).show(ui, |ui| self.toolbar(ui));
                 }
                 #[cfg(not(target_arch = "wasm32"))]
-                if self.page == Page::Fonts {
-                    let top = if header_has_search { 24 } else { 12 };
-                    egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top, bottom: 0 }).show(ui, |ui| {
-                        let language = drawable_lang(&self.settings.language, self.cjk_font).code();
-                        self.fonts.ui(ui, &self.framework.host, &mut self.settings.fonts, language);
-                    });
-                    return;
-                }
-                #[cfg(not(target_arch = "wasm32"))]
                 self.fonts.hidden();
                 ui.add_space(if library_page { if header_has_search { 24.0 } else { 12.0 } } else { 18.0 });
-                // Apps left above and Fonts returned. Respect the feature flag here too.
-                if self.page == Page::Extensions && self.flags.extensions {
-                    self.extensions.show(ui, self.backend.as_ref());
-                }
             });
         });
         // Draw the popup over the page but let any modal that opened this frame take precedence.
@@ -1365,7 +1482,6 @@ impl LauncherUi {
 
     /// The Craft App Suite as cards or a table, below the toolbar.
     fn apps_page(&mut self, ui: &mut egui::Ui, room: egui::Rect, rail: egui::Rect, header_has_search: bool) {
-        let tokens = Tokens::get(ui.ctx());
         let ids = self.visible_ids();
         self.cards_on_screen.clone_from(&ids);
         // The table is wider than a narrow window: let it scroll sideways too.
@@ -1374,16 +1490,32 @@ impl LauncherUi {
             ViewMode::Table => egui::ScrollArea::both(),
         };
         let place = PagePlace { room, rail, header_has_search };
-        self.scrolling_page(ui, place, scroll, "apps-page", Self::toolbar, |this, ui| this.apps_page_body(ui, &ids, &tokens));
+        self.scrolling_page(ui, place, scroll, "apps-page", Self::toolbar, |this, ui| this.apps_page_body(ui, &ids));
     }
 
     /// The Nightly channel's page, in the same shell as the Apps page.
     fn nightly_shell(&mut self, ui: &mut egui::Ui, room: egui::Rect, rail: egui::Rect, header_has_search: bool) {
         let place = PagePlace { room, rail, header_has_search };
-        self.scrolling_page(ui, place, egui::ScrollArea::vertical(), "pre-release-apps", Self::nightly_toolbar, Self::nightly_page_body);
+        let toolbar: fn(&mut Self, &mut egui::Ui) = |this, ui| this.nightly_toolbar(ui);
+        self.scrolling_page(ui, place, egui::ScrollArea::vertical(), "pre-release-apps", toolbar, |this, ui| this.nightly_page_body(ui));
     }
 
-    /// The shell every catalogue page shares (Apps and Nightly), so the pages behave the same
+    /// The Extensions page, in the same shell as the Apps page.
+    fn extensions_shell(&mut self, ui: &mut egui::Ui, room: egui::Rect, rail: egui::Rect, header_has_search: bool) {
+        let place = PagePlace { room, rail, header_has_search };
+        let toolbar: fn(&mut Self, &mut egui::Ui) = |this, ui| this.extensions_toolbar(ui);
+        self.scrolling_page(ui, place, egui::ScrollArea::vertical(), "extensions-page", toolbar, |this, ui| this.extensions_body(ui));
+    }
+
+    pub(crate) fn extensions_toolbar(&mut self, ui: &mut egui::Ui) {
+        self.extensions.toolbar(ui);
+    }
+
+    pub(crate) fn extensions_body(&mut self, ui: &mut egui::Ui) {
+        self.extensions.body(ui, self.backend.as_ref());
+    }
+
+    /// The shell every catalogue page shares (Apps, Nightly, Fonts and Extensions), so the pages behave the same
     /// (Jeremy, 05/12): one place owns scrolling, the search, the toolbar's place and Back to top.
     /// A new page-level behaviour goes here, not into one page.
     ///
@@ -1393,7 +1525,7 @@ impl LauncherUi {
     /// things in that area and scroll away with the content: pinned over it they cut each row off
     /// mid-card. Once the toolbar has scrolled out of sight, a Back to top icon appears at the
     /// bottom right of the rail to bring it back. `key` names the scroll area.
-    fn scrolling_page(
+    pub(crate) fn scrolling_page(
         &mut self,
         ui: &mut egui::Ui,
         place: PagePlace,
@@ -1446,14 +1578,11 @@ impl LauncherUi {
     }
 
     /// The cards or the table, and what ends a pin drag, inside the page's scroll area.
-    fn apps_page_body(&mut self, ui: &mut egui::Ui, ids: &[&'static str], tokens: &Tokens) {
+    fn apps_page_body(&mut self, ui: &mut egui::Ui, ids: &[&'static str]) {
         // Escape must run even when search/filter leaves no rows (grid/table skipped).
         self.clear_pin_drag_on_escape(ui);
         if ids.is_empty() {
-            ui.add_space(40.0);
-            ui.vertical_centered(|ui| {
-                crate::widgets::hud(ui, tl!("No apps match"), tokens.muted);
-            });
+            crate::page_parts::empty(ui, tl!("No apps match"));
         } else {
             match self.settings.view {
                 ViewMode::Grid => self.grid(ui, ids),
@@ -1470,6 +1599,13 @@ impl LauncherUi {
     /// The page the window shows.
     pub fn page(&self) -> Page {
         self.page
+    }
+
+    /// What the last pass drew. It differs from [`Self::page`] while Settings or the Pre-Release
+    /// channel is in front, and for the one pass in which a click in the page's own content
+    /// opened another page, so a timing of that pass names what did the work.
+    pub fn drawn(&self) -> Drawn {
+        self.drawn
     }
 
     /// Supply a read-only local catalog and installed inventory for a deterministic preview.
@@ -1510,10 +1646,10 @@ impl LauncherUi {
         self.fonts = crate::fonts::FontsTab::with_options(options);
     }
 
-    /// The Fonts page's panel, once the page has shown.
+    /// Whether Settings is downloading the font sources' indexes again (tests wait for it).
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn fonts_panel(&self) -> Option<&craft_font_manager::FontsPanel> {
-        self.fonts.panel()
+    pub fn fetching_font_sources(&self) -> bool {
+        self.fonts.fetching_sources()
     }
 
     /// Test hook for the filtered/sorted catalog ids currently shown.
@@ -1812,6 +1948,39 @@ mod tests {
     }
 
     #[test]
+    fn an_app_found_in_another_place_has_its_shortcut_icon_looked_at_again() {
+        let id = "photocraft";
+        let (mut launcher, _, _) = launcher();
+        let found = |location: &str| Event::Detected {
+            app: id.to_owned(),
+            installed: Some(artcraft_launcher_core::Installed {
+                version: None,
+                source: artcraft_launcher_core::InstallSource::Launcher,
+                location: location.into(),
+                package: None,
+                externally_managed: false,
+                origin: None,
+                installation: None,
+            }),
+        };
+        launcher.handle(found("/apps/old/photocraft"));
+        launcher.shortcut_icons.insert(id, crate::ShortcutIcon::Updated);
+        launcher.handle(found("/apps/old/photocraft"));
+        assert!(launcher.shortcut_icons.contains_key(id), "the same place again changes nothing");
+        launcher.handle(found("/apps/new/photocraft"));
+        assert!(!launcher.shortcut_icons.contains_key(id), "after a move the row no longer says its shortcuts are updated");
+        // An icon that could not be put on is tried again in the new place.
+        launcher.shortcut_icons.insert(id, crate::ShortcutIcon::Failed);
+        launcher.handle(found("/apps/old/photocraft"));
+        assert!(!launcher.shortcut_icons.contains_key(id));
+        // A Reset that failed part way is remembered over a move, so the icon is not put back.
+        launcher.shortcut_icons.insert(id, crate::ShortcutIcon::Failed);
+        launcher.shortcut_resets_unfinished.insert(id);
+        launcher.handle(found("/apps/new/photocraft"));
+        assert!(launcher.shortcut_icons.contains_key(id));
+    }
+
+    #[test]
     fn design_transfer_transitions_follow_backend_events() {
         use crate::model::TransferState::*;
         use artcraft_launcher_core::protocol::{PAUSED_BY_CONNECTION, PausedDownload};
@@ -2055,6 +2224,16 @@ mod tests {
         assert_eq!(installs(&sent), 1, "the early return must flush what was already pending: {:?}", sent.borrow());
         frame(&mut launcher, &ctx, 0.25);
         assert_eq!(installs(&sent), 1, "the following pass must not repeat it: {:?}", sent.borrow());
+    }
+
+    #[test]
+    /// The font-gate pass draws no content, so a timing of it is not named after a page.
+    fn the_font_gate_pass_draws_nothing() {
+        let (mut launcher, _sent, ctx) = launcher();
+        frame(&mut launcher, &ctx, 0.0);
+        assert_eq!(launcher.drawn(), Drawn::Nothing, "the gate returns before any content");
+        frame(&mut launcher, &ctx, 0.25);
+        assert_ne!(launcher.drawn(), Drawn::Nothing, "the pass after it draws a page");
     }
 
     #[test]

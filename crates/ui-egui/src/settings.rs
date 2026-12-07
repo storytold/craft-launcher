@@ -117,6 +117,9 @@ pub struct Settings {
     pub icon_size: IconSize,
     pub compact_density: bool,
     pub text_scale_pct: Option<u16>,
+    /// Also show a custom app icon on the person's own desktop and menu shortcuts to the app.
+    /// Off until asked for: it rewrites files outside the launcher's profile.
+    pub update_app_shortcuts: bool,
     pub filter: Filter,
     pub sort: SortKey,
     pub sort_descending: bool,
@@ -307,7 +310,7 @@ impl Settings {
     /// Display name for a language `code`: a language's name in itself, from the registry
     /// ([`LANGUAGES`](crate::i18n::LANGUAGES)). A language needing a CJK font is named in English,
     /// with its own name added only while `installed` — the CJK face in the current font stack — is
-    /// that language (no other face draws it); "Auto" for `auto` and unknown codes, like
+    /// that language (no other face draws it); "Automatic" for `auto` and unknown codes, like
     /// [`Lang::from_pref`](crate::i18n::Lang::from_pref).
     pub fn language_label(code: &str, installed: Option<crate::i18n::Lang>) -> String {
         match crate::i18n::Lang::from_code(code) {
@@ -316,7 +319,7 @@ impl Settings {
             }
             Some(lang) if lang.needs_cjk_font() => lang.english_name().to_string(),
             Some(lang) => lang.name().to_string(),
-            None => t("Auto").to_string(),
+            None => t("Automatic").to_string(),
         }
     }
 }
@@ -361,6 +364,7 @@ impl Default for Settings {
             icon_size: IconSize::Medium,
             compact_density: false,
             text_scale_pct: None,
+            update_app_shortcuts: false,
             filter: Filter::All,
             sort: SortKey::Suite,
             sort_descending: false,

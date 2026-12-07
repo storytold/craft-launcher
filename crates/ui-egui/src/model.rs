@@ -47,7 +47,7 @@ pub struct AppEntry {
 impl AppEntry {
     pub fn transfer_state(&self) -> TransferState {
         match self.job {
-            Some(JobPhase::Installing | JobPhase::Verifying | JobPhase::Waiting | JobPhase::Removing) => TransferState::Installing,
+            Some(JobPhase::Installing | JobPhase::Verifying | JobPhase::Waiting | JobPhase::Removing | JobPhase::Moving) => TransferState::Installing,
             Some(_) => TransferState::Downloading,
             None if self.interrupted => TransferState::Interrupted,
             None if self.paused.is_some() => TransferState::Paused,

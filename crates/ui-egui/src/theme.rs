@@ -95,7 +95,7 @@ pub struct Tokens {
     pub menu_item_hover: Color32,
     /// A borderless surface button under the pointer (`surfaceButtonHoverBg`).
     pub surface_button_hover: Color32,
-    /// The [`crate::toggle::Toggle`] track when on and off, and its knob.
+    /// The switch track (`crate::toggle`) when on and off, and its knob.
     pub toggle_track_on: Color32,
     pub toggle_track_off: Color32,
     pub toggle_knob: Color32,
@@ -301,7 +301,7 @@ pub fn apply(ctx: &egui::Context, choice: ThemeChoice) {
         style.interaction.tooltip_delay = 0.5;
         style.text_styles = [
             (TextStyle::Heading, FontId::new(24.0, display())),
-            (TextStyle::Body, FontId::new(13.0, FontFamily::Proportional)),
+            (TextStyle::Body, FontId::new(BODY_SIZE, FontFamily::Proportional)),
             (TextStyle::Button, FontId::new(13.0, semibold())),
             (TextStyle::Small, FontId::new(12.0, FontFamily::Proportional)),
             (TextStyle::Monospace, FontId::new(13.0, FontFamily::Monospace)),
@@ -393,6 +393,9 @@ pub fn install_fonts(ctx: &egui::Context, cjk: Option<Lang>) {
         ctx.set_fonts(definitions);
     }
 }
+
+/// The size of body text. Settings reads its scale back from this (`settings_dialog::scaled`).
+pub(crate) const BODY_SIZE: f32 = 13.0;
 
 /// The font stack used by the web build and font-stack tests (the desktop build uses
 /// [`crate::ui_fonts::install`] instead).
