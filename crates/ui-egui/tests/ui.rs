@@ -6995,10 +6995,10 @@ fn feature_flags_default_off_and_ai_agents_visible_on_stable() {
     h.get_by_label("Fonts");
     assert!(h.query_by_label("Extensions").is_none(), "Extensions tab must stay hidden when flag is off");
 
-    // Community dashed card hides the "Open Extensions" CTA when Extensions is off.
+    // The Community dashed card only leads to Extensions, so it is not drawn while Extensions is off.
     h.get_by_label("Community").click();
     h.run_steps(4);
-    h.get_by_label("Add a community app");
+    assert!(h.query_by_label("Add a community app").is_none(), "the Community card must stay hidden when Extensions flag is off");
     assert!(h.query_by_label("Open Extensions").is_none(), "Community CTA must stay hidden when Extensions flag is off");
 
     // Global Search omits the Extensions group when Extensions is off.
@@ -7097,6 +7097,7 @@ fn feature_flags_enable_extensions_ai_connections_and_themecraft_sync() {
     h.get_by_label("Extensions");
     h.get_by_label("Community").click();
     h.run_steps(4);
+    h.get_by_label("Add a community app");
     h.get_by_label("Open Extensions");
 
     // Open Settings from Nightly: the Appearance CTA must return to Stable Extensions.
