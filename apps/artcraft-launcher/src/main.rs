@@ -831,9 +831,16 @@ struct DesktopHost {
     ai_connections: Option<(std::time::Instant, artcraft_launcher_core::ai_connections::AiConnections)>,
 }
 
+/// The title bar the header draws for the window `native_options` builds. That window keeps the
+/// system's traffic lights on macOS and has no decorations elsewhere, so every host that draws in
+/// it (the launcher and the mock preview) must answer the same, or macOS shows two sets of controls.
+fn title_bar() -> TitleBar {
+    if cfg!(target_os = "macos") { TitleBar::MacOs } else { TitleBar::Custom }
+}
+
 impl Host for DesktopHost {
     fn title_bar(&self) -> TitleBar {
-        if cfg!(target_os = "macos") { TitleBar::MacOs } else { TitleBar::Custom }
+        title_bar()
     }
 
     fn notify(&mut self, title: &str, body: &str) {
