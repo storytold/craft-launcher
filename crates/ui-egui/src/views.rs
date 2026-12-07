@@ -161,7 +161,7 @@ fn out_of_reach_tip(newer: Option<String>) -> Option<String> {
 }
 
 /// The height of a table row.
-const TABLE_ROW_H: f32 = 54.0;
+const TABLE_ROW_H: f32 = crate::table::ROW_H;
 
 /// Height of the redesigned top header bar.
 pub(crate) const HEADER_H: f32 = 62.0;

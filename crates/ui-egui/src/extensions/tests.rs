@@ -265,3 +265,130 @@ fn the_filters_search_field_is_as_tall_and_as_wide_as_the_dropdown_under_it() {
     assert!((field.width() - dropdown.width()).abs() < 0.5, "the field {field:?} and the dropdown {dropdown:?} differ in width");
     assert!(field.bottom() <= dropdown.top(), "the field {field:?} ends over the dropdown {dropdown:?}");
 }
+
+#[test]
+fn a_card_opens_the_listings_details_and_done_closes_them() {
+    let mut harness = shown(false, false);
+    assert!(harness.query_by_label("Studio · Community").is_none(), "the facts show only in the dialog");
+    harness.get_by_label("View details · Ink Brush").click();
+    harness.run_steps(3);
+    assert!(harness.state().detail.is_some());
+    harness.get_by_label("Studio · Community");
+    assert!(harness.query_all_by_label("Not rated yet").count() > 2, "the dialog says the listing has no rating, as both cards do");
+    harness.get_by_label("Done").click();
+    harness.run_steps(3);
+    assert!(harness.state().detail.is_none() && harness.query_by_label("Studio · Community").is_none());
+}
+
+#[test]
+fn a_type_tile_shows_only_that_kind_of_listing() {
+    let of_kind = |name: &str, kind: &str| {
+        let mut listing = listing(name, name);
+        listing.details.kind = kind.into();
+        listing
+    };
+    let mut extensions = Extensions::default();
+    let items = vec![of_kind("Ink Brush", "plugin"), of_kind("Dusk", "theme"), of_kind("Grain", "plugin")];
+    extensions.fixture(CatalogPage { items, next_offset: None, total: Some(3) }, Vec::new());
+    let mut harness = egui_kittest::Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(1440.0, 900.0))
+        .allow_missing_glyphs()
+        .build_ui_state(page, extensions);
+    harness.run_steps(3);
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Theme").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().kind, "theme");
+    assert!(harness.query_by_label("Dusk").is_some() && harness.query_by_label("Ink Brush").is_none(), "only the theme is listed");
+    assert!(
+        harness.query_by_role_and_label(egui::accesskit::Role::Button, "Plugin").is_none(),
+        "with a filter set the tiles give way to the results"
+    );
+}
+
+#[test]
+fn the_filters_popover_sorts_the_listings_by_rating_then_by_name() {
+    let rated = |name: &str, rating: Option<f32>| {
+        let mut listing = listing(name, name);
+        listing.details.rating_average = rating;
+        listing
+    };
+    let mut extensions = Extensions { list: true, ..Default::default() };
+    let items = vec![rated("Grain", Some(3.5)), rated("Dusk", None), rated("Ink Brush", Some(4.8))];
+    extensions.fixture(CatalogPage { items, next_offset: None, total: Some(3) }, Vec::new());
+    let mut harness = egui_kittest::Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(1440.0, 900.0))
+        .allow_missing_glyphs()
+        .build_ui_state(page, extensions);
+    harness.run_steps(3);
+    // The rows from the top down, by where each name is drawn.
+    let rows = |harness: &egui_kittest::Harness<'static, Extensions>| {
+        let mut names = ["Grain", "Dusk", "Ink Brush"].map(|name| (harness.get_by_label(name).rect().top(), name));
+        names.sort_by(|a, b| a.0.total_cmp(&b.0));
+        names.map(|(_, name)| name)
+    };
+    assert_eq!(rows(&harness), ["Grain", "Dusk", "Ink Brush"], "the catalog's own order comes first");
+    harness.get_by_label("Filters").click();
+    harness.run_steps(3);
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Rating").click();
+    harness.run_steps(3);
+    assert_eq!(rows(&harness), ["Ink Brush", "Grain", "Dusk"], "the best rated leads and the unrated listing is last");
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Name (A–Z)").click();
+    harness.run_steps(3);
+    assert_eq!(rows(&harness), ["Dusk", "Grain", "Ink Brush"]);
+    harness.get_by_label("Reset filters").click();
+    harness.run_steps(3);
+    assert_eq!(rows(&harness), ["Grain", "Dusk", "Ink Brush"], "Reset returns to the catalog's order");
+}
+
+/// Records the thumbnail addresses asked for and answers each with `bytes`.
+struct Pictures {
+    asked: std::sync::Mutex<Vec<Vec<String>>>,
+    bytes: Vec<u8>,
+}
+impl Backend for Pictures {
+    fn send(&mut self, _command: Command) {}
+    fn poll(&mut self) -> Vec<Event> {
+        Vec::new()
+    }
+    fn capabilities(&self) -> Capabilities {
+        Capabilities { manage_apps: false, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+    }
+    fn platform(&self) -> Option<artcraft_launcher_core::Platform> {
+        None
+    }
+    fn now(&self) -> i64 {
+        0
+    }
+    fn extension_thumbnails(&self, urls: Vec<String>) -> Option<artcraft_launcher_core::extensions::ThumbnailReply> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        for url in &urls {
+            tx.send((url.clone(), Ok(self.bytes.clone()))).ok()?;
+        }
+        self.asked.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(urls);
+        Some(rx)
+    }
+}
+
+#[test]
+fn thumbnails_are_asked_for_once_from_craft_ing_only_and_a_non_picture_is_not_drawn() {
+    let mut hosted = listing("Hosted", "hosted");
+    hosted.details.icon_url = Some("/craft-apps/hosted.webp".into());
+    let mut elsewhere = listing("Elsewhere", "elsewhere");
+    elsewhere.details.icon_url = Some("https://example.org/icon.png".into());
+    let listings = [hosted, elsewhere, listing("Plain", "plain")];
+    let webp = b"RIFFX'\0\0WEBPVP8X\x0a\0\0\0\x10\0\0\0\x7f\0\0\x7f\0\0".to_vec();
+    for (bytes, drawn) in [(webp, true), (b"<html>Sign in</html>".to_vec(), false)] {
+        let backend = Pictures { asked: Default::default(), bytes };
+        let mut thumbs = thumbs::Thumbs::default();
+        let ctx = egui::Context::default();
+        for _ in 0..4 {
+            thumbs.sync(&ctx, &backend, &listings);
+        }
+        let asked = backend.asked.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert_eq!(*asked, [vec!["https://craft.ing/craft-apps/hosted.webp".to_owned()]], "one request, for the craft.ing picture only");
+        assert_eq!(thumbs.has_picture(&listings[0]), drawn);
+        assert!(!thumbs.has_picture(&listings[1]) && !thumbs.has_picture(&listings[2]));
+    }
+}

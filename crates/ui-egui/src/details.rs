@@ -38,7 +38,9 @@ pub(crate) enum DetailTab {
     Manage,
 }
 
-fn platform_icons(ui: &mut Ui, platforms: &str, t: &Tokens) {
+/// The platforms named in `platforms` (comma separated), each as its icon with its name as the
+/// tooltip, or as text when it has no icon. Shared with the Extensions page.
+pub(crate) fn platform_icons(ui: &mut Ui, platforms: &str, t: &Tokens) {
     ui.scope(|ui| {
         ui.spacing_mut().interact_size.y = PLATFORM_ICON_SIZE;
         ui.horizontal_wrapped(|ui| {

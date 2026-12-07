@@ -1,21 +1,49 @@
-//! The pictures on an app's details page. They are not part of the launcher: opening a page
-//! fetches them once and keeps them in the cache folder, so the next time (and any time offline)
-//! they come from disk.
+//! The pictures the launcher fetches to show, never to run: an app's details page, and the
+//! thumbnails of the Extensions listings. Opening a page fetches them once and keeps them in the
+//! cache folder, so the next time (and any time offline) they come from disk.
+//!
+//! Invariant: a picture is checked for its kind and declared size before it is saved or handed
+//! on, and a saved copy is checked again when read, so a damaged or swapped file is fetched anew.
 
 use std::path::Path;
 
 use artcraft_launcher_core::details::{AppDetails, MAX_SCREENSHOT_BYTES, looks_like_jpeg, screenshot_within_budget};
+use artcraft_launcher_core::extensions::{MAX_THUMBNAIL_BYTES, thumbnail_ok};
 
 use crate::http::Http;
 use crate::paths::{Paths, write_atomic};
 
-/// The picture saved at `saved`, if there is one and it's still a JPEG of a sane size. A damaged or
-/// swapped file is ignored, and the picture is fetched again over it.
-fn saved_copy(saved: &Path) -> Option<Vec<u8>> {
-    if std::fs::metadata(saved).ok()?.len() > MAX_SCREENSHOT_BYTES as u64 {
-        return None;
+/// Whether an answer is a picture of the kind wanted, or why it is not.
+type Check = fn(&[u8]) -> Result<(), &'static str>;
+
+/// A details picture: a JPEG within the pixel budget.
+fn jpeg(bytes: &[u8]) -> Result<(), &'static str> {
+    // A captive portal's login page or a proxy's error page arrives as a 200: don't keep it.
+    if !looks_like_jpeg(bytes) {
+        return Err("the answer isn't a JPEG picture");
     }
-    std::fs::read(saved).ok().filter(|bytes| looks_like_jpeg(bytes) && screenshot_within_budget(bytes))
+    // A small JPEG can declare enormous dimensions; the image loader allocates from the header
+    // before decoding, so refuse anything outside the pixel budget before it is shown or saved.
+    if !screenshot_within_budget(bytes) {
+        return Err("the picture's dimensions are too large");
+    }
+    Ok(())
+}
+
+/// A listing thumbnail: a small PNG, JPEG or WebP.
+fn thumbnail(bytes: &[u8]) -> Result<(), &'static str> {
+    if thumbnail_ok(bytes) { Ok(()) } else { Err("the answer isn't a small PNG, JPEG or WebP picture") }
+}
+
+/// The picture saved at `saved`, if there is one, it is at most `max` bytes and it passes `check`.
+/// A damaged or swapped file is ignored, and the picture is fetched again over it.
+fn saved_as(saved: &Path, max: usize, check: Check) -> Option<Vec<u8>> {
+    crate::hosted_catalog::read_capped(saved, max).filter(|bytes| check(bytes).is_ok())
+}
+
+/// The details picture saved at `saved`.
+fn saved_copy(saved: &Path) -> Option<Vec<u8>> {
+    saved_as(saved, MAX_SCREENSHOT_BYTES, jpeg)
 }
 
 /// Why a picture couldn't be had.
@@ -27,27 +55,59 @@ enum Failure {
     Network(String),
 }
 
-/// Downloads the picture at `url` and saves it at `saved`. A saved file that can't be written is
-/// only a missed cache: the picture is still shown.
-fn download(http: &Http, url: &str, saved: &Path) -> Result<Vec<u8>, Failure> {
-    let bytes = match http.get_bytes(url, MAX_SCREENSHOT_BYTES) {
+/// Asks `get` for the picture at `url` and saves it at `saved` once it passes `check`. A saved
+/// file that can't be written is only a missed cache: the picture is still shown.
+fn download_as(get: impl Fn(&str) -> Result<Option<Vec<u8>>, String>, url: &str, saved: &Path, check: Check) -> Result<Vec<u8>, Failure> {
+    let bytes = match get(url) {
         Ok(Some(bytes)) => bytes,
         Ok(None) => return Err(Failure::Picture("this picture isn't published".into())),
         Err(why) => return Err(Failure::Network(why)),
     };
-    // A captive portal's login page or a proxy's error page arrives as a 200: don't keep it.
-    if !looks_like_jpeg(&bytes) {
-        return Err(Failure::Picture("the answer isn't a JPEG picture".into()));
-    }
-    // A small JPEG can declare enormous dimensions; the image loader allocates from the header
-    // before decoding, so refuse anything outside the pixel budget before it is shown or saved.
-    if !screenshot_within_budget(&bytes) {
-        return Err(Failure::Picture("the picture's dimensions are too large".into()));
-    }
+    check(&bytes).map_err(|why| Failure::Picture(why.into()))?;
     if let Err(e) = write_atomic(saved, &bytes) {
         log::warn!("couldn't keep {}: {e}", saved.display());
     }
     Ok(bytes)
+}
+
+/// Downloads the details picture at `url` and saves it at `saved`.
+fn download(http: &Http, url: &str, saved: &Path) -> Result<Vec<u8>, Failure> {
+    download_as(|url| http.get_bytes(url, MAX_SCREENSHOT_BYTES), url, saved, jpeg)
+}
+
+/// The thumbnail at each of `urls`, handed to `emit` one by one as it is had. As with
+/// [`fetch_all`], a saved copy needs no network, and once the network or the server has failed
+/// the thumbnails still to fetch fail at once with the same reason.
+///
+/// shortcut: a saved thumbnail is kept until the cache is cleared, so a picture craft.ing changes
+/// under the same address stays the old one. Upgrade when the catalog carries a digest per picture.
+pub fn fetch_thumbnails(http: Option<&Http>, paths: &Paths, urls: &[String], mut emit: impl FnMut(&str, Result<Vec<u8>, String>)) {
+    let mut failed: Option<String> = None;
+    for url in urls {
+        let saved = paths.extension_thumbnail(url);
+        if let Some(bytes) = saved_as(&saved, MAX_THUMBNAIL_BYTES, thumbnail) {
+            emit(url, Ok(bytes));
+            continue;
+        }
+        if let Some(why) = &failed {
+            emit(url, Err(why.clone()));
+            continue;
+        }
+        let result = match http {
+            Some(http) => download_as(|url| http.extension_picture(url), url, &saved, thumbnail),
+            None => Err(Failure::Network("HTTPS isn't available".into())),
+        };
+        emit(
+            url,
+            result.map_err(|failure| match failure {
+                Failure::Network(why) => {
+                    failed = Some(why.clone());
+                    why
+                }
+                Failure::Picture(why) => why,
+            }),
+        );
+    }
 }
 
 /// Try the fallback for the same picture before treating the primary failure as network-wide.
@@ -186,6 +246,26 @@ mod tests {
         assert_eq!(saved_copy(&saved), None, "too big");
         std::fs::write(&saved, jpeg()).unwrap();
         assert_eq!(saved_copy(&saved), Some(jpeg()));
+    }
+
+    #[test]
+    fn a_thumbnail_is_checked_kept_and_read_back_without_the_network() {
+        let paths = Paths::under(tempfile::tempdir().unwrap().path());
+        let http = Http::new().unwrap();
+        let webp = b"RIFFX'\0\0WEBPVP8X\x0a\0\0\0\x10\0\0\0\x7f\0\0\x7f\0\0".to_vec();
+        let (picture, _) = serve(webp.clone(), vec![Reply::Full]);
+        let (page, _) = serve(b"<html>Sign in to the Wi-Fi</html>".to_vec(), vec![Reply::Full]);
+        let get = |url: &str| http.get_bytes(url, MAX_THUMBNAIL_BYTES);
+        let kept = paths.extension_thumbnail(&picture);
+        assert_eq!(download_as(get, &picture, &kept, thumbnail).unwrap(), webp);
+        let refused = paths.extension_thumbnail(&page);
+        assert!(matches!(download_as(get, &page, &refused, thumbnail), Err(Failure::Picture(_))));
+        assert!(!refused.exists(), "what is not a picture is not kept");
+        // With no network the kept one is still served, and the other fails without waiting.
+        let mut seen = Vec::new();
+        fetch_thumbnails(None, &paths, &[picture.clone(), page.clone()], |url, result| seen.push((url.to_owned(), result)));
+        assert_eq!(seen[0], (picture, Ok(webp)));
+        assert!(seen[1].0 == page && seen[1].1.is_err());
     }
 
     #[test]

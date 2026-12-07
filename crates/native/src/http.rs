@@ -526,14 +526,33 @@ impl Http {
         Ok(page)
     }
 
+    /// A listing's thumbnail (`Listing::thumbnail_url`). Like the catalog it comes from craft.ing
+    /// only, and a redirect is refused.
+    pub(crate) fn extension_picture(&self, url: &str) -> Result<Option<Vec<u8>>, String> {
+        if !url.strip_prefix(artcraft_launcher_core::extensions::MARKETPLACE).is_some_and(|path| path.starts_with('/')) {
+            return Err("extension pictures must come from craft.ing".into());
+        }
+        self.extension_bytes(url, artcraft_launcher_core::extensions::MAX_THUMBNAIL_BYTES)
+    }
+
+    /// craft.ing's featured list, which names the cover of each featured listing
+    /// (`CatalogPage::apply_featured`). `None` when craft.ing has none.
+    pub(crate) fn extension_featured(&self) -> Result<Option<Vec<u8>>, String> {
+        self.extension_catalog_bytes(&format!("{}/api/v1/featured", artcraft_launcher_core::extensions::MARKETPLACE))
+    }
+
     fn extension_catalog_bytes(&self, url: &str) -> Result<Option<Vec<u8>>, String> {
-        const MAX_RESPONSE_BYTES: usize = 512 * 1024;
+        self.extension_bytes(url, 512 * 1024)
+    }
+
+    /// At most `max` bytes from craft.ing, without following a redirect.
+    fn extension_bytes(&self, url: &str, max: usize) -> Result<Option<Vec<u8>>, String> {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(transport) = &self.test_transport {
             transport.requests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(url.to_owned());
-            return (transport.get)(url, MAX_RESPONSE_BYTES).map_err(|error| error.why);
+            return (transport.get)(url, max).map_err(|error| error.why);
         }
-        Self::get_bytes_with(&self.no_redirect, url, MAX_RESPONSE_BYTES).map_err(|error| error.why)
+        Self::get_bytes_with(&self.no_redirect, url, max).map_err(|error| error.why)
     }
 
     /// Catalog resources remain on the pinned HTTPS website; redirect responses are refused.

@@ -3627,7 +3627,14 @@ impl Backend for NativeBackend {
         std::thread::Builder::new()
             .name("extension-catalog".into())
             .spawn(move || {
-                let _ = tx.send(http.extension_catalog(offset));
+                let mut page = http.extension_catalog(offset);
+                // The covers are an extra: a page still shows when the featured list cannot be had.
+                if let Ok(page) = &mut page
+                    && let Ok(Some(featured)) = http.extension_featured()
+                {
+                    page.apply_featured(&featured);
+                }
+                let _ = tx.send(page);
             })
             .map_err(|error| error.to_string())?;
         Ok(rx)
@@ -3647,6 +3654,24 @@ impl Backend for NativeBackend {
             // A thread that cannot start only costs the copy; the next whole catalog saves again.
             saves.give_up();
         }
+    }
+
+    fn extension_thumbnails(&self, urls: Vec<String>) -> Option<artcraft_launcher_core::extensions::ThumbnailReply> {
+        // A few at a time, so one large cover does not hold the small icons back.
+        const WORKERS: usize = 4;
+        let (tx, rx) = std::sync::mpsc::channel();
+        for worker in 0..WORKERS.min(urls.len()) {
+            let share: Vec<String> = urls.iter().skip(worker).step_by(WORKERS).cloned().collect();
+            let (http, paths, tx) = (self.http.clone(), self.paths.clone(), tx.clone());
+            // A worker that cannot start leaves its share unanswered; the page shows icons for those.
+            let _ = std::thread::Builder::new().name("extension-thumbnails".into()).spawn(move || {
+                // The page that asked may have gone; the pictures are still kept for next time.
+                crate::screenshots::fetch_thumbnails(http.as_ref(), &paths, &share, |url, result| {
+                    let _ = tx.send((url.to_owned(), result));
+                });
+            });
+        }
+        Some(rx)
     }
 
     fn has_active_jobs(&self) -> bool {
