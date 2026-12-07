@@ -64,6 +64,10 @@ impl Backend for Fake {
         if let Command::FetchScreenshots { app } = &command {
             self.asked.push(app.clone());
         }
+        // As the backend answers without the `AI-MCP` flag: agents are off and nothing is left.
+        if let Command::McpSetAgents { enabled: false } = &command {
+            self.events.push(Event::Mcp { agents: Default::default() });
+        }
         self.sent.borrow_mut().push(command);
     }
     fn poll(&mut self) -> Vec<Event> {
@@ -6375,6 +6379,23 @@ fn ai_agents_off_still_lists_a_client_whose_entry_was_left() {
         h.run_steps(3);
         assert!(sent.borrow().iter().any(|c| matches!(c, Command::McpSetClient { client: McpClient::Cursor, added: false })), "{case}");
     }
+}
+
+/// Turning agents off without the flag takes the page away with the switch that had focus: the
+/// category shown in its place takes keyboard focus.
+#[test]
+fn turning_agents_off_without_the_flag_moves_focus_to_the_category_shown_instead() {
+    use artcraft_launcher_core::protocol::McpAgents;
+    let mut evs = events();
+    evs.push(Event::Mcp { agents: McpAgents { flag_on: true, gateway_found: true, enabled: true, ..Default::default() } });
+    let (mut h, _sent) = harness_with(evs, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+    h.run_steps(6);
+    open_settings_category(&mut h, "MCP connections");
+    h.get_by_label("Allow MCP connections to Craft apps").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("MCP connections").is_none(), "the page is gone");
+    let general = h.get_all_by_role_and_label(egui::accesskit::Role::Button, "General").find(|node| node.rect().top() > 62.0).unwrap();
+    assert!(general.accesskit_node().is_focused(), "focus is on the category that is shown now");
 }
 
 /// Adding Claude Desktop says why it must restart and offers to do it; the button sends the

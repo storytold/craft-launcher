@@ -171,7 +171,11 @@ impl LauncherUi {
             .collect()
     }
 
-    fn settings_nav_button(&mut self, ui: &mut Ui, section: Category, size: egui::Vec2) {
+    /// One category in the Settings list. `take_focus` moves keyboard focus to it: the page that
+    /// was open has just gone (its flag went off, or its last entry was removed) and took the
+    /// focused control with it, so focus lands on the category that is shown in its place, and a
+    /// screen reader reads that category's name and that it is selected.
+    fn settings_nav_button(&mut self, ui: &mut Ui, section: Category, size: egui::Vec2, take_focus: bool) {
         let active = self.settings_category == section;
         let t = Tokens::get(ui.ctx());
         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
@@ -193,6 +197,9 @@ impl LauncherUi {
             if active { t.ink } else { t.muted },
         );
         response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, section.label()));
+        if take_focus {
+            response.request_focus();
+        }
         if response.gained_focus() {
             response.scroll_to_me(None);
         }
@@ -305,7 +312,8 @@ impl LauncherUi {
             ui.add_sized([36.0, 34.0], egui::Button::image(icon).frame(false)).accessible_name(tl!("Done")).on_hover_text(tl!("Done")).clicked();
         ui.add_space(8.0);
         let categories = self.visible_settings_categories();
-        if !categories.contains(&self.settings_category) {
+        let page_gone = !categories.contains(&self.settings_category);
+        if page_gone {
             self.settings_category = Category::General;
         }
         let avail = ui.available_width();
@@ -339,7 +347,7 @@ impl LauncherUi {
                         *ui.visuals_mut() = page.clone();
                         ui.set_width(ui.available_width());
                         for section in categories {
-                            self.settings_nav_button(ui, section, vec2(ui.available_width(), row_height));
+                            self.settings_nav_button(ui, section, vec2(ui.available_width(), row_height), page_gone && section == Category::General);
                         }
                     });
                 });
@@ -384,7 +392,7 @@ impl LauncherUi {
                         )
                         .size()
                         .x;
-                    self.settings_nav_button(ui, section, vec2(text_w + 24.0, 36.0));
+                    self.settings_nav_button(ui, section, vec2(text_w + 24.0, 36.0), page_gone && section == Category::General);
                 }
             });
             ui.add_space(12.0);
