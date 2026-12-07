@@ -6,8 +6,9 @@
 //! Invariants:
 //! - A size is returned only for a whole file: a PNG that reaches `IEND` after image data, a JPEG
 //!   that ends with its end marker, a WebP whose chunks fill the file exactly.
-//! - Every frame inside a WebP declares the size its container gives it, so no frame can ask the
-//!   loader for more than the size returned.
+//! - Every picture inside a WebP declares the size its container gives it, so none can ask the
+//!   loader for more than the size returned. An animated WebP has no size here: these pictures
+//!   are stills, and its frames are a path into the decoder that is not needed.
 //! - Nothing here allocates or decodes. Whether the compressed data decodes is the loader's to
 //!   say; a caller shows something else when it does not.
 
@@ -31,7 +32,7 @@ fn be32(bytes: &[u8], at: usize) -> Option<u32> {
 
 /// The size `(width, height)` a whole PNG, JPEG or WebP file declares. `None` for anything else:
 /// another kind of file, a page a proxy sent in place of the picture, a file cut short, or a WebP
-/// with a frame of another size than its container says.
+/// with a picture of another size than its container says, or an animated WebP.
 pub fn picture_size(bytes: &[u8]) -> Option<(u32, u32)> {
     if bytes.starts_with(PNG) {
         return png_size(bytes);
@@ -69,14 +70,14 @@ fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
 }
 
 /// Calls `visit` with the name and the data of each RIFF chunk in `body`, in order. `None` when a
-/// chunk runs past the end of `body`, or when `visit` says so.
+/// chunk or the byte of padding after it runs past the end of `body`, or when `visit` says so.
 fn each_chunk<'a>(mut body: &'a [u8], mut visit: impl FnMut(&'a [u8], &'a [u8]) -> Option<()>) -> Option<()> {
     while !body.is_empty() {
         let len = usize::try_from(le32(body, 4)?).ok()?;
         let end = len.checked_add(8)?;
         visit(body.get(..4)?, body.get(8..end)?)?;
-        // A chunk of odd length is followed by one byte of padding.
-        body = body.get(end.checked_add(len % 2)?..).unwrap_or_default();
+        // A chunk of odd length is followed by one byte of padding, which must be there too.
+        body = body.get(end.checked_add(len % 2)?..)?;
     }
     Some(())
 }
@@ -96,10 +97,10 @@ fn bitstream_size(kind: &[u8], data: &[u8]) -> Option<(u32, u32)> {
 }
 
 /// A WebP's size. A plain file is one bitstream and has its size. An extended file (`VP8X`) names
-/// a canvas, and its pictures follow as chunks with headers of their own: each still picture must
-/// be the canvas's size, and each animation frame must lie inside the canvas and hold bitstreams
-/// of the frame's size. The decoder allocates for a bitstream from the bitstream's own header
-/// before it compares the two.
+/// a canvas, and its pictures follow as chunks with headers of their own: each must be the
+/// canvas's size, because the decoder allocates for a bitstream from the bitstream's own header
+/// before it compares the two. A file that says it is animated, or holds any part of an
+/// animation, has no size.
 fn webp_size(bytes: &[u8]) -> Option<(u32, u32)> {
     // The file ends where the RIFF header says: the decoder reads a little past that point, so
     // nothing may follow that this walk does not see.
@@ -113,6 +114,10 @@ fn webp_size(bytes: &[u8]) -> Option<(u32, u32)> {
     each_chunk(bytes.get(12..)?, |kind, data| {
         chunks += 1;
         if chunks == 1 && kind == b"VP8X" {
+            // Bit 1 of the flags says the file is animated.
+            if data.first()? & 0x02 != 0 {
+                return None;
+            }
             canvas = Some((le24(data, 4)? + 1, le24(data, 7)? + 1));
             return Some(());
         }
@@ -132,18 +137,8 @@ fn webp_size(bytes: &[u8]) -> Option<(u32, u32)> {
                 }
                 pictures = true;
             }
-            b"ANMF" => {
-                // Where the frame sits (in units of two pixels), then its size less one.
-                let frame = (le24(data, 6)? + 1, le24(data, 9)? + 1);
-                if le24(data, 0)? * 2 + frame.0 > width || le24(data, 3)? * 2 + frame.1 > height {
-                    return None;
-                }
-                each_chunk(data.get(16..)?, |kind, data| match kind {
-                    b"VP8 " | b"VP8L" => (bitstream_size(kind, data)? == frame).then_some(()),
-                    _ => Some(()),
-                })?;
-                pictures = true;
-            }
+            // The decoder looks inside an animation frame whatever the flags say.
+            b"ANIM" | b"ANMF" => return None,
             _ => {}
         }
         Some(())
@@ -206,7 +201,6 @@ mod tests {
         assert_eq!(picture_size(&webp(&[vp8(640, 480)])), Some((640, 480)));
         let extended = webp(&[vp8x(2, 2), chunk(b"ICCP", b"profile"), chunk(b"VP8L", VP8L_2X2)]);
         assert_eq!(picture_size(&extended), Some((2, 2)), "a frame of the canvas's size");
-        assert_eq!(picture_size(&webp(&[vp8x(128, 128), anmf(64, 32, &vp8(64, 32))])), Some((128, 128)), "a frame inside the canvas");
         let jpeg = [&[0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x11, 0x08, 0x00, 0x40, 0x00, 0x80][..], &[0; 12], &[0xFF, 0xD9]].concat();
         assert_eq!(picture_size(&jpeg), Some((128, 64)));
     }
@@ -230,6 +224,37 @@ mod tests {
         assert_eq!(picture_size(&webp(&[vp8x(128, 128)])), None, "a canvas with nothing on it");
         let no_data = [&PNG_2X2[..33], &PNG_2X2[PNG_2X2.len() - 12..]].concat();
         assert_eq!(picture_size(&no_data), None, "a PNG with no image data");
+    }
+
+    #[test]
+    fn a_webp_chunk_of_odd_length_without_its_padding_has_no_size() {
+        // The bitstream is 17 bytes long, so a byte of padding follows it.
+        let padded = webp(&[vp8x(2, 2), chunk(b"VP8L", VP8L_2X2)]);
+        assert_eq!(picture_size(&padded), Some((2, 2)));
+        let mut bare = padded[..padded.len() - 1].to_vec();
+        let len = bare.len() as u32 - 8;
+        bare[4..8].copy_from_slice(&len.to_le_bytes());
+        assert_eq!(picture_size(&bare), None, "the file ends with the chunk's last byte");
+        let mut plain = webp(&[chunk(b"VP8L", VP8L_2X2)]);
+        plain.pop();
+        let len = plain.len() as u32 - 8;
+        plain[4..8].copy_from_slice(&len.to_le_bytes());
+        assert_eq!(picture_size(&plain), None, "a plain file is held to the same rule");
+    }
+
+    /// These pictures are stills. A file that is animated by its flag, or holds any part of an
+    /// animation whatever its flag says, is refused before the decoder sees it.
+    #[test]
+    fn an_animated_webp_has_no_size() {
+        let still = webp(&[vp8x(128, 128), vp8(128, 128)]);
+        assert_eq!(picture_size(&still), Some((128, 128)));
+        let mut flagged = still.clone();
+        flagged[20] |= 0x02;
+        assert_eq!(picture_size(&flagged), None, "the animation flag");
+        let frame = anmf(64, 32, &vp8(64, 32));
+        assert_eq!(picture_size(&webp(&[vp8x(128, 128), frame.clone()])), None, "a frame of an animation, inside the canvas");
+        assert_eq!(picture_size(&webp(&[vp8x(128, 128), vp8(128, 128), frame])), None, "a frame of an animation beside a still");
+        assert_eq!(picture_size(&webp(&[vp8x(128, 128), chunk(b"ANIM", &[0; 6]), vp8(128, 128)])), None, "the animation's settings alone");
     }
 
     /// The decoder allocates for a frame from the frame's own header, so a small canvas must not
