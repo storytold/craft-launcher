@@ -7946,3 +7946,67 @@ fn choosing_compact_in_settings_makes_its_own_control_shorter() {
     h.run_steps(4);
     assert!((height(&h, "Compact") - comfortable).abs() < 0.5, "Comfortable gives the room back");
 }
+
+/// A Settings row is as tall as its text needs. In Compact with the largest text size, at a width
+/// where the help under "Text size" wraps to a second line, that help stays above the next row.
+#[test]
+fn a_compact_settings_row_grows_to_hold_help_that_wraps() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(4);
+    open_settings_category(&mut h, "Appearance");
+    h.get_by_label("Compact").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Text size").click();
+    h.run_steps(4);
+    h.get_by_label("125%").click();
+    h.run_steps(4);
+    assert_eq!(h.state().as_ref().unwrap().settings.text_scale_pct, Some(125));
+    let mut wrapped = false;
+    for width in (760..=1280).step_by(20) {
+        h.set_size(egui::vec2(width as f32, 820.0));
+        h.run_steps(4);
+        let help = h.get_by_label("Scales text only. Controls and icons stay the same size.").rect();
+        let one_line = h.get_by_label("Launcher color palette.").rect().height();
+        let next = h.get_by_label("Icon size").rect();
+        assert!(help.bottom() <= next.top(), "at {width} wide the help ends at {} and the next row starts at {}", help.bottom(), next.top());
+        wrapped |= help.height() > one_line * 1.5;
+    }
+    assert!(wrapped, "no width made the help wrap, so the rows were never under test");
+}
+
+/// A "Storage locations" row is as tall as its name and folder need. Its buttons are in the
+/// middle of the row, so a row that holds its text has the folder end no further under them than
+/// the name starts above them. In Compact with the largest text size that is still so.
+#[test]
+fn a_compact_storage_location_holds_its_folder_at_the_largest_text_size() {
+    let picked = Rc::new(RefCell::new(Some("/Volumes/Craft Apps".to_owned())));
+    let (mut h, _) = folder_harness(picked);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(8);
+    open_settings_category(&mut h, "Appearance");
+    h.get_by_label("Compact").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Text size").click();
+    h.run_steps(4);
+    h.get_by_label("125%").click();
+    h.run_steps(4);
+    assert_eq!(h.state().as_ref().unwrap().settings.text_scale_pct, Some(125));
+    open_settings_category(&mut h, "Storage");
+    h.get_all_by_label("Change").next().expect("the install folder's Change button").click();
+    h.run_steps(4);
+    let folder = h.get_by_label("/Volumes/Craft Apps").rect();
+    let middle = h.get_all_by_label("Change").next().expect("the install folder's Change button").rect().center().y;
+    let name = h
+        .get_all_by_label("Installed apps")
+        .map(|node| node.rect())
+        .filter(|rect| rect.top() < folder.top())
+        .max_by(|a, b| a.top().total_cmp(&b.top()))
+        .expect("the row's name is above its folder");
+    assert!(
+        folder.bottom() - middle <= middle - name.top(),
+        "the folder ends {} under the middle of the row and the name starts {} above it",
+        folder.bottom() - middle,
+        middle - name.top()
+    );
+}

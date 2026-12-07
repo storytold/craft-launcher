@@ -83,13 +83,24 @@ fn id() -> egui::Id {
 
 /// Makes `compact` the density of `ctx`: stores it for [`Density::get`] and writes its spacing
 /// into every style. Cheap to call each frame: it does nothing when the density is unchanged.
-pub fn set(ctx: &Context, compact: bool) {
+/// Returns whether the density changed.
+pub fn set(ctx: &Context, compact: bool) -> bool {
     let density = Density::of(compact);
     if ctx.data(|data| data.get_temp::<Density>(id())) == Some(density) {
-        return;
+        return false;
     }
     ctx.data_mut(|data| data.insert_temp(id(), density));
     ctx.all_styles_mut(|style| style_spacing(style, &density));
+    true
+}
+
+/// [`set`] for the pass that is being drawn. `ui` took its style from the context before the
+/// density changed and its children copy that style, so a change is written into `ui` too:
+/// the controls that read the style and the ones that ask this module change in the same pass.
+pub fn apply(ui: &mut Ui, compact: bool) {
+    if set(ui.ctx(), compact) {
+        style_spacing(ui.style_mut(), &Density::of(compact));
+    }
 }
 
 /// Writes the spacing of `density` into `style`. `theme::apply` calls this too, so applying the
@@ -160,5 +171,16 @@ mod tests {
         assert!(ctx.style_of(egui::Theme::Dark).spacing.interact_size.y < comfortable);
         set(&ctx, false);
         assert_eq!(ctx.style_of(egui::Theme::Dark).spacing.interact_size.y, comfortable);
+    }
+
+    #[test]
+    fn a_change_reaches_the_ui_of_the_pass_it_happens_in() {
+        egui::__run_test_ui(|ui| {
+            apply(ui, false);
+            let comfortable = ui.spacing().interact_size.y;
+            apply(ui, true);
+            assert!(ui.spacing().interact_size.y < comfortable, "the Ui drawn in this pass is Compact already");
+            assert!(ui.new_child(egui::UiBuilder::new()).spacing().interact_size.y < comfortable, "and so are its children");
+        });
     }
 }

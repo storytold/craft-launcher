@@ -99,18 +99,35 @@ pub(crate) fn row_scaled(ui: &Ui, points: f32) -> f32 {
     scaled(ui, crate::density::row_h(ui, points))
 }
 
+/// The space above the name in a [`setting_row`].
+const SETTING_ROW_LEAD: f32 = 10.0;
+
+/// The height `label` and the `helper` line under it take when both wrap at `width`: what
+/// `ui.strong(label)` then `settings_general::note(ui, helper)` add to a vertical `ui`.
+fn text_block_height(ui: &Ui, label: &str, helper: &str, width: f32) -> f32 {
+    let color = ui.visuals().text_color();
+    let name = ui.painter().layout(label.to_owned(), egui::TextStyle::Body.resolve(ui.style()), color, width);
+    let help = ui.painter().layout(helper.to_owned(), egui::FontId::proportional(scaled(ui, 12.0)), color, width);
+    name.size().y + ui.spacing().item_spacing.y + help.size().y
+}
+
 pub(crate) fn setting_row(ui: &mut Ui, label: &str, helper: &str, control: impl FnOnce(&mut Ui, egui::Id)) {
     let width = ui.available_width();
     if width < 440.0 {
         stacked_row(ui, label, helper, 10.0, control);
         return;
     }
-    let (rect, _) = ui.allocate_exact_size(vec2(width, row_scaled(ui, 62.0)), egui::Sense::hover());
+    // The row is its fixed height at least, and taller when the name and help need it (a help
+    // line that wraps, a larger text size), so the text never crosses the divider of the next row.
+    let text_width = (width * 0.47).floor();
+    let text_height = SETTING_ROW_LEAD + text_block_height(ui, label, helper, text_width);
+    let height = (text_height + 4.0).max(row_scaled(ui, 62.0));
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
     let mut line = ui.new_child(egui::UiBuilder::new().id_salt(label).max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
     let id = line
         .vertical(|ui| {
-            ui.set_max_width((width * 0.47).floor());
-            ui.add_space(10.0);
+            ui.set_max_width(text_width);
+            ui.add_space(SETTING_ROW_LEAD);
             let label = ui.strong(label);
             note(ui, helper);
             label.id

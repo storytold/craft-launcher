@@ -139,7 +139,8 @@ impl Extensions {
                             row.col(|ui| {
                                 ui.vertical(|ui| {
                                     if let Some(version) = &item.details.version {
-                                        ui.label(version);
+                                        // One line: a version that wrapped would be taller than the row.
+                                        ui.add(egui::Label::new(version).truncate()).on_hover_text(version);
                                     }
                                     if let Some(size) = &item.details.size_label {
                                         ui.small(size);
