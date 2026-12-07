@@ -82,6 +82,34 @@ fn list_actions_width(ui: &Ui, offer_install: bool, installed: bool, gap: f32) -
         .sum()
 }
 
+/// The Nightly table's headings, in the heading row `head`. `version` is where a row's build line
+/// starts. Each heading has a slot of its own and is cut short inside it, so two never share
+/// space and none widens the table: the first ends before `version`, the last (the actions) takes
+/// its own width at the right, up to half of what follows `version`, and the middle one has what
+/// is left between them. With `stacked` rows no column lines up under the last two, so the first
+/// heading stands alone.
+fn table_headings(ui: &mut Ui, head: egui::Rect, version: f32, stacked: bool, labels: [&str; 3]) {
+    const GAP: f32 = 14.0;
+    let color = Tokens::get(ui.ctx()).table_heading();
+    let mut place = |label: &str, from: f32, to: f32, at_right: bool| -> Option<egui::Rect> {
+        let slot = egui::Rect::from_x_y_ranges(from..=to, head.y_range());
+        if slot.width() <= 0.0 {
+            return None;
+        }
+        let layout = if at_right { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) };
+        let mut column = ui.new_child(egui::UiBuilder::new().id_salt(("nightly-heading", label)).max_rect(slot).layout(layout));
+        Some(crate::widgets::hud_elided(&mut column, label, color, slot.width()).rect)
+    };
+    let [app, build, actions] = labels;
+    if stacked {
+        place(app, head.left(), head.right(), false);
+        return;
+    }
+    place(app, head.left(), version - GAP, false);
+    let actions_left = place(actions, version + (head.right() - version) / 2.0, head.right(), true).map_or(head.right(), |rect| rect.left());
+    place(build, version, actions_left - GAP, false);
+}
+
 /// The width a card's build line needs to show all of its text.
 fn build_line_width(ui: &Ui, footer: &Footer, tokens: &Tokens) -> f32 {
     ui.painter().layout_no_wrap(footer.meta.clone(), egui::FontId::proportional(12.0), tokens.muted).size().x.ceil()
@@ -120,7 +148,7 @@ fn build_line(ui: &mut Ui, footer: &Footer, tokens: &Tokens, size: egui::Vec2, i
     }
 }
 
-/// A card's build line: an optional state ("Installed"), then the build. No download size and no
+/// A card's build line: an optional state ("Last seen"), then the build. No download size and no
 /// lifetime download total: Nightly does not need them (Jeremy, 04/12 and 05/12).
 fn build_meta(state: Option<&str>, version: Option<&str>) -> String {
     let build = version.map(|v| nightly_build_label(v).unwrap_or_else(|| v.to_owned()));
@@ -149,6 +177,7 @@ fn nightly_job_progress(phase: JobPhase) -> (Option<f32>, String) {
         JobPhase::Waiting => (None, tl!("Waiting for other installs…").to_string()),
         JobPhase::Installing => (None, tl!("Installing…").to_string()),
         JobPhase::Removing => (None, tl!("Removing…").to_string()),
+        JobPhase::Moving => (None, tl!("Moving…").to_string()),
     }
 }
 
@@ -229,31 +258,6 @@ fn scroll_check_details(ui: &Ui, trigger: &egui::Response, line: f32, page: f32)
     if delta != 0.0 {
         ui.scroll_with_delta_animation(egui::vec2(0.0, delta), egui::style::ScrollAnimation::none());
     }
-}
-
-pub(crate) const NIGHTLY_INTRO_TEMPLATE: &str =
-    "The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.";
-pub(crate) const NIGHTLY_INTRO_WARNING: &str = "It may have bugs, performance and stability issues, and unfinished work.";
-
-/// The channel warning, shown in Settings beside the switch that turns the channel on.
-pub(crate) fn nightly_intro(ui: &mut Ui, tokens: &Tokens) {
-    let paragraph = crate::i18n::t(NIGHTLY_INTRO_TEMPLATE);
-    let warning = crate::i18n::t(NIGHTLY_INTRO_WARNING);
-    let mut job = egui::text::LayoutJob::default();
-    let normal = egui::TextFormat::simple(egui::TextStyle::Body.resolve(ui.style()), tokens.ink);
-    // Keep the existing translated paragraph until both annotated replacements are localized.
-    let use_original = crate::i18n::current() != crate::i18n::Lang::EN && (paragraph == NIGHTLY_INTRO_TEMPLATE || warning == NIGHTLY_INTRO_WARNING);
-    if let Some((before, after)) = paragraph.split_once("{warning}").filter(|_| !use_original) {
-        let emphasis = egui::TextFormat { font_id: egui::FontId::new(normal.font_id.size, crate::theme::bold()), ..normal.clone() };
-        job.append(before.trim_end(), 0.0, normal.clone());
-        job.append("\n", 0.0, normal.clone());
-        job.append(warning, 0.0, emphasis);
-        job.append(after, 0.0, normal);
-    } else {
-        job.append(tl!("The developer channel is updated automatically every night with the latest code. It may have bugs, performance and stability issues, and unfinished work. Please use the stable channel for important work."), 0.0, normal);
-    }
-    job.wrap.max_width = ui.available_width().min(600.0);
-    ui.label(ui.painter().layout_job(job));
 }
 
 fn nightly_status_times(ui: &mut Ui, status: &NightlyStatus, now: i64) {
@@ -728,10 +732,8 @@ impl LauncherUi {
 
     /// The toolbar's way to the Nightly settings.
     fn nightly_settings_button(&mut self, ui: &mut Ui) {
-        let label = tl!("Nightly settings");
-        let size = egui::vec2(crate::widgets::button_width(ui, label, 0.0), 36.0);
         // The toolbar's hairline, as on Update all beside it (Jeremy, 05/12).
-        if crate::widgets::sized_button(ui, label, label, crate::widgets::Kind::Toolbar, size).clicked() {
+        if crate::bar::text_button(ui, tl!("Nightly settings")).clicked() {
             self.dialog = Some(crate::app::Dialog::Settings);
         }
     }
@@ -983,18 +985,18 @@ impl LauncherUi {
         let notices_top = ui.cursor().top();
         {
             if self.settings.nightly_enabled && !self.nightly.available() {
-                egui::Frame::new().fill(tokens.sunken).inner_margin(12).show(ui, |ui| {
+                crate::boxes::sunken(&tokens).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.add(egui::Label::new(RichText::new(tl!("Developer builds aren't available on this platform yet.")).strong()).wrap());
                     ui.add(
                         egui::Label::new(tl!("Separate installs, settings and data. Turning this off keeps installed copies and their data.")).wrap(),
                     );
-                    if ui.button(tl!("Turn off developer builds")).clicked() {
+                    if crate::widgets::button(ui, tl!("Turn off developer builds"), crate::widgets::Kind::Secondary, 0.0).clicked() {
                         self.act(UiAction::NightlyConsent(false));
                     }
                 });
             } else if !self.settings.nightly_enabled {
-                egui::Frame::new().fill(tokens.sunken).inner_margin(12).show(ui, |ui| {
+                crate::boxes::sunken(&tokens).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.label(RichText::new(tl!("Developer builds are off.")).strong());
                     ui.add(
@@ -1004,7 +1006,7 @@ impl LauncherUi {
                         .wrap(),
                     );
                     // Only Settings may enable the channel; this page only manages retained copies.
-                    if ui.button(tl!("Settings")).clicked() {
+                    if crate::widgets::button(ui, tl!("Settings"), crate::widgets::Kind::Secondary, 0.0).clicked() {
                         self.dialog = Some(crate::app::Dialog::Settings);
                     }
                 });
@@ -1027,17 +1029,35 @@ impl LauncherUi {
                 ui.add_space(12.0);
             }
             if self.settings.view == crate::settings::ViewMode::Table {
-                // One bordered row per app; rows overlap by their hairline so borders stay single.
-                let frame = egui::Frame::new().fill(tokens.surface).stroke(tokens.hairline()).inner_margin(egui::Margin::symmetric(16, 10));
-                ui.spacing_mut().item_spacing.y = -1.0;
+                // The frame, heading row and dividers every table shares (`table.rs`), as on Apps.
+                use crate::table::{HEADER_H, SIDE};
+                const ICON: f32 = 36.0;
+                const GAP: f32 = 14.0;
                 let content_spacing = egui::vec2(ui.spacing().item_spacing.x, 4.0);
-                for entry in &visible {
-                    frame.show(ui, |ui| {
-                        ui.spacing_mut().item_spacing = content_spacing;
-                        ui.set_width(ui.available_width());
-                        ui.push_id(entry.app.id, |ui| self.nightly_card(ui, entry, enabled, now, 36.0, true));
-                    });
-                }
+                crate::table::frame(ui, SIDE, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    let (head, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), HEADER_H), egui::Sense::hover());
+                    let edges = head.x_range().expand(f32::from(SIDE));
+                    crate::table::header_band(ui, egui::Rect::from_x_y_ranges(edges, head.y_range()));
+                    // Where a row puts its build line (`nightly_card_body`): after the icon and the name.
+                    let version = head.left() + ICON + GAP + ((head.width() - ICON - GAP) * 0.38).max(160.0) + GAP;
+                    // A row puts its build line and actions below its name when the actions do not
+                    // fit beside it. Rows differ in their actions, so the columns hold for every
+                    // row only when the widest set fits.
+                    let stacked = head.right() - version < list_actions_width(ui, true, true, GAP);
+                    table_headings(ui, head, version, stacked, [tl!("App"), tl!("Version"), tl!("Actions")]);
+                    for (index, entry) in visible.iter().enumerate() {
+                        let row = egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 10)).show(ui, |ui| {
+                            ui.spacing_mut().item_spacing = content_spacing;
+                            ui.set_width(ui.available_width());
+                            ui.push_id(entry.app.id, |ui| self.nightly_card(ui, entry, enabled, now, ICON, true));
+                        });
+                        if index + 1 < visible.len() {
+                            crate::table::rule(ui, edges, row.response.rect.bottom());
+                        }
+                    }
+                });
+                ui.add_space(24.0);
                 return;
             }
             // The same grid as the Apps page (`views::grid_block`): row heights, gaps and card
@@ -1158,7 +1178,8 @@ impl LauncherUi {
             Some(candidate) if installed => (None, Some(candidate)),
             Some(candidate) if can_install => (None, Some(candidate)),
             Some(candidate) => (Some(tl!("Last seen")), Some(candidate)),
-            None if installed => (Some(tl!("Installed")), installed_version.as_deref()),
+            // No "Installed": the Open button already says it (Jeremy, 06/12).
+            None if installed => (None, installed_version.as_deref()),
             None => (None, None),
         };
         let meta = build_meta(state, shown);
@@ -1236,7 +1257,8 @@ impl LauncherUi {
         let rect = ui.max_rect();
         ui.allocate_rect(rect, egui::Sense::hover());
         let geometry = CardGeometry::new(rect, icon_size, true);
-        ui.painter().rect(rect, 0.0, tokens.surface, tokens.hairline(), egui::StrokeKind::Inside);
+        // The same surface as an Apps card: its edge lights on hover.
+        crate::card_parts::surface(ui, rect, crate::card_parts::hover(ui, rect, ("nightly-card-hover", entry.app.id)), false);
         // The same drag mark as an Apps card (`card_order`).
         self.order_mark(ui, crate::card_order::card_mark_zone(rect), entry.app.id, entry.app.name);
         let part = |ui: &mut Ui, salt: &'static str, rect: egui::Rect, layout: Layout| {
@@ -1389,13 +1411,13 @@ impl LauncherUi {
                 ui.add(egui::Label::new(tl!("Only this developer build will be removed. Stable copies and user data are kept.")).wrap());
                 ui.add_space(16.0);
                 ui.horizontal_wrapped(|ui| {
-                    let no = ui.button(tl!("Cancel"));
+                    let no = crate::widgets::button(ui, tl!("Cancel"), crate::widgets::Kind::Secondary, 0.0);
                     if self.nightly.uninstall_focus {
                         no.request_focus();
                         self.nightly.uninstall_focus = false;
                     }
                     cancel = no.clicked();
-                    remove = ui.button(tl!("Uninstall developer build")).clicked();
+                    remove = crate::widgets::button(ui, tl!("Uninstall developer build"), crate::widgets::Kind::Danger, 0.0).clicked();
                 });
             });
             if remove {
@@ -1413,43 +1435,40 @@ impl LauncherUi {
         let response = egui::Modal::new(id)
             .area(egui::Modal::default_area(id).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, -30.0)))
             .backdrop_color(egui::Color32::TRANSPARENT)
-            .frame(egui::Frame::NONE).show(ctx, |ui| {
-            ui.ctx().layer_painter(ui.layer_id()).rect_filled(crate::sheet::content_rect(ctx), 0.0, crate::theme::consent_scrim());
-            frame.show(ui, |ui| {
-            ui.set_width((ctx.content_rect().width() - 80.0).clamp(1.0, 550.0));
-            ui.label(crate::widgets::heading(tl!("Enable developer builds?"), crate::theme::DIALOG_TITLE, tokens.ink_strong));
-            ui.add_space(22.0);
-            ui.add(egui::Label::new(RichText::new(tl!("Developer builds let you try new work early, but they will have bugs and may lose unsaved work.")).strong()).wrap());
-            ui.add_space(22.0);
-            ui.add(
-                egui::Label::new(tl!(
-                    "They install alongside your stable apps with their own settings and data, leaving your stable setup untouched. Always back up important files before opening them in a developer build, as newer saves may not open in stable versions."
-                ))
-                .wrap(),
-            );
-            ui.add_space(22.0);
-            ui.add(
-                egui::Label::new(tl!(
-                    "You can turn this off at any time without deleting your installed developer builds or their data."
-                ))
-                .wrap(),
-            );
-            let button_bottom = (300.0 - (ui.cursor().top() - ui.min_rect().top()) - crate::theme::CONTROL_H).max(16.0);
-            ui.add_space(button_bottom);
-            let actions_width = crate::widgets::button_width(ui, tl!("Cancel"), 100.0) +
-                crate::widgets::button_width(ui, tl!("Enable developer builds"), 208.0) + ui.spacing().item_spacing.x;
-            ui.horizontal_wrapped(|ui| {
-                ui.add_space((ui.available_width() - actions_width - ui.spacing().item_spacing.x).max(0.0));
-                let no = crate::widgets::button(ui, tl!("Cancel"), crate::widgets::Kind::Secondary, 100.0);
-                if self.nightly.consent_focus {
-                    no.request_focus();
-                    self.nightly.consent_focus = false;
-                }
-                cancel = no.clicked();
-                enable = crate::widgets::button(ui, tl!("Enable developer builds"), crate::widgets::Kind::Consent, 208.0).clicked();
+            .frame(egui::Frame::NONE)
+            .show(ctx, |ui| {
+                ui.ctx().layer_painter(ui.layer_id()).rect_filled(crate::sheet::content_rect(ctx), 0.0, crate::theme::consent_scrim());
+                frame.show(ui, |ui| {
+                    ui.set_width((ctx.content_rect().width() - 80.0).clamp(1.0, 550.0));
+                    ui.label(crate::widgets::heading(tl!("Enable Nightly builds?"), crate::theme::DIALOG_TITLE, tokens.ink_strong));
+                    ui.add_space(22.0);
+                    ui.add(egui::Label::new(RichText::new(tl!("Experimental builds may crash or lose unsaved work.")).strong()).wrap());
+                    ui.add_space(18.0);
+                    ui.add(egui::Label::new(tl!("Each Nightly installs alongside its Stable app, with separate settings and data.")).wrap());
+                    ui.add_space(28.0);
+                    ui.add(egui::Label::new(tl!("Back up important files. Files saved in Nightly may not open in Stable.")).wrap());
+                    ui.add_space(28.0);
+                    // Says nothing about MCP: Nightly apps take no agent connections yet (Settings > Advanced).
+                    ui.add(
+                        egui::Label::new(RichText::new(tl!("Enabling discovery does not install any apps.")).size(12.0).color(tokens.muted)).wrap(),
+                    );
+                    let button_bottom = (300.0 - (ui.cursor().top() - ui.min_rect().top()) - crate::theme::CONTROL_H).max(16.0);
+                    ui.add_space(button_bottom);
+                    let actions_width = crate::widgets::button_width(ui, tl!("Cancel"), 100.0)
+                        + crate::widgets::button_width(ui, tl!("Enable Nightly builds"), 208.0)
+                        + ui.spacing().item_spacing.x;
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add_space((ui.available_width() - actions_width - ui.spacing().item_spacing.x).max(0.0));
+                        let no = crate::widgets::button(ui, tl!("Cancel"), crate::widgets::Kind::Secondary, 100.0);
+                        if self.nightly.consent_focus {
+                            no.request_focus();
+                            self.nightly.consent_focus = false;
+                        }
+                        cancel = no.clicked();
+                        enable = crate::widgets::button(ui, tl!("Enable Nightly builds"), crate::widgets::Kind::Consent, 208.0).clicked();
+                    });
+                });
             });
-        });
-        });
         if enable {
             self.dialog = None;
             self.act(UiAction::NightlyConsent(true));
@@ -1618,8 +1637,7 @@ mod keyboard_tests {
         harness.run_steps(3);
         harness.get_by_role_and_label(egui::accesskit::Role::Button, "Updates").click();
         harness.run_steps(3);
-        harness.get_by_label("Include pre-releases (betas and release candidates)").focus();
-        harness.key_press(egui::Key::Space);
+        harness.get_by_label("Beta").click();
         harness.run_steps(3);
         assert!(harness.state().as_ref().unwrap().settings.prereleases, "the existing beta/RC filter still changes independently");
         assert!(!harness.state().as_ref().unwrap().settings.nightly_enabled);
@@ -1627,7 +1645,7 @@ mod keyboard_tests {
         assert!(harness.query_by_label("Nightly").is_none(), "the beta/RC filter never opts into nightly discovery");
         harness.get_by_role_and_label(egui::accesskit::Role::Button, "Advanced").click();
         harness.run_steps(3);
-        harness.get_by_label("Discover nightly builds (Developer Builds page)").focus();
+        harness.get_by_label("Enable Nightly builds…").focus();
         harness.key_press(egui::Key::Space);
         harness.run_steps(3);
         assert!(!harness.state().as_ref().unwrap().settings.nightly_enabled);
@@ -1638,16 +1656,13 @@ mod keyboard_tests {
         assert!(!harness.state().as_ref().unwrap().nightly.consent_open);
         assert!(matches!(harness.state().as_ref().unwrap().dialog, Some(crate::app::Dialog::Settings)));
         assert!(harness.state().as_ref().unwrap().settings.prereleases, "cancelling nightly consent keeps the beta/RC choice");
-        assert!(
-            harness.get_by_label("Discover nightly builds (Developer Builds page)").accesskit_node().is_focused(),
-            "Cancel restores the real Settings checkbox focus"
-        );
-        harness.get_by_label("Discover nightly builds (Developer Builds page)").focus();
+        assert!(harness.get_by_label("Enable Nightly builds…").accesskit_node().is_focused(), "Cancel restores focus to the Settings button");
+        harness.get_by_label("Enable Nightly builds…").focus();
         harness.key_press(egui::Key::Space);
         harness.run_steps(3);
         harness.key_press(egui::Key::Tab);
         harness.run_steps(2);
-        assert!(harness.get_by_label("Enable developer builds").accesskit_node().is_focused());
+        assert!(harness.get_by_label("Enable Nightly builds").accesskit_node().is_focused());
         harness.key_press(egui::Key::Enter);
         harness.run_steps(3);
         assert!(harness.state().as_ref().unwrap().settings.nightly_enabled);
@@ -1933,13 +1948,6 @@ mod layout_tests {
             } else {
                 assert!(settings.top() >= sort.bottom() && settings.right() <= view.right(), "{width}: a second row at the right: {settings:?}");
             }
-            // No page title or intro: the channel warning now lives in Settings.
-            assert!(
-                harness
-                    .get_all_by_role(egui::accesskit::Role::Label)
-                    .all(|node| !node.accesskit_node().value().is_some_and(|text| text.contains(NIGHTLY_INTRO_WARNING))),
-                "{width}: the intro moved to Settings"
-            );
         }
     }
 
@@ -1995,7 +2003,7 @@ mod layout_tests {
         // The channel switch is only in Settings now; turning it off there leaves the channel.
         harness.get_by_role_and_label(egui::accesskit::Role::Button, "Advanced").click();
         harness.run_steps(3);
-        harness.get_by_label("Discover nightly builds (Developer Builds page)").focus();
+        harness.get_by_label("Turn off Nightly builds").focus();
         harness.run_steps(2);
         harness.key_press(egui::Key::Space);
         harness.run_steps(3);
@@ -3097,6 +3105,54 @@ mod polish_tests {
         assert!((update.top() - open.top()).abs() <= 1.0 && open.right() <= update.left(), "a wide row keeps one line: {open:?} {update:?}");
     }
 
+    /// The headings' rects by label, with `labels` drawn in a heading row `width` wide whose build
+    /// column starts 200 points in.
+    fn headings(width: f32, stacked: bool, labels: [&'static str; 3]) -> Vec<Option<egui::Rect>> {
+        let mut harness = egui_kittest::Harness::builder()
+            .with_context_setup(crate::framework::install_headless)
+            .with_size(egui::vec2(width + 40.0, 120.0))
+            .allow_missing_glyphs()
+            .build_ui(move |ui| {
+                let (head, _) = ui.allocate_exact_size(egui::vec2(width, crate::table::HEADER_H), egui::Sense::hover());
+                super::table_headings(ui, head, head.left() + 200.0, stacked, labels);
+            });
+        harness.run_steps(3);
+        labels.iter().map(|label| harness.query_all_by_label(label).next().map(|node| node.rect())).collect()
+    }
+
+    #[test]
+    fn the_table_headings_never_share_space_and_only_the_first_stands_over_stacked_rows() {
+        // Labels as long as a translation can make them, in a heading row too narrow for them.
+        let long = ["Application", "Version of the developer build", "Actions you can take on it"];
+        for labels in [["App", "Version", "Actions"], long] {
+            let rects = headings(420.0, false, labels);
+            let [Some(app), Some(version), Some(actions)] = rects[..] else {
+                panic!("every heading shows beside the others: {rects:?}");
+            };
+            assert!(app.right() <= version.left() && version.right() <= actions.left(), "{labels:?} overlap: {app:?} {version:?} {actions:?}");
+            assert!(actions.right() <= app.left() + 420.0 + 0.5, "{labels:?}: the last heading stays inside the row: {actions:?}");
+        }
+        let rects = headings(300.0, true, long);
+        assert!(rects[0].is_some() && rects[1].is_none() && rects[2].is_none(), "stacked rows have one heading: {rects:?}");
+    }
+
+    #[test]
+    fn a_narrow_table_shows_one_heading_and_a_wide_one_all_three() {
+        let table = |width: f32| {
+            let card = Card { installed: Some(Some(OLDER)), installable: Some(true), ..current() };
+            let mut harness = page(width, ThemeChoice::Light, card, Rc::default());
+            harness.state_mut().as_mut().unwrap().settings.view = crate::settings::ViewMode::Table;
+            harness.run_steps(5);
+            harness
+        };
+        let shows = |harness: &egui_kittest::Harness<'_, Option<LauncherUi>>, label: &str| harness.query_all_by_label(label).next().is_some();
+        // 320 points is the width at which the same row stacks (`a_narrow_table_row_keeps_its_actions_inside_the_row`).
+        let narrow = table(320.0);
+        assert!(shows(&narrow, "App") && !shows(&narrow, "Version") && !shows(&narrow, "Actions"), "rows that stack have one heading");
+        let wide = table(1180.0);
+        assert!(shows(&wide, "App") && shows(&wide, "Version") && shows(&wide, "Actions"), "rows on one line have a heading a column");
+    }
+
     #[test]
     fn review_followup_card_install_names_the_build_it_shows() {
         for (installed, label) in [(None, "Install"), (Some(Some(OLDER)), "Update")] {
@@ -3219,8 +3275,10 @@ mod polish_tests {
             assert!(harness.query_by_label("Check for updates to see what’s available.").is_none());
             harness.get_by_role_and_label(egui::accesskit::Role::DisclosureTriangle, "Check details");
             // The card still names the build it last saw; its exact version is on hover.
-            let state = if installed.is_some() { "Installed · " } else { "Last seen · " };
-            assert!(harness.query_all_by_label_contains(state).count() >= 1, "the line says {state}");
+            // An installed copy's line is the build alone; a build not installed says "Last seen".
+            let last_seen = harness.query_all_by_label_contains("Last seen · ").count();
+            assert_eq!(last_seen >= 1, installed.is_none(), "only a build that is not installed says Last seen");
+            assert!(harness.query_by_label_contains("Installed · ").is_none(), "the line does not say Installed");
             hover_build_line(&mut harness, "Build f0e5170");
             harness.get_by_label_contains(CURRENT);
             assert!(harness.query_by_label("Not checked yet").is_none());
@@ -3251,13 +3309,13 @@ mod polish_tests {
         assert!(harness.query_by_label_contains(EARLIER_SAME_DAY).is_none(), "the offer names the available build");
         harness.state_mut().as_mut().unwrap().nightly.statuses.get_mut("photocraft").unwrap().stale = true;
         harness.run_steps(5);
-        assert!(harness.query_all_by_label_contains("Installed · ").count() >= 1, "the line says Installed");
+        assert!(harness.query_by_label_contains("Installed · ").is_none(), "the line does not say Installed");
         hover_build_line(&mut harness, "Build f0e5170");
         harness.get_by_label_contains(EARLIER_SAME_DAY);
         assert!(harness.query_by_label_contains(CURRENT).is_none(), "don’t show a stale candidate next to an installed copy");
         harness.state_mut().as_mut().unwrap().settings.nightly_enabled = false;
         harness.run_steps(5);
-        assert!(harness.query_all_by_label_contains("Installed · ").count() >= 1, "the line says Installed");
+        assert!(harness.query_by_label_contains("Installed · ").is_none(), "the line does not say Installed");
         hover_build_line(&mut harness, "Build f0e5170");
         harness.get_by_label_contains(EARLIER_SAME_DAY);
         assert!(harness.query_by_label_contains(CURRENT).is_none());
@@ -3713,7 +3771,7 @@ mod polish_tests {
                 let mut consent = page(width, theme, current(), Rc::new(RefCell::new(Vec::new())));
                 consent.state_mut().as_mut().unwrap().open_nightly_consent(egui::Id::unique("polish-consent-reference"));
                 consent.run_steps(3);
-                let consent_title = consent.get_by_label("Enable developer builds?").rect();
+                let consent_title = consent.get_by_label("Enable Nightly builds?").rect();
                 let consent_frame = consent.ctx.memory(|memory| memory.area_rect(egui::Id::unique("nightly-consent-v1"))).unwrap();
                 let consent_padding = consent_title.min - consent_frame.min;
                 for enabled in [false, true] {
@@ -4043,17 +4101,18 @@ mod trust_gate_tests {
         harness
     }
 
-    const CHECKBOX: &str = "Discover nightly builds (Developer Builds page)";
+    const ENABLE: &str = "Enable Nightly builds…";
+    const TURN_OFF: &str = "Turn off Nightly builds";
     const NOT_YET: &str = "Developer builds aren't available on this platform yet.";
 
     #[test]
     fn settings_says_pre_release_is_not_available_yet_without_configured_trust() {
         let mut harness = settings_open(false, false);
-        assert!(harness.get_by_label(CHECKBOX).accesskit_node().is_disabled(), "consent can't be given");
+        assert!(harness.get_by_label(ENABLE).accesskit_node().is_disabled(), "consent can't be given");
         harness.get_by_label(NOT_YET);
         // By keyboard, as a user reaches it: the Settings sheet scrolls, so a pointer click
         // depends on where the panel happens to be.
-        harness.get_by_label(CHECKBOX).focus();
+        harness.get_by_label(ENABLE).focus();
         harness.key_press(egui::Key::Space);
         harness.run_steps(3);
         let state = harness.state().as_ref().unwrap();
@@ -4064,7 +4123,7 @@ mod trust_gate_tests {
     #[test]
     fn settings_offers_pre_release_with_configured_trust() {
         let harness = settings_open(true, false);
-        assert!(!harness.get_by_label(CHECKBOX).accesskit_node().is_disabled());
+        assert!(!harness.get_by_label(ENABLE).accesskit_node().is_disabled());
         assert!(harness.query_by_label(NOT_YET).is_none());
     }
 
@@ -4072,9 +4131,9 @@ mod trust_gate_tests {
     #[test]
     fn an_earlier_choice_can_still_be_turned_off_without_configured_trust() {
         let mut harness = settings_open(false, true);
-        assert!(!harness.get_by_label(CHECKBOX).accesskit_node().is_disabled());
+        assert!(!harness.get_by_label(TURN_OFF).accesskit_node().is_disabled());
         harness.get_by_label(NOT_YET);
-        harness.get_by_label(CHECKBOX).focus();
+        harness.get_by_label(TURN_OFF).focus();
         harness.key_press(egui::Key::Space);
         harness.run_steps(3);
         assert!(!harness.state().as_ref().unwrap().settings.nightly_enabled);

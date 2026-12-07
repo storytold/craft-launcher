@@ -1,4 +1,5 @@
-//! The desktop font library. Installation uses the same verified font store as the list view.
+//! The desktop font library, as a grid of specimen cards (`cards`) or the framed list (`list`). Both views
+//! share the filters, the preview settings and the verified font store.
 use craft_font_store::preview::{Instance, PreviewKey, Previews, Subset};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, mpsc};
@@ -6,22 +7,15 @@ use std::sync::{Arc, mpsc};
 use craft_font_manager::Catalog;
 use craft_font_manager::index::Index;
 use craft_font_manager::store::Installer;
-use egui::{FontFamily, RichText, Ui};
+use egui::{FontFamily, Ui};
 use serde::Deserialize;
 
-use crate::settings::{FontSettings, ViewMode};
-use crate::widgets::{self, Kind};
+use crate::settings::FontSettings;
 
-const CARD_HEIGHT: f32 = 156.0;
-const CARD_GAP: f32 = 18.0;
-const MIN_CARD_WIDTH: f32 = 340.0;
-const FILTER_PANEL_WIDTH: f32 = 324.0;
-const FILTER_PANEL_INSET: i8 = 18;
-const FILTER_LABEL_SIZE: f32 = 11.0;
-const FILTER_GAP: f32 = 8.0;
-use crate::theme::Tokens;
-
+mod cards;
 mod controls;
+mod list;
+mod scroll;
 use controls::font_preview_bar;
 
 #[derive(Clone, Deserialize)]
@@ -111,6 +105,13 @@ pub(crate) struct FontGrid {
     pending_previews: HashMap<PreviewKey, String>,
     preview_available: bool,
     check_preview_after: f64,
+    /// The download consent as the Fonts tab last read it (it rereads every few seconds). The
+    /// Install buttons ask this, not the store, whose answer is a file read; a click asks the store.
+    pub(crate) downloads_allowed: bool,
+    /// A click found the store refusing downloads while `downloads_allowed` still said yes
+    /// (another Craft app turned them off since the last read). The Fonts tab takes this and
+    /// reads the consent again at once, so the buttons and the note follow on the next frame.
+    pub(crate) consent_refused: bool,
     section: Section,
     pub query: String,
     script: String,
@@ -118,10 +119,14 @@ pub(crate) struct FontGrid {
     source: String,
     sort: FontOrder,
     variable_only: bool,
-    pub full_library: bool,
+    /// The framed List view instead of the card grid.
+    pub list: bool,
     /// The family being installed, and the install's result.
     job: Option<(String, mpsc::Receiver<Result<Installed, String>>)>,
     message: Option<String>,
+    /// The families that pass the filters, in the chosen order, as indexes into `families`. The
+    /// toolbar works it out each frame (it shows the count) and the body draws from it.
+    shown: Vec<usize>,
 }
 
 /// The grid keeps its own sentence, but the table's explicit alphabet and numeral presets
@@ -141,14 +146,22 @@ impl FontGrid {
         self.fixture = true;
     }
 
+    /// Reads the font indexes again on the next frame the page shows: the user's sources changed.
+    pub(crate) fn reload_index(&mut self) {
+        if !self.fixture {
+            self.initialized = false;
+            self.installed_generation = None;
+        }
+    }
+
     fn refresh(&mut self, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>) {
         if self.fixture {
             return;
         }
         if !self.initialized {
             self.initialized = true;
-            catalog.scan_in_background();
-            match store.indexes() {
+            crate::perf::span("fonts.scan", || catalog.scan_in_background());
+            match crate::perf::span("fonts.indexes", || store.indexes()) {
                 Ok(index) => {
                     self.families = index
                         .families()
@@ -170,12 +183,13 @@ impl FontGrid {
                 Err(error) => self.message = Some(error.to_string()),
             }
         }
-        let generation = catalog.generation();
+        let generation = crate::perf::span("fonts.generation", || catalog.generation());
         if self.installed_generation == Some(generation) {
             return;
         }
         self.installed_generation = Some(generation);
-        let installed = craft_font_manager::installed::group(&catalog.faces());
+        let faces = crate::perf::span("fonts.faces", || catalog.faces());
+        let installed = crate::perf::span("fonts.group", || craft_font_manager::installed::group(&faces));
         let names: BTreeSet<_> = installed.iter().map(|f| f.name.as_str()).collect();
         let mut known = BTreeSet::new();
         self.families.retain(|f| self.index.as_ref().is_some_and(|index| index.family(&f.family).is_some()));
@@ -292,6 +306,8 @@ impl FontGrid {
             return;
         };
         if !store.downloads_allowed() {
+            self.consent_refused = true;
+            ctx.request_repaint();
             return;
         }
         let name = item.family.clone();
@@ -349,21 +365,19 @@ impl FontGrid {
             && (needle.is_empty() || item.family.to_lowercase().contains(needle))
     }
 
+    /// The shared View button: one click moves between the grid and the list.
     pub(crate) fn view_switch(&mut self, ui: &mut Ui) {
-        let mut view = if self.full_library { ViewMode::Table } else { ViewMode::Grid };
-        // Joined text cells, like the Details tabs. "Table" until the framed List layout lands (P4-5, #1803).
-        let options = [
-            (ViewMode::Grid, crate::widgets::Cell { label: tl!("Grid"), tip: tl!("Grid"), count: None }),
-            (ViewMode::Table, crate::widgets::Cell { label: tl!("Table"), tip: tl!("Table"), count: None }),
-        ];
-        let size = egui::vec2(64.0, crate::theme::CONTROL_H);
-        crate::widgets::cells_filled(ui, &mut view, &options, &[size, size]);
-        self.full_library = view == ViewMode::Table;
+        let (glyph, current, next) = if self.list { ("list", tl!("List"), tl!("Grid")) } else { ("layout-grid", tl!("Grid"), tl!("List")) };
+        if crate::bar::view_button(ui, glyph, current, next).clicked() {
+            self.list = !self.list;
+        }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>, settings: &mut FontSettings) {
-        self.refresh(catalog, store);
-        self.poll_previews(ui, store);
+    /// The page's toolbar. It runs first in a frame: it also takes in the catalog, the previews
+    /// and a finished install, and works out which families the body shows.
+    pub fn toolbar(&mut self, ui: &mut Ui, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>, settings: &mut FontSettings) {
+        crate::perf::span("fonts.refresh", || self.refresh(catalog, store));
+        crate::perf::span("fonts.poll_previews", || self.poll_previews(ui, store));
         if let Some((_, rx)) = &self.job {
             match rx.try_recv() {
                 Ok(result) => {
@@ -385,9 +399,22 @@ impl FontGrid {
                 Err(mpsc::TryRecvError::Empty) => {}
             }
         }
+        // Filtered before the toolbar, which shows how many match; a filter changed below applies
+        // on the next frame.
+        let needle = self.query.trim().to_lowercase();
+        let shown = crate::perf::span("fonts.filter", || {
+            let mut shown: Vec<_> =
+                self.families.iter().enumerate().filter(|(_, family)| self.matches(family, settings, &needle)).map(|(i, _)| i).collect();
+            match self.sort {
+                FontOrder::Catalog => {}
+                FontOrder::Name => shown.sort_by_cached_key(|i| self.families[*i].family.to_lowercase()),
+                FontOrder::Styles => shown.sort_by_key(|i| std::cmp::Reverse(self.families[*i].styles_count)),
+            }
+            shown
+        });
         ui.horizontal_wrapped(|ui| {
             let count = self.families.iter().filter(|f| f.installed).count();
-            crate::widgets::cells(
+            crate::bar::tabs(
                 ui,
                 &mut self.section,
                 &[
@@ -398,155 +425,63 @@ impl FontGrid {
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.view_switch(ui);
-                let t = Tokens::get(ui.ctx());
-                let filters = widgets::button(ui, tl!("Filters"), Kind::Secondary, 90.0);
-                let frame = egui::Frame::new().fill(t.sunken).stroke(egui::Stroke::new(1.0, t.line_strong)).corner_radius(2.0);
-                widgets::filter_popover_with_frame(&filters, Some((frame, FILTER_GAP)), |ui| self.filter_panel(ui, settings));
-                let filtered = self.variable_only || [&self.source, &self.script, &self.language, &self.query].iter().any(|value| !value.is_empty());
-                if filtered {
-                    ui.painter().rect_stroke(filters.rect, 0.0, egui::Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
-                }
-                egui::ComboBox::from_id_salt("font-category")
-                    .selected_text(if self.category.is_empty() { tl!("All categories") } else { &self.category })
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.category, String::new(), tl!("All categories"));
-                        let kinds: BTreeSet<_> = self.families.iter().map(|f| f.category.as_str()).filter(|s| !s.is_empty()).collect();
-                        for category in kinds {
-                            ui.selectable_value(&mut self.category, category.to_owned(), category);
-                        }
-                    })
-                    .response
-                    .accessible_name(tl!("All categories"));
-                let count = crate::i18n::tn(self.families.len() as u64, "{n} font", "{n} fonts");
-                ui.label(RichText::new(count).small().color(t.muted));
+                let active = usize::from(self.variable_only)
+                    + [&self.source, &self.script, &self.language, &self.query].iter().filter(|v| !v.is_empty()).count();
+                crate::filter_panel::button(ui, active, |ui| self.filter_panel(ui, settings));
+                let kinds: BTreeSet<_> = self.families.iter().map(|f| f.category.clone()).filter(|s| !s.is_empty()).collect();
+                let all = tl!("All categories");
+                crate::bar::dropdown(ui, "font-category", all, all, &mut self.category, kinds.iter().map(String::as_str));
+                let count = if shown.len() == self.families.len() {
+                    crate::i18n::tn(self.families.len() as u64, "{n} font", "{n} fonts")
+                } else {
+                    let (matched, total) = (shown.len().to_string(), self.families.len().to_string());
+                    crate::i18n::fmt(tl!("{matched} of {total} fonts"), &[("matched", &matched), ("total", &total)])
+                };
+                crate::bar::count(ui, &count);
             });
         });
-        ui.add_space(10.0);
+        self.shown = shown;
+    }
+
+    /// The page under its toolbar: the preview bar, the filter chips, then the cards or the list.
+    /// The page shell owns the scrolling.
+    pub fn body(&mut self, ui: &mut Ui, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>, settings: &mut FontSettings) {
+        let shown = self.shown.clone();
         font_preview_bar(ui, settings);
-        let t = Tokens::get(ui.ctx());
         if let Some(message) = &self.message {
             let response = ui.label(message);
             ui.ctx().accesskit_node_builder(response.id, |node| node.set_live(egui::accesskit::Live::Polite));
         }
-        let needle = self.query.trim().to_lowercase();
-        let mut shown: Vec<_> =
-            self.families.iter().enumerate().filter(|(_, family)| self.matches(family, settings, &needle)).map(|(i, _)| i).collect();
-        match self.sort {
-            FontOrder::Catalog => {}
-            FontOrder::Name => shown.sort_by_cached_key(|i| self.families[*i].family.to_lowercase()),
-            FontOrder::Styles => shown.sort_by_key(|i| std::cmp::Reverse(self.families[*i].styles_count)),
-        }
         let filtered = self.variable_only || [&self.source, &self.category, &self.script, &self.language, &self.query].iter().any(|s| !s.is_empty());
         if filtered {
             ui.horizontal_wrapped(|ui| {
+                use crate::page_parts::chip;
                 for value in [&mut self.category, &mut self.script, &mut self.language, &mut self.source, &mut self.query] {
-                    if !value.is_empty() && ui.button(format!("{value} ×")).clicked() {
+                    if !value.is_empty() && chip(ui, value) {
                         value.clear();
                     }
                 }
-                if self.variable_only && ui.button(format!("{} ×", tl!("Variable fonts"))).clicked() {
+                if self.variable_only && chip(ui, tl!("Variable fonts")) {
                     self.variable_only = false;
                 }
-                if ui.link(tl!("Reset filters")).clicked() {
+                if crate::page_parts::clear_all(ui) {
                     self.reset_filters();
                 }
-                ui.small(format!("{} / {}", shown.len(), self.families.len()));
             });
         }
         if shown.is_empty() {
-            ui.label(tl!("No fonts found"));
+            crate::page_parts::empty(ui, tl!("No fonts found"));
             return;
         }
-        let columns = ((ui.available_width() + CARD_GAP) / (MIN_CARD_WIDTH + CARD_GAP)).floor().clamp(1.0, 6.0) as usize;
-        let width = (ui.available_width() - (columns - 1) as f32 * CARD_GAP) / columns as f32;
-        let sample = if settings.sample.trim().is_empty() { preset_sample(&settings.preset) } else { &settings.sample };
-        ui.add_space(18.0);
-        ui.spacing_mut().item_spacing.y = CARD_GAP;
-        egui::ScrollArea::vertical().id_salt("font-library").show_rows(ui, CARD_HEIGHT, shown.len().div_ceil(columns), |ui, range| {
-            for row in range {
-                let Some(items) = shown.get(row * columns..((row + 1) * columns).min(shown.len())) else {
-                    continue;
-                };
-                let (area, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), CARD_HEIGHT), egui::Sense::hover());
-                for (column, i) in items.iter().enumerate() {
-                    let Some(item) = self.families.get(*i).cloned() else {
-                        continue;
-                    };
-                    let family = self.typeface(ui, catalog, &item);
-                    let rect =
-                        egui::Rect::from_min_size(area.min + egui::vec2((width + CARD_GAP) * column as f32, 0.0), egui::vec2(width, CARD_HEIGHT));
-                    ui.painter().rect(rect, egui::CornerRadius::ZERO, t.surface, t.hairline(), egui::StrokeKind::Inside);
-                    let mut card =
-                        ui.new_child(egui::UiBuilder::new().id_salt(("font-preview", &item.family, &item.source)).max_rect(rect.shrink(20.0)));
-                    let preview = egui::Rect::from_min_max(rect.min + egui::vec2(18.0, 18.0), rect.right_top() + egui::vec2(-54.0, 90.0));
-                    let mut specimen =
-                        egui::text::LayoutJob::simple(sample.to_owned(), egui::FontId::new(settings.size as f32, family), t.ink, preview.width());
-                    specimen.wrap.max_rows = 2;
-                    card.scope_builder(egui::UiBuilder::new().max_rect(preview), |ui| {
-                        ui.set_clip_rect(ui.clip_rect().intersect(preview));
-                        ui.add(egui::Label::new(specimen).wrap()).on_hover_text(sample);
-                    });
-                    let active = settings.favourites.contains(&item.family);
-                    if let Some(star) = crate::icons::glyph("star") {
-                        let button = egui::Button::image(egui::Image::new(star).fit_to_exact_size(egui::Vec2::splat(18.0)).tint(if active {
-                            t.accent_ink
-                        } else {
-                            t.muted
-                        }))
-                        .selected(active);
-                        let response = card
-                            .put(egui::Rect::from_min_size(rect.right_top() + egui::vec2(-45.0, 11.0), egui::Vec2::splat(32.0)), button)
-                            .accessible_name(format!("{} · {}", tl!("Favourites"), item.family));
-                        if response.clicked() {
-                            if active {
-                                settings.favourites.remove(&item.family);
-                            } else {
-                                settings.favourites.insert(item.family.clone());
-                            }
-                        }
-                    }
-                    let inner = rect.shrink(20.0);
-                    card.painter().rect_filled(
-                        egui::Rect::from_min_size(inner.left_top() + egui::vec2(0.0, 72.0), egui::vec2(inner.width(), 1.0)),
-                        0.0,
-                        t.table_divider,
-                    );
-                    let metadata = egui::Rect::from_min_max(rect.left_top() + egui::vec2(18.0, 104.0), rect.right_bottom() - egui::vec2(116.0, 10.0));
-                    card.scope_builder(egui::UiBuilder::new().max_rect(metadata), |ui| {
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        ui.add(egui::Label::new(RichText::new(&item.family).strong()).truncate());
-                        let styles = crate::i18n::fmt(tl!("{count} styles"), &[("count", &item.styles_count.to_string())]);
-                        let mut details = Vec::with_capacity(4);
-                        if !item.category.is_empty() {
-                            details.push(item.category.as_str());
-                        }
-                        details.push(&styles);
-                        if item.variable {
-                            details.push(tl!("Variable"));
-                        }
-                        details.push(&item.source);
-                        let info = details.join(" · ");
-                        ui.add(egui::Label::new(RichText::new(&info).small().color(t.muted)).truncate()).on_hover_text(info);
-                    });
-                    let action = egui::Rect::from_min_size(rect.right_bottom() - egui::vec2(110.0, 46.0), egui::vec2(92.0, 32.0));
-                    card.scope_builder(egui::UiBuilder::new().max_rect(action).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
-                        if item.installed {
-                            ui.small(tl!("Installed"));
-                        } else if self.job.as_ref().is_some_and(|(name, _)| name == &item.family) {
-                            ui.spinner();
-                        } else if ui
-                            .add_enabled(
-                                self.job.is_none() && self.index.is_some() && store.downloads_allowed(),
-                                egui::Button::new(tl!("Install")).min_size(action.size()),
-                            )
-                            .clicked()
-                        {
-                            self.start(&item, store, ui.ctx());
-                        }
-                    });
-                }
-            }
-        });
+        // Owned: the views below also change `settings` (the favourites).
+        let sample = if settings.sample.trim().is_empty() { preset_sample(&settings.preset) } else { &settings.sample }.to_owned();
+        let sample = sample.as_str();
+        if self.list {
+            ui.add_space(18.0);
+            crate::perf::span("fonts.list", || self.list(ui, catalog, store, settings, &shown, sample));
+            return;
+        }
+        crate::perf::span("fonts.cards", || self.cards(ui, catalog, store, settings, &shown, sample));
     }
 }
 
