@@ -62,13 +62,20 @@ impl LauncherUi {
         // Without the gateway, or without the flag, there is nothing to turn on; a switch already
         // on can go off.
         let switch = agents.enabled || agents.flag_on && agents.gateway_found;
+        // Turning agents off without the flag takes the switch away while it has keyboard focus.
+        // When a client entry is left the page stays, so focus goes to that client's Remove.
+        let switch_focus = egui::Id::unique("agents-switch-had-focus");
+        let mut focus_remove = !switch && ui.data_mut(|d| d.remove_temp::<bool>(switch_focus)).unwrap_or(false);
         if switch {
             rows_card(ui, |ui| {
                 let mut on = agents.enabled;
                 let helper = tl!(
                     "While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no MCP client can reach them, and the entries added here are removed."
                 );
-                if switch_row(ui, &mut on, tl!("Allow MCP connections to Craft apps"), helper).changed() {
+                let response = switch_row(ui, &mut on, tl!("Allow MCP connections to Craft apps"), helper);
+                let focused = response.has_focus();
+                ui.data_mut(|d| d.insert_temp(switch_focus, focused));
+                if response.changed() {
                     self.act_command(Command::McpSetAgents { enabled: on });
                 }
             });
@@ -91,7 +98,7 @@ impl LauncherUi {
                 let mut found = false;
                 for client in agents.clients.iter().filter(|c| c.added || c.installed && !left_only) {
                     found = true;
-                    self.client_row(ui, client, agents.gateway_found && !left_only);
+                    self.client_row(ui, client, agents.gateway_found && !left_only, std::mem::take(&mut focus_remove) && client.added);
                 }
                 if !found {
                     ui.add_space(18.0);
@@ -127,7 +134,8 @@ impl LauncherUi {
 
     /// One MCP client: its logo, name and state, and Add or Remove at the right. Add is offered
     /// only for a client that is installed, while the gateway is there to add.
-    fn client_row(&mut self, ui: &mut Ui, c: &McpClientState, can_add: bool) {
+    /// `take_focus` moves keyboard focus to its button.
+    fn client_row(&mut self, ui: &mut Ui, c: &McpClientState, can_add: bool, take_focus: bool) {
         let t = Tokens::get(ui.ctx());
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), crate::settings_dialog::scaled(ui, CLIENT_ROW_H)), egui::Sense::hover());
         let mut line = ui.new_child(egui::UiBuilder::new().id_salt(&c.name).max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
@@ -148,7 +156,11 @@ impl LauncherUi {
             }
             let label = if c.added { tl!("Remove") } else { tl!("Add") };
             // The hover names the client, so two "Add" buttons are not the same control.
-            if widgets::button(ui, label, Kind::Secondary, 132.0).on_hover_text(&c.name).clicked() {
+            let button = widgets::button(ui, label, Kind::Secondary, 132.0).on_hover_text(&c.name);
+            if take_focus {
+                button.request_focus();
+            }
+            if button.clicked() {
                 self.act_command(Command::McpSetClient { client: c.client, added: !c.added });
                 if c.added {
                     if self.mcp_restart_offer == Some(c.client) {

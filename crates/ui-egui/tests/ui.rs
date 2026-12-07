@@ -64,9 +64,10 @@ impl Backend for Fake {
         if let Command::FetchScreenshots { app } = &command {
             self.asked.push(app.clone());
         }
-        // As the backend answers without the `AI-MCP` flag: agents are off and nothing is left.
+        // As the backend answers without the `AI-MCP` flag: agents are off and, unless the test
+        // set `MCP_OFF` to say otherwise, nothing is left.
         if let Command::McpSetAgents { enabled: false } = &command {
-            self.events.push(Event::Mcp { agents: Default::default() });
+            self.events.push(Event::Mcp { agents: MCP_OFF.with(|off| off.borrow().clone()).unwrap_or_default() });
         }
         self.sent.borrow_mut().push(command);
     }
@@ -277,6 +278,11 @@ fn harness_with_discord(discord_url: Option<&'static str>) -> (Harness<'static, 
         None,
         discord_url,
     )
+}
+
+thread_local! {
+    /// What this test's backend reports after agents are turned off; `None` is "nothing is left".
+    static MCP_OFF: RefCell<Option<artcraft_launcher_core::protocol::McpAgents>> = const { RefCell::new(None) };
 }
 
 thread_local! {
@@ -6396,6 +6402,26 @@ fn turning_agents_off_without_the_flag_moves_focus_to_the_category_shown_instead
     assert!(h.query_by_label("MCP connections").is_none(), "the page is gone");
     let general = h.get_all_by_role_and_label(egui::accesskit::Role::Button, "General").find(|node| node.rect().top() > 62.0).unwrap();
     assert!(general.accesskit_node().is_focused(), "focus is on the category that is shown now");
+}
+
+/// Turning agents off without the flag can leave a client entry: the page stays, the switch that
+/// had keyboard focus goes, and focus moves to that client's Remove.
+#[test]
+fn turning_agents_off_with_an_entry_left_moves_focus_to_its_remove_button() {
+    use artcraft_launcher_core::protocol::{McpAgents, McpClient, McpClientState};
+    let clients = vec![McpClientState { client: McpClient::Cursor, name: "Cursor".into(), installed: true, added: true, restartable: false }];
+    MCP_OFF.with(|off| *off.borrow_mut() = Some(McpAgents { gateway_found: true, clients: clients.clone(), ..Default::default() }));
+    let mut evs = events();
+    evs.push(Event::Mcp { agents: McpAgents { flag_on: true, gateway_found: true, enabled: true, clients, ..Default::default() } });
+    let (mut h, _sent) = harness_with(evs, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+    h.run_steps(6);
+    open_settings_category(&mut h, "MCP connections");
+    h.get_by_label("Allow MCP connections to Craft apps").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Space);
+    h.run_steps(4);
+    assert!(h.query_by_label("Allow MCP connections to Craft apps").is_none(), "the switch is gone");
+    assert!(h.get_by_label("Remove").accesskit_node().is_focused(), "focus is on the control that is left");
 }
 
 /// Adding Claude Desktop says why it must restart and offers to do it; the button sends the
