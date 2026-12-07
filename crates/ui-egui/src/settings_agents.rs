@@ -65,7 +65,10 @@ impl LauncherUi {
                 self.act_command(Command::McpSetAgents { enabled: on });
             }
         });
-        if !agents.enabled {
+        // Turning agents off removes every entry added here, but one can be left when its client's
+        // configuration could not be written. Such a client stays listed, with Remove alone.
+        let left_only = !agents.enabled;
+        if left_only && !agents.clients.iter().any(|c| c.added) {
             return;
         }
         ui.add_space(24.0);
@@ -81,9 +84,9 @@ impl LauncherUi {
             let list_height = crate::settings_dialog::scaled(ui, CLIENTS_SHOWN * CLIENT_ROW_H);
             card_scroll(ui, "agent-apps", list_height, |ui| {
                 let mut found = false;
-                for client in agents.clients.iter().filter(|c| c.installed || c.added) {
+                for client in agents.clients.iter().filter(|c| c.added || c.installed && !left_only) {
                     found = true;
-                    self.client_row(ui, client, agents.gateway_found);
+                    self.client_row(ui, client, agents.gateway_found && !left_only);
                 }
                 if !found {
                     ui.add_space(18.0);
@@ -109,6 +112,9 @@ impl LauncherUi {
                 });
             }
         });
+        if left_only {
+            return;
+        }
         self.agent_access_row(ui);
         self.agent_access_modal(ui.ctx());
         ui.add_space(14.0);

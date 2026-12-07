@@ -505,18 +505,21 @@ pub fn flag_on() -> bool {
     flag_on_in(&craft_flags::load())
 }
 
-/// Whether the launcher offers AI agents: the flag is on, or agents are already on in `dir`.
+/// Whether the launcher offers AI agents: the flag is on, agents are already on in `dir`, or one
+/// of the client configurations in `configs` still holds the entry this module added.
 ///
 /// A person who turned agents on while the page was shown to everyone has an app list and client
 /// entries on disk. Hiding the page from them would leave that access in place with no way to
 /// take it away, and would stop the list following the installed apps. So for them the page
-/// stays, and works as before, until they turn agents off; after that it needs the flag.
-pub(crate) fn available_in(flags: &craft_flags::Flags, dir: Option<&Path>) -> bool {
-    flag_on_in(flags) || dir.is_some_and(enabled)
+/// stays, and works as before, until agents are off and no entry is left (turning agents off can
+/// fail to remove one); after that it needs the flag.
+pub(crate) fn available_in(flags: &craft_flags::Flags, dir: Option<&Path>, configs: &[PathBuf]) -> bool {
+    flag_on_in(flags) || dir.is_some_and(|d| enabled(d) || configs.iter().any(|config| registered(config, &gateway_copy(d))))
 }
 
 fn available(dir: Option<&Path>) -> bool {
-    available_in(&craft_flags::load(), dir)
+    let configs: Vec<PathBuf> = CLIENTS.iter().filter_map(|c| client_paths(*c)).map(|(config, _)| config).collect();
+    available_in(&craft_flags::load(), dir, &configs)
 }
 
 const NO_FLAG: &str = "the AI-MCP feature flag is off (ArtCraft/flags.toml or CRAFT_FLAGS)";
