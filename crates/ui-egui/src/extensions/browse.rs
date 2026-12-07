@@ -77,19 +77,19 @@ fn tile(ui: &mut Ui, t: &Tokens, width: f32, salt: (&str, &str), picture: Pictur
 }
 
 /// A tile for a Craft app that listings work with.
-pub(super) struct AppTile<'a> {
+struct AppTile<'a> {
     id: &'static str,
-    pub(super) name: &'static str,
+    name: &'static str,
     /// The app's name as a listing in sight writes it: what the app filter is set to, so that it
     /// is one of the choices the Filters popover offers.
     listed: &'a str,
-    pub(super) count: usize,
+    count: usize,
 }
 
 /// The Craft apps the `visible` listings work with, in order of name, each with how many of
 /// `items` work with it. An app is one tile however a listing writes its name, and is matched as
 /// the results filter matches it, so a tile's count is what pressing it shows.
-pub(super) fn app_tiles<'a>(items: &[Listing], visible: &[&'a Listing]) -> Vec<AppTile<'a>> {
+fn app_tiles<'a>(items: &[Listing], visible: &[&'a Listing]) -> Vec<AppTile<'a>> {
     let mut tiles: Vec<_> = artcraft_launcher_core::SUITE
         .iter()
         .filter_map(|app| {

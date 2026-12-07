@@ -121,6 +121,23 @@ fn thumbnails_are_asked_for_once_from_craft_ing_only_and_only_a_picture_that_dec
 }
 
 #[test]
+fn a_picture_still_being_decoded_gives_way_to_the_icon_until_it_is_ready() {
+    let backend = Pictures::answering(PNG);
+    let mut thumbs = Thumbs::default();
+    let ctx = context();
+    let listings = [hosted()];
+    // One frame asks; the backend here answers at once, and the next frame takes the answer.
+    thumbs.sync(&ctx, &backend, &listings);
+    thumbs.sync(&ctx, &backend, &listings);
+    // The first look at a picture starts its decoding on the loader's own thread, so the answer
+    // to that look is always "not yet". The listing is no app of the launcher's, so it has no
+    // other picture.
+    assert!(thumbs.picture(&ctx, &listings[0]).is_none(), "a picture not yet decoded is not drawn: the icon stands in");
+    assert!(drawn(&mut thumbs, &ctx, &backend, &listings, &listings[0]));
+    assert!(thumbs.picture(&ctx, &listings[0]).is_some(), "once decoded, the picture is drawn");
+}
+
+#[test]
 fn a_listing_that_leaves_the_window_gives_up_its_picture() {
     let backend = Pictures::answering(PNG);
     let mut thumbs = Thumbs::default();

@@ -392,16 +392,29 @@ fn the_details_dialog_fits_a_small_window_and_keeps_its_footer_in_sight() {
 }
 
 #[test]
-fn a_craft_app_has_one_tile_however_listings_spell_its_name() {
+fn a_craft_app_has_one_tile_however_listings_spell_its_name_and_it_shows_them_all() {
     let app = &artcraft_launcher_core::SUITE[0];
     let works_with = |name: &str, host: String| {
-        let mut listing = listing(name, name);
+        let mut listing = listing(name, &name.to_lowercase());
         listing.compatibility = vec![artcraft_launcher_core::extensions::Compatibility { host }];
         listing
     };
-    let items = [works_with("a", app.name.to_owned()), works_with("b", app.name.to_lowercase()), works_with("c", "Another host".into())];
-    assert_ne!(app.name, app.name.to_lowercase(), "the two listings spell the app's name differently");
-    let visible: Vec<&Listing> = items.iter().collect();
-    let tiles: Vec<_> = browse::app_tiles(&items, &visible).iter().map(|tile| (tile.name, tile.count)).collect();
-    assert_eq!(tiles, [(app.name, 2)], "one tile, counting both listings");
+    let (lower, upper) = (app.name.to_lowercase(), app.name.to_uppercase());
+    assert!(lower != upper && lower != app.name && upper != app.name, "no listing spells the app's name as the launcher does");
+    let items = vec![works_with("Alder", lower), works_with("Birch", upper), works_with("Cedar", "Another host".into())];
+    let mut extensions = Extensions::default();
+    extensions.fixture(CatalogPage { items, next_offset: None, total: Some(3) }, Vec::new());
+    let mut harness = egui_kittest::Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(1440.0, 900.0))
+        .allow_missing_glyphs()
+        .build_ui_state(page, extensions);
+    harness.run_steps(3);
+    // `get_by` takes exactly one match: the app has one tile, under the launcher's name for it.
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, app.name).click();
+    harness.run_steps(3);
+    for name in ["Alder", "Birch"] {
+        assert!(harness.query_by_label(name).is_some(), "{name} works with the app, however it spells the name");
+    }
+    assert!(harness.query_by_label("Cedar").is_none(), "a listing for another host is not listed");
 }
