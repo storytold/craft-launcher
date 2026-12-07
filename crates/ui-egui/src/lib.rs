@@ -36,6 +36,7 @@ mod details_manage;
 mod details_wide;
 mod dialogs;
 mod extensions;
+mod filter_panel;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod font_grid;
 #[cfg(not(target_arch = "wasm32"))]
@@ -54,6 +55,7 @@ mod nightly;
 mod nightly_sort;
 mod notes;
 mod notes_inline;
+mod page_parts;
 pub mod perf;
 pub mod settings;
 mod settings_advanced;

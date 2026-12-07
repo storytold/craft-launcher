@@ -1,5 +1,5 @@
-//! The look every table shares, starting with the Apps table: one frame, one heading row and
-//! one divider. A page lays out its own columns and cells and
+//! The look every table shares (the Apps table, the Fonts list, the Extensions list): one frame,
+//! one heading row, one divider and one row hover. A page lays out its own columns and cells and
 //! takes these parts from here, so the tables read as one; a new shared part of a table goes
 //! here, not into one page.
 //!
@@ -44,4 +44,14 @@ pub(crate) fn heading(ui: &mut Ui, label: &str) -> egui::Response {
 /// The divider under a row: 1 px across `x`, its lower edge at `bottom`.
 pub(crate) fn rule(ui: &Ui, x: impl Into<Rangef>, bottom: f32) {
     crate::boxes::rule_at(ui, x, bottom);
+}
+
+/// The fill of the row under the pointer.
+// The web build has no Fonts page, the only caller so far.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn row_hover(ui: &Ui, rect: Rect) {
+    if ui.rect_contains_pointer(rect) {
+        let t = Tokens::get(ui.ctx());
+        ui.painter().rect_filled(rect, 0.0, t.table_row_hover);
+    }
 }

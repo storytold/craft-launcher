@@ -419,10 +419,10 @@ fn update_check_due(last: Option<i64>, now: i64, every: i64) -> bool {
 /// Where a catalogue page is drawn: the whole panel under the header (`room`), the centred
 /// column its content keeps to (`rail`), and whether the header already holds the search field.
 #[derive(Clone, Copy)]
-struct PagePlace {
-    room: egui::Rect,
-    rail: egui::Rect,
-    header_has_search: bool,
+pub(crate) struct PagePlace {
+    pub(crate) room: egui::Rect,
+    pub(crate) rail: egui::Rect,
+    pub(crate) header_has_search: bool,
 }
 
 impl LauncherUi {
@@ -593,11 +593,17 @@ impl LauncherUi {
                     Category::Advanced
                 };
             }
-            "/fonts?view=grid" => self.set_page(Page::Fonts),
+            "/fonts?view=grid" | "/fonts?view=list" => {
+                self.set_page(Page::Fonts);
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    self.fonts.grid.list = route.ends_with("view=list");
+                }
+            }
             "/extensions/discover" | "/extensions/installed" => {
                 self.flags.extensions = true;
                 self.set_page(Page::Extensions);
-                self.extensions.installed_only = route.ends_with("installed");
+                self.extensions.tab = if route.ends_with("installed") { crate::extensions::Tab::Installed } else { crate::extensions::Tab::Discover };
             }
             _ => return Err(format!("Unknown preview route {route}")),
         }
@@ -1419,6 +1425,19 @@ impl LauncherUi {
                 self.nightly_shell(ui, room, rail, header_has_search);
                 return;
             }
+            // Extensions shares the Apps page's shell: one scroll area, toolbar place and Back to top.
+            if !settings_page && self.page == Page::Extensions && self.flags.extensions {
+                #[cfg(not(target_arch = "wasm32"))]
+                self.fonts.hidden();
+                self.extensions_shell(ui, room, rail, header_has_search);
+                return;
+            }
+            // So does Fonts (`fonts.rs`).
+            #[cfg(not(target_arch = "wasm32"))]
+            if !settings_page && self.page == Page::Fonts {
+                self.fonts_shell(ui, PagePlace { room, rail, header_has_search });
+                return;
+            }
             ui.scope_builder(egui::UiBuilder::new().max_rect(rail), |ui| {
                 if settings_page {
                     ui.add_space(20.0);
@@ -1441,21 +1460,8 @@ impl LauncherUi {
                     egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top, bottom: 0 }).show(ui, |ui| self.toolbar(ui));
                 }
                 #[cfg(not(target_arch = "wasm32"))]
-                if self.page == Page::Fonts {
-                    let top = if header_has_search { 24 } else { 12 };
-                    egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top, bottom: 0 }).show(ui, |ui| {
-                        let language = drawable_lang(&self.settings.language, self.cjk_font).code();
-                        self.fonts.ui(ui, &self.framework.host, &mut self.settings.fonts, language);
-                    });
-                    return;
-                }
-                #[cfg(not(target_arch = "wasm32"))]
                 self.fonts.hidden();
                 ui.add_space(if library_page { if header_has_search { 24.0 } else { 12.0 } } else { 18.0 });
-                // Apps left above and Fonts returned. Respect the feature flag here too.
-                if self.page == Page::Extensions && self.flags.extensions {
-                    self.extensions.show(ui, self.backend.as_ref());
-                }
             });
         });
         // Draw the popup over the page but let any modal that opened this frame take precedence.
@@ -1476,7 +1482,6 @@ impl LauncherUi {
 
     /// The Craft App Suite as cards or a table, below the toolbar.
     fn apps_page(&mut self, ui: &mut egui::Ui, room: egui::Rect, rail: egui::Rect, header_has_search: bool) {
-        let tokens = Tokens::get(ui.ctx());
         let ids = self.visible_ids();
         self.cards_on_screen.clone_from(&ids);
         // The table is wider than a narrow window: let it scroll sideways too.
@@ -1485,16 +1490,32 @@ impl LauncherUi {
             ViewMode::Table => egui::ScrollArea::both(),
         };
         let place = PagePlace { room, rail, header_has_search };
-        self.scrolling_page(ui, place, scroll, "apps-page", Self::toolbar, |this, ui| this.apps_page_body(ui, &ids, &tokens));
+        self.scrolling_page(ui, place, scroll, "apps-page", Self::toolbar, |this, ui| this.apps_page_body(ui, &ids));
     }
 
     /// The Nightly channel's page, in the same shell as the Apps page.
     fn nightly_shell(&mut self, ui: &mut egui::Ui, room: egui::Rect, rail: egui::Rect, header_has_search: bool) {
         let place = PagePlace { room, rail, header_has_search };
-        self.scrolling_page(ui, place, egui::ScrollArea::vertical(), "pre-release-apps", Self::nightly_toolbar, Self::nightly_page_body);
+        let toolbar: fn(&mut Self, &mut egui::Ui) = |this, ui| this.nightly_toolbar(ui);
+        self.scrolling_page(ui, place, egui::ScrollArea::vertical(), "pre-release-apps", toolbar, |this, ui| this.nightly_page_body(ui));
     }
 
-    /// The shell every catalogue page shares (Apps and Nightly), so the pages behave the same
+    /// The Extensions page, in the same shell as the Apps page.
+    fn extensions_shell(&mut self, ui: &mut egui::Ui, room: egui::Rect, rail: egui::Rect, header_has_search: bool) {
+        let place = PagePlace { room, rail, header_has_search };
+        let toolbar: fn(&mut Self, &mut egui::Ui) = |this, ui| this.extensions_toolbar(ui);
+        self.scrolling_page(ui, place, egui::ScrollArea::vertical(), "extensions-page", toolbar, |this, ui| this.extensions_body(ui));
+    }
+
+    pub(crate) fn extensions_toolbar(&mut self, ui: &mut egui::Ui) {
+        self.extensions.toolbar(ui);
+    }
+
+    pub(crate) fn extensions_body(&mut self, ui: &mut egui::Ui) {
+        self.extensions.body(ui, self.backend.as_ref());
+    }
+
+    /// The shell every catalogue page shares (Apps, Nightly, Fonts and Extensions), so the pages behave the same
     /// (Jeremy, 05/12): one place owns scrolling, the search, the toolbar's place and Back to top.
     /// A new page-level behaviour goes here, not into one page.
     ///
@@ -1504,7 +1525,7 @@ impl LauncherUi {
     /// things in that area and scroll away with the content: pinned over it they cut each row off
     /// mid-card. Once the toolbar has scrolled out of sight, a Back to top icon appears at the
     /// bottom right of the rail to bring it back. `key` names the scroll area.
-    fn scrolling_page(
+    pub(crate) fn scrolling_page(
         &mut self,
         ui: &mut egui::Ui,
         place: PagePlace,
@@ -1557,14 +1578,11 @@ impl LauncherUi {
     }
 
     /// The cards or the table, and what ends a pin drag, inside the page's scroll area.
-    fn apps_page_body(&mut self, ui: &mut egui::Ui, ids: &[&'static str], tokens: &Tokens) {
+    fn apps_page_body(&mut self, ui: &mut egui::Ui, ids: &[&'static str]) {
         // Escape must run even when search/filter leaves no rows (grid/table skipped).
         self.clear_pin_drag_on_escape(ui);
         if ids.is_empty() {
-            ui.add_space(40.0);
-            ui.vertical_centered(|ui| {
-                crate::widgets::hud(ui, tl!("No apps match"), tokens.muted);
-            });
+            crate::page_parts::empty(ui, tl!("No apps match"));
         } else {
             match self.settings.view {
                 ViewMode::Grid => self.grid(ui, ids),
@@ -1626,12 +1644,6 @@ impl LauncherUi {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn use_font_options(&mut self, options: craft_font_manager::Options) {
         self.fonts = crate::fonts::FontsTab::with_options(options);
-    }
-
-    /// The Fonts page's panel, once the page has shown.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn fonts_panel(&self) -> Option<&craft_font_manager::FontsPanel> {
-        self.fonts.panel()
     }
 
     /// Whether Settings is downloading the font sources' indexes again (tests wait for it).

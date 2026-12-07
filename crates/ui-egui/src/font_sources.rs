@@ -58,10 +58,11 @@ impl FontsTab {
     fn sources_changed(&mut self) {
         self.sources.index = None;
         self.grid.reload_index();
-        self.reload_panel_index();
     }
 
-    fn poll_sources(&mut self) {
+    /// Takes up a finished download of the sources. The Fonts page calls it too, so a download
+    /// started in Settings reloads the grid after Settings has closed.
+    pub(super) fn poll_sources(&mut self) {
         let Some(job) = &self.sources.job else { return };
         match job.try_recv() {
             Ok(Ok(_)) => {

@@ -656,7 +656,7 @@ impl LauncherUi {
             .align(egui::RectAlign::BOTTOM_START)
             .width(field.rect.width())
             .gap(4.0)
-            .frame(egui::Frame::new().fill(Tokens::get(ui.ctx()).surface).stroke(Tokens::get(ui.ctx()).hairline()).inner_margin(8))
+            .frame(crate::boxes::surface(&Tokens::get(ui.ctx())).inner_margin(8))
             .accessible_name(tl!("Search apps"))
             .show(|ui| {
                 ui.set_min_width((field.rect.width() - 16.0).max(80.0));
@@ -847,11 +847,10 @@ impl LauncherUi {
             Some(Hit::Font(name)) => {
                 self.set_page(Page::Fonts);
                 self.fonts.grid.query = name;
-                self.fonts.grid.full_library = false;
             }
             Some(Hit::Extension(name)) if self.flags.extensions => {
                 self.set_page(Page::Extensions);
-                self.extensions.installed_only = false;
+                self.extensions.tab = crate::extensions::Tab::Discover;
                 self.extensions.filter = name;
             }
             Some(Hit::Extension(_)) | None => {}
