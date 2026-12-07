@@ -33,6 +33,33 @@ fn the_app_list_has_every_app_with_a_cli_started_as_plain_mcp() {
     assert_eq!(v["version"], 1);
 }
 
+/// The list agents read leaves out an app that is not allowed, but discovery must still find
+/// what was written for it: a Flatpak app's last known CLI is read back from there.
+#[test]
+fn an_app_left_out_of_the_list_is_still_remembered_as_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let cli = |name: &str| dir.path().join(name);
+    std::fs::write(cli("photocraft-cli.exe"), []).unwrap();
+    std::fs::write(cli("vectorcraft-cli.exe"), []).unwrap();
+    let services: Vec<_> = ["photocraft", "vectorcraft"].into_iter().filter_map(|id| native_entry(app(id), cli(id).to_str().unwrap())).collect();
+    let list = dir.path().join("list");
+    let only_vectorcraft = crate::agents_access::Access::new(false, vec!["vectorcraft".into()]);
+    write_allowed(&list, &only_vectorcraft, &services).unwrap();
+    let (listed, _) = craft_ai_agents::load(&list).unwrap().unwrap();
+    assert!(listed.iter().all(|entry| entry.id != "photocraft"), "an app left out is not in the list agents read: {listed:?}");
+    let ids = |apps: Vec<AppEntry>| apps.into_iter().map(|entry| entry.id).collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(ids(found_before(&list)), ids(services.clone()), "every app found is remembered");
+    // A folder written before the launcher kept this: the list is all there is.
+    let older = dir.path().join("older");
+    write_apps(&older, &services).unwrap();
+    assert_eq!(ids(found_before(&older)), ids(services.clone()));
+    // The found apps could not be written while the list was: what the list names is still known.
+    let stale = dir.path().join("stale");
+    write_allowed(&stale, &only_vectorcraft, &services[1..]).unwrap();
+    write_apps(&stale, &services).unwrap();
+    assert_eq!(ids(found_before(&stale)), ids(services));
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn flatpak_apps_use_the_bundled_cli_in_the_detected_installation() {
@@ -67,10 +94,10 @@ fi
         installation: Some("extra".into()),
     };
     let probe = |cmd| crate::process::run_command(cmd, "flatpak", std::time::Duration::from_secs(3));
-    assert!(flatpak_entry(app, &installed, flatpak.clone(), Vec::new(), None, probe).is_none(), "a GUI-only package is left out");
+    assert!(flatpak_entry(app, &installed, flatpak.clone(), Vec::new(), &[], probe).is_none(), "a GUI-only package is left out");
 
     std::fs::write(bin.join("photocraft-cli"), []).unwrap();
-    let entry = flatpak_entry(app, &installed, flatpak.clone(), Vec::new(), None, probe).unwrap();
+    let entry = flatpak_entry(app, &installed, flatpak.clone(), Vec::new(), &[], probe).unwrap();
     let list = dir.path().join("list");
     write_apps(&list, &[entry]).unwrap();
     let (apps, skipped) = craft_ai_agents::load(&list).unwrap().unwrap();
@@ -82,15 +109,21 @@ fi
 
     let fail = |_| Err("flatpak timed out".into());
     let current_args = vec!["--env=CRAFT_FLAGS=AI-MCP,AI-MODELS".into()];
-    let retried = flatpak_entry(app, &installed, flatpak.clone(), current_args.clone(), Some(entry), fail).unwrap();
+    let retried = flatpak_entry(app, &installed, flatpak.clone(), current_args.clone(), &[entry], fail).unwrap();
     assert_eq!(retried.args[..3], entry.args[..3]);
     assert_eq!(retried.args[3..4], current_args);
     assert_eq!(retried.args[4..], entry.args[3..]);
 
     let other_installation = Installed { installation: Some("user".into()), ..installed.clone() };
-    assert!(flatpak_entry(app, &other_installation, flatpak.clone(), Vec::new(), Some(entry), fail).is_none());
+    assert!(flatpak_entry(app, &other_installation, flatpak.clone(), Vec::new(), &[entry], fail).is_none());
+    // Two remembered entries for the app, the first from another installation: the one that
+    // matches today's installation is used, wherever it stands.
+    let mut elsewhere = entry.clone();
+    elsewhere.args[1] = "--installation=elsewhere".into();
+    let matched = flatpak_entry(app, &installed, flatpak.clone(), Vec::new(), &[&elsewhere, entry], fail).unwrap();
+    assert_eq!(matched.args, entry.args);
     std::fs::remove_file(bin.join("photocraft-cli")).unwrap();
-    assert!(flatpak_entry(app, &installed, flatpak, Vec::new(), Some(entry), probe).is_none(), "a successful probe proves the CLI is gone");
+    assert!(flatpak_entry(app, &installed, flatpak, Vec::new(), &[entry], probe).is_none(), "a successful probe proves the CLI is gone");
 }
 
 #[cfg(target_os = "linux")]
@@ -400,4 +433,19 @@ fn a_gateway_of_the_same_size_but_other_bytes_replaces_the_copy() {
     drop(old);
     install_gateway(&src, dir.path()).unwrap();
     assert_eq!(std::fs::read(&copy).unwrap(), b"bbbb");
+}
+
+#[test]
+fn ai_agents_are_on_by_default_and_respect_explicit_opt_out() {
+    let default_flags = craft_flags::Flags::from_parts(None, None);
+    assert!(flag_on_in(&default_flags), "AI agents stay visible on Stable without flags.toml (#1654)");
+
+    let file_off = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = false\n"), None);
+    assert!(!flag_on_in(&file_off), "explicit AI-MCP = false hides AI agents");
+
+    let env_off = craft_flags::Flags::from_parts(None, Some("-AI-MCP"));
+    assert!(!flag_on_in(&env_off), "CRAFT_FLAGS=-AI-MCP hides AI agents");
+
+    let env_re_enables = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = false\n"), Some("AI-MCP"));
+    assert!(flag_on_in(&env_re_enables), "CRAFT_FLAGS=AI-MCP overrides file opt-out");
 }

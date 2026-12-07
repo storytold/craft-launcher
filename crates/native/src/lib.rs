@@ -8,13 +8,20 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 pub mod agents;
+mod agents_access;
+pub mod ai_connections;
+pub mod ai_models;
 pub mod backend;
+pub mod cache_gate;
 #[cfg(any(windows, test))]
 mod claude_desktop;
 pub mod desktop_entry;
 pub mod detect;
+mod download_counts;
 pub mod downloads;
+mod extension_cache;
 pub mod feed_throttle;
+pub mod flags;
 mod github_budget;
 pub mod hosted_catalog;
 pub mod http;
@@ -45,10 +52,15 @@ pub mod portable;
 pub mod process;
 pub mod proxy;
 pub mod queue;
+pub mod relocate;
 pub mod screenshots;
 pub mod self_update;
+pub mod shortcut_icons;
+pub mod shortcut_lnk;
 pub mod single_instance;
 pub mod source;
+pub mod storage;
+pub mod winget;
 
 pub use backend::NativeBackend;
 
