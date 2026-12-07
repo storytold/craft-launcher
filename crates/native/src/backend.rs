@@ -3669,17 +3669,16 @@ impl Backend for NativeBackend {
         // A few at a time, so one large cover does not hold the small icons back.
         const WORKERS: usize = 4;
         let (tx, rx) = std::sync::mpsc::channel();
-        for worker in 0..WORKERS.min(urls.len()) {
-            let share: Vec<String> = urls.iter().skip(worker).step_by(WORKERS).cloned().collect();
-            let (http, paths, tx) = (self.http.clone(), self.paths.clone(), tx.clone());
-            // A worker that cannot start leaves its share unanswered; the page shows icons for those.
-            let _ = std::thread::Builder::new().name("extension-thumbnails".into()).spawn(move || {
+        crate::screenshots::share_thumbnails(&urls, WORKERS, &tx, |share, tx| {
+            let (http, paths) = (self.http.clone(), self.paths.clone());
+            let worker = std::thread::Builder::new().name("extension-thumbnails".into()).spawn(move || {
                 // The page that asked may have gone; the pictures are still kept for next time.
                 crate::screenshots::fetch_thumbnails(http.as_ref(), &paths, &share, |url, result| {
                     let _ = tx.send((url.to_owned(), result));
                 });
             });
-        }
+            worker.map(drop)
+        });
         Some(rx)
     }
 
