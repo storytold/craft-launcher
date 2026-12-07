@@ -40,7 +40,7 @@ impl LauncherUi {
         let t = Tokens::get(ui.ctx());
         self.settings_nightly(ui, &t);
         ui.add_space(24.0);
-        ui.label(widgets::heading(tl!("Network"), 15.0, t.ink));
+        ui.label(widgets::heading(tl!("Network"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
         ui.add_space(10.0);
         rows_card(ui, |ui| {
             let help = if cfg!(target_os = "windows") {
@@ -51,18 +51,13 @@ impl LauncherUi {
             setting_row(ui, tl!("Proxy"), help, |ui, label| {
                 // One choice only: the launcher has no proxy setting of its own (`native::proxy`).
                 let mut system = true;
-                egui::ComboBox::from_id_salt("settings-proxy")
-                    .selected_text(tl!("System"))
-                    .width(110.0)
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut system, true, tl!("System"));
-                    })
-                    .response
-                    .labelled_by(label);
+                crate::settings_dialog::picker(ui, "settings-proxy", tl!("System"), 110.0, label, |ui| {
+                    ui.selectable_value(&mut system, true, tl!("System"));
+                });
             });
         });
         ui.add_space(24.0);
-        ui.label(widgets::heading(tl!("Reset"), 15.0, t.ink));
+        ui.label(widgets::heading(tl!("Reset"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
         ui.add_space(10.0);
         rows_card(ui, |ui| self.reset_row(ui, host));
         ui.add_space(14.0);
@@ -75,18 +70,26 @@ impl LauncherUi {
         // already on can still be turned off.
         let available = self.nightly.available();
         let mut clicked = None;
+        let label = if enabled { tl!("Turn off Nightly builds") } else { tl!("Enable Nightly builds…") };
+        // The text keeps clear of the button: it wraps before the button's width and the same
+        // gap a switch row leaves before its switch.
+        let reserved = widgets::button_width(ui, label, 0.0) + 24.0;
         rows_card(ui, |ui| {
             ui.add_space(14.0);
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
-                    ui.label(widgets::heading(if enabled { tl!("Nightly builds are on") } else { tl!("Nightly builds are off") }, 15.0, t.ink));
+                    ui.set_max_width((ui.available_width() - reserved).max(0.0));
+                    ui.label(widgets::heading(
+                        if enabled { tl!("Nightly builds are on") } else { tl!("Nightly builds are off") },
+                        crate::settings_dialog::scaled(ui, 15.0),
+                        t.ink,
+                    ));
                     ui.add_space(6.0);
                     note(ui, tl!("Experimental apps with separate installations, settings and data."));
                     ui.add_space(5.0);
                     note(ui, tl!("Turning this off keeps installed Nightly copies and their data."));
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let label = if enabled { tl!("Turn off Nightly builds") } else { tl!("Enable Nightly builds…") };
                     let button = ui.add_enabled_ui(available || enabled, |ui| widgets::button(ui, label, Kind::Secondary, 0.0)).inner;
                     if button.clicked() {
                         clicked = Some(button.id);
@@ -193,10 +196,10 @@ impl LauncherUi {
             if has_folders {
                 let t = Tokens::get(ui.ctx());
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(tl!("Config file")).size(12.0).color(t.muted));
+                    ui.label(egui::RichText::new(tl!("Config file")).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         // The file eframe keeps the settings in (`settings_file` in the desktop shell).
-                        ui.label(egui::RichText::new("app.ron").monospace().size(11.0).color(t.ink));
+                        ui.label(egui::RichText::new("app.ron").monospace().size(crate::settings_dialog::scaled(ui, 11.0)).color(t.ink));
                     });
                 });
             }

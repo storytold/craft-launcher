@@ -27,7 +27,7 @@ impl LauncherUi {
             });
         });
         ui.add_space(24.0);
-        ui.label(widgets::heading(tl!("Safety"), 15.0, t.ink));
+        ui.label(widgets::heading(tl!("Safety"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
         ui.add_space(10.0);
         rows_card(ui, |ui| {
             ui.add_enabled_ui(false, |ui| {

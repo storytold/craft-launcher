@@ -298,7 +298,7 @@ pub fn apply(ctx: &egui::Context, choice: ThemeChoice) {
         style.interaction.tooltip_delay = 0.5;
         style.text_styles = [
             (TextStyle::Heading, FontId::new(24.0, display())),
-            (TextStyle::Body, FontId::new(13.0, FontFamily::Proportional)),
+            (TextStyle::Body, FontId::new(BODY_SIZE, FontFamily::Proportional)),
             (TextStyle::Button, FontId::new(13.0, semibold())),
             (TextStyle::Small, FontId::new(12.0, FontFamily::Proportional)),
             (TextStyle::Monospace, FontId::new(13.0, FontFamily::Monospace)),
@@ -388,6 +388,9 @@ pub fn install_fonts(ctx: &egui::Context, cjk: Option<Lang>) {
     #[cfg(target_arch = "wasm32")]
     ctx.set_fonts(definitions);
 }
+
+/// The size of body text. Settings reads its scale back from this (`settings_dialog::scaled`).
+pub(crate) const BODY_SIZE: f32 = 13.0;
 
 /// The font stack both the native and the web app use.
 ///
