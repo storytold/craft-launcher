@@ -55,8 +55,33 @@ impl Paths {
         self
     }
 
+    /// Where downloads are kept: the folder the person chose in Settings > Storage, else
+    /// [`Self::default_downloads`]. Read each time, so a change applies to the next download
+    /// without a restart. The Nightly channel has its own data folder and so never has a choice.
     pub fn downloads(&self) -> PathBuf {
+        chosen_downloads(&self.data.join(DOWNLOADS_CHOICE)).unwrap_or_else(|| self.default_downloads())
+    }
+
+    pub fn default_downloads(&self) -> PathBuf {
         self.cache.join("downloads")
+    }
+
+    /// Keeps downloads in a folder of the launcher's own inside `parent` (`None`: the default
+    /// again), and returns that folder. It is always a folder only the launcher uses: the cache
+    /// is emptied by "Clear cache" and after 30 days, which must never reach the person's files.
+    pub fn choose_downloads(&self, parent: Option<&std::path::Path>) -> Result<PathBuf, String> {
+        let choice = self.data.join(DOWNLOADS_CHOICE);
+        let Some(parent) = parent else {
+            match std::fs::remove_file(&choice) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+                _ => return Ok(self.default_downloads()),
+            }
+        };
+        let folder = downloads_under(parent)?;
+        std::fs::create_dir_all(&folder).map_err(|e| format!("couldn't create {} ({e})", folder.display()))?;
+        let text = folder.to_str().ok_or("the folder's path isn't valid Unicode")?;
+        write_atomic(&choice, text.as_bytes())?;
+        Ok(folder)
     }
 
     pub fn release_cache(&self) -> PathBuf {
@@ -66,6 +91,11 @@ impl Paths {
     /// The GitHub API requests of the last hour, kept beside the release cache.
     pub fn github_budget(&self) -> PathBuf {
         self.cache.join("github-budget.json")
+    }
+
+    /// Each app repo's lifetime download total and when GitHub was last asked for it.
+    pub fn download_counts(&self) -> PathBuf {
+        self.cache.join("download-counts.json")
     }
 
     /// The last answer from ArtCraft's release feed, for an instant first paint and as a fallback.
@@ -110,6 +140,55 @@ impl Paths {
     #[cfg(target_os = "linux")]
     pub fn app_home(&self, id: &str) -> PathBuf {
         self.apps().join(id).join("home")
+    }
+}
+
+/// The file in the data folder that holds the chosen downloads folder, and that folder's name.
+const DOWNLOADS_CHOICE: &str = "downloads-folder.txt";
+pub const DOWNLOADS_FOLDER: &str = "ArtCraft Launcher downloads";
+
+/// The downloads folder written in `choice`, when it is still usable: an absolute path to an
+/// existing folder with the launcher's own name, and not a link. Anything else (a drive that is
+/// unplugged, an edited file) falls back to the default, so a download never fails or lands
+/// somewhere odd.
+fn chosen_downloads(choice: &std::path::Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(choice).ok()?;
+    let folder = PathBuf::from(text.trim());
+    (folder.is_absolute() && folder.file_name().is_some_and(|name| name == DOWNLOADS_FOLDER) && folder.is_dir() && !is_link(&folder))
+        .then_some(folder)
+}
+
+/// The launcher's own downloads folder under `parent`, when the launcher may use it: `parent` is
+/// a folder there now, and the launcher's folder in it is not a link to somewhere else. Nothing
+/// is created or saved; [`Paths::choose_downloads`] does that.
+pub fn downloads_under(parent: &std::path::Path) -> Result<PathBuf, String> {
+    if !parent.is_absolute() || !parent.is_dir() {
+        return Err(format!("{} isn't a folder", parent.display()));
+    }
+    let folder = parent.join(DOWNLOADS_FOLDER);
+    if is_link(&folder) {
+        return Err(format!("{} is a link to another folder. Remove it, or choose another folder.", folder.display()));
+    }
+    Ok(folder)
+}
+
+/// Whether `path` itself is a link (a symbolic link, or a Windows junction). The cache is cleared
+/// and aged out by the launcher, which must never happen to the folder a link points at.
+fn is_link(path: &std::path::Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| linked(&meta))
+}
+
+/// Whether `meta`, read without following, is a link: a symbolic link anywhere, and on Windows
+/// any reparse point, which covers a junction too.
+pub(crate) fn linked(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
     }
 }
 
@@ -158,6 +237,54 @@ pub fn portable_root() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chosen_downloads_folder_is_the_launchers_own_and_falls_back_when_gone() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::under(&root.path().join("launcher"));
+        let picked = root.path().join("Big disk");
+        std::fs::create_dir_all(&picked).unwrap();
+        assert_eq!(paths.downloads(), paths.default_downloads());
+
+        let chosen = paths.choose_downloads(Some(&picked)).unwrap();
+        assert_eq!(chosen.parent(), Some(picked.as_path()), "never the picked folder itself");
+        assert_eq!(paths.downloads(), chosen);
+        let nightly = paths.clone().for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+        assert_eq!(nightly.downloads(), nightly.default_downloads(), "Nightly keeps its own folder");
+
+        std::fs::remove_dir_all(&chosen).unwrap();
+        assert_eq!(paths.downloads(), paths.default_downloads(), "the disk went away");
+        assert!(paths.choose_downloads(Some(&root.path().join("missing"))).is_err());
+        assert!(paths.choose_downloads(Some(std::path::Path::new("relative"))).is_err());
+
+        paths.choose_downloads(Some(&picked)).unwrap();
+        std::fs::write(paths.data.join(DOWNLOADS_CHOICE), picked.to_str().unwrap()).unwrap();
+        assert_eq!(paths.downloads(), paths.default_downloads(), "an edited file can't point at the person's own folder");
+        assert_eq!(paths.choose_downloads(None).unwrap(), paths.default_downloads());
+        assert_eq!(paths.downloads(), paths.default_downloads());
+    }
+
+    #[cfg(any(windows, unix))]
+    #[test]
+    fn a_link_is_never_the_downloads_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::under(&root.path().join("launcher"));
+        let (picked, theirs) = (root.path().join("Big disk"), root.path().join("their files"));
+        std::fs::create_dir_all(&picked).unwrap();
+        std::fs::create_dir_all(&theirs).unwrap();
+        let link = picked.join(DOWNLOADS_FOLDER);
+        #[cfg(windows)]
+        assert!(std::process::Command::new("cmd.exe").args(["/C", "mklink", "/J"]).arg(&link).arg(&theirs).status().unwrap().success());
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&theirs, &link).unwrap();
+
+        assert!(paths.choose_downloads(Some(&picked)).is_err(), "a link is not chosen");
+        assert_eq!(paths.downloads(), paths.default_downloads());
+        // A choice saved before the link was put there is not used either.
+        std::fs::create_dir_all(&paths.data).unwrap();
+        std::fs::write(paths.data.join(DOWNLOADS_CHOICE), link.to_str().unwrap()).unwrap();
+        assert_eq!(paths.downloads(), paths.default_downloads());
+    }
 
     #[test]
     fn nightly_paths_do_not_alias_stable_records_downloads_or_apps() {
