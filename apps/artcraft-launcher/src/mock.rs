@@ -551,6 +551,7 @@ fn run(path: &Path, route: Option<String>, capture: Option<PathBuf>) -> Result<(
             .into_iter()
             .map(|item| Listing {
                 details: artcraft_launcher_core::extensions::ListingDetails {
+                    public_id: None,
                     kind: item.kind,
                     category: None,
                     official: item.official,
