@@ -1204,7 +1204,7 @@ pub(crate) mod tests {
         };
         let (page, requests) = serve(false);
         let read: Vec<_> = page.items.iter().map(|item| (item.path_slug.as_str(), item.description(), item.details.vetted_partner)).collect();
-        assert_eq!(read, [("a", Some("About a"), true), ("b", Some("About b"), false)]);
+        assert_eq!(read, [("a", Some("About a"), Some(true)), ("b", Some("About b"), None)]);
         assert_eq!(
             *requests.lock().unwrap(),
             [

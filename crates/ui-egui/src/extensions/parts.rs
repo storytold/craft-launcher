@@ -345,7 +345,15 @@ impl Extensions {
                         let (art, _) = ui.allocate_exact_size(egui::vec2(width, (width / 1.6).round()), egui::Sense::hover());
                         thumbs.cover(ui, item, art, t);
                         ui.add_space(12.0);
-                        ui.add(egui::Label::new(egui::RichText::new(&item.name).size(17.0).strong().color(t.ink_strong)).truncate());
+                        // The badge keeps its place at the end; the name gives way to it.
+                        ui.horizontal(|ui| {
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                trust_badge(ui, item, t);
+                                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                    ui.add(egui::Label::new(egui::RichText::new(&item.name).size(17.0).strong().color(t.ink_strong)).truncate());
+                                });
+                            });
+                        });
                         ui.add(egui::Label::new(egui::RichText::new(&item.summary).color(t.muted)).truncate()).on_hover_text(&item.summary);
                         ui.add_space(10.0);
                         ui.horizontal(|ui| {

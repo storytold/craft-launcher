@@ -43,9 +43,14 @@ struct FullPage {
 }
 
 impl CatalogPage {
-    /// Whether a listing still lacks the text the full catalog would give it.
+    /// Whether a listing still lacks something the full catalog could give it: its longer text,
+    /// whether its publisher is vetted, its tags or a publisher's link. Each is judged apart, so a
+    /// listing that has its text and no tags is still filled.
+    // shortcut: a listing that truly has no tag or no link reads as lacking them, so the full
+    // catalog is read for it each time. Upgrade when the launcher endpoint sends these fields, so
+    // that an empty list can be told from a missing one.
     pub fn wants_details(&self) -> bool {
-        self.items.iter().any(|listing| listing.details.public_id.is_some() && listing.details.description.is_none())
+        self.items.iter().any(|listing| listing.details.public_id.is_some() && !listing.details.filled())
     }
 
     /// Gives each listing the metadata one page of the full catalog holds for it, matched by
@@ -64,13 +69,21 @@ impl CatalogPage {
 }
 
 impl ListingDetails {
+    /// Whether the listing has every kind of metadata the full catalog adds.
+    fn filled(&self) -> bool {
+        let link = [&self.project_url, &self.source_url, &self.license_url, &self.wiki_url].into_iter().any(Option::is_some);
+        self.description.is_some() && self.vetted_partner.is_some() && !self.tags.is_empty() && link
+    }
+
+    /// Takes from `more` only what this listing does not say. A value the listing gives, such as
+    /// a publisher marked as not vetted, is kept.
     fn fill(&mut self, more: Self) {
         fn or<T>(mine: &mut Option<T>, theirs: Option<T>) {
             if mine.is_none() {
                 *mine = theirs;
             }
         }
-        self.vetted_partner |= more.vetted_partner;
+        or(&mut self.vetted_partner, more.vetted_partner);
         or(&mut self.verification_status, more.verification_status);
         or(&mut self.description, more.description);
         or(&mut self.published_at, more.published_at);
@@ -96,8 +109,8 @@ impl Listing {
     pub fn trust(&self) -> Trust {
         match (self.details.official, self.details.vetted_partner) {
             (true, _) => Trust::Official,
-            (false, true) => Trust::VettedPartner,
-            (false, false) => Trust::Community,
+            (false, Some(true)) => Trust::VettedPartner,
+            (false, _) => Trust::Community,
         }
     }
 
@@ -184,6 +197,32 @@ mod tests {
         let saved: CatalogPage = serde_json::from_str(&serde_json::to_string(&page).unwrap()).unwrap();
         assert_eq!(saved.items[0].links(), page.items[0].links());
         assert_eq!(saved.items[0].links().len(), 3);
+    }
+
+    /// Each kind of metadata is filled apart from the others, and what the launcher endpoint says
+    /// is kept, also when it says a publisher is not vetted.
+    #[test]
+    fn the_full_catalog_fills_only_what_a_listing_leaves_out() {
+        // The bare listing with more fields before its closing brace.
+        let listing = |more: &str| format!("{},{more}}}", bare("a").trim_end_matches('}'));
+        // Its text is there; its tags, links and trust are not.
+        let mut some = page(&[listing(r#""description":"Mine""#)]);
+        assert!(some.wants_details(), "a description alone is not all of the metadata");
+        some.fill_details(FULL.as_bytes());
+        let a = &some.items[0];
+        assert_eq!((a.description(), a.trust()), (Some("Mine"), Trust::VettedPartner));
+        assert_eq!((a.tags().count(), a.links().len()), (2, 3));
+        assert!(!some.wants_details(), "nothing is left to ask for");
+
+        // The launcher says the publisher is not vetted: the full catalog does not overrule it.
+        let mut unvetted = page(&[listing(r#""vetted_partner":false"#)]);
+        unvetted.fill_details(FULL.as_bytes());
+        assert_eq!(unvetted.items[0].trust(), Trust::Community);
+        assert_eq!(unvetted.items[0].description(), Some("Longer text."), "the rest is still filled");
+
+        // A listing that says everything is not asked about.
+        let whole = page(&[listing(r#""description":"Mine","vetted_partner":false,"tags":["x"],"source_url":"https://example.org/a""#)]);
+        assert!(!whole.wants_details());
     }
 
     #[test]

@@ -287,7 +287,7 @@ fn a_card_opens_the_listings_details_and_done_closes_them() {
 fn a_vetted_listing_shows_its_badge_and_the_dialog_its_text_tags_and_links() {
     let mut vetted = listing("Ink Brush", "ink-brush");
     vetted.summary = "Brushes".into();
-    vetted.details.vetted_partner = true;
+    vetted.details.vetted_partner = Some(true);
     vetted.details.description = Some("Pressure curves for every brush.".into());
     vetted.details.tags = vec!["drawing".into()];
     vetted.details.project_url = Some("https://example.org/ink".into());
@@ -309,6 +309,31 @@ fn a_vetted_listing_shows_its_badge_and_the_dialog_its_text_tags_and_links() {
     harness.get_by_label("drawing");
     harness.get_by_label("Website");
     assert!(harness.query_by_label("Source code").is_none(), "a link that is not https is left out");
+}
+
+/// A featured listing under its cover says who stands behind it, as an ordinary card does.
+#[test]
+fn a_covered_card_shows_the_listings_trust() {
+    let covered = |name: &str| {
+        let mut listing = listing(name, name);
+        listing.details.featured = true;
+        listing.details.cover_url = Some(format!("/craft-apps/{name}.png"));
+        listing
+    };
+    let (lead, mut vetted, mut official, community) = (covered("Lead"), covered("Vetted"), covered("Ours"), covered("Theirs"));
+    vetted.details.vetted_partner = Some(true);
+    official.details.official = true;
+    let mut extensions = Extensions::default();
+    extensions.fixture(CatalogPage { items: vec![lead, vetted, official, community], next_offset: None, total: Some(4) }, Vec::new());
+    let mut harness = egui_kittest::Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(1440.0, 900.0))
+        .allow_missing_glyphs()
+        .build_ui_state(page, extensions);
+    harness.run_steps(3);
+    assert_eq!(harness.query_all_by_label("Vetted Partner").count(), 1);
+    assert_eq!(harness.query_all_by_label("Official").count(), 1);
+    assert!(harness.query_by_label("Community").is_none(), "a community listing has no badge");
 }
 
 #[test]

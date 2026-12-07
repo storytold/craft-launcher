@@ -51,7 +51,7 @@ pub struct ListingDetails {
     /// only [`Listing::cover_url`] turns it into an address the launcher fetches.
     pub cover_url: Option<String>,
     /// craft.ing checked this publisher and vouches for it, though it is not ArtCraft's own.
-    pub vetted_partner: bool,
+    pub vetted_partner: Option<bool>,
     /// How far craft.ing has checked the project ("unverified", ...), as craft.ing words it.
     pub verification_status: Option<String>,
     /// The longer text under the summary; read through [`Listing::description`].
