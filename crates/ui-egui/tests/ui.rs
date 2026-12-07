@@ -6346,30 +6346,35 @@ fn ai_agents_switch_and_client_buttons_send_their_commands() {
 }
 
 /// With agents off, a client that still has the entry (turning off could not remove it) is listed
-/// with Remove, and no client can be added.
+/// with Remove, with or without the gateway. Without the flag nothing can be turned on or added.
 #[test]
 fn ai_agents_off_still_lists_a_client_whose_entry_was_left() {
     use artcraft_launcher_core::protocol::{McpAgents, McpClient, McpClientState};
     let client = |client, name: &str, added| McpClientState { client, name: name.into(), installed: true, added, restartable: false };
-    let mut evs = events();
-    evs.push(Event::Mcp {
-        agents: McpAgents {
-            flag_on: true,
-            gateway_found: true,
-            clients: vec![client(McpClient::ClaudeDesktop, "Claude Desktop", false), client(McpClient::Cursor, "Cursor", true)],
-            ..Default::default()
-        },
-    });
-    let (mut h, sent) = harness_with(evs, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
-    h.run_steps(6);
-    open_settings_category(&mut h, "MCP connections");
-    h.run_steps(4);
-    h.get_by_label("Cursor");
-    assert!(h.query_by_label("Claude Desktop").is_none(), "a client without the entry is not offered while agents are off");
-    assert!(h.query_by_label("Other clients").is_none());
-    h.get_by_label("Remove").click();
-    h.run_steps(3);
-    assert!(sent.borrow().iter().any(|c| matches!(c, Command::McpSetClient { client: McpClient::Cursor, added: false })));
+    for (flag_on, gateway_found) in [(false, true), (false, false), (true, true), (true, false)] {
+        let case = format!("flag {flag_on}, gateway {gateway_found}");
+        let mut evs = events();
+        evs.push(Event::Mcp {
+            agents: McpAgents {
+                flag_on,
+                gateway_found,
+                clients: vec![client(McpClient::ClaudeDesktop, "Claude Desktop", false), client(McpClient::Cursor, "Cursor", true)],
+                ..Default::default()
+            },
+        });
+        let (mut h, sent) = harness_with(evs, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+        h.run_steps(6);
+        open_settings_category(&mut h, "MCP connections");
+        h.run_steps(4);
+        h.get_by_label("Cursor");
+        assert!(h.query_by_label("Claude Desktop").is_none(), "a client without the entry is not offered while agents are off ({case})");
+        assert!(h.query_by_label("Other clients").is_none(), "{case}");
+        let switch = h.query_by_label("Allow MCP connections to Craft apps").is_some();
+        assert_eq!(switch, flag_on && gateway_found, "the switch shows only where agents can be turned on ({case})");
+        h.get_by_label("Remove").click();
+        h.run_steps(3);
+        assert!(sent.borrow().iter().any(|c| matches!(c, Command::McpSetClient { client: McpClient::Cursor, added: false })), "{case}");
+    }
 }
 
 /// Adding Claude Desktop says why it must restart and offers to do it; the button sends the

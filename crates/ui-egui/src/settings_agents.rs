@@ -43,35 +43,40 @@ fn snippet_plate(ui: &mut Ui, text: &str) {
 impl LauncherUi {
     pub(crate) fn settings_agents(&mut self, ui: &mut Ui) {
         // Behind the `AI-MCP` feature flag, set in `ArtCraft/flags.toml` or `CRAFT_FLAGS` only.
-        if !self.caps.manage_apps || !self.mcp_agents.flag_on {
+        if !self.caps.manage_apps || !self.mcp_agents.offered() {
             return;
         }
         let t = Tokens::get(ui.ctx());
         let agents = self.mcp_agents.clone();
-        if !agents.gateway_found {
-            note(ui, tl!("The Craft gateway (craft-ai-mcp) is not installed beside the launcher."));
-            ui.add_space(8.0);
-            // Without the gateway there is nothing to turn on; a switch already on can go off.
-            if !agents.enabled {
-                return;
-            }
-        }
-        rows_card(ui, |ui| {
-            let mut on = agents.enabled;
-            let helper = tl!(
-                "While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no MCP client can reach them, and the entries added here are removed."
-            );
-            if switch_row(ui, &mut on, tl!("Allow MCP connections to Craft apps"), helper).changed() {
-                self.act_command(Command::McpSetAgents { enabled: on });
-            }
-        });
         // Turning agents off removes every entry added here, but one can be left when its client's
         // configuration could not be written. Such a client stays listed, with Remove alone.
         let left_only = !agents.enabled;
-        if left_only && !agents.clients.iter().any(|c| c.added) {
+        let entry_left = agents.clients.iter().any(|c| c.added);
+        if !agents.gateway_found {
+            note(ui, tl!("The Craft gateway (craft-ai-mcp) is not installed beside the launcher."));
+            ui.add_space(8.0);
+            if left_only && !entry_left {
+                return;
+            }
+        }
+        // Without the gateway, or without the flag, there is nothing to turn on; a switch already
+        // on can go off.
+        let switch = agents.enabled || agents.flag_on && agents.gateway_found;
+        if switch {
+            rows_card(ui, |ui| {
+                let mut on = agents.enabled;
+                let helper = tl!(
+                    "While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no MCP client can reach them, and the entries added here are removed."
+                );
+                if switch_row(ui, &mut on, tl!("Allow MCP connections to Craft apps"), helper).changed() {
+                    self.act_command(Command::McpSetAgents { enabled: on });
+                }
+            });
+            ui.add_space(24.0);
+        }
+        if left_only && !entry_left {
             return;
         }
-        ui.add_space(24.0);
         ui.horizontal(|ui| {
             ui.label(widgets::heading(tl!("MCP clients"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

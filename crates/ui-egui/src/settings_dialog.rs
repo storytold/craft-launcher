@@ -282,7 +282,7 @@ impl LauncherUi {
         match section {
             General | Updates | Appearance => true,
             Storage | Fonts | Advanced => self.caps.manage_apps,
-            Agents => self.caps.manage_apps && self.mcp_agents.flag_on,
+            Agents => self.caps.manage_apps && self.mcp_agents.offered(),
             AiConnections => self.caps.manage_apps && self.flags.ai_connections,
             Extensions => self.flags.extensions,
         }

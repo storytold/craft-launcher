@@ -513,7 +513,7 @@ pub struct McpAccess {
 /// switch, and the MCP clients.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct McpAgents {
-    /// Whether the launcher offers AI agents: the `AI-MCP` flag is on (`ArtCraft/flags.toml` or
+    /// Whether agents can be used here: the `AI-MCP` flag is on (`ArtCraft/flags.toml` or
     /// `CRAFT_FLAGS`; it is off by default), or agents are already on, so they can be turned off.
     pub flag_on: bool,
     pub gateway_found: bool,
@@ -525,6 +525,14 @@ pub struct McpAgents {
     pub clients: Vec<McpClientState>,
     /// The gateway clients start, while agents are on: what Copy puts in a configuration.
     pub gateway: Option<String>,
+}
+
+impl McpAgents {
+    /// Whether Settings shows the page: agents can be used here, or a client still holds the
+    /// entry the launcher added (turning agents off could not remove it), so it can be removed.
+    pub fn offered(&self) -> bool {
+        self.flag_on || self.clients.iter().any(|c| c.added)
+    }
 }
 
 /// Optional launcher surfaces gated by `craft-flags` (`ArtCraft/flags.toml` or `CRAFT_FLAGS`).
