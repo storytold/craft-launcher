@@ -280,6 +280,37 @@ fn a_card_opens_the_listings_details_and_done_closes_them() {
     assert!(harness.state().detail.is_none() && harness.query_by_label("Studio · Community").is_none());
 }
 
+/// In the wide grid a featured listing leads the page and a theme has a shelf of its own. A
+/// chosen order overrides both: the listings are one grid in that order.
+#[test]
+fn a_chosen_order_is_kept_in_the_grid_over_the_featured_lead_and_the_shelves() {
+    let mut zulu = listing("Zulu", "zulu");
+    zulu.details.featured = true;
+    let mut alpha = listing("Alpha", "alpha");
+    alpha.details.kind = "theme".into();
+    let mut extensions = Extensions::default();
+    extensions.fixture(CatalogPage { items: vec![zulu, listing("Mid", "mid"), alpha], next_offset: None, total: Some(3) }, Vec::new());
+    let mut harness = egui_kittest::Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(1440.0, 900.0))
+        .allow_missing_glyphs()
+        .build_ui_state(page, extensions);
+    harness.run_steps(3);
+    // Reading order: rows from the top, and from the left within a row. A name sits a line lower
+    // on a card that says its kind, so names less than a card apart are on one row.
+    let order = |harness: &egui_kittest::Harness<'static, Extensions>| {
+        let mut names = ["Zulu", "Mid", "Alpha"].map(|name| (harness.get_by_label(name).rect().left_top(), name));
+        names.sort_by(|a, b| if (a.0.y - b.0.y).abs() < 60.0 { a.0.x.total_cmp(&b.0.x) } else { a.0.y.total_cmp(&b.0.y) });
+        names.map(|(_, name)| name)
+    };
+    assert_eq!(order(&harness), ["Zulu", "Mid", "Alpha"], "the catalog's order: the featured lead, then the shelves");
+    harness.get_by_label("Filters").click();
+    harness.run_steps(3);
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Name (A–Z)").click();
+    harness.run_steps(3);
+    assert_eq!(order(&harness), ["Alpha", "Mid", "Zulu"]);
+}
+
 #[test]
 fn a_type_tile_shows_only_that_kind_of_listing() {
     let of_kind = |name: &str, kind: &str| {
