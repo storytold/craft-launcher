@@ -295,7 +295,7 @@ const FLATPAK_REGISTRY_SETUP_FAILED: &str = "MCP connections are unavailable for
 /// uses a private XDG config directory, so expose only the registry directory, read-only.
 #[cfg(target_os = "linux")]
 pub(crate) fn flatpak_agent_args(app: &CraftApp) -> Result<Vec<String>, &'static str> {
-    if crate::process::in_sandbox() || craft_ai_agents::known_name(app.id).is_none() || !flag_on() {
+    if crate::process::in_sandbox() || craft_ai_agents::known_name(app.id).is_none() || !available(mcp_dir().as_deref()) {
         return Ok(Vec::new());
     }
     let dir = mcp_dir().ok_or(FLATPAK_REGISTRY_SETUP_FAILED)?;
@@ -442,14 +442,15 @@ fn lock() -> MutexGuard<'static, ()> {
 /// first, so an app installed (or a gateway updated) since then is used too; a failed refresh
 /// keeps the previous ones.
 pub fn state(services: &[AppEntry]) -> McpAgents {
-    let flag_on = flag_on();
     let dir = mcp_dir();
+    let flag_on = available(dir.as_deref());
     let (on, access) = {
         let _guard = lock();
         // Read under the lock: a choice `set_access` is saving must not be written over here
         // with the one from before it.
         let access = dir.as_deref().map(crate::agents_access::load).unwrap_or_default();
-        let on = flag_on && dir.as_deref().is_some_and(enabled);
+        // Agents that are on stay on without the flag ([`available_in`]), and so stay refreshed.
+        let on = dir.as_deref().is_some_and(enabled);
         if on && let Some(d) = &dir {
             let _ = write_allowed(d, &access, services);
             if let Some(src) = locate_gateway() {
@@ -504,6 +505,20 @@ pub fn flag_on() -> bool {
     flag_on_in(&craft_flags::load())
 }
 
+/// Whether the launcher offers AI agents: the flag is on, or agents are already on in `dir`.
+///
+/// A person who turned agents on while the page was shown to everyone has an app list and client
+/// entries on disk. Hiding the page from them would leave that access in place with no way to
+/// take it away, and would stop the list following the installed apps. So for them the page
+/// stays, and works as before, until they turn agents off; after that it needs the flag.
+pub(crate) fn available_in(flags: &craft_flags::Flags, dir: Option<&Path>) -> bool {
+    flag_on_in(flags) || dir.is_some_and(enabled)
+}
+
+fn available(dir: Option<&Path>) -> bool {
+    available_in(&craft_flags::load(), dir)
+}
+
 const NO_FLAG: &str = "the AI-MCP feature flag is off (ArtCraft/flags.toml or CRAFT_FLAGS)";
 
 const NO_GATEWAY: &str = "the Craft gateway (craft-ai-mcp) is not installed beside the launcher";
@@ -514,7 +529,7 @@ pub fn set_enabled(on: bool, services: &[AppEntry]) -> Result<(), String> {
     let dir = mcp_dir().ok_or("couldn't find the per-user configuration folder")?;
     let _guard = lock();
     if on {
-        if !flag_on() {
+        if !available(Some(&dir)) {
             return Err(NO_FLAG.into());
         }
         let src = locate_gateway().ok_or(NO_GATEWAY)?;
@@ -548,7 +563,7 @@ pub fn set_access(all: bool, apps: Vec<String>, services: &[AppEntry]) -> Result
     let _guard = lock();
     let access = crate::agents_access::Access::new(all, apps);
     crate::agents_access::save(&dir, &access)?;
-    if flag_on() && enabled(&dir) {
+    if enabled(&dir) {
         return write_allowed(&dir, &access, services);
     }
     Ok(())
@@ -562,10 +577,10 @@ pub fn set_client(client: McpClient, added: bool) -> Result<(), String> {
     if !added {
         return unregister(&config, &gateway_copy(&dir));
     }
-    if !flag_on() {
+    let _guard = lock();
+    if !available(Some(&dir)) {
         return Err(NO_FLAG.into());
     }
-    let _guard = lock();
     if !enabled(&dir) {
         return Err("turn on \"Allow MCP connections to Craft apps\" first".into());
     }

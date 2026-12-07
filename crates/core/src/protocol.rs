@@ -513,8 +513,8 @@ pub struct McpAccess {
 /// switch, and the MCP clients.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct McpAgents {
-    /// Whether AI agents are enabled for this build (`AI-MCP` is off in the launcher unless turned
-    /// on in `ArtCraft/flags.toml` or `CRAFT_FLAGS`).
+    /// Whether the launcher offers AI agents: the `AI-MCP` flag is on (`ArtCraft/flags.toml` or
+    /// `CRAFT_FLAGS`; it is off by default), or agents are already on, so they can be turned off.
     pub flag_on: bool,
     pub gateway_found: bool,
     pub enabled: bool,

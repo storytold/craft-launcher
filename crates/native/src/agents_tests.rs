@@ -449,3 +449,22 @@ fn ai_agents_are_off_by_default_and_respect_the_flag() {
     let env_re_enables = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = false\n"), Some("AI-MCP"));
     assert!(flag_on_in(&env_re_enables), "CRAFT_FLAGS=AI-MCP overrides file opt-out");
 }
+
+/// Agents turned on before the page needed the flag keep the page, so that access can still be
+/// turned off; once it is off, the page needs the flag again.
+#[test]
+fn agents_already_on_stay_reachable_without_the_flag_until_turned_off() {
+    let no_flag = craft_flags::Flags::from_parts(None, None);
+    let dir = tempfile::tempdir().unwrap();
+    assert!(!available_in(&no_flag, Some(dir.path())), "nothing is on, so the flag decides");
+    assert!(!available_in(&no_flag, None));
+
+    write_apps(dir.path(), &[]).unwrap();
+    assert!(available_in(&no_flag, Some(dir.path())), "an app list on disk can still be reached and removed");
+
+    remove_apps(dir.path()).unwrap();
+    assert!(!available_in(&no_flag, Some(dir.path())), "turned off, it is hidden again");
+
+    let flag = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = true\n"), None);
+    assert!(available_in(&flag, Some(dir.path())) && available_in(&flag, None), "the flag shows the page whatever is on disk");
+}
