@@ -279,7 +279,10 @@ impl Extensions {
             ui.spacing_mut().item_spacing.x = gap;
             let cols = ((ui.available_width() + gap) / (536.0 + gap)).floor().clamp(1.0, 6.0) as usize;
             let browsing = filter.is_empty() && self.host.is_empty() && self.kind.is_empty() && self.category.is_empty() && self.publisher.is_none();
-            let spotlight = if cols > 1 && browsing {
+            // The curated layout (a lead, covers, shelves) is the catalog's own order. Another
+            // order is one grid in that order, so nothing is drawn above a listing that sorts first.
+            let curated = self.sort == sort::Order::Catalog;
+            let spotlight = if cols > 1 && browsing && curated {
                 // A rating counts once three people have reviewed, so one five-star review does not lead the page.
                 visible.iter().copied().find(|item| item.details.featured).or_else(|| {
                     visible
@@ -364,7 +367,7 @@ impl Extensions {
                 });
             }
             // craft.ing's other featured listings show under their covers, as on its own cards.
-            let covers = cols > 1 && browsing;
+            let covers = cols > 1 && browsing && curated;
             let apart = |item: &Listing| spotlight.is_some_and(|lead| std::ptr::eq(item, lead)) || (covers && item.cover_url().is_some());
             let covered: Vec<_> = visible
                 .iter()
@@ -380,7 +383,7 @@ impl Extensions {
             let (themes, projects): (Vec<_>, Vec<_>) = visible
                 .into_iter()
                 .filter(|item| !apart(item))
-                .partition(|item| matches!(item.details.kind.to_ascii_lowercase().as_str(), "theme" | "themes" | "preset" | "presets"));
+                .partition(|item| curated && matches!(item.details.kind.to_ascii_lowercase().as_str(), "theme" | "themes" | "preset" | "presets"));
             // One shelf alone is the whole page, so it shows every listing instead of one row.
             let single = themes.is_empty() || projects.is_empty();
             for ((heading, items), expanded) in
@@ -391,6 +394,9 @@ impl Extensions {
                 }
                 ui.add_space(22.0);
                 ui.horizontal(|ui| {
+                    if !curated {
+                        return;
+                    }
                     ui.label(egui::RichText::new(heading).size(16.0).strong().color(t.ink_strong));
                     if items.len() > cols && browsing && !single {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
