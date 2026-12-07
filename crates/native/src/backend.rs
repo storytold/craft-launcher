@@ -3627,17 +3627,26 @@ impl Backend for NativeBackend {
         std::thread::Builder::new()
             .name("extension-catalog".into())
             .spawn(move || {
-                let mut page = http.extension_catalog(offset);
-                // The covers are an extra: a page still shows when the featured list cannot be had.
-                if let Ok(page) = &mut page
-                    && let Ok(Some(featured)) = http.extension_featured()
-                {
-                    page.apply_featured(&featured);
-                }
-                let _ = tx.send(page);
+                let _ = tx.send(http.extension_catalog(offset));
             })
             .map_err(|error| error.to_string())?;
         Ok(rx)
+    }
+
+    fn extension_featured(&self) -> Option<artcraft_launcher_core::extensions::FeaturedReply> {
+        let http = self.http.clone()?;
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let fetch = move || {
+            // The covers are an extra: a list that cannot be had or read sends nothing, and the
+            // page shows its listings without them.
+            if let Ok(Some(bytes)) = http.extension_featured()
+                && let Some(featured) = artcraft_launcher_core::extensions::Featured::parse(&bytes)
+            {
+                let _ = tx.send(featured);
+            }
+        };
+        std::thread::Builder::new().name("extension-featured".into()).spawn(fetch).ok()?;
+        Some(rx)
     }
 
     fn saved_extension_catalog(&self) -> Option<artcraft_launcher_core::extensions::CatalogPage> {

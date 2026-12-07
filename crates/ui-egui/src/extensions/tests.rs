@@ -21,7 +21,7 @@ impl Backend for NoBackend {
     }
 }
 
-fn listing(name: &str, slug: &str) -> Listing {
+pub(super) fn listing(name: &str, slug: &str) -> Listing {
     Listing {
         details: Default::default(),
         name: name.into(),
@@ -373,53 +373,35 @@ fn the_filters_popover_sorts_the_listings_by_rating_then_by_name() {
     assert_eq!(rows(&harness), ["Grain", "Dusk", "Ink Brush"], "Reset returns to the catalog's order");
 }
 
-/// Records the thumbnail addresses asked for and answers each with `bytes`.
-struct Pictures {
-    asked: std::sync::Mutex<Vec<Vec<String>>>,
-    bytes: Vec<u8>,
-}
-impl Backend for Pictures {
-    fn send(&mut self, _command: Command) {}
-    fn poll(&mut self) -> Vec<Event> {
-        Vec::new()
-    }
-    fn capabilities(&self) -> Capabilities {
-        Capabilities { manage_apps: false, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
-    }
-    fn platform(&self) -> Option<artcraft_launcher_core::Platform> {
-        None
-    }
-    fn now(&self) -> i64 {
-        0
-    }
-    fn extension_thumbnails(&self, urls: Vec<String>) -> Option<artcraft_launcher_core::extensions::ThumbnailReply> {
-        let (tx, rx) = std::sync::mpsc::channel();
-        for url in &urls {
-            tx.send((url.clone(), Ok(self.bytes.clone()))).ok()?;
-        }
-        self.asked.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(urls);
-        Some(rx)
-    }
+#[test]
+fn the_details_dialog_fits_a_small_window_and_keeps_its_footer_in_sight() {
+    let mut wordy = listing("Ink Brush", "ink-brush");
+    wordy.summary = "A brush that follows the grain of the paper. ".repeat(80);
+    let mut extensions = Extensions { detail: Some(("studio".into(), "ink-brush".into())), ..Default::default() };
+    extensions.fixture(CatalogPage { items: vec![wordy], next_offset: None, total: Some(1) }, Vec::new());
+    let window = egui::vec2(720.0, 500.0);
+    let mut harness = egui_kittest::Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(window)
+        .allow_missing_glyphs()
+        .build_ui_state(page, extensions);
+    harness.run_steps(3);
+    let inside = egui::Rect::from_min_size(egui::Pos2::ZERO, window);
+    let done = harness.get_by_label("Done").rect();
+    assert!(inside.contains_rect(done), "Done at {done:?} is outside the window");
 }
 
 #[test]
-fn thumbnails_are_asked_for_once_from_craft_ing_only_and_a_non_picture_is_not_drawn() {
-    let mut hosted = listing("Hosted", "hosted");
-    hosted.details.icon_url = Some("/craft-apps/hosted.webp".into());
-    let mut elsewhere = listing("Elsewhere", "elsewhere");
-    elsewhere.details.icon_url = Some("https://example.org/icon.png".into());
-    let listings = [hosted, elsewhere, listing("Plain", "plain")];
-    let webp = b"RIFFX'\0\0WEBPVP8X\x0a\0\0\0\x10\0\0\0\x7f\0\0\x7f\0\0".to_vec();
-    for (bytes, drawn) in [(webp, true), (b"<html>Sign in</html>".to_vec(), false)] {
-        let backend = Pictures { asked: Default::default(), bytes };
-        let mut thumbs = thumbs::Thumbs::default();
-        let ctx = egui::Context::default();
-        for _ in 0..4 {
-            thumbs.sync(&ctx, &backend, &listings);
-        }
-        let asked = backend.asked.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        assert_eq!(*asked, [vec!["https://craft.ing/craft-apps/hosted.webp".to_owned()]], "one request, for the craft.ing picture only");
-        assert_eq!(thumbs.has_picture(&listings[0]), drawn);
-        assert!(!thumbs.has_picture(&listings[1]) && !thumbs.has_picture(&listings[2]));
-    }
+fn a_craft_app_has_one_tile_however_listings_spell_its_name() {
+    let app = &artcraft_launcher_core::SUITE[0];
+    let works_with = |name: &str, host: String| {
+        let mut listing = listing(name, name);
+        listing.compatibility = vec![artcraft_launcher_core::extensions::Compatibility { host }];
+        listing
+    };
+    let items = [works_with("a", app.name.to_owned()), works_with("b", app.name.to_lowercase()), works_with("c", "Another host".into())];
+    assert_ne!(app.name, app.name.to_lowercase(), "the two listings spell the app's name differently");
+    let visible: Vec<&Listing> = items.iter().collect();
+    let tiles: Vec<_> = browse::app_tiles(&items, &visible).iter().map(|tile| (tile.name, tile.count)).collect();
+    assert_eq!(tiles, [(app.name, 2)], "one tile, counting both listings");
 }

@@ -4,13 +4,14 @@
 //!
 //! Invariant: a picture is checked for its kind and declared size before it is saved or handed
 //! on, and a saved copy is checked again when read, so a damaged or swapped file is fetched anew.
+//! A thumbnail must also be a whole file (`thumbnail_ok`), so one cut short is never kept.
 
 use std::path::Path;
 
 use artcraft_launcher_core::details::{AppDetails, MAX_SCREENSHOT_BYTES, looks_like_jpeg, screenshot_within_budget};
 use artcraft_launcher_core::extensions::{MAX_THUMBNAIL_BYTES, thumbnail_ok};
 
-use crate::http::Http;
+use crate::http::{Http, PictureFailure as Failure};
 use crate::paths::{Paths, write_atomic};
 
 /// Whether an answer is a picture of the kind wanted, or why it is not.
@@ -30,9 +31,9 @@ fn jpeg(bytes: &[u8]) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// A listing thumbnail: a small PNG, JPEG or WebP.
+/// A listing thumbnail: a small, whole PNG, JPEG or WebP.
 fn thumbnail(bytes: &[u8]) -> Result<(), &'static str> {
-    if thumbnail_ok(bytes) { Ok(()) } else { Err("the answer isn't a small PNG, JPEG or WebP picture") }
+    if thumbnail_ok(bytes) { Ok(()) } else { Err("the answer isn't a small, whole PNG, JPEG or WebP picture") }
 }
 
 /// The picture saved at `saved`, if there is one, it is at most `max` bytes and it passes `check`.
@@ -46,23 +47,10 @@ fn saved_copy(saved: &Path) -> Option<Vec<u8>> {
     saved_as(saved, MAX_SCREENSHOT_BYTES, jpeg)
 }
 
-/// Why a picture couldn't be had.
-#[derive(Debug, PartialEq, Eq)]
-enum Failure {
-    /// This picture only: it isn't published, or what came back isn't a picture.
-    Picture(String),
-    /// The network or the server: the other pictures would fail the same way.
-    Network(String),
-}
-
 /// Asks `get` for the picture at `url` and saves it at `saved` once it passes `check`. A saved
 /// file that can't be written is only a missed cache: the picture is still shown.
-fn download_as(get: impl Fn(&str) -> Result<Option<Vec<u8>>, String>, url: &str, saved: &Path, check: Check) -> Result<Vec<u8>, Failure> {
-    let bytes = match get(url) {
-        Ok(Some(bytes)) => bytes,
-        Ok(None) => return Err(Failure::Picture("this picture isn't published".into())),
-        Err(why) => return Err(Failure::Network(why)),
-    };
+fn download_as(get: impl Fn(&str) -> Result<Option<Vec<u8>>, Failure>, url: &str, saved: &Path, check: Check) -> Result<Vec<u8>, Failure> {
+    let Some(bytes) = get(url)? else { return Err(Failure::Picture("this picture isn't published".into())) };
     check(&bytes).map_err(|why| Failure::Picture(why.into()))?;
     if let Err(e) = write_atomic(saved, &bytes) {
         log::warn!("couldn't keep {}: {e}", saved.display());
@@ -72,16 +60,31 @@ fn download_as(get: impl Fn(&str) -> Result<Option<Vec<u8>>, String>, url: &str,
 
 /// Downloads the details picture at `url` and saves it at `saved`.
 fn download(http: &Http, url: &str, saved: &Path) -> Result<Vec<u8>, Failure> {
-    download_as(|url| http.get_bytes(url, MAX_SCREENSHOT_BYTES), url, saved, jpeg)
+    download_as(|url| http.get_bytes(url, MAX_SCREENSHOT_BYTES).map_err(Failure::Network), url, saved, jpeg)
 }
 
 /// The thumbnail at each of `urls`, handed to `emit` one by one as it is had. As with
 /// [`fetch_all`], a saved copy needs no network, and once the network or the server has failed
-/// the thumbnails still to fetch fail at once with the same reason.
+/// the thumbnails still to fetch fail at once with the same reason. A picture refused at its own
+/// address (too many bytes, a redirect) doesn't hold the others back.
 ///
 /// shortcut: a saved thumbnail is kept until the cache is cleared, so a picture craft.ing changes
 /// under the same address stays the old one. Upgrade when the catalog carries a digest per picture.
-pub fn fetch_thumbnails(http: Option<&Http>, paths: &Paths, urls: &[String], mut emit: impl FnMut(&str, Result<Vec<u8>, String>)) {
+pub fn fetch_thumbnails(http: Option<&Http>, paths: &Paths, urls: &[String], emit: impl FnMut(&str, Result<Vec<u8>, String>)) {
+    let get = |url: &str| match http {
+        Some(http) => http.extension_picture(url),
+        None => Err(Failure::Network("HTTPS isn't available".into())),
+    };
+    fetch_thumbnails_with(get, paths, urls, emit);
+}
+
+/// [`fetch_thumbnails`], asking `get` for each picture that is not saved.
+fn fetch_thumbnails_with(
+    get: impl Fn(&str) -> Result<Option<Vec<u8>>, Failure>,
+    paths: &Paths,
+    urls: &[String],
+    mut emit: impl FnMut(&str, Result<Vec<u8>, String>),
+) {
     let mut failed: Option<String> = None;
     for url in urls {
         let saved = paths.extension_thumbnail(url);
@@ -93,13 +96,9 @@ pub fn fetch_thumbnails(http: Option<&Http>, paths: &Paths, urls: &[String], mut
             emit(url, Err(why.clone()));
             continue;
         }
-        let result = match http {
-            Some(http) => download_as(|url| http.extension_picture(url), url, &saved, thumbnail),
-            None => Err(Failure::Network("HTTPS isn't available".into())),
-        };
         emit(
             url,
-            result.map_err(|failure| match failure {
+            download_as(&get, url, &saved, thumbnail).map_err(|failure| match failure {
                 Failure::Network(why) => {
                     failed = Some(why.clone());
                     why
@@ -248,24 +247,55 @@ mod tests {
         assert_eq!(saved_copy(&saved), Some(jpeg()));
     }
 
+    /// A whole 2 by 2 PNG, made for these tests with Pillow.
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x02\0\0\0\x02\x08\x02\0\0\0\xfd\xd4\x9as\0\0\0\x16IDATx\xdac<a#\xc7\xc0\xc0\xc0\xc4\xc0\xc0\xc0\xc0\xc0\0\0\x0el\x01&>\x8f\xedG\0\0\0\0IEND\xaeB`\x82";
+
     #[test]
     fn a_thumbnail_is_checked_kept_and_read_back_without_the_network() {
         let paths = Paths::under(tempfile::tempdir().unwrap().path());
         let http = Http::new().unwrap();
-        let webp = b"RIFFX'\0\0WEBPVP8X\x0a\0\0\0\x10\0\0\0\x7f\0\0\x7f\0\0".to_vec();
-        let (picture, _) = serve(webp.clone(), vec![Reply::Full]);
+        let (picture, _) = serve(PNG.to_vec(), vec![Reply::Full]);
         let (page, _) = serve(b"<html>Sign in to the Wi-Fi</html>".to_vec(), vec![Reply::Full]);
-        let get = |url: &str| http.get_bytes(url, MAX_THUMBNAIL_BYTES);
+        // The picture's header alone: it names a size, and no picture follows.
+        let (cut_short, _) = serve(PNG[..33].to_vec(), vec![Reply::Full]);
+        let get = |url: &str| http.picture_bytes(url, MAX_THUMBNAIL_BYTES);
         let kept = paths.extension_thumbnail(&picture);
-        assert_eq!(download_as(get, &picture, &kept, thumbnail).unwrap(), webp);
-        let refused = paths.extension_thumbnail(&page);
-        assert!(matches!(download_as(get, &page, &refused, thumbnail), Err(Failure::Picture(_))));
-        assert!(!refused.exists(), "what is not a picture is not kept");
+        assert_eq!(download_as(get, &picture, &kept, thumbnail).unwrap(), PNG);
+        for not_whole in [&page, &cut_short] {
+            let refused = paths.extension_thumbnail(not_whole);
+            assert!(matches!(download_as(get, not_whole, &refused, thumbnail), Err(Failure::Picture(_))));
+            assert!(!refused.exists(), "what is not a whole picture is not kept");
+        }
+        // One kept by an older build is not trusted either.
+        let old = paths.extension_thumbnail(&cut_short);
+        write_atomic(&old, &PNG[..33]).unwrap();
+        assert_eq!(saved_as(&old, MAX_THUMBNAIL_BYTES, thumbnail), None);
         // With no network the kept one is still served, and the other fails without waiting.
         let mut seen = Vec::new();
         fetch_thumbnails(None, &paths, &[picture.clone(), page.clone()], |url, result| seen.push((url.to_owned(), result)));
-        assert_eq!(seen[0], (picture, Ok(webp)));
+        assert_eq!(seen[0], (picture, Ok(PNG.to_vec())));
         assert!(seen[1].0 == page && seen[1].1.is_err());
+    }
+
+    #[test]
+    fn a_picture_refused_at_its_own_address_does_not_stop_the_others() {
+        let paths = Paths::under(tempfile::tempdir().unwrap().path());
+        let http = Http::new().unwrap();
+        let (too_big, _) = serve(vec![0; PNG.len() + 1], vec![Reply::Full]);
+        let (moved, _) = serve(Vec::new(), vec![Reply::Redirect]);
+        let (picture, _) = serve(PNG.to_vec(), vec![Reply::Full]);
+        let get = |url: &str| http.picture_bytes(url, PNG.len());
+        let mut seen = Vec::new();
+        fetch_thumbnails_with(get, &paths, &[too_big, moved, picture], |_, result| seen.push(result));
+        assert!(seen[0].is_err() && seen[1].is_err(), "more bytes than allowed, then a redirect, which is not followed");
+        assert_eq!(seen[2].as_deref(), Ok(PNG), "the picture after them is still fetched");
+        // A server that can't be reached is the network's failure: the rest are not asked for.
+        let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let (never, asked) = serve(PNG.to_vec(), vec![Reply::Full]);
+        let mut seen = Vec::new();
+        fetch_thumbnails_with(get, &paths, &[format!("http://{gone}/a.png"), never], |_, result| seen.push(result));
+        assert!(seen[0].is_err() && seen[1].is_err());
+        assert!(asked.lock().unwrap().is_empty(), "no request after the network failed");
     }
 
     #[test]

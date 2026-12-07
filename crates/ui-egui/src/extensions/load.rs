@@ -6,6 +6,8 @@
 //! the reason and Retry under them.
 //! Without a saved catalog the page fills as each request lands. A whole catalog read from the
 //! first page on is handed back to the backend to keep for next time.
+//! The covers of the featured listings come apart from the catalog (`featured`), so no page waits
+//! for them; they are applied to the listings held when they land, and to each page after that.
 //!
 //! Invariants: a window is the listings from `offset` on, loaded by at most [`MAX_REQUESTS`]
 //! requests and closed once it holds [`WINDOW`] listings. A reply must name a next offset past the
@@ -61,6 +63,17 @@ impl Extensions {
                 self.refreshing = true;
             }
         }
+        if self.covers.poll(ctx) {
+            for held in [&mut self.page, &mut self.incoming] {
+                if let Some(Ok(page)) = held {
+                    self.covers.apply(page);
+                }
+            }
+            // A whole catalog kept before the covers landed is kept again with them.
+            if !self.refreshing && self.pending.is_none() {
+                self.settle(backend);
+            }
+        }
         // The body draws what `page` holds so far, so without a saved catalog the ranking can
         // change as a later page lands.
         let mut settled = false;
@@ -68,6 +81,9 @@ impl Extensions {
             && let Some(offset) = self.wanted()
         {
             self.requests += 1;
+            if self.requests == 1 {
+                self.covers.ask(backend);
+            }
             self.asked = offset;
             self.request_started = crate::perf::now_ms();
             self.load_started.get_or_insert(self.request_started);
@@ -115,6 +131,9 @@ impl Extensions {
                 page.items.append(&mut more.items);
             }
             _ => *held = Some(Ok(more)),
+        }
+        if let Some(Ok(page)) = held {
+            self.covers.apply(page);
         }
     }
 

@@ -55,7 +55,7 @@ fn facts(item: &Listing) -> Vec<(&'static str, Value)> {
 fn tags_and_links(ui: &mut Ui, item: &Listing, t: &Tokens) {
     let tags: Vec<&str> = item.tags().collect();
     if !tags.is_empty() {
-        widgets::hud(ui, tl!("Tags"), t.faint);
+        widgets::hud(ui, tl!("Tags"), t.table_heading());
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
@@ -67,7 +67,7 @@ fn tags_and_links(ui: &mut Ui, item: &Listing, t: &Tokens) {
     }
     let links = item.links();
     if !links.is_empty() {
-        widgets::hud(ui, tl!("Links"), t.faint);
+        widgets::hud(ui, tl!("Links"), t.table_heading());
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(18.0, 6.0);
@@ -86,6 +86,49 @@ fn tags_and_links(ui: &mut Ui, item: &Listing, t: &Tokens) {
 }
 
 impl Extensions {
+    /// The body of the dialog: the listing's summary and description, its facts two to a row,
+    /// then its tags and links.
+    fn detail_body(ui: &mut Ui, item: &Listing, t: &Tokens) {
+        egui::Frame::new().inner_margin(egui::Margin::same(theme::PAD as i8)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            if !item.summary.is_empty() {
+                ui.add(egui::Label::new(egui::RichText::new(&item.summary).color(t.ink)).wrap());
+                ui.add_space(14.0);
+            }
+            if let Some(description) = item.description() {
+                ui.add(egui::Label::new(egui::RichText::new(description).color(t.muted)).wrap());
+                ui.add_space(14.0);
+            }
+            for pair in facts(item).chunks(2) {
+                ui.columns(2, |cols| {
+                    for (ui, (label, value)) in cols.iter_mut().zip(pair) {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        // The token the table headings use: the theme's tests hold it to 4.5:1 on
+                        // this background in both appearances.
+                        widgets::hud(ui, label, t.table_heading());
+                        match value {
+                            Value::Text(text) => {
+                                ui.add(egui::Label::new(egui::RichText::new(text).size(14.0).color(t.ink_strong)).wrap());
+                            }
+                            Value::Hosts => {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    parts::hosts(ui, item, 22.0);
+                                });
+                            }
+                            Value::Platforms(platforms) => crate::details::platform_icons(ui, platforms, t),
+                        }
+                    }
+                });
+                ui.add_space(12.0);
+            }
+            tags_and_links(ui, item, t);
+            if let (Some(count), Some(size)) = (&item.details.downloads_label, &item.details.size_label) {
+                ui.label(egui::RichText::new(fmt(tl!("{count} downloads · {size}"), &[("count", count), ("size", size)])).small().color(t.muted));
+            }
+        });
+    }
+
     /// Shows the dialog for the listing `detail` names, and forgets the name when the dialog
     /// closes or the listing is no longer in `items`.
     pub(super) fn detail_dialog(ui: &mut Ui, items: &[Listing], thumbs: &Thumbs, detail: &mut Option<(String, String)>) {
@@ -96,43 +139,19 @@ impl Extensions {
         };
         let t = Tokens::get(ui.ctx());
         let dialog = crate::sheet::modal(egui::Id::unique("extension-details")).frame(crate::sheet::frame(&t)).show(ui.ctx(), |ui| {
-            ui.set_width(560.0_f32.min(ui.ctx().content_rect().width() - 40.0));
-            crate::sheet::hero(ui, thumbs.picture(item), &item.name, &parts::eyebrow(item), |ui| parts::trust_badge(ui, item, &t));
-            egui::Frame::new().inner_margin(egui::Margin::same(theme::PAD as i8)).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                if !item.summary.is_empty() {
-                    ui.add(egui::Label::new(egui::RichText::new(&item.summary).color(t.ink)).wrap());
-                    ui.add_space(14.0);
-                }
-                if let Some(description) = item.description() {
-                    ui.add(egui::Label::new(egui::RichText::new(description).color(t.muted)).wrap());
-                    ui.add_space(14.0);
-                }
-                for pair in facts(item).chunks(2) {
-                    ui.columns(2, |cols| {
-                        for (ui, (label, value)) in cols.iter_mut().zip(pair) {
-                            ui.spacing_mut().item_spacing.y = 2.0;
-                            widgets::hud(ui, label, t.faint);
-                            match value {
-                                Value::Text(text) => {
-                                    ui.add(egui::Label::new(egui::RichText::new(text).size(14.0).color(t.ink_strong)).wrap());
-                                }
-                                Value::Hosts => {
-                                    ui.horizontal_wrapped(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 6.0;
-                                        parts::hosts(ui, item, 22.0);
-                                    });
-                                }
-                                Value::Platforms(platforms) => crate::details::platform_icons(ui, platforms, &t),
-                            }
-                        }
-                    });
-                    ui.add_space(12.0);
-                }
-                tags_and_links(ui, item, &t);
-                if let (Some(count), Some(size)) = (&item.details.downloads_label, &item.details.size_label) {
-                    ui.label(egui::RichText::new(fmt(tl!("{count} downloads · {size}"), &[("count", count), ("size", size)])).small().color(t.muted));
-                }
+            // No taller than the window: the listing's text and facts scroll between the header and
+            // the footer, which stay in sight.
+            let size = crate::sheet::size(ui.ctx(), egui::vec2(560.0, f32::INFINITY));
+            ui.set_width(size.x);
+            ui.set_max_height(size.y);
+            let hero_h =
+                crate::sheet::hero(ui, thumbs.picture(ui.ctx(), item), &item.name, &parts::eyebrow(item), |ui| parts::trust_badge(ui, item, &t));
+            let footer_h = theme::CONTROL_H + 32.0;
+            let body_h = (size.y - hero_h - footer_h - 2.0).max(0.0);
+            let saved = crate::sheet::accent_scroll(ui, &t, t.accent);
+            egui::ScrollArea::vertical().id_salt("extension-details-body").max_height(body_h).auto_shrink([false, true]).show(ui, |ui| {
+                *ui.visuals_mut() = saved;
+                Self::detail_body(ui, item, &t);
             });
             ui.painter().hline(ui.max_rect().x_range(), ui.cursor().top(), t.hairline());
             egui::Frame::new().inner_margin(egui::Margin::symmetric(theme::PAD as i8, 16)).show(ui, |ui| {

@@ -86,6 +86,16 @@ impl FeedError {
     }
 }
 
+/// Why a picture couldn't be had.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum PictureFailure {
+    /// This picture only: it isn't published, it is refused at its own address, or what came back
+    /// isn't a picture. The other pictures are still worth asking for.
+    Picture(String),
+    /// The network or the server: the other pictures would fail the same way.
+    Network(String),
+}
+
 /// `http://<loopback host>:<port>` and an optional path: the host must be exactly 127.0.0.1,
 /// localhost or [::1] (no `user@` in front of another host), with a numeric port.
 pub fn is_loopback(url: &str) -> bool {
@@ -557,11 +567,24 @@ impl Http {
 
     /// A listing's thumbnail (`Listing::thumbnail_url`). Like the catalog it comes from craft.ing
     /// only, and a redirect is refused.
-    pub(crate) fn extension_picture(&self, url: &str) -> Result<Option<Vec<u8>>, String> {
+    pub(crate) fn extension_picture(&self, url: &str) -> Result<Option<Vec<u8>>, PictureFailure> {
         if !url.strip_prefix(artcraft_launcher_core::extensions::MARKETPLACE).is_some_and(|path| path.starts_with('/')) {
-            return Err("extension pictures must come from craft.ing".into());
+            return Err(PictureFailure::Picture("extension pictures must come from craft.ing".into()));
         }
-        self.extension_bytes(url, artcraft_launcher_core::extensions::MAX_THUMBNAIL_BYTES)
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(transport) = &self.test_transport {
+            transport.requests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(url.to_owned());
+            return (transport.get)(url, artcraft_launcher_core::extensions::MAX_THUMBNAIL_BYTES).map_err(|error| PictureFailure::Network(error.why));
+        }
+        self.picture_bytes(url, artcraft_launcher_core::extensions::MAX_THUMBNAIL_BYTES)
+    }
+
+    /// At most `max` bytes of the picture at `url`, without following a redirect. A refusal that
+    /// is about this address alone (more bytes than `max`, a redirect, a client-error status) is
+    /// told apart from a failure of the network or the server.
+    pub(crate) fn picture_bytes(&self, url: &str, max: usize) -> Result<Option<Vec<u8>>, PictureFailure> {
+        Self::get_bytes_scoped(&self.no_redirect, url, max)
+            .map_err(|(error, this_address)| if this_address { PictureFailure::Picture(error.why) } else { PictureFailure::Network(error.why) })
     }
 
     /// craft.ing's featured list, which names the cover of each featured listing
@@ -602,24 +625,37 @@ impl Http {
     }
 
     fn get_bytes_with(agent: &ureq::Agent, url: &str, max: usize) -> Result<Option<Vec<u8>>, FeedError> {
-        let mut resp = agent.get(url).call().map_err(|e| FeedError::failed(format!("{UNREACHABLE} {} ({e})", host(url))))?;
+        Self::get_bytes_scoped(agent, url, max).map_err(|(error, _)| error)
+    }
+
+    /// As [`Self::get_bytes_with`]. Beside the error it says whether the refusal is about this
+    /// address alone, so that another address on the same server is still worth asking for: the
+    /// answer has more than `max` bytes, or its status is a redirect or a client error other than
+    /// "timed out" (408) and "too many requests" (429). Anything else is the network's or the
+    /// server's failure.
+    fn get_bytes_scoped(agent: &ureq::Agent, url: &str, max: usize) -> Result<Option<Vec<u8>>, (FeedError, bool)> {
+        let mut resp = agent.get(url).call().map_err(|e| (FeedError::failed(format!("{UNREACHABLE} {} ({e})", host(url))), false))?;
         match resp.status().as_u16() {
             200 => {
                 let announced = resp.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
-                let too_big = || FeedError::failed(format!("{} sent more than {max} bytes", host(url)));
+                let too_big = || (FeedError::failed(format!("{} sent more than {max} bytes", host(url))), true);
                 if announced.is_some_and(|n| n > max as u64) {
                     return Err(too_big());
                 }
-                let body = read_bytes_capped(&mut resp, max)
-                    .map_err(|e| if e.contains("larger than") { too_big() } else { FeedError::failed(format!("unreadable answer ({e})")) })?;
+                let body = read_bytes_capped(&mut resp, max).map_err(|e| {
+                    if e.contains("larger than") { too_big() } else { (FeedError::failed(format!("unreadable answer ({e})")), false) }
+                })?;
                 Ok(Some(body))
             }
             404 => Ok(None),
-            s => Err(FeedError {
-                why: format!("{} answered HTTP {s}", host(url)),
-                throttled: s == 429,
-                retry_after: resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|r| r.trim().parse::<i64>().ok()),
-            }),
+            s => Err((
+                FeedError {
+                    why: format!("{} answered HTTP {s}", host(url)),
+                    throttled: s == 429,
+                    retry_after: resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|r| r.trim().parse::<i64>().ok()),
+                },
+                matches!(s, 300..=499) && !matches!(s, 408 | 429),
+            )),
         }
     }
 
@@ -1755,6 +1791,8 @@ pub(crate) mod tests {
         Corrupt,
         /// 404.
         Missing,
+        /// A redirect (302) to another address.
+        Redirect,
         /// The whole body, already a gzip stream, announced as `Content-Encoding: gzip`.
         Gzipped,
     }
@@ -1791,6 +1829,12 @@ pub(crate) mod tests {
                     Reply::Corrupt => write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n")
                         .and_then(|()| stream.write_all(&vec![b'x'; len])),
                     Reply::Missing => write!(stream, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+                    Reply::Redirect => {
+                        write!(
+                            stream,
+                            "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:9/elsewhere\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        )
+                    }
                     Reply::Gzipped => {
                         write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nContent-Encoding: gzip\r\nConnection: close\r\n\r\n")
                             .and_then(|()| stream.write_all(&body))
