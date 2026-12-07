@@ -271,7 +271,7 @@ impl LauncherUi {
             if let Some(platform) = self.platform {
                 ui.label(platform.label());
             }
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let about_label = crate::i18n::tr(crate::i18n::current(), "About");
                 if widgets::button(ui, about_label, Kind::Secondary, 0.0).clicked() {
                     self.dialog = Some(crate::app::Dialog::About);
