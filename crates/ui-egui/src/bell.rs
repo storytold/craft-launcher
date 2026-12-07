@@ -1,5 +1,5 @@
 //! The header's bell: ArtCraft's announcements from the release feed, out of the way until the
-//! user looks. A count on the bell says how many are unread; opening it marks them all read.
+//! user looks. A mark on the bell says some are unread; opening it marks them all read.
 //! Nothing here opens by itself, makes a sound or raises a system notification.
 
 use artcraft_launcher_core::notices::Notice;
@@ -7,7 +7,7 @@ use egui::{CornerRadius, Rect, RichText, Ui, vec2};
 
 use crate::app::LauncherUi;
 use crate::i18n::tn;
-use crate::theme::{self, Tokens};
+use crate::theme::Tokens;
 use crate::widgets::{self, Glyph};
 
 /// The panel's max width, and the most of the window's height its list takes before it scrolls.
@@ -32,12 +32,12 @@ impl LauncherUi {
         let name =
             if unread == 0 { tl!("Announcements").to_owned() } else { tn(unread as u64, "Announcements, {n} unread", "Announcements, {n} unread") };
         // The Gear sits to the Bell's right; in the wide header they are one joined pair.
-        let bell = widgets::nav_icon_joined(ui, crate::icons::bell(), &name, height, false, true);
-        // A polite live region: a screen reader says the new name when the count goes up while
-        // the user is elsewhere, and nothing changes on screen but the badge.
+        let bell = widgets::nav_icon_joined(ui, crate::icons::bell(), &name, height, false, true, self.bell_open);
+        // A polite live region: a screen reader says the new name, with the count, when it goes up
+        // while the user is elsewhere, and nothing changes on screen but the mark.
         ui.ctx().accesskit_node_builder(bell.id, |node| node.set_live(egui::accesskit::Live::Polite));
         if unread > 0 {
-            count_badge(ui, bell.rect, unread);
+            unread_mark(ui, bell.rect);
         }
         if bell.clicked() {
             self.bell_open = !self.bell_open;
@@ -123,7 +123,9 @@ impl LauncherUi {
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     let target_page = self.notice_pages.get(&n.id).copied().filter(|&page| page != crate::Page::Extensions || self.flags.extensions);
-                    if (n.link.is_some() || target_page.is_some()) && ui.button(tl!("View announcement")).clicked() {
+                    if (n.link.is_some() || target_page.is_some())
+                        && widgets::button(ui, tl!("View announcement"), widgets::Kind::Secondary, 0.0).clicked()
+                    {
                         self.settings.read_notices.insert(n.id.clone());
                         if let Some(page) = target_page {
                             self.set_page(page);
@@ -133,7 +135,7 @@ impl LauncherUi {
                         }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button(tl!("Dismiss")).clicked() {
+                        if widgets::button(ui, tl!("Dismiss"), widgets::Kind::Secondary, 0.0).clicked() {
                             dismissed = Some(n.id.clone());
                         }
                     });
@@ -148,16 +150,13 @@ impl LauncherUi {
     }
 }
 
-/// The unread count on the bell's top-right corner: accent square, mono digits, "9+" above nine.
-fn count_badge(ui: &Ui, cell: Rect, unread: usize) {
+/// The unread mark at the bell's top-right corner: an accent dot with no number, ringed in the
+/// bar's colour so it stands off the icon. The count is in the bell's name and in the panel.
+fn unread_mark(ui: &Ui, cell: Rect) {
     let t = Tokens::get(ui.ctx());
-    let text = if unread > 9 { "9+".to_owned() } else { unread.to_string() };
-    // Near-black digits in both themes: white on the accent is under 4.5:1.
-    let ink = if t.dark { t.bg } else { t.ink_strong };
-    let galley = widgets::caps(ui, &text, 9.0, theme::mono_bold(), 0.0, ink);
-    let size = vec2((galley.size().x + 6.0).max(14.0), 14.0);
-    let badge = Rect::from_min_size(cell.center() + vec2(2.0, -12.0), size);
+    // The icon is 16 points; the dot sits on its corner.
+    let center = cell.center() + vec2(7.0, -7.0);
     let p = ui.painter();
-    p.rect_filled(badge, CornerRadius::ZERO, t.accent);
-    p.galley_with_override_text_color(badge.center() - galley.size() / 2.0, galley, ink);
+    p.circle_filled(center, 6.5, t.top_bar);
+    p.circle_filled(center, 4.5, t.accent);
 }

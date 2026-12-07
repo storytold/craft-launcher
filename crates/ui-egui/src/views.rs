@@ -299,7 +299,8 @@ impl LauncherUi {
                     widgets::window_buttons(ui, h);
                     ui.add_space(win_gap);
                 }
-                if widgets::nav_icon(ui, crate::icons::settings(), tl!("Settings"), utility, false).clicked() {
+                let in_settings = matches!(self.dialog, Some(Dialog::Settings));
+                if widgets::nav_icon_joined(ui, crate::icons::settings(), tl!("Settings"), utility, false, false, in_settings).clicked() {
                     self.dialog = Some(Dialog::Settings);
                 }
                 self.bell(ui, utility);
@@ -874,10 +875,21 @@ impl LauncherUi {
         });
     }
 
+    /// The header tab to mark as selected: `Some(None)` is Nightly, and `None` is no tab at all,
+    /// while Settings covers the pages and its own Gear is the selected control.
+    fn header_tab(&self) -> Option<Option<Page>> {
+        let in_settings = matches!(self.dialog, Some(Dialog::Settings));
+        (!in_settings).then_some((!self.nightly.active).then_some(self.page))
+    }
+
     fn header_pages(&mut self, ui: &mut Ui, choices: &[(Option<Page>, widgets::Cell<'static>)], sizes: &[egui::Vec2]) {
-        let mut active = (!self.nightly.active).then_some(self.page);
-        if widgets::cells_with_focus(ui, &mut active, choices, 0.0, std::mem::take(&mut self.nightly.focus_tab), sizes) {
-            self.open_header_page(active);
+        let mut active = self.header_tab();
+        let focus = std::mem::take(&mut self.nightly.focus_tab);
+        let tabs: Vec<_> =
+            choices.iter().map(|(page, cell)| (Some(*page), widgets::Cell { label: cell.label, tip: cell.tip, count: cell.count })).collect();
+        let row = ui.scope(|ui| widgets::cells_with_focus(ui, &mut active, &tabs, 0.0, focus, sizes));
+        if let (true, Some(page)) = (row.inner, active) {
+            self.open_header_page(page);
         }
     }
 
@@ -888,10 +900,10 @@ impl LauncherUi {
         if std::mem::take(&mut self.nightly.focus_tab) {
             response.request_focus();
         }
-        let active = (!self.nightly.active).then_some(self.page);
+        let active = self.header_tab();
         egui::Popup::menu(&response).show(|ui| {
             for (page, cell) in choices {
-                if ui.selectable_label(active == *page, cell.label).clicked() {
+                if ui.selectable_label(active == Some(*page), cell.label).clicked() {
                     self.open_header_page(*page);
                     ui.close();
                 }
@@ -1420,12 +1432,13 @@ impl LauncherUi {
                     // A pinned row leads its actions with the drag mark, unless the order is locked.
                     let marks = !self.settings.order_locked() && ids.iter().any(|id| self.settings.is_pinned(id));
                     let grip_slot = if marks { crate::card_order::MARK_SLOT_W + 8.0 } else { 0.0 };
-                    let controls_w = update_w + open_w + 16.0 + theme::TABLE_CONTROL_H + pin_slot + grip_slot;
+                    // Whole points, so no column edge falls between pixels (button widths follow the text).
+                    let controls_w = (update_w + open_w + 16.0 + theme::TABLE_CONTROL_H + pin_slot + grip_slot).ceil();
                     let show_description = avail_w >= 920.0;
                     let show_publisher = avail_w >= 740.0;
-                    let app_w = (avail_w * (256.0 / 1320.0)).max(180.0);
-                    let publisher_w = if show_publisher { (avail_w * (252.0 / 1320.0)).max(140.0) } else { 0.0 };
-                    let version_w = (avail_w * (174.0 / 1320.0)).max(118.0);
+                    let app_w = (avail_w * (256.0 / 1320.0)).max(180.0).round();
+                    let publisher_w = if show_publisher { (avail_w * (252.0 / 1320.0)).max(140.0).round() } else { 0.0 };
+                    let version_w = (avail_w * (174.0 / 1320.0)).max(118.0).round();
                     let min_w = app_w + if show_description { 100.0 } else { 0.0 } + publisher_w + version_w + controls_w;
                     let w = avail_w.max(min_w);
                     ui.set_min_width(w);
