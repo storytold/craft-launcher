@@ -7904,3 +7904,45 @@ fn reset_leaves_the_cache_alone_while_a_download_needs_it() {
     assert_eq!(h.state().as_ref().unwrap().settings.hide_community_apps, default, "the settings are reset");
     assert_eq!(CACHE_CLEARS.get(), 0, "the cache is not cleared under a paused download");
 }
+
+/// Density (Settings > Appearance) changes the whole launcher, not only the cards: in Compact a
+/// table's buttons and its rows are shorter than in Comfortable.
+#[test]
+fn compact_density_makes_table_controls_and_rows_shorter() {
+    let (mut h, _) = harness(ViewMode::Table, egui::Theme::Dark, true);
+    h.run_steps(4);
+    // The height of an Install button, and the least distance from one to the next (one row).
+    let measure = |h: &Harness<'_, Option<LauncherUi>>| {
+        let mut rects: Vec<_> = h.query_all_by_label("Install").map(|node| node.rect()).collect();
+        rects.sort_by(|a, b| a.top().total_cmp(&b.top()));
+        let row = rects.windows(2).map(|pair| pair[1].top() - pair[0].top()).filter(|step| *step > 1.0).fold(f32::INFINITY, f32::min);
+        (rects.first().expect("the table offers an app to install").height(), row)
+    };
+    let (comfortable_button, comfortable_row) = measure(&h);
+    assert!(comfortable_row.is_finite(), "the table has two rows with Install");
+    h.state_mut().as_mut().unwrap().settings.compact_density = true;
+    h.run_steps(4);
+    let (compact_button, compact_row) = measure(&h);
+    assert!(compact_button < comfortable_button, "Compact buttons are shorter: {compact_button} against {comfortable_button}");
+    assert!(compact_row < comfortable_row, "Compact rows are shorter: {compact_row} against {comfortable_row}");
+}
+
+/// Choosing Compact in Settings > Appearance changes the page it is on at once: the Density
+/// control itself is shorter, and choosing Comfortable gives it its room back.
+#[test]
+fn choosing_compact_in_settings_makes_its_own_control_shorter() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(4);
+    open_settings_category(&mut h, "Appearance");
+    let height = |h: &Harness<'_, Option<LauncherUi>>, label: &str| h.get_by_label(label).rect().height();
+    let comfortable = height(&h, "Compact");
+    h.get_by_label("Compact").click();
+    h.run_steps(4);
+    assert!(h.state().as_ref().unwrap().settings.compact_density);
+    let compact = height(&h, "Compact");
+    assert!(compact < comfortable, "the control is shorter in Compact: {compact} against {comfortable}");
+    h.get_by_label("Comfortable").click();
+    h.run_steps(4);
+    assert!((height(&h, "Compact") - comfortable).abs() < 0.5, "Comfortable gives the room back");
+}

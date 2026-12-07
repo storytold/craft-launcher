@@ -93,6 +93,8 @@ impl Extensions {
 
         let row_spacing = ui.spacing().item_spacing;
         let side = f32::from(SIDE);
+        // A listing row is 80 px tall at Comfortable.
+        let row_h = crate::density::row_h(ui, 80.0);
         // The frame, heading row and dividers every table shares (`table.rs`).
         crate::table::frame(ui, SIDE, |ui| {
             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
@@ -118,7 +120,7 @@ impl Extensions {
                 })
                 .body(|mut body| {
                     for item in listings {
-                        body.row(80.0, |mut row| {
+                        body.row(row_h, |mut row| {
                             row.col(|ui| {
                                 ui.spacing_mut().item_spacing = row_spacing;
                                 if let Some(icon) = crate::icons::glyph(kind_glyph(&item.details.kind)) {
@@ -159,7 +161,7 @@ impl Extensions {
                     }
                 });
             for index in 1..listings.len() {
-                crate::table::rule(ui, edges, top + HEADER_H + index as f32 * 80.0);
+                crate::table::rule(ui, edges, top + HEADER_H + index as f32 * row_h);
             }
             let (footer, _) = ui.allocate_exact_size(egui::vec2(inner, 54.0), egui::Sense::hover());
             let background = footer.expand2(egui::vec2(side, 0.0));

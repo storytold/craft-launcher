@@ -112,7 +112,7 @@ fn shown_id() -> egui::Id {
 /// and its buttons at the right. `help` is the hover text of the folder; a row has no help line.
 fn location_row(ui: &mut Ui, name: &str, path: &str, help: &str, buttons: impl FnOnce(&mut Ui)) {
     let t = Tokens::get(ui.ctx());
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), crate::settings_dialog::scaled(ui, LOCATION_ROW_H)), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), crate::settings_dialog::row_scaled(ui, LOCATION_ROW_H)), egui::Sense::hover());
     let mut line = ui.new_child(egui::UiBuilder::new().id_salt(name).max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
     buttons(&mut line);
     line.add_space(8.0);
@@ -325,11 +325,11 @@ impl LauncherUi {
                     ui.label(RichText::new(count).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted));
                 });
             }
-            let height = fill_height(ui, crate::settings_dialog::scaled(ui, APP_ROWS_SHOWN * APP_ROW_H));
+            let height = fill_height(ui, APP_ROWS_SHOWN * crate::settings_dialog::row_scaled(ui, APP_ROW_H));
             card_scroll(ui, "app-sizes", height, |ui| {
                 for (app, bytes) in &sizes {
                     let (rect, _) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), crate::settings_dialog::scaled(ui, APP_ROW_H)), egui::Sense::hover());
+                        ui.allocate_exact_size(vec2(ui.available_width(), crate::settings_dialog::row_scaled(ui, APP_ROW_H)), egui::Sense::hover());
                     let mut line =
                         ui.new_child(egui::UiBuilder::new().id_salt(app.id).max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
                     if let Some(image) = crate::icons::app_image(line.ctx(), app.id, true) {

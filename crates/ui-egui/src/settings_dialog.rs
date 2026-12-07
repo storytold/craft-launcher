@@ -59,7 +59,7 @@ fn row(ui: &mut Ui, label: &str, control_width: f32, add: &mut dyn FnMut(&mut Ui
                 // width. A fixed-width allocation at the right keeps it clear of the label and
                 // still leaves the dialog itself as narrow as before.
                 let width = control_width.min(ui.available_width());
-                ui.allocate_ui_with_layout(vec2(width, theme::CONTROL_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.allocate_ui_with_layout(vec2(width, crate::density::control_h(ui)), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     add(ui, label.id);
                 });
             });
@@ -88,13 +88,24 @@ pub(crate) fn scaled(ui: &Ui, points: f32) -> f32 {
     points * egui::TextStyle::Body.resolve(ui.style()).size / theme::BODY_SIZE
 }
 
+/// The size of one cell of a segmented choice in a Settings row, `width` wide.
+pub(crate) fn choice(ui: &Ui, width: f32) -> egui::Vec2 {
+    vec2(width, crate::density::sized(ui, 40.0))
+}
+
+/// A fixed row height of a Settings list (`points` is its Comfortable height): at the density,
+/// then at the scale of the page ([`scaled`]).
+pub(crate) fn row_scaled(ui: &Ui, points: f32) -> f32 {
+    scaled(ui, crate::density::row_h(ui, points))
+}
+
 pub(crate) fn setting_row(ui: &mut Ui, label: &str, helper: &str, control: impl FnOnce(&mut Ui, egui::Id)) {
     let width = ui.available_width();
     if width < 440.0 {
         stacked_row(ui, label, helper, 10.0, control);
         return;
     }
-    let (rect, _) = ui.allocate_exact_size(vec2(width, scaled(ui, 62.0)), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(width, row_scaled(ui, 62.0)), egui::Sense::hover());
     let mut line = ui.new_child(egui::UiBuilder::new().id_salt(label).max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
     let id = line
         .vertical(|ui| {

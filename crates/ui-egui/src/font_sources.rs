@@ -194,7 +194,7 @@ impl FontsTab {
             row_divider(ui, ui.max_rect().x_range(), start, ui.cursor().top());
 
             // Update sources, with what it is doing or why it can't at the left.
-            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 62.0), egui::Sense::hover());
+            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), crate::density::row_h(ui, 62.0)), egui::Sense::hover());
             let mut line = ui.new_child(
                 egui::UiBuilder::new().id_salt("font-sources-update").max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)),
             );

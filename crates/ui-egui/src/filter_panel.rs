@@ -77,7 +77,7 @@ pub(crate) fn choice(ui: &mut Ui, caption: &str, any: &str, value: &mut String, 
     let field_background = ui.painter().add(egui::Shape::Noop);
     let response = ui
         .scope(|ui| {
-            ui.spacing_mut().interact_size.y = 30.0;
+            ui.spacing_mut().interact_size.y = crate::density::table_control_h(ui);
             ui.spacing_mut().button_padding = egui::vec2(11.0, 5.0);
             let visuals = &mut ui.visuals_mut().widgets;
             for state in [&mut visuals.inactive, &mut visuals.hovered, &mut visuals.active, &mut visuals.open] {
