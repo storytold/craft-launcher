@@ -578,6 +578,13 @@ pub trait Backend {
     /// Keeps a whole catalog, read from the first page on, for the next launch. Must not block.
     fn save_extension_catalog(&self, _catalog: &crate::extensions::CatalogPage) {}
 
+    /// Starts fetching craft.ing's featured list, which names the cover of each featured listing
+    /// ([`crate::extensions::CatalogPage::apply_featured`]). `None` when this backend has none.
+    /// Must not block.
+    fn extension_featured(&self) -> Option<crate::extensions::FeaturedReply> {
+        None
+    }
+
     /// Starts fetching listing thumbnails from `urls` ([`crate::extensions::Listing::thumbnail_url`]);
     /// each is answered once on the reply. `None` when this backend fetches no pictures. Must not block.
     fn extension_thumbnails(&self, _urls: Vec<String>) -> Option<crate::extensions::ThumbnailReply> {

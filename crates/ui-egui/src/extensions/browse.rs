@@ -76,6 +76,33 @@ fn tile(ui: &mut Ui, t: &Tokens, width: f32, salt: (&str, &str), picture: Pictur
     response.clicked()
 }
 
+/// A tile for a Craft app that listings work with.
+pub(super) struct AppTile<'a> {
+    id: &'static str,
+    pub(super) name: &'static str,
+    /// The app's name as a listing in sight writes it: what the app filter is set to, so that it
+    /// is one of the choices the Filters popover offers.
+    listed: &'a str,
+    pub(super) count: usize,
+}
+
+/// The Craft apps the `visible` listings work with, in order of name, each with how many of
+/// `items` work with it. An app is one tile however a listing writes its name, and is matched as
+/// the results filter matches it, so a tile's count is what pressing it shows.
+pub(super) fn app_tiles<'a>(items: &[Listing], visible: &[&'a Listing]) -> Vec<AppTile<'a>> {
+    let mut tiles: Vec<_> = artcraft_launcher_core::SUITE
+        .iter()
+        .filter_map(|app| {
+            let named = |host: &str| app.name.eq_ignore_ascii_case(host);
+            let listed = visible.iter().flat_map(|item| &item.compatibility).map(|c| c.host.as_str()).find(|host| named(host))?;
+            let count = items.iter().filter(|item| item.compatibility.iter().any(|c| named(&c.host))).count();
+            Some(AppTile { id: app.id, name: app.name, listed, count })
+        })
+        .collect();
+    tiles.sort_by_key(|tile| tile.name);
+    tiles
+}
+
 impl Extensions {
     /// The rows of tiles under the featured listings: the kinds among `visible` (when there is
     /// more than one to choose from), then the Craft apps they work with. A pressed tile sets
@@ -98,25 +125,18 @@ impl Extensions {
                 }
             });
         }
-        let hosts: std::collections::BTreeSet<&str> = visible
-            .iter()
-            .flat_map(|item| item.compatibility.iter().map(|c| c.host.as_str()))
-            .filter(|host| artcraft_launcher_core::SUITE.iter().any(|app| app.name.eq_ignore_ascii_case(host)))
-            .collect();
-        if hosts.is_empty() {
+        let apps = app_tiles(items, visible);
+        if apps.is_empty() {
             return;
         }
         heading(ui, t, tl!("Browse by Craft app"));
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(16.0, 12.0);
-            let width = tile_width(ui, hosts.len().min(MOST));
-            for name in hosts.iter().take(MOST) {
-                let app = artcraft_launcher_core::SUITE.iter().find(|app| app.name.eq_ignore_ascii_case(name));
-                let label = app.map_or(*name, |app| app.name);
-                let count = items.iter().filter(|item| item.compatibility.iter().any(|c| c.host == *name)).count();
-                let picture = Picture::App(app.and_then(|app| crate::icons::app_image(ui.ctx(), app.id, true)));
-                if tile(ui, t, width, ("extension-app-tile", name), picture, label, count) {
-                    *host = (*name).to_owned();
+            let width = tile_width(ui, apps.len().min(MOST));
+            for app in apps.into_iter().take(MOST) {
+                let picture = Picture::App(crate::icons::app_image(ui.ctx(), app.id, true));
+                if tile(ui, t, width, ("extension-app-tile", app.id), picture, app.name, app.count) {
+                    app.listed.clone_into(host);
                 }
             }
         });

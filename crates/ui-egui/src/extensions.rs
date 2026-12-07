@@ -9,6 +9,7 @@ use crate::widgets;
 
 mod browse;
 mod detail;
+mod featured;
 mod load;
 mod parts;
 mod sort;
@@ -60,6 +61,8 @@ pub(crate) struct Extensions {
     earlier: Vec<u32>,
     /// The listings' pictures, asked for as the catalog arrives.
     thumbs: thumbs::Thumbs,
+    /// The covers of the featured listings, which come apart from the catalog.
+    covers: featured::Covers,
 }
 
 impl Extensions {
@@ -431,5 +434,7 @@ impl Extensions {
     }
 }
 
+#[cfg(test)]
+mod picture_tests;
 #[cfg(test)]
 mod tests;
