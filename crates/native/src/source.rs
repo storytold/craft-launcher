@@ -72,9 +72,10 @@ pub trait ReleaseSource: Send + Sync {
     }
     /// The last answer saved for the query's repo, for an instant first paint.
     fn cached(&self, query: &ReleaseQuery, prereleases: bool) -> Option<LatestRelease>;
-    /// The tag of `repo`'s newest stable release, by a route that costs no API quota (GitHub's
-    /// `releases/latest` redirect), or `None` when it can't be told. Quick: a check pressed by the
-    /// user asks this for every app to see whether the feed has fallen behind.
+    /// The tag of `repo`'s newest stable release, or `None` when it can't be told. Quick: a check
+    /// pressed by the user asks this for every app to see whether the feed has fallen behind.
+    /// GitHub's `releases/latest` redirect is the route that costs no API quota; the REST API is
+    /// asked only when that redirect can't be read (see [`GitHubSource`]).
     fn newest_tag(&self, repo: &str) -> Option<String> {
         let _ = repo;
         None
@@ -209,6 +210,41 @@ impl GitHubSource {
     /// wipes the old one's.
     fn note_limited(&self, reset: Option<i64>, route: Option<String>) {
         self.limited_until.lock().unwrap_or_else(PoisonError::into_inner).insert(route, retry_at(reset, crate::now()));
+    }
+
+    /// The newest stable tag: github.com's `releases/latest` redirect first, then the REST API.
+    ///
+    /// An accelerator that serves the API but not github.com's HTML routes leaves the redirect
+    /// blind — `gh-proxy.com` answers that URL with its own home page, HTTP 200 and no
+    /// `Location` — and a check pressed by the user would then never see a release the feed
+    /// already lists (#91). The API is asked only when the redirect gave nothing, so the
+    /// accelerators that do serve the redirect (`ghproxy.net`, `ghfast.top`, whose API refuses)
+    /// are unaffected; an accelerated API request isn't counted against the user's budget.
+    fn newest_tag_with(
+        &self,
+        repo: &str,
+        redirect: impl FnOnce(&str) -> Result<Option<String>, String>,
+        fetch: impl FnOnce(&str) -> Result<Fetched, String>,
+    ) -> Option<String> {
+        match redirect(&format!("https://github.com/{repo}/releases/latest")) {
+            Ok(location) => {
+                if let Some(tag) = location.as_deref().and_then(|l| release::tag_from_redirect(l, repo)) {
+                    return Some(tag);
+                }
+            }
+            Err(e) => log::debug!("{repo}: couldn't read the latest-release redirect: {e}"),
+        }
+        match fetch(&format!("https://api.github.com/repos/{repo}/releases/latest")) {
+            Ok(Fetched::Body { text, .. }) => release::parse_github_release(&text, repo).ok().map(|release| release.tag),
+            Ok(other) => {
+                log::debug!("{repo}: the API gave no latest release to read a tag from ({other:?})");
+                None
+            }
+            Err(e) => {
+                log::debug!("{repo}: couldn't ask the API for the latest release either: {e}");
+                None
+            }
+        }
     }
 
     fn ask_api(&self, query: &ReleaseQuery, prereleases: bool) -> Result<Option<Answer>, String> {
@@ -570,13 +606,11 @@ impl ReleaseSource for GitHubSource {
     }
 
     fn newest_tag(&self, repo: &str) -> Option<String> {
-        match self.http.redirect_target(&format!("https://github.com/{repo}/releases/latest")) {
-            Ok(location) => location.as_deref().and_then(|l| release::tag_from_redirect(l, repo)),
-            Err(e) => {
-                log::debug!("{repo}: couldn't read the latest-release redirect: {e}");
-                None
-            }
-        }
+        self.newest_tag_with(
+            repo,
+            |url| self.http.redirect_target(url),
+            |url| self.http.get_api_as(url, None, artcraft_launcher_core::release::Priority::User),
+        )
     }
 
     fn rate_limited_until(&self) -> Option<i64> {
@@ -852,6 +886,47 @@ mod tests {
         assert!(source.held_back_why().is_none(), "GitHub refused, so this isn't a budget hold");
         let versions = source.versions(&q(REPO));
         assert!(matches!(&versions, Err(why) if why.contains("GitHub's request limit")), "{versions:?}");
+    }
+
+    /// An accelerator that serves the API but answers github.com's `releases/latest` with its own
+    /// page (HTTP 200, no `Location`) leaves the redirect blind. The tag must still be read, or a
+    /// check pressed by the user never sees a release the feed already lists (#91).
+    #[test]
+    fn a_blind_redirect_falls_back_to_the_api_for_the_newest_tag() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = GitHubSource::new(Http::new().unwrap(), dir.path().join("releases.json"));
+        let api = serde_json::json!({ "tag_name": "v0.6.0", "prerelease": false, "assets": [] }).to_string();
+
+        // The redirect answered with something that isn't github.com's, as gh-proxy.com does.
+        let asked = Cell::new(false);
+        let tag = source.newest_tag_with(
+            REPO,
+            |_| Err("github.com answered HTTP 200".into()),
+            |_| {
+                asked.set(true);
+                Ok(Fetched::Body { text: api.clone(), etag: None })
+            },
+        );
+        assert_eq!(tag.as_deref(), Some("v0.6.0"));
+        assert!(asked.get(), "the API is asked when the redirect gave nothing");
+
+        // A redirect that names the tag is enough on its own: the API stays untouched.
+        let asked = Cell::new(false);
+        let tag = source.newest_tag_with(
+            REPO,
+            |_| Ok(Some(format!("https://github.com/{REPO}/releases/tag/v0.7.0"))),
+            |_| {
+                asked.set(true);
+                Ok(Fetched::Body { text: api.clone(), etag: None })
+            },
+        );
+        assert_eq!(tag.as_deref(), Some("v0.7.0"));
+        assert!(!asked.get(), "a readable redirect costs no API request");
+
+        // A repo with no releases: the redirect goes to the release list, and the API's 404 is
+        // no tag either. Neither is an error, just nothing to compare.
+        let tag = source.newest_tag_with(REPO, |_| Ok(Some(format!("https://github.com/{REPO}/releases"))), |_| Ok(Fetched::NotFound));
+        assert_eq!(tag, None);
     }
 
     #[test]
