@@ -319,13 +319,22 @@ pub mod windows {
     /// registration) decides: a copy installed for one account can leave its uninstall record with
     /// the machine's, and its folder is then recorded under the account. Only without that answer
     /// does the record's own hive decide, with the view it was read in.
-    pub(super) fn registered_root(confirmed: Option<crate::install::MsiScope>, hive: HKEY, flags: u32) -> (crate::install::MsiScope, HKEY, u32) {
+    ///
+    /// `location` is the record's `InstallLocation`. It is kept only when the record's own root
+    /// stands: a record left in the other context can name a folder from an earlier install there,
+    /// and the copy's place is then what its own context recorded (`InstallDir`, `App Paths`).
+    pub(super) fn registered_root(
+        confirmed: Option<crate::install::MsiScope>,
+        hive: HKEY,
+        flags: u32,
+        location: Option<PathBuf>,
+    ) -> (crate::install::MsiScope, HKEY, u32, Option<PathBuf>) {
         use crate::install::MsiScope;
         let recorded = record_context(hive);
         match confirmed {
-            Some(MsiScope::PerUser) if recorded != MsiScope::PerUser => (MsiScope::PerUser, HKEY_CURRENT_USER, 0),
-            Some(MsiScope::PerMachine) if recorded != MsiScope::PerMachine => (MsiScope::PerMachine, HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY),
-            _ => (recorded, hive, flags),
+            Some(MsiScope::PerUser) if recorded != MsiScope::PerUser => (MsiScope::PerUser, HKEY_CURRENT_USER, 0, None),
+            Some(MsiScope::PerMachine) if recorded != MsiScope::PerMachine => (MsiScope::PerMachine, HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY, None),
+            _ => (recorded, hive, flags, location),
         }
     }
 
@@ -377,9 +386,8 @@ pub mod windows {
                 // The same strict check an update uses: an answer that is missing or doubled confirms nothing.
                 let confirmed =
                     crate::msi_context::update_scope(true, Some(&code), crate::msi_context::probe, |code| record_scope(app, code)).ok().flatten();
-                let (scope, hive, flags) = registered_root(confirmed, hive, flags);
-                let exe =
-                    exe_path(app, (!location.is_empty()).then(|| PathBuf::from(location)).or_else(|| install_dir(app, hive, flags)), hive, flags);
+                let (scope, hive, flags, location) = registered_root(confirmed, hive, flags, (!location.is_empty()).then(|| PathBuf::from(location)));
+                let exe = exe_path(app, location.or_else(|| install_dir(app, hive, flags)), hive, flags);
                 out.push(MsiInstall { product_code: code, version, exe, scope, confirmed: confirmed.is_some() });
             }
         }
@@ -1278,12 +1286,34 @@ mod tests {
         use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY, KEY_WOW64_64KEY};
 
         use crate::install::MsiScope::{PerMachine, PerUser};
-        let root = windows::registered_root;
+        let root = |confirmed, hive, flags| {
+            let (scope, hive, flags, _) = windows::registered_root(confirmed, hive, flags, None);
+            (scope, hive, flags)
+        };
         assert_eq!(root(Some(PerUser), HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY), (PerUser, HKEY_CURRENT_USER, 0));
         assert_eq!(root(Some(PerMachine), HKEY_CURRENT_USER, 0), (PerMachine, HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY));
         assert_eq!(root(Some(PerMachine), HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY), (PerMachine, HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY));
         assert_eq!(root(None, HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY), (PerMachine, HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY));
         assert_eq!(root(None, HKEY_CURRENT_USER, 0), (PerUser, HKEY_CURRENT_USER, 0));
+    }
+
+    /// A record left with the machine's can still name the folder of an earlier all-users install.
+    /// When Windows Installer places the copy with the account, that folder is not the copy's: it
+    /// is dropped, so the place comes from what the account's own context recorded. A record in
+    /// the copy's own context keeps its folder.
+    #[cfg(windows)]
+    #[test]
+    fn a_stale_folder_in_a_record_of_the_other_context_is_not_the_copys_place() {
+        use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY};
+
+        use crate::install::MsiScope::{PerMachine, PerUser};
+        let stale = || Some(PathBuf::from(r"C:\Program Files\ArtCraft\GridCraft"));
+        let kept = |confirmed, hive, flags| windows::registered_root(confirmed, hive, flags, stale()).3;
+        assert_eq!(kept(Some(PerUser), HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY), None);
+        assert_eq!(kept(Some(PerMachine), HKEY_CURRENT_USER, 0), None);
+        assert_eq!(kept(Some(PerMachine), HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY), stale());
+        assert_eq!(kept(Some(PerUser), HKEY_CURRENT_USER, 0), stale());
+        assert_eq!(kept(None, HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY), stale(), "with no answer the record is all there is");
     }
 
     /// An app unpacked into the suite folder of a root is found from that root alone, so "Open" works
