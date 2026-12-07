@@ -9,15 +9,28 @@ pub(crate) struct CatalogLayout {
 }
 
 impl CatalogLayout {
-    pub fn new(viewport: f32, density: IconSize) -> Self {
-        let (padding, gap) = if viewport < 768.0 {
-            (16.0, 16.0)
-        } else if viewport < 1024.0 {
-            (24.0, 20.0)
+    /// The gap between two cards in a row, in a window `viewport` wide. Every card grid uses it
+    /// (Apps, Nightly, Fonts, Extensions), with `card_parts::CARD_ROW_GAP` between rows.
+    pub fn gap(viewport: f32) -> f32 {
+        if viewport < 768.0 {
+            16.0
         } else if viewport < 3840.0 {
-            (40.0, 20.0)
+            20.0
         } else {
-            (80.0, 24.0)
+            24.0
+        }
+    }
+
+    pub fn new(viewport: f32, density: IconSize) -> Self {
+        let gap = Self::gap(viewport);
+        let padding = if viewport < 768.0 {
+            16.0
+        } else if viewport < 1024.0 {
+            24.0
+        } else if viewport < 3840.0 {
+            40.0
+        } else {
+            80.0
         };
         let icon = match density {
             _ if viewport < 360.0 => 52.0,
