@@ -1,6 +1,4 @@
-//! Colours, type and shapes, matching getartcraft.com: hard edges, hairline rules, Archivo
-//! display type, Inter body text and Geist Mono labels. Widgets read [`Tokens::get`]; nothing
-//! hard-codes a colour.
+//! Launcher colours, Figtree typography and square controls.
 
 use std::sync::Arc;
 
@@ -34,11 +32,11 @@ impl ThemeChoice {
     }
 }
 
-/// Colour tokens for one appearance: the website's (`globals.css`), by the same names.
+/// Colour tokens for one appearance: the launcher design system palette.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tokens {
     pub dark: bool,
-    /// Page and card surface.
+    /// Window canvas.
     pub bg: Color32,
     /// Badges, wells and row hovers.
     pub sunken: Color32,
@@ -54,6 +52,16 @@ pub struct Tokens {
     pub line: Color32,
     /// Outlined buttons and stronger rules.
     pub line_strong: Color32,
+    pub table_divider: Color32,
+    pub table_header: Color32,
+    pub table_action: Color32,
+    pub table_action_border: Color32,
+    pub table_update: Color32,
+    pub table_update_border: Color32,
+    pub table_outline: Color32,
+    pub context_surface: Color32,
+    pub action_menu: Color32,
+    pub consent_action: Color32,
     /// The brand blue, for surfaces.
     pub accent: Color32,
     /// The brand blue, for text and icons.
@@ -61,14 +69,42 @@ pub struct Tokens {
     /// Primary buttons and hover inversion.
     pub invert_bg: Color32,
     pub invert_fg: Color32,
+    pub surface: Color32,
+    pub top_bar: Color32,
+    pub control: Color32,
+    pub popover: Color32,
+    pub hover: Color32,
+    pub hover_border: Color32,
+    pub pressed: Color32,
+    pub focus: Color32,
+    pub selected: Color32,
+    /// The chosen cell of a joined segment (`segmentSelectedBg`).
+    pub segment_selected: Color32,
+    /// The hairline under the top bar (`borderTopBarEdge`).
+    pub border_top_bar_edge: Color32,
+    /// Navigation rails and tab strips (`borderNav`).
+    pub border_nav: Color32,
+    /// The edge of menus and popovers (`borderPopover`).
+    pub border_popover: Color32,
+    /// A table row under the pointer (`tableRowHoverBg`).
+    pub table_row_hover: Color32,
+    /// A menu item under the pointer (`menuItemHoverBg`).
+    pub menu_item_hover: Color32,
+    /// A borderless surface button under the pointer (`surfaceButtonHoverBg`).
+    pub surface_button_hover: Color32,
+    /// The switch track (`crate::toggle`) when on and off, and its knob.
+    pub toggle_track_on: Color32,
+    pub toggle_track_off: Color32,
+    pub toggle_knob: Color32,
+    pub card_hover_border: Color32,
+    pub transfer_active: Color32,
+    pub transfer_paused: Color32,
+    pub transfer_interrupted: Color32,
+    pub danger_hover: Color32,
+    pub danger_border: Color32,
     pub good: Color32,
     pub warn: Color32,
     pub bad: Color32,
-}
-
-const fn ink_alpha(rgb: u32, alpha: u8) -> Color32 {
-    let [_, r, g, b] = rgb.to_be_bytes();
-    Color32::from_rgba_unmultiplied_const(r, g, b, alpha)
 }
 
 const fn hex(rgb: u32) -> Color32 {
@@ -76,45 +112,71 @@ const fn hex(rgb: u32) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
-impl Tokens {
-    pub const DARK: Self = Self {
-        dark: true,
-        bg: hex(0x121316),
-        sunken: hex(0x060607),
-        ink: hex(0xf2f1ee),
-        ink_strong: hex(0xffffff),
-        muted: ink_alpha(0xf2f1ee, 153),
-        faint: ink_alpha(0xf2f1ee, 97),
-        line: ink_alpha(0xf2f1ee, 38),
-        line_strong: ink_alpha(0xf2f1ee, 102),
-        accent: hex(0x2d81ff),
-        accent_ink: hex(0x74aaff),
-        invert_bg: hex(0xffffff),
-        invert_fg: hex(0x0b0b0c),
-        // A green and LightCraft's amber from the site's app inks, so status colours come from its palette.
-        good: hex(0x3fd6b8),
-        warn: hex(0xffc14d),
-        bad: hex(0xff6259),
-    };
+const fn appearance_color(dark: bool, dark_rgb: u32, light_rgb: u32) -> Color32 {
+    hex(if dark { dark_rgb } else { light_rgb })
+}
 
-    pub const LIGHT: Self = Self {
-        dark: false,
-        bg: hex(0xf2f1ee),
-        sunken: hex(0xe9e8e4),
-        ink: hex(0x101014),
-        ink_strong: hex(0x000000),
-        muted: ink_alpha(0x101014, 158),
-        faint: ink_alpha(0x101014, 107),
-        line: ink_alpha(0x101014, 41),
-        line_strong: ink_alpha(0x101014, 102),
-        accent: hex(0x2d81ff),
-        accent_ink: hex(0x1659c4),
-        invert_bg: hex(0x101014),
-        invert_fg: hex(0xf2f1ee),
-        good: hex(0x0a7563),
-        warn: hex(0x8a5800),
-        bad: hex(0xb3261e),
-    };
+impl Tokens {
+    pub const DARK: Self = Self::for_appearance(true);
+    pub const LIGHT: Self = Self::for_appearance(false);
+
+    /// Keep light and dark values for each token together so the palettes stay in sync.
+    const fn for_appearance(dark: bool) -> Self {
+        Self {
+            dark,
+            bg: appearance_color(dark, 0x0d0e11, 0xf5f6f8),
+            sunken: appearance_color(dark, 0x161920, 0xf7f8fa),
+            ink: appearance_color(dark, 0xf2f3f5, 0x1a1d24),
+            ink_strong: appearance_color(dark, 0xf2f3f5, 0x1a1d24),
+            muted: appearance_color(dark, 0xa0a3ac, 0x5b5f69),
+            faint: appearance_color(dark, 0x6e7380, 0x7b818e),
+            line: appearance_color(dark, 0x2b3039, 0xd3d8e2),
+            line_strong: appearance_color(dark, 0x404957, 0xc9d0dd),
+            table_divider: appearance_color(dark, 0x222630, 0xe7ebf1),
+            table_header: appearance_color(dark, 0x181b22, 0xf7f8fa),
+            table_action: appearance_color(dark, 0x181b22, 0xffffff),
+            table_action_border: appearance_color(dark, 0x333947, 0xcfd5e0),
+            table_update: appearance_color(dark, 0x1c2130, 0xf2f5fc),
+            table_update_border: appearance_color(dark, 0x3f4c6e, 0xb8c6e8),
+            table_outline: appearance_color(dark, 0x2b3039, 0xd6dbe4),
+            context_surface: appearance_color(dark, 0x111318, 0xfafbfc),
+            action_menu: appearance_color(dark, 0x1c1e24, 0xffffff),
+            // A slightly deeper blue keeps the consent action’s white label at AA contrast.
+            consent_action: appearance_color(dark, 0x4f5eff, 0x3b55e6),
+            accent: appearance_color(dark, 0x5468ff, 0x3b55e6),
+            accent_ink: appearance_color(dark, 0x8ea2ff, 0x2a44b8),
+            invert_bg: appearance_color(dark, 0xffffff, 0x101014),
+            invert_fg: appearance_color(dark, 0x0b0b0c, 0xf2f1ee),
+            surface: appearance_color(dark, 0x14161b, 0xffffff),
+            top_bar: appearance_color(dark, 0x111216, 0xffffff),
+            control: appearance_color(dark, 0x1b1f27, 0xf7f8fa),
+            popover: appearance_color(dark, 0x151820, 0xffffff),
+            hover: appearance_color(dark, 0x222733, 0xeef1f6),
+            hover_border: appearance_color(dark, 0x525d70, 0xaeb7c8),
+            pressed: appearance_color(dark, 0x161922, 0xe4e8f0),
+            focus: appearance_color(dark, 0x8ea2ff, 0x3b55e6),
+            selected: appearance_color(dark, 0x1e222d, 0xffffff),
+            segment_selected: appearance_color(dark, 0x1e222d, 0xffffff),
+            border_top_bar_edge: appearance_color(dark, 0x292e37, 0xe1e5ec),
+            border_nav: appearance_color(dark, 0x303641, 0xd4d9e2),
+            border_popover: appearance_color(dark, 0x363e4d, 0xc2cad8),
+            table_row_hover: appearance_color(dark, 0x181b22, 0xf8f9fb),
+            menu_item_hover: appearance_color(dark, 0x1f2430, 0xf0f3f8),
+            surface_button_hover: appearance_color(dark, 0x1b1f27, 0xf5f7fa),
+            toggle_track_on: appearance_color(dark, 0x5468ff, 0x3b55e6),
+            toggle_track_off: appearance_color(dark, 0x2b3039, 0xcfd5e0),
+            toggle_knob: appearance_color(dark, 0xf2f3f5, 0xffffff),
+            card_hover_border: appearance_color(dark, 0x3a4252, 0xb8c1d1),
+            transfer_active: appearance_color(dark, 0x8ea2ff, 0x4c5fe6),
+            transfer_paused: appearance_color(dark, 0x818894, 0x818894),
+            transfer_interrupted: appearance_color(dark, 0xf58f99, 0xb42335),
+            danger_hover: appearance_color(dark, 0x2a181c, 0xfdf2f3),
+            danger_border: appearance_color(dark, 0x6b2e37, 0xe5b4bc),
+            good: appearance_color(dark, 0x3fd6b8, 0x0a7563),
+            warn: appearance_color(dark, 0xffbe4f, 0x9a6100),
+            bad: appearance_color(dark, 0xf58f99, 0xb42335),
+        }
+    }
 
     pub fn get(ctx: &egui::Context) -> Self {
         if ctx.theme() == egui::Theme::Dark { Self::DARK } else { Self::LIGHT }
@@ -127,6 +189,12 @@ impl Tokens {
     /// An app's text colour (`--app-ink`): readable on this appearance's background.
     pub fn app_ink(&self, app: &artcraft_launcher_core::CraftApp) -> Color32 {
         rgb(if self.dark { app.ink_dark } else { app.ink_light })
+    }
+
+    /// Column headings of the catalog (wide and narrow) and extension tables: the framework's muted text token,
+    /// which reads at WCAG AA (4.5:1) on `table_header`, `context_surface`, `bg` and `surface`.
+    pub fn table_heading(&self) -> Color32 {
+        self.muted
     }
 }
 
@@ -145,10 +213,16 @@ pub fn shadow(t: &Tokens) -> egui::epaint::Shadow {
     egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(if t.dark { 140 } else { 36 }) }
 }
 
-/// The dim over the page behind a drawer; `amount` runs from 0 (none) to 1.
+/// The dim over the page behind a modal (`bgScrim`); `amount` runs from 0 (none) to 1, so the
+/// scrim fades with the modal. Tinted, not black: the canvas hue in dark, slate in light.
 pub fn scrim(t: &Tokens, amount: f32) -> Color32 {
-    let alpha = if t.dark { 170.0 } else { 105.0 } * amount.clamp(0.0, 1.0);
-    Color32::from_black_alpha(alpha.round() as u8)
+    let (rgb, alpha) = if t.dark { ([7, 8, 11], 0.72) } else { ([18, 22, 31], 0.42) };
+    tint(self::rgb(rgb), alpha * amount.clamp(0.0, 1.0))
+}
+
+/// Dimming behind a consent dialog leaves the warning and explicit action in focus.
+pub fn consent_scrim() -> Color32 {
+    Color32::from_black_alpha(148)
 }
 
 /// Behind an enlarged picture: near-black in both appearances, as pictures are judged on black.
@@ -169,7 +243,8 @@ pub fn backdrop_ink(alpha: u8) -> Color32 {
 fn visuals(t: &Tokens) -> Visuals {
     let mut v = if t.dark { Visuals::dark() } else { Visuals::light() };
     v.panel_fill = t.bg;
-    v.window_fill = t.bg;
+    v.disabled_alpha = 0.45;
+    v.window_fill = t.popover;
     v.extreme_bg_color = t.sunken;
     v.text_edit_bg_color = Some(t.sunken);
     v.faint_bg_color = t.sunken;
@@ -187,10 +262,10 @@ fn visuals(t: &Tokens) -> Visuals {
     v.error_fg_color = t.bad;
     for (w, fill, stroke, fg) in [
         (&mut v.widgets.noninteractive, t.bg, t.line, t.muted),
-        (&mut v.widgets.inactive, t.bg, t.line, t.ink),
-        (&mut v.widgets.hovered, t.sunken, t.line_strong, t.ink_strong),
-        (&mut v.widgets.active, t.sunken, t.line_strong, t.ink_strong),
-        (&mut v.widgets.open, t.sunken, t.line_strong, t.ink_strong),
+        (&mut v.widgets.inactive, t.control, t.line_strong, t.ink),
+        (&mut v.widgets.hovered, t.hover, t.hover_border, t.ink_strong),
+        (&mut v.widgets.active, t.pressed, t.accent, t.ink_strong),
+        (&mut v.widgets.open, t.selected, t.line_strong, t.ink_strong),
     ] {
         w.bg_fill = fill;
         w.weak_bg_fill = fill;
@@ -223,8 +298,8 @@ pub fn apply(ctx: &egui::Context, choice: ThemeChoice) {
         style.interaction.tooltip_delay = 0.5;
         style.text_styles = [
             (TextStyle::Heading, FontId::new(24.0, display())),
-            (TextStyle::Body, FontId::new(14.0, FontFamily::Proportional)),
-            (TextStyle::Button, FontId::new(13.5, medium())),
+            (TextStyle::Body, FontId::new(BODY_SIZE, FontFamily::Proportional)),
+            (TextStyle::Button, FontId::new(13.0, semibold())),
             (TextStyle::Small, FontId::new(12.0, FontFamily::Proportional)),
             (TextStyle::Monospace, FontId::new(13.0, FontFamily::Monospace)),
         ]
@@ -234,12 +309,12 @@ pub fn apply(ctx: &egui::Context, choice: ThemeChoice) {
 
 /// Height of buttons, inputs and filter cells (the site's medium button).
 pub const CONTROL_H: f32 = 34.0;
+pub const TABLE_CONTROL_H: f32 = 30.0;
 
-/// The site's `.hud-label`: 11 px Geist Mono 500, upper case, 0.15 em apart.
+/// Uppercase table and metadata labels.
 pub const HUD_SIZE: f32 = 11.0;
-pub const HUD_SPACING: f32 = HUD_SIZE * 0.15;
-/// Buttons: 11 px Geist Mono 700, upper case, 0.12 em apart.
-pub const BUTTON_SPACING: f32 = HUD_SIZE * 0.12;
+pub const HUD_SPACING: f32 = 0.6;
+pub const BUTTON_SIZE: f32 = 13.0;
 
 // ---- layout ------------------------------------------------------------------------------------
 // The app page and the large dialogs (Settings, release notes) share these, so they read as one
@@ -266,50 +341,56 @@ pub const DIALOG_TITLE: f32 = 22.0;
 pub const ICON_LINK_PAD: f32 = 6.0;
 pub const ICON_LINK_GAP: f32 = 2.0;
 
-/// Inter 500.
+/// Figtree 500.
 pub fn medium() -> FontFamily {
     FontFamily::Name("medium".into())
 }
 
-/// Inter 600.
+/// Figtree 600.
 pub fn semibold() -> FontFamily {
     FontFamily::Name("semibold".into())
 }
 
-/// Inter 700, for emphasis inside body prose.
+/// Figtree 700, for emphasis inside body prose.
 pub fn bold() -> FontFamily {
     FontFamily::Name("bold".into())
 }
 
-/// Archivo 620 at 118 % width: the site's `.font-display` headings and app wordmarks.
+/// Bold display text.
 pub fn display() -> FontFamily {
-    FontFamily::Name("display".into())
+    bold()
 }
 
-/// Geist Mono 500: labels and badges.
+/// Label and badge weight.
 pub fn mono() -> FontFamily {
-    FontFamily::Name("mono".into())
+    semibold()
 }
 
-/// Geist Mono 700: buttons and app number tabs.
+/// Emphasized label weight.
 pub fn mono_bold() -> FontFamily {
-    FontFamily::Name("mono-bold".into())
+    bold()
 }
 
-/// A font registered under `name`: its file, its variation coordinates and its family.
-type Face<'a> = (&'a str, &'static [u8], &'a [([u8; 4], f32)], FontFamily);
-
-/// Registers the site's three variable fonts, each at the weights (and width) it uses there.
+/// Installs Figtree for the launcher's UI text.
 /// `cjk`: the CJK language to draw, whose system font is added behind everything else, or `None`
 /// for a language that needs no CJK font.
 pub fn install_fonts(ctx: &egui::Context, cjk: Option<Lang>) {
-    let definitions = font_definitions(cjk);
+    let mut definitions = font_definitions(cjk);
+    let pct = ctx.data(|d| d.get_temp::<u16>(egui::Id::unique("launcher-text-size"))).unwrap_or(100);
+    if pct != 100 {
+        for font in definitions.font_data.values_mut() {
+            Arc::make_mut(font).tweak.scale *= f32::from(pct) / 100.0;
+        }
+    }
     // The craft-ui runtime keeps its own record of the fonts.
     #[cfg(not(target_arch = "wasm32"))]
     craft_ui::fonts::load(ctx, definitions);
     #[cfg(target_arch = "wasm32")]
     ctx.set_fonts(definitions);
 }
+
+/// The size of body text. Settings reads its scale back from this (`settings_dialog::scaled`).
+pub(crate) const BODY_SIZE: f32 = 13.0;
 
 /// The font stack both the native and the web app use.
 ///
@@ -320,27 +401,18 @@ pub fn install_fonts(ctx: &egui::Context, cjk: Option<Lang>) {
 /// added only when the desktop selected a CJK language; neither a CJK face nor a system-font
 /// provider is bundled.
 fn font_definitions(cjk: Option<Lang>) -> FontDefinitions {
-    const INTER: &[u8] = include_bytes!("../../../assets/fonts/Inter-Variable.ttf");
-    const ARCHIVO: &[u8] = include_bytes!("../../../assets/fonts/Archivo-Variable.ttf");
-    const GEIST_MONO: &[u8] = include_bytes!("../../../assets/fonts/GeistMono-Variable.ttf");
+    const FIGTREE: &[u8] = include_bytes!("../../../assets/fonts/Figtree-Variable.ttf");
     let mut fonts = FontDefinitions::default();
-    // egui's own Latin faces and the small monochrome icon face stay behind ours.
-    let fallback: Vec<String> = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
-    let faces: [Face<'_>; 8] = [
-        ("Inter", INTER, &[(*b"wght", 400.0), (*b"opsz", 14.0)], FontFamily::Proportional),
-        ("Inter-Medium", INTER, &[(*b"wght", 500.0), (*b"opsz", 14.0)], medium()),
-        ("Inter-SemiBold", INTER, &[(*b"wght", 600.0), (*b"opsz", 14.0)], semibold()),
-        ("Inter-Bold", INTER, &[(*b"wght", 700.0), (*b"opsz", 14.0)], bold()),
-        ("Archivo-Display", ARCHIVO, &[(*b"wght", 620.0), (*b"wdth", 118.0)], display()),
-        ("GeistMono", GEIST_MONO, &[(*b"wght", 400.0)], FontFamily::Monospace),
-        ("GeistMono-Medium", GEIST_MONO, &[(*b"wght", 500.0)], mono()),
-        ("GeistMono-Bold", GEIST_MONO, &[(*b"wght", 700.0)], mono_bold()),
-    ];
-    for (name, bytes, coords, family) in faces {
-        // No subpixel binning: these fonts carry no hinting instructions, so a glyph drawn at a
-        // fractional x smears each stem across two pixels, leaving small text blurry at 100 %.
-        let tweak = FontTweak { coords: VariationCoords::new(coords.iter().copied()), subpixel_binning: Some(false), ..Default::default() };
-        fonts.font_data.insert(name.to_owned(), Arc::new(FontData::from_static(bytes).tweak(tweak)));
+    let fallback = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    for (name, weight, family) in [
+        ("Figtree", 400.0, FontFamily::Proportional),
+        ("Figtree-Medium", 500.0, medium()),
+        ("Figtree-SemiBold", 600.0, semibold()),
+        ("Figtree-Bold", 700.0, bold()),
+    ] {
+        let coords = VariationCoords::new([(*b"wght", weight)]);
+        let face = FontData::from_static(FIGTREE).tweak(FontTweak { coords, ..Default::default() });
+        fonts.font_data.insert(name.to_owned(), Arc::new(face));
         let mut stack = vec![name.to_owned()];
         stack.extend(fallback.iter().cloned());
         fonts.families.insert(family, stack);
@@ -460,21 +532,86 @@ pub fn cjk_font_available(lang: Lang) -> bool {
 mod tests {
     use super::*;
 
-    /// The app's bundled font set is deliberate and bounded: our three families, egui's Latin
+    fn relative_luminance(c: Color32) -> f32 {
+        let channel = |v: u8| {
+            let v = f32::from(v) / 255.0;
+            if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * channel(c.r()) + 0.7152 * channel(c.g()) + 0.0722 * channel(c.b())
+    }
+
+    fn contrast(a: Color32, b: Color32) -> f32 {
+        let (a, b) = (relative_luminance(a), relative_luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    /// Table column headings are text, so they need WCAG AA (4.5:1) on both header surfaces in both appearances.
+    #[test]
+    fn table_headings_read_at_aa_contrast() {
+        for t in [Tokens::DARK, Tokens::LIGHT] {
+            for (name, surface) in [("table_header", t.table_header), ("context_surface", t.context_surface), ("bg", t.bg), ("surface", t.surface)] {
+                let ratio = contrast(t.table_heading(), surface);
+                assert!(ratio >= 4.5, "table heading on {name} is {ratio:.2}:1 (dark: {})", t.dark);
+            }
+        }
+    }
+
+    /// The details scrollbar has a transparent track, so its handle must contrast with the page.
+    #[test]
+    fn details_scrollbar_handle_has_non_text_contrast() {
+        for t in [Tokens::DARK, Tokens::LIGHT] {
+            egui::Context::default()
+                .run_ui(egui::RawInput::default(), |ui| {
+                    crate::sheet::quiet_scroll(ui, &t);
+                    let widgets = &ui.visuals().widgets;
+                    for state in [&widgets.inactive, &widgets.hovered, &widgets.active] {
+                        let ratio = contrast(state.bg_fill, t.surface);
+                        assert!(ratio >= 3.0, "details scrollbar is {ratio:.2}:1 (dark: {})", t.dark);
+                    }
+                })
+                .drop_without_applying_deltas();
+        }
+    }
+
+    /// The idle consent action paints a white label on its own blue token.
+    #[test]
+    fn consent_action_text_reads_at_aa_contrast() {
+        for t in [Tokens::DARK, Tokens::LIGHT] {
+            let ratio = contrast(Color32::WHITE, t.consent_action);
+            assert!(ratio >= 4.5, "consent action is {ratio:.2}:1 (dark: {})", t.dark);
+        }
+    }
+
+    /// The visible boundary of each enabled switch state must distinguish the knob from the track.
+    #[test]
+    fn enabled_toggle_knob_has_non_text_contrast() {
+        for dark in [false, true] {
+            // Exercise the palette factory for each appearance, not just the precomputed constants.
+            let t = Tokens::for_appearance(dark);
+            assert_eq!(t.dark, dark);
+            assert!(contrast(t.toggle_knob, t.toggle_track_on) >= 3.0, "on-state knob");
+            if dark {
+                assert!(contrast(t.toggle_knob, t.toggle_track_off) >= 3.0, "dark off-state knob");
+            } else {
+                assert!(contrast(t.muted, t.toggle_track_off) >= 3.0, "light off-state outline against track");
+                assert!(contrast(t.muted, t.toggle_knob) >= 3.0, "light off-state outline against knob");
+            }
+        }
+    }
+
+    /// The app's bundled font set is deliberate and bounded: four Figtree weights, egui's Latin
     /// fallbacks, its small monochrome icon face and the two attributed monochrome emoji faces.
     /// The same function is used by the desktop and web builds, so this upper bound holds for both.
     #[test]
     fn production_fonts_are_latin_plus_attributed_monochrome_fallbacks() {
         let fonts = font_definitions(None);
-        for expected in
-            ["Inter", "Inter-Medium", "Inter-SemiBold", "Inter-Bold", "Archivo-Display", "GeistMono", "GeistMono-Medium", "GeistMono-Bold"]
-        {
+        for expected in ["Figtree", "Figtree-Medium", "Figtree-SemiBold", "Figtree-Bold"] {
             assert!(fonts.font_data.contains_key(expected), "missing bundled face {expected}: {:?}", fonts.font_data.keys().collect::<Vec<_>>());
         }
         for fallback in ["Ubuntu-Light", "Hack", "egui-icons", "NotoEmoji-Regular", "emoji-icon-font"] {
             assert!(fonts.font_data.contains_key(fallback), "missing egui fallback {fallback}");
         }
-        assert_eq!(fonts.font_data.len(), 13, "unexpected extra faces: {:?}", fonts.font_data.keys().collect::<Vec<_>>());
+        assert_eq!(fonts.font_data.len(), 9, "unexpected extra faces: {:?}", fonts.font_data.keys().collect::<Vec<_>>());
         for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace, medium(), semibold(), bold(), display(), mono(), mono_bold()] {
             let stack = fonts.families.get(&family).unwrap_or_else(|| panic!("family {family:?} missing"));
             assert_eq!(
@@ -499,7 +636,7 @@ mod tests {
         let fonts = font_definitions(None);
         assert_eq!(
             fonts.font_data.len(),
-            13,
+            9,
             "the coverage test is only meaningful for the bundled stack: {:?}",
             fonts.font_data.keys().collect::<Vec<_>>()
         );

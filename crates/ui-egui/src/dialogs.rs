@@ -9,6 +9,10 @@ use crate::app::{Dialog, Host, LauncherUi};
 use crate::theme::{self, Tokens};
 use crate::widgets::{self, Kind};
 
+/// The narrowest the folder field's box may be beside Browse. With less room than this, Browse
+/// goes under the field instead of running past the row.
+const MIN_FOLDER_WELL: f32 = 80.0;
+
 impl LauncherUi {
     /// Draws the current modal and writes any edits made in it back to `self.dialog`. With no
     /// dialog it shows the next unacknowledged feed alert. Each dialog kind gets its own modal id
@@ -21,20 +25,24 @@ impl LauncherUi {
             self.alert_popup(ctx);
             return;
         };
-        // Opening the settings dialog (fresh): ask for current local-service state.
-        if matches!(dialog, Dialog::Settings) && !self.mcp_requested {
-            self.act_command(Command::McpState);
-            self.mcp_requested = true;
+        // Opening Settings (fresh): ask for current local-service state.
+        // Settings always renders in-page (`settings_categories`), never as a modal dialog.
+        if matches!(dialog, Dialog::Settings) {
+            if !self.mcp_requested {
+                self.act_command(Command::McpState);
+                self.mcp_requested = true;
+            }
+            return;
         }
         let t = Tokens::get(ctx);
         // An area is laid out in the size it had last frame, so dialogs can't share one id: the
-        // uninstall prompt would open as tall as Settings and never shrink (#88).
+        // uninstall prompt would open as tall as Release Notes and never shrink (#88).
         // The large dialogs run their header to the card's edges; the small prompts keep a margin.
-        let large = matches!(dialog, Dialog::Settings | Dialog::Notes(_));
-        let modal = egui::Modal::new(egui::Id::unique("dialog").with(dialog.key())).frame(if large {
+        let large = matches!(dialog, Dialog::Notes(_));
+        let modal = crate::sheet::modal(egui::Id::unique("dialog").with(dialog.key())).frame(if large {
             crate::sheet::frame(&t)
         } else {
-            egui::Frame::new().fill(t.bg).stroke(egui::Stroke::new(1.0, t.line_strong)).shadow(theme::shadow(&t)).inner_margin(theme::PAD as i8)
+            crate::sheet::frame(&t).inner_margin(theme::PAD as i8)
         });
         let mut close = false;
         let response = match &mut dialog {
@@ -46,7 +54,7 @@ impl LauncherUi {
             Dialog::GoBackFallback { app, installed, chosen, fallback } => {
                 modal.show(ctx, |ui| close = self.go_back_fallback_dialog(ui, app, installed, chosen, fallback))
             }
-            Dialog::Settings => modal.show(ctx, |ui| close = self.settings_dialog(ui, host)),
+            Dialog::Settings => return,
             Dialog::LauncherUpdate(r) => modal.show(ctx, |ui| close = self.launcher_update_dialog(ui, r)),
             Dialog::Versions(id) => modal.show(ctx, |ui| close = self.version_dialog(ui, id)),
             Dialog::LaunchFlags { app, flags } => modal.show(ctx, |ui| close = self.launch_flags_dialog(ui, app, flags)),
@@ -75,9 +83,7 @@ impl LauncherUi {
         let now = self.backend.now();
         let Some(alert) = self.alerts.iter().find(|a| a.current(now) && !self.settings.dismissed_notices.contains(&a.id)).cloned() else { return };
         let t = Tokens::get(ctx);
-        let modal = egui::Modal::new(egui::Id::unique("feed_alert").with(&alert.id)).frame(
-            egui::Frame::new().fill(t.bg).stroke(egui::Stroke::new(1.0, t.line_strong)).shadow(theme::shadow(&t)).inner_margin(theme::PAD as i8),
-        );
+        let modal = crate::sheet::modal(egui::Id::unique("feed_alert").with(&alert.id)).frame(crate::sheet::frame(&t).inner_margin(theme::PAD as i8));
         let mut ok = false;
         modal.show(ctx, |ui| {
             ui.set_width(440.0f32.min(ctx.content_rect().width() - 80.0));
@@ -352,50 +358,104 @@ impl LauncherUi {
     /// itself is not validated here.
     fn install_dialog(&mut self, ui: &mut egui::Ui, id: &str, folder: &mut String, host: &mut dyn Host) -> bool {
         let Some(app) = self.entry(id).map(|e| e.app) else { return true };
+        let t = Tokens::get(ui.ctx());
         ui.set_width(440.0f32.min(ui.ctx().content_rect().width() - 80.0));
-        Self::title(ui, None, app.name, tl!("Install folder"));
+        Self::title(ui, crate::icons::app(id), app.name, tl!("Install folder"));
         let default = self.settings.install_locations.root.clone().or_else(|| self.default_folder_for(id, host));
         Self::folder_field(ui, folder, default.as_deref(), host);
         if self.platform.is_some_and(|p| p.os == Os::Linux) {
-            ui.label(tl!("Custom folders use AppImage on Linux."));
+            ui.label(RichText::new(tl!("Custom folders use AppImage on Linux.")).color(t.muted));
         }
-        ui.add_space(14.0);
+        ui.add_space(20.0);
         let mut close = false;
+        // A row: a right-to-left layout straight in the column would fill the height left. The
+        // action sits at the right edge with Cancel beside it, as in every other prompt.
         ui.horizontal(|ui| {
-            if widgets::button(ui, tl!("Install"), Kind::Primary, 100.0).clicked() {
-                if folder.is_empty() {
-                    self.settings.install_locations.per_app.remove(id);
-                } else {
-                    self.settings.install_locations.per_app.insert(id.to_string(), folder.clone());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if widgets::button(ui, tl!("Install"), Kind::Primary, 100.0).clicked() {
+                    if folder.is_empty() {
+                        self.settings.install_locations.per_app.remove(id);
+                    } else {
+                        self.settings.install_locations.per_app.insert(id.to_string(), folder.clone());
+                    }
+                    self.configure();
+                    self.act_command(Command::Install { app: id.to_string() });
+                    close = true;
                 }
-                self.configure();
-                self.act_command(Command::Install { app: id.to_string() });
-                close = true;
-            }
-            close |= widgets::button(ui, tl!("Cancel"), Kind::Secondary, 90.0).clicked();
+                close |= widgets::button(ui, tl!("Cancel"), Kind::Secondary, 90.0).clicked();
+            });
         });
         close
     }
 
+    /// The folder an install goes to (see [`MIN_FOLDER_WELL`] for the narrow case): the path and Browse as one joined control (one shared
+    /// divider, like the toolbar's joined controls), then what the folder means and a way back to
+    /// the default. The heading above it (the dialog's caption, the Settings panel's title) is the
+    /// visible label, so the field carries its name for assistive technology only. An empty field
+    /// means the default, which its hint shows.
     pub(crate) fn folder_field(ui: &mut egui::Ui, folder: &mut String, default: Option<&str>, host: &mut dyn Host) {
-        let label = ui.label(tl!("Install folder"));
-        ui.add(
-            egui::TextEdit::singleline(folder)
-                .id_salt("install_folder")
-                .hint_text(default.unwrap_or(tl!("System default")))
-                .desired_width(f32::INFINITY),
-        )
-        .labelled_by(label.id);
-        ui.label(tl!("Apps are placed inside this folder."));
-        ui.horizontal(|ui| {
+        let t = Tokens::get(ui.ctx());
+        let height = theme::CONTROL_H.max(ui.spacing().interact_size.y);
+        let browse = widgets::button_width(ui, tl!("Browse…"), 100.0);
+        // Too narrow for both side by side (a small window at a high zoom): Browse goes under the field.
+        let joined = ui.available_width() - browse >= MIN_FOLDER_WELL;
+        let row = |ui: &mut egui::Ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let width = if joined { ui.available_width() - browse } else { ui.available_width() };
+            // The well takes clicks but no focus of its own: a click on its inset goes to the editor.
+            let (well, well_click) = ui.allocate_exact_size(vec2(width, height), egui::Sense::CLICK);
+            // Joined, the well runs 1 px under Browse, so the two share one border instead of doubling it.
+            let frame = egui::Rect::from_min_max(well.min, well.max + vec2(if joined { 1.0 } else { 0.0 }, 0.0));
+            ui.painter().rect(frame, egui::CornerRadius::ZERO, t.sunken, egui::Stroke::new(1.0, t.line_strong), egui::StrokeKind::Inside);
+            // `place`, not `put`: the well already took the space, and `put` would move the cursor
+            // back to the inset editor's edge, so Browse would start inside the well.
+            let edit = ui
+                .place(
+                    well.shrink2(vec2(12.0, 1.0)),
+                    egui::TextEdit::singleline(folder)
+                        .id_salt("install_folder")
+                        .align(egui::Align2::LEFT_CENTER)
+                        .frame(egui::Frame::NONE)
+                        .hint_text(default.unwrap_or(tl!("System default")))
+                        .desired_width(f32::INFINITY),
+                )
+                .accessible_name(tl!("Install folder"));
+            if well_click.on_hover_cursor(egui::CursorIcon::Text).clicked() {
+                edit.request_focus();
+            }
+            if edit.has_focus() {
+                widgets::paint_focus_ring(ui, well, &t);
+            }
             if widgets::button(ui, tl!("Browse…"), Kind::Secondary, 100.0).clicked()
                 && let Some(selected) = host.pick_folder(if folder.is_empty() { default } else { Some(folder.as_str()) })
             {
                 *folder = selected;
             }
-            if widgets::button(ui, tl!("Use default"), Kind::Secondary, 120.0).clicked() {
-                folder.clear();
-            }
+        };
+        if joined {
+            ui.horizontal(row);
+        } else {
+            ui.vertical(row);
+        }
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                // Always there, so the row does not jump; it has nothing to do on the default.
+                let reset = ui.add_enabled(
+                    !folder.is_empty(),
+                    egui::Button::new(RichText::new(tl!("Use default")).color(if folder.is_empty() { t.faint } else { t.accent_ink })).frame(false),
+                );
+                // A frameless button draws no focus state of its own.
+                widgets::paint_focus(ui, &reset, &t);
+                if reset.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    folder.clear();
+                }
+                // The button takes its width first; the explanation has the rest and wraps there, so
+                // in a narrow column it does not run under the button.
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(RichText::new(tl!("Apps are placed inside this folder.")).color(t.muted)).wrap());
+                });
+            });
         });
     }
 }

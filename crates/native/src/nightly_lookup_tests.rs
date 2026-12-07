@@ -214,9 +214,16 @@ fn persisted_scheduling_keys_keep_each_apps_existing_identity() {
     let cad = CraftApp::by_id("cadcraft").unwrap();
     assert_eq!(key(cad, Platform { os: Os::Linux, arch: Arch::X64 }), "craft-nightly/v1:storytold/cadcraft:cadcraft:Linux:X64:CADCraftLinuxV1");
     assert_eq!(key(cad, Platform { os: Os::Windows, arch: Arch::X64 }), "craft-nightly/v1:storytold/cadcraft:cadcraft:Windows:X64:CADCraftWindowsV1");
-    // An app with no Nightly row keeps its one shared unsupported identity, as before the table.
     let pdf = CraftApp::by_id("pdfcraft").unwrap();
-    assert_eq!(key(pdf, Platform { os: Os::Linux, arch: Arch::X64 }), "craft-nightly/v1:storytold/pdfcraft:pdfcraft:Linux:X64:unsupported");
+    assert_eq!(key(pdf, Platform { os: Os::Linux, arch: Arch::X64 }), "craft-nightly/v1:storytold/pdfcraft:pdfcraft:Linux:X64:PdfCraftLinuxV1");
+    let ca = CraftApp::by_id("craft-anything").unwrap();
+    assert_eq!(
+        key(ca, Platform { os: Os::Linux, arch: Arch::X64 }),
+        "craft-nightly/v1:storytold/craft-anything:craft-anything:Linux:X64:CraftAnythingLinuxV1"
+    );
+    // An app with no Nightly adapter keeps its one shared unsupported identity.
+    let solid = CraftApp::by_id("solidcraft").unwrap();
+    assert_eq!(key(solid, Platform { os: Os::Linux, arch: Arch::X64 }), "craft-nightly/v1:tangency-labs/solidcraft:solidcraft:Linux:X64:unsupported");
 }
 
 /// Entirely synthetic metadata/body fixture; its payload is never downloaded or executed.

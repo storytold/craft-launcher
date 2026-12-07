@@ -1,83 +1,130 @@
-//! Controls for the toolbar row: the grid/table switch drawn as two icons, and the refresh button.
+//! Toolbar controls every catalogue page shares (Apps, Nightly, Fonts, Extensions): the tabs, the
+//! view button, the dropdown, the count, the text button, the refresh button, Update all, the
+//! card order's lock and a plain icon button. A page supplies only labels, choices and state; a
+//! new toolbar control goes here, not into one page.
 //!
-//! Invariants: every colour comes from [`Tokens`]; the icons are drawn with the painter, so no
-//! font or image has to carry them; nothing here owns state, the caller passes the value in.
+//! The icon squares are drawn by `buttons::square`; this file gives each its name and state.
+//!
+//! Invariants: every control is [`H`] tall; every colour comes from [`Tokens`]; nothing here owns
+//! state, the caller passes the value in; every control exposes its visible label or its tip.
 
-use egui::{CornerRadius, Rect, Sense, Ui, vec2};
+use egui::{Ui, vec2};
 
-use crate::settings::ViewMode;
-use crate::theme::{self, Tokens};
+use crate::buttons::{Mark, Tone};
+use crate::theme::Tokens;
 
-/// Grid and table as two square icons in one hairline box; the chosen one is inverted. In a
-/// right-to-left parent they still read grid, then table.
-pub fn view_toggle(ui: &mut Ui, view: &mut ViewMode, tips: [&str; 2]) {
-    let t = Tokens::get(ui.ctx());
-    let rtl = ui.layout().prefer_right_to_left();
-    let mut modes = [(ViewMode::Grid, tips[0]), (ViewMode::Table, tips[1])];
-    if rtl {
-        modes.reverse();
-    }
-    let mut rects = Vec::with_capacity(2);
-    ui.scope(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        for (mode, tip) in modes {
-            let on = *view == mode;
-            let (rect, resp) = ui.allocate_exact_size(vec2(theme::CONTROL_H, theme::CONTROL_H), Sense::click());
-            let (fill, ink) = match (on, resp.hovered()) {
-                (true, _) => (t.invert_bg, t.invert_fg),
-                (false, true) => (t.sunken, t.ink_strong),
-                (false, false) => (egui::Color32::TRANSPARENT, t.muted),
-            };
-            let p = ui.painter();
-            p.rect_filled(rect, CornerRadius::ZERO, fill);
-            let c = rect.center();
-            match mode {
-                ViewMode::Grid => {
-                    for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                        p.rect_filled(Rect::from_center_size(c + vec2(dx * 3.75, dy * 3.75), vec2(6.0, 6.0)), CornerRadius::ZERO, ink);
-                    }
-                }
-                ViewMode::Table => {
-                    for dy in [-5.0, 0.0, 5.0] {
-                        p.rect_filled(Rect::from_center_size(c + vec2(0.0, dy), vec2(15.0, 2.5)), CornerRadius::ZERO, ink);
-                    }
-                }
-            }
-            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, tip));
-            if resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                *view = mode;
-            }
-            rects.push(rect);
-        }
-    });
-    if let (Some(first), Some(last)) = (rects.first(), rects.last()) {
-        let p = ui.painter();
-        p.rect_stroke(first.union(*last), CornerRadius::ZERO, t.hairline(), egui::StrokeKind::Inside);
-        for r in rects.iter().skip(1) {
-            let x = if rtl { r.right() } else { r.left() };
-            p.vline(x, first.top()..=first.bottom(), t.hairline());
-        }
-    }
+/// The height of every toolbar control.
+pub(crate) const H: f32 = 36.0;
+
+/// A page's tabs: joined cells, [`H`] tall and as wide as their labels, the chosen one underlined.
+/// Returns whether the choice changed.
+pub(crate) fn tabs<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, crate::widgets::Cell<'_>)]) -> bool {
+    let sizes = vec![vec2(0.0, H); options.len()];
+    crate::widgets::cells_with_focus(ui, value, options, 0.0, false, &sizes)
 }
 
-/// The refresh control: a square in the same hairline box as the grid/table switch, and lit the
-/// same way on hover (sunken; the switch keeps inverted for the chosen view). While `busy` it shows
-/// a spinner and ignores clicks.
-pub fn refresh_button(ui: &mut Ui, tip: &str, busy: bool) -> egui::Response {
+/// The View button: a square holding `glyph`, the icon of the view shown now. Its accessible
+/// name is "View" with `current` as its value; the hover text names `current` and `next`, the
+/// view a click moves to. The caller changes the view on a click.
+pub(crate) fn view_button(ui: &mut Ui, glyph: &str, current: &str, next: &str) -> egui::Response {
+    let response = crate::buttons::square(ui, Mark::Named(glyph), Tone::Raised, false);
+    response.widget_info(|| {
+        let mut info = egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tl!("View"));
+        info.current_text_value = Some(current.to_string());
+        info
+    });
+    response.on_hover_text(format!("{current} → {next}"))
+}
+
+/// Makes the dropdowns drawn in `ui` toolbar controls: the sunken fill, the same hairline as the
+/// tabs beside them (egui's own widget border is the strong line, which read as bold there:
+/// Jeremy, 05/12) and [`H`] tall. Call it inside a `ui.scope`.
+pub(crate) fn dropdown_style(ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
-    let (rect, resp) = ui.allocate_exact_size(vec2(theme::CONTROL_H, theme::CONTROL_H), if busy { Sense::hover() } else { Sense::click() });
-    let hovered = resp.hovered() && !busy;
-    let p = ui.painter();
-    if hovered {
-        p.rect_filled(rect, CornerRadius::ZERO, t.sunken);
-    }
-    p.rect_stroke(rect, CornerRadius::ZERO, t.hairline(), egui::StrokeKind::Inside);
-    if busy {
-        egui::Spinner::new().size(16.0).color(t.muted).paint_at(ui, Rect::from_center_size(rect.center(), vec2(16.0, 16.0)));
-    } else {
-        crate::widgets::paint_glyph(p, rect, crate::widgets::Glyph::Refresh, if hovered { t.ink_strong } else { t.muted });
-    }
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !busy, tip));
-    let resp = resp.on_hover_text(tip);
-    if busy { resp } else { resp.on_hover_cursor(egui::CursorIcon::PointingHand) }
+    let widgets = &mut ui.visuals_mut().widgets;
+    widgets.inactive.weak_bg_fill = t.sunken;
+    widgets.inactive.bg_fill = t.sunken;
+    (widgets.inactive.bg_stroke, widgets.hovered.bg_stroke, widgets.open.bg_stroke) = (t.hairline(), t.hairline(), t.hairline());
+    ui.spacing_mut().interact_size.y = H;
+}
+
+/// A toolbar dropdown over text `choices`. With nothing chosen (`value` empty) it shows
+/// `placeholder`, which is also its accessible name; `any` is the list entry that clears it.
+pub(crate) fn dropdown<'a>(
+    ui: &mut Ui,
+    salt: &str,
+    placeholder: &str,
+    any: &str,
+    value: &mut String,
+    choices: impl IntoIterator<Item = &'a str>,
+) -> egui::Response {
+    ui.scope(|ui| {
+        dropdown_style(ui);
+        let shown = if value.is_empty() { placeholder } else { value.as_str() }.to_owned();
+        egui::ComboBox::from_id_salt(salt)
+            .selected_text(egui::RichText::new(shown).size(13.0))
+            .show_ui(ui, |ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                ui.selectable_value(value, String::new(), any);
+                for choice in choices {
+                    ui.selectable_value(value, choice.to_owned(), choice);
+                }
+            })
+            .response
+            .accessible_name(placeholder)
+    })
+    .inner
+}
+
+/// How many things the page lists, in the toolbar's small muted type.
+pub(crate) fn count(ui: &mut Ui, text: &str) -> egui::Response {
+    let t = Tokens::get(ui.ctx());
+    ui.label(egui::RichText::new(text).small().color(t.muted))
+}
+
+/// A toolbar button with a text label, in the toolbar's hairline.
+pub(crate) fn text_button(ui: &mut Ui, label: &str) -> egui::Response {
+    let size = vec2(crate::widgets::button_width(ui, label, 0.0), H);
+    crate::widgets::sized_button(ui, label, label, crate::widgets::Kind::Toolbar, size)
+}
+
+/// A square icon control in the same hairline box as the refresh control, lit the same way on
+/// hover. `glyph` is a name [`crate::icons::glyph`] knows; `tip` is its accessible name and hover text.
+pub fn icon_button(ui: &mut Ui, glyph: &str, tip: &str) -> egui::Response {
+    let resp = crate::buttons::square(ui, Mark::Named(glyph), Tone::Raised, false);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tip));
+    resp.on_hover_text(tip)
+}
+
+/// The card order's lock, joined to Sort: a square filled like the Sort box, inverted while the
+/// order is unlocked (Jeremy, 05/12: unlocked is the lit state), with a closed or an open padlock
+/// so colour is not the only sign. `name` is its accessible name, selected while unlocked; `tip`
+/// says what a click does.
+pub fn lock_toggle(ui: &mut Ui, locked: bool, name: &str, tip: &str) -> egui::Response {
+    use crate::widgets::Glyph;
+    let (mark, tone) = if locked { (Glyph::Lock, Tone::Sunken) } else { (Glyph::LockOpen, Tone::Lit) };
+    let resp = crate::buttons::square(ui, Mark::Drawn(mark), tone, false);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), !locked, name));
+    resp.on_hover_text(tip)
+}
+
+/// The toolbar's Update all button, joined to the refresh control on its right. The Apps and
+/// Nightly toolbars both draw it; each page starts its own updates on a click. `updates` is how
+/// many apps it would update.
+pub fn update_all_button(ui: &mut Ui, updates: usize) -> egui::Response {
+    use crate::i18n::fmt;
+    let count = updates.to_string();
+    let label = if updates == 1 { tl!("Update 1 app").to_string() } else { fmt(tl!("Update all ({count})"), &[("count", &count)]) };
+    // The button shows "Update all", so its accessible name starts with that caption.
+    let name = fmt(tl!("Update all ({count})"), &[("count", &count)]);
+    let size = vec2(104.0 + crate::widgets::JOINED_OVERLAP, H);
+    crate::widgets::sized_button(ui, tl!("Update all"), &name, crate::widgets::Kind::Toolbar, size).on_hover_text(label)
+}
+
+/// The refresh control: a 36 px square in a hairline box. While `busy` it shows a spinner and
+/// ignores clicks.
+pub fn refresh_button(ui: &mut Ui, tip: &str, busy: bool) -> egui::Response {
+    let resp = crate::buttons::square(ui, Mark::Named("refresh-cw"), Tone::Raised, busy);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !busy && ui.is_enabled(), tip));
+    resp.on_hover_text(tip)
 }

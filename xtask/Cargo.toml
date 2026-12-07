@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 chrono = { workspace = true }
+serde_json.workspace = true
 image = { version = "0.25", default-features = false, features = ["png"] }
 semver = { workspace = true }
 

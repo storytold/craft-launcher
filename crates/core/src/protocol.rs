@@ -64,6 +64,12 @@ pub enum Command {
     Uninstall {
         app: String,
     },
+    /// Move an installed copy the launcher owns into `folder`, keeping the app usable if the
+    /// move stops part way. Refused for a copy the system's installer or a package manager owns.
+    Move {
+        app: String,
+        folder: String,
+    },
     /// Start an installed app, passing `args` (the user's launch flags) on its command line.
     Launch {
         app: String,
@@ -93,6 +99,11 @@ pub enum Command {
     FetchScreenshots {
         app: String,
     },
+    /// Report each app's lifetime download total, one [`Event::DownloadCount`] per app whose total
+    /// is known: saved totals at once, then any older than a day asked again from GitHub at the
+    /// lowest priority, skipped while the GitHub budget is short. The desktop backend also does
+    /// this by itself after each update check. Asking again while one is running does nothing.
+    FetchDownloadCounts,
     /// Change how the backend behaves.
     Configure(BackendOptions),
     /// The app ids in the order they are on screen. Downloads run one at a time, and those
@@ -110,6 +121,12 @@ pub enum Command {
     McpSetClient {
         client: McpClient,
         added: bool,
+    },
+    /// Choose which installed apps agents can use: every one (`all`), or only `apps` (ids). The
+    /// gateway's app list is written again to match.
+    McpSetAccess {
+        all: bool,
+        apps: Vec<String>,
     },
     /// Quit an MCP client and start it again, so it loads the entry just added.
     McpRestartClient {
@@ -231,6 +248,8 @@ pub enum JobPhase {
     /// Waiting on the OS installer (MSI) or copying files.
     Installing,
     Removing,
+    /// Copying an installed app to another folder.
+    Moving,
 }
 
 /// A partly downloaded file waiting to be resumed.
@@ -319,6 +338,11 @@ pub enum Event {
     Versions {
         app: String,
         result: Result<Vec<Release>, String>,
+    },
+    /// How many times every file of every release of `app`'s own repository has been downloaded.
+    DownloadCount {
+        app: String,
+        total: u64,
     },
     /// The latest ArtCraft Launcher release, when it's newer than this one.
     LauncherUpdate(Release),
@@ -465,19 +489,60 @@ pub struct McpClientState {
     pub restartable: bool,
 }
 
+/// One installed app agents can work with, and whether the person lets them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct McpAppAccess {
+    pub id: String,
+    pub name: String,
+    pub allowed: bool,
+}
+
+/// Which installed apps agents can use: every one (`all`, with those installed later), or only
+/// the ones marked `allowed`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct McpAccess {
+    pub all: bool,
+    pub apps: Vec<McpAppAccess>,
+    /// Whether the choice can be changed here. It is `false` until the gateway checks the list on
+    /// each call: a gateway that is already running keeps the apps it started with, so a change
+    /// would not take an app away from it.
+    pub editable: bool,
+}
+
 /// AI agents and the Craft apps: the `craft-ai-mcp` gateway (found beside the launcher?), the
 /// switch, and the MCP clients.
-#[derive(Clone, Debug, PartialEq, Default)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct McpAgents {
-    /// The `AI-MCP` feature flag: without it Settings shows nothing about agents.
+    /// Whether AI agents are enabled for this build (`AI-MCP` defaults on in the launcher unless
+    /// explicitly disabled in `ArtCraft/flags.toml` or `CRAFT_FLAGS`).
     pub flag_on: bool,
     pub gateway_found: bool,
     pub enabled: bool,
-    /// How many installed apps agents can reach (those with a CLI).
+    /// How many installed apps agents can reach (those with a CLI that the person allows).
     pub apps: usize,
+    /// The installed apps with a CLI, and the person's choice among them.
+    pub access: McpAccess,
     pub clients: Vec<McpClientState>,
     /// The gateway clients start, while agents are on: what Copy puts in a configuration.
     pub gateway: Option<String>,
+}
+
+impl Default for McpAgents {
+    fn default() -> Self {
+        Self { flag_on: true, gateway_found: false, enabled: false, apps: 0, clients: Vec::new(), gateway: None, access: McpAccess::default() }
+    }
+}
+
+/// Optional launcher surfaces gated by `craft-flags` (`ArtCraft/flags.toml` or `CRAFT_FLAGS`).
+/// Every flag defaults to `false` on Stable until explicitly enabled.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FeatureFlags {
+    /// Extensions (`craft.ing`) marketplace tab, Settings item, Search group, and community CTA.
+    pub extensions: bool,
+    /// Settings -> AI connections category (`AI-CONNECTIONS`).
+    pub ai_connections: bool,
+    /// ThemeCraft live sync and Theme dropdown in Settings -> Appearance (`THEMECRAFT-SYNC`).
+    pub themecraft_sync: bool,
 }
 
 /// What a backend can do on this platform.
@@ -499,6 +564,20 @@ pub struct Capabilities {
 
 /// The UI's view of a backend.
 pub trait Backend {
+    /// Fetch one read-only marketplace page when the user opens Extensions.
+    fn extension_catalog(&self, _offset: u32) -> Result<crate::extensions::CatalogReply, String> {
+        Err("Marketplace browsing is unavailable.".to_owned())
+    }
+
+    /// The catalog kept by the last [`Backend::save_extension_catalog`], so Extensions can show
+    /// listings at once while it asks for fresh ones. Must be quick: one small local read.
+    fn saved_extension_catalog(&self) -> Option<crate::extensions::CatalogPage> {
+        None
+    }
+
+    /// Keeps a whole catalog, read from the first page on, for the next launch. Must not block.
+    fn save_extension_catalog(&self, _catalog: &crate::extensions::CatalogPage) {}
+
     /// Admitted mutation/Open jobs, including the gap before their first progress event.
     /// Must be a cheap in-memory query; metadata discovery is not an active job.
     fn has_active_jobs(&self) -> bool {
@@ -527,6 +606,10 @@ pub trait Backend {
         None
     }
     fn capabilities(&self) -> Capabilities;
+    /// Feature flags for optional launcher surfaces (all off by default on Stable).
+    fn feature_flags(&self) -> FeatureFlags {
+        FeatureFlags::default()
+    }
     /// The machine apps would be installed on (on the web: the visitor's, best guess).
     fn platform(&self) -> Option<Platform>;
     /// The cached package format and published bytes the next install would download.
