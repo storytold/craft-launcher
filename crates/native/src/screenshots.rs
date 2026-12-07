@@ -78,6 +78,28 @@ pub fn fetch_thumbnails(http: Option<&Http>, paths: &Paths, urls: &[String], emi
     fetch_thumbnails_with(get, paths, urls, emit);
 }
 
+/// One thumbnail's answer: its address, then its bytes or why it could not be had.
+type Answer = (String, Result<Vec<u8>, String>);
+
+/// Splits `urls` between up to `workers` workers and hands each share to `start`, which starts a
+/// worker that answers its share on the sender it is given. A share whose worker cannot start is
+/// answered here with the reason, so every address is answered once whatever starts.
+pub(crate) fn share_thumbnails(
+    urls: &[String],
+    workers: usize,
+    answers: &std::sync::mpsc::Sender<Answer>,
+    mut start: impl FnMut(Vec<String>, std::sync::mpsc::Sender<Answer>) -> std::io::Result<()>,
+) {
+    for worker in 0..workers.min(urls.len()) {
+        let share: Vec<String> = urls.iter().skip(worker).step_by(workers).cloned().collect();
+        if let Err(error) = start(share.clone(), answers.clone()) {
+            for url in share {
+                let _ = answers.send((url, Err(format!("the thumbnail worker could not start: {error}"))));
+            }
+        }
+    }
+}
+
 /// [`fetch_thumbnails`], asking `get` for each picture that is not saved.
 fn fetch_thumbnails_with(
     get: impl Fn(&str) -> Result<Option<Vec<u8>>, Failure>,
@@ -275,6 +297,31 @@ mod tests {
         fetch_thumbnails(None, &paths, &[picture.clone(), page.clone()], |url, result| seen.push((url.to_owned(), result)));
         assert_eq!(seen[0], (picture, Ok(PNG.to_vec())));
         assert!(seen[1].0 == page && seen[1].1.is_err());
+    }
+
+    #[test]
+    fn a_thumbnail_whose_worker_cannot_start_is_still_answered() {
+        let urls: Vec<String> = (0..7).map(|n| format!("https://craft.ing/craft-apps/{n}.png")).collect();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut started = 0;
+        // The second worker cannot start; the others answer their share as a worker would.
+        share_thumbnails(&urls, 3, &tx, |share, tx| {
+            started += 1;
+            if started == 2 {
+                return Err(std::io::Error::other("no more threads"));
+            }
+            for url in share {
+                let _ = tx.send((url, Ok(Vec::new())));
+            }
+            Ok(())
+        });
+        drop(tx);
+        let answers: Vec<_> = rx.iter().collect();
+        let mut answered: Vec<_> = answers.iter().map(|(url, _)| url.clone()).collect();
+        answered.sort();
+        assert_eq!(answered, urls, "every address is answered once");
+        let failed: Vec<_> = answers.iter().filter(|(_, result)| result.is_err()).map(|(url, _)| url.as_str()).collect();
+        assert_eq!(failed, [&urls[1], &urls[4]], "only the share of the worker that did not start fails");
     }
 
     #[test]
