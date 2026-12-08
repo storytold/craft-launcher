@@ -6,7 +6,7 @@
 //! keeps its own. The pictures arrive through the app's picture store, already checked there
 //! (`details::Picture::from_result`), and the drawer draws the same bytes under the same address.
 //!
-//! A listing is taken for the app whose id is its `path_slug`, as `Thumbs::tile` does for icons.
+//! A listing is taken for a Craft app as `parts::craft_app` says, as `Thumbs::tile` does for icons.
 // shortcut: asking for an app's pictures fetches its whole page, not only the lead picture (they
 // are saved on disk, and the drawer then opens with them). Upgrade to a lead-only request when
 // `Command::FetchScreenshots` can name one picture.
@@ -28,7 +28,7 @@ pub(super) struct AppShots {
 
 /// The app a listing stands for and the name of its lead picture, when it has a page with one.
 fn lead(item: &Listing) -> Option<(&'static str, &'static str)> {
-    let details = AppDetails::by_id(&item.path_slug)?;
+    let details = AppDetails::by_id(super::parts::craft_app(item)?)?;
     Some((details.id, details.shots.first()?.key))
 }
 

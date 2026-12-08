@@ -21,13 +21,13 @@ fn a_rail_shows_one_row_and_its_view_all_filters_by_kind() {
         .build_ui_state(page, extensions);
     harness.run_steps(3);
     // A listing can be in two rails (New and its kind's), so the first plugin is counted, not taken as one.
-    let cards = |harness: &egui_kittest::Harness<'_, Extensions>, name: &str| harness.query_all_by_label(&format!("View details · {name}")).count();
+    let cards = |harness: &egui_kittest::Harness<'_, Extensions>, name: &str| harness.query_all_by_label(&format!("{name} · View details")).count();
     assert!(cards(&harness, "Plugin 1") > 0 && cards(&harness, "Alpha") > 0, "each kind has a rail");
     assert_eq!(cards(&harness, "Plugin 8"), 0, "a rail shows one row");
     harness.get_by_label("View all · Plugins").click();
     harness.run_steps(3);
     assert_eq!(harness.state().kind, "plugin");
-    assert!(harness.query_by_label("View details · Plugin 8").is_some() && harness.query_by_label("Alpha").is_none());
+    assert!(harness.query_by_label("Plugin 8 · View details").is_some() && harness.query_by_label("Alpha").is_none());
 }
 
 #[test]
@@ -35,11 +35,21 @@ fn a_craft_app_listing_without_a_cover_borrows_the_apps_lead_screenshot() {
     use artcraft_launcher_core::details::AppDetails;
     let key = AppDetails::by_id("photocraft").and_then(|app| app.shots.first()).map(|shot| shot.key).unwrap_or_default();
     assert!(!key.is_empty(), "PhotoCraft has a details page with pictures");
-    let mut covered = listing("VectorCraft", "vectorcraft");
+    // A Craft app's listing, as craft.ing marks it.
+    let app = |name: &str, slug: &str| {
+        let mut app = listing(name, slug);
+        (app.details.official, app.details.kind) = (true, "app".into());
+        app
+    };
+    let mut covered = app("VectorCraft", "vectorcraft");
     covered.details.cover_url = Some("/api/v1/project-images/image_1".into());
+    // Another publisher's theme with the app's slug.
+    let mut namesake = listing("PhotoCraft Dark", "photocraft");
+    namesake.namespace.handle = "other-studio".into();
+    namesake.details.kind = "theme".into();
     let mut extensions = Extensions::default();
-    let items = vec![listing("PhotoCraft", "photocraft"), listing("Ink Brush", "ink-brush"), covered];
-    extensions.fixture(CatalogPage { items, next_offset: None, total: Some(3) }, Vec::new());
+    let items = vec![app("PhotoCraft", "photocraft"), listing("Ink Brush", "ink-brush"), covered, namesake];
+    extensions.fixture(CatalogPage { items, next_offset: None, total: Some(4) }, Vec::new());
     assert_eq!(extensions.app_shots_wanted(), ["photocraft"], "only the app whose listing has no cover of its own");
     assert!(extensions.app_shots_wanted().is_empty(), "an app is asked for once");
 
@@ -54,4 +64,5 @@ fn a_craft_app_listing_without_a_cover_borrows_the_apps_lead_screenshot() {
     extensions.hold_app_shots(&pictures);
     assert!(borrows(&extensions, 0));
     assert!(!borrows(&extensions, 1), "a listing that is no Craft app borrows nothing");
+    assert!(!borrows(&extensions, 3), "nor does another publisher's listing with the app's slug");
 }

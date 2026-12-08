@@ -340,14 +340,14 @@ impl Extensions {
                 market::storefront(ui, &page.items, &visible, &t, &self.thumbs, picks);
                 return;
             }
-            // The same gaps as the Apps grid.
-            let gap = crate::catalog_layout::CatalogLayout::gap(ui.ctx().content_rect().width());
-            ui.spacing_mut().item_spacing.x = gap;
-            let cols = ((ui.available_width() + gap) / (536.0 + gap)).floor().clamp(1.0, 6.0) as usize;
+            // The same gaps as the Apps grid, and as many cards to a row as it has at this size.
+            let layout = crate::catalog_layout::CatalogLayout::new(ui.ctx().content_rect().width(), size);
+            ui.spacing_mut().item_spacing.x = layout.gap;
+            let (cols, _) = layout.columns(ui.available_width());
             for row in visible.chunks(cols) {
                 ui.columns(cols, |cells| {
                     for (cell, item) in cells.iter_mut().zip(row) {
-                        Self::card(cell, item, 150.0, &t, &self.thumbs, &mut self.detail);
+                        Self::card(cell, item, (150.0, layout.icon), &t, &self.thumbs, &mut self.detail);
                     }
                 });
                 ui.add_space((crate::card_parts::CARD_ROW_GAP - ui.spacing().item_spacing.y).max(0.0));

@@ -361,7 +361,7 @@ impl Thumbs {
     /// the listing is an app the launcher installs.
     pub(super) fn picture(&self, ctx: &egui::Context, item: &Listing) -> Option<egui::ImageSource<'static>> {
         let thumbnail = self.texture(ctx, item.thumbnail_url(), TILE, true).map(|texture| egui::load::SizedTexture::from_handle(texture).into());
-        thumbnail.or_else(|| crate::icons::app(&item.path_slug))
+        thumbnail.or_else(|| crate::icons::app(super::parts::craft_app(item)?))
     }
 
     /// Whether the listing's thumbnail is drawn, taking it as in sight: `None` while it is still
@@ -413,7 +413,7 @@ impl Thumbs {
             return;
         }
         // A listing for an app the launcher installs shows the icon the launcher already has.
-        if let Some(icon) = crate::icons::app_image(ui.ctx(), &item.path_slug, true) {
+        if let Some(icon) = super::parts::craft_app(item).and_then(|app| crate::icons::app_image(ui.ctx(), app, true)) {
             icon.paint_at(ui, tile);
             return;
         }

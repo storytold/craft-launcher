@@ -67,15 +67,16 @@ struct AppTile<'a> {
 }
 
 /// The Craft apps the `visible` listings work with, in order of name, each with how many of
-/// `items` work with it. An app is one tile however a listing writes its name, and is matched as
-/// the results filter matches it, so a tile's count is what pressing it shows.
-fn app_tiles<'a>(items: &[Listing], visible: &[&'a Listing]) -> Vec<AppTile<'a>> {
+/// them work with it. An app is one tile however a listing writes its name, and is matched as
+/// the results filter matches it. Pressing a tile keeps the filters that chose `visible`, so the
+/// count is what pressing it shows.
+fn app_tiles<'a>(visible: &[&'a Listing]) -> Vec<AppTile<'a>> {
     let mut tiles: Vec<_> = artcraft_launcher_core::SUITE
         .iter()
         .filter_map(|app| {
             let named = |host: &str| app.name.eq_ignore_ascii_case(host);
             let listed = visible.iter().flat_map(|item| &item.compatibility).map(|c| c.host.as_str()).find(|host| named(host))?;
-            let count = items.iter().filter(|item| item.compatibility.iter().any(|c| named(&c.host))).count();
+            let count = visible.iter().filter(|item| item.compatibility.iter().any(|c| named(&c.host))).count();
             Some(AppTile { id: app.id, name: app.name, listed, count })
         })
         .collect();
@@ -85,9 +86,8 @@ fn app_tiles<'a>(items: &[Listing], visible: &[&'a Listing]) -> Vec<AppTile<'a>>
 
 impl Extensions {
     /// The Craft apps the `visible` listings work with, one tile each. A pressed tile sets `host`.
-    /// `items` is the whole catalog, for the count on each tile.
-    pub(super) fn browse(ui: &mut Ui, items: &[Listing], visible: &[&Listing], t: &Tokens, host: &mut String) {
-        let apps = app_tiles(items, visible);
+    pub(super) fn browse(ui: &mut Ui, visible: &[&Listing], t: &Tokens, host: &mut String) {
+        let apps = app_tiles(visible);
         if apps.is_empty() {
             return;
         }
@@ -102,5 +102,27 @@ impl Extensions {
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use artcraft_launcher_core::extensions::Compatibility;
+
+    use super::*;
+
+    #[test]
+    fn an_app_tile_counts_the_listings_in_sight_that_pressing_it_shows() {
+        let of = |name: &str, kind: &str| {
+            let mut item = super::super::tests::listing(name, name);
+            item.details.kind = kind.into();
+            item.compatibility = vec![Compatibility { host: "PhotoCraft".into() }];
+            item
+        };
+        let items = [of("plugin", "plugin"), of("theme", "theme")];
+        let count = |visible: &[&Listing]| app_tiles(visible).iter().map(|tile| tile.count).collect::<Vec<_>>();
+        assert_eq!(count(&[&items[0], &items[1]]), [2]);
+        // With the Plugin kind chosen only the plugin is in sight, and the tile keeps that filter.
+        assert_eq!(count(&[&items[0]]), [1]);
     }
 }
