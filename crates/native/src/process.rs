@@ -231,11 +231,17 @@ fn observe_startup(mut cmd: Command, startup: Duration) -> Result<Option<std::pr
     }
 }
 
+pub(crate) enum LibraryProbe<'a> {
+    #[cfg(target_os = "linux")]
+    Local(&'a Path),
+    Host(&'a Path),
+}
+
 /// Watches an installed app or its platform launcher. Pass the native executable when known.
 /// An app that fails straight away is reported instead of vanishing: most often the system
 /// lacks a shared library it links, which the dynamic loader prints to the app's (discarded)
 /// error output, so the libraries are found again with `ldd` and named in the error.
-pub(crate) fn spawn_app(cmd: Command, exe: Option<&Path>) -> Result<(), String> {
+pub(crate) fn spawn_app(cmd: Command, exe: Option<LibraryProbe<'_>>) -> Result<(), String> {
     match observe_startup(cmd, STARTUP)? {
         None => Ok(()),
         Some(status) => {
@@ -251,18 +257,20 @@ pub(crate) fn spawn_app(cmd: Command, exe: Option<&Path>) -> Result<(), String> 
 
 /// The shared libraries `exe` links that the system can't find, from `ldd`. Empty when there
 /// are none, or on systems without `ldd`.
-fn missing_libraries(exe: &Path) -> Vec<String> {
+fn missing_libraries(probe: LibraryProbe<'_>) -> Vec<String> {
     if !cfg!(any(target_os = "linux", target_os = "freebsd")) {
         return Vec::new();
     }
     const LDD: &str = "/usr/bin/ldd";
-    // Inside the sandbox the app runs on the host, so its libraries are looked up there too.
-    let mut cmd = if in_sandbox() {
-        let mut c = command("flatpak-spawn");
-        c.args(["--host", LDD]);
-        c
-    } else {
-        command(LDD)
+    let (mut cmd, exe) = match probe {
+        LibraryProbe::Host(path) if in_sandbox() => {
+            let mut cmd = command("flatpak-spawn");
+            cmd.args(["--host", LDD]);
+            (cmd, path)
+        }
+        #[cfg(target_os = "linux")]
+        LibraryProbe::Local(path) => (command(LDD), path),
+        LibraryProbe::Host(path) => (command(LDD), path),
     };
     cmd.arg(exe);
     match run_command_bounded(cmd, "ldd", Duration::from_secs(5)) {
@@ -321,7 +329,8 @@ fn freebsd_packages(library: &str) -> &'static [&'static str] {
         "libXrandr" => &["libXrandr"],
         "libXi" => &["libXi"],
         "libxcb" => &["libxcb"],
-        "libEGL" | "libGL" | "libGLESv2" | "libgbm" => &["mesa-libs"],
+        "libEGL" | "libGL" | "libGLESv2" => &["libglvnd"],
+        "libgbm" => &["mesa-libs"],
         "libgtk-3" | "libgdk-3" => &["gtk3"],
         "libwebkit2gtk-4.1" | "libjavascriptcoregtk-4.1" => &["webkit2-gtk_41"],
         "libsoup-3.0" => &["libsoup3"],
@@ -626,7 +635,7 @@ pub fn launch_binary(exe: &Path, args: &[String]) -> Result<(), String> {
 /// sandbox `flatpak-spawn` does not pass the launcher's environment on, so each one becomes an
 /// `--env=` argument instead.
 pub fn launch_binary_with_env(exe: &Path, args: &[String], env: &[(&str, &std::ffi::OsStr)]) -> Result<(), String> {
-    spawn_app(binary_command(exe, args, env), Some(exe))
+    spawn_app(binary_command(exe, args, env), Some(LibraryProbe::Host(exe)))
 }
 
 fn binary_command(exe: &Path, args: &[String], env: &[(&str, &std::ffi::OsStr)]) -> Command {

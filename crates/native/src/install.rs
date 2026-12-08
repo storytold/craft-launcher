@@ -1203,7 +1203,7 @@ pub(crate) fn launch_with_notice(app: &CraftApp, installed: &Installed, paths: &
             if let Some(dir) = path.parent() {
                 cmd.current_dir(dir);
             }
-            process::spawn_app(cmd, Some(path))
+            process::spawn_app(cmd, Some(process::LibraryProbe::Local(path)))
         }
         _ if cfg!(target_os = "macos") && path.extension().is_some_and(|e| e == "app") => process::open_app(path, args),
         _ => {

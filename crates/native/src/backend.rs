@@ -3809,15 +3809,17 @@ impl Backend for NativeBackend {
                 let Some(def) = CraftApp::by_id(&app) else {
                     return;
                 };
-                let result = match self.installed(&app) {
-                    Some(inst) => install::launch_with_notice(def, &inst, &self.paths, &args),
-                    None => Err(format!("{} isn't installed", def.name)),
+                let Some(inst) = self.installed(&app) else {
+                    self.shared.emit(Event::JobFinished { app, result: Err(format!("{} isn't installed", def.name)) });
+                    return;
                 };
-                match result {
-                    Ok(Some(message)) => self.shared.emit(Event::Notice { app, result: Err(message.into()) }),
+                let shared = self.shared.clone();
+                let paths = self.paths.clone();
+                std::thread::spawn(move || match install::launch_with_notice(def, &inst, &paths, &args) {
+                    Ok(Some(message)) => shared.emit(Event::Notice { app, result: Err(message.into()) }),
                     Ok(None) => {}
-                    Err(e) => self.shared.emit(Event::JobFinished { app, result: Err(e) }),
-                }
+                    Err(e) => shared.emit(Event::JobFinished { app, result: Err(e) }),
+                });
             }
             Command::Reveal { app } => {
                 if let Some(inst) = self.installed(&app) {
