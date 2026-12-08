@@ -78,7 +78,7 @@ impl LauncherUi {
         });
         ui.add_space(10.0);
         rows_card(ui, |ui| {
-            let list_height = crate::settings_dialog::scaled(ui, CLIENTS_SHOWN * CLIENT_ROW_H);
+            let list_height = CLIENTS_SHOWN * crate::settings_dialog::row_scaled(ui, CLIENT_ROW_H);
             card_scroll(ui, "agent-apps", list_height, |ui| {
                 let mut found = false;
                 for client in agents.clients.iter().filter(|c| c.installed || c.added) {
@@ -118,7 +118,8 @@ impl LauncherUi {
     /// only for a client that is installed, while the gateway is there to add.
     fn client_row(&mut self, ui: &mut Ui, c: &McpClientState, can_add: bool) {
         let t = Tokens::get(ui.ctx());
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), crate::settings_dialog::scaled(ui, CLIENT_ROW_H)), egui::Sense::hover());
+        let (rect, _) =
+            ui.allocate_exact_size(vec2(ui.available_width(), crate::settings_dialog::row_scaled(ui, CLIENT_ROW_H)), egui::Sense::hover());
         let mut line = ui.new_child(egui::UiBuilder::new().id_salt(&c.name).max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
         line.add(egui::Image::new(logo(c.client)).fit_to_exact_size(vec2(28.0, 28.0)).tint(t.ink));
         line.add_space(12.0);

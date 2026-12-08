@@ -65,9 +65,6 @@ pub(crate) fn label(ui: &mut Ui, text: &str) -> egui::Response {
     ui.label(RichText::new(text).size(LABEL_SIZE).color(t.muted))
 }
 
-/// The height of a field in the panel: the text field and the dropdown share it.
-const FIELD_H: f32 = 30.0;
-
 /// A captioned text field, `caption` also its hint while it is empty. It is drawn as [`choice`]
 /// draws its field, so the two read as one set: the same fill, height and one-pixel edge, which
 /// takes the accent colour while there is text and the focus colour while it has the focus.
@@ -91,7 +88,7 @@ pub(crate) fn search(ui: &mut Ui, caption: &str, text: &mut String) -> egui::Res
         .font(egui::FontId::proportional(12.0))
         .text_color(t.ink)
         .hint_text(RichText::new(caption).size(12.0).color(t.muted))
-        .min_size(egui::vec2(0.0, FIELD_H))
+        .min_size(egui::vec2(0.0, crate::density::table_control_h(ui)))
         .align(egui::Align2::LEFT_CENTER)
         .desired_width(ui.available_width());
     ui.add(edit).labelled_by(heading.id)
@@ -109,7 +106,7 @@ pub(crate) fn choice(ui: &mut Ui, caption: &str, any: &str, value: &mut String, 
     let field_background = ui.painter().add(egui::Shape::Noop);
     let response = ui
         .scope(|ui| {
-            ui.spacing_mut().interact_size.y = FIELD_H;
+            ui.spacing_mut().interact_size.y = crate::density::table_control_h(ui);
             ui.spacing_mut().button_padding = egui::vec2(11.0, 5.0);
             let visuals = &mut ui.visuals_mut().widgets;
             for state in [&mut visuals.inactive, &mut visuals.hovered, &mut visuals.active, &mut visuals.open] {

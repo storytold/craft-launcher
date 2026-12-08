@@ -284,7 +284,7 @@ impl LauncherUi {
                 state.expansion = 0.0;
             }
             widgets.open = widgets.hovered;
-            ui.spacing_mut().interact_size.y = 30.0;
+            ui.spacing_mut().interact_size.y = crate::density::table_control_h(ui);
             self.version_combo_in(ui, id, app, None, label)
         })
         .inner

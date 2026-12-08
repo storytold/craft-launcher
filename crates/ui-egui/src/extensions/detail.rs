@@ -146,7 +146,7 @@ impl Extensions {
             ui.set_max_height(size.y);
             let hero_h =
                 crate::sheet::hero(ui, thumbs.picture(ui.ctx(), item), &item.name, &parts::eyebrow(item), |ui| parts::trust_badge(ui, item, &t));
-            let footer_h = theme::CONTROL_H + 32.0;
+            let footer_h = crate::density::control_h(ui) + 32.0;
             let body_h = (size.y - hero_h - footer_h - 2.0).max(0.0);
             let saved = crate::sheet::accent_scroll(ui, &t, t.accent);
             egui::ScrollArea::vertical().id_salt("extension-details-body").max_height(body_h).auto_shrink([false, true]).show(ui, |ui| {
