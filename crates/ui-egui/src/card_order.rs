@@ -21,7 +21,7 @@ use egui::{CornerRadius, Rect, Sense, Ui, vec2};
 use crate::app::LauncherUi;
 use crate::i18n::fmt;
 use crate::settings::{Settings, SortKey};
-use crate::theme::{self, Tokens};
+use crate::theme::Tokens;
 
 /// How long a card takes to slide to a new slot, and how long after a move cards may still slide
 /// (longer than a slide, so one that starts at the last moment still finishes).
@@ -334,7 +334,7 @@ impl LauncherUi {
 
     /// A table row's mark, in a narrow slot of the row's own layout.
     pub(crate) fn order_mark_slot(&mut self, ui: &mut Ui, id: &'static str, name: &str) {
-        let (zone, _) = ui.allocate_exact_size(vec2(MARK_SLOT_W, theme::TABLE_CONTROL_H), Sense::hover());
+        let (zone, _) = ui.allocate_exact_size(vec2(MARK_SLOT_W, crate::density::table_control_h(ui)), Sense::hover());
         self.order_mark(ui, zone, id, name);
     }
 

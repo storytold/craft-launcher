@@ -30,6 +30,7 @@ mod catalog_sort;
 #[cfg(not(target_arch = "wasm32"))]
 mod cjk_font;
 mod credits;
+pub mod density;
 mod details;
 mod details_collapse;
 mod details_gallery;

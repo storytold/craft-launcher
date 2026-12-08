@@ -904,7 +904,7 @@ impl LauncherUi {
         let frame = egui::Frame::new()
             .fill(t.bg)
             .stroke(egui::Stroke::new(1.0, t.line_strong))
-            .inner_margin(crate::theme::BOX_MARGIN)
+            .inner_margin(crate::density::Density::get(ctx).box_margin)
             .shadow(crate::theme::shadow(&t));
         let margins = frame.total_margin().sum();
         let gap = crate::theme::PAD / 4.0;
@@ -1068,7 +1068,7 @@ impl LauncherUi {
             let (columns, card_width) = layout.columns(width);
             let mut rows = visible.chunks(columns).peekable();
             while let Some(row) = rows.next() {
-                let height = crate::card_parts::card_row_height(self.settings.icon_size, self.settings.compact_density);
+                let height = crate::card_parts::card_row_height(ui, self.settings.icon_size);
                 let (area, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
                 for (column, entry) in row.iter().enumerate() {
                     let min = area.min + egui::vec2(column as f32 * (card_width + layout.gap), 0.0);
@@ -1251,7 +1251,7 @@ impl LauncherUi {
     /// version, with the build's id in the app's colour (Jeremy, 05/12). The buttons fill the
     /// action row: Open alone, Open and Update in halves, or Install.
     fn nightly_grid_card(&mut self, ui: &mut Ui, entry: &AppEntry, footer: &Footer, blocked: bool, nightly_only: bool, icon_size: f32) {
-        use crate::card_parts::{CARD_ACTION_H, CardGeometry};
+        use crate::card_parts::CardGeometry;
         use egui::{Align, Layout};
         let tokens = &Tokens::get(ui.ctx());
         let rect = ui.max_rect();
@@ -1313,8 +1313,8 @@ impl LauncherUi {
             }
         }
 
-        let mut actions = part(ui, "actions", geometry.actions(CARD_ACTION_H), Layout::left_to_right(Align::Center));
-        actions.spacing_mut().interact_size.y = CARD_ACTION_H;
+        let mut actions = part(ui, "actions", geometry.actions(crate::card_parts::card_action_h(ui)), Layout::left_to_right(Align::Center));
+        actions.spacing_mut().interact_size.y = crate::card_parts::card_action_h(ui);
         if let Some(phase) = entry.job {
             let (fraction, caption) = nightly_job_progress(phase);
             let width = actions.available_width();
@@ -1349,7 +1349,7 @@ impl LauncherUi {
             // `floor`: buttons round their width up, and a line exactly full would wrap its last one.
             let room = (ui.available_width() - list_actions_width(ui, offer_install, installed, ui.spacing().item_spacing.x) - 1.0).floor();
             let width = if room >= 0.0 { room } else { ui.available_width() };
-            build_line(ui, footer, tokens, egui::vec2(width, crate::theme::CONTROL_H), None);
+            build_line(ui, footer, tokens, egui::vec2(width, crate::density::control_h(ui)), None);
             self.nightly_actions(ui, entry, offer_install, installed, install_label, 0.0);
         });
     }
@@ -1452,7 +1452,7 @@ impl LauncherUi {
                     ui.add(
                         egui::Label::new(RichText::new(tl!("Enabling discovery does not install any apps.")).size(12.0).color(tokens.muted)).wrap(),
                     );
-                    let button_bottom = (300.0 - (ui.cursor().top() - ui.min_rect().top()) - crate::theme::CONTROL_H).max(16.0);
+                    let button_bottom = (300.0 - (ui.cursor().top() - ui.min_rect().top()) - crate::density::control_h(ui)).max(16.0);
                     ui.add_space(button_bottom);
                     let actions_width = crate::widgets::button_width(ui, tl!("Cancel"), 100.0)
                         + crate::widgets::button_width(ui, tl!("Enable Nightly builds"), 208.0)

@@ -253,3 +253,15 @@ fn clear_all_after_the_chips_removes_every_filter() {
     assert!(extensions.filter.is_empty() && extensions.publisher.is_none(), "Clear all removes the search text and the filters");
     assert!(harness.query_by_label("Clear all").is_none(), "with no filter there are no chips and no Clear all");
 }
+
+#[test]
+fn the_filters_search_field_is_as_tall_and_as_wide_as_the_dropdown_under_it() {
+    let mut harness = shown(false, false);
+    harness.get_by_label("Filters").click();
+    harness.run_steps(3);
+    let field = harness.get_by_role_and_label(egui::accesskit::Role::TextInput, "Filter extensions").rect();
+    let dropdown = harness.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Works with app").rect();
+    assert!((field.height() - dropdown.height()).abs() < 0.5, "the field {field:?} and the dropdown {dropdown:?} differ in height");
+    assert!((field.width() - dropdown.width()).abs() < 0.5, "the field {field:?} and the dropdown {dropdown:?} differ in width");
+    assert!(field.bottom() <= dropdown.top(), "the field {field:?} ends over the dropdown {dropdown:?}");
+}
