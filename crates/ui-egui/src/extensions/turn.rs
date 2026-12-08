@@ -26,9 +26,9 @@ pub(super) struct Stage {
     pub(super) turned: f64,
     pub(super) paused: bool,
     pub(super) started: bool,
-    /// The place the stage was at when the drag now under way began. The arc follows the pointer
-    /// and does not glide while this is set.
-    pub(super) held: Option<i64>,
+    /// Where the arc was (`pos`) when the drag now under way began: mid glide, that is between
+    /// two places. The arc follows the pointer and does not glide while this is set.
+    pub(super) held: Option<f32>,
     /// The pointer or the keyboard focus was on the stage in the last frame.
     pub(super) attended: bool,
 }
@@ -57,23 +57,23 @@ impl Stage {
     /// Moves the arc with a drag by `places` (positive towards later listings). The listing
     /// nearest the front leads meanwhile.
     pub(super) fn drag(&mut self, places: f32, now: f64) {
-        self.held.get_or_insert(self.at);
+        self.held.get_or_insert(self.pos);
         self.pos += places;
         self.turn_to(self.pos.round() as i64, now);
     }
 
     /// Ends a drag: the stage settles on the nearest listing, or on the next one in the drag's
-    /// direction when it was pulled at least `PULL` from where it began.
+    /// direction when the arc was pulled at least `PULL` from where it was when the drag began.
     pub(super) fn let_go(&mut self, now: f64) {
         let Some(from) = self.held.take() else {
             return;
         };
-        let moved = self.pos - from as f32;
+        let moved = self.pos - from;
         let nearest = self.pos.round() as i64;
         let place = if moved >= PULL {
-            nearest.max(from + 1)
+            nearest.max(from.floor() as i64 + 1)
         } else if moved <= -PULL {
-            nearest.min(from - 1)
+            nearest.min(from.ceil() as i64 - 1)
         } else {
             nearest
         };
@@ -129,6 +129,11 @@ mod tests {
         stage.let_go(0.0);
         assert_eq!(stage.at, -1, "a long drag goes as far as it was pulled");
         assert!(stage.held.is_none());
+        // Caught on its way from one listing back to the next, half way, and pulled forwards.
+        let mut stage = Stage { at: 0, pos: -0.5, ..Default::default() };
+        stage.drag(0.25, 0.0);
+        stage.let_go(0.0);
+        assert_eq!(stage.at, 0, "a pull forwards during a glide does not turn the stage back");
     }
 
     #[test]

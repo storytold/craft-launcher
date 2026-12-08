@@ -7,7 +7,8 @@
 //! Ways to turn it: the Previous and Next buttons, the ticks under the cards (one per listing,
 //! the arrow keys move along them), a press on a card beside the front one, and a drag across
 //! the cards with the pointer. A press on the front card opens its details, as View details does.
-//! The drag is for the pointer only; the buttons and the ticks do the same by keyboard.
+//! The drag and the cards are for the pointer only (a card is not in the Tab order); the buttons
+//! and the ticks do the same by keyboard.
 //!
 //! Invariants: the stage only reads listings; it changes which listing leads (`Stage`) and which
 //! listing's details are open (`detail`). It does not turn by itself while the pointer is over
@@ -104,7 +105,9 @@ pub(super) fn stage(ui: &mut Ui, picks: &[&Listing], t: &Tokens, thumbs: &Thumbs
 }
 
 /// The cards on the arc inside `band`, the furthest first so the front one lies on top. A card
-/// answers the pointer only: the ticks and the row under the cards do the same by keyboard.
+/// answers the pointer only: the ticks and the row under the cards do the same by keyboard. It is
+/// still a named button for a screen reader: the front one opens its listing's details, and one
+/// beside it, named for its listing, brings that listing to the front.
 fn cards(ui: &mut Ui, band: Rect, orbit: &Orbit, scene: &Scene<'_>, state: &mut Stage, detail: &mut Option<(String, String)>) {
     let t = scene.t;
     let count = scene.picks.len() as i64;
@@ -137,7 +140,12 @@ fn cards(ui: &mut Ui, band: Rect, orbit: &Orbit, scene: &Scene<'_>, state: &mut 
         let id = ui.scope_id().with(("extension-stage-card", place - base));
         let bounds = orbit.bounds(d).intersect(band);
         let response = ui.interact(bounds, id, egui::Sense::CLICK);
-        let edge = if place == state.at {
+        let front = place == state.at;
+        response.widget_info(|| {
+            let name = if front { format!("{} · {}", item.name, tl!("View details")) } else { item.name.clone() };
+            egui::WidgetInfo::selected(egui::Role::Button, true, front, name)
+        });
+        let edge = if front {
             egui::Stroke::new(1.0, t.accent)
         } else if response.hovered() {
             egui::Stroke::new(1.0, t.line_strong)
