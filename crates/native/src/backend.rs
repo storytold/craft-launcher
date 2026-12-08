@@ -3810,7 +3810,7 @@ impl Backend for NativeBackend {
                     return;
                 };
                 let Some(inst) = self.installed(&app) else {
-                    self.shared.emit(Event::JobFinished { app, result: Err(format!("{} isn't installed", def.name)) });
+                    self.shared.emit(Event::Notice { app, result: Err(format!("{} isn't installed", def.name)) });
                     return;
                 };
                 let shared = self.shared.clone();
@@ -3818,7 +3818,7 @@ impl Backend for NativeBackend {
                 std::thread::spawn(move || match install::launch_with_notice(def, &inst, &paths, &args) {
                     Ok(Some(message)) => shared.emit(Event::Notice { app, result: Err(message.into()) }),
                     Ok(None) => {}
-                    Err(e) => shared.emit(Event::JobFinished { app, result: Err(e) }),
+                    Err(e) => shared.emit(Event::Notice { app, result: Err(e) }),
                 });
             }
             Command::Reveal { app } => {
