@@ -34,27 +34,27 @@ log = "0.4"
 # All date/time conversion goes through jiff (no hand-rolled calendar code beyond the 400-year range extension; AGENTS.md).
 jiff = "0.2"
 # Feature flags (craft-libs#1118, merged in craft-libs#1119).
-craft-flags = { version = "=0.1.0", git = "https://github.com/storytold/craft-libs", rev = "ff07ce1b4697b53ce5ec56d71ebdc6fda6dba7cf" }
+craft-flags = { version = "=0.1.0", git = "https://github.com/storytold/craft-libs", rev = "a9da319d28d1bb3ce2bca247e6b5d8becae191f9" }
 # Shared nightly profile isolation protocol (`LAUNCH_PROFILE_FLAG`, `PROFILE_ROOT_FLAG`,
 # `NIGHTLY_V1_CONTRACT`, `nightly_package_id`, `nightly_flatpak_id`, `launch_arguments`).
-craft-nightly = { version = "=0.1.0", git = "https://github.com/storytold/craft-libs", rev = "ff07ce1b4697b53ce5ec56d71ebdc6fda6dba7cf" }
+craft-nightly = { version = "=0.1.0", git = "https://github.com/storytold/craft-libs", rev = "a9da319d28d1bb3ce2bca247e6b5d8becae191f9" }
 # The agents switch and app list (Settings › AI agents), shared with the craft-ai-mcp gateway and
 # every Craft app. Pinned to the merge of storytold/craft-ai-integrations#197.
 craft-ai-agents = { git = "https://github.com/storytold/craft-ai-integrations", rev = "0d76ea02a06299a5a6eee1993863fbcafe9c2cc3" }
 # The format of the shared store the Craft apps keep their model folders in: read only, for
 # Settings > Storage. Not craft-ai-native: it brings the keychain and encryption crates.
 craft-ai-core = { git = "https://github.com/storytold/craft-ai-integrations", rev = "0d76ea02a06299a5a6eee1993863fbcafe9c2cc3" }
-craft-update = { version = "=0.1.0", git = "https://github.com/storytold/craft-libs", rev = "ff07ce1b4697b53ce5ec56d71ebdc6fda6dba7cf" }
-craft-ui = { version = "=0.1.0", git = "https://github.com/storytold/craft-libs", rev = "ff07ce1b4697b53ce5ec56d71ebdc6fda6dba7cf" }
+craft-update = { version = "=0.1.0", git = "https://github.com/storytold/craft-libs", rev = "a9da319d28d1bb3ce2bca247e6b5d8becae191f9" }
+craft-ui = { version = "=0.1.0", git = "https://github.com/storytold/craft-libs", rev = "a9da319d28d1bb3ce2bca247e6b5d8becae191f9" }
 # The Fonts page: Craft Font Manager's panel, the font store and the installed fonts.
-craft-font-store = { version = "=0.1.0", git = "https://github.com/storytold/craft-libs", rev = "ff07ce1b4697b53ce5ec56d71ebdc6fda6dba7cf" }
-craft-font-manager = { version = "=0.1.0", git = "https://github.com/storytold/craft-libs", rev = "ff07ce1b4697b53ce5ec56d71ebdc6fda6dba7cf", features = ["ui"] }
+craft-font-store = { version = "=0.1.0", git = "https://github.com/storytold/craft-libs", rev = "a9da319d28d1bb3ce2bca247e6b5d8becae191f9" }
+craft-font-manager = { version = "=0.1.0", git = "https://github.com/storytold/craft-libs", rev = "a9da319d28d1bb3ce2bca247e6b5d8becae191f9", features = ["ui"] }
 # The craft-ui runtime the Fonts page runs on (crates/ui-egui/src/framework.rs): the app's shared services, its theme and
 # the window system.
-craft-i18n = { version = "=0.1.0", git = "https://github.com/storytold/craft-libs", rev = "ff07ce1b4697b53ce5ec56d71ebdc6fda6dba7cf" }
-craft-host = { version = "=0.1.0", git = "https://github.com/storytold/craft-libs", rev = "ff07ce1b4697b53ce5ec56d71ebdc6fda6dba7cf" }
-craft-theme = { version = "=0.1.0", git = "https://github.com/storytold/craft-libs", rev = "ff07ce1b4697b53ce5ec56d71ebdc6fda6dba7cf" }
-craft-window = { version = "=0.1.0", git = "https://github.com/storytold/craft-libs", rev = "ff07ce1b4697b53ce5ec56d71ebdc6fda6dba7cf" }
+craft-i18n = { version = "=0.1.0", git = "https://github.com/storytold/craft-libs", rev = "a9da319d28d1bb3ce2bca247e6b5d8becae191f9" }
+craft-host = { version = "=0.1.0", git = "https://github.com/storytold/craft-libs", rev = "a9da319d28d1bb3ce2bca247e6b5d8becae191f9" }
+craft-theme = { version = "=0.1.0", git = "https://github.com/storytold/craft-libs", rev = "a9da319d28d1bb3ce2bca247e6b5d8becae191f9" }
+craft-window = { version = "=0.1.0", git = "https://github.com/storytold/craft-libs", rev = "a9da319d28d1bb3ce2bca247e6b5d8becae191f9" }
 
 [profile.dev.package."*"]
 opt-level = 2
