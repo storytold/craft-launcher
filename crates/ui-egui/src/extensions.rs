@@ -12,11 +12,14 @@ mod browse;
 mod decode;
 mod detail;
 mod featured;
+mod hero;
 mod load;
 mod market;
+mod orbit;
 mod parts;
 mod sort;
 mod thumbs;
+mod turn;
 
 /// The page's three views. Only Discover has a source today: the launcher does not install or
 /// track extensions, so Installed and Updates say so instead of showing a count.
@@ -45,6 +48,11 @@ pub(crate) struct Extensions {
     size: Option<crate::settings::IconSize>,
     kind: String,
     sort: sort::Order,
+    /// Which of the featured listings leads the storefront's stage, and where its arc is.
+    stage: turn::Stage,
+    /// The featured stage is put away (Hide in its heading row). The shell keeps the choice
+    /// in `Settings::hide_featured_extensions`.
+    pub(crate) featured_hidden: bool,
     detail: Option<(String, String)>,
     installed: Option<Vec<String>>,
     pub(crate) tab: Tab,
@@ -158,8 +166,37 @@ impl Extensions {
             && self.sort == sort::Order::Catalog
     }
 
-    /// The tabs and the catalog controls: the page's toolbar in the shared scrolling shell.
+    /// The featured block, over the toolbar, while the page is the storefront and wide enough for
+    /// it: a heading row as the rails have, with Hide or Show at its right, then the stage unless
+    /// it is put away. The row stays when the stage is hidden, so the control never moves.
+    fn featured(&mut self, ui: &mut Ui) {
+        if cfg!(target_arch = "wasm32") || !self.browsing() || ui.available_width() < market::MIN_WIDTH {
+            return;
+        }
+        let Some(Ok(page)) = &self.page else {
+            return;
+        };
+        let picks = market::featured(&page.items, &self.kind);
+        if picks.is_empty() {
+            return;
+        }
+        let t = Tokens::get(ui.ctx());
+        let word = if self.featured_hidden { tl!("Show") } else { tl!("Hide") };
+        if market::heading(ui, &t, tl!("Featured"), picks.len().min(hero::MOST), Some(word)) {
+            self.featured_hidden = !self.featured_hidden;
+        }
+        // The room a rail leaves under its heading.
+        ui.add_space(12.0);
+        if !self.featured_hidden {
+            hero::stage(ui, &picks, &t, &self.thumbs, &mut self.stage, &mut self.detail);
+            ui.add_space(18.0);
+        }
+    }
+
+    /// The featured stage, then the tabs and the catalog controls: the page's toolbar in the
+    /// shared scrolling shell.
     pub fn toolbar(&mut self, ui: &mut Ui) {
+        self.featured(ui);
         ui.horizontal_wrapped(|ui| {
             // A count shows only when something reports it; no source means no number.
             let installed = self.installed.as_ref().map(|installed| (installed.len(), None));

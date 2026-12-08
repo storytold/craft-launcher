@@ -1509,7 +1509,10 @@ impl LauncherUi {
     }
 
     pub(crate) fn extensions_toolbar(&mut self, ui: &mut egui::Ui) {
+        // Hiding the featured stage is a saved setting: the page holds it only while it draws.
+        self.extensions.featured_hidden = self.settings.hide_featured_extensions;
         self.extensions.toolbar(ui);
+        self.settings.hide_featured_extensions = self.extensions.featured_hidden;
     }
 
     pub(crate) fn extensions_body(&mut self, ui: &mut egui::Ui) {
