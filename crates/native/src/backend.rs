@@ -526,7 +526,17 @@ impl NativeBackend {
             log::error!("{e}; keeping files in the temporary folder");
             Paths::under(&std::env::temp_dir().join("artcraft-launcher"))
         });
-        Self::with_paths(artcraft_launcher_core::nightly::InstallChannel::Stable, waker, paths)
+        let backend = Self::with_paths(artcraft_launcher_core::nightly::InstallChannel::Stable, waker, paths);
+        if backend.extension_packages_available()
+            && let Some(http) = backend.http.clone()
+        {
+            (backend.spawn)(Box::new(move || {
+                if let Err(error) = crate::extension_install::refresh_revocations(&http) {
+                    log::debug!("Extension catalogue startup refresh: {error}");
+                }
+            }));
+        }
+        backend
     }
 
     fn with_paths(channel: artcraft_launcher_core::nightly::InstallChannel, waker: impl Fn() + Send + Sync + 'static, paths: Paths) -> Self {
@@ -3621,6 +3631,30 @@ impl NativeBackend {
 }
 
 impl Backend for NativeBackend {
+    fn extension_packages_available(&self) -> bool {
+        crate::extension_install::available() && self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable
+    }
+
+    fn extension_package(
+        &self,
+        public_id: &str,
+        action: artcraft_launcher_core::extensions::PackageAction,
+    ) -> Result<artcraft_launcher_core::extensions::PackageReply, String> {
+        if !self.extension_packages_available() {
+            return Err("Extension installation is unavailable.".into());
+        }
+        let http = self.http.clone().ok_or("Secure connections are unavailable.")?;
+        let project = public_id.to_owned();
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("extension-install".into())
+            .spawn(move || {
+                let _ = tx.send(crate::extension_install::run(http, &project, action));
+            })
+            .map_err(|error| error.to_string())?;
+        Ok(rx)
+    }
+
     fn extension_catalog(&self, offset: u32) -> Result<artcraft_launcher_core::extensions::CatalogReply, String> {
         let http = self.http.clone().ok_or("Secure connections are unavailable.")?;
         let (tx, rx) = std::sync::mpsc::sync_channel(1);

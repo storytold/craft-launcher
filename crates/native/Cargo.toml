@@ -27,6 +27,8 @@ craft-nightly = { workspace = true }
 craft-ai-agents = { workspace = true }
 craft-ai-core = { workspace = true }
 craft-update = { workspace = true }
+craft-ext-core = { git = "https://github.com/storytold/craft-extensions", rev = "408fab33c77ffc685ec895dd4e132c3fbf39b386" }
+craft-ext-store = { git = "https://github.com/storytold/craft-extensions", rev = "408fab33c77ffc685ec895dd4e132c3fbf39b386" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 log = { workspace = true }
@@ -34,6 +36,11 @@ dirs = "6"
 getrandom = "0.3"
 tempfile = "3"
 sha2 = "0.10"
+async-trait = "0.1"
+futures-util = "0.3"
+tokio = { version = "1", default-features = false, features = ["rt"] }
+tough = { version = "0.24", default-features = false }
+url = "2"
 # HTTPS over rustls, with the OS verifying certificates (rustls-platform-verifier). No bundled
 # root list: webpki-roots and webpki-root-certs are CDLA-licensed.
 ureq = { version = "3.5", default-features = false, features = ["rustls-no-provider", "_ring", "gzip", "platform-verifier"] }
@@ -41,6 +48,9 @@ ureq = { version = "3.5", default-features = false, features = ["rustls-no-provi
 [dev-dependencies]
 # The tests' fake server answers with real gzip streams (Reply::Gzipped), on every platform.
 flate2 = "1"
+ed25519-dalek = "2"
+olpc-cjson = "0.1"
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 # Existing ZIP reader, also needed for the dedicated macOS nightly bundle. No revision change.
 [target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]

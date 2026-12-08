@@ -1,5 +1,5 @@
 //! The drawn pieces of the Extensions page: the installed table, the featured panel and the
-//! listing card. They only read a listing; the one action they offer is opening its project page.
+//! listing card. Package actions live in the details dialog.
 use artcraft_launcher_core::extensions::{Listing, MARKETPLACE};
 use egui::Ui;
 
@@ -216,7 +216,7 @@ impl Extensions {
         ui.painter().rect_filled(rect.with_max_x(rect.left() + 4.0), 0.0, t.accent);
     }
 
-    pub(super) fn card(ui: &mut Ui, item: &artcraft_launcher_core::extensions::Listing, height: f32, t: &Tokens) {
+    pub(super) fn card(ui: &mut Ui, item: &Listing, height: f32, t: &Tokens, detail: Option<&mut Option<(String, String)>>) {
         let salt = ("extension-card", &item.namespace.handle, &item.path_slug);
         crate::card_parts::framed(ui, salt, egui::Margin::same(20), |ui| {
             ui.set_width(ui.available_width());
@@ -261,7 +261,9 @@ impl Extensions {
             ui.horizontal(|ui| {
                 ui.set_min_height(if item.compatibility.is_empty() && item.details.downloads_label.is_none() { 34.0 } else { 52.0 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Max), |ui| {
-                    if let Some(url) = item.project_page()
+                    if let Some(detail) = detail {
+                        Self::details_button(ui, item, detail);
+                    } else if let Some(url) = item.project_page()
                         && widgets::labelled_button(ui, "craft.ing ↗", &format!("craft.ing ↗ · {}", item.name), widgets::Kind::Secondary, 120.0)
                             .clicked()
                     {
@@ -287,6 +289,15 @@ impl Extensions {
             });
         });
     }
+    pub(super) fn details_button(ui: &mut Ui, item: &Listing, detail: &mut Option<(String, String)>) {
+        if widgets::button(ui, tl!("View details"), widgets::Kind::Secondary, 120.0)
+            .accessible_name(format!("{} · {}", tl!("View details"), item.name))
+            .clicked()
+        {
+            *detail = Some((item.namespace.handle.clone(), item.path_slug.clone()));
+        }
+    }
+
     pub(super) fn project_link(ui: &mut Ui, item: &artcraft_launcher_core::extensions::Listing) {
         if let Some(url) = item.project_page()
             && ui.link("craft.ing ↗").accessible_name(format!("craft.ing ↗ · {}", item.name)).clicked()
