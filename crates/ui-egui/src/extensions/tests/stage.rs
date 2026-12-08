@@ -36,7 +36,7 @@ fn the_featured_heading_hides_and_shows_the_stage_and_stays_where_it_was() {
     harness.run_steps(3);
     assert!(harness.state().featured_hidden);
     assert!(harness.query_by_role_and_label(Role::Button, "Featured · Beta").is_none(), "the stage is gone");
-    assert!(harness.query_all_by_label("View details · Gamma").next().is_some(), "the rails stay");
+    assert!(harness.query_all_by_label("Gamma · View details").next().is_some(), "the rails stay");
     let show = harness.get_by_label("Show · Featured").rect();
     assert!((show.right() - hide.right()).abs() < 1.0 && (show.top() - hide.top()).abs() < 1.0, "Show stands where Hide did: {show:?}, {hide:?}");
     assert!(show.bottom() < harness.get_by_label("craft.ing ↗").rect().top(), "still over the toolbar");

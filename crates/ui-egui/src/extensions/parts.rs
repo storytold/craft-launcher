@@ -46,6 +46,26 @@ pub(super) fn category_name(category: &str) -> String {
     kind_name(&category.replace(['-', '_'], " "))
 }
 
+/// The id of the Craft app a listing stands for, if it is one. craft.ing marks the suite's own
+/// listings official and gives them the kind "app"; a slug alone does not say so, since another
+/// publisher's project can have the same one.
+pub(super) fn craft_app(item: &Listing) -> Option<&str> {
+    (item.details.official && item.details.kind.eq_ignore_ascii_case("app")).then_some(item.path_slug.as_str())
+}
+
+/// The most characters of a listing's name a dialog's header shows.
+const TITLE_CHARS: usize = 80;
+
+/// A listing's name for a dialog's header, which does not scroll: on one line, and cut short
+/// with "…" past `TITLE_CHARS`. Publishers choose the name, and the catalog sets it no limit.
+pub(super) fn title(item: &Listing) -> String {
+    let line = item.name.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.char_indices().nth(TITLE_CHARS) {
+        Some((end, _)) => format!("{}…", line[..end].trim_end()),
+        None => line,
+    }
+}
+
 /// "photography · plugin": a listing's category and kind, for the small-caps line over its name.
 pub(super) fn eyebrow(item: &Listing) -> String {
     let category = item.details.category.as_deref().unwrap_or_default().replace(['-', '_'], " ");
@@ -286,10 +306,10 @@ impl Extensions {
         });
     }
 
-    /// A listing as a card: what it is and who made it beside its picture, its summary in two
-    /// lines, then what it works with and the two things a card can do (show the listing's
-    /// details, open its project page).
-    pub(super) fn card(ui: &mut Ui, item: &Listing, height: f32, t: &Tokens, thumbs: &Thumbs, detail: &mut Option<(String, String)>) {
+    /// A listing as a card at least `height` tall: what it is and who made it beside its picture
+    /// (`icon` wide), its summary in two lines, then what it works with and the two things a card
+    /// can do (show the listing's details, open its project page).
+    pub(super) fn card(ui: &mut Ui, item: &Listing, (height, icon): (f32, f32), t: &Tokens, thumbs: &Thumbs, detail: &mut Option<(String, String)>) {
         /// Two lines of the summary, kept even when it is shorter, so a row's cards end level.
         const SUMMARY_H: f32 = 36.0;
         let salt = ("extension-card", &item.namespace.handle, &item.path_slug);
@@ -298,7 +318,7 @@ impl Extensions {
             ui.set_min_height(height);
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 16.0;
-                thumbs.tile(ui, item, 56.0, t);
+                thumbs.tile(ui, item, icon, t);
                 ui.vertical(|ui| {
                     ui.set_width(ui.available_width());
                     ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);

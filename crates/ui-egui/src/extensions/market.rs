@@ -62,7 +62,7 @@ fn open(detail: &mut Option<(String, String)>, item: &Listing) {
 }
 
 /// The storefront for `visible`, the listings of the chosen tab in the catalog's order. `items`
-/// is the whole catalog, for the counts on the Craft app tiles.
+/// is the whole catalog, for the counts on the tabs of kinds.
 pub(super) fn storefront(ui: &mut Ui, items: &[Listing], visible: &[&Listing], t: &Tokens, thumbs: &Thumbs, picks: Picks<'_>) {
     // The same gaps as the Apps grid.
     ui.spacing_mut().item_spacing.x = crate::catalog_layout::CatalogLayout::gap(ui.ctx().content_rect().width());
@@ -110,7 +110,7 @@ pub(super) fn storefront(ui: &mut Ui, items: &[Listing], visible: &[&Listing], t
             *(if by_kind { &mut *picks.kind } else { &mut *picks.category }) = group.to_owned();
         }
     }
-    Extensions::browse(ui, items, visible, t, picks.host);
+    Extensions::browse(ui, visible, t, picks.host);
 }
 
 /// The kinds of listing as tabs, with how many the catalog has of each: All, then the kind with
@@ -180,7 +180,8 @@ fn chart(ui: &mut Ui, t: &Tokens, thumbs: &Thumbs, title: &str, listings: &[&Lis
             });
             let rect = row.response.rect;
             let response = ui.interact(rect, ui.scope_id().with(("extension-chart", title, index)), egui::Sense::click());
-            let full = format!("{} · {}", tl!("View details"), item.name);
+            // The name the row shows comes first.
+            let full = format!("{} · {}", item.name, tl!("View details"));
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &full));
             if response.hovered() {
                 ui.painter().set(fill, egui::Shape::rect_filled(rect, 0.0, t.hover));
@@ -261,7 +262,8 @@ fn card(
     let cover_h = (width / 1.6).round();
     let body_h = crate::card_parts::card_row_height(ui, size);
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, cover_h + body_h), egui::Sense::click());
-    let full = format!("{} · {}", tl!("View details"), item.name);
+    // The name the card shows comes first.
+    let full = format!("{} · {}", item.name, tl!("View details"));
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &full));
     let lit = crate::card_parts::hover(ui, rect, ("extension-rail-card", &item.namespace.handle, &item.path_slug));
     crate::card_parts::surface(ui, rect, lit, response.has_focus());
