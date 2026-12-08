@@ -522,47 +522,18 @@ impl Http {
         const PAGE_SIZE: usize = 24;
         let query = format!("limit={PAGE_SIZE}&offset={offset}");
         let bridge = format!("{MARKETPLACE}/api/v1/launcher/catalog?{query}");
-        let (bytes, bridged) = match self.extension_catalog_bytes(&bridge)? {
-            Some(bytes) => (bytes, true),
+        let bytes = match self.extension_catalog_bytes(&bridge)? {
+            Some(bytes) => bytes,
             None => {
                 let legacy = format!("{MARKETPLACE}/api/v1/catalog?{query}");
-                (self.extension_catalog_bytes(&legacy)?.ok_or("The extension catalog was not found.")?, false)
+                self.extension_catalog_bytes(&legacy)?.ok_or("The extension catalog was not found.")?
             }
         };
-        let mut page: CatalogPage = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+        let page: CatalogPage = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
         if page.items.len() > PAGE_SIZE {
             return Err("The extension catalog returned too many listings.".into());
         }
-        if bridged {
-            self.fill_extension_details(&mut page);
-        }
         Ok(page)
-    }
-
-    /// Gives the launcher endpoint's listings the metadata only craft.ing's full catalog carries
-    /// (description, tags, links, vetted partner). The launcher endpoint still decides which
-    /// projects are listed: the full catalog adds none (`CatalogPage::fill_details`). The
-    /// metadata is an extra, so a request that fails leaves the page as it came.
-    ///
-    /// shortcut: reads the full catalog (up to `PAGES` requests) for each launcher page, remove
-    /// when `/api/v1/launcher/catalog` sends these fields itself; `wants_details` already skips
-    /// the requests then.
-    fn fill_extension_details(&self, page: &mut artcraft_launcher_core::extensions::CatalogPage) {
-        /// The full catalog's largest page, and the most pages read: 300 projects.
-        const LIMIT: u32 = 60;
-        const PAGES: u32 = 5;
-        let mut offset = 0;
-        for _ in 0..PAGES {
-            if !page.wants_details() {
-                return;
-            }
-            let url = format!("{}/api/v1/catalog?limit={LIMIT}&offset={offset}", artcraft_launcher_core::extensions::MARKETPLACE);
-            let Ok(Some(bytes)) = self.extension_catalog_bytes(&url) else { return };
-            match page.fill_details(&bytes) {
-                Some(next) if next > offset => offset = next,
-                _ => return,
-            }
-        }
     }
 
     /// A listing's thumbnail (`Listing::thumbnail_url`). Like the catalog it comes from craft.ing
@@ -1173,49 +1144,23 @@ pub(crate) mod tests {
         assert_eq!(*requests.lock().unwrap(), ["https://craft.ing/api/v1/launcher/catalog?limit=24&offset=48"]);
     }
 
-    /// The launcher endpoint chooses the listings; the full catalog only adds what it knows
-    /// about them, and failing to read it costs the extras, not the page.
+    /// A listing's description, tags, partner mark and links come with the listing. One that has
+    /// none of them, or an empty tag list, is whole as it is: nothing more is asked for.
     #[test]
-    fn the_full_catalog_fills_the_launcher_listings_and_adds_none() {
+    fn a_catalog_page_is_one_request_whatever_metadata_its_listings_have() {
         let listing = |id: &str, more: &str| {
             format!(
                 r#"{{"name":"{id}","summary":"","namespace":{{"handle":"studio","display_name":""}},"path_slug":"{id}","public_id":"{id}"{more}}}"#
             )
         };
-        let bridge = format!(r#"{{"items":[{},{}],"next_offset":null}}"#, listing("a", ""), listing("b", ""));
-        let serve = move |full_fails: bool| {
-            let bridge = bridge.clone();
-            let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-            let http = Http::new().unwrap().with_test_transport(requests.clone(), move |url, _| {
-                if url.contains("/launcher/catalog") {
-                    return Ok(Some(bridge.clone().into_bytes()));
-                }
-                if full_fails {
-                    return Err(FeedError::failed("Craft Hub answered HTTP 503"));
-                }
-                let (items, next) = if url.ends_with("offset=0") {
-                    (format!("{},{}", listing("a", r#","description":"About a","vetted_partner":true"#), listing("unvetted", "")), "60")
-                } else {
-                    (listing("b", r#","description":"About b""#), "null")
-                };
-                Ok(Some(format!(r#"{{"items":[{items}],"next_offset":{next}}}"#).into_bytes()))
-            });
-            (http.extension_catalog(0).unwrap(), requests)
-        };
-        let (page, requests) = serve(false);
-        let read: Vec<_> = page.items.iter().map(|item| (item.path_slug.as_str(), item.description(), item.details.vetted_partner)).collect();
-        assert_eq!(read, [("a", Some("About a"), Some(true)), ("b", Some("About b"), None)]);
-        assert_eq!(
-            *requests.lock().unwrap(),
-            [
-                "https://craft.ing/api/v1/launcher/catalog?limit=24&offset=0",
-                "https://craft.ing/api/v1/catalog?limit=60&offset=0",
-                "https://craft.ing/api/v1/catalog?limit=60&offset=60",
-            ]
-        );
-        let (page, _) = serve(true);
-        assert_eq!(page.items.len(), 2);
-        assert_eq!(page.items[0].description(), None);
+        let whole = r#","description":"About a","vetted_partner":true,"tags":["drawing"],"source_url":"https://example.org/a""#;
+        let bridge = format!(r#"{{"items":[{},{},{}],"next_offset":null}}"#, listing("a", whole), listing("b", r#","tags":[]"#), listing("c", ""));
+        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let http = Http::new().unwrap().with_test_transport(requests.clone(), move |_, _| Ok(Some(bridge.clone().into_bytes())));
+        let page = http.extension_catalog(0).unwrap();
+        let read: Vec<_> = page.items.iter().map(|item| (item.path_slug.as_str(), item.description(), item.tags().count())).collect();
+        assert_eq!(read, [("a", Some("About a"), 1), ("b", None, 0), ("c", None, 0)]);
+        assert_eq!(*requests.lock().unwrap(), ["https://craft.ing/api/v1/launcher/catalog?limit=24&offset=0"]);
     }
 
     #[test]

@@ -300,18 +300,19 @@ fn a_vetted_listing_shows_its_badge_and_the_dialog_its_text_tags_and_links() {
         .allow_missing_glyphs()
         .build_ui_state(page, extensions);
     harness.run_steps(3);
-    assert_eq!(harness.query_all_by_label("Vetted Partner").count(), 1, "only the vetted listing's card carries the badge");
+    assert_eq!(harness.query_all_by_label("Partner").count(), 1, "only the vetted listing's card carries the badge");
     assert!(harness.query_by_label("Pressure curves for every brush.").is_none(), "the longer text shows only in the dialog");
     harness.get_by_label("View details · Ink Brush").click();
     harness.run_steps(3);
-    harness.get_by_label("Studio · Vetted Partner");
+    harness.get_by_label("Studio · Partner");
     harness.get_by_label("Pressure curves for every brush.");
     harness.get_by_label("drawing");
     harness.get_by_label("Website");
     assert!(harness.query_by_label("Source code").is_none(), "a link that is not https is left out");
 }
 
-/// A featured listing under its cover says who stands behind it, as an ordinary card does.
+/// A featured listing under its cover says who stands behind it, as an ordinary card does, and
+/// the listing that leads the page names a partner as a partner, not as a community publisher.
 #[test]
 fn a_covered_card_shows_the_listings_trust() {
     let covered = |name: &str| {
@@ -320,7 +321,8 @@ fn a_covered_card_shows_the_listings_trust() {
         listing.details.cover_url = Some(format!("/craft-apps/{name}.png"));
         listing
     };
-    let (lead, mut vetted, mut official, community) = (covered("Lead"), covered("Vetted"), covered("Ours"), covered("Theirs"));
+    let (mut lead, mut vetted, mut official, community) = (covered("Lead"), covered("Vetted"), covered("Ours"), covered("Theirs"));
+    lead.details.vetted_partner = Some(true);
     vetted.details.vetted_partner = Some(true);
     official.details.official = true;
     let mut extensions = Extensions::default();
@@ -331,7 +333,8 @@ fn a_covered_card_shows_the_listings_trust() {
         .allow_missing_glyphs()
         .build_ui_state(page, extensions);
     harness.run_steps(3);
-    assert_eq!(harness.query_all_by_label("Vetted Partner").count(), 1);
+    harness.get_by_label("By Studio (Partner)");
+    assert_eq!(harness.query_all_by_label("Partner").count(), 1);
     assert_eq!(harness.query_all_by_label("Official").count(), 1);
     assert!(harness.query_by_label("Community").is_none(), "a community listing has no badge");
 }

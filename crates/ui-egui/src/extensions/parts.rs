@@ -34,24 +34,24 @@ pub(super) fn eyebrow(item: &Listing) -> String {
     parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")
 }
 
-/// Who stands behind a listing, in words: "Official", "Vetted Partner" or "Community".
+/// Who stands behind a listing, in words: "Official", "Partner" or "Community".
 pub(super) fn trust_name(item: &Listing) -> &'static str {
     use artcraft_launcher_core::extensions::Trust;
     match item.trust() {
         Trust::Official => tl!("Official"),
-        Trust::VettedPartner => tl!("Vetted Partner"),
+        Trust::Partner => tl!("Partner"),
         Trust::Community => tl!("Community"),
     }
 }
 
-/// The badge of a listing craft.ing vouches for: "Official" for ArtCraft's own, "Vetted Partner"
+/// The badge of a listing craft.ing vouches for: "Official" for ArtCraft's own, "Partner"
 /// for a publisher it checked. A community listing has none. The words carry the meaning; the
 /// colour only sets the two apart.
 pub(super) fn trust_badge(ui: &mut Ui, item: &Listing, t: &Tokens) {
     use artcraft_launcher_core::extensions::Trust;
     let color = match item.trust() {
         Trust::Official => t.accent_ink,
-        Trust::VettedPartner => t.good,
+        Trust::Partner => t.good,
         Trust::Community => return,
     };
     widgets::badge(ui, trust_name(item), color);
@@ -305,7 +305,8 @@ impl Extensions {
                         if let (Some(count), Some(size)) = (&item.details.downloads_label, &item.details.size_label) {
                             facts.push(fmt(tl!("{count} downloads · {size}"), &[("count", count), ("size", size)]));
                         }
-                        let publisher = if item.details.official { tl!("ArtCraft") } else { tl!("Community") };
+                        // ArtCraft's own, then a partner: only a publisher that is neither is community.
+                        let publisher = if item.details.official { tl!("ArtCraft") } else { trust_name(item) };
                         facts.push(format!("{} ({publisher})", fmt(tl!("By {name}"), &[("name", &item.namespace.display_name)])));
                         ui.label(egui::RichText::new(facts.join(" · ").trim_start()).color(t.muted));
                     });
