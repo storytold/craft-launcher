@@ -343,8 +343,9 @@ impl Thumbs {
         let drawn = self.drawn.get(&url);
         if in_sight {
             let side = (points * ctx.pixels_per_point()).ceil().max(1.0) as u32;
-            // Not yet decoded for this size: `sync` starts on it in the next frame.
-            if drawn.is_none_or(|drawn| !drawn.failed && !drawn.decoding && drawn.side < side.min(drawn.limit)) {
+            // Not yet decoded for this size: `sync` starts on it in the next frame. While the
+            // decoder is busy no frame is asked for: it asks for one when it has finished a picture.
+            if self.decoder.free() && drawn.is_none_or(|drawn| !drawn.failed && !drawn.decoding && drawn.side < side.min(drawn.limit)) {
                 ctx.request_repaint();
             }
             let mut wanted = self.wanted.borrow_mut();
