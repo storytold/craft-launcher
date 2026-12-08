@@ -67,11 +67,16 @@ impl Backend for Pictures {
     }
 }
 
-/// A context that decodes pictures as the launcher's does.
+/// The page decodes its pictures itself, so a bare context is enough.
 fn context() -> egui::Context {
-    let ctx = egui::Context::default();
-    egui_extras::install_image_loaders(&ctx);
-    ctx
+    egui::Context::default()
+}
+
+/// A whole PNG of `width` by `height`.
+fn png(width: u32, height: u32) -> Vec<u8> {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgba8(width, height).write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+    bytes.into_inner()
 }
 
 fn hosted() -> Listing {
@@ -80,8 +85,8 @@ fn hosted() -> Listing {
     hosted
 }
 
-/// Shows `listings` until the image loader has said whether `item`'s thumbnail decodes, and
-/// returns whether the thumbnail is drawn.
+/// Shows `listings`, with `item` in sight, until its thumbnail is decoded or found not to
+/// decode, and returns whether the thumbnail is drawn.
 fn drawn(thumbs: &mut Thumbs, ctx: &egui::Context, backend: &Pictures, listings: &[Listing], item: &Listing) -> bool {
     // One frame asks; the backend here answers at once, and the next frame takes the answer.
     thumbs.sync(ctx, backend, listings);
@@ -92,7 +97,7 @@ fn drawn(thumbs: &mut Thumbs, ctx: &egui::Context, backend: &Pictures, listings:
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    panic!("the image loader never answered");
+    panic!("the decoder never answered");
 }
 
 #[test]
@@ -129,7 +134,7 @@ fn a_picture_still_being_decoded_gives_way_to_the_icon_until_it_is_ready() {
     // One frame asks; the backend here answers at once, and the next frame takes the answer.
     thumbs.sync(&ctx, &backend, &listings);
     thumbs.sync(&ctx, &backend, &listings);
-    // The first look at a picture starts its decoding on the loader's own thread, so the answer
+    // The first look at a picture has it decoded on a worker from the next frame, so the answer
     // to that look is always "not yet". The listing is no app of the launcher's, so it has no
     // other picture.
     assert!(thumbs.picture(&ctx, &listings[0]).is_none(), "a picture not yet decoded is not drawn: the icon stands in");
@@ -170,4 +175,44 @@ fn a_page_that_asked_for_thumbnails_looks_for_them_again_without_being_touched()
     let soon = frame(&[hosted()]);
     assert_eq!(backend.requests(), 1);
     assert!(soon.is_some_and(|delay| delay < std::time::Duration::from_secs(1)), "the frame that sends the request asks for another: {soon:?}");
+}
+
+#[test]
+fn a_picture_is_decoded_only_once_it_is_in_sight_and_no_larger_than_it_is_drawn() {
+    let backend = Pictures::answering(&png(600, 400));
+    let mut thumbs = Thumbs::default();
+    let ctx = context();
+    let listings = [hosted()];
+    for _ in 0..4 {
+        thumbs.sync(&ctx, &backend, &listings);
+    }
+    assert_eq!((backend.requests(), thumbs.started()), (1, 0), "the picture is held, and not decoded while nothing draws it");
+    assert!(drawn(&mut thumbs, &ctx, &backend, &listings, &listings[0]));
+    let [width, height] = thumbs.decoded_size(&listings[0]).unwrap();
+    assert!(width < 600 && height < 400, "decoded smaller than the file, for its tile: {width} by {height}");
+    assert!(width > height, "in the picture's own proportions: {width} by {height}");
+}
+
+#[test]
+fn decoded_pictures_out_of_sight_are_let_go_past_the_budget_and_come_back_when_drawn() {
+    let backend = Pictures::answering(&png(32, 32));
+    let ctx = context();
+    let listings: Vec<Listing> = (0..4)
+        .map(|n| {
+            let mut item = listing(&format!("Listing {n}"), &format!("listing-{n}"));
+            item.details.icon_url = Some(format!("/craft-apps/listing-{n}.png"));
+            item
+        })
+        .collect();
+    // Room for two of these pictures.
+    let mut thumbs = Thumbs::with_budget(2 * 32 * 32 * 4);
+    for item in &listings {
+        assert!(drawn(&mut thumbs, &ctx, &backend, &listings, item));
+    }
+    thumbs.sync(&ctx, &backend, &listings);
+    assert!(thumbs.kept() > 0 && thumbs.kept() <= 2 * 32 * 32 * 4, "{} bytes kept", thumbs.kept());
+    assert_eq!(thumbs.decoded_size(&listings[0]), None, "the picture longest out of sight is let go");
+    assert!(thumbs.decoded_size(&listings[3]).is_some(), "the picture drawn last is kept");
+    assert!(drawn(&mut thumbs, &ctx, &backend, &listings, &listings[0]), "a picture let go is decoded again when it is drawn");
+    assert_eq!(backend.requests(), 1, "from the bytes held, with no new request");
 }
