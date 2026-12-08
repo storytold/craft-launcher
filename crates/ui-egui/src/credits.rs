@@ -177,16 +177,6 @@ fn compare(a: &Contributor, b: &Contributor, mode: NameMode, key: SortKey) -> Or
     }
 }
 
-pub fn sorted(list: &[Contributor], mode: NameMode, key: SortKey, ascending: bool) -> Vec<&Contributor> {
-    let mut v: Vec<&Contributor> = list.iter().collect();
-    v.sort_by(|a, b| {
-        let o = compare(a, b, mode, key);
-        let o = if ascending { o } else { o.reverse() };
-        o.then_with(|| compare(a, b, mode, SortKey::Name)).then_with(|| a.login.cmp(b.login))
-    });
-    v
-}
-
 fn group(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::with_capacity(s.len() + s.len() / 3);
@@ -269,31 +259,84 @@ fn contributors_in(ui: &mut Ui, contributors: &[Contributor], total_commits: u64
             }
         });
     });
-    let list = sorted(contributors, v.names, v.key, v.ascending);
+    let font_bits = egui::TextStyle::Body.resolve(ui.style()).size.to_bits();
+    let list = cached_contributors(ui, id.with("cache"), contributors, v.names, v.key, v.ascending, font_bits);
     let counts = fmt(
         tl!("Contributors: {contributors} · Commits: {commits}"),
-        &[("contributors", &group(list.len() as u64)), ("commits", &group(total_commits))],
+        &[("contributors", &group(list.indices.len() as u64)), ("commits", &group(total_commits))],
     );
     ui.label(RichText::new(counts).small().color(t.muted));
     ui.separator();
     let list_h = (height - 64.0).max(120.0);
-    if list.is_empty() {
+    if list.indices.is_empty() {
         ui.label(tl!("No contributor data was built into this copy."));
     } else if v.table {
-        contributors_table(ui, &list, &mut v, list_h);
+        contributors_table(ui, contributors, &list, &mut v, list_h);
     } else {
         egui::ScrollArea::vertical().id_salt("launcher_credits_bag").auto_shrink([false, false]).max_height(list_h).show(ui, |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(14.0, 8.0);
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             ui.spacing_mut().interact_size.y = 0.0;
             ui.horizontal_wrapped(|ui| {
-                for c in &list {
-                    contributor_link(ui, c, v.names);
+                for &idx in &list.indices {
+                    contributor_link(ui, &contributors[idx], v.names);
                 }
             });
         });
     }
     ui.data_mut(|d| d.insert_temp(id, v));
+}
+
+#[derive(Clone)]
+struct CachedContributors {
+    names: NameMode,
+    key: SortKey,
+    ascending: bool,
+    font_bits: u32,
+    indices: Vec<usize>,
+    widths: Vec<f32>,
+}
+
+fn cached_contributors(
+    ui: &Ui,
+    cache_id: egui::Id,
+    contributors: &[Contributor],
+    names: NameMode,
+    key: SortKey,
+    ascending: bool,
+    font_bits: u32,
+) -> CachedContributors {
+    if let Some(cached) = ui.data(|d| d.get_temp::<CachedContributors>(cache_id))
+        && cached.names == names
+        && cached.key == key
+        && cached.ascending == ascending
+        && cached.font_bits == font_bits
+        && cached.indices.len() == contributors.len()
+    {
+        return cached;
+    }
+    let mut indices: Vec<usize> = (0..contributors.len()).collect();
+    indices.sort_by(|&a, &b| {
+        let ord = compare(&contributors[a], &contributors[b], names, key);
+        let ord = if ascending { ord } else { ord.reverse() };
+        ord.then_with(|| compare(&contributors[a], &contributors[b], names, SortKey::Name))
+            .then_with(|| contributors[a].login.cmp(contributors[b].login))
+    });
+    let name_strings: Vec<String> = indices.iter().map(|&i| contributors[i].name(names)).collect();
+    let widths: Vec<f32> = SortKey::ALL
+        .iter()
+        .map(|&k| {
+            if k == SortKey::Name {
+                column_width(ui, k.label().1, name_strings.iter().map(String::as_str)).max(140.0)
+            } else {
+                let cells: Vec<String> = indices.iter().map(|&i| k.cell(&contributors[i])).collect();
+                column_width(ui, k.label().1, cells.iter().map(String::as_str))
+            }
+        })
+        .collect();
+    let cached = CachedContributors { names, key, ascending, font_bits, indices, widths };
+    ui.data_mut(|d| d.insert_temp(cache_id, cached.clone()));
+    cached
 }
 
 fn contributor_link(ui: &mut Ui, c: &Contributor, names: NameMode) {
@@ -317,7 +360,7 @@ fn column_width<'a>(ui: &Ui, header: &str, cells: impl Iterator<Item = &'a str>)
 
 fn credits_table(
     ui: &mut Ui,
-    id: &str,
+    id: impl std::hash::Hash + Copy + std::fmt::Debug,
     widths: &[f32],
     height: f32,
     header: impl FnOnce(egui_extras::TableRow<'_, '_>),
@@ -341,25 +384,13 @@ fn credits_table(
     });
 }
 
-fn contributors_table(ui: &mut Ui, list: &[&Contributor], v: &mut View, height: f32) {
+fn contributors_table(ui: &mut Ui, contributors: &[Contributor], cached: &CachedContributors, v: &mut View, height: f32) {
     let t = Tokens::get(ui.ctx());
     let names = v.names;
-    let name_strings: Vec<String> = list.iter().map(|c| c.name(names)).collect();
-    let widths: Vec<f32> = SortKey::ALL
-        .iter()
-        .map(|&k| {
-            if k == SortKey::Name {
-                column_width(ui, k.label().1, name_strings.iter().map(String::as_str)).max(140.0)
-            } else {
-                let cells: Vec<String> = list.iter().map(|c| k.cell(c)).collect();
-                column_width(ui, k.label().1, cells.iter().map(String::as_str))
-            }
-        })
-        .collect();
     credits_table(
         ui,
-        "launcher_credits_table",
-        &widths,
+        ("launcher_credits_table", names as u8),
+        &cached.widths,
         height,
         |mut header| {
             for k in SortKey::ALL {
@@ -378,8 +409,9 @@ fn contributors_table(ui: &mut Ui, list: &[&Contributor], v: &mut View, height: 
             }
         },
         |body| {
-            body.rows(TABLE_ROW_H, list.len(), |mut row| {
-                let Some(c) = list.get(row.index()) else { return };
+            body.rows(TABLE_ROW_H, cached.indices.len(), |mut row| {
+                let Some(&idx) = cached.indices.get(row.index()) else { return };
+                let c = &contributors[idx];
                 row.col(|ui| {
                     ui.add_space(CELL_PAD);
                     contributor_link(ui, c, names);
@@ -404,8 +436,18 @@ fn header_cell(ui: &mut Ui, t: &Tokens, label: &str, numeric: bool, sort: Option
     let rect = ui.max_rect();
     let resp = ui.allocate_rect(rect, if sort.is_some() { egui::Sense::click() } else { egui::Sense::hover() });
     let resp = if sort.is_some() { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
+    resp.widget_info(|| {
+        let mut info = egui::WidgetInfo::labeled(if sort.is_some() { egui::Role::Button } else { egui::Role::ColumnHeader }, true, label);
+        if let Some(Some(asc)) = sort {
+            info.current_text_value = Some(if asc { "ascending" } else { "descending" }.to_owned());
+        }
+        info
+    });
     let current = sort.flatten();
-    let color = if sort.is_none() || current.is_some() || resp.hovered() { t.ink_strong } else { t.muted };
+    let color = if sort.is_none() || current.is_some() || resp.hovered() || resp.has_focus() { t.ink_strong } else { t.muted };
+    if resp.has_focus() {
+        ui.painter().rect_stroke(rect.shrink(1.0), 2.0, egui::Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
+    }
     let size = egui::TextStyle::Body.resolve(ui.style()).size;
     let galley = ui.painter().layout_no_wrap(label.to_string(), egui::FontId::new(size, crate::theme::semibold()), color);
     let inner = rect.shrink2(egui::vec2(CELL_PAD, 0.0));
