@@ -129,7 +129,7 @@ pub(crate) fn switch_row(ui: &mut Ui, on: &mut bool, title: &str, helper: &str) 
         .then(|| ui.painter().layout(helper.to_owned(), egui::FontId::proportional(crate::settings_dialog::scaled(ui, 12.0)), t.muted, text_width));
     let text_height = title_galley.size().y + helper_galley.as_ref().map_or(0.0, |galley| 3.0 + galley.size().y);
     let (rect, mut response) =
-        ui.allocate_exact_size(vec2(width, (text_height + 24.0).max(crate::settings_dialog::scaled(ui, ROW_MIN_H))), egui::Sense::click());
+        ui.allocate_exact_size(vec2(width, (text_height + 24.0).max(crate::settings_dialog::row_scaled(ui, ROW_MIN_H))), egui::Sense::click());
     if response.clicked() {
         *on = !*on;
         response.mark_changed();

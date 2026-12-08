@@ -111,7 +111,7 @@ pub(crate) fn quiet_scroll(ui: &mut Ui, t: &Tokens) -> egui::Visuals {
 pub(crate) fn panel(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
     let t = Tokens::get(ui.ctx());
     let rtl = crate::i18n::current().rtl();
-    crate::boxes::surface(&t).inner_margin(theme::BOX_MARGIN).show(ui, |ui| {
+    crate::boxes::surface(&t).inner_margin(crate::density::box_margin(ui)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         if rtl {
             ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {

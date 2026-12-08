@@ -54,7 +54,7 @@ fn row(ui: &mut Ui, label: &str, control_width: f32, add: &mut dyn FnMut(&mut Ui
     } else {
         let outer = if rtl { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) };
         let inner = if rtl { egui::Layout::left_to_right(egui::Align::Center) } else { egui::Layout::right_to_left(egui::Align::Center) };
-        ui.allocate_ui_with_layout(vec2(ui.available_width(), theme::CONTROL_H), outer, |ui| {
+        ui.allocate_ui_with_layout(vec2(ui.available_width(), crate::density::control_h(ui)), outer, |ui| {
             let label = ui.label(label);
             ui.with_layout(inner, |ui| {
                 // A ComboBox grows to the width its layout offers, so leaving it loose made it
@@ -62,7 +62,7 @@ fn row(ui: &mut Ui, label: &str, control_width: f32, add: &mut dyn FnMut(&mut Ui
                 // width. A fixed-width allocation at the opposite edge keeps it clear of the label
                 // and still leaves the dialog itself as narrow as before.
                 let width = control_width.min(ui.available_width());
-                ui.allocate_ui_with_layout(vec2(width, theme::CONTROL_H), outer, |ui| {
+                ui.allocate_ui_with_layout(vec2(width, crate::density::control_h(ui)), outer, |ui| {
                     add(ui, label.id);
                 });
             });
@@ -91,6 +91,29 @@ pub(crate) fn scaled(ui: &Ui, points: f32) -> f32 {
     points * egui::TextStyle::Body.resolve(ui.style()).size / theme::BODY_SIZE
 }
 
+/// The size of one cell of a segmented choice in a Settings row, `width` wide.
+pub(crate) fn choice(ui: &Ui, width: f32) -> egui::Vec2 {
+    vec2(width, crate::density::sized(ui, 40.0))
+}
+
+/// A fixed row height of a Settings list (`points` is its Comfortable height): at the density,
+/// then at the scale of the page ([`scaled`]).
+pub(crate) fn row_scaled(ui: &Ui, points: f32) -> f32 {
+    scaled(ui, crate::density::row_h(ui, points))
+}
+
+/// The space above the name in a [`setting_row`].
+const SETTING_ROW_LEAD: f32 = 10.0;
+
+/// The height `label` and the `helper` line under it take when both wrap at `width`: what
+/// `ui.strong(label)` then `settings_general::note(ui, helper)` add to a vertical `ui`.
+fn text_block_height(ui: &Ui, label: &str, helper: &str, width: f32) -> f32 {
+    let color = ui.visuals().text_color();
+    let name = ui.painter().layout(label.to_owned(), egui::TextStyle::Body.resolve(ui.style()), color, width);
+    let help = ui.painter().layout(helper.to_owned(), egui::FontId::proportional(scaled(ui, 12.0)), color, width);
+    name.size().y + ui.spacing().item_spacing.y + help.size().y
+}
+
 pub(crate) fn setting_row(ui: &mut Ui, label: &str, helper: &str, control: impl FnOnce(&mut Ui, egui::Id)) {
     let width = ui.available_width();
     if width < 440.0 {
@@ -100,12 +123,17 @@ pub(crate) fn setting_row(ui: &mut Ui, label: &str, helper: &str, control: impl 
     let rtl = crate::i18n::current().rtl();
     let outer = if rtl { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) };
     let inner = if rtl { egui::Layout::left_to_right(egui::Align::Center) } else { egui::Layout::right_to_left(egui::Align::Center) };
-    let (rect, _) = ui.allocate_exact_size(vec2(width, scaled(ui, 62.0)), egui::Sense::hover());
+    // The row is its fixed height at least, and taller when the name and help need it (a help
+    // line that wraps, a larger text size), so the text never crosses the divider of the next row.
+    let text_width = (width * 0.47).floor();
+    let text_height = SETTING_ROW_LEAD + text_block_height(ui, label, helper, text_width);
+    let height = (text_height + 4.0).max(row_scaled(ui, 62.0));
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
     let mut line = ui.new_child(egui::UiBuilder::new().id_salt(label).max_rect(rect).layout(outer));
     let id = line
         .with_layout(egui::Layout::top_down(if rtl { egui::Align::Max } else { egui::Align::Min }), |ui| {
-            ui.set_max_width((width * 0.47).floor());
-            ui.add_space(10.0);
+            ui.set_max_width(text_width);
+            ui.add_space(SETTING_ROW_LEAD);
             let label = ui.strong(label);
             note(ui, helper);
             label.id
