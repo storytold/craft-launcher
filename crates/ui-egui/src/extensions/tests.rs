@@ -280,6 +280,23 @@ fn a_card_opens_the_listings_details_and_done_closes_them() {
     assert!(harness.state().detail.is_none() && harness.query_by_label("Studio · Community").is_none());
 }
 
+/// List view offers View details at every width: in the table, and in the rows the table gives
+/// way to in a narrow window, down to the smallest window the launcher supports (720 by 500).
+#[test]
+fn list_rows_open_the_listings_details_at_every_width() {
+    for (width, height) in [(400.0, 700.0), (720.0, 500.0), (1280.0, 800.0)] {
+        let mut harness = shown(true, false);
+        harness.set_size(egui::vec2(width, height));
+        harness.run_steps(3);
+        let button = harness.get_by_label("View details · Ink Brush");
+        let rect = button.rect();
+        assert!(rect.min.x >= 0.0 && rect.max.x <= width && rect.max.y <= height, "the button is inside a {width} by {height} window: {rect:?}");
+        button.click();
+        harness.run_steps(3);
+        assert!(harness.state().detail.is_some(), "the details open at {width} by {height}");
+    }
+}
+
 /// In the wide grid a featured listing leads the page and a theme has a shelf of its own. A
 /// chosen order overrides both: the listings are one grid in that order.
 #[test]

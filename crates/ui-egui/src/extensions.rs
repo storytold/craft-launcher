@@ -8,6 +8,7 @@ use crate::theme::Tokens;
 use crate::widgets;
 
 mod browse;
+mod decode;
 mod detail;
 mod featured;
 mod load;
@@ -266,7 +267,13 @@ impl Extensions {
                                         ui.label(egui::RichText::new(facts.join(" · ")).small().color(t.muted));
                                     }
                                 });
-                                Self::project_link(ui, item);
+                                ui.horizontal_wrapped(|ui| {
+                                    let full = format!("{} · {}", tl!("View details"), item.name);
+                                    if widgets::labelled_button(ui, tl!("View details"), &full, widgets::Kind::Secondary, 0.0).clicked() {
+                                        self.detail = Some((item.namespace.handle.clone(), item.path_slug.clone()));
+                                    }
+                                    Self::project_link(ui, item);
+                                });
                             });
                         });
                     });
