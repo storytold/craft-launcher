@@ -86,7 +86,7 @@ impl Picture {
 impl LauncherUi {
     /// Asks the backend for the pictures of `app`'s page that we don't have. Pictures that failed
     /// earlier are asked for again: opening the page is the "try again".
-    fn request_pictures(&mut self, app: &str) {
+    pub(crate) fn request_pictures(&mut self, app: &str) {
         let Some(details) = AppDetails::by_id(app) else { return };
         let mut missing = false;
         for shot in details.shots {

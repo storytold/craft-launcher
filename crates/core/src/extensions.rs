@@ -47,8 +47,11 @@ pub struct ListingDetails {
     pub icon_url: Option<String>,
     /// craft.ing's id for the project, which its featured list names.
     pub public_id: Option<String>,
-    /// The listing's cover as craft.ing's featured list names it ([`CatalogPage::apply_featured`]);
-    /// only [`Listing::cover_url`] turns it into an address the launcher fetches.
+    /// The listing's cover (the wide picture on craft.ing's cards), under the name craft.ing gives
+    /// it, `thumbnail_url`. Its featured list names one ([`CatalogPage::apply_featured`]); the
+    /// catalog is read for one too, so a cover shows when the catalog names it. Only
+    /// [`Listing::cover_url`] turns it into an address the launcher fetches.
+    #[serde(alias = "thumbnail_url")]
     pub cover_url: Option<String>,
     /// craft.ing checked this publisher and vouches for it, though it is not ArtCraft's own.
     pub vetted_partner: Option<bool>,
@@ -242,6 +245,19 @@ mod tests {
             listing.details.icon_url = Some(named.to_owned());
             assert_eq!(listing.thumbnail_url().as_deref(), fetched, "{named}");
         }
+    }
+
+    #[test]
+    fn a_catalog_that_names_a_cover_gives_the_listing_one() {
+        let listing: Listing = serde_json::from_str(
+            r#"{"name":"a","summary":"","namespace":{"handle":"studio","display_name":""},"path_slug":"a",
+                "thumbnail_url":"/api/v1/project-images/image_1"}"#,
+        )
+        .unwrap();
+        assert_eq!(listing.cover_url().as_deref(), Some("https://craft.ing/api/v1/project-images/image_1"));
+        // What the launcher saves is read back the same.
+        let saved: Listing = serde_json::from_str(&serde_json::to_string(&listing).unwrap()).unwrap();
+        assert_eq!(saved.cover_url(), listing.cover_url());
     }
 
     #[test]

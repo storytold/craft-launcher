@@ -88,6 +88,8 @@ pub(super) struct Thumbs {
     requests: u64,
     /// The most bytes of decoded pixels kept.
     budget: usize,
+    /// The screenshots that stand in for the covers of Craft app listings.
+    pub(super) apps: super::app_shots::AppShots,
 }
 
 impl Default for Thumbs {
@@ -101,6 +103,7 @@ impl Default for Thumbs {
             frame: 0,
             requests: 0,
             budget: BUDGET,
+            apps: super::app_shots::AppShots::default(),
         }
     }
 }
@@ -318,13 +321,24 @@ impl Thumbs {
         }
     }
 
-    /// A listing's cover inside `rect`, whole and in its own proportions, on the tile's surface.
-    /// Until the cover arrives and is decoded, and when it could not be had or does not decode,
-    /// the listing's tile stands in.
+    /// A listing's cover inside `rect`, whole and in its own proportions, on the tile's surface:
+    /// the one craft.ing names, or else the lead screenshot of the Craft app the listing stands
+    /// for (`app_shots`). Until a cover arrives and is decoded, and when none could be had or it
+    /// does not decode, the listing's tile stands in.
     pub(super) fn cover(&self, ui: &mut Ui, item: &Listing, rect: egui::Rect, t: &Tokens) {
         ui.painter().rect_filled(rect, 0.0, t.context_surface);
         let points = (rect.width().max(rect.height()) / COVER_STEP).ceil() * COVER_STEP;
         let Some(picture) = self.texture(ui.ctx(), item.cover_url(), points, ui.is_rect_visible(rect)) else {
+            // shortcut: an app's screenshot is decoded by egui's own loader at its full size, as
+            // the details drawer decodes the same bytes, and is outside `budget`. There is at most
+            // one per Craft app. Upgrade to `decode.rs` if listings ever borrow more than that.
+            if let Some(shot) = self.apps.source(item) {
+                let image = egui::Image::new(shot).fit_to_exact_size(rect.size());
+                if let Some(size) = image.load_and_calc_size(ui, rect.size()) {
+                    image.paint_at(ui, egui::Rect::from_center_size(rect.center(), size));
+                    return;
+                }
+            }
             let tile = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(64.0_f32.min(rect.height())));
             ui.scope_builder(egui::UiBuilder::new().max_rect(tile), |ui| self.tile(ui, item, tile.width(), t));
             return;

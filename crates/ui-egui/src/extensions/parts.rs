@@ -1,5 +1,5 @@
-//! The drawn pieces of the Extensions page: the list view's table, the featured panel and the
-//! listing card. They only read a listing; the one action they offer is opening its project page.
+//! The drawn pieces of the Extensions page: the Filters popover's rows, the list view's table, the
+//! featured panel and the listing card. They only read a listing; the one action they offer is opening its project page.
 use artcraft_launcher_core::extensions::Listing;
 use egui::Ui;
 
@@ -28,9 +28,28 @@ pub(super) fn kind_name(kind: &str) -> String {
     name
 }
 
+/// The heading over the listings of one kind: "Plugins" for "plugin". A kind the launcher does
+/// not know keeps the catalog's name.
+pub(super) fn kind_plural(kind: &str) -> String {
+    match kind.to_ascii_lowercase().as_str() {
+        "app" | "apps" => tl!("Apps").to_owned(),
+        "game" | "games" => tl!("Games").to_owned(),
+        "plugin" | "plugins" => tl!("Plugins").to_owned(),
+        "mod" | "mods" => tl!("Mods").to_owned(),
+        "theme" | "themes" => tl!("Themes").to_owned(),
+        _ => kind_name(kind),
+    }
+}
+
+/// A category as a heading: "Developer tools" for the catalog's "developer-tools".
+pub(super) fn category_name(category: &str) -> String {
+    kind_name(&category.replace(['-', '_'], " "))
+}
+
 /// "photography · plugin": a listing's category and kind, for the small-caps line over its name.
 pub(super) fn eyebrow(item: &Listing) -> String {
-    let parts = [item.details.category.as_deref().unwrap_or_default(), item.details.kind.as_str()];
+    let category = item.details.category.as_deref().unwrap_or_default().replace(['-', '_'], " ");
+    let parts = [category.as_str(), item.details.kind.as_str()];
     parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")
 }
 
@@ -71,7 +90,7 @@ pub(super) fn platforms(item: &Listing) -> String {
 }
 
 /// What a listing runs with or on: the Craft apps it works with, or else its platforms.
-fn works(ui: &mut Ui, item: &Listing, t: &Tokens) {
+pub(super) fn works(ui: &mut Ui, item: &Listing, t: &Tokens) {
     if !item.compatibility.is_empty() {
         ui.label(egui::RichText::new(tl!("Works with")).small().color(t.muted));
         hosts(ui, item, 22.0);
@@ -82,7 +101,7 @@ fn works(ui: &mut Ui, item: &Listing, t: &Tokens) {
 
 /// A listing's rating at the right end of a row that runs right to left: the average and the
 /// number of reviews after a star, or that nobody has rated it yet.
-fn rating_end(ui: &mut Ui, item: &Listing, t: &Tokens) {
+pub(super) fn rating_end(ui: &mut Ui, item: &Listing, t: &Tokens) {
     if let Some(rating) = item.details.rating_average {
         ui.label(format!("{rating:.1} ({})", item.details.review_count));
         star(ui, t);
@@ -333,51 +352,6 @@ impl Extensions {
         });
         let rect = frame.response.rect;
         ui.painter().rect_filled(rect.with_max_x(rect.left() + 4.0), 0.0, t.accent);
-    }
-
-    /// The listings craft.ing features, each as a card under its cover, three to a row.
-    pub(super) fn featured_row(ui: &mut Ui, items: &[&Listing], t: &Tokens, thumbs: &Thumbs, detail: &mut Option<(String, String)>) {
-        ui.add_space(22.0);
-        ui.label(egui::RichText::new(tl!("Featured")).size(16.0).strong().color(t.ink_strong));
-        ui.add_space(8.0);
-        for row in items.chunks(3) {
-            ui.columns(3, |cells| {
-                for (ui, item) in cells.iter_mut().zip(row) {
-                    let salt = ("extension-cover-card", &item.namespace.handle, &item.path_slug);
-                    crate::card_parts::framed(ui, salt, egui::Margin::same(20), |ui| {
-                        ui.set_width(ui.available_width());
-                        let width = ui.available_width();
-                        let (art, _) = ui.allocate_exact_size(egui::vec2(width, (width / 1.6).round()), egui::Sense::hover());
-                        thumbs.cover(ui, item, art, t);
-                        ui.add_space(12.0);
-                        // The badge keeps its place at the end; the name gives way to it.
-                        ui.horizontal(|ui| {
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                trust_badge(ui, item, t);
-                                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                    ui.add(egui::Label::new(egui::RichText::new(&item.name).size(17.0).strong().color(t.ink_strong)).truncate());
-                                });
-                            });
-                        });
-                        ui.add(egui::Label::new(egui::RichText::new(&item.summary).color(t.muted)).truncate()).on_hover_text(&item.summary);
-                        ui.add_space(10.0);
-                        ui.horizontal(|ui| {
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let full = format!("{} · {}", tl!("View details"), item.name);
-                                if widgets::labelled_button(ui, tl!("View details"), &full, widgets::Kind::Secondary, 120.0).clicked() {
-                                    *detail = Some((item.namespace.handle.clone(), item.path_slug.clone()));
-                                }
-                                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                    ui.spacing_mut().item_spacing.x = 6.0;
-                                    hosts(ui, item, 24.0);
-                                });
-                            });
-                        });
-                    });
-                }
-            });
-            ui.add_space((crate::card_parts::CARD_ROW_GAP - ui.spacing().item_spacing.y).max(0.0));
-        }
     }
 
     /// A listing as a card: what it is and who made it beside its picture, its summary in two
