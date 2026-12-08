@@ -205,13 +205,14 @@ impl Thumbs {
             }
             // A picture being made smaller takes no more room than it holds. Another is tried at
             // half the size while it has no room, but a picture with nothing to show yet is not
-            // made smaller than half the largest in sight: that one gives way first.
+            // made smaller than half the largest in sight: that one gives way first. A picture
+            // wanted smaller than that half is tried at the size wanted.
             let least = if have > limit {
                 want
             } else if held > 0 {
                 have.saturating_add(1)
             } else {
-                (self.largest_in_sight(&url) / 2).max(1)
+                (self.largest_in_sight(&url) / 2).clamp(1, want.max(1))
             };
             let mut fits = None;
             let mut size = want;
@@ -230,7 +231,10 @@ impl Thumbs {
                     drawn.decoding = true;
                     drawn.reserved = more;
                     drawn.side = size;
-                    drawn.limit = limit.min(size);
+                    // Only a size the budget forced is a limit: one that fits as wanted may grow later.
+                    if size < want {
+                        drawn.limit = size;
+                    }
                     self.decoder.start(ctx, url, drawn.request, bytes, size);
                 }
                 // It stays as sharp as it is.
