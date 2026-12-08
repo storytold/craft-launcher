@@ -234,7 +234,31 @@ fn window_drag(ui: &mut Ui, rect: Rect, name: &str) {
     };
     #[cfg(not(all(unix, not(target_os = "macos"))))]
     let held_move = false;
-    if (resp.drag_started_by(egui::PointerButton::Primary) || held_move) && !ui.ctx().data_mut(|d| d.get_temp::<bool>(sent).unwrap_or(false)) {
+    // egui gives a drag that starts on a click-only control (a footer link, a title-bar button) to
+    // the drag surface under it. A primary press on a smaller widget that senses clicks or drags
+    // stays with that widget: classified once, at the press's own position.
+    let on_control = resp.id.with("on-control");
+    if let Some(at) = ui.input(|i| {
+        i.events.iter().find_map(|e| match e {
+            egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. } => Some(*pos),
+            _ => None,
+        })
+    }) {
+        let on = ui.ctx().viewport(|v| {
+            v.prev_pass.widgets.get_layer(ui.layer_id()).any(|w| {
+                w.id != resp.id
+                    && (w.sense.senses_click() || w.sense.senses_drag())
+                    && w.interact_rect.width() < resp.rect.width() * 0.9
+                    && w.interact_rect.contains(at)
+            })
+        });
+        ui.ctx().data_mut(|d| d.insert_temp(on_control, on));
+    }
+    let on_control = ui.ctx().data(|d| d.get_temp::<bool>(on_control).unwrap_or(false));
+    if (resp.drag_started_by(egui::PointerButton::Primary) || held_move)
+        && !on_control
+        && !ui.ctx().data_mut(|d| d.get_temp::<bool>(sent).unwrap_or(false))
+    {
         ui.ctx().data_mut(|d| d.insert_temp(sent, true));
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
         let_the_button_go(ui.ctx());
@@ -1034,7 +1058,8 @@ pub fn heading(text: &str, size: f32, color: Color32) -> RichText {
 mod tests {
     use super::*;
 
-    /// A drag on the status bar's empty space moves the window; one on a control in the bar that takes drags does not.
+    /// A drag on the status bar's empty space moves the window; one that starts on a control in the bar, one that takes
+    /// drags or a click-only link, does not.
     #[test]
     fn the_status_bar_moves_the_window_from_its_empty_space_only() {
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
@@ -1050,6 +1075,8 @@ mod tests {
                             egui::Rect::from_min_size(egui::pos2(700.0, 570.0), egui::vec2(40.0, 20.0)),
                             egui::Button::new("link").sense(Sense::click_and_drag()),
                         );
+                        // A footer link senses clicks only.
+                        ui.put(egui::Rect::from_min_size(egui::pos2(600.0, 570.0), egui::vec2(40.0, 20.0)), egui::Button::new("site"));
                     });
                 });
                 let moved = out.viewport_output.values().flat_map(|v| v.commands.iter()).any(|c| matches!(c, egui::ViewportCommand::StartDrag));
@@ -1064,6 +1091,7 @@ mod tests {
         };
         assert!(drag(egui::pos2(200.0, 580.0)), "a drag on the empty bar moves the window");
         assert!(!drag(egui::pos2(720.0, 580.0)), "a drag on a control in the bar is the control's");
+        assert!(!drag(egui::pos2(620.0, 580.0)), "a drag that starts on a click-only link does not move the window");
     }
 
     /// The bars' drag areas are no Tab stop: they have no name and no keyboard action.
