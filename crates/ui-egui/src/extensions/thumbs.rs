@@ -12,7 +12,10 @@
 //! - A picture is decoded and uploaded only once it is drawn in sight, by `decode.rs`: off the UI
 //!   thread and scaled down to the size it is drawn at. One that does not decode is drawn as the icon.
 //! - The decoded pictures kept are capped at `budget` bytes. Past that, the ones longest out of
-//!   sight are let go first; they are decoded again from their bytes when they come back.
+//!   sight are let go first; they are decoded again from their bytes when they come back. When the
+//!   pictures in sight alone are past it, the largest are decoded again smaller, one at a time.
+//! - An answer from the decoder is taken only by the decoding that asked for it. One for a record
+//!   that was let go and made again since is dropped.
 //! - Only the listings of the catalog window keep their pictures. When the window changes, the
 //!   bytes and the textures of the listings that left are let go; the backend's copy on disk
 //!   serves them again without the network.
@@ -50,11 +53,22 @@ fn uri(url: &str) -> String {
     format!("extension-thumbs/{url}")
 }
 
+/// The bytes of pixels in a picture's decoded copy, if it has one.
+fn pixels(drawn: &Drawn) -> usize {
+    drawn.texture.as_ref().map_or(0, |texture| texture.size().iter().product::<usize>() * 4)
+}
+
 /// A picture that was drawn in sight: decoded, on its way there, or not decodable.
 struct Drawn {
     texture: Option<egui::TextureHandle>,
     /// The size, in pixels a side, the latest decoding was for.
     side: u32,
+    /// The largest size it may be decoded for: lowered when the pictures in sight are past the budget.
+    // shortcut: a picture made smaller stays so until its record is let go. Upgrade to raising the
+    // limit when room comes back, if a blurred cover is ever seen to outlive a crowded view.
+    limit: u32,
+    /// The number of the latest decoding started for it; an answer with another number is not its own.
+    request: u64,
     decoding: bool,
     failed: bool,
     /// The frame it was last drawn in sight.
@@ -70,7 +84,9 @@ pub(super) struct Thumbs {
     wanted: RefCell<HashMap<String, u32>>,
     decoder: Decoder,
     frame: u64,
-    /// The most bytes of decoded pixels kept while pictures are out of sight.
+    /// How many decodings were started; each takes the next number.
+    requests: u64,
+    /// The most bytes of decoded pixels kept.
     budget: usize,
 }
 
@@ -83,6 +99,7 @@ impl Default for Thumbs {
             wanted: RefCell::default(),
             decoder: Decoder::default(),
             frame: 0,
+            requests: 0,
             budget: BUDGET,
         }
     }
@@ -137,12 +154,14 @@ impl Thumbs {
     }
 
     /// Uploads the pictures the decoder has finished, starts on the ones drawn in sight since the
-    /// last call, and lets go of pictures out of sight while more than the budget is kept.
+    /// last call, and lets go of pictures out of sight while more than the budget is kept. When
+    /// the pictures in sight alone are more than the budget, the largest is decoded again smaller.
     fn decode(&mut self, ctx: &egui::Context) {
         self.frame += 1;
         for done in self.decoder.take() {
-            // A picture let go while it was decoding has no record: its answer is dropped.
-            let Some(drawn) = self.drawn.get_mut(&done.url) else { continue };
+            // A picture let go while it was decoding has no record, or a new one with a later
+            // decoding of its own: the answer is dropped.
+            let Some(drawn) = self.drawn.get_mut(&done.url).filter(|drawn| drawn.request == done.request) else { continue };
             drawn.decoding = false;
             match done.image {
                 Some(image) => drawn.texture = Some(ctx.load_texture(uri(&done.url), image, egui::TextureOptions::LINEAR)),
@@ -153,30 +172,62 @@ impl Thumbs {
         }
         for (url, side) in self.wanted.take() {
             let Some(Some(bytes)) = self.held.get(&url) else { continue };
-            let drawn = self.drawn.entry(url.clone()).or_insert(Drawn { texture: None, side: 0, decoding: false, failed: false, seen: 0 });
+            let drawn = self.drawn.entry(url.clone()).or_insert(Drawn {
+                texture: None,
+                side: 0,
+                limit: u32::MAX,
+                request: 0,
+                decoding: false,
+                failed: false,
+                seen: 0,
+            });
             drawn.seen = self.frame;
+            let side = side.min(drawn.limit);
             // Not started here while the decoder is busy: the picture is noted again by the next
             // frame that draws it, and the decoder asks for that frame when it has finished one.
-            if !drawn.failed && !drawn.decoding && drawn.side < side && self.decoder.free() {
+            if !drawn.failed && !drawn.decoding && (drawn.side < side || drawn.side > drawn.limit) && self.decoder.free() {
+                self.requests += 1;
+                drawn.request = self.requests;
                 drawn.decoding = true;
                 drawn.side = side;
-                self.decoder.start(ctx, url, bytes.clone(), side);
+                self.decoder.start(ctx, url, drawn.request, bytes.clone(), side);
             }
         }
         let mut kept = self.kept();
         while kept > self.budget {
-            // A picture drawn this frame is never let go: what is in sight is bounded by the window.
+            // A picture drawn this frame is never let go: it would only be decoded again at once.
             let oldest =
                 self.drawn.iter().filter(|(_, drawn)| drawn.seen < self.frame && drawn.texture.is_some()).min_by_key(|(_, drawn)| drawn.seen);
             let Some(url) = oldest.map(|(url, _)| url.clone()) else { break };
             self.drawn.remove(&url);
             kept = self.kept();
         }
+        if kept > self.budget {
+            self.shrink(ctx);
+        }
+    }
+
+    /// Has the largest picture kept decoded again at half its size, because the pictures in
+    /// sight are more than the budget. It stays drawn as it is until the smaller one is ready.
+    /// One at a time: nothing is made smaller while a decoding is still to start or to answer,
+    /// so no picture loses more than the budget asks for.
+    fn shrink(&mut self, ctx: &egui::Context) {
+        if self.drawn.values().any(|drawn| drawn.decoding || drawn.side > drawn.limit) {
+            return;
+        }
+        let longest = |drawn: &Drawn| drawn.texture.as_ref().map_or(0, |texture| texture.size().iter().copied().max().unwrap_or(0));
+        let largest = self.drawn.values_mut().filter(|drawn| longest(drawn) > 1).max_by_key(|drawn| pixels(drawn));
+        if let Some(drawn) = largest {
+            drawn.limit = u32::try_from(longest(drawn) / 2).unwrap_or(u32::MAX);
+            // The picture is decoded for a size no smaller than its own, so this is past the limit.
+            drawn.side = drawn.side.max(drawn.limit.saturating_add(1));
+            ctx.request_repaint();
+        }
     }
 
     /// The bytes of pixels in the decoded pictures kept.
     pub(super) fn kept(&self) -> usize {
-        self.drawn.values().filter_map(|drawn| drawn.texture.as_ref()).map(|texture| texture.size().iter().product::<usize>() * 4).sum()
+        self.drawn.values().map(pixels).sum()
     }
 
     /// The decoded picture fetched from `url`, for drawing `points` a side. `None` until it has
@@ -190,7 +241,7 @@ impl Thumbs {
         if in_sight {
             let side = (points * ctx.pixels_per_point()).ceil().max(1.0) as u32;
             // Not yet decoded for this size: `sync` starts on it in the next frame.
-            if drawn.is_none_or(|drawn| !drawn.failed && !drawn.decoding && drawn.side < side) {
+            if drawn.is_none_or(|drawn| !drawn.failed && !drawn.decoding && drawn.side < side.min(drawn.limit)) {
                 ctx.request_repaint();
             }
             let mut wanted = self.wanted.borrow_mut();
@@ -219,6 +270,14 @@ impl Thumbs {
             (Some(Some(_)), drawn) if drawn.is_none_or(|drawn| !drawn.failed) => None,
             _ => Some(false),
         }
+    }
+
+    /// Hands in `image` as the answer of a decoding of the listing's thumbnail that was started
+    /// for a record since let go.
+    #[cfg(test)]
+    pub(super) fn answer_late(&self, item: &Listing, image: egui::ColorImage) {
+        let Some(url) = item.thumbnail_url() else { return };
+        self.decoder.answer(super::decode::Decoded { url, request: 0, image: Some(image) });
     }
 
     /// A store that keeps at most `budget` bytes of decoded pictures.

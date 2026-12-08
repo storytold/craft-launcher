@@ -216,3 +216,53 @@ fn decoded_pictures_out_of_sight_are_let_go_past_the_budget_and_come_back_when_d
     assert!(drawn(&mut thumbs, &ctx, &backend, &listings, &listings[0]), "a picture let go is decoded again when it is drawn");
     assert_eq!(backend.requests(), 1, "from the bytes held, with no new request");
 }
+
+#[test]
+fn an_answer_from_a_decoding_since_replaced_does_not_take_the_place_of_the_picture() {
+    let backend = Pictures::answering(&png(32, 32));
+    let mut thumbs = Thumbs::default();
+    let ctx = context();
+    let listings = [hosted()];
+    assert!(drawn(&mut thumbs, &ctx, &backend, &listings, &listings[0]));
+    let sharp = thumbs.decoded_size(&listings[0]);
+    // The worker of a record let go with its window answers only now, with a smaller picture.
+    thumbs.answer_late(&listings[0], egui::ColorImage::filled([4, 4], egui::Color32::WHITE));
+    thumbs.sync(&ctx, &backend, &listings);
+    assert_eq!(thumbs.decoded_size(&listings[0]), sharp, "the picture decoded last stays");
+}
+
+#[test]
+fn pictures_in_sight_past_the_budget_are_kept_smaller_and_none_is_let_go() {
+    let backend = Pictures::answering(&png(32, 32));
+    let ctx = context();
+    let listings: Vec<Listing> = (0..4)
+        .map(|n| {
+            let mut item = listing(&format!("Listing {n}"), &format!("listing-{n}"));
+            item.details.icon_url = Some(format!("/craft-apps/listing-{n}.png"));
+            item
+        })
+        .collect();
+    // Room for two of these pictures as they are.
+    let budget = 2 * 32 * 32 * 4;
+    let mut thumbs = Thumbs::with_budget(budget);
+    let all_in_sight = |thumbs: &Thumbs| listings.iter().filter(|item| thumbs.drawn(&ctx, item) == Some(true)).count();
+    let mut settled = false;
+    for _ in 0..1000 {
+        let shown = all_in_sight(&thumbs);
+        thumbs.sync(&ctx, &backend, &listings);
+        settled = shown == listings.len() && thumbs.kept() <= budget;
+        if settled {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(settled, "{} bytes kept with every picture in sight", thumbs.kept());
+    assert_eq!(all_in_sight(&thumbs), listings.len(), "every picture in sight is still drawn");
+    // Still within the budget once the page has nothing left to decode.
+    for _ in 0..20 {
+        all_in_sight(&thumbs);
+        thumbs.sync(&ctx, &backend, &listings);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(thumbs.kept() <= budget && all_in_sight(&thumbs) == listings.len(), "{} bytes kept", thumbs.kept());
+}
