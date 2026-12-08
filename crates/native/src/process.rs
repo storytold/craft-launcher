@@ -231,15 +231,15 @@ fn observe_startup(mut cmd: Command, startup: Duration) -> Result<Option<std::pr
     }
 }
 
-/// Starts an installed app, `exe`, with `cmd` and watches its startup like [`spawn_observed`].
+/// Watches an installed app or its platform launcher. Pass the native executable when known.
 /// An app that fails straight away is reported instead of vanishing: most often the system
 /// lacks a shared library it links, which the dynamic loader prints to the app's (discarded)
 /// error output, so the libraries are found again with `ldd` and named in the error.
-pub fn spawn_app(cmd: Command, exe: &Path) -> Result<(), String> {
+pub(crate) fn spawn_app(cmd: Command, exe: Option<&Path>) -> Result<(), String> {
     match observe_startup(cmd, STARTUP)? {
         None => Ok(()),
         Some(status) => {
-            let missing = missing_libraries(exe);
+            let missing = exe.map(missing_libraries).unwrap_or_default();
             if missing.is_empty() {
                 Err(format!("it quit as soon as it started ({status})"))
             } else {
@@ -626,7 +626,7 @@ pub fn launch_binary(exe: &Path, args: &[String]) -> Result<(), String> {
 /// sandbox `flatpak-spawn` does not pass the launcher's environment on, so each one becomes an
 /// `--env=` argument instead.
 pub fn launch_binary_with_env(exe: &Path, args: &[String], env: &[(&str, &std::ffi::OsStr)]) -> Result<(), String> {
-    spawn_app(binary_command(exe, args, env), exe)
+    spawn_app(binary_command(exe, args, env), Some(exe))
 }
 
 fn binary_command(exe: &Path, args: &[String], env: &[(&str, &std::ffi::OsStr)]) -> Command {
@@ -670,7 +670,7 @@ pub fn open_app(bundle: &Path, args: &[String]) -> Result<(), String> {
     if !args.is_empty() {
         cmd.arg("--args").args(args);
     }
-    spawn_detached(cmd)
+    spawn_app(cmd, None)
 }
 
 /// The system's default opener for `target`: `explorer` on Windows, `open` on macOS, and

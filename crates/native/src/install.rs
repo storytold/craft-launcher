@@ -1179,7 +1179,7 @@ pub(crate) fn launch_with_notice(app: &CraftApp, installed: &Installed, paths: &
             cmd.arg(installed.package.clone().unwrap_or_else(|| app.bundle_id()));
             // After the app's id: flags before it would go to `flatpak run` itself.
             cmd.args(args);
-            process::spawn_detached(cmd)
+            process::spawn_app(cmd, None)
         }
         // `open` starts the app through Launch Services, which gives it the user's real home, so
         // it finds the file at its default path; not every macOS `open` takes an environment.
@@ -1203,7 +1203,7 @@ pub(crate) fn launch_with_notice(app: &CraftApp, installed: &Installed, paths: &
             if let Some(dir) = path.parent() {
                 cmd.current_dir(dir);
             }
-            process::spawn_app(cmd, path)
+            process::spawn_app(cmd, Some(path))
         }
         _ if cfg!(target_os = "macos") && path.extension().is_some_and(|e| e == "app") => process::open_app(path, args),
         _ => {
