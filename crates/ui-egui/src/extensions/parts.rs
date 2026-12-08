@@ -90,6 +90,8 @@ impl Extensions {
 
         let row_spacing = ui.spacing().item_spacing;
         let side = f32::from(SIDE);
+        // A listing row is 80 px tall at Comfortable.
+        let row_h = crate::density::row_h(ui, 80.0);
         // The frame, heading row and dividers every table shares (`table.rs`).
         crate::table::frame(ui, SIDE, |ui| {
             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
@@ -98,6 +100,9 @@ impl Extensions {
             let inner = ui.available_width();
             let edges = egui::Rangef::new(left - side, left + inner + side);
             crate::table::header_band(ui, egui::Rect::from_x_y_ranges(edges, top..=top + HEADER_H));
+            // Where each row starts. A cell that is not clipped can make its row taller than
+            // `row_h`, so the dividers go where the rows are, not at steps of `row_h`.
+            let mut row_tops = Vec::with_capacity(listings.len());
             TableBuilder::new(ui)
                 .vscroll(false)
                 .striped(false)
@@ -115,8 +120,9 @@ impl Extensions {
                 })
                 .body(|mut body| {
                     for item in listings {
-                        body.row(80.0, |mut row| {
+                        body.row(row_h, |mut row| {
                             row.col(|ui| {
+                                row_tops.push(ui.max_rect().top());
                                 ui.spacing_mut().item_spacing = row_spacing;
                                 if let Some(icon) = crate::icons::glyph(kind_glyph(&item.details.kind)) {
                                     ui.add(egui::Image::new(icon).fit_to_exact_size(egui::Vec2::splat(44.0)).tint(t.accent_ink));
@@ -134,7 +140,8 @@ impl Extensions {
                             row.col(|ui| {
                                 ui.vertical(|ui| {
                                     if let Some(version) = &item.details.version {
-                                        ui.label(version);
+                                        // One line: a version that wrapped would be taller than the row.
+                                        ui.add(egui::Label::new(version).truncate()).on_hover_text(version);
                                     }
                                     if let Some(size) = &item.details.size_label {
                                         ui.small(size);
@@ -155,8 +162,8 @@ impl Extensions {
                         });
                     }
                 });
-            for index in 1..listings.len() {
-                crate::table::rule(ui, edges, top + HEADER_H + index as f32 * 80.0);
+            for row_top in row_tops.into_iter().skip(1) {
+                crate::table::rule(ui, edges, row_top);
             }
             let (footer, _) = ui.allocate_exact_size(egui::vec2(inner, 54.0), egui::Sense::hover());
             let background = footer.expand2(egui::vec2(side, 0.0));

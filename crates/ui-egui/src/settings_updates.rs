@@ -7,7 +7,7 @@
 
 use artcraft_launcher_core::catalog::{LAUNCHER, LAUNCHER_ID};
 use artcraft_launcher_core::protocol::Command;
-use egui::{RichText, Ui, vec2};
+use egui::{RichText, Ui};
 
 use crate::app::LauncherUi;
 use crate::i18n::fmt;
@@ -20,7 +20,7 @@ use crate::widgets::{self, Cell, Kind};
 /// The width of the pickers at the right of a row.
 const PICKER_W: f32 = 172.0;
 /// One cell of the Stable / Beta choice.
-const CHANNEL_CELL: egui::Vec2 = vec2(118.0, 40.0);
+const CHANNEL_CELL: f32 = 118.0;
 
 /// A group's heading between two cards.
 fn group_heading(ui: &mut Ui, text: &str) {
@@ -97,7 +97,7 @@ impl LauncherUi {
             setting_row(ui, tl!("Default channel"), helper, |ui, _| {
                 let (stable, beta) = (tl!("Stable"), tl!("Beta"));
                 let options = [(false, Cell { label: stable, tip: stable, count: None }), (true, Cell { label: beta, tip: beta, count: None })];
-                widgets::cells_filled(ui, &mut self.settings.prereleases, &options, &[CHANNEL_CELL, CHANNEL_CELL]);
+                widgets::cells_filled(ui, &mut self.settings.prereleases, &options, &[crate::settings_dialog::choice(ui, CHANNEL_CELL); 2]);
             });
         });
 

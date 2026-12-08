@@ -14,12 +14,11 @@ use crate::settings_general::{card_scroll, fill_height, row_divider, rows_card, 
 use crate::theme::{ThemeChoice, Tokens};
 use crate::widgets::{self, Cell, Kind};
 
-/// The height of the segmented choices and of one app icon row.
-const CHOICE_H: f32 = 40.0;
+/// The height of one app icon row.
 const ICON_ROW_H: f32 = 56.0;
 /// Three-way and two-way choices share one total width, so the controls line up down the card.
-const THIRD: egui::Vec2 = vec2(86.0, CHOICE_H);
-const HALF: egui::Vec2 = vec2(129.0, CHOICE_H);
+const THIRD: f32 = 86.0;
+const HALF: f32 = 129.0;
 /// The pickers are as wide as the segmented choices.
 const PICKER_W: f32 = 3.0 * 86.0;
 /// The fewest app rows the list shows. It grows past that to the bottom of the settings page.
@@ -77,7 +76,7 @@ impl LauncherUi {
         let previous_scale = self.settings.text_scale_pct;
         rows_card(ui, |ui| {
             setting_row(ui, tl!("Mode"), tl!("Follow the system or choose a mode."), |ui, _| {
-                widgets::cells_filled(ui, &mut theme_choice, &modes, &[THIRD; 3]);
+                widgets::cells_filled(ui, &mut theme_choice, &modes, &[crate::settings_dialog::choice(ui, THIRD); 3]);
             });
             setting_row(ui, tl!("Theme"), tl!("Launcher color palette."), |ui, label| {
                 if self.flags.themecraft_sync {
@@ -91,7 +90,13 @@ impl LauncherUi {
             });
             setting_row(ui, tl!("Density"), tl!("Comfortable gives controls more room."), |ui, _| {
                 let options = [(true, cell(tl!("Compact"))), (false, cell(tl!("Comfortable")))];
-                widgets::cells_filled(ui, &mut self.settings.compact_density, &options, &[HALF; 2]);
+                let previous = self.settings.compact_density;
+                widgets::cells_filled(ui, &mut self.settings.compact_density, &options, &[crate::settings_dialog::choice(ui, HALF); 2]);
+                if self.settings.compact_density != previous {
+                    // What this pass drew so far has the old density. Draw the pass again, so the
+                    // frame that is shown is one density from top to bottom.
+                    ui.ctx().request_discard("the density changed");
+                }
             });
             setting_row(ui, tl!("Text size"), tl!("Scales text only. Controls and icons stay the same size."), |ui, label| {
                 let mut pct = self.settings.text_scale_pct.unwrap_or(100);
@@ -106,7 +111,7 @@ impl LauncherUi {
             });
             setting_row(ui, tl!("Icon size"), tl!("Sets app icon size on cards in Apps and Nightly."), |ui, _| {
                 let sizes = [IconSize::Small, IconSize::Medium, IconSize::Large].map(|size| (size, cell(icon_size_label(size))));
-                widgets::cells_filled(ui, &mut self.settings.icon_size, &sizes, &[THIRD; 3]);
+                widgets::cells_filled(ui, &mut self.settings.icon_size, &sizes, &[crate::settings_dialog::choice(ui, THIRD); 3]);
             });
         });
         ui.add_space(14.0);
@@ -194,7 +199,7 @@ impl LauncherUi {
                 switched = switch_row(ui, &mut on, tl!("Update app shortcuts"), shortcuts_helper()).changed();
                 self.settings.update_app_shortcuts = on;
             }
-            let height = fill_height(ui, crate::settings_dialog::scaled(ui, ICON_ROWS_SHOWN * ICON_ROW_H));
+            let height = fill_height(ui, ICON_ROWS_SHOWN * crate::settings_dialog::row_scaled(ui, ICON_ROW_H));
             card_scroll(ui, "custom-app-icons", height, |ui| {
                 for entry in &self.entries {
                     let app = entry.app;
@@ -204,7 +209,7 @@ impl LauncherUi {
                         continue;
                     }
                     let (rect, _) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), crate::settings_dialog::scaled(ui, ICON_ROW_H)), egui::Sense::hover());
+                        ui.allocate_exact_size(vec2(ui.available_width(), crate::settings_dialog::row_scaled(ui, ICON_ROW_H)), egui::Sense::hover());
                     let mut line =
                         ui.new_child(egui::UiBuilder::new().id_salt(app.id).max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
                     if let Some(image) = crate::icons::app_image(line.ctx(), app.id, true) {
@@ -313,9 +318,9 @@ impl LauncherUi {
                             }
                         });
                     });
-                    ui.add_space(if self.settings.compact_density { 4.0 } else { 10.0 });
+                    ui.add_space(crate::density::block_gap(ui));
                     ui.add(egui::Label::new(crate::i18n::tr_ctx(crate::i18n::current(), app.id, app.tagline)).truncate());
-                    ui.add_space(if self.settings.compact_density { 6.0 } else { 10.0 });
+                    ui.add_space(crate::density::block_gap(ui));
                     ui.horizontal(|ui| {
                         // Both sample buttons lead to the app's own card, where the real actions are.
                         let width = ((ui.available_width() - ui.spacing().item_spacing.x) / 2.0).floor();
