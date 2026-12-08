@@ -832,7 +832,7 @@ mod tests {
         assert!(adapter.validate_layout(&[], &good).is_err());
     }
 
-    /// Snapshot of `storytold/craft-common-actions` `nightly-apps.json` at commit `af8cf5a`, byte
+    /// Snapshot of `storytold/craft-common-actions` `nightly-apps.json` at commit `da5ab27`, byte
     /// for byte. Used only to cross-check dynamic catalog derivation in tests; nothing at runtime
     /// reads it.
     const REGISTRY: &str = include_str!("../tests/fixtures/nightly-apps.json");

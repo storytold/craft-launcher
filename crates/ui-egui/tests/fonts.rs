@@ -21,7 +21,7 @@ use craft_font_manager::store::{FakeStore, PreviewStore};
 use craft_font_manager::{Catalog, FontEnv, Options};
 use egui::accesskit::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::{By, Queryable};
+use egui_kittest::kittest::{By, NodeT, Queryable};
 
 struct Quiet;
 
@@ -154,40 +154,95 @@ fn fonts_page(h: &mut Harness<'_, Option<LauncherUi>>) {
     assert_eq!(h.state().as_ref().map(LauncherUi::page), Some(Page::Fonts));
 }
 
-fn results(h: &Harness<'_, Option<LauncherUi>>) -> Vec<String> {
-    h.state().as_ref().and_then(|l| l.fonts_panel()).map(|p| p.results()).unwrap_or_default()
+fn open_font_settings(h: &mut Harness<'_, Option<LauncherUi>>) {
+    click(h, "Settings");
+    // Two "Fonts" buttons exist: the top-bar page tab and the Settings sidebar category.
+    // The Settings sidebar category sits lower than the 62 px top bar.
+    h.get_all_by_role_and_label(Role::Button, "Fonts")
+        .find(|n| n.rect().top() > 62.0)
+        .unwrap_or_else(|| panic!("no Fonts Settings category"))
+        .click();
+    settle(h);
+}
+
+/// The number of families the Fonts page says it lists ("1,842 fonts").
+fn font_count(h: &Harness<'_, Option<LauncherUi>>) -> usize {
+    h.query_all(By::new().predicate(|n| n.label().or(n.value()).is_some_and(|l| l.ends_with(" fonts"))))
+        .filter_map(|n| n.accesskit_node().label().or(n.accesskit_node().value()).map(|l| l.chars().filter(char::is_ascii_digit).collect::<String>()))
+        .find_map(|digits| digits.parse().ok())
+        .unwrap_or_else(|| panic!("no font count on the page"))
 }
 
 #[test]
 fn the_page_toggle_switches_between_apps_and_fonts() {
     let (mut h, _) = launcher("page-toggle", "en");
     assert_eq!(h.state().as_ref().map(LauncherUi::page), Some(Page::Apps));
-    assert!(h.state().as_ref().and_then(|l| l.fonts_panel()).is_none(), "the panel is built when the page first shows");
-    assert!(h.query_by_label("Show apps as cards").is_some());
+    assert!(h.query_by_label("View").is_some());
     fonts_page(&mut h);
-    // The apps' controls give way to the panel's own.
-    assert!(h.query_by_label("Show apps as cards").is_none());
+    // The redesigned font grid renders below 1200 px, and apps' toolbar controls give way. The
+    // shared View button stays: on Fonts it moves between the grid and the list.
+    assert!(h.query_by_label("View").is_some());
     assert!(h.query_by_label("Check for updates").is_none());
-    // The page starts on sans-serif families in the system language: choosing all categories adds families.
-    let filtered = results(&h).len();
-    assert!(filtered > 100);
-    click(&mut h, "All categories");
-    assert!(results(&h).len() > filtered, "{} vs {filtered}", results(&h).len());
-    search(&mut h, "noto sans jp");
-    assert_eq!(results(&h), ["Noto Sans JP"]);
+    assert!(h.query_by_label("All fonts").is_some());
+    // List draws the same families as one framed table, without building Craft Font Manager's panel.
+    assert!(h.query_by_label("Styles & source").is_none(), "the grid has no column headings");
+    click(&mut h, "View");
+    for heading in ["Font", "Styles & source", "Status"] {
+        assert!(h.query_by_label(heading).is_some(), "the list has a {heading} column");
+    }
+    assert!(h.query_all_by_label("Install").next().is_some(), "rows offer Install");
+    click(&mut h, "View");
+    assert!(h.query_by_label("Styles & source").is_none());
 
     h.get_by_role_and_label(Role::Button, "Apps").click();
     settle(&mut h);
     assert_eq!(h.state().as_ref().map(LauncherUi::page), Some(Page::Apps));
-    assert!(h.query_by_label("Show apps as cards").is_some());
+    assert!(h.query_by_label("View").is_some());
     assert!(h.query_by_label("Check for updates").is_some());
+}
+
+#[test]
+fn preview_settings_are_shared_between_grid_and_list() {
+    let (mut h, _) = launcher("preview-size-switch", "en");
+    h.set_size(egui::vec2(1348.0, 844.0));
+    fonts_page(&mut h);
+    let fonts = |h: &Harness<'_, Option<LauncherUi>>| h.state().as_ref().unwrap().settings.fonts.clone();
+    let initial = fonts(&h).size;
+    let row = |h: &Harness<'_, Option<LauncherUi>>| {
+        let mut tops: Vec<f32> = h.query_all_by_label("Install").map(|n| n.rect().top()).collect();
+        tops.sort_by(f32::total_cmp);
+        tops.windows(2).map(|pair| pair[1] - pair[0]).find(|gap| *gap > 1.0).unwrap_or_else(|| panic!("fewer than two rows"))
+    };
+
+    click(&mut h, "View");
+    let before = row(&h);
+    h.get_by_role_and_label(Role::Slider, "Size").focus();
+    settle(&mut h);
+    for _ in 0..12 {
+        h.key_press(egui::Key::ArrowRight);
+        settle(&mut h);
+    }
+    let larger = fonts(&h).size;
+    assert!(larger > initial, "the list's slider changes the preview size");
+    assert!(row(&h) > before, "rows grow with the specimen so it is never cut");
+    click(&mut h, "View");
+    assert_eq!(fonts(&h).size, larger, "the grid keeps the list's size");
+    h.get_by_label(&format!("{larger} pt"));
+
+    h.get_by_role_and_label(Role::TextInput, "Preview").focus();
+    settle(&mut h);
+    h.get_by_role_and_label(Role::TextInput, "Preview").type_text("Custom specimen");
+    settle(&mut h);
+    click(&mut h, "View");
+    assert_eq!(fonts(&h).sample, "Custom specimen", "the list keeps the grid's sample");
+    assert!(h.query_all_by_label("Custom specimen").next().is_some(), "rows draw the custom sample");
 }
 
 #[test]
 fn font_downloads_are_switched_in_settings() {
     let (mut h, store) = launcher("settings", "en");
     settle(&mut h);
-    click(&mut h, "Settings");
+    open_font_settings(&mut h);
     let switch = || "Allow font downloads";
     assert!(!craft_font_manager::store::Installer::downloads_allowed(&*store));
     click(&mut h, switch());
@@ -201,11 +256,13 @@ fn sources_are_added_in_settings() {
     let (mut h, store) = launcher("sources", "en");
     craft_font_manager::store::Installer::allow_downloads(&*store, true).unwrap();
     fonts_page(&mut h);
-    let before = results(&h).len();
-    click(&mut h, "Settings");
+    click(&mut h, "View");
+    let before = font_count(&h);
+    open_font_settings(&mut h);
     add_source(&mut h);
-    assert_eq!(results(&h).len(), before + 1);
     assert!(h.query_all_by_label("Not curated").next().is_some());
+    click(&mut h, "Done");
+    assert_eq!(font_count(&h), before + 1, "the page lists the new source's family without a restart");
 }
 
 #[test]
@@ -216,15 +273,11 @@ fn preview_settings_are_set_in_settings() {
         h.query_all(By::new().predicate(|n| n.value().or(n.label()).is_some_and(|l| l.contains("Couldn't use this server")))).next().is_some()
     };
     settle(&mut h);
-    click(&mut h, "Settings");
+    open_font_settings(&mut h);
     assert_eq!(service(), None, "the fake store has no default server");
 
-    // The server field is collapsed under "Advanced".
-    assert!(h.query_all_by_label("Font preview server").next().is_none(), "the server field starts collapsed");
-    assert!(h.query_all_by_label("Show font previews").next().is_some(), "the previews switch stays visible");
-    // The Fonts box can be below the dialog's fold, where a click wouldn't land.
-    h.get_by_label("Advanced").click_accesskit();
-    settle(&mut h);
+    // The server field is a row of the card, beside the previews switch.
+    assert!(h.query_all_by_label("Show font previews").next().is_some(), "the previews switch is there");
     let field = "Font preview server";
     h.get_by_role_and_label(Role::TextInput, field).focus();
     h.step();
@@ -249,7 +302,7 @@ fn preview_settings_are_set_in_settings() {
     let enabled = || store.previews_enabled();
     assert!(enabled(), "previews are on by default");
     let switch = "Show font previews";
-    h.get_by_role_and_label(Role::CheckBox, switch).focus();
+    h.get_by_role_and_label(Role::Switch, switch).focus();
     h.step();
     h.key_press(egui::Key::Space);
     settle(&mut h);
@@ -274,7 +327,7 @@ fn wait_for_sources(h: &mut Harness<'_, Option<LauncherUi>>) {
     h.step();
     for _ in 0..400 {
         h.step();
-        if h.state().as_ref().and_then(|l| l.fonts_panel()).is_some_and(|p| !p.fetching_sources()) {
+        if h.state().as_ref().is_some_and(|l| !l.fetching_font_sources()) {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
@@ -292,6 +345,24 @@ fn search(h: &mut Harness<'_, Option<LauncherUi>>, text: &str) {
 fn install_abel(h: &mut Harness<'_, Option<LauncherUi>>) {
     search(h, "abel");
     click(h, "Install");
+}
+
+/// The tab reads the shared consent every few seconds, so another Craft app can turn downloads
+/// off between two reads. A click then finds the store refusing, and the page must follow at
+/// once instead of leaving a live-looking button that does nothing.
+#[test]
+fn a_click_the_store_refuses_turns_install_off_at_once() {
+    let (mut h, store) = launcher("consent-revoked", "en");
+    craft_font_manager::store::Installer::allow_downloads(&*store, true).unwrap();
+    fonts_page(&mut h);
+    let install = |h: &Harness<'_, Option<LauncherUi>>| h.get_all_by_label("Install").next().is_some_and(|n| n.accesskit_node().is_disabled());
+    assert!(!install(&h), "Install is on while downloads are allowed");
+    craft_font_manager::store::Installer::allow_downloads(&*store, false).unwrap();
+    // Two frames only: one takes the click, the next shows the answer. A longer wait would let
+    // the tab's own reread turn the button off and hide a click that is not acted on.
+    h.get_all_by_label("Install").next().unwrap().click();
+    h.run_steps(2);
+    assert!(install(&h), "the refused click did not turn Install off");
 }
 
 fn open_card(h: &mut Harness<'_, Option<LauncherUi>>, family: &str) {
@@ -405,4 +476,31 @@ fn screenshots() {
         click(h, "Noto");
         h.run_steps(20);
     });
+}
+
+/// Fonts is drawn in the shell the Apps page uses: its toolbar scrolls away with the fonts, and
+/// Back to top shows once it is out of sight and brings it back.
+#[test]
+fn the_fonts_toolbar_scrolls_away_and_back_to_top_brings_it_back() {
+    let (mut h, _) = launcher("back-to-top", "en");
+    h.set_size(egui::vec2(1180.0, 600.0));
+    fonts_page(&mut h);
+    let toolbar = h.get_by_label("All fonts").rect();
+    assert!(h.query_by_label("Back to top").is_none(), "nothing to go back to at the top of the page");
+    h.event(egui::Event::PointerMoved(egui::pos2(300.0, 400.0)));
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -600.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run_steps(30);
+    let scrolled = h.get_by_label("All fonts").rect();
+    assert!(scrolled.bottom() < toolbar.top(), "the toolbar scrolled away with the fonts: {toolbar:?} -> {scrolled:?}");
+    assert!(h.query_all_by_label("Install").next().is_some(), "the rows in sight are drawn after scrolling");
+    h.get_by_label("Back to top").click();
+    h.run_steps(30);
+    assert_eq!(h.get_by_label("All fonts").rect(), toolbar, "the page is back at its top");
+    assert!(h.query_by_label("Back to top").is_none());
 }

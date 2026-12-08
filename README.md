@@ -54,11 +54,11 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/artcraft-launcher-grid.png" alt="ArtCraft Launcher on macOS in the grid view (dark theme): a card for each Craft App with its icon, status, version, release date and an Install or Open button" width="900">
+  <img src="docs/screenshots/artcraft-launcher-design-grid-dark.png" alt="Design mock-up of ArtCraft Launcher in dark mode: installed and available apps as cards in a grid, each with its icon, description, publisher, version and an Open, Update or Install button" width="900">
 </p>
 <p align="center">
-  <img src="docs/screenshots/artcraft-launcher-table.png" alt="The same apps in the table view (light theme), with columns for each app's status, installed and latest versions, and release date" width="900"><br>
-  <sub>Switch between the grid and a sortable table.</sub>
+  <img src="docs/screenshots/artcraft-launcher-design-list-light.png" alt="Design mock-up of ArtCraft Launcher in light mode: the same apps in a table with columns for description, publisher, version and actions" width="900"><br>
+  <sub>Design mock-ups of the grid and list views. The current build doesn't match them yet.</sub>
 </p>
 
 ## What it does
@@ -93,8 +93,8 @@ app reads. Font files download only after you allow font downloads in Settings o
 install. Previews come from a font preview server; Settings can change the server or turn previews
 off.
 
-The web version shows the same catalog in the browser, with the latest download for each app; the
-Fonts page is desktop only.
+The desktop Extensions page browses public projects on craft.ing. Open a listing to see the publisher’s project page.
+The browser build offers the app catalog, platform downloads and a link to craft.ing. The Fonts library runs on desktop.
 
 ## Interface languages
 
@@ -185,11 +185,15 @@ RISC-V (riscv64): `artcraft-launcher-<ver>-linux-riscv64.{deb,rpm,tar.gz}`, buil
 
 The tray icon uses the StatusNotifierItem standard: KDE, Xfce, Cinnamon and most other desktops show it; on GNOME install the AppIndicator extension.
 
-**FreeBSD** (14, x86_64)
+**FreeBSD** (15.1+, x86_64 and aarch64)
+
+Prebuilt FreeBSD archives require FreeBSD 15.1 or later. They are built against
+FreeBSD 15.1-STABLE; older FreeBSD releases are not supported by these binaries.
 
 | File | What it is |
 |---|---|
 | `artcraft-launcher-<ver>-freebsd-x86_64.tar.gz` | A tree laid out like `/usr/local` |
+| `artcraft-launcher-<ver>-freebsd-aarch64.tar.gz` | A tree laid out like `/usr/local` (ARM64) |
 
 ```sh
 pkg install libxkbcommon wayland libX11 libXcursor libXrandr libXi libxcb mesa-libs vulkan-loader fontconfig freetype2

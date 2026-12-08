@@ -1,7 +1,11 @@
-//! Small pieces of an app card's text: the version in its top strip, and the short description and
-//! last-updated line in its body.
+//! What every catalogue card shares (Apps, Nightly, Fonts, Extensions): the surface with its
+//! hover and focus edge ([`surface`], [`framed`], [`hover`]), the row gap and the geometry, plus
+//! the small pieces of an app card's text: the version in its top strip, the publisher, the
+//! download total, and the short description and last-updated line in its body.
 //!
-//! Invariants: nothing is drawn that has no content; dates come from `views::date_text`.
+//! Invariants: a card is drawn on [`surface`] or in [`framed`], never on a page's own rectangle;
+//! nothing is drawn that has no content; dates come from `views::date_text`; colours come only
+//! from the theme tokens.
 
 use artcraft_launcher_core::status::AppStatus;
 use egui::{Color32, FontId, Ui};
@@ -9,12 +13,49 @@ use egui::{Color32, FontId, Ui};
 use crate::i18n::fmt;
 use crate::model::AppEntry;
 
+/// Keep the localized publisher credit one accessible label, with emphasis on the name.
+pub(crate) fn byline(publisher: &str, t: &crate::theme::Tokens) -> egui::text::LayoutJob {
+    let (before, after) = tl!("By {name}").split_once("{name}").unwrap_or(("", ""));
+    let regular = egui::TextFormat::simple(FontId::proportional(12.0), t.muted);
+    let mut job = egui::text::LayoutJob::default();
+    job.append(before, 0.0, regular.clone());
+    job.append(publisher, 0.0, egui::TextFormat::simple(FontId::new(12.0, crate::theme::semibold()), t.ink));
+    job.append(after, 0.0, regular);
+    job
+}
+
+/// "48.2k downloads": a lifetime download total, short, in the plural form `total` takes.
+pub(crate) fn downloads_text(total: u64) -> String {
+    fmt(&crate::i18n::tn(total, "{count} download", "{count} downloads"), &[("count", &compact_count(total))])
+}
+
+/// 999, 1.2k, 48k, 1.3M: three significant figures at most, so the total never crowds a card line.
+// shortcut: "." and "k"/"M" in every language; use the locale's number format when the i18n layer
+// gains one.
+fn compact_count(n: u64) -> String {
+    let one_place = |x: f64, unit: &str| {
+        let text = format!("{x:.1}");
+        format!("{}{unit}", text.strip_suffix(".0").unwrap_or(&text))
+    };
+    let x = n as f64;
+    match n {
+        0..1_000 => n.to_string(),
+        1_000..9_950 => one_place(x / 1e3, "k"),
+        9_950..999_500 => format!("{:.0}k", x / 1e3),
+        999_500..9_950_000 => one_place(x / 1e6, "M"),
+        _ => format!("{:.0}M", x / 1e6),
+    }
+}
+
 /// The version in a card's top strip, as pieces `(text, highlight)`: only a highlighted piece takes
 /// the app's colour. "v0.4.0" for an app; "0.5.0 → 0.6.0" when an update is waiting, with only the
 /// new version highlighted; "v0.4.0 · latest 0.6.0" for a version kept on purpose (`behind`, the
 /// newer release), the note left plain so it informs without asking for anything. Empty when
 /// nothing is known yet.
 pub(crate) fn strip_version(e: &AppEntry, status: &AppStatus, behind: Option<&str>) -> Vec<(String, bool)> {
+    if e.installed_without_stable_release() {
+        return vec![(tl!("No stable release").to_string(), false)];
+    }
     let installed = e.installed.as_ref().and_then(|i| i.version.as_ref().map(ToString::to_string));
     let latest = e.latest_label();
     match (status, installed.as_deref(), latest.as_deref()) {
@@ -38,6 +79,31 @@ pub(crate) fn last_updated(e: &AppEntry) -> Option<String> {
     Some(fmt(tl!("Last updated: {date}"), &[("date", &crate::views::date_text(at))]))
 }
 
+/// "Current Version · 0.4.0" on an installed card, "Available Version · 0.6.0" on one not yet
+/// installed: the same line at the same place, so a card reads the same either way (Jeremy,
+/// 05/12). One piece of text, so the dot has the same space on each side: as two labels the dot
+/// sat against the label, with the gap between widgets on its other side.
+pub(crate) fn version_note(ui: &mut Ui, label: &str, version: &str, ink: Color32, muted: Color32) -> egui::Response {
+    let prefix = format!("{label} · ");
+    ui.label(two_tone(&format!("{prefix}{version}"), prefix.len()..prefix.len() + version.len(), ink, muted))
+}
+
+/// `text` in the small muted type of a card's meta line, with `highlight` (a byte range of it) in
+/// `ink`. A range that is not on character boundaries highlights nothing.
+pub(crate) fn two_tone(text: &str, highlight: std::ops::Range<usize>, ink: Color32, muted: Color32) -> egui::text::LayoutJob {
+    let format = |color| egui::TextFormat::simple(FontId::proportional(12.0), color);
+    let mut job = egui::text::LayoutJob::default();
+    match (text.get(..highlight.start), text.get(highlight.clone()), text.get(highlight.end..)) {
+        (Some(before), Some(marked), Some(after)) => {
+            job.append(before, 0.0, format(muted));
+            job.append(marked, 0.0, format(ink));
+            job.append(after, 0.0, format(muted));
+        }
+        _ => job.append(text, 0.0, format(muted)),
+    }
+    job
+}
+
 /// `text` in at most `rows` lines, ending in "…" when it is cut.
 pub(crate) fn blurb(ui: &mut Ui, text: &str, color: Color32, rows: usize) {
     let mut job = egui::text::LayoutJob::simple(text.to_string(), FontId::proportional(13.0), color, ui.available_width());
@@ -46,6 +112,17 @@ pub(crate) fn blurb(ui: &mut Ui, text: &str, color: Color32, rows: usize) {
     job.wrap.overflow_character = Some('…');
     // Not selectable, so a click on the text still opens the app's page.
     ui.add(egui::Label::new(job).selectable(false));
+}
+
+#[cfg(test)]
+mod count_tests {
+    use super::compact_count;
+
+    #[test]
+    fn totals_stay_short_and_never_round_up_into_the_next_unit_badly() {
+        let shown: Vec<_> = [7, 999, 1_000, 1_249, 9_949, 9_950, 48_213, 999_499, 999_500, 1_250_000, 12_400_000].map(compact_count).into();
+        assert_eq!(shown, ["7", "999", "1k", "1.2k", "9.9k", "10k", "48k", "999k", "1M", "1.2M", "12M"]);
+    }
 }
 
 #[cfg(test)]
@@ -82,5 +159,100 @@ mod tests {
         assert_eq!(parts, [("v0.16.0".to_string(), true), (" · latest 0.17.0".to_string(), false)]);
         // Nothing newer: just the version.
         assert_eq!(strip_version(&entry("0.17.0", "0.17.0"), &AppStatus::UpToDate, None), [("v0.17.0".to_string(), true)]);
+    }
+}
+
+/// How far the pointer has lit the card at `rect`: 0 away from it, 1 over it. It fades over
+/// egui's animation time, which is zero under reduced motion (`motion::apply`). `salt` names the
+/// card among its neighbours.
+pub(crate) fn hover(ui: &Ui, rect: egui::Rect, salt: impl std::hash::Hash + std::fmt::Debug) -> f32 {
+    ui.ctx().animate_bool_with_time(ui.scope_id().with(salt), ui.rect_contains_pointer(rect), ui.style().animation_time)
+}
+
+/// A card's edge: the hairline, lit towards the hover border by `hover` (see [`hover`]), or the
+/// 2 px accent line while the card has keyboard focus.
+fn edge(t: &crate::theme::Tokens, hover: f32, focused: bool) -> egui::Stroke {
+    if focused { egui::Stroke::new(2.0, t.accent_ink) } else { egui::Stroke::new(1.0, t.hairline().color.lerp_to_gamma(t.card_hover_border, hover)) }
+}
+
+/// The surface of a catalogue card at `rect`: the square surface fill inside its [`edge`].
+pub(crate) fn surface(ui: &Ui, rect: egui::Rect, hover: f32, focused: bool) {
+    let t = crate::theme::Tokens::get(ui.ctx());
+    ui.painter().rect(rect, egui::CornerRadius::ZERO, t.surface, edge(&t, hover, focused), egui::StrokeKind::Inside);
+}
+
+/// A card as tall as its content, for a page that lays its cards out in columns: the same
+/// surface and hover edge as [`surface`], `margin` inside it. `salt` names the card.
+pub(crate) fn framed<R>(
+    ui: &mut Ui,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    margin: egui::Margin,
+    add_contents: impl FnOnce(&mut Ui) -> R,
+) -> egui::InnerResponse<R> {
+    let t = crate::theme::Tokens::get(ui.ctx());
+    let card = crate::boxes::surface(&t).inner_margin(margin).show(ui, add_contents);
+    let rect = card.response.rect;
+    ui.painter().rect_stroke(rect, egui::CornerRadius::ZERO, edge(&t, hover(ui, rect, salt), false), egui::StrokeKind::Inside);
+    card
+}
+
+/// The gap between two rows of cards.
+pub(crate) const CARD_ROW_GAP: f32 = 16.0;
+
+/// The height of a card's action row: its buttons, and the text beside them.
+pub(crate) const CARD_ACTION_H: f32 = 36.0;
+
+/// The height of every card in a grid, the same on the Apps and Nightly pages and for every
+/// row. It does not depend on what is installed: rows of different heights made the grid look
+/// uneven, most of all in a custom order, where an app that isn't installed can sit in any row
+/// (Jeremy, 05/12). So every card shows one line of description and lays out the same.
+pub(crate) fn card_row_height(icon_size: crate::settings::IconSize, compact: bool) -> f32 {
+    use crate::settings::IconSize;
+    let height = match icon_size {
+        IconSize::Large => 196.0,
+        IconSize::Small => 160.0,
+        IconSize::Medium => 168.0,
+    };
+    if compact { height - 12.0 } else { height }
+}
+
+/// Where the parts of a catalogue card sit inside its rectangle. The Apps and Nightly pages both
+/// lay their cards out from this, so the two stay the same (Jeremy, 05/12: Apps is the standard).
+pub(crate) struct CardGeometry {
+    pub rect: egui::Rect,
+    /// The card inside its side padding: the action row and the right edge of the text.
+    pub content: egui::Rect,
+    pub icon: egui::Rect,
+    /// The name, description and publisher, beside the icon.
+    pub info: egui::Rect,
+}
+
+impl CardGeometry {
+    /// `corner_menu`: keep the top right clear for a card's "…" button.
+    pub(crate) fn new(rect: egui::Rect, icon_size: f32, corner_menu: bool) -> Self {
+        use egui::vec2;
+        let content = rect.shrink2(vec2(20.0, 0.0));
+        let icon = egui::Rect::from_min_size(rect.min + vec2(24.0, 24.0), vec2(icon_size, icon_size));
+        let right = if corner_menu { 52.0 } else { 20.0 };
+        let info = egui::Rect::from_min_max(icon.right_top() + vec2(16.0, 0.0), rect.right_bottom() - vec2(right, 54.0));
+        Self { rect, content, icon, info }
+    }
+
+    /// The size of the name on a card with this icon.
+    pub(crate) fn name_size(&self) -> f32 {
+        if self.icon.width() > 76.0 { 17.0 } else { 16.0 }
+    }
+
+    /// The line under a card's description: publisher on the left, version or build on the
+    /// right. Every card has it at the same place, installed or not. `identity_bottom` is where
+    /// the text above it ended.
+    pub(crate) fn meta(&self, identity_bottom: f32) -> egui::Rect {
+        let top = (self.rect.top() + 80.0).min(self.rect.bottom() - 74.0).max(identity_bottom + 2.0);
+        egui::Rect::from_min_size(egui::pos2(self.info.left(), top), egui::vec2(self.content.right() - self.info.left(), 18.0))
+    }
+
+    /// The action row along the card's bottom, `height` tall.
+    pub(crate) fn actions(&self, height: f32) -> egui::Rect {
+        egui::Rect::from_min_size(self.content.left_bottom() + egui::vec2(0.0, -16.0 - height), egui::vec2(self.content.width(), height))
     }
 }
