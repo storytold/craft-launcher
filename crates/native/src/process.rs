@@ -848,7 +848,8 @@ fn runs_from(command: &str, path: &str) -> bool {
         let args = command[program.len().min(command.len())..].split_whitespace().next();
         let program = Path::new(program);
         args == Some("--cli")
-            || program.components().any(|c| c.as_os_str().to_str().is_some_and(|name| name.ends_with(".appex")))
+            // Only folders inside the app count: the app itself may sit in a folder named `….appex`.
+            || program.strip_prefix(path).is_ok_and(|inside| inside.components().any(|c| c.as_os_str().to_str().is_some_and(|name| name.ends_with(".appex"))))
             || program.file_stem().and_then(OsStr::to_str).is_some_and(|stem| stem.ends_with("-cli"))
     };
     match cuts.iter().rfind(|cut| Path::new(cut).is_file()) {
@@ -977,6 +978,8 @@ mod tests {
         let thumbnailer = format!("{app}/Contents/PlugIns/SolidCraftThumbnail.appex/Contents/MacOS/solidcraft-thumbnail-extension");
         assert!(!runs_from(&thumbnailer, &app));
         assert!(runs_from(&format!("{app}/Contents/MacOS/SolidCraft"), &app), "the app itself runs");
+        let kept = "/tmp/artcraft-launcher-kept.appex/SolidCraft.app";
+        assert!(runs_from(&format!("{kept}/Contents/MacOS/SolidCraft"), kept), "an app in a folder named .appex runs");
     }
 
     /// The app binary started in CLI mode (`SolidCraft --cli mcp`, what an AI app keeps open) is not the app.
