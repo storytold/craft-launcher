@@ -166,7 +166,7 @@ pub(super) fn call(_command: &[OsString], targets: &[OsString]) -> Vec<Result<()
             log::warn!("the elevated session could not start ({e}); installing one by one");
             outcomes = without_session(outcomes, &joined);
         }
-        Prompt::Given => match wait_until_done(&pid_file, &results, &token) {
+        Prompt::Given => match wait_until_done(&pid_file, &results, &token, STARTED_WITHIN) {
             SessionEnd::Done(codes) => {
                 for (at, entry) in &joined {
                     outcomes[*at] = match codes.iter().find(|(app, _)| app == &entry.app) {
@@ -358,7 +358,7 @@ pub(super) fn remove(app: &super::CraftApp, product_code: &str, dir: &Path) -> R
     let outcome = match ask_once(&dir, &manifest, 1) {
         Prompt::Declined => Err(CANCELLED.into()),
         Prompt::Failed(error) => Err(format!("couldn't start removal with administrator permission ({error})")),
-        Prompt::Given => match wait_until_done(&pid, &results, &token) {
+        Prompt::Given => match wait_until_done(&pid, &results, &token, STARTED_WITHIN) {
             SessionEnd::Done(codes) => {
                 let code = codes.iter().find(|(id, _)| id == app.id).map(|(_, code)| *code);
                 super::explain(code)
@@ -410,15 +410,23 @@ enum Seen {
 /// The installer queue stays taken until then: a session that cannot be watched keeps it until
 /// it reports, its process ends, or [`UNWATCHED_LIMIT`] passes.
 #[cfg(windows)]
-fn wait_until_done(pid_file: &Path, results: &Path, token: &str) -> SessionEnd {
-    let deadline = std::time::Instant::now() + STARTED_WITHIN;
+fn wait_until_done(pid_file: &Path, results: &Path, token: &str, start_timeout: std::time::Duration) -> SessionEnd {
+    let deadline = std::time::Instant::now() + start_timeout;
     let pid = loop {
         if let Ok(text) = std::fs::read_to_string(pid_file)
             && let Ok(pid) = text.trim().parse::<u32>()
         {
             break pid;
         }
-        if std::time::Instant::now() > deadline {
+        // A fast helper may have written its report and removed its PID between polls.
+        // Observe the report file first: the helper publishes it before removing its PID.
+        if matches!(results.try_exists(), Ok(true))
+            && matches!(pid_file.try_exists(), Ok(false))
+            && let end @ SessionEnd::Done(_) = report(results, token)
+        {
+            return end;
+        }
+        if std::time::Instant::now() >= deadline {
             // The prompt was answered and the copy launched, but it never even said it had
             // started: whether a slow antivirus still has it, or it died at once, is not ours
             // to guess. Falling back is not safe either way.
@@ -738,6 +746,20 @@ mod tests {
             let (pid_file, results) = session_files(dir.path());
             let end = watch(&mut || Seen::Over, &pid_file, &results, TOKEN, &mut || panic!("no wait is needed"));
             assert!(matches!(end, SessionEnd::OverWithoutReport));
+        }
+
+        #[test]
+        fn a_session_that_finishes_before_the_first_pid_poll_reports_its_result() {
+            let dir = tempfile::tempdir().unwrap();
+            let (pid_file, results) = session_files(dir.path());
+            let codes = vec![(String::from("lightcraft"), 1605)];
+            write_results(&results, TOKEN, &codes).unwrap();
+            std::fs::remove_file(&pid_file).unwrap();
+
+            let no_wait = std::time::Duration::ZERO;
+            let end = wait_until_done(&pid_file, &results, TOKEN, no_wait);
+            assert!(matches!(end, SessionEnd::Done(reported) if reported == codes));
+            assert!(matches!(wait_until_done(&pid_file, &results, "another session", no_wait), SessionEnd::Unknown));
         }
 
         #[test]

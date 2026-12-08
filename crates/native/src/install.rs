@@ -2943,7 +2943,7 @@ pub mod windows {
     fn remove_product(app: &CraftApp, code: &str, background_session_dir: Option<&Path>) -> Result<(), String> {
         let ui = if let Some(dir) = background_session_dir {
             // The Windows Installer registration is authoritative, even when the uninstall-list hive disagrees.
-            let scope = crate::msi_context::removal_scope(code, |code| crate::detect::windows::record_scope(app, code))?;
+            let scope = crate::msi_context::removal_scope(code, crate::msi_context::probe)?;
             if scope == MsiScope::PerMachine {
                 log::info!("{}: requesting permission for background MSI removal", app.name);
                 return msi_session::remove(app, code, dir);

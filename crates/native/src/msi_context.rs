@@ -38,9 +38,9 @@ pub(crate) fn update_scope(
 }
 
 /// Removal needs a single context so a quiet command cannot choose a different copy.
-#[cfg(windows)]
-pub(crate) fn removal_scope(product_code: &str, record_scope: impl FnOnce(&str) -> Option<MsiScope>) -> Result<MsiScope, String> {
-    resolve_scope(Some(product_code), probe, record_scope).map_err(|error| match error {
+#[cfg(any(windows, test))]
+pub(crate) fn removal_scope(product_code: &str, probe: impl FnOnce(&str) -> Result<MsiScope, ProbeError>) -> Result<MsiScope, String> {
+    resolve_scope(Some(product_code), probe, |_| None).map_err(|error| match error {
         ProbeError::Conflicting => {
             "Windows reports this app installed for both your account and everyone. Use the app's setup program to remove the intended copy.".into()
         }
@@ -294,6 +294,12 @@ mod tests {
             assert_eq!(result, Ok(Some(scope)));
             assert_eq!(*seen.borrow(), CODE);
         }
+    }
+
+    #[test]
+    fn removal_stops_when_windows_installer_cannot_confirm_the_context() {
+        let result = removal_scope(CODE, |_| Err(ProbeError::Unavailable("the registry could not be read".into())));
+        assert!(result.is_err_and(|error| error.contains("Installed apps")));
     }
 
     #[test]
