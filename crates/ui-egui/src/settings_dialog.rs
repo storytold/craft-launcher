@@ -67,8 +67,6 @@ fn row(ui: &mut Ui, label: &str, control_width: f32, add: &mut dyn FnMut(&mut Ui
     }
 }
 
-/// A row of a settings card: its name and a line of help at the left, its control at the right
-/// (under them when the card is narrow), and the row divider (`settings_general::row_divider`).
 /// Settings grows with the window: its usual size up to [`SCALE_FROM`] points wide, then evenly
 /// larger up to [`SCALE_MAX`] at [`SCALE_TO`], so the text is not small on a large screen.
 const SCALE_FROM: f32 = 1440.0;
@@ -88,36 +86,35 @@ pub(crate) fn scaled(ui: &Ui, points: f32) -> f32 {
     points * egui::TextStyle::Body.resolve(ui.style()).size / theme::BODY_SIZE
 }
 
-pub(crate) fn setting_row(ui: &mut Ui, label: &str, helper: &str, control: impl FnOnce(&mut Ui, egui::Id)) {
+pub(crate) fn setting_row(ui: &mut Ui, label: &str, helper: &str, control: impl FnOnce(&mut Ui, egui::Id)) -> egui::Response {
     let width = ui.available_width();
     if width < 440.0 {
-        stacked_row(ui, label, helper, 10.0, control);
-        return;
+        return stacked_row(ui, label, helper, 10.0, control);
     }
     let (rect, _) = ui.allocate_exact_size(vec2(width, scaled(ui, 62.0)), egui::Sense::hover());
     let mut line = ui.new_child(egui::UiBuilder::new().id_salt(label).max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
-    let id = line
+    let (id, helper) = line
         .vertical(|ui| {
             ui.set_max_width((width * 0.47).floor());
             ui.add_space(10.0);
             let label = ui.strong(label);
-            note(ui, helper);
-            label.id
+            (label.id, note(ui, helper))
         })
         .inner;
     line.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.horizontal(|ui| control(ui, id));
     });
     crate::settings_general::row_divider(ui, rect.x_range(), rect.top(), rect.bottom());
+    helper
 }
 
 /// A [`setting_row`] whose control is under its name and help at any width, for controls too wide
 /// to share the line with them. `pad` is the space above and below.
-pub(crate) fn stacked_row(ui: &mut Ui, label: &str, helper: &str, pad: f32, control: impl FnOnce(&mut Ui, egui::Id)) {
+pub(crate) fn stacked_row(ui: &mut Ui, label: &str, helper: &str, pad: f32, control: impl FnOnce(&mut Ui, egui::Id)) -> egui::Response {
     let start = ui.cursor().top();
     ui.add_space(pad);
     let id = ui.strong(label).id;
-    note(ui, helper);
+    let helper = note(ui, helper);
     ui.add_space(6.0);
     ui.horizontal_wrapped(|ui| control(ui, id));
     ui.add_space(pad);
@@ -125,6 +122,7 @@ pub(crate) fn stacked_row(ui: &mut Ui, label: &str, helper: &str, pad: f32, cont
     if bottom > start {
         crate::settings_general::row_divider(ui, ui.max_rect().x_range(), start, bottom);
     }
+    helper
 }
 
 /// A dropdown in a Settings row, drawn as the toolbar's (`bar::dropdown_style`). `shown` is the
@@ -145,9 +143,9 @@ pub(crate) fn picker<R>(
     .inner
 }
 
-pub(crate) fn note(ui: &mut Ui, text: &str) {
+pub(crate) fn note(ui: &mut Ui, text: &str) -> egui::Response {
     let t = Tokens::get(ui.ctx());
-    ui.label(RichText::new(text).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted));
+    ui.label(RichText::new(text).size(scaled(ui, 12.0)).color(t.muted))
 }
 
 pub(crate) fn context_card(ui: &mut Ui, title: &str, height: f32, body: impl FnOnce(&mut Ui)) {

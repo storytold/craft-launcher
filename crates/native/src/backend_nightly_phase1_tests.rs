@@ -38,7 +38,12 @@ fn selection_ui_and_install_gate_agree_and_failed_refresh_retains_stale_success(
         app(),
         platform,
         0,
-        Outcome::Indeterminate(crate::http::NightlyHttpError { over_budget: false, why: "offline".into(), retry_at: Some(crate::now() + 120) }),
+        Outcome::Indeterminate(crate::http::NightlyHttpError {
+            over_budget: false,
+            why: "offline".into(),
+            retry_at: Some(crate::now() + 120),
+            route: None,
+        }),
         Origin::GitHub,
         &shared,
         &paths,
@@ -178,7 +183,7 @@ fn failed_result_save_retains_maximum_known_retry_and_flushes_it_before_admissio
         app(),
         platform,
         0,
-        Outcome::Indeterminate(crate::http::NightlyHttpError { over_budget: false, why: "limited".into(), retry_at: Some(deadline) }),
+        Outcome::Indeterminate(crate::http::NightlyHttpError { over_budget: false, why: "limited".into(), retry_at: Some(deadline), route: None }),
         Origin::GitHub,
         &shared,
         &paths,
@@ -193,6 +198,7 @@ fn failed_result_save_retains_maximum_known_retry_and_flushes_it_before_admissio
                 over_budget: false,
                 why: "subsequent storage failure".into(),
                 retry_at: Some(deadline - 60),
+                route: None,
             }),
         );
         let failed = state.record(&key);
@@ -241,7 +247,7 @@ fn unreadable_existing_metadata_blocks_restart_without_replacement_until_valid_r
         app(),
         platform,
         0,
-        Outcome::Indeterminate(crate::http::NightlyHttpError { over_budget: false, why: "limited".into(), retry_at: Some(deadline) }),
+        Outcome::Indeterminate(crate::http::NightlyHttpError { over_budget: false, why: "limited".into(), retry_at: Some(deadline), route: None }),
         Origin::GitHub,
         &original,
         &paths,
@@ -497,7 +503,12 @@ fn persisted_absence_replays_the_live_ui_contract_only_while_fresh_and_consented
         state.outcome(
             &key,
             now,
-            &Outcome::Indeterminate(crate::http::NightlyHttpError { over_budget: false, why: "controlled offline check".into(), retry_at: None }),
+            &Outcome::Indeterminate(crate::http::NightlyHttpError {
+                over_budget: false,
+                why: "controlled offline check".into(),
+                retry_at: None,
+                route: None,
+            }),
         );
     }
     assert_stale(&mut backend, now);

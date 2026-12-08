@@ -72,9 +72,10 @@ pub trait ReleaseSource: Send + Sync {
     }
     /// The last answer saved for the query's repo, for an instant first paint.
     fn cached(&self, query: &ReleaseQuery, prereleases: bool) -> Option<LatestRelease>;
-    /// The tag of `repo`'s newest stable release, by a route that costs no API quota (GitHub's
-    /// `releases/latest` redirect), or `None` when it can't be told. Quick: a check pressed by the
-    /// user asks this for every app to see whether the feed has fallen behind.
+    /// The tag of `repo`'s newest stable release, or `None` when it can't be told. Quick: a check
+    /// pressed by the user asks this for every app to see whether the feed has fallen behind.
+    /// GitHub's `releases/latest` redirect is the route that costs no API quota; the REST API is
+    /// asked only when that redirect can't be read (see [`GitHubSource`]).
     fn newest_tag(&self, repo: &str) -> Option<String> {
         let _ = repo;
         None
@@ -133,7 +134,10 @@ pub struct GitHubSource {
     http: Http,
     cache: Mutex<CacheFile>,
     cache_path: std::path::PathBuf,
-    limited_until: Mutex<Option<i64>>,
+    /// GitHub's own hold on the API, one entry per route it was learned on (Unix seconds). A hold
+    /// is GitHub's answer to one address, so switching accelerator starts from nothing while the
+    /// other route's hold is still there if the user switches back.
+    limited_until: Mutex<BTreeMap<Option<String>, i64>>,
     /// The launcher's own GitHub budget held a request back until this time (Unix seconds). Unlike
     /// [`limited_until`](Self::limited_until) it stops nothing: the budget decides each request
     /// by its priority. It only tells the footer when GitHub is next asked.
@@ -158,7 +162,7 @@ impl GitHubSource {
             http,
             cache: Mutex::new(cache),
             cache_path,
-            limited_until: Mutex::new(None),
+            limited_until: Mutex::new(BTreeMap::new()),
             over_budget_until: Mutex::new(None),
             pages_quiet_until: Mutex::new(None),
             saving: Mutex::new(()),
@@ -190,8 +194,73 @@ impl GitHubSource {
     }
 
     fn limited(&self) -> bool {
-        let until = *self.limited_until.lock().unwrap_or_else(PoisonError::into_inner);
-        until.is_some_and(|u| u > crate::now())
+        self.hold_until().is_some()
+    }
+
+    /// GitHub's hold on the route in force now, if it hasn't run out.
+    fn hold_until(&self) -> Option<i64> {
+        let holds = self.limited_until.lock().unwrap_or_else(PoisonError::into_inner);
+        // A hold belongs to the address that gave it: another accelerator is another address and
+        // has refused nothing, so its versions can be asked for right away.
+        holds.get(&self.http.mirror_prefix()).copied().filter(|until| *until > crate::now())
+    }
+
+    /// Records GitHub's hold from a request that went out on `route`. Kept per route, so a slow
+    /// answer arriving after the user switched accelerators neither holds the new one back nor
+    /// wipes the old one's.
+    fn note_limited(&self, reset: Option<i64>, route: Option<String>) {
+        self.limited_until.lock().unwrap_or_else(PoisonError::into_inner).insert(route, retry_at(reset, crate::now()));
+    }
+
+    /// The newest stable tag: github.com's `releases/latest` redirect first, then the REST API.
+    ///
+    /// An accelerator that serves the API but not github.com's HTML routes leaves the redirect
+    /// blind — `gh-proxy.com` answers that URL with its own home page, HTTP 200 and no
+    /// `Location` — and a check pressed by the user would then never see a release the feed
+    /// already lists (#91). The API is asked only when the redirect gave nothing, so the
+    /// accelerators that do serve the redirect (`ghproxy.net`, `ghfast.top`, whose API refuses)
+    /// are unaffected; an accelerated API request isn't counted against the user's budget.
+    fn newest_tag_with(
+        &self,
+        repo: &str,
+        redirect: impl FnOnce(&str) -> Result<Option<String>, String>,
+        fetch: impl FnOnce(&str) -> Result<Fetched, String>,
+    ) -> Option<String> {
+        match redirect(&format!("https://github.com/{repo}/releases/latest")) {
+            Ok(location) => {
+                if let Some(tag) = location.as_deref().and_then(|l| release::tag_from_redirect(l, repo)) {
+                    return Some(tag);
+                }
+            }
+            Err(e) => log::debug!("{repo}: couldn't read the latest-release redirect: {e}"),
+        }
+        // A check asks this for every app in turn, so a refusal has to be recorded the way
+        // `ask_api` records one: otherwise the API is asked again for the next app, and again for
+        // the one after that, each one turned away. A hold already known on this route skips the
+        // ask outright.
+        if self.limited() {
+            log::debug!("{repo}: the API is on hold, so the newest tag is unknown");
+            return None;
+        }
+        match fetch(&format!("https://api.github.com/repos/{repo}/releases/latest")) {
+            Ok(Fetched::Body { text, .. }) => release::parse_github_release(&text, repo).ok().map(|release| release.tag),
+            Ok(Fetched::RateLimited { reset, route }) => {
+                self.note_limited(reset, route);
+                None
+            }
+            Ok(Fetched::OverBudget { until }) => {
+                self.note_over_budget(until);
+                None
+            }
+            Ok(other) => {
+                log::debug!("{repo}: the API gave no latest release to read a tag from ({other:?})");
+                None
+            }
+            Err(e) => {
+                log::debug!("{repo}: couldn't ask the API for the latest release either: {e}");
+                None
+            }
+        }
     }
 
     fn ask_api(&self, query: &ReleaseQuery, prereleases: bool) -> Result<Option<Answer>, String> {
@@ -239,8 +308,8 @@ impl GitHubSource {
                                     release = release::parse_github_release_list(&text, repo, true)?;
                                     full = page_len(&text)? >= per_page;
                                 }
-                                Fetched::RateLimited { reset } => {
-                                    *self.limited_until.lock().unwrap_or_else(PoisonError::into_inner) = Some(retry_at(reset, crate::now()));
+                                Fetched::RateLimited { reset, route } => {
+                                    self.note_limited(reset, route);
                                     return Ok(None);
                                 }
                                 Fetched::OverBudget { until } => {
@@ -276,8 +345,8 @@ impl GitHubSource {
                 self.store(repo, Entry { etag: None, release: None, prereleases, fetched_at: crate::now() });
                 Ok(Some(found(None)))
             }
-            Fetched::RateLimited { reset } => {
-                *self.limited_until.lock().unwrap_or_else(PoisonError::into_inner) = Some(retry_at(reset, crate::now()));
+            Fetched::RateLimited { reset, route } => {
+                self.note_limited(reset, route);
                 Ok(None)
             }
             Fetched::OverBudget { until } => {
@@ -310,8 +379,8 @@ impl GitHubSource {
                     page_len(&text)? >= VERSIONS_PAGE
                 }
                 Fetched::NotFound if page == 1 => false,
-                Fetched::RateLimited { reset } => {
-                    *self.limited_until.lock().unwrap_or_else(PoisonError::into_inner) = Some(retry_at(reset, crate::now()));
+                Fetched::RateLimited { reset, route } => {
+                    self.note_limited(reset, route);
                     return Err("GitHub's request limit was reached. Try again later.".into());
                 }
                 Fetched::OverBudget { until } => {
@@ -496,7 +565,7 @@ impl GitHubSource {
         if self.limited() {
             return None;
         }
-        let until = (*self.over_budget_until.lock().unwrap_or_else(PoisonError::into_inner)).filter(|u| *u > now)?;
+        let until = self.over_budget_until().filter(|u| *u > now)?;
         Some(over_budget_why(until, now))
     }
 
@@ -518,6 +587,16 @@ impl GitHubSource {
 
     fn cached_in(&self, query: &ReleaseQuery, prereleases: bool) -> Option<LatestRelease> {
         self.entry(query, prereleases).map(|e| e.release.map_or(LatestRelease::None, LatestRelease::Found))
+    }
+
+    /// When the launcher's own GitHub budget next lets a request through, if it has a say: it
+    /// only governs requests that reach GitHub itself, and an accelerated one doesn't, so its
+    /// timestamp is kept but not reported while an accelerator is in force.
+    fn over_budget_until(&self) -> Option<i64> {
+        if self.http.mirror_prefix().is_some() {
+            return None;
+        }
+        *self.over_budget_until.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -543,19 +622,16 @@ impl ReleaseSource for GitHubSource {
     }
 
     fn newest_tag(&self, repo: &str) -> Option<String> {
-        match self.http.redirect_target(&format!("https://github.com/{repo}/releases/latest")) {
-            Ok(location) => location.as_deref().and_then(|l| release::tag_from_redirect(l, repo)),
-            Err(e) => {
-                log::debug!("{repo}: couldn't read the latest-release redirect: {e}");
-                None
-            }
-        }
+        self.newest_tag_with(
+            repo,
+            |url| self.http.redirect_target(url),
+            |url| self.http.get_api_as(url, None, artcraft_launcher_core::release::Priority::User),
+        )
     }
 
     fn rate_limited_until(&self) -> Option<i64> {
-        let limited = *self.limited_until.lock().unwrap_or_else(PoisonError::into_inner);
-        let over_budget = *self.over_budget_until.lock().unwrap_or_else(PoisonError::into_inner);
-        limited.max(over_budget).filter(|u| *u > crate::now())
+        // A hold learned on another route is not this one's, so the footer says nothing about it.
+        self.hold_until().max(self.over_budget_until()).filter(|u| *u > crate::now())
     }
 
     fn save(&self) {
@@ -820,12 +896,106 @@ mod tests {
         let budget = source.ask_api_with(&q(REPO), false, |_, _| Ok(Fetched::OverBudget { until }));
         assert!(budget.is_err(), "{budget:?}");
         assert!(source.held_back_why().is_some_and(|why| why.contains("The launcher has used its GitHub requests")));
-        let refused = source.ask_api_with(&q(REPO), false, |_, _| Ok(Fetched::RateLimited { reset: Some(until) }));
+        let refused = source.ask_api_with(&q(REPO), false, |_, _| Ok(Fetched::RateLimited { reset: Some(until), route: None }));
         assert!(matches!(refused, Ok(None)), "{refused:?}");
         assert!(source.limited());
         assert!(source.held_back_why().is_none(), "GitHub refused, so this isn't a budget hold");
         let versions = source.versions(&q(REPO));
         assert!(matches!(&versions, Err(why) if why.contains("GitHub's request limit")), "{versions:?}");
+    }
+
+    /// An accelerator that serves the API but answers github.com's `releases/latest` with its own
+    /// page (HTTP 200, no `Location`) leaves the redirect blind. The tag must still be read, or a
+    /// check pressed by the user never sees a release the feed already lists (#91).
+    #[test]
+    fn a_blind_redirect_falls_back_to_the_api_for_the_newest_tag() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = GitHubSource::new(Http::new().unwrap(), dir.path().join("releases.json"));
+        let api = serde_json::json!({ "tag_name": "v0.6.0", "prerelease": false, "assets": [] }).to_string();
+
+        // The redirect answered with something that isn't github.com's, as gh-proxy.com does.
+        let asked = Cell::new(false);
+        let tag = source.newest_tag_with(
+            REPO,
+            |_| Err("github.com answered HTTP 200".into()),
+            |_| {
+                asked.set(true);
+                Ok(Fetched::Body { text: api.clone(), etag: None })
+            },
+        );
+        assert_eq!(tag.as_deref(), Some("v0.6.0"));
+        assert!(asked.get(), "the API is asked when the redirect gave nothing");
+
+        // A redirect that names the tag is enough on its own: the API stays untouched.
+        let asked = Cell::new(false);
+        let tag = source.newest_tag_with(
+            REPO,
+            |_| Ok(Some(format!("https://github.com/{REPO}/releases/tag/v0.7.0"))),
+            |_| {
+                asked.set(true);
+                Ok(Fetched::Body { text: api.clone(), etag: None })
+            },
+        );
+        assert_eq!(tag.as_deref(), Some("v0.7.0"));
+        assert!(!asked.get(), "a readable redirect costs no API request");
+
+        // A repo with no releases: the redirect goes to the release list, and the API's 404 is
+        // no tag either. Neither is an error, just nothing to compare.
+        let tag = source.newest_tag_with(REPO, |_| Ok(Some(format!("https://github.com/{REPO}/releases"))), |_| Ok(Fetched::NotFound));
+        assert_eq!(tag, None);
+    }
+
+    /// A refusal from the fallback has to be recorded like any other, or a check that walks every
+    /// app asks the API again for each one after the first turned it away.
+    #[test]
+    fn a_refused_fallback_holds_the_api_back_for_the_next_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = GitHubSource::new(Http::new().unwrap(), dir.path().join("releases.json"));
+        let blind = |_: &str| Err::<Option<String>, String>("github.com answered HTTP 200".into());
+
+        // GitHub refused the API itself.
+        let until = crate::now() + 600;
+        let tag = source.newest_tag_with(REPO, blind, |_| Ok(Fetched::RateLimited { reset: Some(until), route: None }));
+        assert_eq!(tag, None);
+        assert!(source.limited(), "GitHub's refusal is recorded");
+        let asked = Cell::new(false);
+        let tag = source.newest_tag_with("storytold/effectcraft", blind, |_| {
+            asked.set(true);
+            Ok(Fetched::NotFound)
+        });
+        assert_eq!(tag, None);
+        assert!(!asked.get(), "a held API isn't asked for the next app");
+
+        // The launcher's own budget held it back instead.
+        let dir = tempfile::tempdir().unwrap();
+        let source = GitHubSource::new(Http::new().unwrap(), dir.path().join("releases.json"));
+        let over = crate::now() + 600;
+        let tag = source.newest_tag_with(REPO, blind, |_| Ok(Fetched::OverBudget { until: over }));
+        assert_eq!(tag, None);
+        assert_eq!(source.rate_limited_until(), Some(over), "the footer can say when GitHub is next asked");
+    }
+
+    #[test]
+    fn a_refusal_belongs_to_the_route_that_gave_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = GitHubSource::new(Http::new().unwrap(), dir.path().join("releases.json"));
+        let until = crate::now() + 600;
+        let refused = source.ask_api_with(&q(REPO), false, |_, _| Ok(Fetched::RateLimited { reset: Some(until), route: None }));
+        assert!(matches!(refused, Ok(None)), "{refused:?}");
+        assert!(source.limited(), "github refused the direct route");
+
+        // Another accelerator is another address, and has refused nothing.
+        source.http.set_github_mirror(Some("https://gh-proxy.org/".into()));
+        assert!(!source.limited(), "a hold learned on one route doesn't stop another");
+        assert_eq!(source.rate_limited_until(), None, "and the footer says nothing about it");
+
+        // An answer to a request that went out on the old route can't hold the new one back.
+        source.note_limited(Some(until), None);
+        assert!(!source.limited(), "the old route's refusal is not this route's");
+
+        // And it doesn't wipe it either: switching back finds the old route's hold still standing.
+        source.http.set_github_mirror(None);
+        assert!(source.limited(), "the direct route's hold survived the other route's refusal");
     }
 
     #[test]

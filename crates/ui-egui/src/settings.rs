@@ -152,6 +152,10 @@ pub struct Settings {
     pub launcher_version: artcraft_launcher_core::protocol::VersionTrack,
     /// Downloads that may run at once (1 to 4; 0 for no limit).
     pub simultaneous_downloads: u8,
+    /// A GitHub accelerator to fetch releases through (`https://gh-proxy.org/`); empty goes to
+    /// GitHub directly. Saved as typed; the backend falls back to GitHub when it can't be used.
+    #[serde(default)]
+    pub github_mirror: String,
     /// Linux: the package format to prefer for new installs (empty: the system's own).
     pub preferred_kinds: Vec<PackageKind>,
     /// Whether the format was chosen explicitly, rather than inferred from the launcher's host.
@@ -382,6 +386,7 @@ impl Default for Settings {
             versions: BTreeMap::new(),
             launcher_version: Default::default(),
             simultaneous_downloads: 1,
+            github_mirror: String::new(),
             preferred_kinds: default_preferred_kinds(),
             preferred_kinds_explicit: Some(false),
             dismissed_notices: std::collections::BTreeSet::new(),

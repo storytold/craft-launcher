@@ -42,6 +42,8 @@ impl LauncherUi {
         ui.add_space(24.0);
         ui.label(widgets::heading(tl!("Network"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
         ui.add_space(10.0);
+        self.settings_github(ui);
+        ui.add_space(10.0);
         rows_card(ui, |ui| {
             let help = if cfg!(target_os = "windows") {
                 tl!("Uses the Windows setting unless you set one.")
@@ -61,6 +63,30 @@ impl LauncherUi {
         ui.add_space(10.0);
         rows_card(ui, |ui| self.reset_row(ui, host));
         ui.add_space(14.0);
+    }
+
+    /// Where GitHub is reached from: an accelerator in front of it when github.com is slow or
+    /// blocked, or GitHub directly. Saved as typed, so a half-written address isn't thrown away.
+    fn settings_github(&mut self, ui: &mut Ui) {
+        rows_card(ui, |ui| {
+            let help = match artcraft_launcher_core::github_mirror::normalize(&self.settings.github_mirror) {
+                Ok(None) => tl!("Releases are fetched from github.com directly.").to_owned(),
+                Ok(Some(prefix)) => fmt(tl!("Releases are fetched through {host}."), &[("host", prefix.as_str())]),
+                Err(why) => crate::i18n::t(why).to_owned(),
+            };
+            let helper = setting_row(ui, tl!("GitHub access"), &help, |ui, label| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.settings.github_mirror)
+                        .id_salt("settings-github-mirror")
+                        .hint_text("https://gh-proxy.org")
+                        .desired_width(240.0),
+                )
+                .labelled_by(label);
+            });
+            // The line under the field says whether the address works, and it changes while the
+            // person is still typing in it: a polite live region reads the change out.
+            ui.ctx().accesskit_node_builder(helper.id, |node| node.set_live(egui::accesskit::Live::Polite));
+        });
     }
 
     /// Independent nightly discovery; the ordinary beta/RC filter stays in Updates.
@@ -265,6 +291,21 @@ mod tests {
         assert!(lines.by_ref().any(|line| line == r#"name = "egui""#), "Cargo.lock has no egui package");
         let locked = lines.next().unwrap_or_default();
         assert!(locked.starts_with(&format!(r#"version = "{version}."#)), "{UI_ENGINE} is not the egui in Cargo.lock: {locked}");
+    }
+
+    /// The line under the field says whether the address works, and it changes while the person
+    /// is still typing in the field: a polite live region is what reads that out.
+    #[test]
+    fn the_accelerator_verdict_is_a_live_region() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let mut harness = Harness::new_ui(|ui| {
+            let response = note(ui, "Releases are fetched from github.com directly.");
+            ui.ctx().accesskit_node_builder(response.id, |node| node.set_live(egui::accesskit::Live::Polite));
+        });
+        harness.run();
+        let verdict = harness.get_by_label("Releases are fetched from github.com directly.");
+        assert_eq!(verdict.accesskit_node().live(), egui::accesskit::Live::Polite, "the verdict is announced when it changes");
     }
 
     /// Reset must not quietly turn off the two choices that stand for things outside the

@@ -471,6 +471,9 @@ impl NightlyState {
             kinds: settings.nightly_preferred_kinds(),
             nightly_enabled: self.discovering(settings.nightly_enabled),
             simultaneous_downloads: settings.simultaneous_downloads,
+            // The Nightly backend is its own process with its own transport: without this it
+            // would fetch the same releases from GitHub directly, whatever the user chose.
+            github_mirror: settings.github_mirror.clone(),
             ..Default::default()
         };
         if self.options.as_ref() != Some(&options) {

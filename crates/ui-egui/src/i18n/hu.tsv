@@ -929,6 +929,10 @@ stencilcraft	Vinyl, stencil and laser cut studio	Vinil-, sablon- és lézervág�
 	Enable Nightly builds	Enable Nightly builds
 	API & Local Models	API & Local Models
 	A change applies the next time an AI app connects. One that is running keeps the apps it started with.	A change applies the next time an AI app connects. One that is running keeps the apps it started with.
+	GitHub access	GitHub access
+	Releases are fetched from github.com directly.	Releases are fetched from github.com directly.
+	Releases are fetched through {host}.	Releases are fetched through {host}.
+	Use the accelerator's address, like https://gh-proxy.org	Use the accelerator's address, like https://gh-proxy.org
 	Windows removes this app, then installs it again in the folder you pick. That needs a connection.	Windows removes this app, then installs it again in the folder you pick. That needs a connection.
 	Works with app	Works with app
 	Publisher (craft.ing)	Publisher (craft.ing)
