@@ -569,6 +569,21 @@ pub trait Backend {
         Err("Marketplace browsing is unavailable.".to_owned())
     }
 
+    /// The shared OCR folder and the packs in it, for the OCR page (desktop only).
+    fn ocr_folder(&self) -> Result<crate::ocr::Folder, String> {
+        Err("OCR packs can't be installed in this build.".to_owned())
+    }
+
+    /// Install or replace the pinned OCR pack `name` in the shared OCR folder, in the background.
+    fn ocr_install(&self, _name: &str) -> Result<crate::ocr::InstallReply, String> {
+        Err("OCR packs can't be installed in this build.".to_owned())
+    }
+
+    /// Remove the OCR pack folder `name` and return the bytes freed.
+    fn ocr_remove(&self, _name: &str) -> Result<u64, String> {
+        Err("OCR packs can't be removed in this build.".to_owned())
+    }
+
     /// The catalog kept by the last [`Backend::save_extension_catalog`], so Extensions can show
     /// listings at once while it asks for fresh ones. Must be quick: one small local read.
     fn saved_extension_catalog(&self) -> Option<crate::extensions::CatalogPage> {

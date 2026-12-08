@@ -466,6 +466,8 @@ artcraft	AI image and video creation	Kreiranje slika i videa pomoću AI
 	Sources	Izvori
 	Apps	Aplikacije
 	Fonts for every Craft app	Fontovi za sve Craft aplikacije
+	OCR	OCR
+	Text recognition for every Craft app	Prepoznavanje teksta za sve Craft aplikacije
 # The font preview settings in Settings' Fonts box.
 	Show font previews	Prikaži preglede fontova
 	Font preview server	Server za preglede fontova

@@ -3621,6 +3621,42 @@ impl NativeBackend {
 }
 
 impl Backend for NativeBackend {
+    fn ocr_folder(&self) -> Result<artcraft_launcher_core::ocr::Folder, String> {
+        let dir = crate::ocr_models::shared_dir().ok_or("This system has no per-user folder for OCR packs.")?;
+        let packs = crate::ocr_models::list(&dir)?
+            .into_iter()
+            .map(|found| artcraft_launcher_core::ocr::FolderPack {
+                folder: found.folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+                manifest: found.manifest,
+                problem: found.problem,
+                size: found.size,
+            })
+            .collect();
+        Ok(artcraft_launcher_core::ocr::Folder { dir: dir.display().to_string(), packs })
+    }
+
+    fn ocr_install(&self, name: &str) -> Result<artcraft_launcher_core::ocr::InstallReply, String> {
+        let pack = *artcraft_launcher_core::ocr::Pack::by_name(name).ok_or_else(|| format!("{name} is not in the OCR pack list."))?;
+        let http = self.http.clone().ok_or("Secure connections are unavailable.")?;
+        let dir = crate::ocr_models::shared_dir().ok_or("This system has no per-user folder for OCR packs.")?;
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("ocr-install".into())
+            .spawn(move || {
+                let stop = Stop::default();
+                let result =
+                    crate::ocr_models::install(&dir, &pack, |file, dest| http.download(file.url, dest, file.size, file.sha256, &stop, &mut |_| {}));
+                let _ = tx.send(result);
+            })
+            .map_err(|error| error.to_string())?;
+        Ok(rx)
+    }
+
+    fn ocr_remove(&self, name: &str) -> Result<u64, String> {
+        let dir = crate::ocr_models::shared_dir().ok_or("This system has no per-user folder for OCR packs.")?;
+        crate::ocr_models::remove(&dir, name)
+    }
+
     fn extension_catalog(&self, offset: u32) -> Result<artcraft_launcher_core::extensions::CatalogReply, String> {
         let http = self.http.clone().ok_or("Secure connections are unavailable.")?;
         let (tx, rx) = std::sync::mpsc::sync_channel(1);

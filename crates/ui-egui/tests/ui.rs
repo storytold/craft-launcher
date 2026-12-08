@@ -5352,7 +5352,8 @@ fn mac_header_leaves_a_gutter_after_settings() {
         assert!((settings.right() - view.right()).abs() <= 2.0, "header and catalog toolbar should share a right edge: {settings:?} {view:?}");
         let search = h.get_by_label("Search apps").rect();
         let bell = h.get_by_label("Announcements").rect();
-        let tabs = h.get_by_label("Fonts").rect();
+        // OCR is the switcher's last tab on desktop.
+        let tabs = h.get_by_label("OCR").rect();
         let before = search.left() - tabs.right();
         let after = bell.left() - search.right();
         assert!(before > 0.0 && (before - after).abs() < 2.0, "at {width} search gutters were {before} and {after}");

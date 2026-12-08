@@ -55,6 +55,8 @@ mod nightly;
 mod nightly_sort;
 mod notes;
 mod notes_inline;
+#[cfg(not(target_arch = "wasm32"))]
+mod ocr;
 mod page_parts;
 pub mod perf;
 pub mod settings;

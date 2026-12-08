@@ -499,6 +499,7 @@ fn run(path: &Path, route: Option<String>, capture: Option<PathBuf>) -> Result<(
             let page = match row.target_route.as_str() {
                 "/extensions/discover" => artcraft_launcher_ui_egui::Page::Extensions,
                 "/fonts" => artcraft_launcher_ui_egui::Page::Fonts,
+                "/ocr" => artcraft_launcher_ui_egui::Page::Ocr,
                 _ => return None,
             };
             Some((row.id.clone(), page))

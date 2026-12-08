@@ -146,6 +146,8 @@ pub enum Page {
     Apps,
     /// Craft Font Manager (desktop only).
     Fonts,
+    /// OCR engines and language packs every Craft app shares (desktop only).
+    Ocr,
     Extensions,
 }
 
@@ -364,6 +366,8 @@ pub struct LauncherUi {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fonts: crate::fonts::FontsTab,
     #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) ocr: crate::ocr::OcrTab,
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) framework: crate::framework::Framework,
     /// UI actions drawn in this pass, not sent yet.
     pending: Vec<UiAction>,
@@ -515,6 +519,8 @@ impl LauncherUi {
             #[cfg(not(target_arch = "wasm32"))]
             fonts: crate::fonts::FontsTab::new(),
             #[cfg(not(target_arch = "wasm32"))]
+            ocr: crate::ocr::OcrTab::default(),
+            #[cfg(not(target_arch = "wasm32"))]
             framework: crate::framework::Framework::new(),
             pending: Vec::new(),
             frame: None,
@@ -600,6 +606,7 @@ impl LauncherUi {
                     self.fonts.grid.list = route.ends_with("view=list");
                 }
             }
+            "/ocr" => self.set_page(Page::Ocr),
             "/extensions/discover" | "/extensions/installed" => {
                 self.flags.extensions = true;
                 self.set_page(Page::Extensions);
@@ -678,6 +685,10 @@ impl LauncherUi {
     /// Something is downloading or installing, the launcher's own update included: quitting now
     /// would cut it short.
     pub fn busy(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.ocr.busy() {
+            return true;
+        }
         self.backend.has_active_jobs() || self.nightly.busy() || self.launcher_job.is_some() || self.entries.iter().any(|e| e.job.is_some())
     }
 
@@ -900,6 +911,9 @@ impl LauncherUi {
 
     /// Non-drawing work: runs every frame and also while the window is hidden in the tray.
     pub fn logic(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
+        // OCR installs finish whichever page shows, and busy() must end with them.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.ocr.poll(ctx);
         if !self.custom_icons_loaded {
             self.custom_icons_loaded = true;
             let mut failures = Vec::new();
@@ -1461,6 +1475,19 @@ impl LauncherUi {
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 self.fonts.hidden();
+                #[cfg(not(target_arch = "wasm32"))]
+                if self.page == Page::Ocr {
+                    let top = if header_has_search { 24 } else { 12 };
+                    let action = egui::Frame::new()
+                        .inner_margin(egui::Margin { left: 0, right: 0, top, bottom: 0 })
+                        .show(ui, |ui| self.ocr.ui(ui, self.backend.as_ref(), self.flags.ai_connections))
+                        .inner;
+                    if action == Some(crate::ocr::OcrAction::OpenAiConnections) {
+                        self.dialog = Some(Dialog::Settings);
+                        self.settings_category = crate::settings_dialog::Category::AiConnections;
+                    }
+                    return;
+                }
                 ui.add_space(if library_page { if header_has_search { 24.0 } else { 12.0 } } else { 18.0 });
             });
         });
@@ -1614,11 +1641,16 @@ impl LauncherUi {
     }
 
     pub fn set_page(&mut self, page: Page) {
-        self.page = if (cfg!(target_arch = "wasm32") && page == Page::Fonts) || (page == Page::Extensions && !self.flags.extensions) {
-            Page::Apps
-        } else {
-            page
-        };
+        #[cfg(not(target_arch = "wasm32"))]
+        if page == Page::Ocr && self.page != Page::Ocr {
+            self.ocr.opened();
+        }
+        self.page =
+            if (cfg!(target_arch = "wasm32") && matches!(page, Page::Fonts | Page::Ocr)) || (page == Page::Extensions && !self.flags.extensions) {
+                Page::Apps
+            } else {
+                page
+            };
     }
 
     /// Override evaluated launcher feature flags (used by preview routes and UI tests).
