@@ -85,6 +85,17 @@ fn hosted() -> Listing {
     hosted
 }
 
+/// `count` listings, each with a picture of its own on craft.ing.
+fn numbered(count: usize) -> Vec<Listing> {
+    (0..count)
+        .map(|n| {
+            let mut item = listing(&format!("Listing {n}"), &format!("listing-{n}"));
+            item.details.icon_url = Some(format!("/craft-apps/listing-{n}.png"));
+            item
+        })
+        .collect()
+}
+
 /// Shows `listings`, with `item` in sight, until its thumbnail is decoded or found not to
 /// decode, and returns whether the thumbnail is drawn.
 fn drawn(thumbs: &mut Thumbs, ctx: &egui::Context, backend: &Pictures, listings: &[Listing], item: &Listing) -> bool {
@@ -197,13 +208,7 @@ fn a_picture_is_decoded_only_once_it_is_in_sight_and_no_larger_than_it_is_drawn(
 fn decoded_pictures_out_of_sight_are_let_go_past_the_budget_and_come_back_when_drawn() {
     let backend = Pictures::answering(&png(32, 32));
     let ctx = context();
-    let listings: Vec<Listing> = (0..4)
-        .map(|n| {
-            let mut item = listing(&format!("Listing {n}"), &format!("listing-{n}"));
-            item.details.icon_url = Some(format!("/craft-apps/listing-{n}.png"));
-            item
-        })
-        .collect();
+    let listings = numbered(4);
     // Room for two of these pictures.
     let mut thumbs = Thumbs::with_budget(2 * 32 * 32 * 4);
     for item in &listings {
@@ -235,13 +240,7 @@ fn an_answer_from_a_decoding_since_replaced_does_not_take_the_place_of_the_pictu
 fn pictures_in_sight_past_the_budget_are_kept_smaller_and_none_is_let_go() {
     let backend = Pictures::answering(&png(32, 32));
     let ctx = context();
-    let listings: Vec<Listing> = (0..4)
-        .map(|n| {
-            let mut item = listing(&format!("Listing {n}"), &format!("listing-{n}"));
-            item.details.icon_url = Some(format!("/craft-apps/listing-{n}.png"));
-            item
-        })
-        .collect();
+    let listings = numbered(4);
     // Room for two of these pictures as they are.
     let budget = 2 * 32 * 32 * 4;
     let mut thumbs = Thumbs::with_budget(budget);
@@ -265,4 +264,41 @@ fn pictures_in_sight_past_the_budget_are_kept_smaller_and_none_is_let_go() {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     assert!(thumbs.kept() <= budget && all_in_sight(&thumbs) == listings.len(), "{} bytes kept", thumbs.kept());
+}
+
+#[test]
+fn the_pictures_kept_stay_within_the_budget_through_every_update_also_when_the_same_ones_return() {
+    let backend = Pictures::answering(&png(64, 64));
+    let ctx = context();
+    let listings = numbered(6);
+    // Room for two of these pictures as they are.
+    let budget = 2 * 64 * 64 * 4;
+    let mut thumbs = Thumbs::with_budget(budget);
+    // Draws `in_sight` until every one of them shows its picture, and checks what is kept after
+    // each update on the way, not only once the page has settled.
+    let show = |thumbs: &mut Thumbs, in_sight: &[Listing], what: &str| {
+        for _ in 0..1000 {
+            let shown = in_sight.iter().filter(|item| thumbs.drawn(&ctx, item) == Some(true)).count();
+            thumbs.sync(&ctx, &backend, &listings);
+            assert!(thumbs.kept() <= budget, "{} bytes kept {what}", thumbs.kept());
+            if shown == in_sight.len() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("not every picture was drawn {what}");
+    };
+    show(&mut thumbs, &listings[..3], "with three pictures in sight");
+    show(&mut thumbs, &listings[3..], "with three others in sight");
+    show(&mut thumbs, &listings[..3], "with the first three back in sight");
+}
+
+#[test]
+fn the_room_kept_for_a_decoding_is_never_less_than_the_picture_it_gives() {
+    for (width, height, side) in [(600, 400, 64), (401, 3, 64), (3, 401, 7), (33, 31, 32), (640, 359, 128), (32, 32, 64), (5, 1000, 1)] {
+        let decoded = super::decode::scaled(&png(width, height), side).unwrap();
+        let (kept, room) = (decoded.size.iter().product::<usize>() * 4, super::decode::bytes_at((width, height), side));
+        assert!(kept <= room, "{width} by {height} fitted to {side}: {kept} bytes decoded, room for {room}");
+        assert!(room <= (side.max(1) as usize).pow(2) * 4 || (width <= side && height <= side), "no more room than a square of that side: {room}");
+    }
 }

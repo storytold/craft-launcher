@@ -33,6 +33,16 @@ pub(super) fn scaled(bytes: &[u8], side: u32) -> Option<egui::ColorImage> {
     (size[0] > 0 && size[1] > 0).then(|| egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw()))
 }
 
+/// The most bytes of pixels [`scaled`] gives for a picture of `full` pixels (width, height)
+/// fitted to `side`: never less than the real figure, so room kept for it is enough.
+pub(super) fn bytes_at(full: (u32, u32), side: u32) -> usize {
+    let (width, height) = (u64::from(full.0), u64::from(full.1));
+    let (longest, side) = (width.max(height), u64::from(side));
+    // Rounded up; the scaling itself rounds to the nearest pixel.
+    let fitted = |length: u64| if longest > side { (length * side).div_ceil(longest).max(1) } else { length };
+    usize::try_from(fitted(width) * fitted(height) * 4).unwrap_or(usize::MAX)
+}
+
 pub(super) struct Decoder {
     tx: Sender<Decoded>,
     rx: Receiver<Decoded>,
