@@ -163,7 +163,11 @@ fn german_switches_persists_and_keeps_install_actions() {
     h.run_steps(3);
     h.get_by_value("English").click();
     h.run_steps(2);
-    h.get_by_label("Deutsch").click();
+    // Indonesian and other new languages can push Deutsch below the combo viewport;
+    // scroll into view then click via AccessKit (same pattern as Japanese / CJK tests).
+    h.get_by_label("Deutsch").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label("Deutsch").click_accesskit();
     h.run_steps(3);
     h.get_by_value("Deutsch");
     h.get_by_role_and_label(egui::accesskit::Role::Button, "Updates").click();

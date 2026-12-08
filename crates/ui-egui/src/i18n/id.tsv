@@ -201,6 +201,7 @@ mailcraft	Mail, calendar and contacts	Email, kalender, dan kontak
 notecraft	Notes, notebooks and canvas pages	Catatan, notebook, dan halaman kanvas
 cadcraft	Computer-aided design and drafting	Desain dan drafting berbantuan komputer
 soundcraft	Recording, editing and mixing audio	Merekam, mengedit, dan mix audio
+loopcraft	Pattern-based music workstation	Workstation musik berbasis pola
 figcraft	Interface design and prototyping	Desain antarmuka dan prototipe
 month	Jan	Jan
 month	Feb	Feb
@@ -288,6 +289,7 @@ column	Released	Dirilis
 filter	Installed	Terpasang
 	{name} details	Detail {name}
 @plural	{n} app|{n} apps	{n} aplikasi
+@plural	{count} download|{count} downloads	{count} unduhan
 @plural	{n} min ago|{n} min ago	{n} mnt lalu
 @plural	{n} h ago|{n} h ago	{n} jam lalu
 @plural	{n} day ago|{n} days ago	{n} hari lalu
@@ -557,3 +559,340 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Nightly only	Hanya nightly
 	Available in Developer Builds	Tersedia di Build Pengembang
 stencilcraft	Vinyl, stencil and laser cut studio	Studio vinyl, stencil, dan laser cut
+	Icon size	Ukuran ikon
+	Small	Kecil
+	Medium	Sedang
+	Large	Besar
+	All apps	Semua aplikasi
+	Extensions	Ekstensi
+	Filter extensions	Filter ekstensi
+	No matching extensions	Tidak ada ekstensi yang cocok
+	Retry	Coba lagi
+	Connection lost	Koneksi terputus
+	Installed for the Craft apps only: the copy into the system font folder was refused	Hanya terpasang untuk aplikasi Craft: penyalinan ke folder font sistem ditolak
+	The font is no longer installed, so it was not shared	Font tidak lagi terpasang, jadi tidak dibagikan
+	Previous	Sebelumnya
+	Next	Berikutnya
+	General	Umum
+	Storage	Penyimpanan
+	Overview	Ringkasan
+	Gallery	Galeri
+	Manage	Kelola
+	Discover	Jelajahi
+	View	Tampilan
+	All fonts	Semua font
+	Favourites	Favorit
+	Filters	Filter
+	Search fonts	Cari font
+	Preview	Pratinjau
+	Make every pixel yours	Jadikan setiap piksel milikmu
+	Variable fonts	Font variabel
+	No fonts found	Tidak ada font ditemukan
+	Description	Deskripsi
+	Publisher	Penerbit
+	Actions	Tindakan
+	Search apps, fonts, extensions	Cari aplikasi, font, ekstensi
+	About this app	Tentang aplikasi ini
+	Installation	Instalasi
+	Top rated	Peringkat teratas
+	Browse by Craft app	Jelajahi menurut aplikasi Craft
+	New on craft.ing	Baru di craft.ing
+	Theme	Tema
+	Density	Kepadatan
+	Compact	Ringkas
+	Comfortable	Nyaman
+	Text size	Ukuran teks
+	Unread	Belum dibaca
+	Mark all read	Tandai semua dibaca
+	View announcement	Lihat pengumuman
+	Add a community app	Tambah aplikasi komunitas
+	Browse community projects on craft.ing.	Jelajahi proyek komunitas di craft.ing.
+	Open Extensions	Buka Ekstensi
+	Custom app icons	Ikon aplikasi kustom
+	Change icon	Ubah ikon
+	Set icon	Atur ikon
+	Reset icon	Reset ikon
+	{count} downloads · {size}	{count} unduhan · {size}
+	All categories	Semua kategori
+	Close matches for “{query}”	Hasil mirip untuk “{query}”
+	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Pindah   Enter Buka   Esc Tutup
+	Works with	Bekerja dengan
+	Mode	Mode
+	Themes and presets	Tema dan preset
+	Show less	Tampilkan lebih sedikit
+	View all	Lihat semua
+	Update all	Perbarui semua
+	Sort available: {order}	Urutan tersedia: {order}
+	No stable release	Belum ada rilis stabil
+	Featured	Unggulan
+	Follow the system or choose a mode.	Ikuti sistem atau pilih mode.
+	Launcher color palette.	Palet warna launcher.
+	Comfortable gives controls more room.	Nyaman memberi kontrol lebih banyak ruang.
+	Scales interface text.	Menskalakan teks antarmuka.
+	Sets the app icon size on catalog cards.	Mengatur ukuran ikon aplikasi pada kartu katalog.
+	{count} styles	{count} gaya
+	View details	Lihat detail
+	Catalog source	Sumber katalog
+	App access	Akses aplikasi
+	Reset filters	Reset filter
+	Script	Skrip
+	Any script	Skrip apa pun
+	Any language	Bahasa apa pun
+	Source	Sumber
+	All sources	Semua sumber
+	Catalog order	Urutan katalog
+	Styles	Gaya
+	Category	Kategori
+	All types	Semua jenis
+	{count} extensions	{count} ekstensi
+	By {name}	Oleh {name}
+	Current Version	Versi saat ini
+	Available Version	Versi tersedia
+	Search apps, fonts	Cari aplikasi, font
+	AI connections	Koneksi AI
+	AI provider connections are not configurable in this build yet.	Koneksi penyedia AI belum dapat dikonfigurasi di build ini.
+	Release	Rilis
+	App size	Ukuran aplikasi
+	Beta	Beta
+	Support	Dukungan
+	Source code	Kode sumber
+	App website	Situs aplikasi
+	Release history	Riwayat rilis
+	What's new in {version}	Yang baru di {version}
+	Released {date} · {channel}	Dirilis {date} · {channel}
+	Installing {version} keeps it pinned.	Menginstal {version} tetap menyematkannya.
+	Files saved by a newer version may not open in an older one.	File yang disimpan versi lebih baru mungkin tidak terbuka di versi lama.
+	Pause	Jeda
+	Downloading {name} {version}	Mengunduh {name} {version}
+	Nightly settings	Pengaturan Nightly
+	Build {id}	Build {id}
+	Custom	Kustom
+	Lock card order	Kunci urutan kartu
+	Unlock card order	Buka kunci urutan kartu
+	Back to top	Kembali ke atas
+	Installed with	Diinstal dengan
+	Pinned to {version}	Disematkan ke {version}
+	Location	Lokasi
+	Copy path	Salin jalur
+	Launch options	Opsi peluncuran
+	Keep running in the tray	Tetap berjalan di baki
+	When you close the window. Open or quit it from the tray icon.	Saat Anda menutup jendela. Buka atau keluar lewat ikon baki.
+	Open on the current desktop	Buka di desktop saat ini
+	Shows the window on the desktop you are using.	Menampilkan jendela di desktop yang Anda gunakan.
+	Opens ArtCraft Launcher when you sign in.	Membuka ArtCraft Launcher saat Anda masuk.
+	Start with Windows	Mulai dengan Windows
+	Start at login	Mulai saat login
+	Only show apps made by the Craft team.	Hanya tampilkan aplikasi dari tim Craft.
+	Open Discord	Buka Discord
+	The launcher follows your system language unless you pick one.	Launcher mengikuti bahasa sistem kecuali Anda memilih sendiri.
+	Automatic	Otomatis
+	Runtime & folders	Runtime & folder
+	Tray status	Status baki
+	Active	Aktif
+	On	Aktif
+	Off	Nonaktif
+	Install scope	Cakupan instalasi
+	Per user	Per pengguna
+	All users	Semua pengguna
+	Program folder	Folder program
+	Config & logs	Konfigurasi & log
+	Open config	Buka konfigurasi
+	Open logs	Buka log
+	Couldn't open the folder: {e}	Tidak dapat membuka folder: {e}
+	How often the launcher looks for new versions.	Seberapa sering launcher mencari versi baru.
+	Install updates automatically	Instal pembaruan secara otomatis
+	Downloads and installs app updates in the background.	Mengunduh dan menginstal pembaruan aplikasi di latar belakang.
+	Notify me when an update is ready	Beri tahu saya saat pembaruan siap
+	Shows a notification when an installed app has an update.	Menampilkan notifikasi saat aplikasi terpasang punya pembaruan.
+	Ask for permission once	Minta izin sekali
+	One prompt covers every app when you update them all.	Satu permintaan mencakup semua aplikasi saat Anda memperbarui semuanya.
+	Release channel	Saluran rilis
+	Beta gets features early and can replace your stable installation. Each app can override this.	Beta mendapat fitur lebih awal dan dapat mengganti instalasi stabil. Setiap aplikasi dapat menimpa ini.
+	Default channel	Saluran default
+	Check now	Periksa sekarang
+	Stay on the newest version, or keep one you choose.	Tetap di versi terbaru, atau simpan versi yang Anda pilih.
+	Version {version} is available	Versi {version} tersedia
+	Up to date · checked {ago}	Terbaru · diperiksa {ago}
+	Full release notes	Catatan rilis lengkap
+	Scales text only. Controls and icons stay the same size.	Hanya menskalakan teks. Kontrol dan ikon tetap ukurannya.
+	Sets app icon size on cards in Apps and Nightly.	Mengatur ukuran ikon aplikasi pada kartu di Aplikasi dan Nightly.
+	ArtCraft apps only · Community apps keep their own icons	Hanya aplikasi ArtCraft · Aplikasi komunitas mempertahankan ikonnya sendiri
+	Custom icon	Ikon kustom
+	Default icon	Ikon default
+	Change	Ubah
+	Reset	Reset
+	Live preview	Pratinjau langsung
+	Mode, Density, Text size and Icon size change this preview as you choose them. Text size scales text only; Icon size scales app icons.	Mode, Kepadatan, Ukuran teks, dan Ukuran ikon mengubah pratinjau ini saat Anda memilihnya. Ukuran teks hanya menskalakan teks; Ukuran ikon menskalakan ikon aplikasi.
+	Update app shortcuts	Perbarui pintasan aplikasi
+	Also update desktop and Start menu shortcut icons when you set a custom app icon	Juga perbarui ikon pintasan desktop dan menu Start saat Anda mengatur ikon aplikasi kustom
+	Also update the app's menu icon when you set a custom app icon	Juga perbarui ikon menu aplikasi saat Anda mengatur ikon aplikasi kustom
+	Shortcut updated	Pintasan diperbarui
+	Shortcut is shared by all users	Pintasan dibagikan semua pengguna
+	No shortcut to update	Tidak ada pintasan untuk diperbarui
+	Shortcut not updated	Pintasan tidak diperbarui
+	Measuring…	Mengukur…
+	{size} of paused and unfinished downloads. They are removed after 30 days.	{size} unduhan yang dijeda dan belum selesai. Dihapus setelah 30 hari.
+	Downloads cache	Cache unduhan
+	Clear cache	Bersihkan cache
+	Finish or cancel downloads before clearing the cache	Selesaikan atau batalkan unduhan sebelum membersihkan cache
+	Couldn't clear the cache: {e}	Tidak dapat membersihkan cache: {e}
+	Storage locations	Lokasi penyimpanan
+	Installed apps	Aplikasi terpasang
+	Installer cache	Cache penginstal
+	Downloads cache cleared	Cache unduhan dibersihkan
+	Space used by apps	Ruang yang dipakai aplikasi
+	{size} in total	{size} total
+	{count} installed	{count} terpasang
+	Disk & folders	Disk & folder
+	Disk	Disk
+	Drive {name}	Drive {name}
+	{size} free	{size} kosong
+	{used} used of {total}	{used} terpakai dari {total}
+	Open apps	Buka aplikasi
+	Open cache	Buka cache
+	Couldn't move the downloads: {e}	Tidak dapat memindahkan unduhan: {e}
+	Moving downloads…	Memindahkan unduhan…
+	Change moves the downloads there, into a folder of the launcher's own.	Ubah memindahkan unduhan ke sana, ke folder milik launcher.
+	Moving…	Memindahkan…
+	Installed for all users. Moving it needs the launcher's signed helper, which is not available yet.	Diinstal untuk semua pengguna. Memindahkannya memerlukan helper bertanda tangan launcher, yang belum tersedia.
+	The system's installer keeps this copy, so the launcher can't move it.	Penginstal sistem menyimpan salinan ini, jadi launcher tidak dapat memindahkannya.
+	Wait until this app's current job has finished.	Tunggu hingga pekerjaan aplikasi ini selesai.
+	Move {name}	Pindahkan {name}
+	Move	Pindahkan
+	Open {name}	Buka {name}
+	Agent apps	Aplikasi agen
+	MCP config preview	Pratinjau konfigurasi MCP
+	Snippet copied by Copy JSON	Cuplikan disalin lewat Salin JSON
+	No supported AI app was found on this computer.	Tidak ada aplikasi AI yang didukung di komputer ini.
+	The configuration shows here while the Craft gateway is installed.	Konfigurasi ditampilkan di sini saat gateway Craft terpasang.
+	Fonts download from their sources only when you install one. Every Craft app shares this setting.	Font diunduh dari sumbernya hanya saat Anda memasang satu. Setiap aplikasi Craft berbagi pengaturan ini.
+	Fonts you haven't installed show a preview from the font server.	Font yang belum dipasang menampilkan pratinjau dari server font.
+	Off: installing also copies fonts to your system's fonts folder, for all apps. Fonts already installed keep their own setting.	Nonaktif: memasang juga menyalin font ke folder font sistem, untuk semua aplikasi. Font yang sudah terpasang mempertahankan pengaturannya.
+	Keep fonts in Craft apps only	Simpan font hanya di aplikasi Craft
+	Couldn't change where new fonts go: {e}	Tidak dapat mengubah lokasi font baru: {e}
+	Empty uses the default server. Installs try it first.	Kosong memakai server default. Instalasi mencobanya dulu.
+	Default	Default
+	Shared fonts	Font bersama
+	This computer has no shared font folder.	Komputer ini tidak punya folder font bersama.
+	Shared folder	Folder bersama
+	Every Craft app reads its fonts from this folder.	Setiap aplikasi Craft membaca fontnya dari folder ini.
+	Open fonts folder	Buka folder font
+	Font sources	Sumber font
+	Built-in index	Indeks bawaan
+	Remove {source}	Hapus {source}
+	Not curated	Tidak dikurasi
+	Changed since added	Berubah sejak ditambahkan
+	The index at this address isn't the one first downloaded from it. Check the source before installing from it.	Indeks di alamat ini bukan yang pertama diunduh darinya. Periksa sumber sebelum memasang darinya.
+	Add a source	Tambah sumber
+	Index address	Alamat indeks
+	A source you add isn't reviewed: add only indexes you trust. Every font is still checked against its index before it is used.	Sumber yang Anda tambahkan tidak ditinjau: hanya tambahkan indeks yang Anda percayai. Setiap font tetap diperiksa terhadap indeksnya sebelum dipakai.
+	Downloading the sources…	Mengunduh sumber…
+	Update sources	Perbarui sumber
+	Allow downloads to update	Izinkan unduhan untuk memperbarui
+	Added. It downloads once downloads are allowed.	Ditambahkan. Diunduh setelah unduhan diizinkan.
+	The source couldn't be added: {error}	Sumber tidak dapat ditambahkan: {error}
+	The source couldn't be removed: {error}	Sumber tidak dapat dihapus: {error}
+	{families} across {sources}	{families} di {sources}
+	Update extensions automatically	Perbarui ekstensi secara otomatis
+	Coming later. The launcher does not install or update extensions yet.	Hadir nanti. Launcher belum memasang atau memperbarui ekstensi.
+	Extra plugin folder	Folder plugin tambahan
+	Coming later. The launcher does not load plugins from a folder yet.	Hadir nanti. Launcher belum memuat plugin dari folder.
+	Safety	Keamanan
+	Extensions from other makers	Ekstensi dari pembuat lain
+	Coming later, once review and signing are in place.	Hadir nanti, setelah peninjauan dan penandatanganan siap.
+	The launcher lists extensions from craft.ing. It does not install or track them yet.	Launcher menampilkan ekstensi dari craft.ing. Belum memasang atau melacaknya.
+	Network	Jaringan
+	Proxy	Proksi
+	System	Sistem
+	Uses the proxy environment variables, then the system proxy. Automatic configuration is not supported.	Memakai variabel lingkungan proksi, lalu proksi sistem. Konfigurasi otomatis tidak didukung.
+	Reset the launcher	Reset launcher
+	Reset…	Reset…
+	This cannot be undone.	Ini tidak dapat dibatalkan.
+	Puts every setting back to its default and clears the download cache. Installed apps and your files stay.	Mengembalikan setiap pengaturan ke default dan membersihkan cache unduhan. Aplikasi terpasang dan file Anda tetap ada.
+	Settings were reset.	Pengaturan telah direset.
+	Settings were reset. The download cache was not cleared: {e}	Pengaturan telah direset. Cache unduhan tidak dibersihkan: {e}
+	Diagnostics	Diagnostik
+	Platform	Platform
+	Unknown	Tidak diketahui
+	Before you reset, copy the settings file from the config folder.	Sebelum mereset, salin file pengaturan dari folder konfigurasi.
+	Copy diagnostics	Salin diagnostik
+	Diagnostics copied.	Diagnostik disalin.
+	Coming later. The launcher shows the connections saved for the Craft apps. It cannot add, change or test one yet.	Hadir nanti. Launcher menampilkan koneksi yang disimpan untuk aplikasi Craft. Belum dapat menambah, mengubah, atau mengujinya.
+	On this computer	Di komputer ini
+	Online	Online
+	Key saved	Kunci disimpan
+	Manage {name}	Kelola {name}
+	No AI connection is saved yet.	Belum ada koneksi AI yang disimpan.
+	Add connection	Tambah koneksi
+	Which app uses which	Aplikasi mana memakai yang mana
+	No app has chosen a connection of its own.	Tidak ada aplikasi yang memilih koneksinya sendiri.
+	Apps without a choice of their own use the default connection.	Aplikasi tanpa pilihan sendiri memakai koneksi default.
+	Credentials & routing	Kredensial & perutean
+	Saved keys	Kunci tersimpan
+	Local connections	Koneksi lokal
+	Feature flag	Feature flag
+	Flag key	Kunci flag
+	Hidden (off)	Tersembunyi (nonaktif)
+	This page shows only while the flag is on.	Halaman ini hanya tampil saat flag aktif.
+	Test all connections	Uji semua koneksi
+	All {count} installed apps. An app you install later is included.	Semua {count} aplikasi terpasang. Aplikasi yang Anda pasang nanti ikut disertakan.
+	{count} of {total} installed apps. New apps stay off until you turn them on.	{count} dari {total} aplikasi terpasang. Aplikasi baru tetap nonaktif sampai Anda mengaktifkannya.
+	Apps agents can use	Aplikasi yang dapat dipakai agen
+	Change app access	Ubah akses aplikasi
+	Changing this comes later.	Mengubah ini hadir nanti.
+	Choose which Craft apps AI agents can use.	Pilih aplikasi Craft mana yang dapat dipakai agen AI.
+	All installed apps	Semua aplikasi terpasang
+	Includes apps you install later.	Termasuk aplikasi yang Anda pasang nanti.
+	Only apps I choose	Hanya aplikasi yang saya pilih
+	New apps stay off until you turn them on.	Aplikasi baru tetap nonaktif sampai Anda mengaktifkannya.
+	Search installed apps	Cari aplikasi terpasang
+	No installed Craft app works with agents yet.	Belum ada aplikasi Craft terpasang yang bekerja dengan agen.
+	No app matches the search.	Tidak ada aplikasi yang cocok dengan pencarian.
+	{count} of {total} apps	{count} dari {total} aplikasi
+	MCP connections	Koneksi MCP
+	Allow MCP connections to Craft apps	Izinkan koneksi MCP ke aplikasi Craft
+	MCP clients	Klien MCP
+	Apps MCP clients can use	Aplikasi yang dapat dipakai klien MCP
+	Choose which Craft apps MCP clients can use.	Pilih aplikasi Craft mana yang dapat dipakai klien MCP.
+	No installed Craft app works with MCP yet.	Belum ada aplikasi Craft terpasang yang bekerja dengan MCP.
+	While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no MCP client can reach them, and the entries added here are removed.	Saat aktif, aplikasi AI yang memakai MCP, seperti Claude, Cursor, atau LM Studio, dapat bekerja dengan setiap aplikasi Craft terpasang lewat satu entri. Saat nonaktif, tidak ada klien MCP yang menjangkaunya, dan entri di sini dihapus.
+	Nightly builds are on	Build Nightly aktif
+	Nightly builds are off	Build Nightly nonaktif
+	Experimental apps with separate installations, settings and data.	Aplikasi eksperimental dengan instalasi, pengaturan, dan data terpisah.
+	Turning this off keeps installed Nightly copies and their data.	Menonaktifkan ini tetap menyimpan salinan Nightly terpasang dan datanya.
+	Turn off Nightly builds	Nonaktifkan build Nightly
+	Enable Nightly builds…	Aktifkan build Nightly…
+	Nightly apps don't take MCP connections yet.	Aplikasi Nightly belum menerima koneksi MCP.
+	Enable Nightly builds first. Stays off by default even when Nightly builds are enabled.	Aktifkan build Nightly dulu. Tetap nonaktif secara default meski build Nightly diaktifkan.
+	Allow MCP connections for Nightly apps	Izinkan koneksi MCP untuk aplikasi Nightly
+	Uses the Windows setting unless you set one.	Memakai pengaturan Windows kecuali Anda mengatur sendiri.
+	Clears settings and caches. Installed apps and your files stay.	Membersihkan pengaturan dan cache. Aplikasi terpasang dan file Anda tetap ada.
+	Diagnostics & backup	Diagnostik & cadangan
+	UI engine	Mesin UI
+	Config file	File konfigurasi
+	Before resetting	Sebelum mereset
+	Export a copy of app.ron or grab diagnostics before resetting launcher state.	Ekspor salinan app.ron atau ambil diagnostik sebelum mereset status launcher.
+	Export settings…	Ekspor pengaturan…
+	Settings exported.	Pengaturan diekspor.
+	Couldn't export the settings: {e}	Tidak dapat mengekspor pengaturan: {e}
+	Enable Nightly builds?	Aktifkan build Nightly?
+	Experimental builds may crash or lose unsaved work.	Build eksperimental dapat macet atau kehilangan pekerjaan yang belum disimpan.
+	Each Nightly installs alongside its Stable app, with separate settings and data.	Setiap Nightly dipasang di samping aplikasi Stabilnya, dengan pengaturan dan data terpisah.
+	Back up important files. Files saved in Nightly may not open in Stable.	Cadangkan file penting. File yang disimpan di Nightly mungkin tidak terbuka di Stabil.
+	Enabling discovery does not install any apps.	Mengaktifkan penemuan tidak memasang aplikasi apa pun.
+	Enable Nightly builds	Aktifkan build Nightly
+	API & Local Models	API & Model Lokal
+	A change applies the next time an AI app connects. One that is running keeps the apps it started with.	Perubahan berlaku saat aplikasi AI berikutnya terhubung. Yang sedang berjalan tetap memakai aplikasi saat dimulainya.
+	Windows removes this app, then installs it again in the folder you pick. That needs a connection.	Windows menghapus aplikasi ini, lalu memasangnya lagi di folder yang Anda pilih. Itu membutuhkan koneksi.
+	Works with app	Bekerja dengan aplikasi
+	Publisher (craft.ing)	Penerbit (craft.ing)
+	Official	Resmi
+	{count} matching on craft.ing	{count} yang cocok di craft.ing
+	List	Daftar
+	Font	Font
+	Styles & source	Gaya & sumber
+	Clear all	Hapus semua
+	{matched} of {total} fonts	{matched} dari {total} font
+	Shared AI models	Model AI bersama
+	Model files the Craft apps share. Change the folder in an app's AI settings.	File model yang dibagikan aplikasi Craft. Ubah foldernya di pengaturan AI aplikasi.
+	Open models	Buka model
