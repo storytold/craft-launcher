@@ -238,20 +238,31 @@ fn host_entry_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-/// Whether the menu entry `file` exists, in `dirs` or, from the sandbox, on the host.
+/// Whether a copy of the menu entry `file` that can be launched exists, in `dirs` or, from the
+/// sandbox, on the host. Which copy comes first doesn't matter here: with a bare `Hidden=true`
+/// file over an installed entry, `gio open` and KDE's `kioclient` still launch the app.
 #[cfg(target_os = "linux")]
 fn entry_installed(dirs: &[PathBuf], sandbox: bool, file: &str) -> bool {
     if file.contains('/') {
         return false;
     }
-    dirs.iter().any(|d| d.join(file).is_file())
+    dirs.iter().any(|d| std::fs::read(d.join(file)).is_ok_and(|bytes| !is_deletion_marker(&String::from_utf8_lossy(&bytes))))
         || (sandbox
             && host_entry_dirs().into_iter().any(|d| {
                 let path = d.join(file);
                 path.to_str().is_some_and(|p| {
-                    crate::process::capture("flatpak-spawn", &["--host", "test", "-f", p], std::time::Duration::from_secs(5)).is_some()
+                    crate::process::capture("flatpak-spawn", &["--host", "cat", "--", p], std::time::Duration::from_secs(5))
+                        .is_some_and(|text| !is_deletion_marker(&text))
                 })
             }))
+}
+
+/// A desktop entry that only deletes: `Hidden=true` and nothing to run.
+fn is_deletion_marker(entry: &str) -> bool {
+    let lines: Vec<String> = entry.lines().map(str::to_string).collect();
+    let Some((start, end)) = section(&lines, "[Desktop Entry]") else { return false };
+    let keys: Vec<(&str, &str)> = lines.iter().take(end).skip(start).filter_map(|l| key_value(l)).collect();
+    keys.contains(&("Hidden", "true")) && !keys.iter().any(|(k, _)| *k == "Exec")
 }
 
 /// The first `<id>.desktop` among `dirs` that lists file types, with them.
@@ -432,6 +443,26 @@ mod tests {
         let all = types(&["text/csv", "image/png", "image/gif", "text/plain"]);
         let kept = overridden(&higher, ID, &all, |id| id == "calc.desktop");
         assert_eq!(kept, [("text/csv".to_string(), Path::new("b"))]);
+    }
+
+    /// A bare `Hidden=true` file left after its app is gone doesn't count as an installed app:
+    /// `gio open` and KDE's `kioclient` skip it. One over another copy of the entry doesn't take
+    /// that copy away, as both still launch the app.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_lone_deletion_marker_is_not_an_installed_app() {
+        let root = tempfile::tempdir().unwrap();
+        let (user, system) = (root.path().join("user"), root.path().join("system"));
+        std::fs::create_dir_all(&user).unwrap();
+        std::fs::create_dir_all(&system).unwrap();
+        let dirs = [user.clone(), system.clone()];
+        std::fs::write(user.join("calc.desktop"), "[Desktop Entry]\nHidden=true\n").unwrap();
+        assert!(!entry_installed(&dirs, false, "calc.desktop"));
+        std::fs::write(system.join("calc.desktop"), "[Desktop Entry]\nExec=calc %F\n").unwrap();
+        assert!(entry_installed(&dirs, false, "calc.desktop"));
+        // An entry that can still be launched stays: `gio open` launches it despite `Hidden=true`.
+        std::fs::write(system.join("calc.desktop"), "[Desktop Entry]\nExec=calc %F\nHidden=true\n").unwrap();
+        assert!(entry_installed(&dirs, false, "calc.desktop"));
     }
 
     #[test]
