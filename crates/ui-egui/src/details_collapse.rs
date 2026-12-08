@@ -168,7 +168,7 @@ impl LauncherUi {
     fn wide_compact_bar(&mut self, ui: &mut Ui, entry: &AppEntry, t: &Tokens) {
         let status = entry.status(self.platform, self.caps.manage_apps);
         let area = ui.max_rect().shrink(16.0);
-        let row = Rect::from_min_size(area.min, vec2(area.width(), crate::theme::CONTROL_H));
+        let row = Rect::from_min_size(area.min, vec2(area.width(), crate::density::control_h(ui)));
         let mut left = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::left_to_right(egui::Align::Center)));
         left.spacing_mut().item_spacing.x = 10.0;
         if let Some(image) = crate::icons::app_image(left.ctx(), entry.app.id, true) {

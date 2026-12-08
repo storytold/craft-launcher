@@ -158,7 +158,7 @@ impl Extensions {
         use crate::table::{HEADER_H, ROW_H, SIDE};
 
         let side = f32::from(SIDE);
-        let row_h = ROW_H;
+        let row_h = crate::density::row_h(ui, ROW_H);
         crate::table::frame(ui, SIDE, |ui| {
             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
             let left = ui.cursor().left();
@@ -171,6 +171,9 @@ impl Extensions {
             let hosts_w = (inner * (174.0 / 1320.0)).max(118.0).round();
             let version_w = (inner * (174.0 / 1320.0)).max(118.0).round();
             let action_w = widgets::button_width(ui, tl!("View details"), 76.0).ceil();
+            // Where each row starts. A cell that is not clipped can make its row taller than
+            // `row_h`, so the dividers go where the rows are, not at steps of `row_h`.
+            let mut row_tops = Vec::with_capacity(listings.len());
             TableBuilder::new(ui)
                 .vscroll(false)
                 .striped(false)
@@ -194,6 +197,7 @@ impl Extensions {
                     for item in listings {
                         body.row(row_h, |mut row| {
                             row.col(|ui| {
+                                row_tops.push(ui.max_rect().top());
                                 thumbs.tile(ui, item, 32.0, t);
                                 ui.add_space(12.0);
                                 let name = egui::RichText::new(&item.name).strong().color(t.ink_strong);
@@ -225,7 +229,7 @@ impl Extensions {
                             });
                             row.col(|ui| {
                                 let full = format!("{} · {}", tl!("View details"), item.name);
-                                let size = egui::vec2(action_w, crate::theme::TABLE_CONTROL_H);
+                                let size = egui::vec2(action_w, crate::density::table_control_h(ui));
                                 if widgets::sized_button(ui, tl!("View details"), &full, widgets::Kind::TableAction, size).clicked() {
                                     *detail = Some((item.namespace.handle.clone(), item.path_slug.clone()));
                                 }
@@ -234,8 +238,8 @@ impl Extensions {
                     }
                 });
             // Drawn in the table's parent so the first cell cannot clip the rules.
-            for index in 1..listings.len() {
-                crate::table::rule(ui, edges, top + HEADER_H + index as f32 * row_h);
+            for row_top in row_tops.into_iter().skip(1) {
+                crate::table::rule(ui, edges, row_top);
             }
         });
     }

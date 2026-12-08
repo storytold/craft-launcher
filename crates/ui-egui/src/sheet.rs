@@ -105,7 +105,7 @@ pub(crate) fn quiet_scroll(ui: &mut Ui, t: &Tokens) -> egui::Visuals {
 /// A titled box: a hairline frame with a small caps heading, for one group of settings.
 pub(crate) fn panel(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
     let t = Tokens::get(ui.ctx());
-    crate::boxes::surface(&t).inner_margin(theme::BOX_MARGIN).show(ui, |ui| {
+    crate::boxes::surface(&t).inner_margin(crate::density::box_margin(ui)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         widgets::hud(ui, title, t.faint);
         ui.add_space(8.0);
