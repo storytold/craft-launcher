@@ -3593,13 +3593,17 @@ impl Backend for NativeBackend {
                 let Some(def) = CraftApp::by_id(&app) else {
                     return;
                 };
-                let result = match self.installed(&app) {
-                    Some(inst) => install::launch(def, &inst, &self.paths, &args),
-                    None => Err(format!("{} isn't installed", def.name)),
+                let Some(inst) = self.installed(&app) else {
+                    self.shared.emit(Event::Notice { app, result: Err(format!("{} isn't installed", def.name)) });
+                    return;
                 };
-                if let Err(e) = result {
-                    self.shared.emit(Event::JobFinished { app, result: Err(e) });
-                }
+                let shared = self.shared.clone();
+                let paths = self.paths.clone();
+                std::thread::spawn(move || {
+                    if let Err(error) = install::launch(def, &inst, &paths, &args) {
+                        shared.emit(Event::Notice { app, result: Err(error) });
+                    }
+                });
             }
             Command::Reveal { app } => {
                 if let Some(inst) = self.installed(&app) {
