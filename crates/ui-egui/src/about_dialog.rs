@@ -31,7 +31,7 @@ impl LauncherUi {
             |_| {},
         );
 
-        let footer_h = theme::CONTROL_H + 32.0;
+        let footer_h = 64.0;
         let tab_id = egui::Id::unique("launcher_about_tab");
         let mut tab = ui.data_mut(|d| d.get_temp::<AboutTab>(tab_id)).unwrap_or_default();
 
