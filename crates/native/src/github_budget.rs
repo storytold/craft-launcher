@@ -27,6 +27,7 @@ fn held_back(priority: Priority) -> i64 {
         Priority::NotInstalled => 4,
         Priority::NightlyTrack => 6,
         Priority::Discovery => 8,
+        Priority::Stats => 10,
     }
 }
 
@@ -92,16 +93,6 @@ impl GitHubBudget {
         let own_free = if expiring == 0 { now } else { state.asked.get(expiring - 1).map_or(now, |at| at + HOUR) };
         let network_free = network.filter(|(remaining, _)| remaining - NETWORK_RESERVE < needed).map_or(now, |(_, reset)| reset);
         Some(own_free.max(network_free))
-    }
-
-    /// When `priority` could have a request again if it cannot have one now: the same instant
-    /// [`take`](Self::take) would refuse with. It answers `None` when a request would go ahead.
-    /// The UI needs this to say when the launcher will ask GitHub again, without saving a wait as
-    /// if a server had asked for one.
-    pub(crate) fn next_free(&self, priority: Priority, now: i64) -> Option<i64> {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        state.asked.retain(|at| *at > now - HOUR && *at <= now);
-        self.wait(&state, priority, now)
     }
 
     /// Notes GitHub's own count from an answer's `X-RateLimit-Remaining` and `X-RateLimit-Reset`

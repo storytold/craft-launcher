@@ -187,8 +187,10 @@ gridcraft	Spreadsheets and data	Tabulky a data
 craft-anything	Find out how any software works, then craft your own	Zjistěte, jak funguje jakýkoli software, a vytvořte si vlastní
 solidcraft	Parametric 3D CAD	Parametrické 3D CAD
 mailcraft	Mail, calendar and contacts	Pošta, kalendář a kontakty
+notecraft	Notes, notebooks and canvas pages	Poznámky, poznámkové bloky a plátna
 cadcraft	Computer-aided design and drafting	Počítačem podporované navrhování a kreslení
 soundcraft	Recording, editing and mixing audio	Nahrávání, úpravy a mixování zvuku
+loopcraft	Pattern-based music workstation	Hudební pracovní stanice pro tvorbu pomocí patternů
 figcraft	Interface design and prototyping	Návrh rozhraní a prototypování
 month	Jan	1.
 month	Feb	2.
@@ -280,6 +282,7 @@ filter	Installed	Nainstalováno
 	Close (Esc)	Zavřít (Esc)
 	Features	Funkce
 	Latest release	Nejnovější verze
+	What's Changed	Co se změnilo
 	Version	Verze
 	Platforms	Platformy
 	Releases	Vydání
@@ -291,6 +294,7 @@ filter	Installed	Nainstalováno
 	Pictures couldn't be loaded. Reopen this page to try again.	Obrázky se nepodařilo načíst. Po opětovném otevření stránky se načtení zkusí znovu.
 	{name} details	Podrobnosti: {name}
 @plural	{n} app|{n} apps	{n} aplikace|{n} aplikace|{n} aplikací
+@plural	{count} download|{count} downloads	{count} stažení|{count} stažení|{count} stažení
 @plural	{n} min ago|{n} min ago	před {n} min|před {n} min|před {n} min
 @plural	{n} h ago|{n} h ago	před {n} h|před {n} h|před {n} h
 @plural	{n} day ago|{n} days ago	před {n} dnem|před {n} dny|před {n} dny
@@ -498,6 +502,8 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Could not check for developer builds.	Could not check for developer builds.
 	No developer builds are available yet.	No developer builds are available yet.
 	The developer channel is updated automatically every night with the latest code. It may have bugs, performance and stability issues, and unfinished work. Please use the stable channel for important work.	Kanál předběžných verzí se každou noc automaticky aktualizuje nejnovějším kódem. Může obsahovat chyby, problémy s výkonem a stabilitou i nedokončené funkce. Pro důležitou práci prosím používejte stabilní kanál.
+	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.
+	It may have bugs, performance and stability issues, and unfinished work.	It may have bugs, performance and stability issues, and unfinished work.
 
 # Approved consent Copy A: translated paragraphs. The translations predate the rename to Developer Builds
 # and are kept unchanged until storytold/craft-i18n updates their wording.
@@ -529,3 +535,377 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Go back	Go back
 	{app} {version} isn't published any more, so it couldn't be put back if going back fails.	{app} {version} isn't published any more, so it couldn't be put back if going back fails.
 	Going back to an older version of {app} isn't available for this kind of install yet.	Going back to an older version of {app} isn't available for this kind of install yet.
+@msg	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.
+
+# Developer Builds card and operation feedback
+	Available · {date}	Available · {date}
+	Available: {version}	Available: {version}
+	Build details	Build details
+	Build info is outdated.	Build info is outdated.
+	Check for updates.	Check for updates.
+	Couldn’t check {app} for updates: {reason}	Couldn’t check {app} for updates: {reason}
+	Couldn’t finish installing the {app} developer build: {reason}	Couldn’t finish installing the {app} developer build: {reason}
+	Couldn’t finish uninstalling the {app} developer build: {reason}	Couldn’t finish uninstalling the {app} developer build: {reason}
+	Couldn’t open the {app} developer build: {reason}	Couldn’t open the {app} developer build: {reason}
+	Couldn’t show the {app} developer build: {reason}	Couldn’t show the {app} developer build: {reason}
+	Couldn’t verify the latest build.	Couldn’t verify the latest build.
+	Installed · {date}	Installed · {date}
+	Installed: {version}	Installed: {version}
+	Last seen	Last seen
+	Last seen · {date}	Last seen · {date}
+	Last seen: {version}	Last seen: {version}
+	No verified build information.	No verified build information.
+	Not checked yet.	Not checked yet.
+	This build can’t be installed.	This build can’t be installed.
+	Update available · {date}	Update available · {date}
+	Wait for the next check.	Wait for the next check.
+	{app} developer build: {reason}	{app} developer build: {reason}
+	Check for updates to install.	Check for updates to install.
+	Show in folder	Show in folder
+	Check details	Check details
+	Couldn’t check for developer builds.	Couldn’t check for developer builds.
+	Developer builds need attention.	Developer builds need attention.
+	No developer builds available · checked {ago}	No developer builds available · checked {ago}
+	Some apps couldn’t be checked.	Some apps couldn’t be checked.
+	Some apps still need to be checked.	Some apps still need to be checked.
+	Try checking again.	Try checking again.
+	Nightly only	Pouze noční sestavení
+	Available in Developer Builds	Dostupné v Developer Builds
+stencilcraft	Vinyl, stencil and laser cut studio	Studio pro vinyl, šablony a laserové řezání
+	Icon size	Velikost ikon
+	Small	Malá
+	Medium	Střední
+	Large	Velká
+	All apps	Všechny aplikace
+	Extensions	Rozšíření
+	Filter extensions	Filtrovat rozšíření
+	No matching extensions	Žádná odpovídající rozšíření
+	Retry	Zkusit znovu
+	Connection lost	Spojení bylo přerušeno
+	Installed for the Craft apps only: the copy into the system font folder was refused	Nainstalováno pouze pro aplikace Craft: kopírování do systémové složky písem bylo odmítnuto
+	The font is no longer installed, so it was not shared	Písmo již není nainstalováno, proto nebylo sdíleno
+	Previous	Předchozí
+	Next	Další
+	General	Obecné
+	Storage	Úložiště
+	Overview	Přehled
+	Gallery	Gallery
+	Manage	Správa
+	Discover	Objevovat
+	View	Zobrazení
+	All fonts	Všechna písma
+	Favourites	Oblíbené
+	Filters	Filtry
+	Search fonts	Hledat písma
+	Preview	Náhled
+	Make every pixel yours	Tvořte každý pixel po svém
+	Variable fonts	Variabilní písma
+	No fonts found	Žádná písma nenalezena
+	Description	Popis
+	Publisher	Vydavatel
+	Actions	Akce
+	Search apps, fonts, extensions	Hledat aplikace, písma a rozšíření
+	About this app	O této aplikaci
+	Installation	Instalace
+	Top rated	Nejlépe hodnocené
+	Browse by Craft app	Procházet podle aplikace Craft
+	New on craft.ing	Novinky na craft.ing
+	Theme	Motiv
+	Density	Hustota
+	Compact	Kompaktní
+	Comfortable	Pohodlná
+	Text size	Velikost textu
+	Unread	Nepřečtené
+	Mark all read	Označit vše jako přečtené
+	View announcement	Zobrazit oznámení
+	Add a community app	Přidat komunitní aplikaci
+	Browse community projects on craft.ing.	Procházejte komunitní projekty na craft.ing.
+	Open Extensions	Otevřít rozšíření
+	Custom app icons	Vlastní ikony aplikací
+	Change icon	Změnit ikonu
+	Set icon	Nastavit ikonu
+	Reset icon	Obnovit ikonu
+	{count} downloads · {size}	Počet stažení: {count} · {size}
+	All categories	Všechny kategorie
+	Close matches for “{query}”	Podobné výsledky pro „{query}“
+	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Pohyb   Enter Otevřít   Esc Zavřít
+	Works with	Works with
+	Mode	Mode
+	Themes and presets	Themes and presets
+	Show less	Show less
+	View all	View all
+	Update all	Aktualizovat vše
+	Sort available: {order}	Sort available: {order}
+	No stable release	No stable release
+	Featured	Featured
+	Follow the system or choose a mode.	Follow the system or choose a mode.
+	Launcher color palette.	Launcher color palette.
+	Comfortable gives controls more room.	Comfortable gives controls more room.
+	Scales interface text.	Scales interface text.
+	Sets the app icon size on catalog cards.	Sets the app icon size on catalog cards.
+	{count} styles	{count} styles
+	View details	View details
+	Catalog source	Catalog source
+	App access	App access
+	Reset filters	Reset filters
+	Script	Script
+	Any script	Any script
+	Any language	Any language
+	Source	Source
+	All sources	All sources
+	Catalog order	Catalog order
+	Styles	Styles
+	Category	Category
+	All types	All types
+	{count} extensions	{count} extensions
+	By {name}	Od {name}
+	Current Version	Nainstalovaná verze
+	Available Version	Available Version
+	Search apps, fonts	Search apps, fonts
+	AI connections	AI connections
+	AI provider connections are not configurable in this build yet.	AI provider connections are not configurable in this build yet.
+	Release	Release
+	App size	App size
+	Beta	Beta
+	Support	Support
+	Source code	Source code
+	App website	App website
+	Release history	Release history
+	What's new in {version}	What's new in {version}
+	Released {date} · {channel}	Released {date} · {channel}
+	Installing {version} keeps it pinned.	Installing {version} keeps it pinned.
+	Files saved by a newer version may not open in an older one.	Files saved by a newer version may not open in an older one.
+	Pause	Pause
+	Downloading {name} {version}	Downloading {name} {version}
+	Nightly settings	Nastavení nočních sestavení
+	Build {id}	Sestavení {id}
+	Custom	Custom
+	Lock card order	Lock card order
+	Unlock card order	Unlock card order
+	Back to top	Back to top
+	Installed with	Installed with
+	Pinned to {version}	Pinned to {version}
+	Location	Location
+	Copy path	Copy path
+	Launch options	Launch options
+	Keep running in the tray	Keep running in the tray
+	When you close the window. Open or quit it from the tray icon.	When you close the window. Open or quit it from the tray icon.
+	Open on the current desktop	Open on the current desktop
+	Shows the window on the desktop you are using.	Shows the window on the desktop you are using.
+	Opens ArtCraft Launcher when you sign in.	Opens ArtCraft Launcher when you sign in.
+	Start with Windows	Start with Windows
+	Start at login	Start at login
+	Only show apps made by the Craft team.	Only show apps made by the Craft team.
+	Open Discord	Open Discord
+	The launcher follows your system language unless you pick one.	The launcher follows your system language unless you pick one.
+	Automatic	Automatic
+	Runtime & folders	Runtime & folders
+	Tray status	Tray status
+	Active	Active
+	On	On
+	Off	Off
+	Install scope	Install scope
+	Per user	Per user
+	All users	All users
+	Program folder	Program folder
+	Config & logs	Config & logs
+	Open config	Open config
+	Open logs	Open logs
+	Couldn't open the folder: {e}	Couldn't open the folder: {e}
+	How often the launcher looks for new versions.	How often the launcher looks for new versions.
+	Install updates automatically	Install updates automatically
+	Downloads and installs app updates in the background.	Downloads and installs app updates in the background.
+	Notify me when an update is ready	Notify me when an update is ready
+	Shows a notification when an installed app has an update.	Shows a notification when an installed app has an update.
+	Ask for permission once	Ask for permission once
+	One prompt covers every app when you update them all.	One prompt covers every app when you update them all.
+	Release channel	Release channel
+	Beta gets features early and can replace your stable installation. Each app can override this.	Beta gets features early and can replace your stable installation. Each app can override this.
+	Default channel	Default channel
+	Check now	Check now
+	Stay on the newest version, or keep one you choose.	Stay on the newest version, or keep one you choose.
+	Version {version} is available	Version {version} is available
+	Up to date · checked {ago}	Up to date · checked {ago}
+	Full release notes	Full release notes
+	Scales text only. Controls and icons stay the same size.	Scales text only. Controls and icons stay the same size.
+	Sets app icon size on cards in Apps and Nightly.	Sets app icon size on cards in Apps and Nightly.
+	ArtCraft apps only · Community apps keep their own icons	ArtCraft apps only · Community apps keep their own icons
+	Custom icon	Custom icon
+	Default icon	Default icon
+	Change	Change
+	Reset	Reset
+	Live preview	Live preview
+	Mode, Density, Text size and Icon size change this preview as you choose them. Text size scales text only; Icon size scales app icons.	Mode, Density, Text size and Icon size change this preview as you choose them. Text size scales text only; Icon size scales app icons.
+	Update app shortcuts	Update app shortcuts
+	Also update desktop and Start menu shortcut icons when you set a custom app icon	Also update desktop and Start menu shortcut icons when you set a custom app icon
+	Also update the app's menu icon when you set a custom app icon	Also update the app's menu icon when you set a custom app icon
+	Shortcut updated	Shortcut updated
+	Shortcut is shared by all users	Shortcut is shared by all users
+	No shortcut to update	No shortcut to update
+	Shortcut not updated	Shortcut not updated
+	Measuring…	Measuring…
+	{size} of paused and unfinished downloads. They are removed after 30 days.	{size} of paused and unfinished downloads. They are removed after 30 days.
+	Downloads cache	Downloads cache
+	Clear cache	Clear cache
+	Finish or cancel downloads before clearing the cache	Finish or cancel downloads before clearing the cache
+	Couldn't clear the cache: {e}	Couldn't clear the cache: {e}
+	Storage locations	Storage locations
+	Installed apps	Installed apps
+	Installer cache	Installer cache
+	Downloads cache cleared	Downloads cache cleared
+	Space used by apps	Space used by apps
+	{size} in total	{size} in total
+	{count} installed	{count} installed
+	Disk & folders	Disk & folders
+	Disk	Disk
+	Drive {name}	Drive {name}
+	{size} free	{size} free
+	{used} used of {total}	{used} used of {total}
+	Open apps	Open apps
+	Open cache	Open cache
+	Couldn't move the downloads: {e}	Couldn't move the downloads: {e}
+	Moving downloads…	Moving downloads…
+	Change moves the downloads there, into a folder of the launcher's own.	Change moves the downloads there, into a folder of the launcher's own.
+	Moving…	Moving…
+	Installed for all users. Moving it needs the launcher's signed helper, which is not available yet.	Installed for all users. Moving it needs the launcher's signed helper, which is not available yet.
+	The system's installer keeps this copy, so the launcher can't move it.	The system's installer keeps this copy, so the launcher can't move it.
+	Wait until this app's current job has finished.	Wait until this app's current job has finished.
+	Move {name}	Move {name}
+	Move	Move
+	Open {name}	Open {name}
+	Agent apps	Agent apps
+	MCP config preview	MCP config preview
+	Snippet copied by Copy JSON	Snippet copied by Copy JSON
+	No supported AI app was found on this computer.	No supported AI app was found on this computer.
+	The configuration shows here while the Craft gateway is installed.	The configuration shows here while the Craft gateway is installed.
+	Fonts download from their sources only when you install one. Every Craft app shares this setting.	Fonts download from their sources only when you install one. Every Craft app shares this setting.
+	Fonts you haven't installed show a preview from the font server.	Fonts you haven't installed show a preview from the font server.
+	Off: installing also copies fonts to your system's fonts folder, for all apps. Fonts already installed keep their own setting.	Off: installing also copies fonts to your system's fonts folder, for all apps. Fonts already installed keep their own setting.
+	Keep fonts in Craft apps only	Keep fonts in Craft apps only
+	Couldn't change where new fonts go: {e}	Couldn't change where new fonts go: {e}
+	Empty uses the default server. Installs try it first.	Empty uses the default server. Installs try it first.
+	Default	Default
+	Shared fonts	Shared fonts
+	This computer has no shared font folder.	This computer has no shared font folder.
+	Shared folder	Shared folder
+	Every Craft app reads its fonts from this folder.	Every Craft app reads its fonts from this folder.
+	Open fonts folder	Open fonts folder
+	Font sources	Font sources
+	Built-in index	Built-in index
+	Remove {source}	Remove {source}
+	Not curated	Not curated
+	Changed since added	Changed since added
+	The index at this address isn't the one first downloaded from it. Check the source before installing from it.	The index at this address isn't the one first downloaded from it. Check the source before installing from it.
+	Add a source	Add a source
+	Index address	Index address
+	A source you add isn't reviewed: add only indexes you trust. Every font is still checked against its index before it is used.	A source you add isn't reviewed: add only indexes you trust. Every font is still checked against its index before it is used.
+	Downloading the sources…	Downloading the sources…
+	Update sources	Update sources
+	Allow downloads to update	Allow downloads to update
+	Added. It downloads once downloads are allowed.	Added. It downloads once downloads are allowed.
+	The source couldn't be added: {error}	The source couldn't be added: {error}
+	The source couldn't be removed: {error}	The source couldn't be removed: {error}
+	{families} across {sources}	{families} across {sources}
+	Update extensions automatically	Update extensions automatically
+	Coming later. The launcher does not install or update extensions yet.	Coming later. The launcher does not install or update extensions yet.
+	Extra plugin folder	Extra plugin folder
+	Coming later. The launcher does not load plugins from a folder yet.	Coming later. The launcher does not load plugins from a folder yet.
+	Safety	Safety
+	Extensions from other makers	Extensions from other makers
+	Coming later, once review and signing are in place.	Coming later, once review and signing are in place.
+	The launcher lists extensions from craft.ing. It does not install or track them yet.	The launcher lists extensions from craft.ing. It does not install or track them yet.
+	Network	Network
+	Proxy	Proxy
+	System	System
+	Uses the proxy environment variables, then the system proxy. Automatic configuration is not supported.	Uses the proxy environment variables, then the system proxy. Automatic configuration is not supported.
+	Reset the launcher	Reset the launcher
+	Reset…	Reset…
+	This cannot be undone.	This cannot be undone.
+	Puts every setting back to its default and clears the download cache. Installed apps and your files stay.	Puts every setting back to its default and clears the download cache. Installed apps and your files stay.
+	Settings were reset.	Settings were reset.
+	Settings were reset. The download cache was not cleared: {e}	Settings were reset. The download cache was not cleared: {e}
+	Diagnostics	Diagnostics
+	Platform	Platform
+	Unknown	Unknown
+	Before you reset, copy the settings file from the config folder.	Before you reset, copy the settings file from the config folder.
+	Copy diagnostics	Copy diagnostics
+	Diagnostics copied.	Diagnostics copied.
+	Coming later. The launcher shows the connections saved for the Craft apps. It cannot add, change or test one yet.	Coming later. The launcher shows the connections saved for the Craft apps. It cannot add, change or test one yet.
+	On this computer	On this computer
+	Online	Online
+	Key saved	Key saved
+	Manage {name}	Manage {name}
+	No AI connection is saved yet.	No AI connection is saved yet.
+	Add connection	Add connection
+	Which app uses which	Which app uses which
+	No app has chosen a connection of its own.	No app has chosen a connection of its own.
+	Apps without a choice of their own use the default connection.	Apps without a choice of their own use the default connection.
+	Credentials & routing	Credentials & routing
+	Saved keys	Saved keys
+	Local connections	Local connections
+	Feature flag	Feature flag
+	Flag key	Flag key
+	Hidden (off)	Hidden (off)
+	This page shows only while the flag is on.	This page shows only while the flag is on.
+	Test all connections	Test all connections
+	All {count} installed apps. An app you install later is included.	All {count} installed apps. An app you install later is included.
+	{count} of {total} installed apps. New apps stay off until you turn them on.	{count} of {total} installed apps. New apps stay off until you turn them on.
+	Apps agents can use	Apps agents can use
+	Change app access	Change app access
+	Changing this comes later.	Changing this comes later.
+	Choose which Craft apps AI agents can use.	Choose which Craft apps AI agents can use.
+	All installed apps	All installed apps
+	Includes apps you install later.	Includes apps you install later.
+	Only apps I choose	Only apps I choose
+	New apps stay off until you turn them on.	New apps stay off until you turn them on.
+	Search installed apps	Search installed apps
+	No installed Craft app works with agents yet.	No installed Craft app works with agents yet.
+	No app matches the search.	No app matches the search.
+	{count} of {total} apps	{count} of {total} apps
+	MCP connections	MCP connections
+	Allow MCP connections to Craft apps	Allow MCP connections to Craft apps
+	MCP clients	MCP clients
+	Apps MCP clients can use	Apps MCP clients can use
+	Choose which Craft apps MCP clients can use.	Choose which Craft apps MCP clients can use.
+	No installed Craft app works with MCP yet.	No installed Craft app works with MCP yet.
+	While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no MCP client can reach them, and the entries added here are removed.	While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no MCP client can reach them, and the entries added here are removed.
+	Nightly builds are on	Nightly builds are on
+	Nightly builds are off	Nightly builds are off
+	Experimental apps with separate installations, settings and data.	Experimental apps with separate installations, settings and data.
+	Turning this off keeps installed Nightly copies and their data.	Turning this off keeps installed Nightly copies and their data.
+	Turn off Nightly builds	Turn off Nightly builds
+	Enable Nightly builds…	Enable Nightly builds…
+	Nightly apps don't take MCP connections yet.	Nightly apps don't take MCP connections yet.
+	Enable Nightly builds first. Stays off by default even when Nightly builds are enabled.	Enable Nightly builds first. Stays off by default even when Nightly builds are enabled.
+	Allow MCP connections for Nightly apps	Allow MCP connections for Nightly apps
+	Uses the Windows setting unless you set one.	Uses the Windows setting unless you set one.
+	Clears settings and caches. Installed apps and your files stay.	Clears settings and caches. Installed apps and your files stay.
+	Diagnostics & backup	Diagnostics & backup
+	UI engine	UI engine
+	Config file	Config file
+	Before resetting	Before resetting
+	Export a copy of app.ron or grab diagnostics before resetting launcher state.	Export a copy of app.ron or grab diagnostics before resetting launcher state.
+	Export settings…	Export settings…
+	Settings exported.	Settings exported.
+	Couldn't export the settings: {e}	Couldn't export the settings: {e}
+	Enable Nightly builds?	Enable Nightly builds?
+	Experimental builds may crash or lose unsaved work.	Experimental builds may crash or lose unsaved work.
+	Each Nightly installs alongside its Stable app, with separate settings and data.	Each Nightly installs alongside its Stable app, with separate settings and data.
+	Back up important files. Files saved in Nightly may not open in Stable.	Back up important files. Files saved in Nightly may not open in Stable.
+	Enabling discovery does not install any apps.	Enabling discovery does not install any apps.
+	Enable Nightly builds	Enable Nightly builds
+	API & Local Models	API & Local Models
+	A change applies the next time an AI app connects. One that is running keeps the apps it started with.	A change applies the next time an AI app connects. One that is running keeps the apps it started with.
+	Windows removes this app, then installs it again in the folder you pick. That needs a connection.	Windows removes this app, then installs it again in the folder you pick. That needs a connection.
+	Works with app	Works with app
+	Publisher (craft.ing)	Publisher (craft.ing)
+	Official	Official
+	{count} matching on craft.ing	{count} matching on craft.ing
+	List	List
+	Font	Font
+	Styles & source	Styles & source
+	Clear all	Clear all
+	{matched} of {total} fonts	{matched} of {total} fonts
+	Shared AI models	Shared AI models
+	Model files the Craft apps share. Change the folder in an app's AI settings.	Model files the Craft apps share. Change the folder in an app's AI settings.
+	Open models	Open models

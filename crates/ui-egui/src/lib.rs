@@ -17,15 +17,32 @@ macro_rules! tl {
 }
 
 mod app;
+mod back_to_top;
 mod bar;
 mod bell;
+mod boxes;
+mod buttons;
+mod card_order;
 mod card_parts;
+mod catalog_layout;
+mod catalog_sort;
 #[cfg(not(target_arch = "wasm32"))]
 mod cjk_font;
 mod details;
+mod details_collapse;
+mod details_gallery;
+mod details_hero;
+mod details_manage;
+mod details_wide;
 mod dialogs;
+mod extensions;
+mod filter_panel;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod font_grid;
 #[cfg(not(target_arch = "wasm32"))]
 mod fonts;
+#[cfg(not(target_arch = "wasm32"))]
+pub use fonts::font_store_folder;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod framework;
 pub mod i18n;
@@ -35,18 +52,40 @@ mod local_time;
 pub mod model;
 mod motion;
 mod nightly;
+mod nightly_sort;
 mod notes;
+mod notes_inline;
+mod page_parts;
+pub mod perf;
 pub mod settings;
+mod settings_advanced;
+mod settings_agents;
+mod settings_agents_access;
+mod settings_ai_connections;
+mod settings_appearance;
 mod settings_dialog;
+mod settings_extensions;
+#[cfg(not(target_arch = "wasm32"))]
+mod settings_fonts;
+mod settings_general;
+mod settings_storage;
+mod settings_updates;
 mod sheet;
+mod table;
 pub mod theme;
+mod toggle;
+mod version_menu;
+mod version_preview;
 mod versions;
 mod views;
 mod widgets;
 
-pub use app::{Host, LauncherUi, Page, TitleBar};
+pub use app::{Drawn, Host, LauncherUi, Page, TitleBar};
 pub use i18n::{
     Lang, LangInfo, current, detect_system_lang_in_background, fmt, has, lang_from_tag, message, msg, set_current, set_system_locales, system_lang,
     t, t_id, tn, tr, tr_ctx, tr_id, trn,
 };
 pub use settings::{FontSettings, Settings};
+pub use settings_appearance::ShortcutIcon;
+pub use settings_general::{Runtime, RuntimeFolder};
+pub use settings_storage::{Disk, MoveSupport, Storage, StorageFolder};

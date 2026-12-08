@@ -1,0 +1,489 @@
+//! The desktop font library, as a grid of specimen cards (`cards`) or the framed list (`list`). Both views
+//! share the filters, the preview settings and the verified font store.
+use craft_font_store::preview::{Instance, PreviewKey, Previews, Subset};
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Arc, mpsc};
+
+use craft_font_manager::Catalog;
+use craft_font_manager::index::Index;
+use craft_font_manager::store::Installer;
+use egui::{FontFamily, Ui};
+use serde::Deserialize;
+
+use crate::settings::FontSettings;
+
+mod cards;
+mod controls;
+mod list;
+mod scroll;
+use controls::font_preview_bar;
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryFamily {
+    pub family: String,
+    #[serde(skip)]
+    source_id: String,
+    pub category: String,
+    pub styles_count: usize,
+    pub variable: bool,
+    pub source: String,
+    #[serde(default)]
+    script: String,
+    #[serde(default)]
+    pub installed: bool,
+    #[serde(default)]
+    pub favourite: bool,
+}
+
+/// Records the family's "available to all apps" choice and copies it into the OS user font
+/// folder when that is the choice, as an install from the Fonts panel does.
+/// `files` is the family's folder in the store, which tells it from a family of the same name
+/// installed from another source.
+/// Returns `false` when the copy was refused, which leaves the family installed for the Craft apps only.
+fn share(installer: &dyn Installer, family: &str, files: &[std::path::PathBuf]) -> Result<bool, String> {
+    if !installer.available_to_all_supported() {
+        return Ok(true);
+    }
+    let share = installer.shares(family, files);
+    installer.set_available_to_all_choice(family, files, share).map_err(|e| e.to_string())?;
+    if share && let craft_font_manager::store::MadeAvailable::Refused(_) = installer.make_available(family, files).map_err(|e| e.to_string())? {
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+/// How an install from the grid ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Installed {
+    /// Installed, and shared as the family's "available to all apps" choice asks.
+    Done,
+    /// Installed for the Craft apps only: the copy into the OS user font folder was refused.
+    CopyRefused,
+    /// The store no longer lists the family's folder after the install, so nothing was shared.
+    Gone,
+}
+
+/// The folders among the store's installed `families` that hold the index family whose folder
+/// in the store is `dir`. A folder of another source can end in the same path (`<source>/abel`
+/// beside google/fonts' `abel`); the store root is the shallowest folder holding `dir`, so only
+/// the matches at that depth are kept.
+fn store_folder(families: Vec<(String, Vec<std::path::PathBuf>)>, dir: &str) -> Vec<std::path::PathBuf> {
+    let matches: Vec<_> = families.into_iter().flat_map(|(_, folders)| folders).filter(|folder| folder.ends_with(dir)).collect();
+    let depth = matches.iter().map(|folder| folder.components().count()).min();
+    matches.into_iter().filter(|folder| Some(folder.components().count()) == depth).collect()
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Section {
+    #[default]
+    All,
+    Installed,
+    Favourites,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum FontOrder {
+    #[default]
+    Catalog,
+    Name,
+    Styles,
+}
+
+#[derive(Default)]
+pub(crate) struct FontGrid {
+    families: Vec<LibraryFamily>,
+    index: Option<Arc<Index>>,
+    initialized: bool,
+    fixture: bool,
+    pub(crate) specimens: HashMap<String, &'static [u8]>,
+    category: String,
+    installed_generation: Option<u64>,
+    registered_bytes: usize,
+    requested: BTreeSet<String>,
+    previews: Option<Previews>,
+    pending_previews: HashMap<PreviewKey, String>,
+    preview_available: bool,
+    check_preview_after: f64,
+    /// The download consent as the Fonts tab last read it (it rereads every few seconds). The
+    /// Install buttons ask this, not the store, whose answer is a file read; a click asks the store.
+    pub(crate) downloads_allowed: bool,
+    /// A click found the store refusing downloads while `downloads_allowed` still said yes
+    /// (another Craft app turned them off since the last read). The Fonts tab takes this and
+    /// reads the consent again at once, so the buttons and the note follow on the next frame.
+    pub(crate) consent_refused: bool,
+    section: Section,
+    pub query: String,
+    script: String,
+    language: String,
+    source: String,
+    sort: FontOrder,
+    variable_only: bool,
+    /// The framed List view instead of the card grid.
+    pub list: bool,
+    /// The family being installed, and the install's result.
+    job: Option<(String, mpsc::Receiver<Result<Installed, String>>)>,
+    message: Option<String>,
+    /// The families that pass the filters, in the chosen order, as indexes into `families`. The
+    /// toolbar works it out each frame (it shows the count) and the body draws from it.
+    shown: Vec<usize>,
+}
+
+/// The grid keeps its own sentence, but the table's explicit alphabet and numeral presets
+/// apply here too whenever the user has not supplied a custom sample.
+fn preset_sample(preset: &str) -> &'static str {
+    match preset {
+        "alphabet" => "ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz",
+        "numerals" => "0123456789 & ? ! @ # % ( ) [ ] { } $ € £ ¥",
+        _ => tl!("Make every pixel yours"),
+    }
+}
+
+impl FontGrid {
+    pub fn fixture(&mut self, families: Vec<LibraryFamily>) {
+        self.families = families;
+        self.initialized = true;
+        self.fixture = true;
+    }
+
+    /// Reads the font indexes again on the next frame the page shows: the user's sources changed.
+    pub(crate) fn reload_index(&mut self) {
+        if !self.fixture {
+            self.initialized = false;
+            self.installed_generation = None;
+        }
+    }
+
+    fn refresh(&mut self, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>) {
+        if self.fixture {
+            return;
+        }
+        if !self.initialized {
+            self.initialized = true;
+            crate::perf::span("fonts.scan", || catalog.scan_in_background());
+            match crate::perf::span("fonts.indexes", || store.indexes()) {
+                Ok(index) => {
+                    self.families = index
+                        .families()
+                        .iter()
+                        .map(|f| LibraryFamily {
+                            family: f.family.clone(),
+                            source_id: f.source.clone(),
+                            script: String::new(),
+                            category: f.categories.first().map(|s| s.replace('_', " ").to_lowercase()).unwrap_or_default(),
+                            styles_count: f.files.len(),
+                            variable: f.files.iter().any(|file| !file.axes.is_empty()),
+                            source: craft_font_manager::index::source_label(&index, f).0.to_owned(),
+                            installed: false,
+                            favourite: false,
+                        })
+                        .collect();
+                    self.index = Some(Arc::new(index));
+                }
+                Err(error) => self.message = Some(error.to_string()),
+            }
+        }
+        let generation = crate::perf::span("fonts.generation", || catalog.generation());
+        if self.installed_generation == Some(generation) {
+            return;
+        }
+        self.installed_generation = Some(generation);
+        let faces = crate::perf::span("fonts.faces", || catalog.faces());
+        let installed = crate::perf::span("fonts.group", || craft_font_manager::installed::group(&faces));
+        let names: BTreeSet<_> = installed.iter().map(|f| f.name.as_str()).collect();
+        let mut known = BTreeSet::new();
+        self.families.retain(|f| self.index.as_ref().is_some_and(|index| index.family(&f.family).is_some()));
+        for f in &mut self.families {
+            f.installed = names.contains(f.family.as_str());
+            known.insert(f.family.clone());
+        }
+        for f in installed {
+            if known.insert(f.name.clone()) {
+                self.families.push(LibraryFamily {
+                    family: f.name,
+                    source_id: String::new(),
+                    script: String::new(),
+                    source: tl!("Installed").to_owned(),
+                    category: String::new(),
+                    styles_count: f.faces.len(),
+                    variable: false,
+                    installed: true,
+                    favourite: false,
+                });
+            }
+        }
+    }
+
+    pub(crate) fn search(&mut self, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>, query: &str) -> Vec<(String, String)> {
+        self.refresh(catalog, store);
+        let mut hits: Vec<_> = self
+            .families
+            .iter()
+            .filter_map(|f| {
+                let rank = crate::views::search_rank(&f.family, query)?;
+                Some((std::cmp::Reverse(rank), f.family.clone(), f.category.clone()))
+            })
+            .collect();
+        hits.sort_unstable();
+        hits.truncate(3);
+        hits.into_iter().map(|(_, family, category)| (family, category)).collect()
+    }
+
+    fn typeface(&mut self, ui: &Ui, catalog: &Arc<Catalog>, item: &LibraryFamily) -> FontFamily {
+        let key = format!("library-preview/{}", item.family);
+        let family = FontFamily::Name(key.clone().into());
+        if ui.ctx().fonts(|fonts| fonts.definitions().families.contains_key(&family)) {
+            return family;
+        }
+        if let Some(bytes) = self.specimens.get(&item.family).copied() {
+            self.register(ui, &key, bytes.to_vec(), 0);
+            return FontFamily::Proportional;
+        }
+        if self.registered_bytes >= 16 * 1024 * 1024 || self.requested.contains(&key) {
+            return FontFamily::Proportional;
+        }
+        if item.installed {
+            self.requested.insert(key.clone());
+            let faces = catalog.load_family(&item.family);
+            if let Some(face) = faces.first()
+                && face.data.bytes.len() <= 4 * 1024 * 1024
+            {
+                self.register(ui, &key, face.data.bytes.to_vec(), face.data.index);
+            }
+        } else if self.preview_available
+            && let Some(pool) = &self.previews
+            && let Some(f) = self.index.as_ref().and_then(|i| i.family_from(&item.source_id, &item.family))
+            && f.is_curated()
+            && let Some(file) = f.files.iter().min_by_key(|file| file.weight.abs_diff(400))
+            && let Some(preview) = PreviewKey::new(&file.sha256, Instance::List, Subset::Ascii)
+        {
+            self.requested.insert(key.clone());
+            self.pending_previews.insert(preview.clone(), key);
+            pool.request(preview, 0);
+        }
+        FontFamily::Proportional
+    }
+
+    fn register(&mut self, ui: &Ui, key: &str, bytes: Vec<u8>, index: u32) {
+        use egui::epaint::text::{FontInsert, FontPriority, InsertFontFamily};
+        if self.registered_bytes.saturating_add(bytes.len()) > 16 * 1024 * 1024 {
+            return;
+        }
+        self.registered_bytes += bytes.len();
+        let mut data = egui::FontData::from_owned(bytes);
+        data.index = index;
+        ui.ctx().add_font(FontInsert::new(
+            key,
+            data,
+            vec![InsertFontFamily { family: FontFamily::Name(key.into()), priority: FontPriority::Highest }],
+        ));
+    }
+
+    fn poll_previews(&mut self, ui: &Ui, store: &Arc<dyn Installer>) {
+        if self.fixture {
+            return;
+        }
+        let pool = self.previews.get_or_insert_with(|| {
+            let ctx = ui.ctx().clone();
+            Previews::new(Arc::clone(store) as Arc<dyn craft_font_store::PreviewStore>).on_ready(move || ctx.request_repaint())
+        });
+        let now = ui.input(|i| i.time);
+        if now >= self.check_preview_after {
+            self.preview_available = pool.available();
+            self.check_preview_after = now + 3.0;
+        }
+        for result in pool.poll() {
+            if let Some(name) = self.pending_previews.remove(&result.key)
+                && let Ok(bytes) = result.font
+            {
+                self.register(ui, &name, bytes, 0);
+            }
+        }
+    }
+
+    fn start(&mut self, item: &LibraryFamily, store: &Arc<dyn Installer>, ctx: &egui::Context) {
+        let Some(index) = self.index.clone() else {
+            return;
+        };
+        if !store.downloads_allowed() {
+            self.consent_refused = true;
+            ctx.request_repaint();
+            return;
+        }
+        let name = item.family.clone();
+        let label = name.clone();
+        let source = item.source_id.clone();
+        let installer = Arc::clone(store);
+        let ctx = ctx.clone();
+        let (tx, rx) = mpsc::channel();
+        self.message = None;
+        match std::thread::Builder::new().name("font-library-install".into()).spawn(move || {
+            let result = index.family_from(&source, &name).ok_or_else(|| name.clone()).and_then(|family| {
+                installer.install(&index, family, &mut |_| {}).map_err(|e| e.to_string())?;
+                // With no folder, the sharing calls would match any installed family of the same name.
+                let folder = store_folder(installer.store_families(), family.dir());
+                if folder.is_empty() {
+                    return Ok(Installed::Gone);
+                }
+                share(installer.as_ref(), &name, &folder).map(|done| if done { Installed::Done } else { Installed::CopyRefused })
+            });
+            let _ = tx.send(result);
+            ctx.request_repaint();
+        }) {
+            Ok(_) => self.job = Some((label, rx)),
+            Err(error) => self.message = Some(error.to_string()),
+        }
+    }
+
+    fn reset_filters(&mut self) {
+        self.source.clear();
+        self.script.clear();
+        self.language.clear();
+        self.category.clear();
+        self.query.clear();
+        self.variable_only = false;
+        self.sort = FontOrder::Catalog;
+    }
+
+    fn locale_matches(&self, family: &LibraryFamily) -> bool {
+        if self.script.is_empty() && self.language.is_empty() {
+            return true;
+        }
+        let indexed = self.index.as_ref().and_then(|index| index.family_from(&family.source_id, &family.family).map(|record| (index, record)));
+        (self.script.is_empty() || self.script == family.script || indexed.is_some_and(|(_, record)| record.scripts.contains(&self.script)))
+            && (self.language.is_empty()
+                || indexed.is_some_and(|(index, record)| record.languages(index).any(|language| language.id == self.language)))
+    }
+
+    fn matches(&self, item: &LibraryFamily, settings: &FontSettings, needle: &str) -> bool {
+        (self.section != Section::Installed || item.installed)
+            && (self.section != Section::Favourites || settings.favourites.contains(&item.family))
+            && (self.category.is_empty() || item.category == self.category)
+            && (self.source.is_empty() || self.source == item.source)
+            && self.locale_matches(item)
+            && (!self.variable_only || item.variable)
+            && (needle.is_empty() || item.family.to_lowercase().contains(needle))
+    }
+
+    /// The shared View button: one click moves between the grid and the list.
+    pub(crate) fn view_switch(&mut self, ui: &mut Ui) {
+        let (glyph, current, next) = if self.list { ("list", tl!("List"), tl!("Grid")) } else { ("layout-grid", tl!("Grid"), tl!("List")) };
+        if crate::bar::view_button(ui, glyph, current, next).clicked() {
+            self.list = !self.list;
+        }
+    }
+
+    /// The page's toolbar. It runs first in a frame: it also takes in the catalog, the previews
+    /// and a finished install, and works out which families the body shows.
+    pub fn toolbar(&mut self, ui: &mut Ui, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>, settings: &mut FontSettings) {
+        crate::perf::span("fonts.refresh", || self.refresh(catalog, store));
+        crate::perf::span("fonts.poll_previews", || self.poll_previews(ui, store));
+        if let Some((_, rx)) = &self.job {
+            match rx.try_recv() {
+                Ok(result) => {
+                    self.message = match result {
+                        Ok(Installed::Done) => None,
+                        Ok(Installed::CopyRefused) => {
+                            Some(tl!("Installed for the Craft apps only: the copy into the system font folder was refused").to_owned())
+                        }
+                        Ok(Installed::Gone) => Some(tl!("The font is no longer installed, so it was not shared").to_owned()),
+                        Err(error) => Some(error),
+                    };
+                    self.job = None;
+                    catalog.scan_in_background();
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.job = None;
+                    self.message = Some(tl!("Connection lost").to_owned());
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        // Filtered before the toolbar, which shows how many match; a filter changed below applies
+        // on the next frame.
+        let needle = self.query.trim().to_lowercase();
+        let shown = crate::perf::span("fonts.filter", || {
+            let mut shown: Vec<_> =
+                self.families.iter().enumerate().filter(|(_, family)| self.matches(family, settings, &needle)).map(|(i, _)| i).collect();
+            match self.sort {
+                FontOrder::Catalog => {}
+                FontOrder::Name => shown.sort_by_cached_key(|i| self.families[*i].family.to_lowercase()),
+                FontOrder::Styles => shown.sort_by_key(|i| std::cmp::Reverse(self.families[*i].styles_count)),
+            }
+            shown
+        });
+        ui.horizontal_wrapped(|ui| {
+            let count = self.families.iter().filter(|f| f.installed).count();
+            crate::bar::tabs(
+                ui,
+                &mut self.section,
+                &[
+                    (Section::All, crate::widgets::Cell { label: tl!("All fonts"), count: None, tip: tl!("All fonts") }),
+                    (Section::Installed, crate::widgets::Cell { label: tl!("Installed"), count: Some((count, None)), tip: tl!("Installed") }),
+                    (Section::Favourites, crate::widgets::Cell { label: tl!("Favourites"), count: None, tip: tl!("Favourites") }),
+                ],
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                self.view_switch(ui);
+                let active = usize::from(self.variable_only)
+                    + [&self.source, &self.script, &self.language, &self.query].iter().filter(|v| !v.is_empty()).count();
+                crate::filter_panel::button(ui, active, |ui| self.filter_panel(ui, settings));
+                let kinds: BTreeSet<_> = self.families.iter().map(|f| f.category.clone()).filter(|s| !s.is_empty()).collect();
+                let all = tl!("All categories");
+                crate::bar::dropdown(ui, "font-category", all, all, &mut self.category, kinds.iter().map(String::as_str));
+                let count = if shown.len() == self.families.len() {
+                    crate::i18n::tn(self.families.len() as u64, "{n} font", "{n} fonts")
+                } else {
+                    let (matched, total) = (shown.len().to_string(), self.families.len().to_string());
+                    crate::i18n::fmt(tl!("{matched} of {total} fonts"), &[("matched", &matched), ("total", &total)])
+                };
+                crate::bar::count(ui, &count);
+            });
+        });
+        self.shown = shown;
+    }
+
+    /// The page under its toolbar: the preview bar, the filter chips, then the cards or the list.
+    /// The page shell owns the scrolling.
+    pub fn body(&mut self, ui: &mut Ui, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>, settings: &mut FontSettings) {
+        let shown = self.shown.clone();
+        font_preview_bar(ui, settings);
+        if let Some(message) = &self.message {
+            let response = ui.label(message);
+            ui.ctx().accesskit_node_builder(response.id, |node| node.set_live(egui::accesskit::Live::Polite));
+        }
+        let filtered = self.variable_only || [&self.source, &self.category, &self.script, &self.language, &self.query].iter().any(|s| !s.is_empty());
+        if filtered {
+            ui.horizontal_wrapped(|ui| {
+                use crate::page_parts::chip;
+                for value in [&mut self.category, &mut self.script, &mut self.language, &mut self.source, &mut self.query] {
+                    if !value.is_empty() && chip(ui, value) {
+                        value.clear();
+                    }
+                }
+                if self.variable_only && chip(ui, tl!("Variable fonts")) {
+                    self.variable_only = false;
+                }
+                if crate::page_parts::clear_all(ui) {
+                    self.reset_filters();
+                }
+            });
+        }
+        if shown.is_empty() {
+            crate::page_parts::empty(ui, tl!("No fonts found"));
+            return;
+        }
+        // Owned: the views below also change `settings` (the favourites).
+        let sample = if settings.sample.trim().is_empty() { preset_sample(&settings.preset) } else { &settings.sample }.to_owned();
+        let sample = sample.as_str();
+        if self.list {
+            ui.add_space(18.0);
+            crate::perf::span("fonts.list", || self.list(ui, catalog, store, settings, &shown, sample));
+            return;
+        }
+        crate::perf::span("fonts.cards", || self.cards(ui, catalog, store, settings, &shown, sample));
+    }
+}
+
+#[cfg(test)]
+mod tests;
