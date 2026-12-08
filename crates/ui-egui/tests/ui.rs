@@ -6539,6 +6539,23 @@ fn ai_agents_left_on_without_the_gateway_can_still_be_turned_off() {
     assert!(sent.iter().any(|c| matches!(c, Command::McpSetAgents { enabled: false })));
 }
 
+/// Agents left on with the flag turned off by name, no gateway and no client entry: the switch is
+/// the only thing left to act on, and it still turns them off.
+#[test]
+fn ai_agents_left_on_without_the_flag_or_the_gateway_can_still_be_turned_off() {
+    use artcraft_launcher_core::protocol::McpAgents;
+    let mut evs = events();
+    evs.push(Event::Mcp { agents: McpAgents { enabled: true, apps: 2, ..Default::default() } });
+    let (mut h, sent) = harness_with(evs, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+    h.run_steps(6);
+    open_settings_category(&mut h, "MCP connections");
+    h.get_by_label("The Craft gateway (craft-ai-mcp) is not installed beside the launcher.");
+    assert!(h.query_by_label("MCP clients").is_none(), "nothing to add or remove");
+    h.get_by_label("Allow MCP connections to Craft apps").click();
+    h.run_steps(3);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::McpSetAgents { enabled: false })));
+}
+
 /// With the `AI-MCP` flag off, Settings shows nothing about agents, and nothing to switch flags:
 /// they are set in `ArtCraft/flags.toml` or `CRAFT_FLAGS` only.
 #[test]

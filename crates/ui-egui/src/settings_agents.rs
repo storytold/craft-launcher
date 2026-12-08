@@ -49,7 +49,8 @@ impl LauncherUi {
         if !agents.gateway_found {
             note(ui, tl!("The Craft gateway (craft-ai-mcp) is not installed beside the launcher."));
             ui.add_space(8.0);
-            if left_only && !entry_left {
+            // Agents that are on keep their switch, so they can be turned off from here.
+            if !agents.enabled && !entry_left {
                 return;
             }
         }
