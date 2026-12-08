@@ -7943,6 +7943,11 @@ fn appearance_logo_grid_chooses_the_header_logo_style() {
     h.run_steps(6);
     open_settings_category(&mut h, "Appearance");
     assert_ne!(h.state().as_ref().unwrap().settings.logo, LogoStyle::Mark, "the test must change the style");
+    // A grid, not a column: the second tile is beside the first, and a later one is under it.
+    let tile = |label: &str| h.get_by_role_and_label(egui::accesskit::Role::Button, label).rect();
+    let [first, second, last] = [LogoStyle::ALL[0], LogoStyle::ALL[1], LogoStyle::ALL[LogoStyle::ALL.len() - 1]].map(|style| tile(style.label()));
+    assert!(second.left() >= first.right() && second.top() < first.bottom(), "the second tile is beside the first: {first:?} {second:?}");
+    assert!(last.top() >= first.bottom(), "the tiles wrap to a second row: {first:?} {last:?}");
     h.get_by_role_and_label(egui::accesskit::Role::Button, "A mark").click();
     h.run_steps(3);
     assert_eq!(h.state().as_ref().unwrap().settings.logo, LogoStyle::Mark, "the clicked tile's style is chosen");
