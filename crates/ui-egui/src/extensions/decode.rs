@@ -17,6 +17,9 @@ const AT_ONCE: usize = 2;
 /// A picture a worker has finished with: `image` is `None` when the bytes do not decode.
 pub(super) struct Decoded {
     pub(super) url: String,
+    /// The number the caller gave this decoding, so an answer that comes after a later one for
+    /// the same picture can be told apart.
+    pub(super) request: u64,
     pub(super) image: Option<egui::ColorImage>,
 }
 
@@ -49,23 +52,23 @@ impl Decoder {
         self.running < AT_ONCE
     }
 
-    /// Decodes `bytes` to fit `side` pixels. The answer comes through [`Self::take`], and a frame
-    /// is asked for when it is there.
-    pub(super) fn start(&mut self, ctx: &egui::Context, url: String, bytes: Arc<[u8]>, side: u32) {
+    /// Decodes `bytes` to fit `side` pixels. The answer comes through [`Self::take`] with
+    /// `request` on it, and a frame is asked for when it is there.
+    pub(super) fn start(&mut self, ctx: &egui::Context, url: String, request: u64, bytes: Arc<[u8]>, side: u32) {
         self.running += 1;
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
         let work = {
             let url = url.clone();
             move || {
                 // The page may have gone: then nobody is left to take the answer.
-                let _ = tx.send(Decoded { url, image: scaled(&bytes, side) });
+                let _ = tx.send(Decoded { url, request, image: scaled(&bytes, side) });
                 ctx.request_repaint();
             }
         };
         #[cfg(not(target_arch = "wasm32"))]
         if std::thread::Builder::new().name("extension-picture".into()).spawn(work).is_err() {
             // No worker could start: the picture is answered as one that cannot be shown.
-            let _ = self.tx.send(Decoded { url, image: None });
+            let _ = self.tx.send(Decoded { url, request, image: None });
         }
         // The browser has no worker threads here, and the web build draws no Extensions page.
         #[cfg(target_arch = "wasm32")]
@@ -73,6 +76,12 @@ impl Decoder {
             let _ = url;
             work();
         }
+    }
+
+    /// Hands in an answer as a worker would, for a decoding that was never started here.
+    #[cfg(test)]
+    pub(super) fn answer(&self, decoded: Decoded) {
+        let _ = self.tx.send(decoded);
     }
 
     /// The pictures finished since the last call.
