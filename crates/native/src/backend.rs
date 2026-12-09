@@ -3633,6 +3633,22 @@ impl Backend for NativeBackend {
         Ok(rx)
     }
 
+    fn extension_featured(&self) -> Option<artcraft_launcher_core::extensions::FeaturedReply> {
+        let http = self.http.clone()?;
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let fetch = move || {
+            // The covers are an extra: a list that cannot be had or read sends nothing, and the
+            // page shows its listings without them.
+            if let Ok(Some(bytes)) = http.extension_featured()
+                && let Some(featured) = artcraft_launcher_core::extensions::Featured::parse(&bytes)
+            {
+                let _ = tx.send(featured);
+            }
+        };
+        std::thread::Builder::new().name("extension-featured".into()).spawn(fetch).ok()?;
+        Some(rx)
+    }
+
     fn saved_extension_catalog(&self) -> Option<artcraft_launcher_core::extensions::CatalogPage> {
         crate::extension_cache::load(&crate::extension_cache::path(&self.paths))
     }
@@ -3647,6 +3663,23 @@ impl Backend for NativeBackend {
             // A thread that cannot start only costs the copy; the next whole catalog saves again.
             saves.give_up();
         }
+    }
+
+    fn extension_thumbnails(&self, urls: Vec<String>) -> Option<artcraft_launcher_core::extensions::ThumbnailReply> {
+        // A few at a time, so one large cover does not hold the small icons back.
+        const WORKERS: usize = 4;
+        let (tx, rx) = std::sync::mpsc::channel();
+        crate::screenshots::share_thumbnails(&urls, WORKERS, &tx, |share, tx| {
+            let (http, paths) = (self.http.clone(), self.paths.clone());
+            let worker = std::thread::Builder::new().name("extension-thumbnails".into()).spawn(move || {
+                // The page that asked may have gone; the pictures are still kept for next time.
+                crate::screenshots::fetch_thumbnails(http.as_ref(), &paths, &share, |url, result| {
+                    let _ = tx.send((url.to_owned(), result));
+                });
+            });
+            worker.map(drop)
+        });
+        Some(rx)
     }
 
     fn has_active_jobs(&self) -> bool {
@@ -3809,15 +3842,17 @@ impl Backend for NativeBackend {
                 let Some(def) = CraftApp::by_id(&app) else {
                     return;
                 };
-                let result = match self.installed(&app) {
-                    Some(inst) => install::launch_with_notice(def, &inst, &self.paths, &args),
-                    None => Err(format!("{} isn't installed", def.name)),
+                let Some(inst) = self.installed(&app) else {
+                    self.shared.emit(Event::Notice { app, result: Err(format!("{} isn't installed", def.name)) });
+                    return;
                 };
-                match result {
-                    Ok(Some(message)) => self.shared.emit(Event::Notice { app, result: Err(message.into()) }),
+                let shared = self.shared.clone();
+                let paths = self.paths.clone();
+                std::thread::spawn(move || match install::launch_with_notice(def, &inst, &paths, &args) {
+                    Ok(Some(message)) => shared.emit(Event::Notice { app, result: Err(message.into()) }),
                     Ok(None) => {}
-                    Err(e) => self.shared.emit(Event::JobFinished { app, result: Err(e) }),
-                }
+                    Err(e) => shared.emit(Event::Notice { app, result: Err(e) }),
+                });
             }
             Command::Reveal { app } => {
                 if let Some(inst) = self.installed(&app) {

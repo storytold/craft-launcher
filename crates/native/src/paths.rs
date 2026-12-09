@@ -114,6 +114,13 @@ impl Paths {
         self.cache.join("screenshots").join(artcraft_launcher_core::details::SCREENSHOTS_REV).join(app).join(format!("{key}.jpg"))
     }
 
+    /// Where the Extensions thumbnail fetched from `url` is kept. The name is the address's
+    /// SHA-256, so nothing a catalog sends becomes part of a path.
+    pub fn extension_thumbnail(&self, url: &str) -> PathBuf {
+        use sha2::{Digest, Sha256};
+        self.cache.join("extension-thumbs").join(format!("{:x}", Sha256::digest(url.as_bytes())))
+    }
+
     /// Nightly-only bounded scheduling/result metadata, never release or descriptor bodies.
     pub(crate) fn nightly_checks(&self) -> PathBuf {
         self.data.join("nightly-checks-v1.json")

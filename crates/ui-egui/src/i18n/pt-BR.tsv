@@ -488,7 +488,7 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Set by {name} in the environment.	Definido por {name} no ambiente.
 	Fonts you haven't installed show their previews from this server, and installs try it first. Empty uses the default server.	As fontes que você não instalou mostram a prévia a partir deste servidor, e as instalações tentam usá-lo primeiro. Vazio: o servidor padrão.
 
-# New pre-release UI (Developer Builds).
+# New pre-release UI: explicit English fallback; translations are supplied through craft-i18n.
 	Enable developer builds	Ativar builds de desenvolvedor
 	Enable developer builds?	Ativar builds de desenvolvedor?
 	Install developer build	Instalar build de desenvolvedor
@@ -511,22 +511,22 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Uninstall developer build?	Desinstalar build de desenvolvedor?
 	Uninstall developer build…	Desinstalar build de desenvolvedor…
 
-# Nightly UI clarification.
+# Nightly UI clarification (English fallback; translations are maintained in craft-i18n)
 	Developer builds are off.	As builds de desenvolvedor estão desativadas.
 	Installed copies and their data are kept. To discover new builds, enable developer builds in Settings.	As cópias instaladas e seus dados são mantidos. Para descobrir novas builds, ative as builds de desenvolvedor nas Configurações.
 	Installed developer build	Build de desenvolvedor instalada
 	Nightly builds use a separate install and settings. Stable updates stay unchanged.	As compilações nightly usam uma instalação e configurações separadas. As atualizações estáveis permanecem inalteradas.
 
-# Availability-only Developer Builds destination.
-# The channel paragraph keeps its pre-rename wording.
+# Availability-only Developer Builds destination. English fallback, except the channel paragraph:
+# its translation predates the rename to Developer Builds and is kept until storytold/craft-i18n updates it.
 	Could not check for developer builds.	Não foi possível verificar builds de desenvolvedor.
 	No developer builds are available yet.	Ainda não há builds de desenvolvedor disponíveis.
 	The developer channel is updated automatically every night with the latest code. It may have bugs, performance and stability issues, and unfinished work. Please use the stable channel for important work.	O canal de desenvolvedor é atualizado automaticamente toda noite com o código mais recente. Ele pode ter erros, problemas de desempenho e estabilidade, além de recursos inacabados. Para trabalhos importantes, use o canal estável.
 	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.	O canal de desenvolvedor é atualizado automaticamente toda noite com o código mais recente. {warning} Para trabalhos importantes, use o canal estável.
 	It may have bugs, performance and stability issues, and unfinished work.	Ele pode ter erros, problemas de desempenho e estabilidade, além de recursos inacabados.
 
-# Approved consent Copy A.
-# Its translations predate the rename to Developer Builds and keep their original wording.
+# Approved consent Copy A: translated paragraphs. The translations predate the rename to Developer Builds
+# and are kept unchanged until storytold/craft-i18n updates their wording.
 	Developer builds let you try new work early, but they will have bugs and may lose unsaved work.	As versões preliminares permitem experimentar novidades mais cedo, mas terão erros e podem causar a perda de trabalho não salvo.
 	They install alongside your stable apps with their own settings and data, leaving your stable setup untouched. Always back up important files before opening them in a developer build, as newer saves may not open in stable versions.	Elas são instaladas ao lado dos seus aplicativos estáveis, com configurações e dados próprios, sem alterar seu ambiente estável. Sempre faça uma cópia de segurança dos arquivos importantes antes de abri-los em uma versão preliminar, pois arquivos salvos em versões mais recentes podem não abrir nas versões estáveis.
 	You can turn this off at any time without deleting your installed developer builds or their data.	Você pode desativar esta opção a qualquer momento sem excluir os aplicativos preliminares instalados nem seus dados.
@@ -541,7 +541,7 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Developer builds aren't available on this platform yet.	As builds de desenvolvedor ainda não estão disponíveis nesta plataforma.
 	Betas and release candidates can replace your stable installation.	Betas e versões candidatas podem substituir sua instalação estável.
 
-# Nightly status.
+# Nightly status (English fallback; localization is maintained upstream).
 	Previous verified result is stale. Check again before installing.	O resultado verificado anterior está desatualizado. Verifique novamente antes de instalar.
 	Last verified: {ago}	Verificado pela última vez: {ago}
 	Last attempt: {ago}	Última tentativa: {ago}
@@ -549,7 +549,7 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Announcements	Avisos
 	No announcements	Nenhum aviso
 @plural	Announcements, {n} unread|Announcements, {n} unread	Avisos, {n} não lido|Avisos, {n} não lidos
-# Going back from a copy whose version has no release of its own.
+# Going back from a copy whose version has no release of its own (English fallback; translations are maintained in craft-i18n).
 	Go back to {version}?	Voltar para {version}?
 	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.	{app} {installed} não foi publicado; se voltar para {chosen} falhar, o launcher reinstalará {fallback}. Essa é provavelmente a versão que você tem.
 	Go back	Voltar
@@ -929,3 +929,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Estúdio de vinil, estêncil e 
 	Shared AI models	Modelos de IA compartilhados
 	Model files the Craft apps share. Change the folder in an app's AI settings.	Arquivos de modelo compartilhados pelos aplicativos Craft. Altere a pasta nas configurações de IA de um aplicativo.
 	Open models	Abrir modelos
+	Browse by type	Browse by type
+	Type	Type
+	Not rated yet	Not rated yet
+	Rating	Rating
+	Sort by	Sort by

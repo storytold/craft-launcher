@@ -199,21 +199,24 @@ pub(crate) fn framed<R>(
 /// The gap between two rows of cards.
 pub(crate) const CARD_ROW_GAP: f32 = 16.0;
 
-/// The height of a card's action row: its buttons, and the text beside them.
-pub(crate) const CARD_ACTION_H: f32 = 36.0;
+/// The height of a card's action row: its buttons, and the text beside them. A little taller
+/// than a control, at either density.
+pub(crate) fn card_action_h(ui: &Ui) -> f32 {
+    crate::density::control_h(ui) + 2.0
+}
 
 /// The height of every card in a grid, the same on the Apps and Nightly pages and for every
 /// row. It does not depend on what is installed: rows of different heights made the grid look
 /// uneven, most of all in a custom order, where an app that isn't installed can sit in any row
 /// (Jeremy, 05/12). So every card shows one line of description and lays out the same.
-pub(crate) fn card_row_height(icon_size: crate::settings::IconSize, compact: bool) -> f32 {
+pub(crate) fn card_row_height(ui: &Ui, icon_size: crate::settings::IconSize) -> f32 {
     use crate::settings::IconSize;
     let height = match icon_size {
         IconSize::Large => 196.0,
         IconSize::Small => 160.0,
         IconSize::Medium => 168.0,
     };
-    if compact { height - 12.0 } else { height }
+    height - crate::density::Density::get(ui.ctx()).card_trim
 }
 
 /// Where the parts of a catalogue card sit inside its rectangle. The Apps and Nightly pages both

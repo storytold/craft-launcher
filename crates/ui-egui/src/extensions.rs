@@ -1,5 +1,5 @@
 //! Read-only project discovery. All platform-specific transport belongs to the backend.
-use artcraft_launcher_core::extensions::{CatalogPage, CatalogReply, MARKETPLACE};
+use artcraft_launcher_core::extensions::{CatalogPage, CatalogReply, Listing, MARKETPLACE};
 use artcraft_launcher_core::protocol::Backend;
 use egui::Ui;
 
@@ -7,8 +7,14 @@ use crate::i18n::fmt;
 use crate::theme::Tokens;
 use crate::widgets;
 
+mod browse;
+mod decode;
+mod detail;
+mod featured;
 mod load;
 mod parts;
+mod sort;
+mod thumbs;
 
 /// The page's three views. Only Discover has a source today: the launcher does not install or
 /// track extensions, so Installed and Updates say so instead of showing a count.
@@ -31,6 +37,7 @@ pub(crate) struct Extensions {
     category: String,
     list: bool,
     kind: String,
+    sort: sort::Order,
     expanded_shelves: [bool; 2],
     detail: Option<(String, String)>,
     installed: Option<Vec<String>>,
@@ -53,6 +60,10 @@ pub(crate) struct Extensions {
     asked: u32,
     /// Where each window before this one started, oldest first: what Previous returns to.
     earlier: Vec<u32>,
+    /// The listings' pictures, asked for as the catalog arrives.
+    thumbs: thumbs::Thumbs,
+    /// The covers of the featured listings, which come apart from the catalog.
+    covers: featured::Covers,
 }
 
 impl Extensions {
@@ -94,6 +105,7 @@ impl Extensions {
         self.host.clear();
         self.category.clear();
         self.publisher = None;
+        self.sort = sort::Order::Catalog;
     }
 
     /// Whether the chosen tab has nothing behind it: Updates always, and Installed until a
@@ -178,6 +190,7 @@ impl Extensions {
             }
             return;
         };
+        self.thumbs.sync(ui.ctx(), backend, &page.items);
         if self.publisher.is_some() || [&self.host, &self.category, &self.kind, &self.filter].iter().any(|s| !s.is_empty()) {
             let mut clear_all = false;
             ui.horizontal_wrapped(|ui| {
@@ -200,12 +213,13 @@ impl Extensions {
                     value.clear();
                 }
                 self.publisher = None;
+                self.sort = sort::Order::Catalog;
             }
             ui.add_space(12.0);
         }
         let installed_only = self.tab == Tab::Installed;
         let filter = self.filter.trim().to_lowercase();
-        let visible: Vec<_> = page
+        let mut visible: Vec<_> = page
             .items
             .iter()
             .filter(|p| {
@@ -219,6 +233,7 @@ impl Extensions {
                         || p.compatibility.iter().any(|c| c.host.to_lowercase().contains(&filter)))
             })
             .collect();
+        sort::arrange(&mut visible, self.sort);
         // The Filters popover shows this count beside Done.
         ui.data_mut(|d| d.insert_temp(egui::Id::unique("extensions-matching"), visible.len()));
         ui.scope(|ui| {
@@ -228,32 +243,41 @@ impl Extensions {
                 return;
             }
             if (installed_only || self.list) && ui.available_width() >= 900.0 {
-                Self::listing_table(ui, &visible, &t, &mut self.detail);
+                Self::listing_table(ui, &visible, &t, &self.thumbs, &mut self.detail);
                 return;
             }
             if installed_only || self.list {
                 for item in visible {
                     crate::boxes::surface(&t).inner_margin(16).show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
+                        ui.horizontal_top(|ui| {
+                            ui.spacing_mut().item_spacing.x = 12.0;
+                            self.thumbs.tile(ui, item, 40.0, &t);
                             ui.vertical(|ui| {
-                                ui.set_width(ui.available_width() * 0.40);
-                                ui.strong(&item.name);
-                                ui.small(&item.summary);
-                                Self::project_link(ui, item);
-                            });
-                            ui.vertical(|ui| {
-                                ui.set_width(240.0_f32.min(ui.available_width() * 0.4));
-                                for host in &item.compatibility {
-                                    ui.small(&host.host);
+                                ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+                                ui.add(egui::Label::new(egui::RichText::new(&item.name).strong().color(t.ink_strong)).wrap());
+                                if !item.summary.is_empty() {
+                                    ui.add(egui::Label::new(egui::RichText::new(&item.summary).small().color(t.muted)).wrap());
                                 }
+                                ui.horizontal_wrapped(|ui| {
+                                    parts::hosts(ui, item, 18.0);
+                                    let rating = item.details.rating_average.map(|rating| format!("{rating:.1} / 5"));
+                                    let facts: Vec<&str> = [item.details.version.as_deref(), rating.as_deref()].into_iter().flatten().collect();
+                                    if !facts.is_empty() {
+                                        ui.label(egui::RichText::new(facts.join(" · ")).small().color(t.muted));
+                                    }
+                                });
+                                ui.horizontal_wrapped(|ui| {
+                                    let full = format!("{} · {}", tl!("View details"), item.name);
+                                    if widgets::labelled_button(ui, tl!("View details"), &full, widgets::Kind::Secondary, 0.0).clicked() {
+                                        self.detail = Some((item.namespace.handle.clone(), item.path_slug.clone()));
+                                    }
+                                    Self::project_link(ui, item);
+                                });
                             });
-                            ui.label(item.details.version.as_deref().unwrap_or_default());
-                            if let Some(rating) = item.details.rating_average {
-                                ui.small(format!("{rating:.1} / 5"));
-                            }
                         });
                     });
+                    ui.add_space(2.0);
                 }
                 return;
             }
@@ -262,7 +286,10 @@ impl Extensions {
             ui.spacing_mut().item_spacing.x = gap;
             let cols = ((ui.available_width() + gap) / (536.0 + gap)).floor().clamp(1.0, 6.0) as usize;
             let browsing = filter.is_empty() && self.host.is_empty() && self.kind.is_empty() && self.category.is_empty() && self.publisher.is_none();
-            let spotlight = if cols > 1 && browsing {
+            // The curated layout (a lead, covers, shelves) is the catalog's own order. Another
+            // order is one grid in that order, so nothing is drawn above a listing that sorts first.
+            let curated = self.sort == sort::Order::Catalog;
+            let spotlight = if cols > 1 && browsing && curated {
                 // A rating counts once three people have reviewed, so one five-star review does not lead the page.
                 visible.iter().copied().find(|item| item.details.featured).or_else(|| {
                     visible
@@ -277,11 +304,19 @@ impl Extensions {
                 None
             };
             if let Some(spotlight) = spotlight {
+                // Top rated needs listings with enough reviews; with none, the featured panel takes the row.
+                let rated = visible.iter().any(|item| item.details.rating_average.is_some() && item.details.review_count >= 3);
+                if !rated {
+                    Self::spotlight(ui, spotlight, &t, &self.thumbs, &mut self.detail);
+                }
                 ui.horizontal_top(|ui| {
+                    if !rated {
+                        return;
+                    }
                     let width = ui.available_width() - gap;
                     ui.vertical(|ui| {
                         ui.set_width(width * (880.0 / 1340.0));
-                        Self::spotlight(ui, spotlight, &t, &mut self.detail);
+                        Self::spotlight(ui, spotlight, &t, &self.thumbs, &mut self.detail);
                     });
                     ui.vertical(|ui| {
                         ui.set_width(width * (460.0 / 1340.0));
@@ -312,9 +347,7 @@ impl Extensions {
                                         ui.spacing_mut().item_spacing.x = 12.0;
                                         ui.add_space(22.0);
                                         ui.label(egui::RichText::new(format!("{:02}", index + 1)).family(crate::theme::mono()).color(t.muted));
-                                        if let Some(icon) = crate::icons::glyph(parts::kind_glyph(&item.details.kind)) {
-                                            ui.add(egui::Image::new(icon).fit_to_exact_size(egui::Vec2::splat(20.0)).tint(t.accent_ink));
-                                        }
+                                        self.thumbs.tile(ui, item, 24.0, &t);
                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                             ui.add_space(22.0);
                                             ui.label(
@@ -340,59 +373,24 @@ impl Extensions {
                     });
                 });
             }
+            // craft.ing's other featured listings show under their covers, as on its own cards.
+            let covers = cols > 1 && browsing && curated;
+            let apart = |item: &Listing| spotlight.is_some_and(|lead| std::ptr::eq(item, lead)) || (covers && item.cover_url().is_some());
+            let covered: Vec<_> = visible
+                .iter()
+                .copied()
+                .filter(|item| covers && item.cover_url().is_some() && !spotlight.is_some_and(|lead| std::ptr::eq(*item, lead)))
+                .collect();
+            if !covered.is_empty() {
+                Self::featured_row(ui, &covered, &t, &self.thumbs, &mut self.detail);
+            }
             if cols > 1 && browsing {
-                let hosts: std::collections::BTreeSet<_> = visible
-                    .iter()
-                    .flat_map(|p| p.compatibility.iter().map(|c| c.host.as_str()))
-                    .filter(|host| artcraft_launcher_core::SUITE.iter().any(|app| app.name.eq_ignore_ascii_case(host)))
-                    .collect();
-                if !hosts.is_empty() {
-                    ui.add_space(22.0);
-                    ui.label(egui::RichText::new(tl!("Browse by Craft app")).size(16.0).strong().color(t.ink_strong));
-                    ui.add_space(8.0);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = egui::vec2(16.0, 12.0);
-                        let shown = hosts.len().min(8) as f32;
-                        let tile = ((ui.available_width() + 16.0) / shown - 16.5).clamp(150.0, 280.0);
-                        for host in hosts.iter().take(8) {
-                            let app = artcraft_launcher_core::SUITE.iter().find(|app| app.name.eq_ignore_ascii_case(host));
-                            let label = app.map_or(*host, |app| app.name);
-                            let count = page.items.iter().filter(|p| p.compatibility.iter().any(|c| c.host == *host)).count();
-                            let (rect, tile_response) = ui.allocate_exact_size(egui::vec2(tile, 64.0), egui::Sense::click());
-                            tile_response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-                            let lit = crate::card_parts::hover(ui, rect, ("extension-app-tile", *host));
-                            crate::card_parts::surface(ui, rect, lit, tile_response.has_focus());
-                            let mut text_left = rect.left() + 14.0;
-                            if let Some(image) = app.and_then(|app| crate::icons::app_image(ui.ctx(), app.id, true)) {
-                                image.paint_at(ui, egui::Rect::from_min_size(egui::pos2(text_left, rect.center().y - 18.0), egui::Vec2::splat(36.0)));
-                                text_left += 48.0;
-                            }
-                            let painter = ui.painter().with_clip_rect(rect.shrink(8.0));
-                            painter.text(
-                                egui::pos2(text_left, rect.center().y - 1.0),
-                                egui::Align2::LEFT_BOTTOM,
-                                label,
-                                egui::FontId::new(14.0, crate::theme::semibold()),
-                                t.ink_strong,
-                            );
-                            painter.text(
-                                egui::pos2(text_left, rect.center().y + 3.0),
-                                egui::Align2::LEFT_TOP,
-                                fmt(tl!("{count} extensions"), &[("count", &count.to_string())]),
-                                egui::FontId::proportional(12.0),
-                                t.muted,
-                            );
-                            if tile_response.clicked() {
-                                self.host = host.to_string();
-                            }
-                        }
-                    });
-                }
+                Self::browse(ui, &page.items, &visible, &t, &mut self.kind, &mut self.host);
             }
             let (themes, projects): (Vec<_>, Vec<_>) = visible
                 .into_iter()
-                .filter(|item| !spotlight.is_some_and(|featured| std::ptr::eq(*item, featured)))
-                .partition(|item| matches!(item.details.kind.to_ascii_lowercase().as_str(), "theme" | "themes" | "preset" | "presets"));
+                .filter(|item| !apart(item))
+                .partition(|item| curated && matches!(item.details.kind.to_ascii_lowercase().as_str(), "theme" | "themes" | "preset" | "presets"));
             // One shelf alone is the whole page, so it shows every listing instead of one row.
             let single = themes.is_empty() || projects.is_empty();
             for ((heading, items), expanded) in
@@ -403,6 +401,9 @@ impl Extensions {
                 }
                 ui.add_space(22.0);
                 ui.horizontal(|ui| {
+                    if !curated {
+                        return;
+                    }
                     ui.label(egui::RichText::new(heading).size(16.0).strong().color(t.ink_strong));
                     if items.len() > cols && browsing && !single {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -417,7 +418,7 @@ impl Extensions {
                 for row in items[..count].chunks(cols) {
                     ui.columns(cols, |cells| {
                         for (cell, item) in cells.iter_mut().zip(row) {
-                            Self::card(cell, item, 150.0, &t);
+                            Self::card(cell, item, 150.0, &t, &self.thumbs, &mut self.detail);
                         }
                     });
                     ui.add_space((crate::card_parts::CARD_ROW_GAP - ui.spacing().item_spacing.y).max(0.0));
@@ -430,40 +431,7 @@ impl Extensions {
         }
         // A later page failed: the listings above stay, and Retry asks for that page again.
         let retry = self.failure.is_some() && crate::page_parts::error(ui, self.failure.as_deref());
-        if let Some((publisher, slug)) = &self.detail {
-            if let Some(item) = page.items.iter().find(|item| &item.path_slug == slug && &item.namespace.handle == publisher) {
-                let dialog = crate::sheet::modal(egui::Id::unique("extension-details")).show(ui.ctx(), |ui| {
-                    ui.set_max_width(440.0_f32.min(ui.ctx().content_rect().width() - 40.0));
-                    ui.heading(&item.name);
-                    ui.label(&item.summary);
-                    ui.label(fmt(tl!("by {name}"), &[("name", &item.namespace.display_name)]));
-                    let hosts = item.compatibility.iter().map(|host| host.host.as_str()).collect::<Vec<_>>().join(", ");
-                    if !hosts.is_empty() {
-                        ui.label(format!("{} · {hosts}", tl!("Works with")));
-                    }
-                    if let Some(version) = &item.details.version {
-                        ui.label(format!("{} · {version}", tl!("Version")));
-                    }
-                    if let Some(size) = &item.details.size_label {
-                        ui.label(size);
-                    }
-                    if let Some(url) = item.project_page()
-                        && ui.link("craft.ing ↗").clicked()
-                    {
-                        widgets::open_external_link(ui.ctx(), &url);
-                    }
-                    if widgets::button(ui, tl!("Done"), widgets::Kind::Secondary, 80.0).clicked() {
-                        ui.close();
-                    }
-                });
-                dialog.response.clone().accessible_name(&item.name);
-                if dialog.should_close() {
-                    self.detail = None;
-                }
-            } else {
-                self.detail = None;
-            }
-        }
+        Self::detail_dialog(ui, &page.items, &self.thumbs, &mut self.detail);
         let next = page.next_offset.filter(|n| *n > self.offset);
         ui.horizontal(|ui| {
             if !self.earlier.is_empty() && widgets::button(ui, tl!("Previous"), widgets::Kind::Secondary, 0.0).clicked() {
@@ -479,5 +447,7 @@ impl Extensions {
     }
 }
 
+#[cfg(test)]
+mod picture_tests;
 #[cfg(test)]
 mod tests;

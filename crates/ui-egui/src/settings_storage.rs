@@ -21,6 +21,10 @@ const APP_ROW_H: f32 = 44.0;
 const APP_ROWS_SHOWN: f32 = 6.0;
 /// A row of "Storage locations".
 const LOCATION_ROW_H: f32 = 60.0;
+/// The room above the name in a "Storage locations" row at Comfortable, and between the name and
+/// its folder.
+const LOCATION_LEAD: f32 = 8.0;
+const LOCATION_GAP: f32 = 5.0;
 
 /// The disk new apps are installed on.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,20 +116,26 @@ fn shown_id() -> egui::Id {
 /// and its buttons at the right. `help` is the hover text of the folder; a row has no help line.
 fn location_row(ui: &mut Ui, name: &str, path: &str, help: &str, buttons: impl FnOnce(&mut Ui)) {
     let t = Tokens::get(ui.ctx());
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), crate::settings_dialog::scaled(ui, LOCATION_ROW_H)), egui::Sense::hover());
+    let plate = crate::boxes::plate(&t).inner_margin(egui::Margin::symmetric(8, 3));
+    let path_font = egui::FontId::monospace(crate::settings_dialog::scaled(ui, 12.0));
+    // Compact takes its trim from the room above and below the text, half each.
+    let lead = LOCATION_LEAD - crate::density::Density::get(ui.ctx()).row_trim / 2.0;
+    // The row is its fixed height at least, and taller when the name and the plate need it (a
+    // larger text size), so the plate never crosses the divider of the next row.
+    // shortcut: the name is measured as one line; measure it wrapped if a name ever gets long.
+    let name_height = ui.painter().layout_no_wrap(name.to_owned(), egui::TextStyle::Body.resolve(ui.style()), t.ink).size().y;
+    let path_height = ui.painter().layout_no_wrap(path.to_owned(), path_font.clone(), t.ink).size().y;
+    let text_height = lead + name_height + LOCATION_GAP + path_height + plate.total_margin().sum().y;
+    let height = (text_height + 4.0).max(crate::settings_dialog::row_scaled(ui, LOCATION_ROW_H));
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());
     let mut line = ui.new_child(egui::UiBuilder::new().id_salt(name).max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
     buttons(&mut line);
     line.add_space(8.0);
     line.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-        ui.spacing_mut().item_spacing.y = 5.0;
-        ui.add_space(8.0);
+        ui.spacing_mut().item_spacing.y = LOCATION_GAP;
+        ui.add_space(lead);
         ui.strong(name);
-        let plate = crate::boxes::plate(&t).inner_margin(egui::Margin::symmetric(8, 3));
-        let shown = plate
-            .show(ui, |ui| {
-                ui.add(egui::Label::new(RichText::new(path).monospace().size(crate::settings_dialog::scaled(ui, 12.0)).color(t.ink)).truncate())
-            })
-            .inner;
+        let shown = plate.show(ui, |ui| ui.add(egui::Label::new(RichText::new(path).font(path_font).color(t.ink)).truncate())).inner;
         if !help.is_empty() {
             shown.on_hover_text(help);
         }
@@ -325,11 +335,11 @@ impl LauncherUi {
                     ui.label(RichText::new(count).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted));
                 });
             }
-            let height = fill_height(ui, crate::settings_dialog::scaled(ui, APP_ROWS_SHOWN * APP_ROW_H));
+            let height = fill_height(ui, APP_ROWS_SHOWN * crate::settings_dialog::row_scaled(ui, APP_ROW_H));
             card_scroll(ui, "app-sizes", height, |ui| {
                 for (app, bytes) in &sizes {
                     let (rect, _) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), crate::settings_dialog::scaled(ui, APP_ROW_H)), egui::Sense::hover());
+                        ui.allocate_exact_size(vec2(ui.available_width(), crate::settings_dialog::row_scaled(ui, APP_ROW_H)), egui::Sense::hover());
                     let mut line =
                         ui.new_child(egui::UiBuilder::new().id_salt(app.id).max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
                     if let Some(image) = crate::icons::app_image(line.ctx(), app.id, true) {
