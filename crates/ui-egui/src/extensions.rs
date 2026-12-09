@@ -7,7 +7,6 @@ use crate::i18n::fmt;
 use crate::theme::Tokens;
 use crate::widgets;
 
-mod app_shots;
 mod browse;
 mod decode;
 mod detail;
@@ -101,22 +100,6 @@ impl Extensions {
     pub fn fixture(&mut self, catalog: CatalogPage, installed: Vec<String>) {
         self.page = Some(Ok(catalog));
         self.installed = Some(installed);
-    }
-
-    /// The Craft apps whose pictures the storefront wants as covers and has not asked for yet.
-    /// The caller asks the backend for each (`LauncherUi::request_pictures`).
-    pub(crate) fn app_shots_wanted(&mut self) -> Vec<&'static str> {
-        match (&self.page, self.tab) {
-            (Some(Ok(page)), Tab::Discover) => self.thumbs.apps.wanted(&page.items),
-            _ => Vec::new(),
-        }
-    }
-
-    /// Takes the app pictures that have arrived in `pictures`, the app's picture store.
-    pub(crate) fn hold_app_shots(&mut self, pictures: &std::collections::HashMap<(String, String), crate::details::Picture>) {
-        if let Some(Ok(page)) = &self.page {
-            self.thumbs.apps.hold(&page.items, pictures);
-        }
     }
 
     /// Clears the search text and every filter: Reset in the Filters popover and Clear all after

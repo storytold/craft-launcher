@@ -83,35 +83,20 @@ impl Picture {
     }
 }
 
-/// Marks the pictures of `details`'s page that are not in `pictures` as on their way, and
-/// returns whether the backend is to be asked for them. Pictures that failed earlier count as
-/// missing. While any picture of the page is still on its way nothing changes: the backend
-/// answers each picture of a request once and takes no second request for an app meanwhile, so
-/// a picture marked then would wait for an answer that never comes.
-// shortcut: a failed picture is not tried again by an opening that comes while the page's other
-// pictures are still arriving; the next opening tries it. Upgrade when the backend says that a
-// request has ended.
-fn mark_missing(pictures: &mut std::collections::HashMap<(String, String), Picture>, details: &AppDetails) -> bool {
-    let key = |shot: &artcraft_launcher_core::details::Shot| (details.id.to_string(), shot.key.to_string());
-    if details.shots.iter().any(|shot| matches!(pictures.get(&key(shot)), Some(Picture::Loading))) {
-        return false;
-    }
-    let mut missing = false;
-    for shot in details.shots {
-        if !matches!(pictures.get(&key(shot)), Some(Picture::Ready(_))) {
-            pictures.insert(key(shot), Picture::Loading);
-            missing = true;
-        }
-    }
-    missing
-}
-
 impl LauncherUi {
     /// Asks the backend for the pictures of `app`'s page that we don't have. Pictures that failed
     /// earlier are asked for again: opening the page is the "try again".
-    pub(crate) fn request_pictures(&mut self, app: &str) {
+    fn request_pictures(&mut self, app: &str) {
         let Some(details) = AppDetails::by_id(app) else { return };
-        if mark_missing(&mut self.pictures, details) {
+        let mut missing = false;
+        for shot in details.shots {
+            let key = (details.id.to_string(), shot.key.to_string());
+            if !matches!(self.pictures.get(&key), Some(Picture::Ready(_) | Picture::Loading)) {
+                self.pictures.insert(key, Picture::Loading);
+                missing = true;
+            }
+        }
+        if missing {
             self.act_command(Command::FetchScreenshots { app: details.id.to_string() });
         }
     }
@@ -657,29 +642,4 @@ fn arrow_button(ui: &mut Ui, rect: Rect, id: Id, left: bool, tip: &str, t: &Toke
     painter.add(egui::Shape::line(points, Stroke::new(1.75, ink)));
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip).clicked()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_failed_picture_is_not_marked_as_on_its_way_while_the_page_is_still_answering() {
-        let details = AppDetails::by_id("photocraft").filter(|details| details.shots.len() > 1);
-        let Some(details) = details else { panic!("PhotoCraft's page has several pictures") };
-        let key = |index: usize| (details.id.to_string(), details.shots[index].key.to_string());
-        let mut pictures = std::collections::HashMap::new();
-        assert!(mark_missing(&mut pictures, details), "a first opening asks");
-        // The lead picture fails while the others are still arriving, and the page is opened again.
-        pictures.insert(key(0), Picture::Failed("offline".into()));
-        assert!(!mark_missing(&mut pictures, details), "the backend would not take this request");
-        assert!(matches!(pictures.get(&key(0)), Some(Picture::Failed(_))), "so the picture does not wait for an answer");
-        // The others have arrived: now an opening tries the failed one again.
-        for index in 1..details.shots.len() {
-            pictures.insert(key(index), Picture::Ready(Vec::new().into()));
-        }
-        assert!(mark_missing(&mut pictures, details));
-        assert!(matches!(pictures.get(&key(0)), Some(Picture::Loading)));
-        assert!(matches!(pictures.get(&key(1)), Some(Picture::Ready(_))), "a picture in hand is kept");
-    }
 }
