@@ -65,7 +65,7 @@ alternate_icons/
 - **Cover the app, not just one platform.** The same file becomes the Dock icon, the taskbar icon
   and the menu icon, so it has to read at 16 px as well as at 256.
 - **It is a trademark, not clip art.** The marks belong to the ArtCraft Team
-  ([`docs/brand/LICENSE-brand.txt`](../../docs/brand/LICENSE-brand.txt)); draw alternates of them
+  ([`docs/brand/LICENSE-brand.txt`](../../../docs/brand/LICENSE-brand.txt)); draw alternates of them
   with the Team, and never redraw an app's own icon.
 
 ### Partly done is fine
@@ -85,7 +85,7 @@ its own — no error, and the picker still offers both. Finish the second pack w
 4. Add the same English label to **every** catalog in `crates/ui-egui/src/i18n/*.tsv` (a plain
    `label<TAB>translation` row). The catalogs marked `complete_menus` are all checked by
    `complete_catalogs_translate_every_icon_pack`, and `cargo xtask ci` fails without them.
-5. Add a row to [`ATTRIBUTION.md`](../../ATTRIBUTION.md) for the artwork — every bundled asset
+5. Add a row to [`ATTRIBUTION.md`](../../../ATTRIBUTION.md) for the artwork — every bundled asset
    needs one, with its author, source and license.
 6. `cargo xtask ci`.
 
@@ -127,7 +127,7 @@ build or the repository, and they need no `ATTRIBUTION.md` row.
 - **The renders are committed**, like `assets/app-icon/` — packaging and the Rust build never need
   `resvg`.
 - **These icons are ArtCraft trademarks**, not MIT or Apache-2.0: see
-  [`docs/brand/LICENSE-brand.txt`](../../docs/brand/LICENSE-brand.txt).
+  [`docs/brand/LICENSE-brand.txt`](../../../docs/brand/LICENSE-brand.txt).
 
 ## Removing a pack
 

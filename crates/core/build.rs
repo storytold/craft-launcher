@@ -347,6 +347,7 @@ fn read_packs(assets: &Path) -> Result<Vec<Pack>, String> {
 
     let mut packs: Vec<Pack> = Vec::new();
     let mut labels = BTreeSet::new();
+    let mut folders = BTreeSet::new();
     for (i, line) in text.lines().enumerate() {
         let line = line.trim_end();
         if line.is_empty() || line.starts_with('#') {
@@ -370,6 +371,10 @@ fn read_packs(assets: &Path) -> Result<Vec<Pack>, String> {
         // Imported packs live under `imported/`; a bundled folder there could collide with one.
         if folder.starts_with("imported/") {
             return Err(format!("{} line {}: the icon pack folder \"imported/…\" is reserved for imported packs", registry.display(), i + 1));
+        }
+        // The folder is the pack's id; a second row for it would list the pack twice.
+        if !folders.insert(*folder) {
+            return Err(format!("{} line {}: the folder {folder:?} has two rows", registry.display(), i + 1));
         }
         if !labels.insert(*label) {
             return Err(format!("{} line {}: {label:?} is used by two packs", registry.display(), i + 1));
@@ -441,7 +446,8 @@ fn check_square(path: &Path, folder: &str, app: &str) -> Result<(), String> {
 }
 
 /// Every directory under `assets` that holds icon artwork, as a path relative to it. Packs sit
-/// either directly under `assets` (`mono`) or one level down (`initial-icons/dark`).
+/// either directly under `assets` (`mono`) or one level down (`initial-icons/dark`); a folder that
+/// holds artwork is searched one level down too, so a pack nested in it is not missed.
 fn pack_folders(assets: &Path) -> Vec<String> {
     let holds_svg = |dir: &Path| dir.read_dir().is_ok_and(|d| d.flatten().any(|e| e.path().extension().is_some_and(|x| x == "svg")));
     let mut out = Vec::new();
@@ -449,8 +455,7 @@ fn pack_folders(assets: &Path) -> Vec<String> {
     for entry in entries.flatten().filter(|e| e.path().is_dir()) {
         let name = entry.file_name().to_string_lossy().into_owned();
         if holds_svg(&entry.path()) {
-            out.push(name);
-            continue;
+            out.push(name.clone());
         }
         if let Ok(children) = entry.path().read_dir() {
             for child in children.flatten().filter(|c| c.path().is_dir() && holds_svg(&c.path())) {
