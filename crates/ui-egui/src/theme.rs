@@ -374,7 +374,10 @@ pub fn mono_bold() -> FontFamily {
     bold()
 }
 
-/// Installs Figtree for the launcher's UI text.
+/// Installs the launcher's UI fonts: Figtree, then egui's Latin and symbol fallbacks and the
+/// monochrome emoji faces. On desktop (`crate::ui_fonts`) the CJK face follows them, and a system
+/// font for any other script is loaded when text needs it; the web build has no system fonts
+/// (`font_definitions`).
 /// `cjk`: the CJK language to draw, whose system font is added behind everything else, or `None`
 /// for a language that needs no CJK font.
 pub fn install_fonts(ctx: &egui::Context, cjk: Option<Lang>) {
@@ -605,9 +608,10 @@ mod tests {
         }
     }
 
-    /// The app's bundled font set is deliberate and bounded: four Figtree weights, egui's Latin
-    /// fallbacks, its small monochrome icon face and the two attributed monochrome emoji faces.
-    /// The same function is used by the desktop and web builds, so this upper bound holds for both.
+    /// The web build's bundled font set (`font_definitions`) is deliberate and bounded: four Figtree
+    /// weights, egui's Latin fallbacks, its small monochrome icon face and the two attributed
+    /// monochrome emoji faces. The desktop stack (`ui_fonts`) has the same faces and adds system fonts
+    /// on demand; its order is tested in `ui_fonts::tests`.
     #[test]
     fn production_fonts_are_latin_plus_attributed_monochrome_fallbacks() {
         let fonts = font_definitions(None);
@@ -631,7 +635,9 @@ mod tests {
     /// Arbitrary network text must not depend on a system font: release notes, feed notices and
     /// alerts can contain emoji. This is a strict fixture over representative dynamic text, not
     /// just the fixed controls (whose gear/refresh glyphs are painter-drawn). It also pins the
-    /// bundled font-data upper bound, so a stray system face cannot make coverage pass.
+    /// bundled font-data upper bound of the web stack (`font_definitions`), so a stray system face
+    /// cannot make coverage pass. `install_fonts` runs the desktop stack here, which has the same
+    /// bundled faces.
     #[test]
     fn bundled_font_stack_covers_representative_dynamic_release_and_feed_text() {
         use egui::{FontFamily, FontId};

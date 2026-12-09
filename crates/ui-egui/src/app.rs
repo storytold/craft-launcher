@@ -426,8 +426,9 @@ pub(crate) struct PagePlace {
 }
 
 impl LauncherUi {
-    /// Builds the UI shell around `backend`: installs the bundled fonts and an available system
-    /// CJK face when the effective language needs it, plus image loaders; snapshots capabilities and
+    /// Builds the UI shell around `backend`: installs the bundled fonts, an available system
+    /// CJK face when the effective language needs it, and (on desktop) a loader for the system font
+    /// of any other script that text needs, plus image loaders; snapshots capabilities and
     /// platform, and migrates the settings in memory. It does not save the migrated settings or
     /// send `Configure`; [`Self::logic`] sends the configuration and the shell owns persistence.
     /// `fonts_ready` starts false, so the first `ui` pass is a gate that draws nothing and flushes
