@@ -10,7 +10,7 @@ use std::sync::Arc;
 use artcraft_launcher_core::icons::{IMPORTED_PREFIX, check_label, is_valid_slug, png_dimensions, png_is_whole, slug_for, suite_app};
 use artcraft_launcher_core::{CraftApp, ImportedPack, SUITE};
 
-use crate::paths::{read_capped, read_capped_from, write_atomic};
+use crate::paths::{read_capped_from, write_atomic};
 
 const MAX_PACKS: usize = 32;
 pub(crate) const MAX_FILE: u64 = 8 * 1024 * 1024;
@@ -148,16 +148,16 @@ fn name_of(app: &str) -> &str {
     CraftApp::by_id(app).map_or(app, |known| known.name)
 }
 
-/// `image` as a [`MASTER`] px square. Colour is scaled premultiplied by alpha: with straight alpha
+/// `image` as a `side` px square. Colour is scaled premultiplied by alpha: with straight alpha
 /// the invisible black of a transparent corner bleeds into the edge as a dark fringe.
-fn resize_premultiplied(image: &image::RgbaImage) -> image::RgbaImage {
+pub(crate) fn resize_premultiplied(image: &image::RgbaImage, side: u32) -> image::RgbaImage {
     let mut premultiplied = image::Rgba32FImage::new(image.width(), image.height());
     for (from, to) in image.pixels().zip(premultiplied.pixels_mut()) {
         let alpha = f32::from(from[3]) / 255.0;
         *to = image::Rgba([f32::from(from[0]) / 255.0 * alpha, f32::from(from[1]) / 255.0 * alpha, f32::from(from[2]) / 255.0 * alpha, alpha]);
     }
-    let small = image::imageops::resize(&premultiplied, MASTER, MASTER, image::imageops::FilterType::Lanczos3);
-    let mut out = image::RgbaImage::new(MASTER, MASTER);
+    let small = image::imageops::resize(&premultiplied, side, side, image::imageops::FilterType::Lanczos3);
+    let mut out = image::RgbaImage::new(side, side);
     for (from, to) in small.pixels().zip(out.pixels_mut()) {
         let alpha = from[3].clamp(0.0, 1.0);
         let straight = |value: f32| if alpha > 0.0 { ((value / alpha).clamp(0.0, 1.0) * 255.0).round() as u8 } else { 0 };
@@ -243,7 +243,7 @@ fn master(app: &str, path: &Path) -> Result<Vec<u8>, String> {
     let bytes = read_regular(path, MAX_FILE)?.ok_or("the file is larger than 8 MiB")?;
     square_side(&bytes)?;
     let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).map_err(|e| format!("not a readable PNG ({e})"))?;
-    let small = resize_premultiplied(&image.to_rgba8());
+    let small = resize_premultiplied(&image.to_rgba8(), MASTER);
     let mut out = Vec::new();
     small.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).map_err(|e| format!("couldn't encode the icon ({e})"))?;
     Ok(out)
@@ -311,28 +311,33 @@ impl From<&str> for ImportFailure {
 
 /// Writes the masters into `folder` and returns the way back. A failure undoes itself first.
 fn store(folder: &Path, masters: &[(&String, Vec<u8>)], fresh: bool) -> Result<Undo, ImportFailure> {
-    let mut before: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
+    let mut backups: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
     if !fresh {
         for (app, _) in masters {
             let path = folder.join(format!("{app}.png"));
             let name = name_of(app);
-            let old = if path.is_file() {
-                match read_capped(&path, MAX_FILE) {
+            let old = match std::fs::symlink_metadata(&path) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => return Err(format!("{name}: can't read the stored file ({e})").into()),
+                Ok(meta) if crate::paths::linked(&meta) => return Err(format!("{name}: the stored file is a link; it was not replaced").into()),
+                Ok(_) => match read_regular(&path, MAX_FILE) {
                     Ok(Some(bytes)) => Some(bytes),
                     Ok(None) => return Err(format!("{name}: the stored file is too large to replace safely").into()),
                     Err(e) => return Err(format!("{name}: can't read the stored file ({e})").into()),
-                }
-            } else {
-                None
+                },
             };
-            before.push((path, old));
+            backups.push((path, old));
         }
     }
-    let undo = Undo { folder: folder.to_path_buf(), fresh, before };
+    // Only a file that was written needs putting back: one whose write failed is as it was.
+    let mut undo = Undo { folder: folder.to_path_buf(), fresh, before: Vec::new() };
+    let mut backups = backups.into_iter();
     for (app, png) in masters {
+        let backup = backups.next();
         if let Err(e) = write_atomic(&folder.join(format!("{app}.png")), png) {
             return Err(undo.fail(e));
         }
+        undo.before.extend(backup);
     }
     Ok(undo)
 }
@@ -341,7 +346,27 @@ fn store(folder: &Path, masters: &[(&String, Vec<u8>)], fresh: bool) -> Result<U
 /// when `pack` is `None`, else that existing pack, renamed to `label`. All or nothing: every file
 /// is checked before anything is written, and the error names each failed file on its own line.
 pub fn import(root: &Path, pack: Option<&str>, label: &str, files: &[(String, PathBuf)]) -> Result<String, ImportFailure> {
+    #[cfg(test)]
+    if let Some(write) = REGISTRY_WRITER.with(|slot| slot.borrow_mut().take()) {
+        return import_with(root, pack, label, files, &*write);
+    }
     import_with(root, pack, label, files, &write_rows)
+}
+
+/// The registry writer the next [`import`] on this thread uses instead of the real one.
+#[cfg(test)]
+type TestWriter = Box<dyn Fn(&Path, &[(String, String)]) -> Result<(), String>>;
+
+#[cfg(test)]
+thread_local! {
+    static REGISTRY_WRITER: std::cell::RefCell<Option<TestWriter>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Makes the next [`import`] on this thread write its registry with `write`, so a test can fail
+/// that step after the pictures are stored.
+#[cfg(test)]
+pub(crate) fn use_registry_writer_once(write: TestWriter) {
+    REGISTRY_WRITER.with(|slot| *slot.borrow_mut() = Some(write));
 }
 
 /// Writes the registry rows; a test swaps it for one that fails.
@@ -572,7 +597,7 @@ mod tests {
                 *pixel = image::Rgba([0, 0, 0, 0]);
             }
         }
-        let small = resize_premultiplied(&image);
+        let small = resize_premultiplied(&image, MASTER);
         let edge: Vec<_> = small.pixels().filter(|p| p[3] > 0).collect();
         assert!(edge.iter().any(|p| p[3] < 255), "the corner has an anti-aliased edge");
         let darkest = edge.iter().map(|p| p[0].min(p[1]).min(p[2])).min().unwrap();
@@ -784,6 +809,84 @@ mod tests {
         assert_eq!(after[0].label, "Neon");
         assert_eq!(after[0].art.len(), 1);
         assert_eq!(after[0].art[0].1, before[0].art[0].1);
+    }
+
+    /// A stored file that is not a plain file is refused before anything is written, so nothing
+    /// is backed up from it and nothing needs undoing.
+    #[test]
+    fn a_stored_path_that_is_not_a_file_refuses_the_edit_untouched() {
+        let (src, root) = fixture();
+        let id = import(root.path(), None, "Neon", &one(src.path(), "photocraft", 256)).unwrap();
+        let stored = root.path().join("neon").join("photocraft.png");
+        std::fs::remove_file(&stored).unwrap();
+        std::fs::create_dir(&stored).unwrap();
+        let failure = import(root.path(), Some(&id), "Neon", &one(src.path(), "photocraft", 128)).unwrap_err();
+        assert!(failure.why.contains("can't read the stored file"), "{}", failure.why);
+        assert!(!failure.disk_changed, "{}", failure.why);
+        assert!(stored.is_dir());
+    }
+
+    /// An undo handles only the files that were written. A file whose write failed is as it was,
+    /// so restoring it would fail again and report a restore that never was needed. A read-only
+    /// file refuses its replacement on Windows; a read-only folder refuses every write on Unix
+    /// (a superuser writes anyway, so the test ends early there).
+    #[test]
+    fn a_failed_write_is_not_reported_as_a_failed_restore() {
+        let (src, root) = fixture();
+        let both = vec![
+            ("photocraft".to_string(), file(src.path(), "p.png", &test_png(256, 256, PINK))),
+            ("vectorcraft".to_string(), file(src.path(), "v.png", &test_png(256, 256, PINK))),
+        ];
+        let id = import(root.path(), None, "Neon", &both).unwrap();
+        let folder = root.path().join("neon");
+        let stored = folder.join("vectorcraft.png");
+        let before = std::fs::read(&stored).unwrap();
+        let lock = |on: bool| {
+            #[cfg(windows)]
+            let target = &stored;
+            #[cfg(not(windows))]
+            let target = &folder;
+            let mut permissions = std::fs::metadata(target).unwrap().permissions();
+            #[cfg(unix)]
+            std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, if on { 0o555 } else { 0o755 });
+            #[cfg(not(unix))]
+            permissions.set_readonly(on);
+            std::fs::set_permissions(target, permissions).unwrap();
+        };
+        lock(true);
+        let edit = vec![
+            ("photocraft".to_string(), file(src.path(), "p2.png", &test_png(256, 256, [1, 2, 3]))),
+            ("vectorcraft".to_string(), file(src.path(), "v2.png", &test_png(256, 256, [4, 5, 6]))),
+        ];
+        let result = import(root.path(), Some(&id), "Neon", &edit);
+        lock(false);
+        let Err(failure) = result else { return };
+        assert!(!failure.why.contains("couldn't restore"), "{}", failure.why);
+        assert!(!failure.disk_changed, "{}", failure.why);
+        assert_eq!(std::fs::read(&stored).unwrap(), before);
+    }
+
+    /// A stored picture that is a link is refused: an edit would back up the link target's bytes
+    /// and an undo would write them back as a plain file. Windows needs a privilege to make a
+    /// link, so the test ends early where it can't.
+    #[test]
+    fn a_linked_stored_picture_refuses_the_edit() {
+        let (src, root) = fixture();
+        let id = import(root.path(), None, "Neon", &one(src.path(), "photocraft", 256)).unwrap();
+        let stored = root.path().join("neon").join("photocraft.png");
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("master.png");
+        std::fs::rename(&stored, &target).unwrap();
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(&target, &stored);
+        #[cfg(windows)]
+        let linked = std::os::windows::fs::symlink_file(&target, &stored);
+        if linked.is_err() {
+            return;
+        }
+        let failure = import(root.path(), Some(&id), "Neon", &one(src.path(), "photocraft", 128)).unwrap_err();
+        assert!(failure.why.contains("is a link"), "{}", failure.why);
+        assert!(is_link(&stored), "the link was not replaced");
     }
 
     #[test]

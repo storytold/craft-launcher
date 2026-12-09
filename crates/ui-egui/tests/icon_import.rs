@@ -708,6 +708,35 @@ fn a_tile_scrolled_out_of_view_takes_no_drop() {
     assert!(h.query_by_label("Chosen: art.png").is_none(), "the hidden tile took the file");
 }
 
+/// 500 pictures that fit no app list their names in the footer. The list is bounded, so Import
+/// and Cancel stay inside the window.
+#[test]
+fn a_long_list_of_unmatched_files_leaves_import_and_cancel_in_reach() {
+    let _turn = serial();
+    #[derive(Debug)]
+    struct Dropped(std::path::PathBuf);
+    impl egui::DroppedFile for Dropped {
+        fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+        fn bytes(&self) -> Result<Vec<u8>, String> {
+            Err("never read".into())
+        }
+    }
+    let (mut h, _sent, _told) = harness_with(Settings { notify: false, ..Default::default() });
+    h.set_size(egui::vec2(1180.0, 640.0));
+    h.run_steps(4);
+    for n in 0..500 {
+        h.input_mut().dropped_files.push(Arc::new(Dropped(std::path::PathBuf::from(format!("C:/x/unknown-picture-{n}.png")))));
+    }
+    h.run_steps(6);
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1180.0, 640.0));
+    for name in ["Import", "Cancel"] {
+        let rect = h.get_by_role_and_label(Role::Button, name).rect();
+        assert!(screen.contains_rect(rect), "{name} is at {rect:?}, outside the window {screen:?}");
+    }
+}
+
 #[test]
 fn a_reopened_window_starts_at_the_top() {
     let _turn = serial();

@@ -26,6 +26,8 @@ const TILE_PAD: f32 = 10.0;
 const LOGO: f32 = 40.0;
 /// The side of the button that clears a tile's file, in the tile's top right corner.
 const CLEAR: f32 = 20.0;
+/// The most height the window's messages take above the buttons, about four lines.
+const MESSAGES_MAX_H: f32 = 72.0;
 /// What the file browser offers, as a name and extensions: PNG, the only kind the backend takes.
 pub(crate) const PICK_FILTER: (&str, &[&str]) = ("PNG", &["png"]);
 
@@ -224,7 +226,7 @@ impl IconImport {
             tl!("Your own pictures for the app icons"),
             |_| {},
         );
-        let footer_h = crate::density::control_h(ui) + 32.0 + 40.0;
+        let footer_h = crate::density::control_h(ui) + 32.0 + 6.0 + MESSAGES_MAX_H;
         let body_h = (size.y - hero_h - footer_h - 2.0).max(0.0);
         let saved = sheet::accent_scroll(ui, &t, t.accent);
         let mut next_rects = Vec::with_capacity(SUITE.len());
@@ -249,10 +251,14 @@ impl IconImport {
             ui.set_width(ui.available_width());
             // The window's own messages: a toast would cover its buttons and a click on one would
             // close the window. Each is a live region, so a screen reader hears it.
-            for (text, colour) in self.messages(&t) {
-                let line = ui.add(egui::Label::new(RichText::new(text).color(colour)).wrap());
-                ui.ctx().accesskit_node_builder(line.id, |node| node.set_live(egui::accesskit::Live::Polite));
-            }
+            // The area is bounded, so a long list of unmatched names scrolls instead of pushing
+            // the buttons out of the window; a screen reader hears the whole text either way.
+            egui::ScrollArea::vertical().id_salt("icon-import-messages").max_height(MESSAGES_MAX_H).auto_shrink([false, true]).show(ui, |ui| {
+                for (text, colour) in self.messages(&t) {
+                    let line = ui.add(egui::Label::new(RichText::new(text).color(colour)).wrap());
+                    ui.ctx().accesskit_node_builder(line.id, |node| node.set_live(egui::accesskit::Live::Polite));
+                }
+            });
             ui.add_space(6.0);
             act = self.footer(ui);
         });

@@ -228,7 +228,7 @@ pub fn read_capped(path: &std::path::Path, cap: u64) -> std::io::Result<Option<V
 /// [`read_capped`] for a file that is already open.
 pub fn read_capped_from(file: std::fs::File, cap: u64) -> std::io::Result<Option<Vec<u8>>> {
     let mut bytes = Vec::new();
-    file.take(cap + 1).read_to_end(&mut bytes)?;
+    file.take(cap.saturating_add(1)).read_to_end(&mut bytes)?;
     Ok((bytes.len() as u64 <= cap).then_some(bytes))
 }
 
@@ -275,6 +275,15 @@ pub fn portable_root() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A cap with no limit must read the whole file, not overflow when one byte is added to it.
+    #[test]
+    fn a_cap_of_u64_max_reads_the_whole_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("f");
+        std::fs::write(&path, b"abc").unwrap();
+        assert_eq!(read_capped(&path, u64::MAX).unwrap(), Some(b"abc".to_vec()));
+    }
 
     #[test]
     fn a_chosen_downloads_folder_is_the_launchers_own_and_falls_back_when_gone() {

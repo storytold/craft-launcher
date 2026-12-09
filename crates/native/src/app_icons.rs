@@ -82,7 +82,7 @@ fn decoded(png: &[u8]) -> Result<image::RgbaImage, String> {
 /// `source` at `size` pixels square, as a PNG.
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 fn png_of(source: &image::RgbaImage, size: u32) -> Result<Vec<u8>, String> {
-    let small = image::imageops::resize(source, size, size, image::imageops::FilterType::Lanczos3);
+    let small = crate::icon_packs::resize_premultiplied(source, size);
     let mut out = Vec::new();
     small.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).map_err(|e| format!("couldn't write a {size} px icon ({e})"))?;
     Ok(out)
@@ -537,12 +537,12 @@ mod windows {
     }
 
     /// A `.ico` holding every size Windows might ask for.
-    fn ico(png: &[u8]) -> Result<Vec<u8>, String> {
+    pub(super) fn ico(png: &[u8]) -> Result<Vec<u8>, String> {
         let source = decoded(png)?;
         let frames = ICO_SIZES
             .iter()
             .map(|size| {
-                let small = image::imageops::resize(&source, *size, *size, image::imageops::FilterType::Lanczos3);
+                let small = crate::icon_packs::resize_premultiplied(&source, *size);
                 image::codecs::ico::IcoFrame::as_png(small.as_raw(), *size, *size, image::ExtendedColorType::Rgba8)
                     .map_err(|e| format!("couldn't build the {size} px icon ({e})"))
             })
@@ -985,5 +985,63 @@ mod stored_master_tests {
         assert_eq!(packs.len(), 1, "the broken master is offered");
         assert_eq!(packs[0].art.len(), 1);
         assert!(decoded(&packs[0].art[0].1).is_err(), "applying it fails at the decode");
+    }
+}
+
+/// The desktop sizes are scaled the way the import scales: with the colour premultiplied by alpha,
+/// so the invisible black of a transparent corner leaves no dark ring at small sizes.
+#[cfg(test)]
+mod fringe_tests {
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    use super::decoded;
+
+    #[cfg(any(target_os = "linux", target_os = "freebsd", windows))]
+    /// A white 512 px master with fully transparent black corners, as a rounded icon is saved.
+    fn rounded_white_master() -> Vec<u8> {
+        let side = 512;
+        let mut image = image::RgbaImage::from_pixel(side, side, image::Rgba([255, 255, 255, 255]));
+        for (x, y, pixel) in image.enumerate_pixels_mut() {
+            if x.min(side - 1 - x) + y.min(side - 1 - y) < 120 {
+                *pixel = image::Rgba([0, 0, 0, 0]);
+            }
+        }
+        let mut out = Vec::new();
+        image.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).unwrap();
+        out
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "freebsd", windows))]
+    /// The darkest colour channel of any visible pixel, and whether an edge pixel is part clear.
+    fn darkest_visible(image: &image::RgbaImage) -> u8 {
+        let edge: Vec<_> = image.pixels().filter(|p| p[3] > 0).collect();
+        assert!(edge.iter().any(|p| p[3] < 255), "the corner has an anti-aliased edge");
+        edge.iter().map(|p| p[0].min(p[1]).min(p[2])).min().unwrap()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_ico_frames_have_no_dark_ring_at_small_sizes() {
+        let ico = super::windows::ico(&rounded_white_master()).unwrap();
+        let count = usize::from(u16::from_le_bytes([ico[4], ico[5]]));
+        assert!(count > 1);
+        for entry in 0..count {
+            let at = 6 + entry * 16;
+            let word = |from: usize| u32::from_le_bytes([ico[at + from], ico[at + from + 1], ico[at + from + 2], ico[at + from + 3]]) as usize;
+            let (size, offset) = (word(8), word(12));
+            let frame = image::load_from_memory_with_format(&ico[offset..offset + size], image::ImageFormat::Png).unwrap().to_rgba8();
+            let darkest = darkest_visible(&frame);
+            assert!(darkest >= 250, "a {} px frame has a visible pixel of colour {darkest}, a dark ring", frame.width());
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    #[test]
+    fn the_theme_pngs_have_no_dark_ring_at_small_sizes() {
+        let source = decoded(&rounded_white_master()).unwrap();
+        for size in [16, 24, 32, 48] {
+            let small = image::load_from_memory(&super::png_of(&source, size).unwrap()).unwrap().to_rgba8();
+            let darkest = darkest_visible(&small);
+            assert!(darkest >= 250, "a {size} px icon has a visible pixel of colour {darkest}, a dark ring");
+        }
     }
 }
