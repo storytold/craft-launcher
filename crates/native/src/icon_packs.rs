@@ -346,7 +346,27 @@ fn store(folder: &Path, masters: &[(&String, Vec<u8>)], fresh: bool) -> Result<U
 /// when `pack` is `None`, else that existing pack, renamed to `label`. All or nothing: every file
 /// is checked before anything is written, and the error names each failed file on its own line.
 pub fn import(root: &Path, pack: Option<&str>, label: &str, files: &[(String, PathBuf)]) -> Result<String, ImportFailure> {
+    #[cfg(test)]
+    if let Some(write) = REGISTRY_WRITER.with(|slot| slot.borrow_mut().take()) {
+        return import_with(root, pack, label, files, &*write);
+    }
     import_with(root, pack, label, files, &write_rows)
+}
+
+/// The registry writer the next [`import`] on this thread uses instead of the real one.
+#[cfg(test)]
+type TestWriter = Box<dyn Fn(&Path, &[(String, String)]) -> Result<(), String>>;
+
+#[cfg(test)]
+thread_local! {
+    static REGISTRY_WRITER: std::cell::RefCell<Option<TestWriter>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Makes the next [`import`] on this thread write its registry with `write`, so a test can fail
+/// that step after the pictures are stored.
+#[cfg(test)]
+pub(crate) fn use_registry_writer_once(write: TestWriter) {
+    REGISTRY_WRITER.with(|slot| *slot.borrow_mut() = Some(write));
 }
 
 /// Writes the registry rows; a test swaps it for one that fails.

@@ -6386,10 +6386,15 @@ prerelease = true
         let backend = backend(dir.path(), platform, None);
         let id = store_pack(&backend.paths, "Kept");
         backend.load_icon_packs();
-        // A folder where `vectorcraft.png` must go makes its write fail, and the undo cannot
-        // delete a folder as a file: the import fails and the disk is not as it was.
+        // The registry write fails after the pictures are stored, and by then a folder sits where
+        // the undo must put `photocraft.png` back: the import fails and the disk is not as it was.
         let slug = id.trim_start_matches(artcraft_launcher_core::IMPORTED_PREFIX);
-        std::fs::create_dir_all(backend.paths.icon_packs().join(slug).join("vectorcraft.png")).unwrap();
+        let stored = backend.paths.icon_packs().join(slug).join("photocraft.png");
+        crate::icon_packs::use_registry_writer_once(Box::new(move |_, _| {
+            std::fs::remove_file(&stored).unwrap();
+            std::fs::create_dir(&stored).unwrap();
+            Err("the registry is locked".to_string())
+        }));
         let before = artcraft_launcher_core::icons::generation();
         let source = |name: &str, shade: u8| {
             let path = dir.path().join(name);
