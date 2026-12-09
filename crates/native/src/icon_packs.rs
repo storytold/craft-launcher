@@ -10,7 +10,7 @@ use std::sync::Arc;
 use artcraft_launcher_core::icons::{IMPORTED_PREFIX, check_label, is_valid_slug, png_dimensions, png_is_whole, slug_for, suite_app};
 use artcraft_launcher_core::{CraftApp, ImportedPack, SUITE};
 
-use crate::paths::{read_capped, read_capped_from, write_atomic};
+use crate::paths::{read_capped_from, write_atomic};
 
 const MAX_PACKS: usize = 32;
 const MAX_FILE: u64 = 8 * 1024 * 1024;
@@ -316,14 +316,15 @@ fn store(folder: &Path, masters: &[(&String, Vec<u8>)], fresh: bool) -> Result<U
         for (app, _) in masters {
             let path = folder.join(format!("{app}.png"));
             let name = name_of(app);
-            let old = if path.is_file() {
-                match read_capped(&path, MAX_FILE) {
+            let old = match std::fs::symlink_metadata(&path) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => return Err(format!("{name}: can't read the stored file ({e})").into()),
+                Ok(meta) if crate::paths::linked(&meta) => return Err(format!("{name}: the stored file is a link; it was not replaced").into()),
+                Ok(_) => match read_regular(&path, MAX_FILE) {
                     Ok(Some(bytes)) => Some(bytes),
                     Ok(None) => return Err(format!("{name}: the stored file is too large to replace safely").into()),
                     Err(e) => return Err(format!("{name}: can't read the stored file ({e})").into()),
-                }
-            } else {
-                None
+                },
             };
             before.push((path, old));
         }
@@ -784,6 +785,44 @@ mod tests {
         assert_eq!(after[0].label, "Neon");
         assert_eq!(after[0].art.len(), 1);
         assert_eq!(after[0].art[0].1, before[0].art[0].1);
+    }
+
+    /// A stored file that is not a plain file is refused before anything is written, so nothing
+    /// is backed up from it and nothing needs undoing.
+    #[test]
+    fn a_stored_path_that_is_not_a_file_refuses_the_edit_untouched() {
+        let (src, root) = fixture();
+        let id = import(root.path(), None, "Neon", &one(src.path(), "photocraft", 256)).unwrap();
+        let stored = root.path().join("neon").join("photocraft.png");
+        std::fs::remove_file(&stored).unwrap();
+        std::fs::create_dir(&stored).unwrap();
+        let failure = import(root.path(), Some(&id), "Neon", &one(src.path(), "photocraft", 128)).unwrap_err();
+        assert!(failure.why.contains("can't read the stored file"), "{}", failure.why);
+        assert!(!failure.disk_changed, "{}", failure.why);
+        assert!(stored.is_dir());
+    }
+
+    /// A stored picture that is a link is refused: an edit would back up the link target's bytes
+    /// and an undo would write them back as a plain file. Windows needs a privilege to make a
+    /// link, so the test ends early where it can't.
+    #[test]
+    fn a_linked_stored_picture_refuses_the_edit() {
+        let (src, root) = fixture();
+        let id = import(root.path(), None, "Neon", &one(src.path(), "photocraft", 256)).unwrap();
+        let stored = root.path().join("neon").join("photocraft.png");
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("master.png");
+        std::fs::rename(&stored, &target).unwrap();
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(&target, &stored);
+        #[cfg(windows)]
+        let linked = std::os::windows::fs::symlink_file(&target, &stored);
+        if linked.is_err() {
+            return;
+        }
+        let failure = import(root.path(), Some(&id), "Neon", &one(src.path(), "photocraft", 128)).unwrap_err();
+        assert!(failure.why.contains("is a link"), "{}", failure.why);
+        assert!(is_link(&stored), "the link was not replaced");
     }
 
     #[test]
