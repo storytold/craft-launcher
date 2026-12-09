@@ -187,6 +187,30 @@ mod linux {
         prepare_with(file, asset, signature, &bytes, paths, signer, GPG)
     }
 
+    /// Preserve the asset's real extension on the verified snapshot so system package installers
+    /// (`flatpak`, `apt-get`, `dnf`/`rpm`, `pacman`) recognize the format, and allow binary
+    /// OpenPGP `.sig` signatures for Arch packages (`.pkg.tar.zst`).
+    ///
+    /// The detached signature is written to a non-adjacent filename (`detached.sig` / `detached.asc`)
+    /// and deleted after `gpg --verify` succeeds so `pacman -U` does not attempt to verify an
+    /// adjacent `package.pkg.tar.zst.sig` against the host's pacman keyring after the launcher has
+    /// already cryptographically authenticated it against the pinned release key.
+    fn snapshot_names(asset_name: &str, signature_name: &str) -> (&'static str, &'static str, bool) {
+        if asset_name.ends_with(".flatpak") {
+            ("package.flatpak", "detached.asc", false)
+        } else if asset_name.ends_with(".deb") {
+            ("package.deb", "detached.asc", false)
+        } else if asset_name.ends_with(".rpm") {
+            ("package.rpm", "detached.asc", false)
+        } else if asset_name.ends_with(".AppImage") {
+            ("package.AppImage", "detached.asc", false)
+        } else if asset_name.ends_with(".pkg.tar.zst") {
+            ("package.pkg.tar.zst", "detached.sig", signature_name.ends_with(".sig"))
+        } else {
+            ("archive.tar.gz", "detached.asc", false)
+        }
+    }
+
     fn prepare_with(
         file: &Path,
         asset: &Asset,
@@ -201,15 +225,24 @@ mod linux {
             return Err(unavailable("The pinned Linux Nightly primary fingerprint is unavailable or malformed."));
         }
         armor(signer.public_key.as_bytes(), "PUBLIC KEY BLOCK", MAX_PUBLIC_KEY).map_err(unavailable)?;
+        let (snapshot_name, detached_name, binary_sig) = snapshot_names(&asset.name, &signature.name);
         // A signature that didn't arrive intact says nothing about the archive.
-        armor(bytes, "SIGNATURE", MAX_SIGNATURE_BYTES).map_err(unavailable)?;
+        if binary_sig {
+            if bytes.is_empty() || bytes.len() > MAX_SIGNATURE_BYTES {
+                return Err(unavailable("The Nightly binary detached signature is empty or oversized."));
+            }
+        } else {
+            armor(bytes, "SIGNATURE", MAX_SIGNATURE_BYTES).map_err(unavailable)?;
+        }
         if bytes.len() as u64 != signature.size || !format!("{:x}", Sha256::digest(bytes)).eq_ignore_ascii_case(&signature.sha256) {
             return Err(unavailable("The Nightly detached signature does not match its published size and checksum."));
         }
         crate::nightly_profile::validate_paths(paths).map_err(unavailable)?;
+        // Kept under `paths.cache` (never `/tmp`, which is sandbox-private in Flatpak) so
+        // `flatpak-spawn --host flatpak install --user ...` can read the authenticated file.
         std::fs::create_dir_all(&paths.cache).map_err(unavailable)?;
         let home = tempfile::Builder::new().prefix("nightly-auth-").tempdir_in(&paths.cache).map_err(unavailable)?;
-        let snapshot = home.path().join("archive.tar.gz");
+        let snapshot = home.path().join(snapshot_name);
         let mut input = std::fs::File::open(file).map_err(unavailable)?.take(asset.size.saturating_add(1));
         if asset.size == 0 || asset.size > MAX_ARCHIVE {
             return Err(refused("The Nightly archive exceeds its authentication limit."));
@@ -219,7 +252,7 @@ mod linux {
         drop(out);
         archive_matches(&snapshot, asset, copied, crate::http::sha256_file)?;
         let public_key = home.path().join("pinned-public.asc");
-        let detached = home.path().join("archive.tar.gz.asc");
+        let detached = home.path().join(detached_name);
         std::fs::write(&public_key, signer.public_key).map_err(unavailable)?;
         std::fs::write(&detached, bytes).map_err(unavailable)?;
         let imported = gpg(home.path(), &["--import".as_ref(), public_key.as_os_str()], program).map_err(unavailable)?;
@@ -228,6 +261,7 @@ mod linux {
         }
         let verified = gpg(home.path(), &["--verify".as_ref(), detached.as_os_str(), snapshot.as_os_str()], program).map_err(unavailable)?;
         status(&verified, signer.primary_fingerprint, crate::now())?;
+        let _ = std::fs::remove_file(&detached);
         Ok(VerifiedArchive { _home: home, file: snapshot })
     }
 
@@ -392,27 +426,47 @@ fn textual_notice(bytes: &[u8]) -> bool {
         && !bytes.iter().any(|byte| byte.is_ascii_control() && !matches!(*byte, b'\n' | b'\r' | b'\t'))
 }
 
+/// The staged payload split as the row names it: the one file the publisher must have signed,
+/// and everything else, which must be textual notices. Another app's or the stable program is a
+/// notice here, and is refused as a binary.
+#[cfg(any(windows, test))]
+fn windows_payload(
+    adapter: crate::nightly_profile::Adapter,
+    files: &[std::path::PathBuf],
+) -> (std::path::PathBuf, impl Iterator<Item = &std::path::PathBuf>) {
+    let executable = adapter.executable();
+    let other = executable.clone();
+    (executable, files.iter().filter(move |relative| relative.as_path() != other.as_path()))
+}
+
 #[cfg(windows)]
-pub(crate) fn authenticate_windows(root: &std::path::Path, files: &[std::path::PathBuf]) -> Result<std::fs::File, String> {
+pub(crate) fn authenticate_windows(
+    adapter: crate::nightly_profile::Adapter,
+    root: &std::path::Path,
+    files: &[std::path::PathBuf],
+) -> Result<std::fs::File, String> {
     let publisher = configured(crate::nightly_trust::WINDOWS_PUBLISHER.as_ref())
         .ok_or("No independently trusted Windows Nightly publisher is configured; the installed copy and data were left unchanged.")?;
-    authenticate_windows_as(root, files, publisher)
+    authenticate_windows_as(adapter, root, files, publisher)
 }
 
 // This private helper receives only source trust from the production wrapper. A cfg(test)
 // native OS fixture supplies its own independently verified Microsoft reference identity.
 #[cfg(windows)]
-fn authenticate_windows_as(root: &std::path::Path, files: &[std::path::PathBuf], publisher: &WindowsPublisher<'_>) -> Result<std::fs::File, String> {
+fn authenticate_windows_as(
+    adapter: crate::nightly_profile::Adapter,
+    root: &std::path::Path,
+    files: &[std::path::PathBuf],
+    publisher: &WindowsPublisher<'_>,
+) -> Result<std::fs::File, String> {
     use std::io::Read;
     use std::os::windows::fs::OpenOptionsExt;
-    let executable = dunce::canonicalize(root.join("photocraft.exe")).map_err(|error| error.to_string())?;
+    let (executable, notices) = windows_payload(adapter, files);
+    let executable = dunce::canonicalize(root.join(executable)).map_err(|error| error.to_string())?;
     // FILE_SHARE_READ only: deny mutation, deletion or rename from before either check through
     // the installer copying these same bytes and committing the ownership record.
     let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(&executable).map_err(|error| error.to_string())?;
-    for relative in files {
-        if relative == std::path::Path::new("photocraft.exe") {
-            continue;
-        }
+    for relative in notices {
         let mut bytes = Vec::new();
         std::fs::File::open(root.join(relative))
             .and_then(|file| file.take(1024 * 1024 + 1).read_to_end(&mut bytes))
@@ -589,6 +643,32 @@ mod tests {
         }
     }
 
+    /// The one file Authenticode must vouch for is the row's own entrypoint (`<app>.exe`), so
+    /// another app's or the stable program in the same ZIP is a notice, and is refused as binary.
+    #[test]
+    fn windows_payload_authenticates_the_rows_own_entrypoint() {
+        let mut rows = 0;
+        for app in artcraft_launcher_core::hosted_catalog::apps() {
+            let platform = artcraft_launcher_core::Platform { os: artcraft_launcher_core::Os::Windows, arch: artcraft_launcher_core::Arch::X64 };
+            let Ok(adapter) = crate::nightly_profile::for_app(app, platform) else { continue };
+            rows += 1;
+            assert_eq!(adapter.executable(), std::path::Path::new(&format!("{}.exe", app.id)), "the Windows row names the app's own exe");
+            let signed = adapter.executable();
+            let other_program = std::path::PathBuf::from(if adapter.app() == "photocraft" { "cadcraft.exe" } else { "photocraft.exe" });
+            let files = vec![signed.clone(), std::path::PathBuf::from("LICENSE-MIT"), other_program.clone()];
+            let (executable, notices) = windows_payload(adapter, &files);
+            assert_eq!(executable, adapter.executable(), "{adapter:?}");
+            let notices: Vec<_> = notices.cloned().collect();
+            assert_eq!(
+                notices,
+                [std::path::PathBuf::from("LICENSE-MIT"), other_program],
+                "only the row's entrypoint is the signed file: {adapter:?}"
+            );
+            assert!(!textual_notice(b"MZ\0binary"), "the other program is refused where notices are read");
+        }
+        assert!(rows >= 1, "PhotoCraft's Windows row is the table's first");
+    }
+
     #[test]
     fn windows_notice_names_do_not_authorize_binary_payloads() {
         assert!(textual_notice(b"An authored notice.\nCopyright\tTest\r\n"));
@@ -685,16 +765,17 @@ mod tests {
     /// CRAFT_NIGHTLY_FOREIGN_EXE must be refused by the publisher pin itself. The foreign file
     /// must therefore be validly signed by someone else (pwsh.exe, say): a test-signed or
     /// unsigned file is refused earlier by WinVerifyTrust and fails this test, as do a timeout
-    /// or a query error. Each is checked through `authenticate_windows` itself, as a payload's
-    /// photocraft.exe. Without them this lists a skip, which is not coverage.
+    /// or a query error. Each is checked through `authenticate_windows` itself, staged under the
+    /// row's own entrypoint name. Without them this lists a skip, which is not coverage.
     #[cfg(windows)]
     #[test]
     fn production_publisher_check_on_supplied_executables() {
         use std::io::Write;
+        let adapter = crate::nightly_profile::Adapter::PhotoCraftWindowsV1;
         let check = |supplied: std::ffi::OsString| {
             let directory = tempfile::tempdir().unwrap();
-            std::fs::copy(supplied, directory.path().join("photocraft.exe")).expect("supplied executable must be readable");
-            authenticate_windows(directory.path(), &[std::path::PathBuf::from("photocraft.exe")]).map(drop)
+            std::fs::copy(supplied, directory.path().join(adapter.executable())).expect("supplied executable must be readable");
+            authenticate_windows(adapter, directory.path(), &[adapter.executable()]).map(drop)
         };
         let production = std::env::var_os("CRAFT_NIGHTLY_PRODUCTION_EXE");
         let foreign = std::env::var_os("CRAFT_NIGHTLY_FOREIGN_EXE");
@@ -703,7 +784,20 @@ mod tests {
             return;
         }
         if let Some(path) = production {
-            check(path).expect("the released PhotoCraft executable must pass the production publisher check");
+            let directory = tempfile::tempdir().unwrap();
+            let staged = directory.path().join(adapter.executable());
+            std::fs::copy(&path, &staged).expect("supplied executable must be readable");
+            // The version is readable before the hold, and must still be readable while the handle
+            // denies writes, replacement and deletion: that is the read Open relies on after
+            // authenticate_windows, so a failure here would refuse every Nightly launch on Windows.
+            let before = crate::detect::windows::executable_version(&staged);
+            assert!(before.is_some(), "the released PhotoCraft executable carries a ProductVersion");
+            let held = authenticate_windows(adapter, directory.path(), &[adapter.executable()])
+                .expect("the released PhotoCraft executable must pass the production publisher check");
+            let under_hold = crate::detect::windows::executable_version(&staged);
+            assert_eq!(under_hold, before, "ProductVersion must read the same through the FILE_SHARE_READ hold");
+            writeln!(std::io::stdout().lock(), "PASS version readable under the hold").unwrap();
+            drop(held);
             writeln!(std::io::stdout().lock(), "PASS production executable accepted").unwrap();
         }
         if let Some(path) = foreign {
@@ -762,12 +856,13 @@ mod tests {
         let native = verifier.verify_file(&reference).expect("configured fixture requires genuine native chain/revocation trust");
         windows_metadata_with(&reference, Some(&publisher), &native.sha256_thumbprint(), read_windows_metadata)
             .expect("configured fixture requires exact reviewed subject, real embedded timestamped metadata and same leaf");
+        let adapter = crate::nightly_profile::Adapter::PhotoCraftWindowsV1;
         let directory = tempfile::tempdir().unwrap();
-        let executable = directory.path().join("photocraft.exe");
+        let executable = directory.path().join(adapter.executable());
         std::fs::copy(&reference, &executable).unwrap();
         std::fs::OpenOptions::new().write(true).open(&executable).expect("fixture must be writable before authentication");
         let before = crate::http::sha256_file(&executable).unwrap();
-        let held = authenticate_windows_as(directory.path(), &[std::path::PathBuf::from("photocraft.exe")], &publisher)
+        let held = authenticate_windows_as(adapter, directory.path(), &[adapter.executable()], &publisher)
             .expect("real native trust, fixed full-subject/timestamp query and same-leaf binding");
         let renamed = directory.path().join("renamed.exe");
         assert!(std::fs::OpenOptions::new().write(true).open(&executable).is_err(), "held executable admitted a writer");

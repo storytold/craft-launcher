@@ -1,4 +1,8 @@
 //! Release notes: GitHub's generated Markdown, shown readably without a Markdown engine.
+//! This file reads the notes line by line (headings, bullets, quotes, code blocks, rules);
+//! `notes_inline.rs` reads the marks inside a line (bold, code, links).
+
+use std::borrow::Cow;
 
 use egui::{RichText, Ui};
 
@@ -11,6 +15,12 @@ pub(crate) enum Line<'a> {
     /// A bullet: its text, and the pull request link GitHub appends (`… in https://…/pull/12`).
     Bullet(&'a str, Option<&'a str>),
     Text(&'a str),
+    /// A `> quoted` line, without its mark.
+    Quote(&'a str),
+    /// A line inside a fenced code block, as written.
+    Code(&'a str),
+    /// A `---` rule.
+    Rule,
     Blank,
 }
 
@@ -18,6 +28,12 @@ pub(crate) fn classify(line: &str) -> Line<'_> {
     let l = line.trim();
     if l.is_empty() {
         return Line::Blank;
+    }
+    if l.len() >= 3 && l.bytes().all(|b| b == b'-') {
+        return Line::Rule;
+    }
+    if let Some(quote) = l.strip_prefix('>') {
+        return Line::Quote(quote.trim());
     }
     if let Some(h) = l.strip_prefix('#') {
         return Line::Heading(h.trim_start_matches('#').trim());
@@ -37,8 +53,11 @@ pub(crate) fn classify(line: &str) -> Line<'_> {
 /// How many changes show before the rest folds away.
 const SHOWN: usize = 6;
 
-pub(crate) fn show(ui: &mut Ui, notes: &str) {
-    show_scaled(ui, notes, 1.0);
+pub(crate) fn show_in_details(ui: &mut Ui, notes: &str) {
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        show_lines(ui, notes, 1.0, true);
+    });
 }
 
 /// The notes at `scale` times their usual size (the notes dialog's own zoom).
@@ -47,19 +66,24 @@ pub(crate) fn show_scaled(ui: &mut Ui, notes: &str, scale: f32) {
         for font in ui.style_mut().text_styles.values_mut() {
             font.size *= scale;
         }
-        show_lines(ui, notes, scale);
+        show_lines(ui, notes, scale, false);
     });
 }
 
 /// The notes, short: the first few changes in full, the rest behind "Show N more changes", and the
 /// link to the full changelog always in view.
-fn show_lines(ui: &mut Ui, notes: &str, scale: f32) {
+fn show_lines(ui: &mut Ui, notes: &str, scale: f32, has_section_heading: bool) {
     let t = Tokens::get(ui.ctx());
     if notes.trim().is_empty() {
         ui.label(RichText::new(tl!("No notes were published with this release.")).color(t.muted));
         return;
     }
-    let (changelog, lines): (Vec<Line<'_>>, Vec<Line<'_>>) = notes.lines().map(classify).partition(|l| full_changelog(l).is_some());
+    let rows = rows(notes);
+    let (changelog, mut lines): (Vec<Line<'_>>, Vec<Line<'_>>) =
+        blocks(&rows).into_iter().filter(|line| *line != Line::Blank).partition(|l| full_changelog(l).is_some());
+    if has_section_heading && matches!(lines.first(), Some(Line::Heading(title)) if title.eq_ignore_ascii_case("What's Changed")) {
+        lines.remove(0);
+    }
     let bullets = lines.iter().filter(|l| matches!(l, Line::Bullet(..))).count();
     let (head, rest) = lines.split_at(fold_at(&lines).unwrap_or(lines.len()));
     for line in head {
@@ -81,6 +105,126 @@ fn show_lines(ui: &mut Ui, notes: &str, scale: f32) {
     }
 }
 
+/// A line of the notes before it is classified.
+#[derive(Debug)]
+enum Row<'a> {
+    /// A line inside a fenced code block, as written.
+    Code(&'a str),
+    /// Any other line, without its `<!-- … -->` comments. The text either side of a comment is
+    /// joined, so the line is classified whole: a bullet stays one bullet.
+    Text(Cow<'a, str>),
+}
+
+/// The notes line by line. The lines of a fenced code block are kept as written, and `<!-- … -->`
+/// comments outside one are left out: they are for the people who write the notes. A line that
+/// held nothing but a comment is left out too.
+fn rows(notes: &str) -> Vec<Row<'_>> {
+    // The length of the fence that opened the code block we are in.
+    let mut fence: Option<usize> = None;
+    let mut in_comment = false;
+    let mut out = Vec::new();
+    for raw in notes.lines() {
+        if let Some(open) = fence {
+            // Only a fence at least as long, with nothing after it, closes the block.
+            let marks = fence_marks(raw);
+            if marks >= open && raw.trim().len() == marks {
+                fence = None;
+            } else {
+                out.push(Row::Code(raw));
+            }
+            continue;
+        }
+        let text = visible(raw, &mut in_comment);
+        if let Some(marks) = fence_opener(&text) {
+            fence = Some(marks);
+        } else if matches!(text, Cow::Borrowed(_)) || !text.trim().is_empty() {
+            out.push(Row::Text(text));
+        }
+    }
+    out
+}
+
+/// Every row classified.
+fn blocks<'r>(rows: &'r [Row<'_>]) -> Vec<Line<'r>> {
+    rows.iter()
+        .map(|row| match row {
+            Row::Code(raw) => Line::Code(raw),
+            Row::Text(text) => classify(text),
+        })
+        .collect()
+}
+
+/// How many backticks `raw` starts with, after its indent.
+fn fence_marks(raw: &str) -> usize {
+    raw.trim_start().bytes().take_while(|b| *b == b'`').count()
+}
+
+/// The length of the fence `line` opens, if it opens a code block: three or more backticks, then
+/// at most a language name. A backtick after the fence makes the line inline code instead
+/// (` ```example``` `), so it opens nothing.
+fn fence_opener(line: &str) -> Option<usize> {
+    let marks = fence_marks(line);
+    let info = line.trim_start().get(marks..)?;
+    (marks >= 3 && !info.contains('`')).then_some(marks)
+}
+
+/// `raw` without its `<!-- … -->` comments, borrowed when it has none. `open` says a comment from
+/// an earlier line is still open, and is left saying whether one is open at the end of this line.
+/// Where a comment stood between two spaces, one space is kept.
+fn visible<'a>(raw: &'a str, open: &mut bool) -> Cow<'a, str> {
+    if !*open && comment_start(raw).is_none() {
+        return Cow::Borrowed(raw);
+    }
+    let mut out = String::new();
+    let mut rest = raw;
+    loop {
+        if *open {
+            let Some(end) = rest.find("-->") else { break };
+            rest = &rest[end + 3..];
+            *open = false;
+        } else {
+            let (part, after) = comment_start(rest).map_or((rest, None), |start| (&rest[..start], Some(&rest[start + 4..])));
+            out.push_str(if out.ends_with(char::is_whitespace) { part.trim_start() } else { part });
+            let Some(after) = after else { break };
+            rest = after;
+            *open = true;
+        }
+    }
+    Cow::Owned(out)
+}
+
+/// Where the first `<!--` outside inline code starts. A code span keeps what it holds, so a
+/// change that names the mark (`` `<!--` ``) does not open a comment.
+fn comment_start(text: &str) -> Option<usize> {
+    let mut at = 0;
+    while let Some(found) = text.get(at..)?.find(['`', '<']) {
+        let start = at + found;
+        let tail = text.get(start..)?;
+        if tail.starts_with("<!--") {
+            return Some(start);
+        }
+        let ticks = fence_marks(tail);
+        // Without a closing run the marks are text, and the search goes on after them.
+        at = start + if ticks == 0 { 1 } else { ticks + tail.get(ticks..).and_then(|body| code_span_end(body, ticks)).unwrap_or(0) };
+    }
+    None
+}
+
+/// Where the code span that `ticks` backticks opened ends in `body`: just past the next run of
+/// exactly that many backticks. A longer or shorter run is part of the code, not its end.
+fn code_span_end(body: &str, ticks: usize) -> Option<usize> {
+    let mut at = 0;
+    while let Some(found) = body.get(at..)?.find('`') {
+        let start = at + found;
+        let run = fence_marks(body.get(start..)?);
+        if run == ticks {
+            return Some(start + run);
+        }
+        at = start + run;
+    }
+    None
+}
+
 /// Where a long list folds: just before its (SHOWN + 1)th change. A short list is shown whole.
 fn fold_at(lines: &[Line<'_>]) -> Option<usize> {
     let bullets = lines.iter().filter(|l| matches!(l, Line::Bullet(..))).count();
@@ -97,6 +241,8 @@ fn full_changelog<'a>(line: &Line<'a>) -> Option<&'a str> {
 }
 
 fn draw(ui: &mut Ui, line: &Line<'_>, t: &Tokens, scale: f32) {
+    // The body size the caller's style already holds (the notes dialog scales it).
+    let body = egui::TextStyle::Body.resolve(ui.style()).size;
     match line {
         Line::Heading(h) => {
             ui.add_space(6.0);
@@ -106,21 +252,42 @@ fn draw(ui: &mut Ui, line: &Line<'_>, t: &Tokens, scale: f32) {
             // The author's handle is noise in a list of what changed.
             let text = text.rsplit_once(" by @").map_or(*text, |(change, _)| change);
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                ui.label(RichText::new("•").color(t.faint));
-                ui.label(RichText::new(text).color(t.ink));
+                // The runs carry their own spaces (notes_inline.rs), so none is added between them.
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.label(RichText::new("•  ").color(t.faint));
+                crate::notes_inline::show(ui, text, t.ink, body, t);
                 if let Some(url) = link.filter(|u| artcraft_launcher_core::release::safe_web_link(u)) {
                     let short = url.rsplit('/').next().map_or_else(|| tl!("link").to_string(), |n| format!("#{n}"));
+                    ui.label(" ");
                     ui.hyperlink_to(RichText::new(short).size(12.0 * scale), url);
                 }
             });
         }
         Line::Text(text) => {
-            ui.label(RichText::new(*text).color(t.muted));
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                crate::notes_inline::show(ui, text, t.muted, body, t);
+            });
         }
-        Line::Blank => {
-            ui.add_space(2.0);
+        Line::Quote(text) => {
+            // Set in from a rule at the left, so a quote reads as one without the ">" mark.
+            let row = ui
+                .horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    ui.add_space(12.0);
+                    crate::notes_inline::show(ui, text, t.ink, body, t);
+                })
+                .response
+                .rect;
+            ui.painter().vline(row.left() + 1.0, row.y_range(), egui::Stroke::new(2.0, t.line_strong));
         }
+        Line::Code(text) => {
+            ui.label(RichText::new(*text).size(body).monospace().color(t.ink));
+        }
+        Line::Rule => {
+            ui.separator();
+        }
+        Line::Blank => {}
     }
 }
 
@@ -138,6 +305,63 @@ mod tests {
         assert_eq!(classify("- plain bullet"), Line::Bullet("plain bullet", None));
         assert_eq!(classify("   "), Line::Blank);
         assert_eq!(classify("hello"), Line::Text("hello"));
+    }
+
+    #[test]
+    fn reads_hand_written_notes_and_keeps_fenced_lines_as_code() {
+        assert_eq!(classify("> **Moving** soon"), Line::Quote("**Moving** soon"));
+        assert_eq!(classify("---"), Line::Rule);
+        let notes = "Run:
+```sh
+# not a heading
+- not a bullet
+```
+- a bullet";
+        assert_eq!(
+            blocks(&rows(notes)),
+            vec![Line::Text("Run:"), Line::Code("# not a heading"), Line::Code("- not a bullet"), Line::Bullet("a bullet", None)]
+        );
+    }
+
+    #[test]
+    fn comments_are_left_out_and_the_text_around_them_stays() {
+        assert_eq!(blocks(&rows("<!-- release-notes -->")), vec![]);
+        assert_eq!(blocks(&rows("<!--\n- unpublished draft\n-->\n- a bullet")), vec![Line::Bullet("a bullet", None)]);
+        assert_eq!(blocks(&rows("<!-- a --> kept <!-- b -->")), vec![Line::Text("kept")]);
+        assert_eq!(blocks(&rows("before <!-- a\nhidden\n--> after")), vec![Line::Text("before"), Line::Text("after")]);
+        // A comment inside a line does not split it: the line is classified whole.
+        assert_eq!(blocks(&rows("- Fix <!-- internal --> crashes")), vec![Line::Bullet("Fix crashes", None)]);
+        assert_eq!(blocks(&rows("- <!-- x -->Fix")), vec![Line::Bullet("Fix", None)]);
+        assert_eq!(blocks(&rows("# Fix <!-- x --> crashes")), vec![Line::Heading("Fix crashes")]);
+        assert_eq!(blocks(&rows("**bo<!-- x -->ld**")), vec![Line::Text("**bold**")]);
+        // Inline code keeps a comment mark as text, and the lines after it stay.
+        assert_eq!(
+            blocks(&rows(
+                "- Show `<!--` literally
+- next <!-- x -->`a`"
+            )),
+            vec![Line::Bullet("Show `<!--` literally", None), Line::Bullet("next `a`", None)]
+        );
+        // Only a run of as many backticks closes a code span: none of these three runs has a partner.
+        assert_eq!(blocks(&rows("- ``x``` <!-- internal --> `")), vec![Line::Bullet("``x``` `", None)]);
+        // Inside a code block a comment is code.
+        assert_eq!(blocks(&rows("```\n<!-- kept -->\n```")), vec![Line::Code("<!-- kept -->")]);
+    }
+
+    #[test]
+    fn a_code_block_ends_only_at_a_fence_as_long_as_its_own() {
+        let notes = "````md\n```\n# still code\n```text\n````\n# heading";
+        assert_eq!(blocks(&rows(notes)), vec![Line::Code("```"), Line::Code("# still code"), Line::Code("```text"), Line::Heading("heading")]);
+    }
+
+    #[test]
+    fn backticks_after_a_fence_make_inline_code_not_a_code_block() {
+        let notes = "```example```
+# heading
+```sh
+# code
+```";
+        assert_eq!(blocks(&rows(notes)), vec![Line::Text("```example```"), Line::Heading("heading"), Line::Code("# code")]);
     }
 
     #[test]

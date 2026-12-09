@@ -5,7 +5,7 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::manifest::Record;
 use crate::paths::Paths;
-use artcraft_launcher_core::{CraftApp, PackageKind};
+use artcraft_launcher_core::{Arch, CraftApp, Os, PackageKind, Platform};
 
 const MAX_FILES: usize = 10_000;
 const MAX_BYTES: u64 = 4 * 1024 * 1024 * 1024;
@@ -89,17 +89,7 @@ pub(crate) fn same_windows_path(left: &Path, right: &Path) -> bool {
     normalized(left) == normalized(right)
 }
 
-fn linked(meta: &std::fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        meta.file_attributes() & 0x400 != 0
-    }
-    #[cfg(not(windows))]
-    {
-        meta.file_type().is_symlink()
-    }
-}
+pub(crate) use crate::paths::linked;
 
 struct Staging(PathBuf);
 impl Staging {
@@ -165,7 +155,7 @@ fn extract(file: &Path, destination: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf
     Ok((files, entries))
 }
 
-fn recorded_files<'a>(app: &CraftApp, record: &'a Record) -> Result<(&'a Path, Vec<PathBuf>), String> {
+pub(crate) fn recorded_files<'a>(app: &CraftApp, record: &'a Record) -> Result<(&'a Path, Vec<PathBuf>), String> {
     let root = record.path.parent().ok_or("The portable installation has no parent folder.")?;
     if record.kind != PackageKind::PortableZip || root.file_name().is_none_or(|n| n != app.id) {
         return Err("The launcher has no valid ownership record for this portable folder.".into());
@@ -236,7 +226,21 @@ pub(crate) fn install_signed(
     check_layout: &CheckLayout<'_>,
     commit: &mut dyn FnMut(&Record) -> Result<(), String>,
 ) -> Result<Record, String> {
-    install_with_authentication(package, check_layout, Some(&crate::nightly_signing::authenticate_windows), commit)
+    // The staged payload is authenticated as the row's own executable, whatever the app.
+    let adapter = windows_nightly_adapter(package.app)?;
+    install_with_authentication(
+        package,
+        check_layout,
+        Some(&move |root, files| crate::nightly_signing::authenticate_windows(adapter, root, files)),
+        commit,
+    )
+}
+
+/// The source-owned Windows row for this app: it names the executable Authenticode must vouch
+/// for. Every Windows Nightly row is that app's x86_64 ZIP, which an ARM64 Windows host runs
+/// too, so the row is looked up by app rather than by the host's architecture.
+fn windows_nightly_adapter(app: &CraftApp) -> Result<crate::nightly_profile::Adapter, String> {
+    crate::nightly_profile::for_app(app, Platform { os: Os::Windows, arch: Arch::X64 })
 }
 
 type Authenticate = dyn Fn(&Path, &[PathBuf]) -> Result<std::fs::File, String>;
