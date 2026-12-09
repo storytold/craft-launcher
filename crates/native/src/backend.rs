@@ -298,6 +298,13 @@ impl Shared {
     /// `style` is `None` for the style the settings hold once the lock is held: a style chosen
     /// while this call waited is the one that counts.
     fn apply_icon(&self, app: &CraftApp, style: Option<IconStyle>, installed: Option<&Installed>, paths: &Paths) -> Result<(), String> {
+        // A test thread learns here that this call is about to wait for the lock.
+        #[cfg(test)]
+        BEFORE_ICON_APPLY_LOCK.with(|signal| {
+            if let Some(signal) = signal.borrow().as_ref() {
+                let _ = signal.send(());
+            }
+        });
         let _apply = ICON_APPLY.lock().unwrap_or_else(PoisonError::into_inner);
         let style =
             style.unwrap_or_else(|| self.options.lock().unwrap_or_else(PoisonError::into_inner).icon_styles.get(app.id).cloned().unwrap_or_default());
@@ -6635,6 +6642,24 @@ prerelease = true
             applied(&backend.paths, APP)
         }
 
+        /// Runs `work` on a new thread and returns a receiver that gets one message each time that
+        /// thread is about to wait for [`ICON_APPLY`].
+        fn spawn_signalling<T: Send + 'static>(
+            work: impl FnOnce() -> T + Send + 'static,
+        ) -> (std::thread::JoinHandle<T>, std::sync::mpsc::Receiver<()>) {
+            let (signal, waiting) = std::sync::mpsc::channel();
+            let handle = std::thread::spawn(move || {
+                BEFORE_ICON_APPLY_LOCK.with(|slot| *slot.borrow_mut() = Some(signal));
+                work()
+            });
+            (handle, waiting)
+        }
+
+        /// Waits until a thread from [`spawn_signalling`] is about to take [`ICON_APPLY`].
+        fn wait_for_the_lock(waiting: &std::sync::mpsc::Receiver<()>) {
+            assert!(waiting.recv_timeout(Duration::from_secs(30)).is_ok(), "the worker never reached the lock");
+        }
+
         /// An apply that started while the settings held a style, and runs after they changed, gives
         /// the app the style the settings hold now.
         #[test]
@@ -6643,9 +6668,8 @@ prerelease = true
             let backend = icon_backend(dir.path(), pack_a());
             let held = ICON_APPLY.lock().unwrap();
             let (shared, paths) = (backend.shared.clone(), backend.paths.clone());
-            let earlier = std::thread::spawn(move || apply_icons_now(&shared, &paths, &[APP.to_string()]));
-            // Let the earlier request start and reach the lock.
-            std::thread::sleep(Duration::from_millis(300));
+            let (earlier, waiting) = spawn_signalling(move || apply_icons_now(&shared, &paths, &[APP.to_string()]));
+            wait_for_the_lock(&waiting);
             backend.shared.options.lock().unwrap().icon_styles.insert(APP.into(), IconStyle::Default);
             drop(held);
             earlier.join().unwrap();
@@ -6665,9 +6689,9 @@ prerelease = true
             backend.shared.options.lock().unwrap().icon_styles.insert(APP.into(), IconStyle::Pack(id.as_str().into()));
             let held = ICON_APPLY.lock().unwrap();
             let (shared, paths) = (backend.shared.clone(), backend.paths.clone());
-            let change = std::thread::spawn(move || run_pack_change(&shared, &paths, PackChange::Remove { pack: id }));
-            // Let the change finish its disk work and reach the lock.
-            std::thread::sleep(Duration::from_millis(300));
+            let (change, waiting) = spawn_signalling(move || run_pack_change(&shared, &paths, PackChange::Remove { pack: id }));
+            // The signal comes after the change's disk work, just before it asks for the lock.
+            wait_for_the_lock(&waiting);
             let free = PACK_CHANGE.try_lock().is_ok();
             drop(held);
             let result = change.join();
@@ -6692,13 +6716,13 @@ prerelease = true
             let held = ICON_APPLY.lock().unwrap();
             let request = |backend: &NativeBackend| {
                 let (shared, paths) = (backend.shared.clone(), backend.paths.clone());
-                std::thread::spawn(move || apply_icons_now(&shared, &paths, &[APP.to_string()]))
+                spawn_signalling(move || apply_icons_now(&shared, &paths, &[APP.to_string()]))
             };
-            let first = request(&backend);
-            std::thread::sleep(Duration::from_millis(300));
+            let (first, first_waiting) = request(&backend);
+            wait_for_the_lock(&first_waiting);
             backend.shared.options.lock().unwrap().icon_styles.insert(APP.into(), IconStyle::Default);
-            let second = request(&backend);
-            std::thread::sleep(Duration::from_millis(300));
+            let (second, second_waiting) = request(&backend);
+            wait_for_the_lock(&second_waiting);
             drop(held);
             first.join().unwrap();
             second.join().unwrap();
@@ -7531,6 +7555,7 @@ type ReviewDetectionHook = Box<dyn FnOnce(bool) + Send>;
 type ReviewManifestReplaceHook = Box<dyn FnOnce() -> Result<(), String>>;
 #[cfg(test)]
 thread_local! {
+    static BEFORE_ICON_APPLY_LOCK: std::cell::RefCell<Option<std::sync::mpsc::Sender<()>>> = const { std::cell::RefCell::new(None) };
     static REVIEW_AFTER_SCHEDULING_FAILURE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = std::cell::RefCell::new(None);
     static REVIEW_AFTER_JOB_COMPLETION: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = std::cell::RefCell::new(None);
     static REVIEW_AFTER_MANIFEST_REPLACE: std::cell::RefCell<Option<ReviewManifestReplaceHook>> = std::cell::RefCell::new(None);
