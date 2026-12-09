@@ -190,13 +190,21 @@ The tray icon uses the StatusNotifierItem standard: KDE, Xfce, Cinnamon and most
 Prebuilt FreeBSD archives require FreeBSD 15.1 or later. They are built against
 FreeBSD 15.1-STABLE; older FreeBSD releases are not supported by these binaries.
 
+When a release includes a native FreeBSD package, install it with
+`pkg install ./artcraft-launcher-<ver>-freebsd-<arch>.pkg`. This installs the
+graphics libraries, `pkexec`, and the MATE authentication agent used for system-wide
+app installs. In MATE or Xfce, log out and back in after first installing the agent
+so it can show the password prompt.
+
+For a tarball, install the dependencies before unpacking it:
+
 | File | What it is |
 |---|---|
 | `artcraft-launcher-<ver>-freebsd-x86_64.tar.gz` | A tree laid out like `/usr/local` |
 | `artcraft-launcher-<ver>-freebsd-aarch64.tar.gz` | A tree laid out like `/usr/local` (ARM64) |
 
 ```sh
-pkg install libxkbcommon wayland libX11 libXcursor libXrandr libXi libxcb mesa-libs vulkan-loader fontconfig freetype2
+pkg install libxkbcommon wayland libX11 libXcursor libXrandr libXi libxcb mesa-libs vulkan-loader fontconfig freetype2 polkit mate-polkit xdg-utils
 tar -xzf artcraft-launcher-<ver>-freebsd-x86_64.tar.gz --strip-components 1 -C /usr/local
 artcraft-launcher
 ```

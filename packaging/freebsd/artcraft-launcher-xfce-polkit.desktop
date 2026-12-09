@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=MATE PolicyKit Authentication Agent
+TryExec=/usr/local/libexec/polkit-mate-authentication-agent-1
+Exec=/usr/local/libexec/polkit-mate-authentication-agent-1
+OnlyShowIn=XFCE;
