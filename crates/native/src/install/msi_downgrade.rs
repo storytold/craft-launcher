@@ -7,7 +7,8 @@
 //! Before anything changes, both packages are downloaded and checked against their published
 //! checksums: the chosen one, and the installed version's own, to put back (or, for a copy whose
 //! version has no release of its own, the pre-release with its numbers that the person agreed to).
-//! Then:
+//! A copy whose release was withdrawn has nothing to put back: it goes back only once the person
+//! agreed to that, and a failure after a registration was removed can leave the app uninstalled. Then:
 //! 1. The installed copy is removed. If that fails, nothing has changed.
 //! 2. The chosen version is installed in the same folder and context. If that fails, the
 //!    installed version goes back in from its package.
@@ -33,7 +34,8 @@ pub(super) struct Steps<'a> {
     pub previous: &'a str,
     pub remove: &'a mut dyn FnMut() -> Result<(), Removal>,
     pub install_chosen: &'a mut dyn FnMut() -> Result<(), String>,
-    pub reinstall_previous: &'a mut dyn FnMut() -> Result<(), String>,
+    /// `None` when `previous` isn't published any more and the person agreed to go back anyway.
+    pub reinstall_previous: Option<&'a mut dyn FnMut() -> Result<(), String>>,
 }
 
 /// A removal that stopped: its error, and whether an earlier registration was already removed (an
@@ -109,6 +111,9 @@ pub(super) fn run(steps: Steps<'_>) -> Result<(), Failed> {
             return Err(Failed::without_put_back(error));
         }
         let why = reason(&error);
+        let Some(reinstall_previous) = reinstall_previous else {
+            return Err(Failed::without_put_back(partly_removed_nothing_to_put_back(app, previous, &why)));
+        };
         return match reinstall_previous() {
             Ok(()) => Err(Failed::partial_removal_put_back(partly_removed_put_back(app, previous, &why))),
             Err(again) => Err(Failed::without_put_back(partly_removed_not_put_back(app, previous, &why, &reason(&again)))),
@@ -117,6 +122,9 @@ pub(super) fn run(steps: Steps<'_>) -> Result<(), Failed> {
     let why = match install_chosen() {
         Ok(()) => return Ok(()),
         Err(e) => reason(&e),
+    };
+    let Some(reinstall_previous) = reinstall_previous else {
+        return Err(Failed::without_put_back(nothing_to_put_back(app, chosen, previous, &why)));
     };
     match reinstall_previous() {
         Ok(()) => Err(Failed::completed_removal_put_back(put_back(app, chosen, previous, &why))),
@@ -138,6 +146,18 @@ fn partly_removed_put_back(app: &str, previous: &str, why: &str) -> String {
 
 fn partly_removed_not_put_back(app: &str, previous: &str, why: &str, again: &str) -> String {
     format!("{app} {previous} couldn't be fully removed ({why}), and putting it back failed too ({again}). Install {app} again from the launcher.")
+}
+
+fn nothing_to_put_back(app: &str, chosen: &str, previous: &str, why: &str) -> String {
+    format!(
+        "{app} {chosen} couldn't be installed ({why}), and {previous} isn't published any more, so it couldn't be put back. Install {app} again from the launcher."
+    )
+}
+
+fn partly_removed_nothing_to_put_back(app: &str, previous: &str, why: &str) -> String {
+    format!(
+        "{app} {previous} couldn't be fully removed ({why}), and it isn't published any more, so it couldn't be put back. Install {app} again from the launcher."
+    )
 }
 
 /// A refused permission prompt reads as what happened, not as the cancel code.

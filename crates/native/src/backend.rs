@@ -10,7 +10,7 @@ use artcraft_launcher_core::feed::{Feed, FeedAnswer};
 use artcraft_launcher_core::platform::{Arch, Os, Platform, pick_asset};
 use artcraft_launcher_core::protocol::{
     Backend, BackendOptions, CANCELLED, Capabilities, Command, Event, INSTALL_CANCELLED, JobPhase, LatestRelease, NightlyOperation, Origin,
-    PAUSED_BY_CONNECTION, PausedDownload, Source, VersionTrack, is_paused,
+    PAUSED_BY_CONNECTION, PausedDownload, Source, VersionTrack, WayBack, is_paused,
 };
 use artcraft_launcher_core::release::{Asset, Priority, Release, ReleaseQuery};
 use artcraft_launcher_core::{CraftApp, Installed, PackageKind, version};
@@ -1638,12 +1638,12 @@ impl Work {
     }
 }
 
-/// The release the person picked by name in the version dialog, and the release they agreed may be
-/// put back instead of the installed version if going back fails ([`Event::GoBackFallback`]).
+/// The release the person picked by name in the version dialog, and what they agreed may be put
+/// back instead of the installed version if going back fails ([`Event::GoBackFallback`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Chosen {
     tag: String,
-    fallback: Option<String>,
+    fallback: Option<WayBack>,
 }
 
 /// Whether `release` may be installed on `track`. The app stays part of the call because the
@@ -1677,15 +1677,26 @@ enum NoWayBack {
     /// Nothing changed, and nothing will until something else does.
     Refused(String),
     /// Only this release can be put back
-    /// ([`RestorePoint::SameNumbers`](artcraft_launcher_core::rollback::RestorePoint::SameNumbers)): the person decides.
-    Ask(Box<Release>),
+    /// ([`RestorePoint::SameNumbers`](artcraft_launcher_core::rollback::RestorePoint::SameNumbers)),
+    /// or, for a Windows Installer copy whose release isn't published any more, nothing: the
+    /// person decides.
+    Ask(Option<Box<Release>>),
 }
 
-/// For a version chosen by name that is older than the installed copy: the release to put back if
-/// the downgrade fails ([`artcraft_launcher_core::rollback::restore_point`]), the installed
-/// version's own or, once the person agreed to it (`by_name`'s `fallback`), a pre-release with its
-/// numbers. `recorded`: the launcher's own record says which release the copy is. `None` for
-/// anything else, without asking `list`.
+/// What a downgrade puts back if it fails.
+#[derive(Debug, PartialEq, Eq)]
+enum Previous {
+    Release(Release),
+    /// Nothing, as the person agreed ([`WayBack::Nothing`]).
+    Nothing,
+}
+
+/// For a version chosen by name that is older than the installed copy: what to put back if the
+/// downgrade fails ([`artcraft_launcher_core::rollback::restore_point`]), the installed version's
+/// own release or, once the person agreed to it (`by_name`'s `fallback`), a pre-release with its
+/// numbers, or for a Windows Installer copy whose release was withdrawn, nothing.
+/// `recorded`: the launcher's own record says which release the copy is. `None` for anything
+/// else, without asking `list`.
 fn downgrade_previous(
     app: &CraftApp,
     track: &VersionTrack,
@@ -1694,7 +1705,7 @@ fn downgrade_previous(
     recorded: bool,
     by_name: Option<&Chosen>,
     list: impl FnOnce() -> Result<Vec<Release>, String>,
-) -> Result<Option<Release>, NoWayBack> {
+) -> Result<Option<Previous>, NoWayBack> {
     use artcraft_launcher_core::rollback::{RestorePoint, restore_point};
     let Some(installed) = existing.filter(|_| is_chosen_downgrade(track, chosen, existing, by_name)) else {
         return Ok(None);
@@ -1703,12 +1714,20 @@ fn downgrade_previous(
     let releases = list().map_err(|e| {
         NoWayBack::Refused(format!("couldn't find {} {installed_v} to put back if going back fails ({e}), so nothing was changed.", app.name))
     })?;
+    let agreed = by_name.and_then(|c| c.fallback.as_ref());
     match restore_point(&releases, installed, chosen, recorded) {
-        RestorePoint::Exact(previous) => Ok(Some(previous.clone())),
-        RestorePoint::SameNumbers(fallback) if by_name.and_then(|c| c.fallback.as_deref()) == Some(fallback.tag.as_str()) => {
-            Ok(Some(fallback.clone()))
+        RestorePoint::Exact(previous) => Ok(Some(Previous::Release(previous.clone()))),
+        RestorePoint::SameNumbers(fallback) if agreed == Some(&WayBack::Release(fallback.tag.clone())) => {
+            Ok(Some(Previous::Release(fallback.clone())))
         }
-        RestorePoint::SameNumbers(fallback) => Err(NoWayBack::Ask(Box::new(fallback.clone()))),
+        RestorePoint::SameNumbers(fallback) => Err(NoWayBack::Ask(Some(Box::new(fallback.clone())))),
+        // Going back is most wanted right after a release is withdrawn: the person may go back
+        // without a way back, once they agreed to it. Only Windows Installer copies remove the
+        // installed copy first; the rest keep the old copy or can't go back at all.
+        RestorePoint::None if installed.source == artcraft_launcher_core::InstallSource::Msi && agreed == Some(&WayBack::Nothing) => {
+            Ok(Some(Previous::Nothing))
+        }
+        RestorePoint::None if installed.source == artcraft_launcher_core::InstallSource::Msi => Err(NoWayBack::Ask(None)),
         RestorePoint::None => Err(NoWayBack::Refused(format!(
             "{} {installed_v} isn't published any more, so it couldn't be put back if going back fails. Nothing was changed.",
             app.name
@@ -2280,8 +2299,10 @@ fn run_install(
             Err(NoWayBack::Refused(why)) => return Err(why),
             // Asked first, like an overwrite: the UI's question answers it.
             Err(NoWayBack::Ask(fallback)) => {
-                // Only asked when that release has a package to put back.
-                if planned_asset(app, &fallback, platform, options, existing, record).is_none_or(|(_, k)| k != kind) {
+                // Only asked about a release that has a package to put back.
+                if let Some(fallback) = &fallback
+                    && planned_asset(app, fallback, platform, options, existing, record).is_none_or(|(_, k)| k != kind)
+                {
                     return Err(format!("{} {} has no matching download to put back, so nothing was changed.", app.name, fallback.version_label()));
                 }
                 let installed = existing.and_then(|i| i.version.as_ref()).map(ToString::to_string).unwrap_or_default();
@@ -2289,11 +2310,16 @@ fn run_install(
                     app: app.id.to_string(),
                     installed: installed.clone(),
                     chosen: release.tag.clone(),
-                    fallback: fallback.tag.clone(),
+                    fallback: fallback.map_or(WayBack::Nothing, |f| WayBack::Release(f.tag.clone())),
                 });
                 return Err(format!("{} {installed} isn't published, so going back waits for your answer. Nothing was changed.", app.name));
             }
         }
+    };
+    let without_way_back = previous == Some(Previous::Nothing);
+    let previous = match previous {
+        Some(Previous::Release(previous)) => Some(previous),
+        Some(Previous::Nothing) | None => None,
     };
     let previous_asset = match &previous {
         Some(p) => Some(
@@ -2306,6 +2332,8 @@ fn run_install(
     };
     let downgrade = if keeps_old_copy {
         is_chosen_downgrade(track, &release, existing, by_name).then_some(install::Downgrade::KeepOldCopy)
+    } else if without_way_back {
+        Some(install::Downgrade::WithoutWayBack)
     } else {
         previous.as_ref().zip(previous_asset.as_ref()).map(|(previous, asset)| install::Downgrade::Reinstall { previous, asset })
     };
@@ -4245,16 +4273,55 @@ mod tests {
         // Going back finds the installed version's own release.
         let found =
             downgrade_previous(app, &pinned, &tagged("0.13.0"), Some(&installed), false, None, || Ok(vec![tagged("0.14.0"), tagged("0.13.0")]));
-        assert_eq!(found.unwrap().map(|r| r.tag), Some("v0.14.0".to_string()));
+        assert_eq!(put_back_tag(found), Some("v0.14.0".to_string()));
         // Without it, or without the list, the downgrade doesn't start.
-        let refused = |result: Result<Option<Release>, NoWayBack>| match result {
+        let refused = |result: Result<Option<Previous>, NoWayBack>| match result {
             Err(NoWayBack::Refused(why)) => why,
             other => panic!("not refused: {other:?}"),
         };
-        let gone = refused(downgrade_previous(app, &pinned, &tagged("0.13.0"), Some(&installed), false, None, || Ok(vec![tagged("0.13.0")])));
+        let portable = Installed { source: InstallSource::Launcher, ..installed.clone() };
+        let gone = refused(downgrade_previous(app, &pinned, &tagged("0.13.0"), Some(&portable), false, None, || Ok(vec![tagged("0.13.0")])));
         assert!(gone.contains("FilmCraft 0.14.0 isn't published any more") && gone.contains("Nothing was changed"), "{gone}");
         let offline = refused(downgrade_previous(app, &pinned, &tagged("0.13.0"), Some(&installed), false, None, || Err("offline".into())));
         assert!(offline.contains("(offline)") && offline.contains("nothing was changed"), "{offline}");
+    }
+
+    /// The release a downgrade puts back if it fails.
+    fn put_back_tag(result: Result<Option<Previous>, NoWayBack>) -> Option<String> {
+        match result {
+            Ok(Some(Previous::Release(release))) => Some(release.tag),
+            other => panic!("no release to put back: {other:?}"),
+        }
+    }
+
+    /// A Windows Installer copy whose release was withdrawn (with no pre-release of its numbers)
+    /// asks before going back with nothing to put back, and goes back once the person agreed.
+    #[test]
+    fn a_withdrawn_installer_copy_goes_back_without_a_way_back_only_once_the_person_agrees() {
+        let app = CraftApp::by_id("photocraft").unwrap();
+        let withdrawn = msi_copy("0.24.0");
+        let published = || Ok(vec![tagged("0.23.1"), tagged("0.23.0")]);
+        let picked = |fallback: Option<WayBack>| Chosen { tag: "v0.23.1".into(), fallback };
+        let ask = downgrade_previous(app, &VersionTrack::Stable, &tagged("0.23.1"), Some(&withdrawn), true, Some(&picked(None)), published);
+        assert_eq!(ask, Err(NoWayBack::Ask(None)));
+        let agreed = downgrade_previous(
+            app,
+            &VersionTrack::Stable,
+            &tagged("0.23.1"),
+            Some(&withdrawn),
+            true,
+            Some(&picked(Some(WayBack::Nothing))),
+            published,
+        );
+        assert_eq!(agreed, Ok(Some(Previous::Nothing)));
+        // Also for an older release than the latest one.
+        let pinned = VersionTrack::Pinned("v0.23.0".into());
+        assert_eq!(downgrade_previous(app, &pinned, &tagged("0.23.0"), Some(&withdrawn), false, None, published), Err(NoWayBack::Ask(None)));
+        // Agreeing to go without a way back never skips a release that can be put back.
+        let rc = || Ok(published().unwrap().into_iter().chain([Release { prerelease: true, ..tagged("0.24.0-rc.1") }]).collect());
+        let other =
+            downgrade_previous(app, &VersionTrack::Stable, &tagged("0.23.1"), Some(&withdrawn), false, Some(&picked(Some(WayBack::Nothing))), rc);
+        assert!(matches!(&other, Err(NoWayBack::Ask(Some(fallback))) if fallback.tag == "v0.24.0-rc.1"), "{other:?}");
     }
 
     fn msi_copy(v: &str) -> Installed {
@@ -4283,10 +4350,10 @@ mod tests {
         let rc = msi_copy("0.24.0-rc.1");
         let picked = Chosen { tag: "v0.23.1".into(), fallback: None };
         let back = downgrade_previous(app, &VersionTrack::Stable, &tagged("0.23.1"), Some(&rc), false, Some(&picked), || Ok(published()));
-        assert_eq!(back.unwrap().map(|r| r.tag).as_deref(), Some("v0.24.0-rc.1"));
+        assert_eq!(put_back_tag(back).as_deref(), Some("v0.24.0-rc.1"));
         let pinned = VersionTrack::Pinned("v0.23.0".into());
         let back = downgrade_previous(app, &pinned, &tagged("0.23.0"), Some(&rc), false, None, || Ok(published()));
-        assert_eq!(back.unwrap().map(|r| r.tag).as_deref(), Some("v0.24.0-rc.1"));
+        assert_eq!(put_back_tag(back).as_deref(), Some("v0.24.0-rc.1"));
         // The candidate itself, chosen again, is the installed version: nothing to go back to.
         let same = VersionTrack::Pinned("v0.24.0-rc.1".into());
         let never = || -> Result<Vec<Release>, String> { panic!("no list is needed") };
@@ -4302,22 +4369,23 @@ mod tests {
         let app = CraftApp::by_id("photocraft").unwrap();
         let stuck = msi_copy("0.24.0");
         let latest = tagged("0.23.1");
-        let picked = |fallback: Option<&str>| Chosen { tag: "v0.23.1".into(), fallback: fallback.map(String::from) };
+        let picked = |fallback: Option<&str>| Chosen { tag: "v0.23.1".into(), fallback: fallback.map(|tag| WayBack::Release(tag.into())) };
         let ask = downgrade_previous(app, &VersionTrack::Stable, &latest, Some(&stuck), false, Some(&picked(None)), || Ok(published()));
-        assert!(matches!(&ask, Err(NoWayBack::Ask(fallback)) if fallback.tag == "v0.24.0-rc.1"), "{ask:?}");
+        assert!(matches!(&ask, Err(NoWayBack::Ask(Some(fallback))) if fallback.tag == "v0.24.0-rc.1"), "{ask:?}");
         let agreed =
             downgrade_previous(app, &VersionTrack::Stable, &latest, Some(&stuck), false, Some(&picked(Some("v0.24.0-rc.1"))), || Ok(published()));
-        assert_eq!(agreed.unwrap().map(|r| r.tag).as_deref(), Some("v0.24.0-rc.1"));
+        assert_eq!(put_back_tag(agreed).as_deref(), Some("v0.24.0-rc.1"));
         // An answer about another release isn't an answer about this one.
         let other = downgrade_previous(app, &VersionTrack::Stable, &latest, Some(&stuck), false, Some(&picked(Some("v0.23.0"))), || Ok(published()));
-        assert!(matches!(other, Err(NoWayBack::Ask(_))), "{other:?}");
-        // A copy the launcher recorded as the final 0.24.0 (since withdrawn) is never taken for the candidate.
+        assert!(matches!(other, Err(NoWayBack::Ask(Some(_)))), "{other:?}");
+        // A copy the launcher recorded as the final 0.24.0 (since withdrawn) is never taken for the
+        // candidate: nothing can be put back.
         let recorded = downgrade_previous(app, &VersionTrack::Stable, &latest, Some(&stuck), true, Some(&picked(None)), || Ok(published()));
-        assert!(matches!(recorded, Err(NoWayBack::Refused(_))), "{recorded:?}");
-        // Not the latest release: refused as before.
+        assert_eq!(recorded, Err(NoWayBack::Ask(None)));
+        // Not the latest release: the candidate is never put back for it.
         let older =
             downgrade_previous(app, &VersionTrack::Pinned("v0.23.0".into()), &tagged("0.23.0"), Some(&stuck), false, None, || Ok(published()));
-        assert!(matches!(older, Err(NoWayBack::Refused(_))), "{older:?}");
+        assert_eq!(older, Err(NoWayBack::Ask(None)));
     }
 
     /// What the launcher records after a Windows Installer install: the release it checked, tied to
@@ -4375,15 +4443,15 @@ mod tests {
         };
         // The record says the copy is the final 0.24.0 (since withdrawn): never taken for the candidate.
         manifest.releases.insert(app.id.to_string(), record("v0.24.0", "0.24.0"));
-        assert!(matches!(outcome(&manifest), Err(NoWayBack::Refused(_))), "{:?}", outcome(&manifest));
+        assert_eq!(outcome(&manifest), Err(NoWayBack::Ask(None)));
         // The record's numbers don't match the copy: it describes another release, so detection
         // keeps what Windows reports and the candidate with the same numbers is put up for a yes.
         manifest.releases.insert(app.id.to_string(), record("v0.23.5", "0.23.5"));
-        assert!(matches!(outcome(&manifest), Err(NoWayBack::Ask(_))), "{:?}", outcome(&manifest));
+        assert!(matches!(outcome(&manifest), Err(NoWayBack::Ask(Some(_)))), "{:?}", outcome(&manifest));
         // Another registration is another copy, whatever it reports.
         let elsewhere = crate::manifest::InstalledRelease { package: "{00000000-0000-0000-0000-000000000000}".into(), ..record("v0.24.0", "0.24.0") };
         manifest.releases.insert(app.id.to_string(), elsewhere);
-        assert!(matches!(outcome(&manifest), Err(NoWayBack::Ask(_))), "{:?}", outcome(&manifest));
+        assert!(matches!(outcome(&manifest), Err(NoWayBack::Ask(Some(_)))), "{:?}", outcome(&manifest));
     }
 
     /// Going back is a conscious choice: a check for a pinned app reports the pinned release, so

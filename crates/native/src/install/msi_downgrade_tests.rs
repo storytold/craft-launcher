@@ -5,7 +5,23 @@ use super::*;
 /// Runs a step-by-step downgrade whose steps answer `remove` (an error, and whether something was
 /// removed before it), `chosen` and `back`, and returns its result with the steps that ran, in order.
 fn downgrade(remove: Result<(), (&str, bool)>, chosen: Result<(), &str>, back: Result<(), &str>) -> (Result<(), Failed>, Vec<&'static str>) {
+    downgrade_to(remove, chosen, Some(back))
+}
+
+/// [`downgrade`], with no package to put back when `back` is `None`.
+fn downgrade_to(
+    remove: Result<(), (&str, bool)>,
+    chosen: Result<(), &str>,
+    back: Option<Result<(), &str>>,
+) -> (Result<(), Failed>, Vec<&'static str>) {
     let ran = RefCell::new(Vec::new());
+    let mut reinstall = back.map(|back| {
+        let ran = &ran;
+        move || {
+            ran.borrow_mut().push("put back");
+            back.map_err(str::to_string)
+        }
+    });
     let result = run(Steps {
         app: "FilmCraft",
         chosen: "0.13.0",
@@ -18,12 +34,35 @@ fn downgrade(remove: Result<(), (&str, bool)>, chosen: Result<(), &str>, back: R
             ran.borrow_mut().push("install chosen");
             chosen.map_err(str::to_string)
         },
-        reinstall_previous: &mut || {
-            ran.borrow_mut().push("put back");
-            back.map_err(str::to_string)
-        },
+        reinstall_previous: reinstall.as_mut().map(|r| r as &mut dyn FnMut() -> Result<(), String>),
     });
     (result, ran.into_inner())
+}
+
+/// A copy whose release was withdrawn goes back with nothing to put back, as the person agreed:
+/// a failure says the app has to be installed again, never that something was put back.
+#[test]
+fn going_back_without_a_package_to_put_back_says_the_app_must_be_installed_again() {
+    let (result, ran) = downgrade_to(Ok(()), Ok(()), None);
+    assert_eq!((result, ran), (Ok(()), vec!["remove", "install chosen"]));
+    let (result, ran) = downgrade_to(Ok(()), Err("error 1603"), None);
+    assert_eq!(ran, ["remove", "install chosen"]);
+    let failed = result.unwrap_err();
+    assert!(
+        failed.error.contains("isn't published any more") && failed.error.contains("Install FilmCraft again from the launcher"),
+        "{}",
+        failed.error
+    );
+    assert_eq!(failed.put_back, PutBack::Not);
+    let (result, ran) = downgrade_to(Err(("error 1603", true)), Ok(()), None);
+    assert_eq!(ran, ["remove"]);
+    let failed = result.unwrap_err();
+    assert!(
+        failed.error.contains("couldn't be fully removed") && failed.error.contains("Install FilmCraft again from the launcher"),
+        "{}",
+        failed.error
+    );
+    assert_eq!(failed.put_back, PutBack::Not);
 }
 
 #[test]

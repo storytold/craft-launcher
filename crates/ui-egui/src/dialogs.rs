@@ -2,7 +2,7 @@
 
 use crate::i18n::fmt;
 use artcraft_launcher_core::Os;
-use artcraft_launcher_core::protocol::Command;
+use artcraft_launcher_core::protocol::{Command, WayBack};
 use egui::{RichText, vec2};
 
 use crate::app::{Dialog, Host, LauncherUi};
@@ -318,30 +318,36 @@ impl LauncherUi {
     }
 
     /// Says that going back from `installed` to `chosen` can only put the pre-release `fallback`
-    /// back if it fails, and asks whether to go ahead. Returns `true` when the dialog should
-    /// close, including when the app entry is gone. Going ahead is queued at the action boundary.
-    fn go_back_fallback_dialog(&mut self, ui: &mut egui::Ui, id: &str, installed: &str, chosen: &str, fallback: &str) -> bool {
+    /// back if it fails, or nothing at all, and asks whether to go ahead. Returns `true` when the
+    /// dialog should close, including when the app entry is gone. Going ahead is queued at the
+    /// action boundary.
+    fn go_back_fallback_dialog(&mut self, ui: &mut egui::Ui, id: &str, installed: &str, chosen: &str, fallback: &WayBack) -> bool {
         let Some(app) = self.entry(id).map(|e| e.app) else { return true };
         let t = Tokens::get(ui.ctx());
         let shown = |tag: &str| artcraft_launcher_core::version::parse(tag).map_or_else(|| tag.to_string(), |v| v.to_string());
         ui.set_width(440.0f32.min(ui.ctx().content_rect().width() - 80.0));
         Self::title(ui, crate::icons::app(id), &fmt(tl!("Go back to {version}?"), &[("version", &shown(chosen))]), "");
-        ui.add(
-            egui::Label::new(
-                RichText::new(fmt(
-                    tl!("{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have."),
-                    &[("app", app.name), ("installed", installed), ("chosen", &shown(chosen)), ("fallback", &shown(fallback))],
-                ))
-                .color(t.muted),
-            )
-            .wrap(),
-        );
+        let text = match fallback {
+            WayBack::Release(fallback) => fmt(
+                tl!(
+                    "{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have."
+                ),
+                &[("app", app.name), ("installed", installed), ("chosen", &shown(chosen)), ("fallback", &shown(fallback))],
+            ),
+            WayBack::Nothing => fmt(
+                tl!(
+                    "{app} {installed} isn't published any more, so if going back to {chosen} fails, the launcher can't put it back and {app} won't be installed. You can then install it again from the launcher."
+                ),
+                &[("app", app.name), ("installed", installed), ("chosen", &shown(chosen))],
+            ),
+        };
+        ui.add(egui::Label::new(RichText::new(text).color(t.muted)).wrap());
         ui.add_space(20.0);
         let mut close = false;
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if widgets::button(ui, tl!("Go back"), Kind::Primary, 110.0).clicked() {
-                    self.install_chosen(id, chosen.to_string(), Some(fallback.to_string()));
+                    self.install_chosen(id, chosen.to_string(), Some(fallback.clone()));
                     close = true;
                 }
                 if widgets::button(ui, tl!("Cancel"), Kind::Secondary, 90.0).clicked() {
