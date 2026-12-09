@@ -7952,3 +7952,130 @@ fn appearance_logo_grid_chooses_the_header_logo_style() {
     h.run_steps(3);
     assert_eq!(h.state().as_ref().unwrap().settings.logo, LogoStyle::Mark, "the clicked tile's style is chosen");
 }
+
+/// Density (Settings > Appearance) changes the whole launcher, not only the cards: in Compact a
+/// table's buttons and its rows are shorter than in Comfortable.
+#[test]
+fn compact_density_makes_table_controls_and_rows_shorter() {
+    let (mut h, _) = harness(ViewMode::Table, egui::Theme::Dark, true);
+    h.run_steps(4);
+    // The height of an Install button, and the least distance from one to the next (one row).
+    let measure = |h: &Harness<'_, Option<LauncherUi>>| {
+        let mut rects: Vec<_> = h.query_all_by_label("Install").map(|node| node.rect()).collect();
+        rects.sort_by(|a, b| a.top().total_cmp(&b.top()));
+        let row = rects.windows(2).map(|pair| pair[1].top() - pair[0].top()).filter(|step| *step > 1.0).fold(f32::INFINITY, f32::min);
+        (rects.first().expect("the table offers an app to install").height(), row)
+    };
+    let (comfortable_button, comfortable_row) = measure(&h);
+    assert!(comfortable_row.is_finite(), "the table has two rows with Install");
+    h.state_mut().as_mut().unwrap().settings.compact_density = true;
+    h.run_steps(4);
+    let (compact_button, compact_row) = measure(&h);
+    assert!(compact_button < comfortable_button, "Compact buttons are shorter: {compact_button} against {comfortable_button}");
+    assert!(compact_row < comfortable_row, "Compact rows are shorter: {compact_row} against {comfortable_row}");
+}
+
+/// Choosing Compact in Settings > Appearance changes the page it is on at once: the Density
+/// control itself is shorter, and choosing Comfortable gives it its room back.
+#[test]
+fn choosing_compact_in_settings_makes_its_own_control_shorter() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(4);
+    open_settings_category(&mut h, "Appearance");
+    let height = |h: &Harness<'_, Option<LauncherUi>>, label: &str| h.get_by_label(label).rect().height();
+    let comfortable = height(&h, "Compact");
+    h.get_by_label("Compact").click();
+    h.run_steps(4);
+    assert!(h.state().as_ref().unwrap().settings.compact_density);
+    let compact = height(&h, "Compact");
+    assert!(compact < comfortable, "the control is shorter in Compact: {compact} against {comfortable}");
+    h.get_by_label("Comfortable").click();
+    h.run_steps(4);
+    assert!((height(&h, "Compact") - comfortable).abs() < 0.5, "Comfortable gives the room back");
+}
+
+/// A Settings row is as tall as its text needs. In Compact with the largest text size, at a width
+/// where the help under "Text size" wraps to a second line, that help stays above the next row.
+#[test]
+fn a_compact_settings_row_grows_to_hold_help_that_wraps() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(4);
+    open_settings_category(&mut h, "Appearance");
+    h.get_by_label("Compact").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Text size").click();
+    h.run_steps(4);
+    h.get_by_label("125%").click();
+    h.run_steps(4);
+    assert_eq!(h.state().as_ref().unwrap().settings.text_scale_pct, Some(125));
+    let mut wrapped = false;
+    for width in (760..=1280).step_by(20) {
+        h.set_size(egui::vec2(width as f32, 820.0));
+        h.run_steps(4);
+        let help = h.get_by_label("Scales text only. Controls and icons stay the same size.").rect();
+        let one_line = h.get_by_label("Launcher color palette.").rect().height();
+        let next = h.get_by_label("Icon size").rect();
+        assert!(help.bottom() <= next.top(), "at {width} wide the help ends at {} and the next row starts at {}", help.bottom(), next.top());
+        wrapped |= help.height() > one_line * 1.5;
+    }
+    assert!(wrapped, "no width made the help wrap, so the rows were never under test");
+}
+
+/// A "Storage locations" row is as tall as its name and folder need. Its buttons are in the
+/// middle of the row, so a row that holds its text has the folder end no further under them than
+/// the name starts above them. In Compact with the largest text size that is still so.
+#[test]
+fn a_compact_storage_location_holds_its_folder_at_the_largest_text_size() {
+    let picked = Rc::new(RefCell::new(Some("/Volumes/Craft Apps".to_owned())));
+    let (mut h, _) = folder_harness(picked);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(8);
+    open_settings_category(&mut h, "Appearance");
+    h.get_by_label("Compact").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Text size").click();
+    h.run_steps(4);
+    h.get_by_label("125%").click();
+    h.run_steps(4);
+    assert_eq!(h.state().as_ref().unwrap().settings.text_scale_pct, Some(125));
+    open_settings_category(&mut h, "Storage");
+    h.get_all_by_label("Change").next().expect("the install folder's Change button").click();
+    h.run_steps(4);
+    let folder = h.get_by_label("/Volumes/Craft Apps").rect();
+    let middle = h.get_all_by_label("Change").next().expect("the install folder's Change button").rect().center().y;
+    let name = h
+        .get_all_by_label("Installed apps")
+        .map(|node| node.rect())
+        .filter(|rect| rect.top() < folder.top())
+        .max_by(|a, b| a.top().total_cmp(&b.top()))
+        .expect("the row's name is above its folder");
+    assert!(
+        folder.bottom() - middle <= middle - name.top(),
+        "the folder ends {} under the middle of the row and the name starts {} above it",
+        folder.bottom() - middle,
+        middle - name.top()
+    );
+}
+
+/// The frame in which Compact is chosen is Compact already: the Density control, drawn before the
+/// choice was known, is not shown at its Comfortable height for one more frame.
+#[test]
+fn the_frame_that_chooses_compact_is_drawn_compact() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(4);
+    open_settings_category(&mut h, "Appearance");
+    let comfortable = h.get_by_label("Compact").rect().height();
+    h.get_by_label("Compact").click();
+    for _ in 0..4 {
+        h.step();
+        if h.state().as_ref().unwrap().settings.compact_density {
+            break;
+        }
+    }
+    assert!(h.state().as_ref().unwrap().settings.compact_density, "the click chose Compact");
+    let compact = h.get_by_label("Compact").rect().height();
+    assert!(compact < comfortable, "the control is shorter in the frame of the choice: {compact} against {comfortable}");
+}

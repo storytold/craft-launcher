@@ -286,12 +286,12 @@ pub fn apply(ctx: &egui::Context, choice: ThemeChoice) {
         ThemeChoice::Dark => egui::ThemePreference::Dark,
         ThemeChoice::Light => egui::ThemePreference::Light,
     });
+    let density = crate::density::Density::get(ctx);
     ctx.all_styles_mut(|style| {
-        style.spacing.item_spacing = egui::vec2(8.0, 6.0);
+        // The gaps, button padding and control height come from the density.
+        crate::density::style_spacing(style, &density);
         // Between a checkbox (or radio button) and its label.
         style.spacing.icon_spacing = 10.0;
-        style.spacing.button_padding = egui::vec2(12.0, 6.0);
-        style.spacing.interact_size.y = CONTROL_H;
         style.spacing.menu_margin = egui::Margin::same(4);
         style.spacing.window_margin = egui::Margin::same(4);
         // Keep egui's default delay so scanning many pin/grip squares does not flash tips.
@@ -307,9 +307,7 @@ pub fn apply(ctx: &egui::Context, choice: ThemeChoice) {
     });
 }
 
-/// Height of buttons, inputs and filter cells (the site's medium button).
-pub const CONTROL_H: f32 = 34.0;
-pub const TABLE_CONTROL_H: f32 = 30.0;
+// Control heights and box padding follow the Density setting: see `density.rs`.
 
 /// Uppercase table and metadata labels.
 pub const HUD_SIZE: f32 = 11.0;
@@ -324,8 +322,6 @@ pub const BUTTON_SIZE: f32 = 13.0;
 pub const PAD: f32 = 24.0;
 /// The gap between the two columns of a page or dialog.
 pub const COLUMN_GAP: f32 = 32.0;
-/// Padding inside a hairline box: a group of settings, a feature, a release fact.
-pub const BOX_MARGIN: egui::Margin = egui::Margin::symmetric(14, 12);
 /// Below this width the toolbar moves the sort and "Update all" to a second row.
 pub const TOOLBAR_COMPACT_BELOW: f32 = 640.0;
 /// From this width the large dialogs read in two columns.

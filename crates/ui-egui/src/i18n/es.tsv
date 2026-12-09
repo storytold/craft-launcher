@@ -185,6 +185,7 @@
 	RPM package (.rpm)	Paquete RPM (.rpm)
 	Arch package (.pkg.tar.zst)	Paquete Arch (.pkg.tar.zst)
 	Flatpak bundle	Paquete Flatpak
+	FreeBSD package (.pkg)	FreeBSD package (.pkg)
 	Tarball (.tar.gz)	Archivo tar (.tar.gz)
 artcraft	AI image and video creation	Creación de imágenes y vídeos con IA
 photocraft	Image editing	Edición de imágenes
@@ -930,3 +931,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Estudio de vinilo, plantillas y
 	Shared AI models	Shared AI models
 	Model files the Craft apps share. Change the folder in an app's AI settings.	Model files the Craft apps share. Change the folder in an app's AI settings.
 	Open models	Open models
+	Browse by type	Browse by type
+	Type	Type
+	Not rated yet	Not rated yet
+	Rating	Rating
+	Sort by	Sort by

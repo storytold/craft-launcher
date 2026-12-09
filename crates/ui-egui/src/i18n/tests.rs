@@ -708,6 +708,7 @@ fn complete_catalogs_translate_package_formats() {
         PackageKind::Rpm,
         PackageKind::ArchPkg,
         PackageKind::Flatpak,
+        PackageKind::FreeBsdPkg,
         PackageKind::TarGz,
     ];
     for lang in Lang::all().filter(|l| l.complete_menus()) {

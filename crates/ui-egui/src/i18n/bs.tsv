@@ -152,6 +152,7 @@
 	RPM package (.rpm)	RPM paket (.rpm)
 	Arch package (.pkg.tar.zst)	Arch paket (.pkg.tar.zst)
 	Flatpak bundle	Flatpak paket
+	FreeBSD package (.pkg)	FreeBSD package (.pkg)
 	Tarball (.tar.gz)	Tarball (.tar.gz)
 photocraft	Image editing	Uređivanje slika
 vectorcraft	Vector illustration	Vektorska ilustracija
@@ -923,3 +924,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio za vinil, šablone i las
 	Shared AI models	Shared AI models
 	Model files the Craft apps share. Change the folder in an app's AI settings.	Model files the Craft apps share. Change the folder in an app's AI settings.
 	Open models	Open models
+	Browse by type	Browse by type
+	Type	Type
+	Not rated yet	Not rated yet
+	Rating	Rating
+	Sort by	Sort by
