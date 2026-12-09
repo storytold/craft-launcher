@@ -7018,13 +7018,16 @@ fn lock_marks(h: &Harness<'static, Option<LauncherUi>>) -> usize {
 }
 
 #[test]
-fn a_locked_app_shows_the_lock_mark_on_its_card() {
+fn a_locked_app_shows_the_lock_mark_in_grid_and_table() {
     let (mut h, _, _, _) = import_harness(true);
     h.run_steps(6);
     assert_eq!(lock_marks(&h), 0, "no lock, no mark");
     lock_in_settings(&mut h, "photocraft", IconStyle::Default);
     h.run_steps(3);
     assert_eq!(lock_marks(&h), 1, "the card of the locked app carries one mark");
+    h.state_mut().as_mut().unwrap().settings.view = ViewMode::Table;
+    h.run_steps(4);
+    assert_eq!(lock_marks(&h), 1, "the row of the locked app carries one mark");
 }
 
 #[test]

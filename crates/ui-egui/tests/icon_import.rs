@@ -226,7 +226,7 @@ fn edit_and_remove_show_only_for_a_chosen_imported_pack() {
 }
 
 #[test]
-fn edit_and_remove_show_in_the_sidebar_layout_too() {
+fn edit_and_remove_show_in_a_wide_window_too() {
     let _turn = serial();
     let (mut h, _sent, _told) = harness_neon();
     h.set_size(egui::vec2(1300.0, 1200.0));
@@ -844,8 +844,12 @@ fn assert_cells_inside_the_panel(h: &mut H, screen_width: f32) {
     h.run_steps(4);
     let left = h.get_by_label("Import icon pack…").rect().min.x;
     // The panel ends where the context card beside it begins (its heading sits 20 px inside the
-    // card); a window too narrow for the card beside it stacks it, and the window's edge ends it.
-    let right = h.query_all_by_label("ArtCraft Launcher").map(|n| n.rect().min.x - 20.0).filter(|edge| *edge > left).fold(screen_width, f32::min);
+    // card). A window too narrow for that card stacks it under the panel (its heading is then not
+    // right of the panel), and the window's edge ends the panel; in the wide window the card must
+    // be there, or this check would only compare with the window.
+    let card = h.query_all_by_label("ArtCraft Launcher").map(|n| n.rect().min.x - 20.0).find(|edge| *edge > left);
+    assert!(card.is_some() || screen_width < 640.0, "the context card beside the panel is missing at {screen_width}");
+    let right = card.unwrap_or(screen_width);
     let cells: Vec<_> =
         h.query_all_by_role(Role::Button).filter(|n| n.accesskit_node().label().is_some_and(|l| l.starts_with("Pack "))).map(|n| n.rect()).collect();
     assert_eq!(cells.len(), 32, "every pack has a cell");

@@ -1533,6 +1533,7 @@ impl LauncherUi {
                                             ui.add_space(12.0);
                                         }
                                         ui.add(egui::Label::new(widgets::wordmark_text(ui, entry.app, 15.0, true)).selectable(false));
+                                        self.lock_mark_for(ui, entry.app);
                                     });
                                     if show_description {
                                         row.col(|ui| {
