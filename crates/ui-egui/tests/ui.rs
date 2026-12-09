@@ -7857,6 +7857,24 @@ fn page_down_and_page_up_scroll_the_apps_page() {
     assert_eq!(h.get_by_label("All apps").rect(), toolbar, "the page under the details drawer did not scroll");
 }
 
+/// With the focus on a search result, PageDown leaves the Apps page under the results where it was.
+#[test]
+fn page_down_on_a_search_result_leaves_the_page_alone() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1180.0, 600.0));
+    h.run_steps(8);
+    let toolbar = h.get_by_label("All apps").rect();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text("craft");
+    h.run_steps(4);
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(3);
+    h.key_press(egui::Key::PageDown);
+    h.run_steps(8);
+    assert_eq!(h.get_by_label("All apps").rect(), toolbar, "the page under the search's results did not scroll");
+}
+
 /// Settings > Extensions has no feature behind its controls yet, so each one is off and disabled.
 /// The card beside them still leads to the Extensions page.
 #[test]

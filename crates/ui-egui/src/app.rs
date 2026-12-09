@@ -1563,8 +1563,9 @@ impl LauncherUi {
     ) {
         let PagePlace { room, rail, header_has_search } = place;
         let scroll = crate::back_to_top::scroll(ui.ctx(), key, scroll);
-        // The details drawer, a dialog and the announcements lie over the page without being egui modals.
-        let covered = self.detail.is_some() || self.dialog.is_some() || self.bell_open;
+        // The details drawer, a dialog, the announcements and the search's results lie over the page without being
+        // egui modals or popups egui tracks.
+        let covered = self.detail.is_some() || self.dialog.is_some() || self.bell_open || crate::views::search_results_shown(ui.ctx());
         let toolbar_gone = ui
             .scope_builder(egui::UiBuilder::new().max_rect(room), |ui| {
                 scroll.id_salt(key).auto_shrink(false).show(ui, |ui| {
