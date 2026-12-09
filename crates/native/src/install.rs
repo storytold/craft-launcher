@@ -4402,6 +4402,26 @@ mod tests {
     }
 
     #[test]
+    fn freebsd_tarball_updates_prefer_pkg_and_pkg_updates_never_overlay_a_tarball() {
+        let app = CraftApp::by_id("photocraft").unwrap();
+        let old = record("1.0.0", PackageKind::TarGz, "/usr/local/bin/photocraft".into(), vec![], true);
+        let mut installed = Installed {
+            version: None,
+            source: InstallSource::Launcher,
+            location: old.path.display().to_string(),
+            package: None,
+            externally_managed: false,
+            origin: None,
+            installation: None,
+        };
+        let both = [PackageKind::FreeBsdPkg, PackageKind::TarGz];
+        assert_eq!(choose_kinds_with(app, Some(&installed), Some(&old), &[PackageKind::TarGz], &both, false), both);
+        installed.source = InstallSource::FreeBsdPkg;
+        assert_eq!(choose_kinds_with(app, Some(&installed), None, &[], &both, false), [PackageKind::FreeBsdPkg]);
+        assert!(choose_kinds_with(app, Some(&installed), None, &[], &[PackageKind::TarGz], false).is_empty());
+    }
+
+    #[test]
     fn only_the_release_arch_package_is_updated_by_the_launcher() {
         let pacman = |name: &str| Installed {
             version: None,
