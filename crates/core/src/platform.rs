@@ -62,6 +62,8 @@ pub enum PackageKind {
     Rpm,
     /// Arch Linux package (`.pkg.tar.zst`).
     ArchPkg,
+    /// FreeBSD native package.
+    FreeBsdPkg,
     Flatpak,
     /// Linux or FreeBSD tarball (`bin/<app>`, `share/…`).
     TarGz,
@@ -77,6 +79,7 @@ impl PackageKind {
             Self::Deb => "Debian package (.deb)",
             Self::Rpm => "RPM package (.rpm)",
             Self::ArchPkg => "Arch package (.pkg.tar.zst)",
+            Self::FreeBsdPkg => "FreeBSD package (.pkg)",
             Self::Flatpak => "Flatpak bundle",
             Self::TarGz => "Tarball (.tar.gz)",
         }
@@ -91,6 +94,7 @@ impl PackageKind {
             Self::Deb => ".deb",
             Self::Rpm => ".rpm",
             Self::ArchPkg => ".pkg.tar.zst",
+            Self::FreeBsdPkg => ".pkg",
             Self::Flatpak => ".flatpak",
             Self::TarGz => ".tar.gz",
         }
@@ -164,7 +168,7 @@ impl Platform {
             Os::Windows => &[PackageKind::Msi, PackageKind::PortableZip],
             Os::MacOs => &[PackageKind::Dmg],
             Os::Linux => &[PackageKind::AppImage, PackageKind::TarGz],
-            Os::FreeBsd => &[PackageKind::TarGz],
+            Os::FreeBsd => &[PackageKind::FreeBsdPkg, PackageKind::TarGz],
         }
     }
 
@@ -174,7 +178,7 @@ impl Platform {
             Os::Windows => &[PackageKind::Msi, PackageKind::PortableZip],
             Os::MacOs => &[PackageKind::Dmg],
             Os::Linux => &[PackageKind::AppImage, PackageKind::Deb, PackageKind::Rpm, PackageKind::ArchPkg, PackageKind::Flatpak, PackageKind::TarGz],
-            Os::FreeBsd => &[PackageKind::TarGz],
+            Os::FreeBsd => &[PackageKind::FreeBsdPkg, PackageKind::TarGz],
         }
     }
 }
@@ -214,8 +218,9 @@ fn strip_stem_prefix<'a>(base: &'a str, stem: &str, sep: char) -> Option<&'a str
 /// Reads `<stem>-<version>-<os>-<arch>[-portable].<ext>` or Studio's `<Stem>_<version>_<arch>[_<locale>].<ext>`;
 /// `None` for checksums, zsync files, CLI and web bundles, or anything else.
 pub fn parse_asset_name(name: &str, stems: &[&str]) -> Option<AssetName> {
-    const KINDS: [PackageKind; 9] = [
+    const KINDS: [PackageKind; 10] = [
         PackageKind::PortableZip,
+        PackageKind::FreeBsdPkg,
         PackageKind::TarGz,
         PackageKind::Msi,
         PackageKind::Dmg,
@@ -349,6 +354,17 @@ mod tests {
             let (asset, selected) = pick_asset(&release, &["artcraft"], platform, &[kind]).unwrap();
             assert_eq!(asset.name, expected);
             assert_eq!(selected, kind);
+        }
+    }
+
+    #[test]
+    fn freebsd_prefers_a_native_package_only_for_its_processor() {
+        let assets = release(&["photo-1.0.0-freebsd-x86_64.tar.gz", "photo-1.0.0-freebsd-aarch64.tar.gz", "photo-1.0.0-freebsd-aarch64.pkg"]);
+        for (arch, expected) in [(Arch::Arm64, PackageKind::FreeBsdPkg), (Arch::X64, PackageKind::TarGz)] {
+            let platform = Platform { os: Os::FreeBsd, arch };
+            for kinds in [platform.default_kinds(), platform.download_kinds()] {
+                assert_eq!(pick_asset(&assets, &["photo"], platform, kinds).map(|(_, kind)| kind), Some(expected));
+            }
         }
     }
 

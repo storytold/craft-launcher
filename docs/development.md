@@ -41,7 +41,7 @@ Animations follow the OS: with Windows' "Animation effects" off, macOS' "Reduce 
 
 Every user-facing string goes through `crates/ui-egui/src/i18n`: `tl!("…")` for literals, `fmt` for `{placeholders}`, `tn` for counts. English in the code is the lookup key. Catalogs are the `*.tsv` files there. Product and app names (ArtCraft Launcher, Craft App Suite, PhotoCraft, ...) stay in English.
 
-A CJK language is drawn with the system's own CJK font (`crates/ui-egui/src/cjk_font.rs`, desktop only; English where there is none). Georgian borrows the system's Georgian font the same way.
+A CJK language is drawn with the system's own CJK font (`crates/ui-egui/src/cjk_font.rs`, desktop only; English where there is none). Georgian borrows the system's Georgian font the same way. On desktop the font stack is crates/ui-egui/src/ui_fonts.rs: it also loads a system font for any other script a visible character needs (Devanagari, Arabic, ...) when one is installed. The web build has no system fonts.
 
 ## Icons and brand assets
 
@@ -58,3 +58,13 @@ Run `cargo run -p artcraft-launcher -- --mock-state docs/mock-state.json` to ope
 Pass `--mock-route /settings/appearance` to select a route and `--mock-capture appearance.png` to save a PNG of the rendered window and exit. Capture mode requests a 1440 × 900 physical-pixel viewport at one pixel per UI point, including on Retina displays. The `goldenRoutes` array in the design handoff's `spec/acceptance-tests.json` lists all sixteen routes and reference PNGs.
 
 Run `cargo xtask design-verify <handoff-directory> <capture-directory>` on a graphical desktop to exercise every route. The command builds the native launcher, uses the supplied fixture, writes a PNG per route and reports scores in `comparison.tsv`. For this check a pixel matches when all three RGB channels differ by at most two levels. A size mismatch or a route below the handoff's threshold fails the command.
+
+## Measuring frame time
+
+Set `ARTCRAFT_LAUNCHER_FRAME_LOG` to a file path before starting the desktop launcher and it writes a frame log there; without the variable nothing is measured or written. Use a release build (`cargo build --release -p artcraft-launcher`): a debug build is several times slower.
+
+- About once a second: frames drawn, mean and longest frame time, and which code asked for the repaints. A still window that keeps drawing shows up here.
+- `slow` lines: a frame over 4 ms, with what each of its passes drew (a page, Settings or Nightly) and the timed spans inside that pass.
+- `event` lines: work that spans frames, such as a catalog request.
+
+To time more code, wrap it in `crate::perf::span("name", || ...)` in `crates/ui-egui`. The log holds page names, timings and source lines only.

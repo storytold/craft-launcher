@@ -2,8 +2,11 @@
 
 use std::sync::Arc;
 
+#[cfg(any(target_arch = "wasm32", test))]
 use egui::epaint::text::VariationCoords;
-use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, FontTweak, Stroke, TextStyle, Visuals};
+use egui::{Color32, CornerRadius, FontData, FontFamily, FontId, Stroke, TextStyle, Visuals};
+#[cfg(any(target_arch = "wasm32", test))]
+use egui::{FontDefinitions, FontTweak};
 use serde::{Deserialize, Serialize};
 
 use crate::i18n::Lang;
@@ -78,7 +81,24 @@ pub struct Tokens {
     pub pressed: Color32,
     pub focus: Color32,
     pub selected: Color32,
-    pub selected_tab: Color32,
+    /// The chosen cell of a joined segment (`segmentSelectedBg`).
+    pub segment_selected: Color32,
+    /// The hairline under the top bar (`borderTopBarEdge`).
+    pub border_top_bar_edge: Color32,
+    /// Navigation rails and tab strips (`borderNav`).
+    pub border_nav: Color32,
+    /// The edge of menus and popovers (`borderPopover`).
+    pub border_popover: Color32,
+    /// A table row under the pointer (`tableRowHoverBg`).
+    pub table_row_hover: Color32,
+    /// A menu item under the pointer (`menuItemHoverBg`).
+    pub menu_item_hover: Color32,
+    /// A borderless surface button under the pointer (`surfaceButtonHoverBg`).
+    pub surface_button_hover: Color32,
+    /// The switch track (`crate::toggle`) when on and off, and its knob.
+    pub toggle_track_on: Color32,
+    pub toggle_track_off: Color32,
+    pub toggle_knob: Color32,
     pub card_hover_border: Color32,
     pub transfer_active: Color32,
     pub transfer_paused: Color32,
@@ -95,96 +115,71 @@ const fn hex(rgb: u32) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
-impl Tokens {
-    pub const DARK: Self = Self {
-        dark: true,
-        bg: hex(0x0d0e11),
-        sunken: hex(0x161920),
-        ink: hex(0xf2f3f5),
-        ink_strong: hex(0xf2f3f5),
-        muted: hex(0xa0a3ac),
-        faint: hex(0x6e7380),
-        line: hex(0x2b3039),
-        line_strong: hex(0x404957),
-        table_divider: hex(0x222630),
-        table_header: hex(0x181b22),
-        table_action: hex(0x181b22),
-        table_action_border: hex(0x333947),
-        table_update: hex(0x1c2130),
-        table_update_border: hex(0x3f4c6e),
-        table_outline: hex(0x2b3039),
-        context_surface: hex(0x111318),
-        action_menu: hex(0x1c1e24),
-        consent_action: hex(0x4f5eff),
-        accent: hex(0x5468ff),
-        accent_ink: hex(0x8ea2ff),
-        invert_bg: hex(0xffffff),
-        invert_fg: hex(0x0b0b0c),
-        surface: hex(0x14161b),
-        top_bar: hex(0x111216),
-        control: hex(0x1b1f27),
-        popover: hex(0x151820),
-        hover: hex(0x222733),
-        hover_border: hex(0x525d70),
-        pressed: hex(0x161922),
-        focus: hex(0x8ea2ff),
-        selected: hex(0x1e222d),
-        selected_tab: hex(0x272d38),
-        card_hover_border: hex(0x3a4252),
-        transfer_active: hex(0x8ea2ff),
-        transfer_paused: hex(0x818894),
-        transfer_interrupted: hex(0xf58f99),
-        danger_hover: hex(0x2a181c),
-        danger_border: hex(0x6b2e37),
-        good: hex(0x3fd6b8),
-        warn: hex(0xffbe4f),
-        bad: hex(0xf58f99),
-    };
+const fn appearance_color(dark: bool, dark_rgb: u32, light_rgb: u32) -> Color32 {
+    hex(if dark { dark_rgb } else { light_rgb })
+}
 
-    pub const LIGHT: Self = Self {
-        dark: false,
-        bg: hex(0xf5f6f8),
-        sunken: hex(0xf7f8fa),
-        ink: hex(0x1a1d24),
-        ink_strong: hex(0x1a1d24),
-        muted: hex(0x5b5f69),
-        faint: hex(0x7b818e),
-        line: hex(0xd3d8e2),
-        line_strong: hex(0xc9d0dd),
-        table_divider: hex(0xe7ebf1),
-        table_header: hex(0xf7f8fa),
-        table_action: hex(0xffffff),
-        table_action_border: hex(0xcfd5e0),
-        table_update: hex(0xf2f5fc),
-        table_update_border: hex(0xb8c6e8),
-        table_outline: hex(0xd6dbe4),
-        context_surface: hex(0xfafbfc),
-        action_menu: hex(0xffffff),
-        consent_action: hex(0x3b55e6),
-        accent: hex(0x3b55e6),
-        accent_ink: hex(0x2a44b8),
-        invert_bg: hex(0x101014),
-        invert_fg: hex(0xf2f1ee),
-        surface: hex(0xffffff),
-        top_bar: hex(0xffffff),
-        control: hex(0xf7f8fa),
-        popover: hex(0xffffff),
-        hover: hex(0xeef1f6),
-        hover_border: hex(0xaeb7c8),
-        pressed: hex(0xe4e8f0),
-        focus: hex(0x3b55e6),
-        selected: hex(0xffffff),
-        selected_tab: hex(0xe3e7f1),
-        card_hover_border: hex(0xb8c1d1),
-        transfer_active: hex(0x4c5fe6),
-        transfer_paused: hex(0x818894),
-        transfer_interrupted: hex(0xb42335),
-        danger_hover: hex(0xfdf2f3),
-        danger_border: hex(0xe5b4bc),
-        good: hex(0x0a7563),
-        warn: hex(0x9a6100),
-        bad: hex(0xb42335),
-    };
+impl Tokens {
+    pub const DARK: Self = Self::for_appearance(true);
+    pub const LIGHT: Self = Self::for_appearance(false);
+
+    /// Keep light and dark values for each token together so the palettes stay in sync.
+    const fn for_appearance(dark: bool) -> Self {
+        Self {
+            dark,
+            bg: appearance_color(dark, 0x0d0e11, 0xf5f6f8),
+            sunken: appearance_color(dark, 0x161920, 0xf7f8fa),
+            ink: appearance_color(dark, 0xf2f3f5, 0x1a1d24),
+            ink_strong: appearance_color(dark, 0xf2f3f5, 0x1a1d24),
+            muted: appearance_color(dark, 0xa0a3ac, 0x5b5f69),
+            faint: appearance_color(dark, 0x6e7380, 0x7b818e),
+            line: appearance_color(dark, 0x2b3039, 0xd3d8e2),
+            line_strong: appearance_color(dark, 0x404957, 0xc9d0dd),
+            table_divider: appearance_color(dark, 0x222630, 0xe7ebf1),
+            table_header: appearance_color(dark, 0x181b22, 0xf7f8fa),
+            table_action: appearance_color(dark, 0x181b22, 0xffffff),
+            table_action_border: appearance_color(dark, 0x333947, 0xcfd5e0),
+            table_update: appearance_color(dark, 0x1c2130, 0xf2f5fc),
+            table_update_border: appearance_color(dark, 0x3f4c6e, 0xb8c6e8),
+            table_outline: appearance_color(dark, 0x2b3039, 0xd6dbe4),
+            context_surface: appearance_color(dark, 0x111318, 0xfafbfc),
+            action_menu: appearance_color(dark, 0x1c1e24, 0xffffff),
+            // A slightly deeper blue keeps the consent action’s white label at AA contrast.
+            consent_action: appearance_color(dark, 0x4f5eff, 0x3b55e6),
+            accent: appearance_color(dark, 0x5468ff, 0x3b55e6),
+            accent_ink: appearance_color(dark, 0x8ea2ff, 0x2a44b8),
+            invert_bg: appearance_color(dark, 0xffffff, 0x101014),
+            invert_fg: appearance_color(dark, 0x0b0b0c, 0xf2f1ee),
+            surface: appearance_color(dark, 0x14161b, 0xffffff),
+            top_bar: appearance_color(dark, 0x111216, 0xffffff),
+            control: appearance_color(dark, 0x1b1f27, 0xf7f8fa),
+            popover: appearance_color(dark, 0x151820, 0xffffff),
+            hover: appearance_color(dark, 0x222733, 0xeef1f6),
+            hover_border: appearance_color(dark, 0x525d70, 0xaeb7c8),
+            pressed: appearance_color(dark, 0x161922, 0xe4e8f0),
+            focus: appearance_color(dark, 0x8ea2ff, 0x3b55e6),
+            selected: appearance_color(dark, 0x1e222d, 0xffffff),
+            segment_selected: appearance_color(dark, 0x1e222d, 0xffffff),
+            border_top_bar_edge: appearance_color(dark, 0x292e37, 0xe1e5ec),
+            border_nav: appearance_color(dark, 0x303641, 0xd4d9e2),
+            border_popover: appearance_color(dark, 0x363e4d, 0xc2cad8),
+            table_row_hover: appearance_color(dark, 0x181b22, 0xf8f9fb),
+            menu_item_hover: appearance_color(dark, 0x1f2430, 0xf0f3f8),
+            surface_button_hover: appearance_color(dark, 0x1b1f27, 0xf5f7fa),
+            toggle_track_on: appearance_color(dark, 0x5468ff, 0x3b55e6),
+            toggle_track_off: appearance_color(dark, 0x2b3039, 0xcfd5e0),
+            toggle_knob: appearance_color(dark, 0xf2f3f5, 0xffffff),
+            card_hover_border: appearance_color(dark, 0x3a4252, 0xb8c1d1),
+            transfer_active: appearance_color(dark, 0x8ea2ff, 0x4c5fe6),
+            transfer_paused: appearance_color(dark, 0x818894, 0x818894),
+            transfer_interrupted: appearance_color(dark, 0xf58f99, 0xb42335),
+            danger_hover: appearance_color(dark, 0x2a181c, 0xfdf2f3),
+            danger_border: appearance_color(dark, 0x6b2e37, 0xe5b4bc),
+            good: appearance_color(dark, 0x3fd6b8, 0x0a7563),
+            warn: appearance_color(dark, 0xffbe4f, 0x9a6100),
+            bad: appearance_color(dark, 0xf58f99, 0xb42335),
+        }
+    }
 
     pub fn get(ctx: &egui::Context) -> Self {
         if ctx.theme() == egui::Theme::Dark { Self::DARK } else { Self::LIGHT }
@@ -221,10 +216,11 @@ pub fn shadow(t: &Tokens) -> egui::epaint::Shadow {
     egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(if t.dark { 140 } else { 36 }) }
 }
 
-/// The dim over the page behind a drawer; `amount` runs from 0 (none) to 1.
+/// The dim over the page behind a modal (`bgScrim`); `amount` runs from 0 (none) to 1, so the
+/// scrim fades with the modal. Tinted, not black: the canvas hue in dark, slate in light.
 pub fn scrim(t: &Tokens, amount: f32) -> Color32 {
-    let alpha = if t.dark { 96.0 } else { 105.0 } * amount.clamp(0.0, 1.0);
-    Color32::from_black_alpha(alpha.round() as u8)
+    let (rgb, alpha) = if t.dark { ([7, 8, 11], 0.72) } else { ([18, 22, 31], 0.42) };
+    tint(self::rgb(rgb), alpha * amount.clamp(0.0, 1.0))
 }
 
 /// Dimming behind a consent dialog leaves the warning and explicit action in focus.
@@ -293,19 +289,19 @@ pub fn apply(ctx: &egui::Context, choice: ThemeChoice) {
         ThemeChoice::Dark => egui::ThemePreference::Dark,
         ThemeChoice::Light => egui::ThemePreference::Light,
     });
+    let density = crate::density::Density::get(ctx);
     ctx.all_styles_mut(|style| {
-        style.spacing.item_spacing = egui::vec2(8.0, 6.0);
+        // The gaps, button padding and control height come from the density.
+        crate::density::style_spacing(style, &density);
         // Between a checkbox (or radio button) and its label.
         style.spacing.icon_spacing = 10.0;
-        style.spacing.button_padding = egui::vec2(12.0, 6.0);
-        style.spacing.interact_size.y = CONTROL_H;
         style.spacing.menu_margin = egui::Margin::same(4);
         style.spacing.window_margin = egui::Margin::same(4);
         // Keep egui's default delay so scanning many pin/grip squares does not flash tips.
         style.interaction.tooltip_delay = 0.5;
         style.text_styles = [
             (TextStyle::Heading, FontId::new(24.0, display())),
-            (TextStyle::Body, FontId::new(13.0, FontFamily::Proportional)),
+            (TextStyle::Body, FontId::new(BODY_SIZE, FontFamily::Proportional)),
             (TextStyle::Button, FontId::new(13.0, semibold())),
             (TextStyle::Small, FontId::new(12.0, FontFamily::Proportional)),
             (TextStyle::Monospace, FontId::new(13.0, FontFamily::Monospace)),
@@ -314,9 +310,7 @@ pub fn apply(ctx: &egui::Context, choice: ThemeChoice) {
     });
 }
 
-/// Height of buttons, inputs and filter cells (the site's medium button).
-pub const CONTROL_H: f32 = 34.0;
-pub const TABLE_CONTROL_H: f32 = 30.0;
+// Control heights and box padding follow the Density setting: see `density.rs`.
 
 /// Uppercase table and metadata labels.
 pub const HUD_SIZE: f32 = 11.0;
@@ -331,8 +325,6 @@ pub const BUTTON_SIZE: f32 = 13.0;
 pub const PAD: f32 = 24.0;
 /// The gap between the two columns of a page or dialog.
 pub const COLUMN_GAP: f32 = 32.0;
-/// Padding inside a hairline box: a group of settings, a feature, a release fact.
-pub const BOX_MARGIN: egui::Margin = egui::Margin::symmetric(14, 12);
 /// Below this width the toolbar moves the sort and "Update all" to a second row.
 pub const TOOLBAR_COMPACT_BELOW: f32 = 640.0;
 /// From this width the large dialogs read in two columns.
@@ -378,32 +370,41 @@ pub fn mono_bold() -> FontFamily {
     bold()
 }
 
-/// Installs Figtree for the launcher's UI text.
+/// Installs the launcher's UI fonts: Figtree, then egui's Latin and symbol fallbacks and the
+/// monochrome emoji faces. On desktop (`crate::ui_fonts`) the CJK face follows them, and a system
+/// font for any other script is loaded when text needs it; the web build has no system fonts
+/// (`font_definitions`).
 /// `cjk`: the CJK language to draw, whose system font is added behind everything else, or `None`
 /// for a language that needs no CJK font.
 pub fn install_fonts(ctx: &egui::Context, cjk: Option<Lang>) {
-    let mut definitions = font_definitions(cjk);
     let pct = ctx.data(|d| d.get_temp::<u16>(egui::Id::unique("launcher-text-size"))).unwrap_or(100);
-    if pct != 100 {
-        for font in definitions.font_data.values_mut() {
-            Arc::make_mut(font).tweak.scale *= f32::from(pct) / 100.0;
-        }
-    }
-    // The craft-ui runtime keeps its own record of the fonts.
+    let scale = f32::from(pct) / 100.0;
     #[cfg(not(target_arch = "wasm32"))]
-    craft_ui::fonts::load(ctx, definitions);
+    crate::ui_fonts::install(ctx, scale, cjk);
     #[cfg(target_arch = "wasm32")]
-    ctx.set_fonts(definitions);
+    {
+        let mut definitions = font_definitions(cjk);
+        if pct != 100 {
+            for font in definitions.font_data.values_mut() {
+                Arc::make_mut(font).tweak.scale *= scale;
+            }
+        }
+        ctx.set_fonts(definitions);
+    }
 }
 
-/// The font stack both the native and the web app use.
+/// The size of body text. Settings reads its scale back from this (`settings_dialog::scaled`).
+pub(crate) const BODY_SIZE: f32 = 13.0;
+
+/// The font stack used by the web build and font-stack tests (the desktop build uses
+/// [`crate::ui_fonts::install`] instead).
 ///
 /// It starts from egui's `default_fonts` and enables `monochrome_emoji_fonts` at the workspace
 /// level, so arbitrary release-note, feed and alert text keeps the monochrome emoji coverage 0.36
 /// provided on every target, web included. The fixed gear and refresh controls stay painter-drawn
-/// [`crate::widgets::Glyph`]s rather than font glyphs. The one optional extra is a system CJK face,
-/// added only when the desktop selected a CJK language; neither a CJK face nor a system-font
+/// [`crate::widgets::Glyph`]s rather than font glyphs. Neither a CJK face nor a system-font
 /// provider is bundled.
+#[cfg(any(target_arch = "wasm32", test))]
 fn font_definitions(cjk: Option<Lang>) -> FontDefinitions {
     const FIGTREE: &[u8] = include_bytes!("../../../assets/fonts/Figtree-Variable.ttf");
     let mut fonts = FontDefinitions::default();
@@ -560,9 +561,53 @@ mod tests {
         }
     }
 
-    /// The app's bundled font set is deliberate and bounded: four Figtree weights, egui's Latin
-    /// fallbacks, its small monochrome icon face and the two attributed monochrome emoji faces.
-    /// The same function is used by the desktop and web builds, so this upper bound holds for both.
+    /// The details scrollbar has a transparent track, so its handle must contrast with the page.
+    #[test]
+    fn details_scrollbar_handle_has_non_text_contrast() {
+        for t in [Tokens::DARK, Tokens::LIGHT] {
+            egui::Context::default()
+                .run_ui(egui::RawInput::default(), |ui| {
+                    crate::sheet::quiet_scroll(ui, &t);
+                    let widgets = &ui.visuals().widgets;
+                    for state in [&widgets.inactive, &widgets.hovered, &widgets.active] {
+                        let ratio = contrast(state.bg_fill, t.surface);
+                        assert!(ratio >= 3.0, "details scrollbar is {ratio:.2}:1 (dark: {})", t.dark);
+                    }
+                })
+                .drop_without_applying_deltas();
+        }
+    }
+
+    /// The idle consent action paints a white label on its own blue token.
+    #[test]
+    fn consent_action_text_reads_at_aa_contrast() {
+        for t in [Tokens::DARK, Tokens::LIGHT] {
+            let ratio = contrast(Color32::WHITE, t.consent_action);
+            assert!(ratio >= 4.5, "consent action is {ratio:.2}:1 (dark: {})", t.dark);
+        }
+    }
+
+    /// The visible boundary of each enabled switch state must distinguish the knob from the track.
+    #[test]
+    fn enabled_toggle_knob_has_non_text_contrast() {
+        for dark in [false, true] {
+            // Exercise the palette factory for each appearance, not just the precomputed constants.
+            let t = Tokens::for_appearance(dark);
+            assert_eq!(t.dark, dark);
+            assert!(contrast(t.toggle_knob, t.toggle_track_on) >= 3.0, "on-state knob");
+            if dark {
+                assert!(contrast(t.toggle_knob, t.toggle_track_off) >= 3.0, "dark off-state knob");
+            } else {
+                assert!(contrast(t.muted, t.toggle_track_off) >= 3.0, "light off-state outline against track");
+                assert!(contrast(t.muted, t.toggle_knob) >= 3.0, "light off-state outline against knob");
+            }
+        }
+    }
+
+    /// The web build's bundled font set (`font_definitions`) is deliberate and bounded: four Figtree
+    /// weights, egui's Latin fallbacks, its small monochrome icon face and the two attributed
+    /// monochrome emoji faces. The desktop stack (`ui_fonts`) has the same faces and adds system fonts
+    /// on demand; its order is tested in `ui_fonts::tests`.
     #[test]
     fn production_fonts_are_latin_plus_attributed_monochrome_fallbacks() {
         let fonts = font_definitions(None);
@@ -586,7 +631,9 @@ mod tests {
     /// Arbitrary network text must not depend on a system font: release notes, feed notices and
     /// alerts can contain emoji. This is a strict fixture over representative dynamic text, not
     /// just the fixed controls (whose gear/refresh glyphs are painter-drawn). It also pins the
-    /// bundled font-data upper bound, so a stray system face cannot make coverage pass.
+    /// bundled font-data upper bound of the web stack (`font_definitions`), so a stray system face
+    /// cannot make coverage pass. `install_fonts` runs the desktop stack here, which has the same
+    /// bundled faces.
     #[test]
     fn bundled_font_stack_covers_representative_dynamic_release_and_feed_text() {
         use egui::{FontFamily, FontId};
