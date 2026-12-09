@@ -507,7 +507,11 @@ fn a_bundled_cli_that_cannot_run_is_passed_over() {
     assert_eq!(cli_path_for(&copy, &app), None, "the only CLI can't run");
     std::fs::write(&former, []).unwrap();
     make_executable(&former);
-    assert_eq!(cli_path_for(&copy, &app), Some(former), "it doesn't hide one that can");
+    assert_eq!(cli_path_for(&copy, &app), Some(former.clone()), "it doesn't hide one that can");
+    // others may run it, its owner (this user) may not
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&current, std::fs::Permissions::from_mode(0o611)).unwrap();
+    assert_eq!(cli_path_for(&copy, &app), Some(former), "nor does one only another user can run");
     make_executable(&current);
     assert_eq!(cli_path_for(&copy, &app), Some(current), "the current name comes first");
 }
