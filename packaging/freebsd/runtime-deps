@@ -10,5 +10,4 @@ vulkan-loader
 fontconfig
 freetype2
 polkit
-mate-polkit
 xdg-utils

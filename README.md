@@ -192,9 +192,10 @@ FreeBSD 15.1-STABLE; older FreeBSD releases are not supported by these binaries.
 
 When a release includes a native FreeBSD package, install it with
 `pkg install ./artcraft-launcher-<ver>-freebsd-<arch>.pkg`. This installs the
-graphics libraries, `pkexec`, and the MATE authentication agent used for system-wide
-app installs. In MATE or Xfce, log out and back in after first installing the agent
-so it can show the password prompt.
+graphics libraries, `pkexec` for system-wide app installs, and `xdg-open` for
+Show in Files. Password prompts use the polkit authentication agent running in
+your desktop session. If your desktop has no agent, install one and enable it
+in your session startup before using system-wide installs.
 
 For a tarball, install the dependencies before unpacking it:
 
@@ -204,7 +205,7 @@ For a tarball, install the dependencies before unpacking it:
 | `artcraft-launcher-<ver>-freebsd-aarch64.tar.gz` | A tree laid out like `/usr/local` (ARM64) |
 
 ```sh
-pkg install libxkbcommon wayland libX11 libXcursor libXrandr libXi libxcb mesa-libs vulkan-loader fontconfig freetype2 polkit mate-polkit xdg-utils
+pkg install libxkbcommon wayland libX11 libXcursor libXrandr libXi libxcb mesa-libs vulkan-loader fontconfig freetype2 polkit xdg-utils
 tar -xzf artcraft-launcher-<ver>-freebsd-x86_64.tar.gz --strip-components 1 -C /usr/local
 artcraft-launcher
 ```

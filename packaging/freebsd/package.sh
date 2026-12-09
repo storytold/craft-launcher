@@ -92,9 +92,6 @@ install -m 644 "$LINUX/$APP_ID.desktop" "$STAGE/share/applications/$APP_ID.deskt
 sed -e "s/@VERSION@/$VERSION/g" -e "s/@DATE@/$ARTCRAFT_LAUNCHER_BUILD_DATE/g" \
   "$LINUX/$APP_ID.metainfo.xml.in" >"$STAGE/share/metainfo/$APP_ID.metainfo.xml"
 cp -R "$ROOT/assets/app-icon/hicolor" "$STAGE/share/icons/"
-# mate-polkit's own autostart entry covers MATE. Xfce also needs an agent for pkexec.
-mkdir -p "$STAGE/etc/xdg/autostart"
-install -m 644 "$ROOT/packaging/freebsd/artcraft-launcher-xfce-polkit.desktop" "$STAGE/etc/xdg/autostart/"
 copy_docs "$STAGE/share/doc/$PKG"
 
 for f in "bin/$PKG" "bin/craft-ai-mcp" "share/applications/$APP_ID.desktop" \
