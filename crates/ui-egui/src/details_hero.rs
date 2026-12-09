@@ -170,12 +170,7 @@ impl LauncherUi {
             ui.vertical(|ui| {
                 ui.set_width(text_w);
                 ui.spacing_mut().item_spacing.y = 5.0;
-                ui.horizontal(|ui| {
-                    widgets::wordmark(ui, app, theme::PAGE_TITLE);
-                    if self.is_nightly_only(entry) {
-                        widgets::badge(ui, tl!("Nightly only"), t.accent_ink);
-                    }
-                });
+                widgets::wordmark(ui, app, theme::PAGE_TITLE);
                 ui.add(egui::Label::new(RichText::new(tr_ctx(current(), details.id, details.headline)).size(15.0).color(t.ink)).wrap());
                 // "Version 0.5.0 · Oct 8, 2026", or the installed-versus-latest line.
                 let version = crate::views::version_line(entry, status);
