@@ -92,7 +92,7 @@ pub struct Tokens {
     pub menu_item_hover: Color32,
     /// A borderless surface button under the pointer (`surfaceButtonHoverBg`).
     pub surface_button_hover: Color32,
-    /// The [`crate::toggle::Toggle`] track when on and off, and its knob.
+    /// The switch track (`crate::toggle`) when on and off, and its knob.
     pub toggle_track_on: Color32,
     pub toggle_track_off: Color32,
     pub toggle_knob: Color32,
@@ -286,19 +286,19 @@ pub fn apply(ctx: &egui::Context, choice: ThemeChoice) {
         ThemeChoice::Dark => egui::ThemePreference::Dark,
         ThemeChoice::Light => egui::ThemePreference::Light,
     });
+    let density = crate::density::Density::get(ctx);
     ctx.all_styles_mut(|style| {
-        style.spacing.item_spacing = egui::vec2(8.0, 6.0);
+        // The gaps, button padding and control height come from the density.
+        crate::density::style_spacing(style, &density);
         // Between a checkbox (or radio button) and its label.
         style.spacing.icon_spacing = 10.0;
-        style.spacing.button_padding = egui::vec2(12.0, 6.0);
-        style.spacing.interact_size.y = CONTROL_H;
         style.spacing.menu_margin = egui::Margin::same(4);
         style.spacing.window_margin = egui::Margin::same(4);
         // Keep egui's default delay so scanning many pin/grip squares does not flash tips.
         style.interaction.tooltip_delay = 0.5;
         style.text_styles = [
             (TextStyle::Heading, FontId::new(24.0, display())),
-            (TextStyle::Body, FontId::new(13.0, FontFamily::Proportional)),
+            (TextStyle::Body, FontId::new(BODY_SIZE, FontFamily::Proportional)),
             (TextStyle::Button, FontId::new(13.0, semibold())),
             (TextStyle::Small, FontId::new(12.0, FontFamily::Proportional)),
             (TextStyle::Monospace, FontId::new(13.0, FontFamily::Monospace)),
@@ -307,9 +307,7 @@ pub fn apply(ctx: &egui::Context, choice: ThemeChoice) {
     });
 }
 
-/// Height of buttons, inputs and filter cells (the site's medium button).
-pub const CONTROL_H: f32 = 34.0;
-pub const TABLE_CONTROL_H: f32 = 30.0;
+// Control heights and box padding follow the Density setting: see `density.rs`.
 
 /// Uppercase table and metadata labels.
 pub const HUD_SIZE: f32 = 11.0;
@@ -324,8 +322,6 @@ pub const BUTTON_SIZE: f32 = 13.0;
 pub const PAD: f32 = 24.0;
 /// The gap between the two columns of a page or dialog.
 pub const COLUMN_GAP: f32 = 32.0;
-/// Padding inside a hairline box: a group of settings, a feature, a release fact.
-pub const BOX_MARGIN: egui::Margin = egui::Margin::symmetric(14, 12);
 /// Below this width the toolbar moves the sort and "Update all" to a second row.
 pub const TOOLBAR_COMPACT_BELOW: f32 = 640.0;
 /// From this width the large dialogs read in two columns.
@@ -388,6 +384,9 @@ pub fn install_fonts(ctx: &egui::Context, cjk: Option<Lang>) {
     #[cfg(target_arch = "wasm32")]
     ctx.set_fonts(definitions);
 }
+
+/// The size of body text. Settings reads its scale back from this (`settings_dialog::scaled`).
+pub(crate) const BODY_SIZE: f32 = 13.0;
 
 /// The font stack both the native and the web app use.
 ///

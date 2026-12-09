@@ -1,7 +1,11 @@
-//! Small pieces of an app card's text: the version in its top strip, the publisher, the download
-//! total, and the short description and last-updated line in its body.
+//! What every catalogue card shares (Apps, Nightly, Fonts, Extensions): the surface with its
+//! hover and focus edge ([`surface`], [`framed`], [`hover`]), the row gap and the geometry, plus
+//! the small pieces of an app card's text: the version in its top strip, the publisher, the
+//! download total, and the short description and last-updated line in its body.
 //!
-//! Invariants: nothing is drawn that has no content; dates come from `views::date_text`.
+//! Invariants: a card is drawn on [`surface`] or in [`framed`], never on a page's own rectangle;
+//! nothing is drawn that has no content; dates come from `views::date_text`; colours come only
+//! from the theme tokens.
 
 use artcraft_launcher_core::status::AppStatus;
 use egui::{Color32, FontId, Ui};
@@ -158,24 +162,61 @@ mod tests {
     }
 }
 
+/// How far the pointer has lit the card at `rect`: 0 away from it, 1 over it. It fades over
+/// egui's animation time, which is zero under reduced motion (`motion::apply`). `salt` names the
+/// card among its neighbours.
+pub(crate) fn hover(ui: &Ui, rect: egui::Rect, salt: impl std::hash::Hash + std::fmt::Debug) -> f32 {
+    ui.ctx().animate_bool_with_time(ui.scope_id().with(salt), ui.rect_contains_pointer(rect), ui.style().animation_time)
+}
+
+/// A card's edge: the hairline, lit towards the hover border by `hover` (see [`hover`]), or the
+/// 2 px accent line while the card has keyboard focus.
+fn edge(t: &crate::theme::Tokens, hover: f32, focused: bool) -> egui::Stroke {
+    if focused { egui::Stroke::new(2.0, t.accent_ink) } else { egui::Stroke::new(1.0, t.hairline().color.lerp_to_gamma(t.card_hover_border, hover)) }
+}
+
+/// The surface of a catalogue card at `rect`: the square surface fill inside its [`edge`].
+pub(crate) fn surface(ui: &Ui, rect: egui::Rect, hover: f32, focused: bool) {
+    let t = crate::theme::Tokens::get(ui.ctx());
+    ui.painter().rect(rect, egui::CornerRadius::ZERO, t.surface, edge(&t, hover, focused), egui::StrokeKind::Inside);
+}
+
+/// A card as tall as its content, for a page that lays its cards out in columns: the same
+/// surface and hover edge as [`surface`], `margin` inside it. `salt` names the card.
+pub(crate) fn framed<R>(
+    ui: &mut Ui,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    margin: egui::Margin,
+    add_contents: impl FnOnce(&mut Ui) -> R,
+) -> egui::InnerResponse<R> {
+    let t = crate::theme::Tokens::get(ui.ctx());
+    let card = crate::boxes::surface(&t).inner_margin(margin).show(ui, add_contents);
+    let rect = card.response.rect;
+    ui.painter().rect_stroke(rect, egui::CornerRadius::ZERO, edge(&t, hover(ui, rect, salt), false), egui::StrokeKind::Inside);
+    card
+}
+
 /// The gap between two rows of cards.
 pub(crate) const CARD_ROW_GAP: f32 = 16.0;
 
-/// The height of a card's action row: its buttons, and the text beside them.
-pub(crate) const CARD_ACTION_H: f32 = 36.0;
+/// The height of a card's action row: its buttons, and the text beside them. A little taller
+/// than a control, at either density.
+pub(crate) fn card_action_h(ui: &Ui) -> f32 {
+    crate::density::control_h(ui) + 2.0
+}
 
 /// The height of every card in a grid, the same on the Apps and Nightly pages and for every
 /// row. It does not depend on what is installed: rows of different heights made the grid look
 /// uneven, most of all in a custom order, where an app that isn't installed can sit in any row
 /// (Jeremy, 05/12). So every card shows one line of description and lays out the same.
-pub(crate) fn card_row_height(icon_size: crate::settings::IconSize, compact: bool) -> f32 {
+pub(crate) fn card_row_height(ui: &Ui, icon_size: crate::settings::IconSize) -> f32 {
     use crate::settings::IconSize;
     let height = match icon_size {
         IconSize::Large => 196.0,
         IconSize::Small => 160.0,
         IconSize::Medium => 168.0,
     };
-    if compact { height - 12.0 } else { height }
+    height - crate::density::Density::get(ui.ctx()).card_trim
 }
 
 /// Where the parts of a catalogue card sit inside its rectangle. The Apps and Nightly pages both

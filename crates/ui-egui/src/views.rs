@@ -33,7 +33,7 @@ pub(crate) fn search_rank(name: &str, query: &str) -> Option<u8> {
 }
 
 /// Translate a relative timestamp ("just now", "5 min ago", …) into the current language.
-fn ago_text(secs: i64, now: i64) -> String {
+pub(crate) fn ago_text(secs: i64, now: i64) -> String {
     match time::ago_kind(secs, now) {
         time::TimeAgo::JustNow => t("just now").to_string(),
         time::TimeAgo::Minutes(n) => tn(n, "{n} min ago", "{n} min ago"),
@@ -161,7 +161,7 @@ fn out_of_reach_tip(newer: Option<String>) -> Option<String> {
 }
 
 /// The height of a table row.
-const TABLE_ROW_H: f32 = 54.0;
+const TABLE_ROW_H: f32 = crate::table::ROW_H;
 
 /// Height of the redesigned top header bar.
 pub(crate) const HEADER_H: f32 = 62.0;
@@ -299,7 +299,8 @@ impl LauncherUi {
                     widgets::window_buttons(ui, h);
                     ui.add_space(win_gap);
                 }
-                if widgets::nav_icon(ui, crate::icons::settings(), tl!("Settings"), utility, false).clicked() {
+                let in_settings = matches!(self.dialog, Some(Dialog::Settings));
+                if widgets::nav_icon_joined(ui, crate::icons::settings(), tl!("Settings"), utility, false, false, in_settings).clicked() {
                     self.dialog = Some(Dialog::Settings);
                 }
                 self.bell(ui, utility);
@@ -345,11 +346,7 @@ impl LauncherUi {
         if !self.settings.hide_community_apps {
             let options = [(None, tl!("All apps")), (Some(AppKind::Official), tl!("ArtCraft")), (Some(AppKind::Community), tl!("Community"))];
             let cells = options.map(|(kind, label)| (kind, widgets::Cell { label, tip: label, count: None }));
-            let sizes = if ui.available_width() >= 680.0 {
-                [vec2(96.0, 36.0), vec2(80.0, 36.0), vec2(136.0, 36.0)]
-            } else {
-                [vec2(0.0, 36.0), vec2(0.0, 36.0), vec2(0.0, 36.0)]
-            };
+            let sizes = if ui.available_width() >= 680.0 { [96.0, 80.0, 136.0] } else { [0.0; 3] }.map(|width| vec2(width, crate::bar::h(ui)));
             widgets::cells_with_focus(ui, &mut self.origin_filter, &cells, 0.0, false, &sizes);
         }
     }
@@ -389,7 +386,7 @@ impl LauncherUi {
                     JobPhase::Verifying => (None, tl!("Verifying…").to_string()),
                     JobPhase::Queued => (None, tl!("Waiting for another download…").to_string()),
                     JobPhase::Waiting => (None, tl!("Waiting for other installs…").to_string()),
-                    JobPhase::Installing | JobPhase::Removing => (None, tl!("Installing, then restarting…").to_string()),
+                    JobPhase::Installing | JobPhase::Removing | JobPhase::Moving => (None, tl!("Installing, then restarting…").to_string()),
                 };
                 // Another app's install can hang on a password prompt: the wait can be called off.
                 if phase == JobPhase::Waiting
@@ -472,10 +469,6 @@ impl LauncherUi {
 
     pub(crate) fn view_menu(&mut self, ui: &mut Ui) {
         use crate::settings::IconSize;
-        let size = vec2(36.0, 36.0);
-        let t = Tokens::get(ui.ctx());
-        let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-        ui.painter().rect(rect, CornerRadius::ZERO, if response.hovered() { t.hover } else { t.control }, t.hairline(), egui::StrokeKind::Inside);
         let name = if self.settings.view == ViewMode::Table {
             "list"
         } else {
@@ -485,9 +478,6 @@ impl LauncherUi {
                 IconSize::Large => "square",
             }
         };
-        if let Some(icon) = crate::icons::glyph(name) {
-            egui::Image::new(icon).tint(t.ink).paint_at(ui, Rect::from_center_size(rect.center(), vec2(17.0, 17.0)));
-        }
         // One click moves to the next view (#1803, decision 4); the tooltip names this one and the next.
         let label = |view: ViewMode, size: IconSize| match (view, size) {
             (ViewMode::Table, _) => tl!("Table"),
@@ -497,13 +487,7 @@ impl LauncherUi {
         };
         let current = label(self.settings.view, self.settings.icon_size);
         let (next_view, next_size) = crate::settings::next_view(self.settings.view, self.settings.icon_size);
-        let next = label(next_view, next_size);
-        response.widget_info(|| {
-            let mut info = egui::WidgetInfo::labeled(egui::Role::Button, true, tl!("View"));
-            info.current_text_value = Some(current.to_string());
-            info
-        });
-        let response = response.on_hover_text(format!("{current} → {next}"));
+        let response = crate::bar::view_button(ui, name, current, label(next_view, next_size));
         if response.clicked() {
             self.settings.view = next_view;
             self.settings.icon_size = next_size;
@@ -669,7 +653,7 @@ impl LauncherUi {
             .align(egui::RectAlign::BOTTOM_START)
             .width(field.rect.width())
             .gap(4.0)
-            .frame(egui::Frame::new().fill(Tokens::get(ui.ctx()).surface).stroke(Tokens::get(ui.ctx()).hairline()).inner_margin(8))
+            .frame(crate::boxes::surface(&Tokens::get(ui.ctx())).inner_margin(8))
             .accessible_name(tl!("Search apps"))
             .show(|ui| {
                 ui.set_min_width((field.rect.width() - 16.0).max(80.0));
@@ -860,11 +844,10 @@ impl LauncherUi {
             Some(Hit::Font(name)) => {
                 self.set_page(Page::Fonts);
                 self.fonts.grid.query = name;
-                self.fonts.grid.full_library = false;
             }
             Some(Hit::Extension(name)) if self.flags.extensions => {
                 self.set_page(Page::Extensions);
-                self.extensions.installed_only = false;
+                self.extensions.tab = crate::extensions::Tab::Discover;
                 self.extensions.filter = name;
             }
             Some(Hit::Extension(_)) | None => {}
@@ -888,10 +871,21 @@ impl LauncherUi {
         });
     }
 
+    /// The header tab to mark as selected: `Some(None)` is Nightly, and `None` is no tab at all,
+    /// while Settings covers the pages and its own Gear is the selected control.
+    fn header_tab(&self) -> Option<Option<Page>> {
+        let in_settings = matches!(self.dialog, Some(Dialog::Settings));
+        (!in_settings).then_some((!self.nightly.active).then_some(self.page))
+    }
+
     fn header_pages(&mut self, ui: &mut Ui, choices: &[(Option<Page>, widgets::Cell<'static>)], sizes: &[egui::Vec2]) {
-        let mut active = (!self.nightly.active).then_some(self.page);
-        if widgets::cells_with_focus(ui, &mut active, choices, 0.0, std::mem::take(&mut self.nightly.focus_tab), sizes) {
-            self.open_header_page(active);
+        let mut active = self.header_tab();
+        let focus = std::mem::take(&mut self.nightly.focus_tab);
+        let tabs: Vec<_> =
+            choices.iter().map(|(page, cell)| (Some(*page), widgets::Cell { label: cell.label, tip: cell.tip, count: cell.count })).collect();
+        let row = ui.scope(|ui| widgets::cells_with_focus(ui, &mut active, &tabs, 0.0, focus, sizes));
+        if let (true, Some(page)) = (row.inner, active) {
+            self.open_header_page(page);
         }
     }
 
@@ -902,10 +896,10 @@ impl LauncherUi {
         if std::mem::take(&mut self.nightly.focus_tab) {
             response.request_focus();
         }
-        let active = (!self.nightly.active).then_some(self.page);
+        let active = self.header_tab();
         egui::Popup::menu(&response).show(|ui| {
             for (page, cell) in choices {
-                if ui.selectable_label(active == *page, cell.label).clicked() {
+                if ui.selectable_label(active == Some(*page), cell.label).clicked() {
                     self.open_header_page(*page);
                     ui.close();
                 }
@@ -943,16 +937,7 @@ impl LauncherUi {
         let choices = GRID_SORTS.iter();
         ui.scope(|ui| {
             if wide {
-                let t = Tokens::get(ui.ctx());
-                let inactive = &mut ui.visuals_mut().widgets.inactive;
-                inactive.weak_bg_fill = t.sunken;
-                inactive.bg_fill = t.sunken;
-                // The same hairline as the tabs and the lock joined to it; egui's own widget
-                // border is the strong line, which read as bold beside them (Jeremy, 05/12).
-                let widgets = &mut ui.visuals_mut().widgets;
-                (widgets.inactive.bg_stroke, widgets.hovered.bg_stroke, widgets.open.bg_stroke) = (t.hairline(), t.hairline(), t.hairline());
-                // As tall as the tabs beside it.
-                ui.spacing_mut().interact_size.y = 36.0;
+                crate::bar::dropdown_style(ui);
             }
             // Room for the chevron and the button's padding beside the longest order.
             let longest = choices
@@ -1135,7 +1120,9 @@ impl LauncherUi {
                 ui.add_space(28.0);
             }
         }
-        self.grid_block(ui, rest, self.origin_filter == Some(AppKind::Community) && self.search.is_empty());
+        // The card only leads to the Extensions page, so it shows where that page does (`EXTENSIONS`).
+        let bridge = self.flags.extensions && self.origin_filter == Some(AppKind::Community) && self.search.is_empty();
+        self.grid_block(ui, rest, bridge);
         ui.add_space(24.0);
     }
 
@@ -1148,7 +1135,7 @@ impl LauncherUi {
         let (cols, card_w) = layout.columns(width);
         let mut rows = ids.chunks(cols).peekable();
         while let Some(row) = rows.next() {
-            let height = crate::card_parts::card_row_height(self.settings.icon_size, self.settings.compact_density);
+            let height = crate::card_parts::card_row_height(ui, self.settings.icon_size);
             let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
             for (column, id) in row.iter().enumerate() {
                 let min = area.min + vec2(column as f32 * (card_w + layout.gap), 0.0);
@@ -1175,7 +1162,7 @@ impl LauncherUi {
             if !ids.is_empty() {
                 ui.add_space(8.0);
             }
-            let height = crate::card_parts::card_row_height(self.settings.icon_size, self.settings.compact_density);
+            let height = crate::card_parts::card_row_height(ui, self.settings.icon_size);
             let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
             self.community_bridge(ui, Rect::from_min_size(area.min, vec2(card_w, height)));
         }
@@ -1193,7 +1180,7 @@ impl LauncherUi {
         content.strong(tl!("Add a community app"));
         content.label(RichText::new(tl!("Browse community projects on craft.ing.")).size(12.0).color(t.muted));
         content.add_space(6.0);
-        if self.flags.extensions && widgets::button(&mut content, tl!("Open Extensions"), Kind::Secondary, 0.0).clicked() {
+        if widgets::button(&mut content, tl!("Open Extensions"), Kind::Secondary, 0.0).clicked() {
             self.set_page(Page::Extensions);
         }
     }
@@ -1231,11 +1218,8 @@ impl LauncherUi {
         if menu {
             widgets::context_menu_popup(&open, !has_details, |ui| self.menu_items(ui, &entry, &status, true, true));
         }
-        let hover_time = if self.reduce_motion { 0.0 } else { ui.style().animation_time };
-        let hover = ui.ctx().animate_bool_with_time(ui.scope_id().with(("card-hover", id)), ui.rect_contains_pointer(rect), hover_time);
-        let border =
-            if focused { Stroke::new(2.0, t.accent_ink) } else { Stroke::new(1.0, t.hairline().color.lerp_to_gamma(t.card_hover_border, hover)) };
-        ui.painter().rect(rect, CornerRadius::ZERO, t.surface, border, egui::StrokeKind::Inside);
+        // The shared card surface: its edge lights on hover and takes the accent on focus.
+        crate::card_parts::surface(ui, rect, crate::card_parts::hover(ui, rect, ("card-hover", id)), focused);
         // The drag mark on the card's left edge, above the card's own click (Jeremy, 05/12).
         self.order_mark(ui, crate::card_order::card_mark_zone(rect), app.id, app.name);
         // No transfer edge on cards: the card's own progress bar already shows the transfer, and a
@@ -1324,7 +1308,7 @@ impl LauncherUi {
             menu.spacing_mut().interact_size.y = menu_size;
             self.menu_sized(&mut menu, &entry, &status, true, true, menu_size);
         }
-        let action_h = if transfer { theme::CONTROL_H } else { crate::card_parts::CARD_ACTION_H };
+        let action_h = if transfer { crate::density::control_h(ui) } else { crate::card_parts::card_action_h(ui) };
         let footer = geometry.actions(action_h);
         let mut actions =
             ui.new_child(egui::UiBuilder::new().id_salt(("actions", id)).max_rect(footer).layout(egui::Layout::left_to_right(egui::Align::Center)));
@@ -1433,232 +1417,224 @@ impl LauncherUi {
                 return;
             }
             ui.push_id("table-section", |ui| {
-                egui::Frame::new().fill(t.surface).stroke(Stroke::new(1.0, t.table_outline)).inner_margin(egui::Margin::symmetric(19, 0)).show(
-                    ui,
-                    |ui| {
-                        ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                        let avail_w = ui.available_width();
-                        let row_height = if self.settings.compact_density { 44.0 } else { TABLE_ROW_H };
-                        let rows = group.len();
-                        let open_w = widgets::button_width(ui, tl!("Open"), 76.0).max(widgets::button_width(ui, tl!("Install"), 76.0));
-                        let update_w = widgets::button_width(ui, tl!("Update"), 132.0);
-                        let pin_slot = theme::CONTROL_H + 8.0;
-                        // A pinned row leads its actions with the drag mark, unless the order is locked.
-                        let marks = !self.settings.order_locked() && ids.iter().any(|id| self.settings.is_pinned(id));
-                        let grip_slot = if marks { crate::card_order::MARK_SLOT_W + 8.0 } else { 0.0 };
-                        let controls_w = update_w + open_w + 16.0 + theme::TABLE_CONTROL_H + pin_slot + grip_slot;
-                        let show_description = avail_w >= 920.0;
-                        let show_publisher = avail_w >= 740.0;
-                        let app_w = (avail_w * (256.0 / 1320.0)).max(180.0);
-                        let publisher_w = if show_publisher { (avail_w * (252.0 / 1320.0)).max(140.0) } else { 0.0 };
-                        let version_w = (avail_w * (174.0 / 1320.0)).max(118.0);
-                        let min_w = app_w + if show_description { 100.0 } else { 0.0 } + publisher_w + version_w + controls_w;
-                        let w = avail_w.max(min_w);
-                        ui.set_min_width(w);
-                        let left = ui.min_rect().left() - 19.0;
-                        let right = left + w + 38.0;
-                        let head = egui::Rect::from_min_size(egui::pos2(left, ui.cursor().top()), vec2(w + 38.0, 33.0));
-                        ui.painter().rect_filled(head, 0.0, t.table_header);
-                        let mut builder =
-                            TableBuilder::new(ui).vscroll(false).striped(false).cell_layout(egui::Layout::left_to_right(egui::Align::Center));
-                        let mut headers = Vec::with_capacity(5);
-                        if show_description {
-                            builder = builder.column(Column::exact(app_w).clip(true)).column(Column::remainder().at_least(100.0).clip(true));
-                            headers.push((tl!("App"), Some(SortKey::Name)));
-                            headers.push((tl!("Description"), Some(SortKey::Description)));
-                        } else {
-                            builder = builder.column(Column::remainder().at_least(app_w).clip(true));
-                            headers.push((tl!("App"), Some(SortKey::Name)));
-                        }
-                        if show_publisher {
-                            builder = builder.column(Column::exact(publisher_w).clip(true));
-                            headers.push((tl!("Publisher"), Some(SortKey::Publisher)));
-                        }
-                        builder = builder.column(Column::exact(version_w).clip(true)).column(Column::exact(controls_w));
-                        headers.push((tl!("Version"), Some(SortKey::Installed)));
-                        headers.push((tl!("Actions"), None));
-                        builder
-                            .header(head.height(), |mut row| {
-                                for (label, key) in headers {
+                // The frame, heading row and dividers every table shares (`table.rs`).
+                let side = f32::from(crate::table::SIDE);
+                crate::table::frame(ui, crate::table::SIDE, |ui| {
+                    ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                    let avail_w = ui.available_width();
+                    let row_height = crate::density::row_h(ui, TABLE_ROW_H);
+                    let rows = group.len();
+                    let open_w = widgets::button_width(ui, tl!("Open"), 76.0).max(widgets::button_width(ui, tl!("Install"), 76.0));
+                    let update_w = widgets::button_width(ui, tl!("Update"), 132.0);
+                    let pin_slot = crate::density::control_h(ui) + 8.0;
+                    // A pinned row leads its actions with the drag mark, unless the order is locked.
+                    let marks = !self.settings.order_locked() && ids.iter().any(|id| self.settings.is_pinned(id));
+                    let grip_slot = if marks { crate::card_order::MARK_SLOT_W + 8.0 } else { 0.0 };
+                    // Whole points, so no column edge falls between pixels (button widths follow the text).
+                    let controls_w = (update_w + open_w + 16.0 + crate::density::table_control_h(ui) + pin_slot + grip_slot).ceil();
+                    let show_description = avail_w >= 920.0;
+                    let show_publisher = avail_w >= 740.0;
+                    let app_w = (avail_w * (256.0 / 1320.0)).max(180.0).round();
+                    let publisher_w = if show_publisher { (avail_w * (252.0 / 1320.0)).max(140.0).round() } else { 0.0 };
+                    let version_w = (avail_w * (174.0 / 1320.0)).max(118.0).round();
+                    let min_w = app_w + if show_description { 100.0 } else { 0.0 } + publisher_w + version_w + controls_w;
+                    let w = avail_w.max(min_w);
+                    ui.set_min_width(w);
+                    let left = ui.min_rect().left() - side;
+                    let right = left + w + 2.0 * side;
+                    let head = egui::Rect::from_min_size(egui::pos2(left, ui.cursor().top()), vec2(w + 2.0 * side, crate::table::HEADER_H));
+                    crate::table::header_band(ui, head);
+                    let mut builder =
+                        TableBuilder::new(ui).vscroll(false).striped(false).cell_layout(egui::Layout::left_to_right(egui::Align::Center));
+                    let mut headers = Vec::with_capacity(5);
+                    if show_description {
+                        builder = builder.column(Column::exact(app_w).clip(true)).column(Column::remainder().at_least(100.0).clip(true));
+                        headers.push((tl!("App"), Some(SortKey::Name)));
+                        headers.push((tl!("Description"), Some(SortKey::Description)));
+                    } else {
+                        builder = builder.column(Column::remainder().at_least(app_w).clip(true));
+                        headers.push((tl!("App"), Some(SortKey::Name)));
+                    }
+                    if show_publisher {
+                        builder = builder.column(Column::exact(publisher_w).clip(true));
+                        headers.push((tl!("Publisher"), Some(SortKey::Publisher)));
+                    }
+                    builder = builder.column(Column::exact(version_w).clip(true)).column(Column::exact(controls_w));
+                    headers.push((tl!("Version"), Some(SortKey::Installed)));
+                    headers.push((tl!("Actions"), None));
+                    builder
+                        .header(head.height(), |mut row| {
+                            for (label, key) in headers {
+                                row.col(|ui| {
+                                    if let Some(key) = key {
+                                        let (current, descending) = effective_sort(&self.settings);
+                                        let direction = (current == key).then_some(descending);
+                                        let response = crate::catalog_sort::header(ui, label, direction);
+                                        if response.clicked() {
+                                            self.settings.sort = key;
+                                            self.settings.sort_descending = direction.map_or(key.starts_descending(), |d| !d);
+                                        }
+                                        if key == SortKey::Installed {
+                                            response.on_hover_text(tl!("Installed version"));
+                                        }
+                                    } else {
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| crate::table::heading(ui, label));
+                                    }
+                                });
+                            }
+                        })
+                        .body(|mut body| {
+                            for &id in &group {
+                                let Some(entry) = self.entry(id).cloned() else {
+                                    continue;
+                                };
+                                let status = entry.status(self.platform, self.caps.manage_apps);
+                                let action = self.primary_action(&entry, &status);
+                                let regular = entry.job.is_none()
+                                    && entry.paused.is_none()
+                                    && matches!(action, Primary::Open | Primary::Install | Primary::Update(_) | Primary::Unavailable(_));
+                                body.row(row_height, |mut row| {
                                     row.col(|ui| {
-                                        if let Some(key) = key {
-                                            let (current, descending) = effective_sort(&self.settings);
-                                            let direction = (current == key).then_some(descending);
-                                            let response = crate::catalog_sort::header(ui, label, direction);
-                                            if response.clicked() {
-                                                self.settings.sort = key;
-                                                self.settings.sort_descending = direction.map_or(key.starts_descending(), |d| !d);
-                                            }
-                                            if key == SortKey::Installed {
-                                                response.on_hover_text(tl!("Installed version"));
-                                            }
-                                        } else {
-                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                widgets::hud(ui, label, t.table_heading())
+                                        let row_rect = egui::Rect::from_x_y_ranges(left..=right, ui.max_rect().y_range());
+                                        self.pin_drop_target(
+                                            ui,
+                                            id,
+                                            row_rect,
+                                            ui.clip_rect().with_min_x(left).with_max_x(right),
+                                            PinDropAxis::Vertical,
+                                        );
+                                        if AppDetails::by_id(id).is_some() {
+                                            let open = ui.interact(ui.max_rect(), ui.scope_id().with(("row-open", id)), Sense::click());
+                                            open.widget_info(|| {
+                                                egui::WidgetInfo::labeled(
+                                                    egui::Role::Button,
+                                                    true,
+                                                    fmt(tl!("{name} details"), &[("name", entry.app.name)]),
+                                                )
                                             });
+                                            if open.has_focus() {
+                                                ui.painter().rect_stroke(
+                                                    open.rect.shrink(1.0),
+                                                    CornerRadius::ZERO,
+                                                    Stroke::new(2.0, t.accent_ink),
+                                                    egui::StrokeKind::Inside,
+                                                );
+                                            }
+                                            if open.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                                self.detail_catalog_navigation = false;
+                                                self.detail = Some(id.to_string());
+                                            }
+                                        }
+                                        if let Some(icon) = crate::icons::app_image(ui.ctx(), id, true) {
+                                            ui.add(icon.fit_to_exact_size(vec2(32.0, 32.0)));
+                                            ui.add_space(12.0);
+                                        }
+                                        ui.add(egui::Label::new(widgets::wordmark_text(ui, entry.app, 15.0, true)).selectable(false));
+                                    });
+                                    if show_description {
+                                        row.col(|ui| {
+                                            ui.add(
+                                                egui::Label::new(RichText::new(tr_ctx(current(), id, entry.app.tagline)).color(t.muted)).truncate(),
+                                            );
+                                        });
+                                    }
+                                    if show_publisher {
+                                        row.col(|ui| {
+                                            ui.label(fmt(tl!("by {name}"), &[("name", entry.app.publisher)]));
+                                        });
+                                    }
+                                    row.col(|ui| {
+                                        // An app not installed shows its download size here.
+                                        if status.is_installed() {
+                                            self.table_version_cell(ui, &entry, &status, &t);
+                                        } else if let Some((size, tip)) = self.card_size(&entry, &status) {
+                                            ui.small(size).on_hover_text(tip);
                                         }
                                     });
-                                }
-                            })
-                            .body(|mut body| {
-                                for &id in &group {
-                                    let Some(entry) = self.entry(id).cloned() else {
-                                        continue;
-                                    };
-                                    let status = entry.status(self.platform, self.caps.manage_apps);
-                                    let action = self.primary_action(&entry, &status);
-                                    let regular = entry.job.is_none()
-                                        && entry.paused.is_none()
-                                        && matches!(action, Primary::Open | Primary::Install | Primary::Update(_) | Primary::Unavailable(_));
-                                    body.row(row_height, |mut row| {
-                                        row.col(|ui| {
-                                            let row_rect = egui::Rect::from_x_y_ranges(left..=right, ui.max_rect().y_range());
-                                            self.pin_drop_target(
-                                                ui,
-                                                id,
-                                                row_rect,
-                                                ui.clip_rect().with_min_x(left).with_max_x(right),
-                                                PinDropAxis::Vertical,
-                                            );
-                                            if AppDetails::by_id(id).is_some() {
-                                                let open = ui.interact(ui.max_rect(), ui.scope_id().with(("row-open", id)), Sense::click());
-                                                open.widget_info(|| {
-                                                    egui::WidgetInfo::labeled(
-                                                        egui::Role::Button,
-                                                        true,
-                                                        fmt(tl!("{name} details"), &[("name", entry.app.name)]),
-                                                    )
-                                                });
-                                                if open.has_focus() {
-                                                    ui.painter().rect_stroke(
-                                                        open.rect.shrink(1.0),
-                                                        CornerRadius::ZERO,
-                                                        Stroke::new(2.0, t.accent_ink),
-                                                        egui::StrokeKind::Inside,
-                                                    );
-                                                }
-                                                if open.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                                                    self.detail_catalog_navigation = false;
-                                                    self.detail = Some(id.to_string());
-                                                }
+                                    row.col(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 8.0;
+                                        if regular {
+                                            if marks && self.settings.is_pinned(id) {
+                                                self.order_mark_slot(ui, id, entry.app.name);
+                                            } else {
+                                                ui.add_space(grip_slot);
                                             }
-                                            if let Some(icon) = crate::icons::app_image(ui.ctx(), id, true) {
-                                                ui.add(icon.fit_to_exact_size(vec2(32.0, 32.0)));
-                                                ui.add_space(12.0);
-                                            }
-                                            ui.add(egui::Label::new(widgets::wordmark_text(ui, entry.app, 15.0, true)).selectable(false));
-                                        });
-                                        if show_description {
-                                            row.col(|ui| {
-                                                ui.add(
-                                                    egui::Label::new(RichText::new(tr_ctx(current(), id, entry.app.tagline)).color(t.muted))
-                                                        .truncate(),
+                                            if let Primary::Update(version) = &action {
+                                                let update = fmt(tl!("Update to {v}"), &[("v", version)]);
+                                                let text = fitted(ui, &update, &[tl!("Update")], update_w);
+                                                let response = widgets::sized_button(
+                                                    ui,
+                                                    text,
+                                                    &update,
+                                                    Kind::TableUpdate,
+                                                    vec2(update_w, crate::density::table_control_h(ui)),
                                                 );
-                                            });
-                                        }
-                                        if show_publisher {
-                                            row.col(|ui| {
-                                                ui.label(fmt(tl!("by {name}"), &[("name", entry.app.publisher)]));
-                                            });
-                                        }
-                                        row.col(|ui| {
-                                            // An app not installed shows its download size here.
-                                            if status.is_installed() {
-                                                self.table_version_cell(ui, &entry, &status, &t);
-                                            } else if let Some((size, tip)) = self.card_size(&entry, &status) {
-                                                ui.small(size).on_hover_text(tip);
+                                                if self.size_hint(response, &entry).clicked() {
+                                                    self.install_app(id);
+                                                }
+                                            } else {
+                                                let button_width = match action {
+                                                    Primary::Unavailable(label) => widgets::button_width(ui, label, open_w),
+                                                    _ => open_w,
+                                                };
+                                                ui.add_space((update_w + 8.0 + open_w - button_width).max(0.0));
                                             }
-                                        });
-                                        row.col(|ui| {
-                                            ui.spacing_mut().item_spacing.x = 8.0;
-                                            if regular {
-                                                if marks && self.settings.is_pinned(id) {
-                                                    self.order_mark_slot(ui, id, entry.app.name);
-                                                } else {
-                                                    ui.add_space(grip_slot);
-                                                }
-                                                if let Primary::Update(version) = &action {
-                                                    let update = fmt(tl!("Update to {v}"), &[("v", version)]);
-                                                    let text = fitted(ui, &update, &[tl!("Update")], update_w);
-                                                    let response = widgets::sized_button(
-                                                        ui,
-                                                        text,
-                                                        &update,
-                                                        Kind::TableUpdate,
-                                                        vec2(update_w, theme::TABLE_CONTROL_H),
-                                                    );
-                                                    if self.size_hint(response, &entry).clicked() {
-                                                        self.install_app(id);
-                                                    }
-                                                } else {
-                                                    let button_width = match action {
-                                                        Primary::Unavailable(label) => widgets::button_width(ui, label, open_w),
-                                                        _ => open_w,
-                                                    };
-                                                    ui.add_space((update_w + 8.0 + open_w - button_width).max(0.0));
-                                                }
-                                                if let Primary::Unavailable(label) = action {
-                                                    ui.add_enabled_ui(false, |ui| {
-                                                        widgets::sized_button(
-                                                            ui,
-                                                            label,
-                                                            label,
-                                                            Kind::TableAction,
-                                                            vec2(open_w, theme::TABLE_CONTROL_H),
-                                                        )
-                                                    });
-                                                } else {
-                                                    let install = matches!(action, Primary::Install);
-                                                    let label = if install { tl!("Install") } else { tl!("Open") };
-                                                    let open_hint =
-                                                        matches!(action, Primary::Update(_)).then(|| open_labels(&entry, &status)).flatten();
-                                                    let full = open_hint.as_ref().map_or(label, |(_, hint)| hint.as_str());
-                                                    let button = widgets::sized_button(
+                                            if let Primary::Unavailable(label) = action {
+                                                ui.add_enabled_ui(false, |ui| {
+                                                    widgets::sized_button(
                                                         ui,
                                                         label,
-                                                        full,
+                                                        label,
                                                         Kind::TableAction,
-                                                        vec2(open_w, theme::TABLE_CONTROL_H),
-                                                    );
-                                                    let button = if open_hint.is_some() { button.on_hover_text(full) } else { button };
-                                                    if install {
-                                                        if self.size_hint(button, &entry).clicked() {
-                                                            self.install_app(id);
-                                                        }
-                                                    } else if button.clicked() {
-                                                        self.launch_app(id);
-                                                    }
-                                                }
-                                                if self.settings.hidden.contains(id) {
-                                                    ui.add_space(pin_slot);
-                                                } else {
-                                                    self.pin_toggle_button(ui, &entry);
-                                                }
-                                                self.menu_sized(ui, &entry, &status, true, true, theme::TABLE_CONTROL_H);
+                                                        vec2(open_w, crate::density::table_control_h(ui)),
+                                                    )
+                                                });
                                             } else {
-                                                self.actions_in(ui, &entry, &status, ui.available_width(), Place::Row);
+                                                let install = matches!(action, Primary::Install);
+                                                let label = if install { tl!("Install") } else { tl!("Open") };
+                                                let open_hint = matches!(action, Primary::Update(_)).then(|| open_labels(&entry, &status)).flatten();
+                                                let full = open_hint.as_ref().map_or(label, |(_, hint)| hint.as_str());
+                                                let button = widgets::sized_button(
+                                                    ui,
+                                                    label,
+                                                    full,
+                                                    Kind::TableAction,
+                                                    vec2(open_w, crate::density::table_control_h(ui)),
+                                                );
+                                                let button = if open_hint.is_some() { button.on_hover_text(full) } else { button };
+                                                if install {
+                                                    if self.size_hint(button, &entry).clicked() {
+                                                        self.install_app(id);
+                                                    }
+                                                } else if button.clicked() {
+                                                    self.launch_app(id);
+                                                }
                                             }
-                                        });
+                                            if self.settings.hidden.contains(id) {
+                                                ui.add_space(pin_slot);
+                                            } else {
+                                                self.pin_toggle_button(ui, &entry);
+                                            }
+                                            self.menu_sized(ui, &entry, &status, true, true, crate::density::table_control_h(ui));
+                                        } else {
+                                            self.actions_in(ui, &entry, &status, ui.available_width(), Place::Row);
+                                        }
                                     });
-                                }
-                            });
-                        // Draw in the table's parent so the first cell cannot clip the rules.
-                        let rule = |bottom: f32, color| {
-                            ui.painter().rect_filled(Rect::from_min_max(egui::pos2(left, bottom - 1.0), egui::pos2(right, bottom)), 0.0, color);
-                        };
-                        rule(head.bottom(), t.table_outline);
-                        for (index, id) in group.into_iter().enumerate() {
-                            let bottom = head.bottom() + (index + 1) as f32 * row_height;
-                            if index + 1 < rows {
-                                rule(bottom, t.table_divider);
+                                });
                             }
-                            if let Some(entry) = self.entry(id) {
-                                let rect = Rect::from_min_max(egui::pos2(left, bottom - row_height), egui::pos2(right, bottom));
-                                Self::transfer_edge(ui.painter(), rect, entry, &t);
-                            }
+                        });
+                    // Drawn in the table's parent so the first cell cannot clip the rules.
+                    for (index, id) in group.into_iter().enumerate() {
+                        let bottom = head.bottom() + (index + 1) as f32 * row_height;
+                        if index + 1 < rows {
+                            crate::table::rule(ui, left..=right, bottom);
                         }
-                    },
-                )
+                        if let Some(entry) = self.entry(id) {
+                            let rect = Rect::from_min_max(egui::pos2(left, bottom - row_height), egui::pos2(right, bottom));
+                            Self::transfer_edge(ui.painter(), rect, entry, &t);
+                        }
+                    }
+                })
             });
             ui.add_space(7.0);
         }
@@ -1795,7 +1771,7 @@ impl LauncherUi {
             width -= crate::card_order::MARK_SLOT_W + gap;
         }
         let squares = 1.0 + if show_pin { 1.0 } else { 0.0 };
-        let main_w = (width - squares * (theme::CONTROL_H + gap)).max(120.0);
+        let main_w = (width - squares * (crate::density::control_h(ui) + gap)).max(120.0);
         if entry.job.is_some() {
             self.job_actions(ui, entry, &id, main_w, width);
             return;
@@ -1929,7 +1905,7 @@ impl LauncherUi {
         let gap = ui.spacing().item_spacing.x;
         let Some(phase) = entry.job else { return };
         // Two square buttons (pause, cancel) beside the bar while downloading.
-        let bar_w = (width - 2.0 * (theme::CONTROL_H + gap) - 4.0).max(100.0);
+        let bar_w = (width - 2.0 * (crate::density::control_h(ui) + gap) - 4.0).max(100.0);
         let short = bar_w < 200.0;
         let amount = |done: u64, total: u64| {
             if total > 0 {
@@ -1963,18 +1939,22 @@ impl LauncherUi {
             JobPhase::Waiting => (None, tl!("Waiting for another app…").into(), rgb(entry.app.color)),
             JobPhase::Installing => (None, tl!("Installing…").into(), rgb(entry.app.color)),
             JobPhase::Removing => (None, tl!("Removing…").into(), rgb(entry.app.color)),
+            JobPhase::Moving => (None, tl!("Moving…").into(), rgb(entry.app.color)),
         };
         let downloading = matches!(phase, JobPhase::Downloading { .. } | JobPhase::Reconnecting { .. });
         // A job waiting for its download or for the installer hasn't started it yet, so it can
         // still be called off.
         let waiting = matches!(phase, JobPhase::Queued | JobPhase::Waiting);
+        // A move can be called off while it copies; the backend ignores it once the app has
+        // been switched to the new folder. It cannot be paused.
+        let moving = matches!(phase, JobPhase::Moving);
         // Waiting has one square button beside the bar, like the menu otherwise.
         widgets::progress(ui, fraction, &caption, color, if downloading { bar_w } else { main_w });
         if downloading && widgets::glyph_button(ui, widgets::Glyph::Pause, tl!("Pause download")).clicked() {
             self.act_command(Command::Pause { app: id.to_string() });
         }
-        if (downloading || waiting)
-            && widgets::glyph_button(ui, widgets::Glyph::Close, if waiting { tl!("Cancel") } else { tl!("Cancel download") }).clicked()
+        if (downloading || waiting || moving)
+            && widgets::glyph_button(ui, widgets::Glyph::Close, if downloading { tl!("Cancel download") } else { tl!("Cancel") }).clicked()
         {
             self.act_command(Command::Cancel { app: id.to_string() });
         }
@@ -1995,7 +1975,7 @@ impl LauncherUi {
         // was already drawn and subtracted by `actions_in`; do not reserve or draw it again.
         let show_pin = !self.settings.hidden.contains(entry.app.id);
         let squares = 2.0 + if show_pin { 1.0 } else { 0.0 };
-        let resume_w = (width - squares * (theme::CONTROL_H + gap)).max(90.0);
+        let resume_w = (width - squares * (crate::density::control_h(ui) + gap)).max(90.0);
         // Narrow (the table): just tl!("Resume"); the tooltip says how far it got.
         let label = match resume_w {
             _ if entry.interrupted => tl!("Retry").to_owned(),
@@ -2170,7 +2150,7 @@ impl LauncherUi {
     /// `links` adds the website/repository/releases rows, which the details drawer omits because it
     /// shows them as buttons.
     fn menu(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, links: bool, allow_reorder: bool) {
-        self.menu_sized(ui, entry, status, links, allow_reorder, theme::CONTROL_H);
+        self.menu_sized(ui, entry, status, links, allow_reorder, crate::density::control_h(ui));
     }
 
     fn menu_sized(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, links: bool, allow_reorder: bool, size: f32) {

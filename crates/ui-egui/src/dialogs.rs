@@ -42,7 +42,7 @@ impl LauncherUi {
         let modal = crate::sheet::modal(egui::Id::unique("dialog").with(dialog.key())).frame(if large {
             crate::sheet::frame(&t)
         } else {
-            egui::Frame::new().fill(t.bg).stroke(egui::Stroke::new(1.0, t.line_strong)).shadow(theme::shadow(&t)).inner_margin(theme::PAD as i8)
+            crate::sheet::frame(&t).inner_margin(theme::PAD as i8)
         });
         let mut close = false;
         let response = match &mut dialog {
@@ -83,9 +83,7 @@ impl LauncherUi {
         let now = self.backend.now();
         let Some(alert) = self.alerts.iter().find(|a| a.current(now) && !self.settings.dismissed_notices.contains(&a.id)).cloned() else { return };
         let t = Tokens::get(ctx);
-        let modal = crate::sheet::modal(egui::Id::unique("feed_alert").with(&alert.id)).frame(
-            egui::Frame::new().fill(t.bg).stroke(egui::Stroke::new(1.0, t.line_strong)).shadow(theme::shadow(&t)).inner_margin(theme::PAD as i8),
-        );
+        let modal = crate::sheet::modal(egui::Id::unique("feed_alert").with(&alert.id)).frame(crate::sheet::frame(&t).inner_margin(theme::PAD as i8));
         let mut ok = false;
         modal.show(ctx, |ui| {
             ui.set_width(440.0f32.min(ctx.content_rect().width() - 80.0));
@@ -145,7 +143,7 @@ impl LauncherUi {
         ui.set_max_height(size.y);
         let date = release.published_at.map(|d| fmt(tl!("Released {date}"), &[("date", &crate::views::date_text(d))])).unwrap_or_default();
         let hero_h = crate::sheet::hero(ui, crate::icons::app(id), &format!("{} {}", entry.app.name, release.version_label()), &date, |_| {});
-        let footer_h = theme::CONTROL_H + 32.0;
+        let footer_h = crate::density::control_h(ui) + 32.0;
         let body_h = (size.y - hero_h - footer_h - 2.0).max(0.0);
         let saved = crate::sheet::accent_scroll(ui, &t, t.accent);
         egui::ScrollArea::vertical().id_salt("notes-body").max_height(body_h).auto_shrink([false, true]).show(ui, |ui| {
@@ -403,7 +401,7 @@ impl LauncherUi {
     /// means the default, which its hint shows.
     pub(crate) fn folder_field(ui: &mut egui::Ui, folder: &mut String, default: Option<&str>, host: &mut dyn Host) {
         let t = Tokens::get(ui.ctx());
-        let height = theme::CONTROL_H.max(ui.spacing().interact_size.y);
+        let height = crate::density::control_h(ui).max(ui.spacing().interact_size.y);
         let browse = widgets::button_width(ui, tl!("Browse…"), 100.0);
         // Too narrow for both side by side (a small window at a high zoom): Browse goes under the field.
         let joined = ui.available_width() - browse >= MIN_FOLDER_WELL;
