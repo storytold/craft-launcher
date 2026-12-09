@@ -47,8 +47,11 @@ pub struct ListingDetails {
     pub icon_url: Option<String>,
     /// craft.ing's id for the project, which its featured list names.
     pub public_id: Option<String>,
-    /// The listing's cover as craft.ing's featured list names it ([`CatalogPage::apply_featured`]);
-    /// only [`Listing::cover_url`] turns it into an address the launcher fetches.
+    /// The listing's cover (the wide picture on craft.ing's cards), under the name craft.ing gives
+    /// it, `thumbnail_url`. Its featured list names one ([`CatalogPage::apply_featured`]); the
+    /// catalog is read for one too, so a cover shows when the catalog names it. Only
+    /// [`Listing::cover_url`] turns it into an address the launcher fetches.
+    #[serde(alias = "thumbnail_url")]
     pub cover_url: Option<String>,
     /// craft.ing checked this publisher and vouches for it, though it is not ArtCraft's own.
     pub vetted_partner: Option<bool>,
@@ -117,16 +120,19 @@ struct FeaturedProject {
 }
 
 impl CatalogPage {
-    /// Marks the listings craft.ing features and gives each the cover its featured list names.
-    /// The catalog itself carries no cover. Applying the list again changes nothing more, so it
-    /// can be applied each time listings are added.
+    /// Marks the listings craft.ing features and gives each the cover its featured list names,
+    /// when that is one the launcher may fetch; otherwise the listing keeps the cover it has.
+    /// Applying the list again changes nothing more, so it can be applied each time listings are
+    /// added.
     pub fn apply_featured(&mut self, featured: &Featured) {
         for entry in &featured.items {
             if let Some(listing) =
                 self.items.iter_mut().find(|listing| listing.details.public_id.as_deref() == Some(entry.project.public_id.as_str()))
             {
                 listing.details.featured = true;
-                listing.details.cover_url.clone_from(&entry.thumbnail_url);
+                if entry.thumbnail_url.as_deref().is_some_and(|named| hosted_picture(named, true).is_some()) {
+                    listing.details.cover_url.clone_from(&entry.thumbnail_url);
+                }
             }
         }
     }
@@ -245,16 +251,34 @@ mod tests {
     }
 
     #[test]
+    fn a_catalog_that_names_a_cover_gives_the_listing_one() {
+        let listing: Listing = serde_json::from_str(
+            r#"{"name":"a","summary":"","namespace":{"handle":"studio","display_name":""},"path_slug":"a",
+                "thumbnail_url":"/api/v1/project-images/image_1"}"#,
+        )
+        .unwrap();
+        assert_eq!(listing.cover_url().as_deref(), Some("https://craft.ing/api/v1/project-images/image_1"));
+        // What the launcher saves is read back the same.
+        let saved: Listing = serde_json::from_str(&serde_json::to_string(&listing).unwrap()).unwrap();
+        assert_eq!(saved.cover_url(), listing.cover_url());
+    }
+
+    #[test]
     fn featured_listings_get_their_cover_from_the_featured_list() {
-        let listing = |id: &str| {
-            format!(r#"{{"name":"{id}","summary":"","namespace":{{"handle":"studio","display_name":""}},"path_slug":"{id}","public_id":"{id}"}}"#)
+        let listing = |id: &str, more: &str| {
+            format!(
+                r#"{{"name":"{id}","summary":"","namespace":{{"handle":"studio","display_name":""}},"path_slug":"{id}","public_id":"{id}"{more}}}"#
+            )
         };
-        let mut page: CatalogPage =
-            serde_json::from_str(&format!(r#"{{"items":[{},{}],"next_offset":null,"total":2}}"#, listing("a"), listing("b"))).unwrap();
+        let own = r#","thumbnail_url":"/api/v1/project-images/own""#;
+        let listings = [listing("a", ""), listing("b", ""), listing("c", own), listing("d", own)];
+        let mut page: CatalogPage = serde_json::from_str(&format!(r#"{{"items":[{}],"next_offset":null,"total":4}}"#, listings.join(","))).unwrap();
         assert!(Featured::parse(b"not JSON").is_none(), "an unreadable list is no list");
         let featured = Featured::parse(
             br#"{"items":[{"thumbnail_url":"/api/v1/project-images/image_1","project":{"public_id":"a"}},
                 {"thumbnail_url":"https://example.org/cover.png","project":{"public_id":"b"}},
+                {"thumbnail_url":null,"project":{"public_id":"c"}},
+                {"thumbnail_url":"https://example.org/cover.png","project":{"public_id":"d"}},
                 {"thumbnail_url":null,"project":{"public_id":"not listed"}}]}"#,
         )
         .unwrap();
@@ -262,6 +286,10 @@ mod tests {
         assert!(page.items[0].details.featured && page.items[1].details.featured);
         assert_eq!(page.items[0].cover_url().as_deref(), Some("https://craft.ing/api/v1/project-images/image_1"));
         assert_eq!(page.items[1].cover_url(), None, "a cover on another host is not fetched");
+        for kept in &page.items[2..] {
+            assert!(kept.details.featured);
+            assert_eq!(kept.cover_url().as_deref(), Some("https://craft.ing/api/v1/project-images/own"), "a listing keeps its own cover");
+        }
         page.items[0].details.icon_url = Some("/api/v1/project-images/image_1".into());
         assert_eq!(page.items[0].thumbnail_url(), None, "only a cover may be a project image");
     }

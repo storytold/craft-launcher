@@ -21,6 +21,9 @@ impl Backend for NoBackend {
     }
 }
 
+mod market;
+mod view;
+
 pub(super) fn listing(name: &str, slug: &str) -> Listing {
     Listing {
         details: Default::default(),
@@ -334,7 +337,8 @@ fn a_covered_card_shows_the_listings_trust() {
         .build_ui_state(page, extensions);
     harness.run_steps(3);
     harness.get_by_label("By Studio (Partner)");
-    assert_eq!(harness.query_all_by_label("Partner").count(), 1);
+    // The lead has a card in its rail too, so two cards carry the partner's badge.
+    assert_eq!(harness.query_all_by_label("Partner").count(), 2);
     assert_eq!(harness.query_all_by_label("Official").count(), 1);
     assert!(harness.query_by_label("Community").is_none(), "a community listing has no badge");
 }
@@ -356,12 +360,11 @@ fn list_rows_open_the_listings_details_at_every_width() {
     }
 }
 
-/// In the wide grid a featured listing leads the page and a theme has a shelf of its own. A
-/// chosen order overrides both: the listings are one grid in that order.
+/// The wide page with nothing chosen is the storefront, in the catalog's order. A chosen order
+/// replaces it: the listings are one grid in that order.
 #[test]
-fn a_chosen_order_is_kept_in_the_grid_over_the_featured_lead_and_the_shelves() {
-    let mut zulu = listing("Zulu", "zulu");
-    zulu.details.featured = true;
+fn a_chosen_order_is_one_grid_in_place_of_the_storefront() {
+    let zulu = listing("Zulu", "zulu");
     let mut alpha = listing("Alpha", "alpha");
     alpha.details.kind = "theme".into();
     let mut extensions = Extensions::default();
@@ -379,7 +382,7 @@ fn a_chosen_order_is_kept_in_the_grid_over_the_featured_lead_and_the_shelves() {
         names.sort_by(|a, b| if (a.0.y - b.0.y).abs() < 60.0 { a.0.x.total_cmp(&b.0.x) } else { a.0.y.total_cmp(&b.0.y) });
         names.map(|(_, name)| name)
     };
-    assert_eq!(order(&harness), ["Zulu", "Mid", "Alpha"], "the catalog's order: the featured lead, then the shelves");
+    assert_eq!(order(&harness), ["Zulu", "Mid", "Alpha"], "the storefront keeps the catalog's order");
     harness.get_by_label("Filters").click();
     harness.run_steps(3);
     harness.get_by_role_and_label(egui::accesskit::Role::Button, "Name (A–Z)").click();
@@ -388,7 +391,7 @@ fn a_chosen_order_is_kept_in_the_grid_over_the_featured_lead_and_the_shelves() {
 }
 
 #[test]
-fn a_type_tile_shows_only_that_kind_of_listing() {
+fn a_type_tab_shows_only_that_kind_of_listing_and_all_brings_the_rest_back() {
     let of_kind = |name: &str, kind: &str| {
         let mut listing = listing(name, name);
         listing.details.kind = kind.into();
@@ -403,14 +406,13 @@ fn a_type_tile_shows_only_that_kind_of_listing() {
         .allow_missing_glyphs()
         .build_ui_state(page, extensions);
     harness.run_steps(3);
-    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Theme").click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Themes 1").click();
     harness.run_steps(3);
     assert_eq!(harness.state().kind, "theme");
     assert!(harness.query_by_label("Dusk").is_some() && harness.query_by_label("Ink Brush").is_none(), "only the theme is listed");
-    assert!(
-        harness.query_by_role_and_label(egui::accesskit::Role::Button, "Plugin").is_none(),
-        "with a filter set the tiles give way to the results"
-    );
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "All 3").click();
+    harness.run_steps(3);
+    assert!(harness.state().kind.is_empty() && harness.query_all_by_label("Ink Brush").count() > 0, "All lists every kind again");
 }
 
 #[test]

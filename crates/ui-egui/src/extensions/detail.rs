@@ -91,6 +91,11 @@ impl Extensions {
     fn detail_body(ui: &mut Ui, item: &Listing, t: &Tokens) {
         egui::Frame::new().inner_margin(egui::Margin::same(theme::PAD as i8)).show(ui, |ui| {
             ui.set_width(ui.available_width());
+            // The header shows a long name cut short; here it is whole.
+            if parts::title(item) != item.name {
+                ui.add(egui::Label::new(egui::RichText::new(&item.name).strong().color(t.ink_strong)).wrap());
+                ui.add_space(14.0);
+            }
             if !item.summary.is_empty() {
                 ui.add(egui::Label::new(egui::RichText::new(&item.summary).color(t.ink)).wrap());
                 ui.add_space(14.0);
@@ -144,8 +149,10 @@ impl Extensions {
             let size = crate::sheet::size(ui.ctx(), egui::vec2(560.0, f32::INFINITY));
             ui.set_width(size.x);
             ui.set_max_height(size.y);
-            let hero_h =
-                crate::sheet::hero(ui, thumbs.picture(ui.ctx(), item), &item.name, &parts::eyebrow(item), |ui| parts::trust_badge(ui, item, &t));
+            // The header does not scroll, so it takes the name on one line and no longer than a
+            // header's; the body has the whole of a name that was cut.
+            let title = parts::title(item);
+            let hero_h = crate::sheet::hero(ui, thumbs.picture(ui.ctx(), item), &title, &parts::eyebrow(item), |ui| parts::trust_badge(ui, item, &t));
             let footer_h = crate::density::control_h(ui) + 32.0;
             let body_h = (size.y - hero_h - footer_h - 2.0).max(0.0);
             let saved = crate::sheet::accent_scroll(ui, &t, t.accent);
