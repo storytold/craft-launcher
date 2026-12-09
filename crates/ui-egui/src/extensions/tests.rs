@@ -280,6 +280,65 @@ fn a_card_opens_the_listings_details_and_done_closes_them() {
     assert!(harness.state().detail.is_none() && harness.query_by_label("Studio · Community").is_none());
 }
 
+/// What craft.ing says about a listing beyond its card reaches the page: the badge of a vetted
+/// partner on the card, and its text, tags and links in the dialog. A link that is not a plain
+/// https address is not offered.
+#[test]
+fn a_vetted_listing_shows_its_badge_and_the_dialog_its_text_tags_and_links() {
+    let mut vetted = listing("Ink Brush", "ink-brush");
+    vetted.summary = "Brushes".into();
+    vetted.details.vetted_partner = Some(true);
+    vetted.details.description = Some("Pressure curves for every brush.".into());
+    vetted.details.tags = vec!["drawing".into()];
+    vetted.details.project_url = Some("https://example.org/ink".into());
+    vetted.details.source_url = Some("http://example.org/ink.git".into());
+    let mut extensions = Extensions::default();
+    extensions.fixture(CatalogPage { items: vec![vetted, listing("Plain", "plain")], next_offset: None, total: Some(2) }, Vec::new());
+    let mut harness = egui_kittest::Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(400.0, 900.0))
+        .allow_missing_glyphs()
+        .build_ui_state(page, extensions);
+    harness.run_steps(3);
+    assert_eq!(harness.query_all_by_label("Partner").count(), 1, "only the vetted listing's card carries the badge");
+    assert!(harness.query_by_label("Pressure curves for every brush.").is_none(), "the longer text shows only in the dialog");
+    harness.get_by_label("View details · Ink Brush").click();
+    harness.run_steps(3);
+    harness.get_by_label("Studio · Partner");
+    harness.get_by_label("Pressure curves for every brush.");
+    harness.get_by_label("drawing");
+    harness.get_by_label("Website");
+    assert!(harness.query_by_label("Source code").is_none(), "a link that is not https is left out");
+}
+
+/// A featured listing under its cover says who stands behind it, as an ordinary card does, and
+/// the listing that leads the page names a partner as a partner, not as a community publisher.
+#[test]
+fn a_covered_card_shows_the_listings_trust() {
+    let covered = |name: &str| {
+        let mut listing = listing(name, name);
+        listing.details.featured = true;
+        listing.details.cover_url = Some(format!("/craft-apps/{name}.png"));
+        listing
+    };
+    let (mut lead, mut vetted, mut official, community) = (covered("Lead"), covered("Vetted"), covered("Ours"), covered("Theirs"));
+    lead.details.vetted_partner = Some(true);
+    vetted.details.vetted_partner = Some(true);
+    official.details.official = true;
+    let mut extensions = Extensions::default();
+    extensions.fixture(CatalogPage { items: vec![lead, vetted, official, community], next_offset: None, total: Some(4) }, Vec::new());
+    let mut harness = egui_kittest::Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(1440.0, 900.0))
+        .allow_missing_glyphs()
+        .build_ui_state(page, extensions);
+    harness.run_steps(3);
+    harness.get_by_label("By Studio (Partner)");
+    assert_eq!(harness.query_all_by_label("Partner").count(), 1);
+    assert_eq!(harness.query_all_by_label("Official").count(), 1);
+    assert!(harness.query_by_label("Community").is_none(), "a community listing has no badge");
+}
+
 /// List view offers View details at every width: in the table, and in the rows the table gives
 /// way to in a narrow window, down to the smallest window the launcher supports (720 by 500).
 #[test]

@@ -1144,6 +1144,25 @@ pub(crate) mod tests {
         assert_eq!(*requests.lock().unwrap(), ["https://craft.ing/api/v1/launcher/catalog?limit=24&offset=48"]);
     }
 
+    /// A listing's description, tags, partner mark and links come with the listing. One that has
+    /// none of them, or an empty tag list, is whole as it is: nothing more is asked for.
+    #[test]
+    fn a_catalog_page_is_one_request_whatever_metadata_its_listings_have() {
+        let listing = |id: &str, more: &str| {
+            format!(
+                r#"{{"name":"{id}","summary":"","namespace":{{"handle":"studio","display_name":""}},"path_slug":"{id}","public_id":"{id}"{more}}}"#
+            )
+        };
+        let whole = r#","description":"About a","vetted_partner":true,"tags":["drawing"],"source_url":"https://example.org/a""#;
+        let bridge = format!(r#"{{"items":[{},{},{}],"next_offset":null}}"#, listing("a", whole), listing("b", r#","tags":[]"#), listing("c", ""));
+        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let http = Http::new().unwrap().with_test_transport(requests.clone(), move |_, _| Ok(Some(bridge.clone().into_bytes())));
+        let page = http.extension_catalog(0).unwrap();
+        let read: Vec<_> = page.items.iter().map(|item| (item.path_slug.as_str(), item.description(), item.tags().count())).collect();
+        assert_eq!(read, [("a", Some("About a"), 1), ("b", None, 0), ("c", None, 0)]);
+        assert_eq!(*requests.lock().unwrap(), ["https://craft.ing/api/v1/launcher/catalog?limit=24&offset=0"]);
+    }
+
     #[test]
     fn the_extension_catalog_falls_back_only_when_the_bridge_is_missing() {
         let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
