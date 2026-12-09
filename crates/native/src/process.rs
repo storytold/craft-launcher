@@ -917,7 +917,7 @@ pub fn is_running(path: &Path) -> bool {
     }
 }
 
-fn windows_system_program(relative: &str) -> Result<PathBuf, String> {
+pub(crate) fn windows_system_program(relative: &str) -> Result<PathBuf, String> {
     let root = std::env::var_os("SystemRoot")
         .filter(|root| !root.is_empty())
         .map(PathBuf::from)
