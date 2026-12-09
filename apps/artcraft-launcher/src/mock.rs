@@ -279,6 +279,14 @@ impl Backend for PreviewBackend {
                 }
                 self.events.push(Event::Mcp { agents: self.agents.clone() });
             }
+            Command::McpSetAccess { all, apps } => {
+                self.agents.access.all = all;
+                for app in &mut self.agents.access.apps {
+                    app.allowed = all || apps.contains(&app.id);
+                }
+                self.agents.apps = self.agents.access.apps.iter().filter(|app| app.allowed).count();
+                self.events.push(Event::Mcp { agents: self.agents.clone() });
+            }
             Command::McpSetClient { client, added } if self.agents.enabled => {
                 if let Some(row) = self.agents.clients.iter_mut().find(|row| row.client == client) {
                     row.added = added;
@@ -338,6 +346,14 @@ impl Host for PreviewHost {
     }
     fn reduce_motion(&self) -> bool {
         true
+    }
+    /// Made-up folders, so the design preview shows the Runtime & folders card.
+    fn runtime(&self) -> Option<artcraft_launcher_ui_egui::Runtime> {
+        Some(artcraft_launcher_ui_egui::Runtime {
+            program_folder: r"%LOCALAPPDATA%\Programs\ArtCraft Launcher".into(),
+            logs_folder: r"%LOCALAPPDATA%\ArtCraft Launcher\logs".into(),
+            per_user: Some(true),
+        })
     }
 }
 impl eframe::App for Preview {
@@ -507,6 +523,7 @@ fn run(path: &Path, route: Option<String>, capture: Option<PathBuf>) -> Result<(
         enabled: prefs.ai_agents.enabled,
         gateway_found: true,
         apps: installed_count,
+        access: Default::default(),
         gateway: Some("craft-ai-mcp".into()),
         clients: [
             (McpClient::ClaudeDesktop, "Claude"),
@@ -536,6 +553,7 @@ fn run(path: &Path, route: Option<String>, capture: Option<PathBuf>) -> Result<(
                 details: artcraft_launcher_core::extensions::ListingDetails {
                     kind: item.kind,
                     category: None,
+                    platforms: Vec::new(),
                     official: item.official,
                     featured: item.featured,
                     size_label: item.size_label,
@@ -543,6 +561,10 @@ fn run(path: &Path, route: Option<String>, capture: Option<PathBuf>) -> Result<(
                     version: Some(item.version),
                     rating_average: Some(item.rating),
                     review_count: item.review_count,
+                    icon_url: None,
+                    public_id: None,
+                    cover_url: None,
+                    ..Default::default()
                 },
                 name: item.name,
                 summary: item.tagline,

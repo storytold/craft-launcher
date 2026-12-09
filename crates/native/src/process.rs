@@ -191,30 +191,152 @@ pub fn spawn_detached(mut cmd: Command) -> Result<(), String> {
 /// handoff. A running application is reaped asynchronously, never killed at the
 /// deadline. Do not capture private application output or keep its pipes open.
 pub(crate) fn spawn_observed(cmd: Command) -> Result<(), String> {
-    spawn_observed_for(cmd, Duration::from_secs(1))
+    spawn_observed_for(cmd, STARTUP)
 }
 
-fn spawn_observed_for(mut cmd: Command, startup: Duration) -> Result<(), String> {
+fn spawn_observed_for(cmd: Command, startup: Duration) -> Result<(), String> {
+    match observe_startup(cmd, startup)? {
+        None => Ok(()),
+        Some(status) => Err(format!("The Developer Build exited during startup ({status}).")),
+    }
+}
+
+/// How long a launch watches a new process for an immediate exit.
+const STARTUP: Duration = Duration::from_secs(1);
+
+/// Starts `cmd` and watches it for `startup`. Returns the exit status when it failed in that
+/// time; `None` when it is still running (it is then reaped in the background, never killed) or
+/// exited cleanly, which can be a handoff to an instance that is already running.
+fn observe_startup(mut cmd: Command, startup: Duration) -> Result<Option<std::process::ExitStatus>, String> {
     let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| format!("couldn't start it ({e})"))?;
     let started = Instant::now();
     loop {
         match child.try_wait() {
-            Ok(Some(status)) if status.success() => return Ok(()),
-            Ok(Some(status)) => return Err(format!("The Developer Build exited during startup ({status}).")),
+            Ok(Some(status)) if status.success() => return Ok(None),
+            Ok(Some(status)) => return Ok(Some(status)),
             Ok(None) if started.elapsed() < startup => std::thread::sleep(Duration::from_millis(15)),
             Ok(None) => {
                 std::thread::spawn(move || {
                     let _ = child.wait();
                 });
-                return Ok(());
+                return Ok(None);
             }
             Err(error) => {
                 std::thread::spawn(move || {
                     let _ = child.wait();
                 });
-                return Err(format!("Couldn't observe Developer Build startup ({error})."));
+                return Err(format!("couldn't watch it start ({error})"));
             }
         }
+    }
+}
+
+pub(crate) enum LibraryProbe<'a> {
+    #[cfg(target_os = "linux")]
+    Local(&'a Path),
+    Host(&'a Path),
+}
+
+/// Watches an installed app or its platform launcher. Pass the native executable when known.
+/// An app that fails straight away is reported instead of vanishing: most often the system
+/// lacks a shared library it links, which the dynamic loader prints to the app's (discarded)
+/// error output, so the libraries are found again with `ldd` and named in the error.
+pub(crate) fn spawn_app(cmd: Command, exe: Option<LibraryProbe<'_>>) -> Result<(), String> {
+    match observe_startup(cmd, STARTUP)? {
+        None => Ok(()),
+        Some(status) => {
+            let missing = exe.map(missing_libraries).unwrap_or_default();
+            if missing.is_empty() {
+                Err(format!("it quit as soon as it started ({status})"))
+            } else {
+                Err(missing_libraries_message(&missing, cfg!(target_os = "freebsd")))
+            }
+        }
+    }
+}
+
+/// The shared libraries `exe` links that the system can't find, from `ldd`. Empty when there
+/// are none, or on systems without `ldd`.
+fn missing_libraries(probe: LibraryProbe<'_>) -> Vec<String> {
+    if !cfg!(any(target_os = "linux", target_os = "freebsd")) {
+        return Vec::new();
+    }
+    const LDD: &str = "/usr/bin/ldd";
+    let (mut cmd, exe) = match probe {
+        LibraryProbe::Host(path) if in_sandbox() => {
+            let mut cmd = command("flatpak-spawn");
+            cmd.args(["--host", LDD]);
+            (cmd, path)
+        }
+        #[cfg(target_os = "linux")]
+        LibraryProbe::Local(path) => (command(LDD), path),
+        LibraryProbe::Host(path) => (command(LDD), path),
+    };
+    cmd.arg(exe);
+    match run_command_bounded(cmd, "ldd", Duration::from_secs(5)) {
+        // ldd may exit nonzero when a library is missing; what it printed still says which.
+        Ok(output) => not_found_libraries(&format!("{}\n{}", output.stdout, output.stderr)),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// The libraries `ldd` output lists as `name => not found` (glibc and FreeBSD print the same).
+fn not_found_libraries(ldd_output: &str) -> Vec<String> {
+    let mut libraries: Vec<String> = Vec::new();
+    for line in ldd_output.lines() {
+        if let Some((library, target)) = line.trim().split_once(" => ")
+            && target.trim_start().starts_with("not found")
+            && !libraries.iter().any(|l| l == library)
+        {
+            libraries.push(library.to_string());
+        }
+    }
+    libraries
+}
+
+/// What to tell the user about `missing` libraries, with the `pkg` packages that provide them
+/// on FreeBSD. Other systems name their packages differently, so they get the libraries only.
+fn missing_libraries_message(missing: &[String], freebsd: bool) -> String {
+    let mut message = format!("it needs shared libraries that aren't installed: {}.", missing.join(", "));
+    let mut packages: Vec<&str> = Vec::new();
+    if freebsd {
+        for package in missing.iter().flat_map(|l| freebsd_packages(l)) {
+            if !packages.contains(package) {
+                packages.push(package);
+            }
+        }
+    }
+    if packages.is_empty() {
+        message.push_str(" Install them with your system's package manager.");
+    } else {
+        message.push_str(&format!(" Install them as root with: pkg install {}", packages.join(" ")));
+    }
+    message
+}
+
+/// The FreeBSD packages that provide `library` (a soname such as `libasound.so.2`): the
+/// runtime libraries the Craft Apps link, as the FreeBSD build installs them.
+fn freebsd_packages(library: &str) -> &'static [&'static str] {
+    match library.split(".so").next().unwrap_or(library) {
+        // ALSA on FreeBSD plays through OSS, which alsa-plugins provides; without it the app
+        // starts but has no sound.
+        "libasound" => &["alsa-lib", "alsa-plugins"],
+        "libvulkan" => &["vulkan-loader"],
+        "libxkbcommon" | "libxkbcommon-x11" => &["libxkbcommon"],
+        "libwayland-client" | "libwayland-cursor" | "libwayland-egl" => &["wayland"],
+        "libX11" | "libX11-xcb" => &["libX11"],
+        "libXcursor" => &["libXcursor"],
+        "libXrandr" => &["libXrandr"],
+        "libXi" => &["libXi"],
+        "libxcb" => &["libxcb"],
+        "libEGL" | "libGL" | "libGLESv2" => &["libglvnd"],
+        "libgbm" => &["mesa-libs"],
+        "libgtk-3" | "libgdk-3" => &["gtk3"],
+        "libwebkit2gtk-4.1" | "libjavascriptcoregtk-4.1" => &["webkit2-gtk_41"],
+        "libsoup-3.0" => &["libsoup3"],
+        "libfontconfig" => &["fontconfig"],
+        "libfreetype" => &["freetype2"],
+        _ => &[],
     }
 }
 
@@ -238,6 +360,34 @@ mod observed_startup_tests {
     fn observed_startup_reports_nonzero_exit() {
         let error = spawn_observed_for(exit_command(7), Duration::from_secs(5)).unwrap_err();
         assert!(error.contains("exited during startup") && error.contains('7'), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn installed_app_that_quits_at_startup_is_reported() {
+        // Before, an installed app was started detached, so one the dynamic loader refused
+        // vanished and the launch counted as a success.
+        let error = launch_binary_with_env(Path::new("/bin/sh"), &["-c".into(), "exit 3".into()], &[]).unwrap_err();
+        assert!(error.contains('3'), "{error}");
+    }
+
+    #[test]
+    fn missing_libraries_are_read_from_both_ldd_formats() {
+        let glibc = "\tlinux-vdso.so.1 (0x00007ffd)\n\tlibasound.so.2 => not found\n\tlibm.so.6 => /lib64/libm.so.6 (0x7f)\n";
+        let freebsd = "/usr/local/bin/deckcraft:\n\tlibasound.so.2 => not found (0)\n\tlibvulkan.so.1 => not found (0)\n\tlibc.so.7 => /lib/libc.so.7 (0x8000)\n";
+        let found = not_found_libraries(&format!("{glibc}{freebsd}"));
+        assert!(found.contains(&"libasound.so.2".to_string()) && found.contains(&"libvulkan.so.1".to_string()), "{found:?}");
+        assert!(!found.iter().any(|l| l.starts_with("libm") || l.starts_with("libc") || l.starts_with("linux-vdso")), "{found:?}");
+        assert_eq!(found.iter().filter(|l| *l == "libasound.so.2").count(), 1, "listed once: {found:?}");
+    }
+
+    #[test]
+    fn freebsd_message_names_the_packages_to_install() {
+        let missing = vec!["libasound.so.2".to_string()];
+        let freebsd = missing_libraries_message(&missing, true);
+        assert!(freebsd.contains("libasound.so.2") && freebsd.contains("pkg install") && freebsd.contains("alsa-lib"), "{freebsd}");
+        let other = missing_libraries_message(&missing, false);
+        assert!(other.contains("libasound.so.2") && !other.contains("pkg install"), "{other}");
     }
 
     #[test]
@@ -485,7 +635,7 @@ pub fn launch_binary(exe: &Path, args: &[String]) -> Result<(), String> {
 /// sandbox `flatpak-spawn` does not pass the launcher's environment on, so each one becomes an
 /// `--env=` argument instead.
 pub fn launch_binary_with_env(exe: &Path, args: &[String], env: &[(&str, &std::ffi::OsStr)]) -> Result<(), String> {
-    spawn_detached(binary_command(exe, args, env))
+    spawn_app(binary_command(exe, args, env), Some(LibraryProbe::Host(exe)))
 }
 
 fn binary_command(exe: &Path, args: &[String], env: &[(&str, &std::ffi::OsStr)]) -> Command {
@@ -529,7 +679,7 @@ pub fn open_app(bundle: &Path, args: &[String]) -> Result<(), String> {
     if !args.is_empty() {
         cmd.arg("--args").args(args);
     }
-    spawn_detached(cmd)
+    spawn_app(cmd, None)
 }
 
 /// The system's default opener for `target`: `explorer` on Windows, `open` on macOS, and
