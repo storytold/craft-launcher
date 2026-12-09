@@ -1516,11 +1516,6 @@ impl LauncherUi {
     }
 
     pub(crate) fn extensions_body(&mut self, ui: &mut egui::Ui) {
-        // A listing that is a Craft app borrows that app's screenshot as its cover.
-        for app in self.extensions.app_shots_wanted() {
-            self.request_pictures(app);
-        }
-        self.extensions.hold_app_shots(&self.pictures);
         self.extensions.body(ui, self.backend.as_ref());
     }
 

@@ -1,4 +1,4 @@
-//! The storefront's rails and the covers Craft app listings borrow.
+//! The storefront's rails.
 use super::*;
 
 #[test]
@@ -28,41 +28,4 @@ fn a_rail_shows_one_row_and_its_view_all_filters_by_kind() {
     harness.run_steps(3);
     assert_eq!(harness.state().kind, "plugin");
     assert!(harness.query_by_label("Plugin 8 · View details").is_some() && harness.query_by_label("Alpha").is_none());
-}
-
-#[test]
-fn a_craft_app_listing_without_a_cover_borrows_the_apps_lead_screenshot() {
-    use artcraft_launcher_core::details::AppDetails;
-    let key = AppDetails::by_id("photocraft").and_then(|app| app.shots.first()).map(|shot| shot.key).unwrap_or_default();
-    assert!(!key.is_empty(), "PhotoCraft has a details page with pictures");
-    // A Craft app's listing, as craft.ing marks it.
-    let app = |name: &str, slug: &str| {
-        let mut app = listing(name, slug);
-        (app.details.official, app.details.kind) = (true, "app".into());
-        app
-    };
-    let mut covered = app("VectorCraft", "vectorcraft");
-    covered.details.cover_url = Some("/api/v1/project-images/image_1".into());
-    // Another publisher's theme with the app's slug.
-    let mut namesake = listing("PhotoCraft Dark", "photocraft");
-    namesake.namespace.handle = "other-studio".into();
-    namesake.details.kind = "theme".into();
-    let mut extensions = Extensions::default();
-    let items = vec![app("PhotoCraft", "photocraft"), listing("Ink Brush", "ink-brush"), covered, namesake];
-    extensions.fixture(CatalogPage { items, next_offset: None, total: Some(4) }, Vec::new());
-    assert_eq!(extensions.app_shots_wanted(), ["photocraft"], "only the app whose listing has no cover of its own");
-    assert!(extensions.app_shots_wanted().is_empty(), "an app is asked for once");
-
-    // Whether the listing at `index` has a borrowed cover to draw.
-    let borrows = |extensions: &Extensions, index: usize| {
-        let page = extensions.page.as_ref().and_then(|page| page.as_ref().ok());
-        page.and_then(|page| extensions.thumbs.apps.source(&page.items[index])).is_some()
-    };
-    assert!(!borrows(&extensions, 0), "nothing shows before the picture arrives");
-    let mut pictures = std::collections::HashMap::new();
-    pictures.insert(("photocraft".to_owned(), key.to_owned()), crate::details::Picture::Ready(vec![0xFF, 0xD8].into()));
-    extensions.hold_app_shots(&pictures);
-    assert!(borrows(&extensions, 0));
-    assert!(!borrows(&extensions, 1), "a listing that is no Craft app borrows nothing");
-    assert!(!borrows(&extensions, 3), "nor does another publisher's listing with the app's slug");
 }
