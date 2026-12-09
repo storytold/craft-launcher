@@ -6,12 +6,11 @@ We want people who use screen readers, braille displays, screen magnifiers, voic
 
 ## Supported environments and how accessibility works
 
-The Craft applications draw their own interface in Rust with `egui` and expose accessibility information through **AccessKit**:
+The Rust desktop interfaces of the Craft applications use `egui` and **AccessKit** to expose accessibility information to native assistive technologies. Availability and completeness vary by application and platform; see [This application](#this-application) for exceptions:
 
 - **Windows:** UI Automation (for tools such as NVDA, JAWS, and Narrator)
 - **macOS:** NSAccessibility (VoiceOver)
 - **Linux and FreeBSD:** AT-SPI (Orca)
-- **Web (WebAssembly):** Browser accessibility tree in modern evergreen browsers
 - **Display and motion:** Light and dark themes, along with ongoing work to honour system high-contrast, text-scaling, and reduced-motion settings
 - **Headless and command-line workflows:** Most Craft applications also ship a command-line and automation binary (`<app>-cli`) that can inspect and edit documents from a terminal without using the graphical interface; see [This application](#this-application) below
 
@@ -20,6 +19,8 @@ The Craft applications draw their own interface in Rust with `egui` and expose a
 ## Known limitations and workarounds
 
 Shared framework improvements are tracked in [storytold/craft-libs#437](https://github.com/storytold/craft-libs/issues/437). Current suite-wide gaps include:
+
+- **Web (WebAssembly):** The shared egui/eframe web runner does not currently forward AccessKit updates to the browser accessibility tree. Do not assume screen-reader support in web builds unless the application documents a verified alternative. Where available, try a desktop build or the command-line interface instead.
 
 - **Custom drawn surfaces (canvases, pages, grids, timelines, node graphs, and layer lists):** Some custom-painted views do not yet publish complete `AccessKit` nodes, caret bounds for magnifiers, or editable states (for example, `AccessKit`'s Windows adapter reporting `Document` nodes as read-only, which can prevent typing echo in screen readers). *Workaround:* Use structured inspector panels where available, or run headless commands through `<app>-cli` when a task does not need direct canvas interaction.
 - **Focus in menus, toolbars, and dialogs:** Some popups, menus, or keyboard access-key overlays may leave focus in the underlying document or not yet restore focus cleanly when dismissed. *Workaround:* Press `Escape` to close open popups, `Alt` or `F10` for menu/toolbar navigation, and `F6` to move between major regions where supported.
@@ -42,14 +43,14 @@ If you run into an accessibility barrier, please open an issue using the link in
 ## How we respond
 
 - **Triage and labels:** Maintainers and triagers label barrier reports with `accessibility` and set priority during triage based on impact—barriers that block a core workflow are treated as high-priority bugs, and barriers that risk losing work are critical.
-- **Assistive-technology verification (`needs screen reader test`):** Pull requests that fix a reported assistive-technology barrier or add custom accessibility-tree or focus behaviour are labelled `needs screen reader test` so someone using assistive technology can verify a build and share what they observed; if the barrier remains, we reopen the issue.
+- **Assistive-technology verification (`needs screen reader test`):** Pull requests that fix a reported assistive-technology barrier or add custom accessibility-tree or focus behaviour with a risk that only a person can judge are labelled `needs screen reader test` so someone using assistive technology can verify a build and share what they observed. The label does not block merging on normal tests and review; if the barrier remains, we reopen the issue.
 
 ## Note for contributors and coding agents
 
 `ACCESSIBILITY.md` is a user-facing overview, **not** an extra rule set or audit checklist for coding agents:
 
 - **Follow `AGENTS.md` and [`standards/accessibility.md`](https://github.com/storytold/craft-contrib/blob/main/standards/accessibility.md) for engineering work,** and keep every pull request scoped strictly to its issue. Do not widen an unrelated change to audit or rework surrounding UI.
-- **Design for the actual user need—do not overbuild or apply naive readings of standards.** Accessibility guidelines exist to support real workflows and give flexible ways to meet them. Understand what a criterion genuinely requires in context before changing UI: for example, a button whose label or icon is legible and whose focus or selection ring already has clear contrast does **not** need its resting fill or border restyled to hit a 3:1 ratio, and inherently spatial or freehand tools should not have artificial keyboard grids bolted onto them.
+- **Design for the actual user need—do not overbuild or apply naive readings of standards.** Accessibility guidelines exist to support real workflows and give flexible ways to meet them. Understand what a criterion genuinely requires in context before changing UI: for example, a button whose label or icon is legible and whose focus or selection ring already has clear contrast does **not** need its resting fill or border restyled to hit a 3:1 ratio, and freehand drawing does not need an artificial keyboard grid. Other pointer-heavy actions still need appropriate non-dragging alternatives as described in the engineering standard.
 - **Preserve visual design and shared primitives.** Use shared theme tokens and shared widgets from `storytold/craft-libs` instead of inventing one-off styling, contrast overrides, focus shims, or live-region scaffolding inside an application.
 - **Be candid in pull requests.** Automated accessibility-tree checks never prove a change works with a real screen reader; describe only what was actually verified.
 
