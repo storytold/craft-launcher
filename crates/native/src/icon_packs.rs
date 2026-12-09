@@ -311,7 +311,7 @@ impl From<&str> for ImportFailure {
 
 /// Writes the masters into `folder` and returns the way back. A failure undoes itself first.
 fn store(folder: &Path, masters: &[(&String, Vec<u8>)], fresh: bool) -> Result<Undo, ImportFailure> {
-    let mut before: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
+    let mut backups: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
     if !fresh {
         for (app, _) in masters {
             let path = folder.join(format!("{app}.png"));
@@ -326,14 +326,18 @@ fn store(folder: &Path, masters: &[(&String, Vec<u8>)], fresh: bool) -> Result<U
                     Err(e) => return Err(format!("{name}: can't read the stored file ({e})").into()),
                 },
             };
-            before.push((path, old));
+            backups.push((path, old));
         }
     }
-    let undo = Undo { folder: folder.to_path_buf(), fresh, before };
+    // Only a file that was written needs putting back: one whose write failed is as it was.
+    let mut undo = Undo { folder: folder.to_path_buf(), fresh, before: Vec::new() };
+    let mut backups = backups.into_iter();
     for (app, png) in masters {
+        let backup = backups.next();
         if let Err(e) = write_atomic(&folder.join(format!("{app}.png")), png) {
             return Err(undo.fail(e));
         }
+        undo.before.extend(backup);
     }
     Ok(undo)
 }
@@ -800,6 +804,46 @@ mod tests {
         assert!(failure.why.contains("can't read the stored file"), "{}", failure.why);
         assert!(!failure.disk_changed, "{}", failure.why);
         assert!(stored.is_dir());
+    }
+
+    /// An undo handles only the files that were written. A file whose write failed is as it was,
+    /// so restoring it would fail again and report a restore that never was needed. A read-only
+    /// file refuses its replacement on Windows; a read-only folder refuses every write on Unix
+    /// (a superuser writes anyway, so the test ends early there).
+    #[test]
+    fn a_failed_write_is_not_reported_as_a_failed_restore() {
+        let (src, root) = fixture();
+        let both = vec![
+            ("photocraft".to_string(), file(src.path(), "p.png", &test_png(256, 256, PINK))),
+            ("vectorcraft".to_string(), file(src.path(), "v.png", &test_png(256, 256, PINK))),
+        ];
+        let id = import(root.path(), None, "Neon", &both).unwrap();
+        let folder = root.path().join("neon");
+        let stored = folder.join("vectorcraft.png");
+        let before = std::fs::read(&stored).unwrap();
+        let lock = |on: bool| {
+            #[cfg(windows)]
+            let target = &stored;
+            #[cfg(not(windows))]
+            let target = &folder;
+            let mut permissions = std::fs::metadata(target).unwrap().permissions();
+            #[cfg(unix)]
+            std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, if on { 0o555 } else { 0o755 });
+            #[cfg(not(unix))]
+            permissions.set_readonly(on);
+            std::fs::set_permissions(target, permissions).unwrap();
+        };
+        lock(true);
+        let edit = vec![
+            ("photocraft".to_string(), file(src.path(), "p2.png", &test_png(256, 256, [1, 2, 3]))),
+            ("vectorcraft".to_string(), file(src.path(), "v2.png", &test_png(256, 256, [4, 5, 6]))),
+        ];
+        let result = import(root.path(), Some(&id), "Neon", &edit);
+        lock(false);
+        let Err(failure) = result else { return };
+        assert!(!failure.why.contains("couldn't restore"), "{}", failure.why);
+        assert!(!failure.disk_changed, "{}", failure.why);
+        assert_eq!(std::fs::read(&stored).unwrap(), before);
     }
 
     /// A stored picture that is a link is refused: an edit would back up the link target's bytes
