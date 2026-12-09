@@ -69,17 +69,18 @@ fn main() -> ExitCode {
     }
     // `std::env::args` panics on an argument that is not UTF-8, and the launcher is started with
     // whatever the desktop hands it: a login entry, a file manager, a terminal in a Latin-1
-    // locale. It only ever looks for the flags and commands below, so an argument it cannot read is one it
-    // would have ignored anyway — and a start-up that dies with "internal error: panicked at
+    // locale. Such an argument is kept, lossily converted, rather than dropped: the `agents`
+    // commands are read by position, so dropping `[<Latin-1 name>, agents, off]`'s first word
+    // would run `agents off`. A converted argument holds U+FFFD, so it never matches a flag or
+    // command — and a start-up that dies with "internal error: panicked at
     // library/std/src/env.rs" instead is the worst of both.
     let args: Vec<String> = std::env::args_os()
         .skip(1)
-        .filter_map(|a| match a.into_string() {
-            Ok(a) => Some(a),
-            Err(bad) => {
-                log::warn!("ignoring an argument that is not valid UTF-8: {}", bad.to_string_lossy());
-                None
-            }
+        .map(|a| {
+            a.into_string().unwrap_or_else(|bad| {
+                log::warn!("an argument is not valid UTF-8: {}", bad.to_string_lossy());
+                bad.to_string_lossy().into_owned()
+            })
         })
         .collect();
     if args.iter().any(|a| a == "--version" || a == "-V") {

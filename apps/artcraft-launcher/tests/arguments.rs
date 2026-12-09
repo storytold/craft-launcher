@@ -99,7 +99,7 @@ mod agents {
             self.path().join("mcp")
         }
 
-        fn run_with_gateway(&self, gateway: &str, args: &[&str]) -> (Option<i32>, String, String) {
+        fn run_with_gateway<S: AsRef<std::ffi::OsStr> + std::fmt::Debug>(&self, gateway: &str, args: &[S]) -> (Option<i32>, String, String) {
             let out = super::launcher()
                 .args(args)
                 .env("HOME", self.path())
@@ -114,7 +114,7 @@ mod agents {
             (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
         }
 
-        fn run(&self, args: &[&str]) -> (Option<i32>, String, String) {
+        fn run<S: AsRef<std::ffi::OsStr> + std::fmt::Debug>(&self, args: &[S]) -> (Option<i32>, String, String) {
             self.run_with_gateway("craft-ai-mcp", args)
         }
 
@@ -196,5 +196,18 @@ mod agents {
         let (code, _, err) = home.run(&["agents", "add", "cursor"]);
         assert_eq!(code, Some(1), "Cursor is not installed in this home: {err}");
         assert!(!home.path().join(".cursor").exists());
+    }
+
+    /// An argument that is not UTF-8 keeps its place (CodeRabbit on #1905): the `agents` words
+    /// are read by position, and dropping it turned `agents on <it>` into `agents on`.
+    #[test]
+    fn an_argument_that_is_not_utf8_is_not_dropped_from_an_agents_command() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let home = Home::new();
+        let (code, _, err) = home.run(&[OsStr::new("agents"), OsStr::new("on"), OsStr::from_bytes(b"caf\xe9")]);
+        assert_eq!(code, Some(2), "an unknown command, not `agents on`: {err}");
+        assert_eq!(home.status()["enabled"], false);
     }
 }
