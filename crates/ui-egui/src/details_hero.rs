@@ -198,7 +198,7 @@ impl LauncherUi {
 }
 
 /// A square header-style button with a chevron: previous (`left`) or next app. True when clicked.
-fn step_button(ui: &mut Ui, left: bool, tip: &str, t: &Tokens) -> bool {
+pub(crate) fn step_button(ui: &mut Ui, left: bool, tip: &str, t: &Tokens) -> bool {
     let (rect, resp) = ui.allocate_exact_size(vec2(crate::density::control_h(ui), crate::density::control_h(ui)), Sense::click());
     let (fill, ink) = if resp.hovered() { (t.invert_bg, t.invert_fg) } else { (Color32::TRANSPARENT, t.muted) };
     let painter = ui.painter();

@@ -1,5 +1,5 @@
-//! The drawn pieces of the Extensions page: the Filters popover's rows, the list view's table, the
-//! featured panel and the listing card. They only read a listing; the one action they offer is opening its project page.
+//! The drawn pieces of the Extensions page: the Filters popover's rows, the list view's table and
+//! the listing card. They only read a listing; the one action they offer is opening its project page.
 use artcraft_launcher_core::extensions::Listing;
 use egui::Ui;
 
@@ -304,74 +304,6 @@ impl Extensions {
                 crate::table::rule(ui, edges, row_top);
             }
         });
-    }
-
-    pub(super) fn spotlight(ui: &mut Ui, item: &Listing, t: &Tokens, thumbs: &Thumbs, detail: &mut Option<(String, String)>) {
-        const ART_H: f32 = 206.0;
-        let frame = crate::boxes::surface(t).inner_margin(egui::Margin::symmetric(28, 22)).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.set_min_height(ART_H);
-            // The cover leads, at craft.ing's card proportions, with the text beside it, when there is room.
-            let art = egui::vec2((ART_H * 1.6).round(), ART_H);
-            let with_cover = item.cover_url().is_some() && ui.available_width() >= art.x + 24.0 + 320.0;
-            let text_width = if with_cover { ui.available_width() - art.x - 24.0 } else { ui.available_width() };
-            ui.horizontal_top(|ui| {
-                // The widths below add up to the row, so nothing may be added between the parts.
-                ui.spacing_mut().item_spacing.x = 0.0;
-                if with_cover {
-                    let (rect, _) = ui.allocate_exact_size(art, egui::Sense::hover());
-                    thumbs.cover(ui, item, rect, t);
-                    ui.add_space(24.0);
-                }
-                ui.vertical(|ui| {
-                    ui.set_width(text_width);
-                    if !with_cover {
-                        thumbs.tile(ui, item, 64.0, t);
-                        ui.add_space(12.0);
-                    }
-                    let lead = if item.details.featured { tl!("Featured") } else { tl!("Top rated") };
-                    let eyebrow = if item.details.kind.is_empty() { lead.to_owned() } else { format!("{lead} · {}", item.details.kind) };
-                    widgets::hud(ui, &eyebrow, t.accent_ink);
-                    ui.add_space(8.0);
-                    ui.label(egui::RichText::new(&item.name).size(24.0).strong().color(t.ink_strong));
-                    ui.add_space(4.0);
-                    ui.label(egui::RichText::new(&item.summary).color(t.muted));
-                    ui.add_space(8.0);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        let mut facts = Vec::new();
-                        if let Some(rating) = item.details.rating_average {
-                            star(ui, t);
-                            ui.label(format!("{rating:.1} ({})", item.details.review_count));
-                            facts.push(String::new());
-                        }
-                        if let (Some(count), Some(size)) = (&item.details.downloads_label, &item.details.size_label) {
-                            facts.push(fmt(tl!("{count} downloads · {size}"), &[("count", count), ("size", size)]));
-                        }
-                        // ArtCraft's own, then a partner: only a publisher that is neither is community.
-                        let publisher = if item.details.official { tl!("ArtCraft") } else { trust_name(item) };
-                        facts.push(format!("{} ({publisher})", fmt(tl!("By {name}"), &[("name", &item.namespace.display_name)])));
-                        ui.label(egui::RichText::new(facts.join(" · ").trim_start()).color(t.muted));
-                    });
-                    ui.add_space(12.0);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing.x = 10.0;
-                        hosts(ui, item, 32.0);
-                        if let Some(url) = item.project_page()
-                            && widgets::labelled_button(ui, "craft.ing ↗", &format!("craft.ing ↗ · {}", item.name), widgets::Kind::Primary, 120.0)
-                                .clicked()
-                        {
-                            widgets::open_external_link(ui.ctx(), &url);
-                        }
-                        if widgets::button(ui, tl!("View details"), widgets::Kind::Secondary, 120.0).clicked() {
-                            *detail = Some((item.namespace.handle.clone(), item.path_slug.clone()));
-                        }
-                    });
-                });
-            });
-        });
-        let rect = frame.response.rect;
-        ui.painter().rect_filled(rect.with_max_x(rect.left() + 4.0), 0.0, t.accent);
     }
 
     /// A listing as a card at least `height` tall: what it is and who made it beside its picture

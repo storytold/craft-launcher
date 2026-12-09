@@ -12,7 +12,7 @@ use crate::theme::{self, Tokens};
 use crate::widgets;
 
 /// What a fact shows under its name.
-enum Value {
+pub(super) enum Value {
     Text(String),
     /// The Craft apps the listing works with, as their icons.
     Hosts,
@@ -21,17 +21,21 @@ enum Value {
 }
 
 /// The facts the catalog gives for `item`, in the order the dialog shows them. A fact the
-/// catalog does not give is left out, except the rating, which says nobody has rated it.
-fn facts(item: &Listing) -> Vec<(&'static str, Value)> {
+/// catalog does not give is left out, except the rating, which says nobody has rated it. `brief`
+/// leaves out the type, category and publisher, for a place that already names them (the
+/// featured stage).
+pub(super) fn facts(item: &Listing, brief: bool) -> Vec<(&'static str, Value)> {
     let details = &item.details;
     let mut facts = Vec::new();
-    if !details.kind.is_empty() {
-        facts.push((tl!("Type"), Value::Text(parts::kind_name(&details.kind))));
+    if !brief {
+        if !details.kind.is_empty() {
+            facts.push((tl!("Type"), Value::Text(parts::kind_name(&details.kind))));
+        }
+        if let Some(category) = details.category.as_deref().filter(|category| !category.is_empty()) {
+            facts.push((tl!("Category"), Value::Text(parts::kind_name(category))));
+        }
+        facts.push((tl!("Publisher"), Value::Text(format!("{} · {}", item.namespace.display_name, parts::trust_name(item)))));
     }
-    if let Some(category) = details.category.as_deref().filter(|category| !category.is_empty()) {
-        facts.push((tl!("Category"), Value::Text(parts::kind_name(category))));
-    }
-    facts.push((tl!("Publisher"), Value::Text(format!("{} · {}", item.namespace.display_name, parts::trust_name(item)))));
     if let Some(version) = &details.version {
         facts.push((tl!("Version"), Value::Text(version.clone())));
     }
@@ -48,6 +52,30 @@ fn facts(item: &Listing) -> Vec<(&'static str, Value)> {
         facts.push((tl!("Listed"), Value::Text(crate::views::date_text(listed))));
     }
     facts
+}
+
+/// Two facts side by side, each under its name.
+pub(super) fn fact_pair(ui: &mut Ui, item: &Listing, t: &Tokens, pair: &[(&'static str, Value)]) {
+    ui.columns(2, |cols| {
+        for (ui, (label, value)) in cols.iter_mut().zip(pair) {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            // The token the table headings use: the theme's tests hold it to 4.5:1 on this
+            // background in both appearances.
+            widgets::hud(ui, label, t.table_heading());
+            match value {
+                Value::Text(text) => {
+                    ui.add(egui::Label::new(egui::RichText::new(text).size(14.0).color(t.ink_strong)).wrap());
+                }
+                Value::Hosts => {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        parts::hosts(ui, item, 22.0);
+                    });
+                }
+                Value::Platforms(platforms) => crate::details::platform_icons(ui, platforms, t),
+            }
+        }
+    });
 }
 
 /// The listing's tags as small badges, then its publisher's links, each under its heading. A
@@ -104,27 +132,8 @@ impl Extensions {
                 ui.add(egui::Label::new(egui::RichText::new(description).color(t.muted)).wrap());
                 ui.add_space(14.0);
             }
-            for pair in facts(item).chunks(2) {
-                ui.columns(2, |cols| {
-                    for (ui, (label, value)) in cols.iter_mut().zip(pair) {
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        // The token the table headings use: the theme's tests hold it to 4.5:1 on
-                        // this background in both appearances.
-                        widgets::hud(ui, label, t.table_heading());
-                        match value {
-                            Value::Text(text) => {
-                                ui.add(egui::Label::new(egui::RichText::new(text).size(14.0).color(t.ink_strong)).wrap());
-                            }
-                            Value::Hosts => {
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 6.0;
-                                    parts::hosts(ui, item, 22.0);
-                                });
-                            }
-                            Value::Platforms(platforms) => crate::details::platform_icons(ui, platforms, t),
-                        }
-                    }
-                });
+            for pair in facts(item, false).chunks(2) {
+                fact_pair(ui, item, t, pair);
                 ui.add_space(12.0);
             }
             tags_and_links(ui, item, t);

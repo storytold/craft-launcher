@@ -22,6 +22,7 @@ impl Backend for NoBackend {
 }
 
 mod market;
+mod stage;
 mod view;
 
 pub(super) fn listing(name: &str, slug: &str) -> Listing {
@@ -328,7 +329,8 @@ fn a_covered_card_shows_the_listings_trust() {
     lead.details.vetted_partner = Some(true);
     vetted.details.vetted_partner = Some(true);
     official.details.official = true;
-    let mut extensions = Extensions::default();
+    // The stage is put away, so only the rails' cards are counted.
+    let mut extensions = Extensions { featured_hidden: true, ..Default::default() };
     extensions.fixture(CatalogPage { items: vec![lead, vetted, official, community], next_offset: None, total: Some(4) }, Vec::new());
     let mut harness = egui_kittest::Harness::builder()
         .with_context_setup(crate::framework::install_headless)
@@ -336,8 +338,6 @@ fn a_covered_card_shows_the_listings_trust() {
         .allow_missing_glyphs()
         .build_ui_state(page, extensions);
     harness.run_steps(3);
-    harness.get_by_label("By Studio (Partner)");
-    // The lead has a card in its rail too, so two cards carry the partner's badge.
     assert_eq!(harness.query_all_by_label("Partner").count(), 2);
     assert_eq!(harness.query_all_by_label("Official").count(), 1);
     assert!(harness.query_by_label("Community").is_none(), "a community listing has no badge");

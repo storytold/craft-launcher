@@ -426,6 +426,15 @@ impl Thumbs {
         }
     }
 
+    /// A listing's cover as a texture, once it has arrived and is decoded, for a caller that
+    /// paints it itself (the stage turns it). `size` is the size it will be shown at, rounded as
+    /// `cover` rounds it, so a listing on the stage and in a rail is decoded once. A cover
+    /// `in_sight` is noted for `sync` to decode and keep, within the budget.
+    pub(super) fn cover_texture(&self, ui: &Ui, item: &Listing, size: egui::Vec2, in_sight: bool) -> Option<egui::load::SizedTexture> {
+        let points = (size.x.max(size.y) / COVER_STEP).ceil() * COVER_STEP;
+        self.texture(ui.ctx(), item.cover_url(), points, in_sight).map(egui::load::SizedTexture::from_handle)
+    }
+
     /// A listing's cover inside `rect`, whole and in its own proportions, on the tile's surface:
     /// the one craft.ing names. Until it arrives and is decoded, and when the listing has none or
     /// it does not decode, the listing's tile stands in.

@@ -1,8 +1,8 @@
 //! The Discover storefront: what the Extensions page shows under its toolbar while nothing is
-//! searched, filtered or sorted. From the top: the listing craft.ing features first
-//! (`Extensions::spotlight`), the Top rated and New charts once listings have ratings, the kinds
-//! of listing as tabs, one rail of cards per kind (per category inside one kind), then the Craft
-//! app tiles (`browse`).
+//! searched, filtered or sorted. From the top: the Top rated and New charts once listings have
+//! ratings, the kinds of listing as tabs, one rail of cards per kind (per category inside one
+//! kind), then the Craft app tiles (`browse`). The featured stage (`hero`) stands over the page's
+//! toolbar, so the page draws it; `featured` chooses its listings.
 //!
 //! A rail's card is the house catalogue card under a cover: its columns come from
 //! `CatalogLayout::columns`, its height from `card_parts::card_row_height` and the places of its
@@ -46,6 +46,17 @@ fn top_rated<'a>(listings: impl Iterator<Item = &'a Listing>) -> Vec<&'a Listing
     top
 }
 
+/// The listings for the featured stage, of `kind` when one is chosen: the ones craft.ing
+/// features, or without any the top rated one.
+pub(super) fn featured<'a>(items: &'a [Listing], kind: &str) -> Vec<&'a Listing> {
+    let of_kind = || items.iter().filter(|item| kind.is_empty() || kind.eq_ignore_ascii_case(&item.details.kind));
+    let mut stage: Vec<&Listing> = of_kind().filter(|item| item.details.featured).collect();
+    if stage.is_empty() {
+        stage.extend(top_rated(of_kind()).first());
+    }
+    stage
+}
+
 fn open(detail: &mut Option<(String, String)>, item: &Listing) {
     *detail = Some((item.namespace.handle.clone(), item.path_slug.clone()));
 }
@@ -55,12 +66,8 @@ fn open(detail: &mut Option<(String, String)>, item: &Listing) {
 pub(super) fn storefront(ui: &mut Ui, items: &[Listing], visible: &[&Listing], t: &Tokens, thumbs: &Thumbs, picks: Picks<'_>) {
     // The same gaps as the Apps grid.
     ui.spacing_mut().item_spacing.x = crate::catalog_layout::CatalogLayout::gap(ui.ctx().content_rect().width());
-    if let Some(lead) = visible.iter().copied().find(|item| item.details.featured) {
-        Extensions::spotlight(ui, lead, t, thumbs, picks.detail);
-    }
     let top = top_rated(visible.iter().copied());
     if !top.is_empty() {
-        ui.add_space(22.0);
         ui.columns(2, |columns| {
             if let [rated, fresh] = columns {
                 chart(rated, t, thumbs, tl!("Top rated"), &top[..top.len().min(CHART_ROWS)], picks.detail);
@@ -191,8 +198,9 @@ fn chart(ui: &mut Ui, t: &Tokens, thumbs: &Thumbs, title: &str, listings: &[&Lis
 }
 
 /// A block's heading row: `title`, how many listings the block holds and, with `link`, that word
-/// as a link at the right, named for the block. Returns whether the link was pressed.
-fn heading(ui: &mut Ui, t: &Tokens, title: &str, count: usize, link: Option<&str>) -> bool {
+/// as a link at the right, named for the block. Returns whether the link was pressed. The rails
+/// and the featured stage share it, so every block on the page is headed the same way.
+pub(super) fn heading(ui: &mut Ui, t: &Tokens, title: &str, count: usize, link: Option<&str>) -> bool {
     let mut pressed = false;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
