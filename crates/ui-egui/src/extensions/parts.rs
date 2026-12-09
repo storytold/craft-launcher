@@ -34,6 +34,29 @@ pub(super) fn eyebrow(item: &Listing) -> String {
     parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")
 }
 
+/// Who stands behind a listing, in words: "Official", "Partner" or "Community".
+pub(super) fn trust_name(item: &Listing) -> &'static str {
+    use artcraft_launcher_core::extensions::Trust;
+    match item.trust() {
+        Trust::Official => tl!("Official"),
+        Trust::Partner => tl!("Partner"),
+        Trust::Community => tl!("Community"),
+    }
+}
+
+/// The badge of a listing craft.ing vouches for: "Official" for ArtCraft's own, "Partner"
+/// for a publisher it checked. A community listing has none. The words carry the meaning; the
+/// colour only sets the two apart.
+pub(super) fn trust_badge(ui: &mut Ui, item: &Listing, t: &Tokens) {
+    use artcraft_launcher_core::extensions::Trust;
+    let color = match item.trust() {
+        Trust::Official => t.accent_ink,
+        Trust::Partner => t.good,
+        Trust::Community => return,
+    };
+    widgets::badge(ui, trust_name(item), color);
+}
+
 /// A listing's platforms by the names the platform icons know, comma separated.
 pub(super) fn platforms(item: &Listing) -> String {
     let named = item.details.platforms.iter().map(|platform| match platform.to_ascii_lowercase().as_str() {
@@ -286,7 +309,8 @@ impl Extensions {
                         if let (Some(count), Some(size)) = (&item.details.downloads_label, &item.details.size_label) {
                             facts.push(fmt(tl!("{count} downloads · {size}"), &[("count", count), ("size", size)]));
                         }
-                        let publisher = if item.details.official { tl!("ArtCraft") } else { tl!("Community") };
+                        // ArtCraft's own, then a partner: only a publisher that is neither is community.
+                        let publisher = if item.details.official { tl!("ArtCraft") } else { trust_name(item) };
                         facts.push(format!("{} ({publisher})", fmt(tl!("By {name}"), &[("name", &item.namespace.display_name)])));
                         ui.label(egui::RichText::new(facts.join(" · ").trim_start()).color(t.muted));
                     });
@@ -326,7 +350,15 @@ impl Extensions {
                         let (art, _) = ui.allocate_exact_size(egui::vec2(width, (width / 1.6).round()), egui::Sense::hover());
                         thumbs.cover(ui, item, art, t);
                         ui.add_space(12.0);
-                        ui.add(egui::Label::new(egui::RichText::new(&item.name).size(17.0).strong().color(t.ink_strong)).truncate());
+                        // The badge keeps its place at the end; the name gives way to it.
+                        ui.horizontal(|ui| {
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                trust_badge(ui, item, t);
+                                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                    ui.add(egui::Label::new(egui::RichText::new(&item.name).size(17.0).strong().color(t.ink_strong)).truncate());
+                                });
+                            });
+                        });
                         ui.add(egui::Label::new(egui::RichText::new(&item.summary).color(t.muted)).truncate()).on_hover_text(&item.summary);
                         ui.add_space(10.0);
                         ui.horizontal(|ui| {
@@ -373,9 +405,7 @@ impl Extensions {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             rating_end(ui, item, t);
                             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                if item.details.official {
-                                    ui.label(egui::RichText::new(tl!("Official")).small().color(t.accent_ink));
-                                }
+                                trust_badge(ui, item, t);
                                 ui.add(egui::Label::new(crate::card_parts::byline(&item.namespace.display_name, t)).truncate());
                             });
                         });
