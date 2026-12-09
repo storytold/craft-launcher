@@ -554,7 +554,7 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Go back to {version}?	Voltar para {version}?
 	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.	{app} {installed} não foi publicado; se voltar para {chosen} falhar, o launcher reinstalará {fallback}. Essa é provavelmente a versão que você tem.
 	Go back	Voltar
-	{app} {installed} isn't published any more, so if going back to {chosen} fails, the launcher can't put it back and {app} won't be installed. You can then install it again from the launcher.	se voltar para {chosen} falhar, o launcher não poderá restaurar {app}, que não ficará instalado. Você poderá instalá-lo novamente pelo launcher.
+	{app} {installed} isn't published any more, so if going back to {chosen} fails, the launcher can't put it back and {app} won't be installed. You can then install it again from the launcher.	{app} {installed} n?o ? mais publicado; se voltar para {chosen} falhar, o launcher n?o poder? restaurar {app}, que n?o ficar? instalado. Voc? poder? instal?-lo novamente pelo launcher.
 	Going back to an older version of {app} isn't available for this kind of install yet.	Voltar para uma versão mais antiga do {app} ainda não está disponível para este tipo de instalação.
 @msg	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.	A verificação desta Developer Build está aguardando o prazo de nova tentativa do servidor. Atualizar o catálogo não ignora essa espera.
 
