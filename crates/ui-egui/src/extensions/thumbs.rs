@@ -429,17 +429,10 @@ impl Thumbs {
     /// A listing's cover as a texture, once it has arrived and is decoded, for a caller that
     /// paints it itself (the stage turns it). `size` is the size it will be shown at, rounded as
     /// `cover` rounds it, so a listing on the stage and in a rail is decoded once. A cover
-    /// `in_sight` is noted for `sync` to decode and keep, within the budget. Without a cover of
-    /// its own, a Craft app listing gives its borrowed screenshot (the `shortcut:` in `cover`).
+    /// `in_sight` is noted for `sync` to decode and keep, within the budget.
     pub(super) fn cover_texture(&self, ui: &Ui, item: &Listing, size: egui::Vec2, in_sight: bool) -> Option<egui::load::SizedTexture> {
         let points = (size.x.max(size.y) / COVER_STEP).ceil() * COVER_STEP;
-        if let Some(picture) = self.texture(ui.ctx(), item.cover_url(), points, in_sight) {
-            return Some(egui::load::SizedTexture::from_handle(picture));
-        }
-        match egui::Image::new(self.apps.source(item)?).load_for_size(ui.ctx(), size) {
-            Ok(egui::load::TexturePoll::Ready { texture }) => Some(texture),
-            _ => None,
-        }
+        self.texture(ui.ctx(), item.cover_url(), points, in_sight).map(egui::load::SizedTexture::from_handle)
     }
 
     /// A listing's cover inside `rect`, whole and in its own proportions, on the tile's surface:
