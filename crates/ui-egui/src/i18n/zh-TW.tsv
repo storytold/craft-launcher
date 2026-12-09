@@ -326,6 +326,7 @@ figcraft	Interface design and prototyping	介面設計與原型製作
 	RPM package (.rpm)	RPM 套件（.rpm）
 	Arch package (.pkg.tar.zst)	Arch 套件（.pkg.tar.zst）
 	Flatpak bundle	Flatpak 組合包
+	FreeBSD package (.pkg)	FreeBSD package (.pkg)
 	Tarball (.tar.gz)	Tarball（.tar.gz）
 	App details	應用程式詳細資訊
 	More actions for {name}	{name} 的其他動作
