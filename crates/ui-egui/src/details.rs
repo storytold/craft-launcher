@@ -460,10 +460,17 @@ impl LauncherUi {
             ui.label(RichText::new(msg).color(t.muted));
             return;
         };
-        let size = self.platform.and_then(|p| {
-            let stems: Vec<&str> = entry.app.stems().collect();
-            pick_asset(r, &stems, p, p.default_kinds()).map(|(a, _)| widgets::human_bytes(a.size))
-        });
+        let size = self
+            .backend
+            .download_size(entry.app.id)
+            .map(|(_, bytes)| bytes)
+            .or_else(|| {
+                self.platform.and_then(|p| {
+                    let stems: Vec<&str> = entry.app.stems().collect();
+                    pick_asset(r, &stems, p, p.default_kinds()).map(|(a, _)| a.size)
+                })
+            })
+            .and_then(widgets::known_bytes);
         let version = r.version.as_ref().map_or_else(|| r.tag.clone(), |v| v.to_string());
         let released = r.published_at.map(date_text);
         let facts = [

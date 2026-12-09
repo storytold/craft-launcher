@@ -868,6 +868,11 @@ pub fn human_bytes(n: u64) -> String {
     }
 }
 
+/// Formats a non-zero byte count with [`human_bytes`], treating `0` as an unpublished size.
+pub fn known_bytes(n: u64) -> Option<String> {
+    (n > 0).then(|| human_bytes(n))
+}
+
 /// Which drawn glyph a [`glyph_button`] shows (drawn, so no font needs the symbol).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Glyph {

@@ -515,7 +515,7 @@ impl LauncherUi {
 /// "Oct 8, 2026 · 150 MB": what a version row says beside its tag, from the release's date and its
 /// download's published size. A size of zero means none was published, not an empty file.
 fn version_facts(date: Option<String>, size: Option<u64>) -> String {
-    let size = size.filter(|bytes| *bytes > 0).map(widgets::human_bytes);
+    let size = size.and_then(widgets::known_bytes);
     [date, size].into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
