@@ -16,6 +16,25 @@ pub enum ViewMode {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum IconSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+/// The catalog View button's single-click cycle (#1803, P1-1): Small, Medium, Large, Table, then
+/// Small again. The table keeps the icon size it was given; the next click starts again at Small.
+pub fn next_view(view: ViewMode, size: IconSize) -> (ViewMode, IconSize) {
+    match (view, size) {
+        (ViewMode::Table, _) => (ViewMode::Grid, IconSize::Small),
+        (ViewMode::Grid, IconSize::Small) => (ViewMode::Grid, IconSize::Medium),
+        (ViewMode::Grid, IconSize::Medium) => (ViewMode::Grid, IconSize::Large),
+        (ViewMode::Grid, IconSize::Large) => (ViewMode::Table, IconSize::Large),
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Filter {
     #[default]
     All,
@@ -34,6 +53,8 @@ pub enum SortKey {
     #[serde(alias = "InspiredBy")]
     Suite,
     Name,
+    Description,
+    Publisher,
     Status,
     /// Installed version.
     Installed,
@@ -43,6 +64,10 @@ pub enum SortKey {
     Released,
     /// How often the app has been opened from here, most first.
     Frequent,
+    /// Installed apps first (ascending) or the ones not installed first (descending), then by name.
+    Installation,
+    /// The user's own order, made by dragging cards: `Settings::card_order`. It has no direction.
+    Custom,
 }
 
 impl SortKey {
@@ -89,6 +114,12 @@ impl CheckEvery {
 pub struct Settings {
     pub install_locations: artcraft_launcher_core::protocol::InstallLocations,
     pub view: ViewMode,
+    pub icon_size: IconSize,
+    pub compact_density: bool,
+    pub text_scale_pct: Option<u16>,
+    /// Also show a custom app icon on the person's own desktop and menu shortcuts to the app.
+    /// Off until asked for: it rewrites files outside the launcher's profile.
+    pub update_app_shortcuts: bool,
     pub filter: Filter,
     pub sort: SortKey,
     pub sort_descending: bool,
@@ -137,6 +168,8 @@ pub struct Settings {
     pub last_check: Option<i64>,
     /// Hide community apps from the catalog without changing their installation or update settings.
     pub hide_community_apps: bool,
+    /// The Extensions page's featured stage is put away (Hide in its heading row).
+    pub hide_featured_extensions: bool,
     /// Catalog ids of apps hidden from the main lists (`photocraft`, …).
     pub hidden: std::collections::BTreeSet<String>,
     /// The one-time notice that closing the window keeps the launcher in the tray has been shown.
@@ -145,6 +178,12 @@ pub struct Settings {
     pub launches: BTreeMap<String, u32>,
     /// Catalog ids pinned to the top of the grid/table, in the order the user chose.
     pub pinned: Vec<String>,
+    /// Catalog ids in the order the user dragged the cards into, for [`SortKey::Custom`]. The Apps
+    /// and Nightly pages share it. An id not listed goes after the listed ones.
+    pub card_order: Vec<String>,
+    /// The card order may change: drag marks show, and cards and pinned apps move. Off unless
+    /// the user unlocks it, so nothing moves by accident (Jeremy, 05/12: locked is the default).
+    pub card_order_unlocked: bool,
     /// Extra command-line flags each app is opened with (catalog id → the text as typed, split
     /// by [`args::split`](artcraft_launcher_core::args::split) at launch).
     pub launch_flags: BTreeMap<String, String>,
@@ -156,6 +195,7 @@ pub struct Settings {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FontSettings {
+    pub favourites: std::collections::BTreeSet<String>,
     /// The sample text; empty for the preset.
     pub sample: String,
     /// `sentence`, `alphabet` or `numerals`.
@@ -167,7 +207,7 @@ pub struct FontSettings {
 
 impl Default for FontSettings {
     fn default() -> Self {
-        FontSettings { sample: String::new(), preset: "sentence".into(), size: 36, hide_download_note: false }
+        FontSettings { favourites: Default::default(), sample: String::new(), preset: "sentence".into(), size: 28, hide_download_note: false }
     }
 }
 
@@ -214,6 +254,11 @@ impl Settings {
         if !artcraft_launcher_core::release::ordinary_track_allowed(&artcraft_launcher_core::catalog::LAUNCHER, &self.launcher_version) {
             self.launcher_version = artcraft_launcher_core::protocol::VersionTrack::Stable;
         }
+    }
+
+    /// The card order is locked: no drag marks, and cards and pinned apps do not move.
+    pub fn order_locked(&self) -> bool {
+        !self.card_order_unlocked
     }
 
     /// Whether `id` is in the pinned list.
@@ -267,7 +312,7 @@ impl Settings {
     /// Display name for a language `code`: a language's name in itself, from the registry
     /// ([`LANGUAGES`](crate::i18n::LANGUAGES)). A language needing a CJK font is named in English,
     /// with its own name added only while `installed` — the CJK face in the current font stack — is
-    /// that language (no other face draws it); "Auto" for `auto` and unknown codes, like
+    /// that language (no other face draws it); "Automatic" for `auto` and unknown codes, like
     /// [`Lang::from_pref`](crate::i18n::Lang::from_pref).
     pub fn language_label(code: &str, installed: Option<crate::i18n::Lang>) -> String {
         match crate::i18n::Lang::from_code(code) {
@@ -276,7 +321,7 @@ impl Settings {
             }
             Some(lang) if lang.needs_cjk_font() => lang.english_name().to_string(),
             Some(lang) => lang.name().to_string(),
-            None => t("Auto").to_string(),
+            None => t("Automatic").to_string(),
         }
     }
 }
@@ -318,6 +363,10 @@ impl Default for Settings {
         Self {
             install_locations: Default::default(),
             view: ViewMode::Grid,
+            icon_size: IconSize::Medium,
+            compact_density: false,
+            text_scale_pct: None,
+            update_app_shortcuts: false,
             filter: Filter::All,
             sort: SortKey::Suite,
             sort_descending: false,
@@ -342,10 +391,13 @@ impl Default for Settings {
             notified: BTreeMap::new(),
             last_check: None,
             hide_community_apps: false,
+            hide_featured_extensions: false,
             hidden: std::collections::BTreeSet::new(),
             tray_hint_shown: false,
             launches: BTreeMap::new(),
             pinned: Vec::new(),
+            card_order: Vec::new(),
+            card_order_unlocked: false,
             launch_flags: BTreeMap::new(),
             fonts: FontSettings::default(),
         }

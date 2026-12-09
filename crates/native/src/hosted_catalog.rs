@@ -102,7 +102,7 @@ fn saved_catalog(path: &Path) -> Option<VerifiedCatalog> {
     VerifiedCatalog::verify(saved.catalog.as_bytes(), saved.signature.as_bytes()).ok()
 }
 
-fn read_capped(path: &Path, max: usize) -> Option<Vec<u8>> {
+pub(crate) fn read_capped(path: &Path, max: usize) -> Option<Vec<u8>> {
     let file = std::fs::File::open(path).ok()?;
     if file.metadata().ok()?.len() > max as u64 {
         return None;
