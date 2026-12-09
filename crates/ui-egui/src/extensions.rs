@@ -1,5 +1,5 @@
 //! Read-only project discovery. All platform-specific transport belongs to the backend.
-use artcraft_launcher_core::extensions::{CatalogPage, CatalogReply, Listing, MARKETPLACE};
+use artcraft_launcher_core::extensions::{CatalogPage, CatalogReply, MARKETPLACE};
 use artcraft_launcher_core::protocol::Backend;
 use egui::Ui;
 
@@ -11,10 +11,14 @@ mod browse;
 mod decode;
 mod detail;
 mod featured;
+mod hero;
 mod load;
+mod market;
+mod orbit;
 mod parts;
 mod sort;
 mod thumbs;
+mod turn;
 
 /// The page's three views. Only Discover has a source today: the launcher does not install or
 /// track extensions, so Installed and Updates say so instead of showing a count.
@@ -36,9 +40,18 @@ pub(crate) struct Extensions {
     host: String,
     category: String,
     list: bool,
+    /// The size of the storefront's cards: the View button's Small, Medium and Large, as on Apps.
+    /// Small until the View button chooses one (`card_size`).
+    // shortcut: the size lasts until the launcher closes, as `list` does. Upgrade to a saved
+    // setting when the Extensions view is saved (the toolbar has no access to `Settings` yet).
+    size: Option<crate::settings::IconSize>,
     kind: String,
     sort: sort::Order,
-    expanded_shelves: [bool; 2],
+    /// Which of the featured listings leads the storefront's stage, and where its arc is.
+    stage: turn::Stage,
+    /// The featured stage is put away (Hide in its heading row). The shell keeps the choice
+    /// in `Settings::hide_featured_extensions`.
+    pub(crate) featured_hidden: bool,
     detail: Option<(String, String)>,
     installed: Option<Vec<String>>,
     pub(crate) tab: Tab,
@@ -118,8 +131,55 @@ impl Extensions {
         }
     }
 
-    /// The tabs and the catalog controls: the page's toolbar in the shared scrolling shell.
+    /// The size of the storefront's cards. The page starts with Small ones, so a row shows the
+    /// most listings.
+    fn card_size(&self) -> crate::settings::IconSize {
+        self.size.unwrap_or(crate::settings::IconSize::Small)
+    }
+
+    /// Whether the page is the storefront: Discover as cards, with nothing searched, filtered or
+    /// sorted. A chosen type keeps the storefront, of that type.
+    fn browsing(&self) -> bool {
+        self.tab == Tab::Discover
+            && !self.list
+            && self.filter.trim().is_empty()
+            && self.host.is_empty()
+            && self.category.is_empty()
+            && self.publisher.is_none()
+            && self.sort == sort::Order::Catalog
+    }
+
+    /// The featured block, over the toolbar, while the page is the storefront and wide enough for
+    /// it: a heading row as the rails have, with Hide or Show at its right, then the stage unless
+    /// it is put away. The row stays when the stage is hidden, so the control never moves.
+    fn featured(&mut self, ui: &mut Ui) {
+        if cfg!(target_arch = "wasm32") || !self.browsing() || ui.available_width() < market::MIN_WIDTH {
+            return;
+        }
+        let Some(Ok(page)) = &self.page else {
+            return;
+        };
+        let picks = market::featured(&page.items, &self.kind);
+        if picks.is_empty() {
+            return;
+        }
+        let t = Tokens::get(ui.ctx());
+        let word = if self.featured_hidden { tl!("Show") } else { tl!("Hide") };
+        if market::heading(ui, &t, tl!("Featured"), picks.len().min(hero::MOST), Some(word)) {
+            self.featured_hidden = !self.featured_hidden;
+        }
+        // The room a rail leaves under its heading.
+        ui.add_space(12.0);
+        if !self.featured_hidden {
+            hero::stage(ui, &picks, &t, &self.thumbs, &mut self.stage, &mut self.detail);
+            ui.add_space(18.0);
+        }
+    }
+
+    /// The featured stage, then the tabs and the catalog controls: the page's toolbar in the
+    /// shared scrolling shell.
     pub fn toolbar(&mut self, ui: &mut Ui) {
+        self.featured(ui);
         ui.horizontal_wrapped(|ui| {
             // A count shows only when something reports it; no source means no number.
             let installed = self.installed.as_ref().map(|installed| (installed.len(), None));
@@ -134,10 +194,20 @@ impl Extensions {
             }
             if !cfg!(target_arch = "wasm32") {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let (glyph, current, next) =
-                        if self.list { ("list", tl!("List"), tl!("Grid")) } else { ("layout-grid", tl!("Grid"), tl!("List")) };
-                    if crate::bar::view_button(ui, glyph, current, next).clicked() {
-                        self.list = !self.list;
+                    // One click moves to the next view, in the order the Apps page uses.
+                    use crate::settings::{IconSize, ViewMode, next_view};
+                    let view = |list: bool| if list { ViewMode::Table } else { ViewMode::Grid };
+                    let named = |view: ViewMode, size: IconSize| match (view, size) {
+                        (ViewMode::Table, _) => ("list", tl!("List")),
+                        (_, IconSize::Small) => ("grid-3x3", tl!("Small")),
+                        (_, IconSize::Medium) => ("layout-grid", tl!("Medium")),
+                        (_, IconSize::Large) => ("square", tl!("Large")),
+                    };
+                    let (glyph, current) = named(view(self.list), self.card_size());
+                    let (next_view, next_size) = next_view(view(self.list), self.card_size());
+                    if crate::bar::view_button(ui, glyph, current, named(next_view, next_size).1).clicked() {
+                        self.list = next_view == ViewMode::Table;
+                        self.size = Some(next_size);
                     }
                     let active =
                         usize::from(self.publisher.is_some()) + [&self.host, &self.category, &self.filter].iter().filter(|v| !v.is_empty()).count();
@@ -236,6 +306,7 @@ impl Extensions {
         sort::arrange(&mut visible, self.sort);
         // The Filters popover shows this count beside Done.
         ui.data_mut(|d| d.insert_temp(egui::Id::unique("extensions-matching"), visible.len()));
+        let (browsing, size) = (self.browsing(), self.card_size());
         ui.scope(|ui| {
             ui.set_width(ui.available_width());
             if visible.is_empty() {
@@ -281,148 +352,25 @@ impl Extensions {
                 }
                 return;
             }
-            // The same gaps as the Apps grid.
-            let gap = crate::catalog_layout::CatalogLayout::gap(ui.ctx().content_rect().width());
-            ui.spacing_mut().item_spacing.x = gap;
-            let cols = ((ui.available_width() + gap) / (536.0 + gap)).floor().clamp(1.0, 6.0) as usize;
-            let browsing = filter.is_empty() && self.host.is_empty() && self.kind.is_empty() && self.category.is_empty() && self.publisher.is_none();
-            // The curated layout (a lead, covers, shelves) is the catalog's own order. Another
-            // order is one grid in that order, so nothing is drawn above a listing that sorts first.
-            let curated = self.sort == sort::Order::Catalog;
-            let spotlight = if cols > 1 && browsing && curated {
-                // A rating counts once three people have reviewed, so one five-star review does not lead the page.
-                visible.iter().copied().find(|item| item.details.featured).or_else(|| {
-                    visible
-                        .iter()
-                        .copied()
-                        .filter(|item| item.details.review_count >= 3)
-                        .filter_map(|item| item.details.rating_average.map(|score| (item, score)))
-                        .max_by(|a, b| a.1.total_cmp(&b.1))
-                        .map(|(item, _)| item)
-                })
-            } else {
-                None
-            };
-            if let Some(spotlight) = spotlight {
-                // Top rated needs listings with enough reviews; with none, the featured panel takes the row.
-                let rated = visible.iter().any(|item| item.details.rating_average.is_some() && item.details.review_count >= 3);
-                if !rated {
-                    Self::spotlight(ui, spotlight, &t, &self.thumbs, &mut self.detail);
-                }
-                ui.horizontal_top(|ui| {
-                    if !rated {
-                        return;
-                    }
-                    let width = ui.available_width() - gap;
-                    ui.vertical(|ui| {
-                        ui.set_width(width * (880.0 / 1340.0));
-                        Self::spotlight(ui, spotlight, &t, &self.thumbs, &mut self.detail);
-                    });
-                    ui.vertical(|ui| {
-                        ui.set_width(width * (460.0 / 1340.0));
-                        crate::boxes::surface(&t).show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.set_min_height(250.0);
-                            ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-                            let span = ui.max_rect().x_range();
-                            let row_width = ui.available_width();
-                            ui.allocate_ui_with_layout(egui::vec2(row_width, 46.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                ui.set_min_height(46.0);
-                                ui.add_space(22.0);
-                                ui.label(egui::RichText::new(tl!("Top rated")).size(15.0).strong().color(t.ink_strong));
-                            });
-                            let mut ranked = visible.clone();
-                            ranked.sort_by(|a, b| {
-                                b.details.rating_average.unwrap_or_default().total_cmp(&a.details.rating_average.unwrap_or_default())
-                            });
-                            for (index, item) in ranked
-                                .into_iter()
-                                .filter(|item| item.details.rating_average.is_some() && item.details.review_count >= 3)
-                                .take(4)
-                                .enumerate()
-                            {
-                                let row =
-                                    ui.allocate_ui_with_layout(egui::vec2(row_width, 51.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                        ui.set_min_height(51.0);
-                                        ui.spacing_mut().item_spacing.x = 12.0;
-                                        ui.add_space(22.0);
-                                        ui.label(egui::RichText::new(format!("{:02}", index + 1)).family(crate::theme::mono()).color(t.muted));
-                                        self.thumbs.tile(ui, item, 24.0, &t);
-                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                            ui.add_space(22.0);
-                                            ui.label(
-                                                egui::RichText::new(format!("{:.1}", item.details.rating_average.unwrap_or_default()))
-                                                    .family(crate::theme::mono())
-                                                    .color(t.ink_strong),
-                                            );
-                                            parts::star(ui, &t);
-                                            let kind = parts::kind_name(&item.details.kind);
-                                            let facts: Vec<&str> = [kind.as_str(), item.details.downloads_label.as_deref().unwrap_or_default()]
-                                                .into_iter()
-                                                .filter(|s| !s.is_empty())
-                                                .collect();
-                                            ui.label(egui::RichText::new(facts.join(" · ")).color(t.muted));
-                                            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                                ui.add(egui::Label::new(egui::RichText::new(&item.name).strong().color(t.ink_strong)).truncate());
-                                            });
-                                        });
-                                    });
-                                ui.painter().hline(span, row.response.rect.top(), t.hairline());
-                            }
-                        });
-                    });
-                });
+            // Nothing searched, filtered or sorted: the storefront, of every kind or of the chosen
+            // one. Otherwise, and on a page too narrow for it, the listings asked for, as cards.
+            if browsing && ui.available_width() >= market::MIN_WIDTH {
+                let picks =
+                    market::Picks { kind: &mut self.kind, host: &mut self.host, category: &mut self.category, detail: &mut self.detail, size };
+                market::storefront(ui, &page.items, &visible, &t, &self.thumbs, picks);
+                return;
             }
-            // craft.ing's other featured listings show under their covers, as on its own cards.
-            let covers = cols > 1 && browsing && curated;
-            let apart = |item: &Listing| spotlight.is_some_and(|lead| std::ptr::eq(item, lead)) || (covers && item.cover_url().is_some());
-            let covered: Vec<_> = visible
-                .iter()
-                .copied()
-                .filter(|item| covers && item.cover_url().is_some() && !spotlight.is_some_and(|lead| std::ptr::eq(*item, lead)))
-                .collect();
-            if !covered.is_empty() {
-                Self::featured_row(ui, &covered, &t, &self.thumbs, &mut self.detail);
-            }
-            if cols > 1 && browsing {
-                Self::browse(ui, &page.items, &visible, &t, &mut self.kind, &mut self.host);
-            }
-            let (themes, projects): (Vec<_>, Vec<_>) = visible
-                .into_iter()
-                .filter(|item| !apart(item))
-                .partition(|item| curated && matches!(item.details.kind.to_ascii_lowercase().as_str(), "theme" | "themes" | "preset" | "presets"));
-            // One shelf alone is the whole page, so it shows every listing instead of one row.
-            let single = themes.is_empty() || projects.is_empty();
-            for ((heading, items), expanded) in
-                [(tl!("New on craft.ing"), projects), (tl!("Themes and presets"), themes)].into_iter().zip(&mut self.expanded_shelves)
-            {
-                if items.is_empty() {
-                    continue;
-                }
-                ui.add_space(22.0);
-                ui.horizontal(|ui| {
-                    if !curated {
-                        return;
-                    }
-                    ui.label(egui::RichText::new(heading).size(16.0).strong().color(t.ink_strong));
-                    if items.len() > cols && browsing && !single {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.link(if *expanded { tl!("Show less") } else { tl!("View all") }).clicked() {
-                                *expanded = !*expanded;
-                            }
-                        });
+            // The same gaps as the Apps grid, and as many cards to a row as it has at this size.
+            let layout = crate::catalog_layout::CatalogLayout::new(ui.ctx().content_rect().width(), size);
+            ui.spacing_mut().item_spacing.x = layout.gap;
+            let (cols, _) = layout.columns(ui.available_width());
+            for row in visible.chunks(cols) {
+                ui.columns(cols, |cells| {
+                    for (cell, item) in cells.iter_mut().zip(row) {
+                        Self::card(cell, item, (150.0, layout.icon), &t, &self.thumbs, &mut self.detail);
                     }
                 });
-                ui.add_space(8.0);
-                let count = if *expanded || !browsing || single { items.len() } else { items.len().min(cols) };
-                for row in items[..count].chunks(cols) {
-                    ui.columns(cols, |cells| {
-                        for (cell, item) in cells.iter_mut().zip(row) {
-                            Self::card(cell, item, 150.0, &t, &self.thumbs, &mut self.detail);
-                        }
-                    });
-                    ui.add_space((crate::card_parts::CARD_ROW_GAP - ui.spacing().item_spacing.y).max(0.0));
-                }
+                ui.add_space((crate::card_parts::CARD_ROW_GAP - ui.spacing().item_spacing.y).max(0.0));
             }
         });
         if self.pending.is_some() {

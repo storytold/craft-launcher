@@ -872,6 +872,8 @@ pub fn human_bytes(n: u64) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Glyph {
     Pause,
+    /// A triangle pointing right: start again what Pause stopped.
+    Play,
     Close,
     /// An exact version is locked until the user confirms unlocking it.
     Lock,
@@ -904,6 +906,9 @@ fn glyph_shapes(rect: Rect, glyph: Glyph, color: Color32) -> Vec<egui::Shape> {
             .into_iter()
             .map(|dx| egui::Shape::rect_filled(Rect::from_center_size(m + vec2(dx, 0.0), vec2(2.5, 10.0)), CornerRadius::ZERO, color))
             .collect(),
+        Glyph::Play => {
+            vec![egui::Shape::convex_polygon(vec![m + vec2(-3.5, -5.5), m + vec2(5.0, 0.0), m + vec2(-3.5, 5.5)], color, Stroke::NONE)]
+        }
         Glyph::Close => {
             let s = 4.5;
             vec![
@@ -1553,7 +1558,7 @@ mod tests {
     /// the tool-button and header-cell sizes, or a click target would draw outside its hit rect.
     #[test]
     fn every_painter_glyph_stays_inside_its_control() {
-        for glyph in [Glyph::Pause, Glyph::Close, Glyph::Lock, Glyph::LockOpen, Glyph::Pin, Glyph::PinFilled] {
+        for glyph in [Glyph::Pause, Glyph::Play, Glyph::Close, Glyph::Lock, Glyph::LockOpen, Glyph::Pin, Glyph::PinFilled] {
             for side in [20.0, crate::density::Density::COMPACT.control_h, crate::density::Density::COMFORTABLE.control_h, 48.0] {
                 let rect = Rect::from_min_size(egui::pos2(100.0, 200.0), egui::vec2(side, side));
                 let shapes = glyph_shapes(rect, glyph, Color32::WHITE);

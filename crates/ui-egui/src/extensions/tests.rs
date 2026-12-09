@@ -21,6 +21,10 @@ impl Backend for NoBackend {
     }
 }
 
+mod market;
+mod stage;
+mod view;
+
 pub(super) fn listing(name: &str, slug: &str) -> Listing {
     Listing {
         details: Default::default(),
@@ -280,6 +284,65 @@ fn a_card_opens_the_listings_details_and_done_closes_them() {
     assert!(harness.state().detail.is_none() && harness.query_by_label("Studio · Community").is_none());
 }
 
+/// What craft.ing says about a listing beyond its card reaches the page: the badge of a vetted
+/// partner on the card, and its text, tags and links in the dialog. A link that is not a plain
+/// https address is not offered.
+#[test]
+fn a_vetted_listing_shows_its_badge_and_the_dialog_its_text_tags_and_links() {
+    let mut vetted = listing("Ink Brush", "ink-brush");
+    vetted.summary = "Brushes".into();
+    vetted.details.vetted_partner = Some(true);
+    vetted.details.description = Some("Pressure curves for every brush.".into());
+    vetted.details.tags = vec!["drawing".into()];
+    vetted.details.project_url = Some("https://example.org/ink".into());
+    vetted.details.source_url = Some("http://example.org/ink.git".into());
+    let mut extensions = Extensions::default();
+    extensions.fixture(CatalogPage { items: vec![vetted, listing("Plain", "plain")], next_offset: None, total: Some(2) }, Vec::new());
+    let mut harness = egui_kittest::Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(400.0, 900.0))
+        .allow_missing_glyphs()
+        .build_ui_state(page, extensions);
+    harness.run_steps(3);
+    assert_eq!(harness.query_all_by_label("Partner").count(), 1, "only the vetted listing's card carries the badge");
+    assert!(harness.query_by_label("Pressure curves for every brush.").is_none(), "the longer text shows only in the dialog");
+    harness.get_by_label("View details · Ink Brush").click();
+    harness.run_steps(3);
+    harness.get_by_label("Studio · Partner");
+    harness.get_by_label("Pressure curves for every brush.");
+    harness.get_by_label("drawing");
+    harness.get_by_label("Website");
+    assert!(harness.query_by_label("Source code").is_none(), "a link that is not https is left out");
+}
+
+/// A featured listing under its cover says who stands behind it, as an ordinary card does, and
+/// the listing that leads the page names a partner as a partner, not as a community publisher.
+#[test]
+fn a_covered_card_shows_the_listings_trust() {
+    let covered = |name: &str| {
+        let mut listing = listing(name, name);
+        listing.details.featured = true;
+        listing.details.cover_url = Some(format!("/craft-apps/{name}.png"));
+        listing
+    };
+    let (mut lead, mut vetted, mut official, community) = (covered("Lead"), covered("Vetted"), covered("Ours"), covered("Theirs"));
+    lead.details.vetted_partner = Some(true);
+    vetted.details.vetted_partner = Some(true);
+    official.details.official = true;
+    // The stage is put away, so only the rails' cards are counted.
+    let mut extensions = Extensions { featured_hidden: true, ..Default::default() };
+    extensions.fixture(CatalogPage { items: vec![lead, vetted, official, community], next_offset: None, total: Some(4) }, Vec::new());
+    let mut harness = egui_kittest::Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(1440.0, 900.0))
+        .allow_missing_glyphs()
+        .build_ui_state(page, extensions);
+    harness.run_steps(3);
+    assert_eq!(harness.query_all_by_label("Partner").count(), 2);
+    assert_eq!(harness.query_all_by_label("Official").count(), 1);
+    assert!(harness.query_by_label("Community").is_none(), "a community listing has no badge");
+}
+
 /// List view offers View details at every width: in the table, and in the rows the table gives
 /// way to in a narrow window, down to the smallest window the launcher supports (720 by 500).
 #[test]
@@ -297,12 +360,11 @@ fn list_rows_open_the_listings_details_at_every_width() {
     }
 }
 
-/// In the wide grid a featured listing leads the page and a theme has a shelf of its own. A
-/// chosen order overrides both: the listings are one grid in that order.
+/// The wide page with nothing chosen is the storefront, in the catalog's order. A chosen order
+/// replaces it: the listings are one grid in that order.
 #[test]
-fn a_chosen_order_is_kept_in_the_grid_over_the_featured_lead_and_the_shelves() {
-    let mut zulu = listing("Zulu", "zulu");
-    zulu.details.featured = true;
+fn a_chosen_order_is_one_grid_in_place_of_the_storefront() {
+    let zulu = listing("Zulu", "zulu");
     let mut alpha = listing("Alpha", "alpha");
     alpha.details.kind = "theme".into();
     let mut extensions = Extensions::default();
@@ -320,7 +382,7 @@ fn a_chosen_order_is_kept_in_the_grid_over_the_featured_lead_and_the_shelves() {
         names.sort_by(|a, b| if (a.0.y - b.0.y).abs() < 60.0 { a.0.x.total_cmp(&b.0.x) } else { a.0.y.total_cmp(&b.0.y) });
         names.map(|(_, name)| name)
     };
-    assert_eq!(order(&harness), ["Zulu", "Mid", "Alpha"], "the catalog's order: the featured lead, then the shelves");
+    assert_eq!(order(&harness), ["Zulu", "Mid", "Alpha"], "the storefront keeps the catalog's order");
     harness.get_by_label("Filters").click();
     harness.run_steps(3);
     harness.get_by_role_and_label(egui::accesskit::Role::Button, "Name (A–Z)").click();
@@ -329,7 +391,7 @@ fn a_chosen_order_is_kept_in_the_grid_over_the_featured_lead_and_the_shelves() {
 }
 
 #[test]
-fn a_type_tile_shows_only_that_kind_of_listing() {
+fn a_type_tab_shows_only_that_kind_of_listing_and_all_brings_the_rest_back() {
     let of_kind = |name: &str, kind: &str| {
         let mut listing = listing(name, name);
         listing.details.kind = kind.into();
@@ -344,14 +406,13 @@ fn a_type_tile_shows_only_that_kind_of_listing() {
         .allow_missing_glyphs()
         .build_ui_state(page, extensions);
     harness.run_steps(3);
-    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Theme").click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Themes 1").click();
     harness.run_steps(3);
     assert_eq!(harness.state().kind, "theme");
     assert!(harness.query_by_label("Dusk").is_some() && harness.query_by_label("Ink Brush").is_none(), "only the theme is listed");
-    assert!(
-        harness.query_by_role_and_label(egui::accesskit::Role::Button, "Plugin").is_none(),
-        "with a filter set the tiles give way to the results"
-    );
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "All 3").click();
+    harness.run_steps(3);
+    assert!(harness.state().kind.is_empty() && harness.query_all_by_label("Ink Brush").count() > 0, "All lists every kind again");
 }
 
 #[test]

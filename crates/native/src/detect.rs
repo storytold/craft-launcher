@@ -37,6 +37,10 @@ impl Snapshot {
 /// What's installed of `app`, best source first.
 pub fn detect(app: &CraftApp, manifest: &Manifest, snapshot: &Snapshot) -> Option<Installed> {
     let _ = snapshot;
+    #[cfg(target_os = "freebsd")]
+    if let Some(found) = freebsd::release_package(app) {
+        return Some(found);
+    }
     if let Some(found) = from_manifest(app, manifest) {
         return Some(found);
     }
@@ -814,6 +818,24 @@ pub mod freebsd {
     use std::time::Duration;
 
     use super::{CraftApp, InstallSource, Installed, parse_cli_version, version};
+
+    /// The registered release origin identifies a package even when repair must restore its executable.
+    pub(crate) fn release_package(app: &CraftApp) -> Option<Installed> {
+        let meta = crate::process::capture(crate::install::freebsd::PKG, &["query", "%o %v", app.id], Duration::from_secs(5))?;
+        let (origin, release) = meta.trim().split_once(' ')?;
+        if origin != format!("local/{}", app.id) {
+            return None;
+        }
+        Some(Installed {
+            version: version::parse(release),
+            source: InstallSource::FreeBsdPkg,
+            location: Path::new("/usr/local/bin").join(app.id).display().to_string(),
+            package: Some(app.id.to_string()),
+            externally_managed: false,
+            origin: Some(origin.to_string()),
+            installation: None,
+        })
+    }
 
     pub fn detect(app: &CraftApp) -> Option<Installed> {
         let bin = Path::new("/usr/local/bin").join(app.id);
