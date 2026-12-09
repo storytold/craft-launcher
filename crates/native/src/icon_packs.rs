@@ -148,16 +148,16 @@ fn name_of(app: &str) -> &str {
     CraftApp::by_id(app).map_or(app, |known| known.name)
 }
 
-/// `image` as a [`MASTER`] px square. Colour is scaled premultiplied by alpha: with straight alpha
+/// `image` as a `side` px square. Colour is scaled premultiplied by alpha: with straight alpha
 /// the invisible black of a transparent corner bleeds into the edge as a dark fringe.
-fn resize_premultiplied(image: &image::RgbaImage) -> image::RgbaImage {
+pub(crate) fn resize_premultiplied(image: &image::RgbaImage, side: u32) -> image::RgbaImage {
     let mut premultiplied = image::Rgba32FImage::new(image.width(), image.height());
     for (from, to) in image.pixels().zip(premultiplied.pixels_mut()) {
         let alpha = f32::from(from[3]) / 255.0;
         *to = image::Rgba([f32::from(from[0]) / 255.0 * alpha, f32::from(from[1]) / 255.0 * alpha, f32::from(from[2]) / 255.0 * alpha, alpha]);
     }
-    let small = image::imageops::resize(&premultiplied, MASTER, MASTER, image::imageops::FilterType::Lanczos3);
-    let mut out = image::RgbaImage::new(MASTER, MASTER);
+    let small = image::imageops::resize(&premultiplied, side, side, image::imageops::FilterType::Lanczos3);
+    let mut out = image::RgbaImage::new(side, side);
     for (from, to) in small.pixels().zip(out.pixels_mut()) {
         let alpha = from[3].clamp(0.0, 1.0);
         let straight = |value: f32| if alpha > 0.0 { ((value / alpha).clamp(0.0, 1.0) * 255.0).round() as u8 } else { 0 };
@@ -243,7 +243,7 @@ fn master(app: &str, path: &Path) -> Result<Vec<u8>, String> {
     let bytes = read_regular(path, MAX_FILE)?.ok_or("the file is larger than 8 MiB")?;
     square_side(&bytes)?;
     let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).map_err(|e| format!("not a readable PNG ({e})"))?;
-    let small = resize_premultiplied(&image.to_rgba8());
+    let small = resize_premultiplied(&image.to_rgba8(), MASTER);
     let mut out = Vec::new();
     small.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).map_err(|e| format!("couldn't encode the icon ({e})"))?;
     Ok(out)
@@ -577,7 +577,7 @@ mod tests {
                 *pixel = image::Rgba([0, 0, 0, 0]);
             }
         }
-        let small = resize_premultiplied(&image);
+        let small = resize_premultiplied(&image, MASTER);
         let edge: Vec<_> = small.pixels().filter(|p| p[3] > 0).collect();
         assert!(edge.iter().any(|p| p[3] < 255), "the corner has an anti-aliased edge");
         let darkest = edge.iter().map(|p| p[0].min(p[1]).min(p[2])).min().unwrap();
