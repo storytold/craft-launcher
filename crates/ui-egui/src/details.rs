@@ -492,7 +492,7 @@ impl LauncherUi {
                                 if *platforms {
                                     platform_icons(ui, value, t);
                                 } else {
-                                    ui.add(egui::Label::new(RichText::new(*value).size(14.0).color(t.ink_strong)).wrap());
+                                    widgets::fact_value(ui, value, t.ink_strong);
                                 }
                             })
                             .response
