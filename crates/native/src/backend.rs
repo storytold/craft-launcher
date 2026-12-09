@@ -738,7 +738,13 @@ fn run_lock_change(paths: &Paths, app: &str, lock: Option<IconStyle>) -> Result<
     let _one_at_a_time = PACK_CHANGE.lock().unwrap_or_else(PoisonError::into_inner);
     let done = match lock {
         Some(IconStyle::Default) | None => crate::icon_locks::unlock(&root, app),
-        Some(IconStyle::Pack(pack)) if &*pack == artcraft_launcher_core::icons::LOCKED_PACK => return Ok(()),
+        Some(IconStyle::Pack(pack)) if &*pack == artcraft_launcher_core::icons::LOCKED_PACK => {
+            // Keeping the snapshot is only true when the app is in the suite and a snapshot exists.
+            if artcraft_launcher_core::icons::suite_app(app).is_some() && artcraft_launcher_core::icons::has_artwork(app, &pack) {
+                return Ok(());
+            }
+            return Err(format!("{app}: the pack {pack} has no picture for this app"));
+        }
         Some(IconStyle::Pack(pack)) => match artcraft_launcher_core::icons::artwork(app, &pack) {
             Some(art) => crate::icon_locks::lock(&root, app, art.png.as_ref()),
             None => return Err(format!("{app}: the pack {pack} has no picture for this app")),
@@ -6612,6 +6618,24 @@ prerelease = true
         assert!(lock_answer(&mut backend).1.is_err());
         backend.send(Command::UnlockIcon { app: "../x".into() });
         assert!(lock_answer(&mut backend).1.is_err());
+    }
+
+    #[test]
+    fn a_lock_of_the_snapshot_style_needs_a_snapshot_and_a_suite_app() {
+        let _turn = crate::icon_packs::registry_turn();
+        let platform = Platform { os: artcraft_launcher_core::Os::Linux, arch: artcraft_launcher_core::Arch::X64 };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        backend.spawn = Arc::new(|work| work());
+        let _unlock = Unlocked::of(&backend.paths);
+        let snapshot = || IconStyle::Pack(artcraft_launcher_core::icons::LOCKED_PACK.into());
+        // No snapshot file exists for the app: nothing may be reported as locked.
+        backend.send(Command::LockIcon { app: "photocraft".into(), style: snapshot() });
+        assert_eq!(lock_answer(&mut backend).1, Err("photocraft: the pack locked has no picture for this app".to_string()));
+        // An id outside the suite never passes, with or without a snapshot.
+        backend.send(Command::LockIcon { app: "../x".into(), style: snapshot() });
+        assert!(lock_answer(&mut backend).1.is_err());
+        assert!(!backend.paths.icon_locks().exists(), "nothing was written");
     }
 
     #[test]
