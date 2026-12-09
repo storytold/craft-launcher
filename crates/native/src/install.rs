@@ -509,6 +509,8 @@ fn install_at_with_profile(
             })
         }
         #[cfg(target_os = "freebsd")]
+        PackageKind::FreeBsdPkg => freebsd::install_package(app, &file, &sha256, &version, previous).map(|()| None),
+        #[cfg(target_os = "freebsd")]
         PackageKind::TarGz => freebsd::install_tree(app, &file, job.paths).map(|(bin, files, root)| Some(record(&version, kind, bin, files, root))),
         #[cfg(target_os = "linux")]
         PackageKind::TarGz => linux::install_tree(app, &file, job.paths).map(|path| Some(record(&version, kind, path, Vec::new(), false))),
@@ -825,11 +827,19 @@ pub(crate) fn choose_kinds_with(
     // Formats the launcher can't verify for this app (a macOS build with no `mac_team`) never count.
     let available: Vec<PackageKind> = available.iter().copied().filter(|k| app.installs(*k)).collect();
     let available = available.as_slice();
+    // Never overlay pkg-owned files with an unmanaged tarball on update.
+    if existing.is_some_and(|i| i.source == InstallSource::FreeBsdPkg) {
+        return available.iter().copied().filter(|k| *k == PackageKind::FreeBsdPkg).collect();
+    }
+    if available.contains(&PackageKind::FreeBsdPkg) {
+        return available.to_vec();
+    }
     if let Some(inst) = existing {
         let kind = match inst.source {
             InstallSource::Launcher => record.map(|r| r.kind),
             InstallSource::MacApp => Some(PackageKind::Dmg),
             InstallSource::Msi => Some(PackageKind::Msi),
+            InstallSource::FreeBsdPkg => Some(PackageKind::FreeBsdPkg),
             InstallSource::Deb => Some(PackageKind::Deb),
             InstallSource::Rpm => Some(PackageKind::Rpm),
             // The release's own Arch package is updated like a .deb. AUR builds and repository
@@ -914,7 +924,11 @@ pub fn available_kinds() -> Vec<PackageKind> {
     #[cfg(target_os = "linux")]
     return linux::available_kinds();
     #[cfg(target_os = "freebsd")]
-    return vec![PackageKind::TarGz];
+    return if pkexec().is_some() && Path::new(freebsd::PKG).is_file() {
+        vec![PackageKind::FreeBsdPkg, PackageKind::TarGz]
+    } else {
+        vec![PackageKind::TarGz]
+    };
     #[allow(unreachable_code)]
     Vec::new()
 }
@@ -1088,8 +1102,10 @@ pub fn uninstall(
     if let Some(msg) = managed_elsewhere(app, installed, true) {
         return Err(msg);
     }
-    if matches!(installed.source, InstallSource::MacApp | InstallSource::Msi | InstallSource::AppImage | InstallSource::Launcher)
-        && process::is_running(&path)
+    if matches!(
+        installed.source,
+        InstallSource::MacApp | InstallSource::Msi | InstallSource::AppImage | InstallSource::Launcher | InstallSource::FreeBsdPkg
+    ) && process::is_running(&path)
     {
         return Err(format!("{} is running. Quit it, then try again.", app.name));
     }
@@ -1106,6 +1122,8 @@ pub fn uninstall(
         InstallSource::Deb | InstallSource::Rpm | InstallSource::Pacman | InstallSource::Flatpak => {
             linux::remove_package(app, installed, stop, phase)
         }
+        #[cfg(target_os = "freebsd")]
+        InstallSource::FreeBsdPkg => freebsd::remove_package(app),
         #[cfg(target_os = "freebsd")]
         InstallSource::Launcher => match record {
             Some(r) => freebsd::remove_files(app.id, &r.files, r.needs_root),
@@ -1378,9 +1396,14 @@ fn pkexec() -> Option<PathBuf> {
 /// Runs a command as root through polkit (`pkexec`), which shows the desktop's password prompt.
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 fn run_as_root(args: &[&std::ffi::OsStr]) -> Result<(), String> {
+    run_as_root_with_input(args, std::process::Stdio::inherit())
+}
+
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn run_as_root_with_input(args: &[&std::ffi::OsStr], input: std::process::Stdio) -> Result<(), String> {
     let args = with_absolute_program(&SYSTEM_BIN_DIRS, args)?;
     let pkexec = pkexec().ok_or("installing system-wide needs polkit (pkexec), which isn't installed")?;
-    let status = process::command(pkexec).args(&args).status().map_err(|e| format!("couldn't ask for permission ({e})"))?;
+    let status = process::command(pkexec).args(&args).stdin(input).status().map_err(|e| format!("couldn't ask for permission ({e})"))?;
     root_outcome(status.code())
 }
 
@@ -2443,10 +2466,69 @@ mod tree {
 }
 
 #[cfg(target_os = "freebsd")]
-mod freebsd {
+pub(crate) mod freebsd {
     use std::ffi::OsStr;
 
     use super::{CraftApp, Path, PathBuf, Paths, pkexec, process, root_record, run_as_root, tree};
+
+    pub(crate) const PKG: &str = "/usr/local/sbin/pkg";
+
+    // pkg can execute install scripts as root. Read the download as the desktop user and
+    // verify the copy in a root-owned temporary directory before handing it to pkg.
+    const INSTALL_PACKAGE: &str = r#"set -eu
+dir=$(/usr/bin/mktemp -d /var/tmp/artcraft-pkg.XXXXXXXX)
+trap '/bin/rm -rf "$dir"' EXIT
+file="$dir/app.pkg"
+/bin/cat > "$file"
+[ "$(/sbin/sha256 -q "$file")" = "$1" ] || { echo 'Package checksum mismatch' >&2; exit 1; }
+pkg="$4"
+identity="$2 local/$2 $3"
+[ "$("$pkg" query -F "$file" '%n %o %v')" = "$identity" ] || { echo 'Unexpected package identity' >&2; exit 1; }
+"$pkg" install -y "$file"
+[ "$("$pkg" query '%n %o %v' "$2")" = "$identity" ]
+shift 4
+if [ "$#" -gt 0 ]; then
+    "$pkg" query -a '%Fp' > "$dir/owned"
+    for old do
+        if /usr/bin/grep -Fqx -e "$old" "$dir/owned"; then continue; else status=$?; fi
+        [ "$status" -eq 1 ] || exit "$status"
+        [ -e "$old" ] || [ -L "$old" ] || continue
+        parent=${old%/*}
+        [ "$(/bin/realpath "$parent")" = "$parent" ] || exit 1
+        /bin/rm -f -- "$old"
+    done
+fi
+"#;
+
+    pub fn install_package(app: &CraftApp, file: &Path, sha256: &str, version: &str, previous: Option<&super::Record>) -> Result<(), String> {
+        let input = std::fs::File::open(file).map_err(|e| e.to_string())?;
+        let old_tree = previous.filter(|r| r.kind == super::PackageKind::TarGz);
+        let prefix = Path::new(ROOT_PREFIX);
+        let mut old_paths = Vec::new();
+        if old_tree.is_some_and(|r| r.needs_root) {
+            let list = prefix.join(root_record::relative(app.id));
+            for path in root_record::owned(prefix, app.id, 0)? {
+                if root_record::has_symlink_ancestor(prefix, &path) {
+                    return Err(format!("refusing to migrate a file behind a symbolic link: {}", path.display()));
+                }
+                if path != list {
+                    old_paths.push(path);
+                }
+            }
+            old_paths.push(list);
+        }
+        let mut args = ["/bin/sh", "-c", INSTALL_PACKAGE, "sh", sha256, app.id, version, PKG].map(OsStr::new).to_vec();
+        args.extend(old_paths.iter().map(|p| p.as_os_str()));
+        super::run_as_root_with_input(&args, input.into())?;
+        if let Some(old) = old_tree.filter(|r| !r.needs_root) {
+            remove_files(app.id, &old.files, false)?;
+        }
+        Ok(())
+    }
+
+    pub fn remove_package(app: &CraftApp) -> Result<(), String> {
+        run_as_root(&[PKG, "delete", "-y", app.id].map(OsStr::new))
+    }
 
     /// Where system-wide tree installs go.
     const ROOT_PREFIX: &str = "/usr/local";
