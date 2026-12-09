@@ -153,7 +153,7 @@ fn quoted_path(path: &Path) -> Result<String, String> {
 /// checksum and file ([`NO_PACKAGE`] and empty quotes for a [`Previous::Withdrawn`]), and the
 /// install folder (empty quotes for the package's own).
 fn parameters(run: &str, job: &Job) -> Result<String, String> {
-    let packages = std::iter::once(&job.chosen).chain(job.previous.package());
+    let mut packages = std::iter::once(&job.chosen).chain(job.previous.package());
     if !valid_run(run)
         || !valid_app(&job.app)
         || !valid_version(job.previous.version())
