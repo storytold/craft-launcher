@@ -2,8 +2,11 @@
 
 use std::sync::Arc;
 
+#[cfg(any(target_arch = "wasm32", test))]
 use egui::epaint::text::VariationCoords;
-use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, FontTweak, Stroke, TextStyle, Visuals};
+use egui::{Color32, CornerRadius, FontData, FontFamily, FontId, Stroke, TextStyle, Visuals};
+#[cfg(any(target_arch = "wasm32", test))]
+use egui::{FontDefinitions, FontTweak};
 use serde::{Deserialize, Serialize};
 
 use crate::i18n::Lang;
@@ -367,35 +370,41 @@ pub fn mono_bold() -> FontFamily {
     bold()
 }
 
-/// Installs Figtree for the launcher's UI text.
+/// Installs the launcher's UI fonts: Figtree, then egui's Latin and symbol fallbacks and the
+/// monochrome emoji faces. On desktop (`crate::ui_fonts`) the CJK face follows them, and a system
+/// font for any other script is loaded when text needs it; the web build has no system fonts
+/// (`font_definitions`).
 /// `cjk`: the CJK language to draw, whose system font is added behind everything else, or `None`
 /// for a language that needs no CJK font.
 pub fn install_fonts(ctx: &egui::Context, cjk: Option<Lang>) {
-    let mut definitions = font_definitions(cjk);
     let pct = ctx.data(|d| d.get_temp::<u16>(egui::Id::unique("launcher-text-size"))).unwrap_or(100);
-    if pct != 100 {
-        for font in definitions.font_data.values_mut() {
-            Arc::make_mut(font).tweak.scale *= f32::from(pct) / 100.0;
-        }
-    }
-    // The craft-ui runtime keeps its own record of the fonts.
+    let scale = f32::from(pct) / 100.0;
     #[cfg(not(target_arch = "wasm32"))]
-    craft_ui::fonts::load(ctx, definitions);
+    crate::ui_fonts::install(ctx, scale, cjk);
     #[cfg(target_arch = "wasm32")]
-    ctx.set_fonts(definitions);
+    {
+        let mut definitions = font_definitions(cjk);
+        if pct != 100 {
+            for font in definitions.font_data.values_mut() {
+                Arc::make_mut(font).tweak.scale *= scale;
+            }
+        }
+        ctx.set_fonts(definitions);
+    }
 }
 
 /// The size of body text. Settings reads its scale back from this (`settings_dialog::scaled`).
 pub(crate) const BODY_SIZE: f32 = 13.0;
 
-/// The font stack both the native and the web app use.
+/// The font stack used by the web build and font-stack tests (the desktop build uses
+/// [`crate::ui_fonts::install`] instead).
 ///
 /// It starts from egui's `default_fonts` and enables `monochrome_emoji_fonts` at the workspace
 /// level, so arbitrary release-note, feed and alert text keeps the monochrome emoji coverage 0.36
 /// provided on every target, web included. The fixed gear and refresh controls stay painter-drawn
-/// [`crate::widgets::Glyph`]s rather than font glyphs. The one optional extra is a system CJK face,
-/// added only when the desktop selected a CJK language; neither a CJK face nor a system-font
+/// [`crate::widgets::Glyph`]s rather than font glyphs. Neither a CJK face nor a system-font
 /// provider is bundled.
+#[cfg(any(target_arch = "wasm32", test))]
 fn font_definitions(cjk: Option<Lang>) -> FontDefinitions {
     const FIGTREE: &[u8] = include_bytes!("../../../assets/fonts/Figtree-Variable.ttf");
     let mut fonts = FontDefinitions::default();
@@ -595,9 +604,10 @@ mod tests {
         }
     }
 
-    /// The app's bundled font set is deliberate and bounded: four Figtree weights, egui's Latin
-    /// fallbacks, its small monochrome icon face and the two attributed monochrome emoji faces.
-    /// The same function is used by the desktop and web builds, so this upper bound holds for both.
+    /// The web build's bundled font set (`font_definitions`) is deliberate and bounded: four Figtree
+    /// weights, egui's Latin fallbacks, its small monochrome icon face and the two attributed
+    /// monochrome emoji faces. The desktop stack (`ui_fonts`) has the same faces and adds system fonts
+    /// on demand; its order is tested in `ui_fonts::tests`.
     #[test]
     fn production_fonts_are_latin_plus_attributed_monochrome_fallbacks() {
         let fonts = font_definitions(None);
@@ -621,7 +631,9 @@ mod tests {
     /// Arbitrary network text must not depend on a system font: release notes, feed notices and
     /// alerts can contain emoji. This is a strict fixture over representative dynamic text, not
     /// just the fixed controls (whose gear/refresh glyphs are painter-drawn). It also pins the
-    /// bundled font-data upper bound, so a stray system face cannot make coverage pass.
+    /// bundled font-data upper bound of the web stack (`font_definitions`), so a stray system face
+    /// cannot make coverage pass. `install_fonts` runs the desktop stack here, which has the same
+    /// bundled faces.
     #[test]
     fn bundled_font_stack_covers_representative_dynamic_release_and_feed_text() {
         use egui::{FontFamily, FontId};
