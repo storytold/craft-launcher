@@ -161,6 +161,11 @@ impl LauncherUi {
                     self.run_installed(*action, id);
                 }
             }
+            // The icon the app wears and the lock on it: the details page's own place for the
+            // choice the "…" menu offers (the wide header has no such menu).
+            if entry.installed.is_some() && self.caps.manage_apps {
+                self.menu_app_icon(ui, entry);
+            }
             // Only where Install would download: an up-to-date app would be reinstalled.
             let again =
                 self.caps.manage_apps && entry.ready && entry.paused.is_none() && matches!(status, AppStatus::Available | AppStatus::UpdateAvailable);

@@ -2289,7 +2289,7 @@ impl LauncherUi {
 
     /// The icon the app wears outside the launcher too. Only the apps a pack was drawn for have a
     /// choice.
-    fn menu_app_icon(&mut self, ui: &mut Ui, entry: &AppEntry) {
+    pub(crate) fn menu_app_icon(&mut self, ui: &mut Ui, entry: &AppEntry) {
         let id = entry.app.id;
         // The lock (the backend keeps a picture of the icon) is the desktop's. A window that can't
         // lock icons offers the style choice only, as before the locks.

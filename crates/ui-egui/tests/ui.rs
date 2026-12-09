@@ -7030,6 +7030,22 @@ fn a_locked_app_shows_the_lock_mark_in_grid_and_table() {
     assert_eq!(lock_marks(&h), 1, "the row of the locked app carries one mark");
 }
 
+/// The wide details card has no "…" menu: its Manage tab offers the App icon choice, with the lock.
+#[test]
+fn the_details_manage_tab_offers_the_app_icon_choice() {
+    let (mut h, _, _, _) = import_harness(true);
+    h.set_size(egui::vec2(1600.0, 1000.0));
+    h.run_steps(8);
+    h.get_by_label("PhotoCraft details").click();
+    h.run_steps(30);
+    let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft");
+    dialog.get_by_label("Manage").click();
+    h.run_steps(6);
+    h.get_by_label("App icon").click();
+    h.run_steps(3);
+    h.get_by_label("Lock icon");
+}
+
 #[test]
 fn a_locked_apps_menu_offers_only_unlock() {
     let (mut h, _, _, _) = import_harness(true);
