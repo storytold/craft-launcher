@@ -44,7 +44,7 @@ pub struct Descriptor {
 pub struct Artifact {
     pub target: Target,
     pub asset: Download,
-    /// Required for Linux artifacts; this binds bytes, never supplies signer trust.
+    /// Required for Linux and FreeBSD artifacts; this binds bytes, never supplies signer trust.
     pub signature: Option<Download>,
     pub isolation: Isolation,
 }
@@ -128,12 +128,16 @@ pub fn parse(body: &[u8], app: &CraftApp, release: &Release) -> Result<Descripto
         if !targets.insert(&artifact.target) || !names.insert(&artifact.asset.name) {
             return Err("the nightly descriptor repeats a target or artifact name".into());
         }
-        if !matches!(artifact.target.os.as_str(), "windows" | "macos" | "linux" | "freebsd")
+        let format = artifact.target.format.as_str();
+        let known_target = match artifact.target.os.as_str() {
+            "freebsd" => matches!(format, "freebsd_pkg" | "tar_gz"),
+            "windows" | "macos" | "linux" => {
+                matches!(format, "portable_zip" | "appimage" | "dmg" | "tar_gz" | "msi" | "deb" | "rpm" | "flatpak" | "arch_pkg")
+            }
+            _ => false,
+        };
+        if !known_target
             || !matches!(artifact.target.arch.as_str(), "x86" | "x86_64" | "aarch64")
-            || !matches!(
-                artifact.target.format.as_str(),
-                "portable_zip" | "appimage" | "dmg" | "tar_gz" | "msi" | "deb" | "rpm" | "flatpak" | "arch_pkg"
-            )
             || !name(&artifact.isolation.package_identity)
             || !artifact.isolation.package_identity.ends_with(".nightly")
             || !name(&artifact.isolation.profile_contract)
@@ -142,8 +146,9 @@ pub fn parse(body: &[u8], app: &CraftApp, release: &Release) -> Result<Descripto
         {
             return Err("the nightly descriptor has an unsupported target or isolation declaration".into());
         }
-        match (&artifact.signature, artifact.target.os.as_str(), artifact.target.format.as_str()) {
-            (Some(signature), "linux", format @ ("tar_gz" | "flatpak" | "deb" | "rpm" | "appimage" | "arch_pkg")) => {
+        match (&artifact.signature, artifact.target.os.as_str(), format) {
+            (Some(signature), "linux", "tar_gz" | "flatpak" | "deb" | "rpm" | "appimage" | "arch_pkg")
+            | (Some(signature), "freebsd", "freebsd_pkg" | "tar_gz") => {
                 let expected_ext = if format == "arch_pkg" { "sig" } else { "asc" };
                 if signature.name != format!("{}.{expected_ext}", artifact.asset.name)
                     || !names.insert(&signature.name)
@@ -154,7 +159,9 @@ pub fn parse(body: &[u8], app: &CraftApp, release: &Release) -> Result<Descripto
                     return Err("the nightly detached signature does not match its bounded published archive identity".into());
                 }
             }
-            (None, "linux", _) | (Some(_), _, _) => return Err("the nightly has a missing or unsupported detached signature declaration".into()),
+            (None, "linux" | "freebsd", _) | (Some(_), _, _) => {
+                return Err("the nightly has a missing or unsupported detached signature declaration".into());
+            }
             (None, _, _) => {}
         }
         let asset = &artifact.asset;
@@ -415,9 +422,9 @@ mod tests {
         }
     }
 
-    fn signed_linux_format(format: &str, asset_name: &str, sig_ext: &str) -> (Value, Release, &'static CraftApp) {
+    fn signed_format(os: &str, format: &str, asset_name: &str, sig_ext: &str) -> (Value, Release, &'static CraftApp) {
         let (mut value, mut release, app) = fixture();
-        value["artifacts"][0]["target"] = json!({"os":"linux","arch":"x86_64","format":format});
+        value["artifacts"][0]["target"] = json!({"os":os,"arch":"x86_64","format":format});
         let signature_name = format!("{asset_name}.{sig_ext}");
         let url = format!("https://github.com/{}/releases/download/{}/{asset_name}", app.repo, release.tag);
         value["artifacts"][0]["asset"]["name"] = asset_name.into();
@@ -431,30 +438,32 @@ mod tests {
     }
 
     #[test]
-    fn linux_formats_accept_expected_detached_signature_extensions_and_reject_mismatches() {
-        for (format, asset_name, good_ext, bad_ext) in [
-            ("tar_gz", "photocraft-nightly.tar.gz", "asc", "sig"),
-            ("flatpak", "photocraft-nightly.flatpak", "asc", "sig"),
-            ("deb", "photocraft-nightly.deb", "asc", "sig"),
-            ("rpm", "photocraft-nightly.rpm", "asc", "sig"),
-            ("appimage", "photocraft-nightly.AppImage", "asc", "sig"),
-            ("arch_pkg", "photocraft-nightly.pkg.tar.zst", "sig", "asc"),
+    fn linux_and_freebsd_formats_accept_expected_detached_signature_extensions_and_reject_mismatches() {
+        for (os, format, asset_name, good_ext, bad_ext) in [
+            ("linux", "tar_gz", "photocraft-nightly.tar.gz", "asc", "sig"),
+            ("linux", "flatpak", "photocraft-nightly.flatpak", "asc", "sig"),
+            ("linux", "deb", "photocraft-nightly.deb", "asc", "sig"),
+            ("linux", "rpm", "photocraft-nightly.rpm", "asc", "sig"),
+            ("linux", "appimage", "photocraft-nightly.AppImage", "asc", "sig"),
+            ("linux", "arch_pkg", "photocraft-nightly.pkg.tar.zst", "sig", "asc"),
+            ("freebsd", "freebsd_pkg", "photocraft-nightly.pkg", "asc", "sig"),
+            ("freebsd", "tar_gz", "photocraft-freebsd-nightly.tar.gz", "asc", "sig"),
         ] {
-            let (value, mut release, app) = signed_linux_format(format, asset_name, good_ext);
+            let (value, mut release, app) = signed_format(os, format, asset_name, good_ext);
             let body = bind(&value, &mut release);
             assert!(parse(&body, app, &release).is_ok(), "{format} should accept .{good_ext}");
 
-            let (value, mut release, app) = signed_linux_format(format, asset_name, bad_ext);
+            let (value, mut release, app) = signed_format(os, format, asset_name, bad_ext);
             let body = bind(&value, &mut release);
             assert!(parse(&body, app, &release).is_err(), "{format} must reject .{bad_ext}");
 
-            let (mut value, mut release, app) = signed_linux_format(format, asset_name, good_ext);
+            let (mut value, mut release, app) = signed_format(os, format, asset_name, good_ext);
             value["artifacts"][0].as_object_mut().unwrap().remove("signature");
             let body = bind(&value, &mut release);
             assert!(parse(&body, app, &release).is_err(), "{format} must require a signature");
         }
         // Unsupported Linux format (e.g., portable_zip) is still rejected even with a signature.
-        let (value, mut release, app) = signed_linux_format("portable_zip", "photocraft-nightly.zip", "asc");
+        let (value, mut release, app) = signed_format("linux", "portable_zip", "photocraft-nightly.zip", "asc");
         let body = bind(&value, &mut release);
         assert!(parse(&body, app, &release).is_err());
     }

@@ -176,6 +176,7 @@
 	RPM package (.rpm)	Pacote RPM (.rpm)
 	Arch package (.pkg.tar.zst)	Pacote Arch (.pkg.tar.zst)
 	Flatpak bundle	Pacote Flatpak
+	FreeBSD package (.pkg)	FreeBSD package (.pkg)
 	Tarball (.tar.gz)	Arquivo (.tar.gz)
 
 # Contextual: each app's tagline, keyed by app id

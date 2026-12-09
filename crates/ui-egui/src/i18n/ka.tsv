@@ -192,6 +192,7 @@
 	RPM package (.rpm)	RPM პაკეტი (.rpm)
 	Arch package (.pkg.tar.zst)	Arch-ის პაკეტი (.pkg.tar.zst)
 	Flatpak bundle	Flatpak პაკეტი
+	FreeBSD package (.pkg)	FreeBSD package (.pkg)
 	Tarball (.tar.gz)	tar-არქივი (.tar.gz)
 
 # Contextual: each app's tagline, keyed by app id
