@@ -185,14 +185,24 @@ RISC-V (riscv64): `artcraft-launcher-<ver>-linux-riscv64.{deb,rpm,tar.gz}`, buil
 
 The tray icon uses the StatusNotifierItem standard: KDE, Xfce, Cinnamon and most other desktops show it; on GNOME install the AppIndicator extension.
 
-**FreeBSD** (14, x86_64)
+**FreeBSD 15.1** (x86_64 and aarch64)
+
+When a release includes a native FreeBSD package, install it with
+`pkg install ./artcraft-launcher-<ver>-freebsd-<arch>.pkg`. This installs the
+graphics libraries, `pkexec` for system-wide app installs, and `xdg-open` for
+Show in Files. Password prompts use the polkit authentication agent running in
+your desktop session. If your desktop has no agent, install one and enable it
+in your session startup before using system-wide installs.
+
+For a tarball, install the dependencies before unpacking it:
 
 | File | What it is |
 |---|---|
 | `artcraft-launcher-<ver>-freebsd-x86_64.tar.gz` | A tree laid out like `/usr/local` |
+| `artcraft-launcher-<ver>-freebsd-aarch64.tar.gz` | The same layout for ARM64 |
 
 ```sh
-pkg install libxkbcommon wayland libX11 libXcursor libXrandr libXi libxcb mesa-libs vulkan-loader fontconfig freetype2
+pkg install libxkbcommon wayland libX11 libXcursor libXrandr libXi libxcb mesa-libs vulkan-loader fontconfig freetype2 polkit xdg-utils
 tar -xzf artcraft-launcher-<ver>-freebsd-x86_64.tar.gz --strip-components 1 -C /usr/local
 artcraft-launcher
 ```
