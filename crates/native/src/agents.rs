@@ -429,13 +429,40 @@ fn make_executable(_path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Serialises every change to the app list and the gateway copy. Detection refreshes them on a
-/// background thread while Settings may be turning agents off; without this, a refresh that
-/// read "on" just before the switch could write the list back after it was removed.
+/// Serialises every change to the app list and the gateway copy within this process. Detection
+/// refreshes them on a background thread while Settings may be turning agents off; without this,
+/// a refresh that read "on" just before the switch could write the list back after it was removed.
 static LOCK: Mutex<()> = Mutex::new(());
 
-fn lock() -> MutexGuard<'static, ()> {
-    LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+/// The file in [`mcp_dir`] whose lock does the same across processes: `artcraft-launcher agents
+/// off` in a shell races the open window's refresh, and two shell commands race each other.
+const LOCK_FILE: &str = ".lock";
+
+/// Held while the app list, the gateway copy or a client entry changes: [`LOCK`], and the lock on
+/// [`LOCK_FILE`] when it could be taken. Closing the file releases its lock.
+struct Lock {
+    _file: Option<std::fs::File>,
+    _mutex: MutexGuard<'static, ()>,
+}
+
+fn lock() -> Lock {
+    lock_in(mcp_dir().as_deref())
+}
+
+/// [`lock`] with the lock file in `dir`. The in-process mutex comes first, so threads here never
+/// wait on the file lock (whose behaviour between handles in one process is platform-dependent).
+/// A lock file that can't be taken leaves only the mutex: losing the cross-process guard is
+/// better than refusing the change.
+fn lock_in(dir: Option<&Path>) -> Lock {
+    let mutex = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let file = dir.and_then(|dir| {
+        let path = dir.join(LOCK_FILE);
+        let file = std::fs::create_dir_all(dir)
+            .and_then(|()| std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(&path))
+            .and_then(|file| file.lock().map(|()| file));
+        file.map_err(|e| log::warn!("couldn't lock {} ({e}); other launcher processes may change agents at the same time", path.display())).ok()
+    });
+    Lock { _file: file, _mutex: mutex }
 }
 
 /// What Settings shows. While agents are on, the app list and the gateway copy are refreshed
@@ -555,13 +582,13 @@ pub fn set_access(all: bool, apps: Vec<String>, services: &[AppEntry]) -> Result
 pub fn set_client(client: McpClient, added: bool) -> Result<(), String> {
     let (config, _) = client_paths(client).ok_or("couldn't find the home folder")?;
     let dir = mcp_dir().ok_or("couldn't find the per-user configuration folder")?;
+    let _guard = lock();
     if !added {
         return unregister(&config, &gateway_copy(&dir));
     }
     if !flag_on() {
         return Err(NO_FLAG.into());
     }
-    let _guard = lock();
     if !enabled(&dir) {
         return Err("turn on \"Allow MCP connections to Craft apps\" first".into());
     }

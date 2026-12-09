@@ -449,3 +449,16 @@ fn ai_agents_are_on_by_default_and_respect_explicit_opt_out() {
     let env_re_enables = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = false\n"), Some("AI-MCP"));
     assert!(flag_on_in(&env_re_enables), "CRAFT_FLAGS=AI-MCP overrides file opt-out");
 }
+
+/// The guard holds the lock another process takes (CodeRabbit on #1905): a shell's `agents off`
+/// must wait while the window's refresh writes the list back, not interleave with it.
+#[test]
+fn the_agents_lock_holds_the_lock_file_until_it_is_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let mcp = dir.path().join("mcp");
+    let other = || std::fs::OpenOptions::new().write(true).open(mcp.join(LOCK_FILE)).unwrap();
+    let guard = lock_in(Some(&mcp));
+    assert!(matches!(other().try_lock(), Err(std::fs::TryLockError::WouldBlock)), "another handle is kept out while the guard is held");
+    drop(guard);
+    assert!(other().try_lock().is_ok(), "and gets in once it is dropped");
+}
