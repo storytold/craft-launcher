@@ -786,6 +786,13 @@ fn tray_step(requests: &[Request]) -> TrayStep {
     }
 }
 
+/// The path a file dialog returned, as the text the UI passes on. A path that is not valid text
+/// keeps its readable part and a replacement character for the rest: it names no file, so the
+/// import says it can't read it, as it does for a dropped file, instead of acting like a cancel.
+fn picked_text(path: Option<std::path::PathBuf>) -> Option<String> {
+    path.map(|p| p.to_string_lossy().into_owned())
+}
+
 /// The nearest folder at or above `initial` that exists, so Browse starts near a default that is
 /// often created only by the first install (`Program Files\ArtCraft`).
 fn nearest_existing_folder(initial: Option<&str>) -> Option<std::path::PathBuf> {
@@ -903,7 +910,7 @@ impl Host for DesktopHost {
         if let Some(folder) = nearest_existing_folder(initial) {
             dialog = dialog.set_directory(folder);
         }
-        dialog.pick_file().and_then(|p| p.to_str().map(str::to_string))
+        picked_text(dialog.pick_file())
     }
 
     fn default_install_folder(&mut self, kind: artcraft_launcher_core::PackageKind, arch: Option<artcraft_launcher_core::Arch>) -> Option<String> {
@@ -1415,6 +1422,20 @@ fn should_hide_app_for_hidden_start(hidden: bool, close_to_tray: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// A picked file whose path is not valid text is still an answer, not a cancel.
+    #[test]
+    fn a_picked_path_that_is_not_text_is_not_a_cancel() {
+        #[cfg(unix)]
+        let name = std::os::unix::ffi::OsStringExt::from_vec(vec![b'a', 0xFF, b'.', b'p', b'n', b'g']);
+        #[cfg(windows)]
+        let name = std::os::windows::ffi::OsStringExt::from_wide(&[0x61, 0xD800, 0x2E, 0x70, 0x6E, 0x67]);
+        let picked: std::ffi::OsString = name;
+        assert!(picked.to_str().is_none(), "the test path is not text");
+        let text = super::picked_text(Some(picked.into())).expect("a picked file is an answer");
+        assert!(text.starts_with('a') && text.ends_with(".png"), "{text}");
+        assert_eq!(super::picked_text(None), None, "a cancel stays a cancel");
+    }
+
     use std::ptr::NonNull;
     use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
     use std::sync::mpsc::Sender;
