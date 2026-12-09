@@ -1596,7 +1596,7 @@ impl NativeBackend {
 
     /// Give the apps the icon style the user picked, on the desktop as well as in the launcher.
     /// `apps` is empty for "every app the user chose a style for". Runs on its own thread: the
-    /// platform work (a PowerShell run on Windows) can take a moment, and a frame must never wait
+    /// platform work (rewriting shortcuts on Windows) can take a moment, and a frame must never wait
     /// for it. Developer Builds keep their own artwork, so only the stable backend does this.
     fn apply_icons(&self, apps: Vec<String>) {
         if self.shared.channel != artcraft_launcher_core::nightly::InstallChannel::Stable {
