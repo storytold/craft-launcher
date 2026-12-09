@@ -40,6 +40,9 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use serde::Serialize;
 
+#[cfg(windows)]
+use artcraft_launcher_core::catalog::MsiRegistration;
+
 use super::MsiScope;
 
 /// Signals that a package should use the direct Windows Installer route because the verified
@@ -94,6 +97,9 @@ struct Manifest {
 struct Removal {
     app: String,
     product_code: String,
+    /// The desktop's signed catalog when this app is newer than the bundled roster.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    catalog: Option<crate::hosted_catalog::SignedCatalog>,
 }
 
 /// The command every per-machine batch member waits under: the installer queue's merging key
@@ -345,12 +351,17 @@ fn ask_once(dir: &Path, manifest: &Path) -> Prompt {
 pub(super) fn remove(app: &super::CraftApp, product_code: &str, dir: &Path) -> Result<(), String> {
     use artcraft_launcher_core::protocol::CANCELLED;
 
-    if !registered_machine_product(app, product_code) {
+    if !registered_machine_product(app.msi_registration(), product_code) {
         return Err(format!("couldn't confirm the all-users Windows Installer registration for {}", app.name));
     }
+    let catalog = if bundled_app(app.id).is_some() {
+        None
+    } else {
+        Some(crate::hosted_catalog::active_signed_catalog().cloned().ok_or("couldn't find the signed catalog for this app")?)
+    };
     std::fs::create_dir_all(dir).map_err(|e| format!("couldn't create the installer session folder ({e})"))?;
     let dir = dunce::canonicalize(dir).map_err(|e| format!("couldn't resolve the installer session folder ({e})"))?;
-    let removal = Removal { app: app.id.to_string(), product_code: product_code.to_string() };
+    let removal = Removal { app: app.id.to_string(), product_code: product_code.to_string(), catalog };
     let mut held = Vec::new();
     let (manifest, token) = prepare(Vec::new(), Some(removal), &dir, &mut held)?;
     let results = sibling(&manifest, "results");
@@ -376,9 +387,9 @@ pub(super) fn remove(app: &super::CraftApp, product_code: &str, dir: &Path) -> R
 }
 
 #[cfg(windows)]
-fn registered_machine_product(app: &super::CraftApp, code: &str) -> bool {
+fn registered_machine_product(registration: MsiRegistration<'_>, code: &str) -> bool {
     crate::msi_context::valid_product_code(code)
-        && crate::detect::windows::record_scope(app, code) == Some(MsiScope::PerMachine)
+        && crate::detect::windows::registration_scope(registration, code) == Some(MsiScope::PerMachine)
         && crate::msi_context::probe(code) == Ok(MsiScope::PerMachine)
 }
 
@@ -545,6 +556,11 @@ fn write_results(path: &Path, token: &str, codes: &[(String, i32)]) -> Result<()
 /// the file.
 #[cfg(windows)]
 pub fn run_elevated(manifest: &Path) -> Result<(), String> {
+    run_elevated_with_removal(manifest, remove_registered)
+}
+
+#[cfg(windows)]
+fn run_elevated_with_removal(manifest: &Path, uninstall: impl FnOnce(MsiRegistration<'_>, &str) -> i32) -> Result<(), String> {
     let text = std::fs::read_to_string(manifest).map_err(|e| format!("couldn't read the batch manifest ({e})"))?;
     let session: Manifest = serde_json::from_str(&text).map_err(|e| format!("couldn't understand the batch manifest ({e})"))?;
     if session.removal.is_some() && !session.msis.is_empty() {
@@ -565,7 +581,7 @@ pub fn run_elevated(manifest: &Path) -> Result<(), String> {
         codes.push((entry.app.clone(), install_one(entry)));
     }
     if let Some(removal) = session.removal {
-        let code = remove_one(&removal);
+        let code = remove_one(&removal, uninstall);
         codes.push((removal.app, code));
     }
     write_results(&sibling(manifest, "results"), &session.token, &codes)?;
@@ -574,22 +590,44 @@ pub fn run_elevated(manifest: &Path) -> Result<(), String> {
 }
 
 #[cfg(windows)]
-fn remove_one(entry: &Removal) -> i32 {
-    let Some(app) = super::CraftApp::by_id(&entry.app) else {
+fn bundled_app(id: &str) -> Option<&'static super::CraftApp> {
+    artcraft_launcher_core::catalog::SUITE.iter().find(|app| app.id == id)
+}
+
+#[cfg(windows)]
+fn remove_one(entry: &Removal, uninstall: impl FnOnce(MsiRegistration<'_>, &str) -> i32) -> i32 {
+    // UAC can run this helper in a different account. Use the caller's exact signed snapshot,
+    // and verify it with the pinned key before admitting any app outside the bundled roster.
+    let Some(signed) = &entry.catalog else {
+        return bundled_app(&entry.app).map_or(1605, |app| uninstall(app.msi_registration(), &entry.product_code));
+    };
+    let catalog = match signed.verify() {
+        Ok(catalog) => catalog,
+        Err(why) => {
+            log::warn!("couldn't verify the signed catalog for MSI removal: {why}");
+            return 1605;
+        }
+    };
+    let Some(registration) = catalog.msi_registration(&entry.app) else {
         return 1605;
     };
-    if !registered_machine_product(app, &entry.product_code) {
+    uninstall(registration, &entry.product_code)
+}
+
+#[cfg(windows)]
+fn remove_registered(registration: MsiRegistration<'_>, product_code: &str) -> i32 {
+    if !registered_machine_product(registration, product_code) {
         return 1605;
     }
     let installer = match super::windows::msiexec() {
         Ok(installer) => installer,
         Err(error) => {
-            log::warn!("{}: {error}", app.name);
+            log::warn!("{}: {error}", registration.name);
             return -1;
         }
     };
     crate::process::command(installer)
-        .args(["/x", &entry.product_code, "/qn", "/norestart", "MSIRESTARTMANAGERCONTROL=DisableShutdown", "MSIDISABLERMRESTART=1"])
+        .args(["/x", product_code, "/qn", "/norestart", "MSIRESTARTMANAGERCONTROL=DisableShutdown", "MSIDISABLERMRESTART=1"])
         .status()
         .ok()
         .and_then(|status| status.code())
@@ -846,13 +884,54 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let manifest = dir.path().join("remove.json");
             let code = "{00000000-0000-0000-0000-000000000000}";
-            let request =
-                Manifest { token: "test".into(), msis: Vec::new(), removal: Some(Removal { app: "lightcraft".into(), product_code: code.into() }) };
+            let request = Manifest {
+                token: "test".into(),
+                msis: Vec::new(),
+                removal: Some(Removal { app: "lightcraft".into(), product_code: code.into(), catalog: None }),
+            };
             write_new(&manifest, &serde_json::to_string(&request).unwrap()).unwrap();
             run_elevated(&manifest).unwrap();
             let results = std::fs::read_to_string(sibling(&manifest, "results")).unwrap();
             assert_eq!(parse_results(&results, "test"), vec![("lightcraft".into(), 1605)]);
             assert!(!sibling(&manifest, "pid").exists());
+        }
+
+        #[test]
+        fn a_removal_manifest_supplies_only_verified_app_registrations() {
+            use artcraft_launcher_core::hosted_catalog::{BUILD_CATALOG_SIG, BUILD_CATALOG_TOML};
+
+            let dir = tempfile::tempdir().unwrap();
+            let app = bundled_app("lightcraft").unwrap();
+            let catalog = std::str::from_utf8(BUILD_CATALOG_TOML).unwrap();
+            let signature = std::str::from_utf8(BUILD_CATALOG_SIG).unwrap();
+            let product_code = "{00000000-0000-0000-0000-000000000000}";
+            let signed = serde_json::json!({ "catalog": catalog, "signature": signature });
+            let tampered = serde_json::json!({ "catalog": format!("{catalog}\n"), "signature": signature });
+
+            for (file, id, signed, allowed) in [
+                ("bundled", app.id, serde_json::Value::Null, true),
+                ("signed", app.id, signed.clone(), true),
+                ("tampered", app.id, tampered, false),
+                ("unknown", "examplecraft", signed, false),
+                ("missing", "examplecraft", serde_json::Value::Null, false),
+            ] {
+                let manifest = dir.path().join(format!("{file}.json"));
+                let request = serde_json::json!({
+                    "token": "test",
+                    "msis": [],
+                    "removal": { "app": id, "product_code": product_code, "catalog": signed },
+                });
+                write_new(&manifest, &request.to_string()).unwrap();
+                run_elevated_with_removal(&manifest, |registration, code| {
+                    assert!(allowed);
+                    assert_eq!(registration.name, app.name);
+                    assert_eq!(code, product_code);
+                    0
+                })
+                .unwrap();
+                let results = std::fs::read_to_string(sibling(&manifest, "results")).unwrap();
+                assert_eq!(parse_results(&results, "test"), vec![(id.into(), if allowed { 0 } else { 1605 })]);
+            }
         }
 
         #[test]
