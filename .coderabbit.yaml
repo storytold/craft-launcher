@@ -4,3 +4,7 @@ reviews:
     # Dependabot bumps are checked by CI; skip CodeRabbit reviews on them.
     ignore_usernames:
       - "dependabot[bot]"
+  # CodeRabbit blocks *.tsv by default, so reviews of the UI translation catalogs were skipped.
+  # Naming the directory here overrides that block for these catalogs only.
+  path_filters:
+    - "crates/ui-egui/src/i18n/*.tsv"
