@@ -2505,7 +2505,7 @@ fi
         let old_tree = previous.filter(|r| r.kind == super::PackageKind::TarGz);
         let prefix = Path::new(ROOT_PREFIX);
         let old_paths = if old_tree.is_some_and(|r| r.needs_root) {
-            root_record::migration_paths(prefix, app.id, 0, || crate::detect::freebsd::registered_release_package(app).is_some())?
+            root_record::migration_paths(prefix, app.id, 0, || crate::detect::freebsd::release_package(app).is_some())?
         } else {
             Vec::new()
         };
