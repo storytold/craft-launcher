@@ -265,30 +265,48 @@ mod macos {
             return Ok(());
         }
         let path = bundle.to_str().ok_or("unusual characters in the app's path")?;
-        let changed = autoreleasepool(|_| {
-            let image = match png {
-                // A picture macOS cannot read must not clear the icon that is there.
-                Some(png) => Some(
-                    NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(png))
-                        .ok_or_else(|| format!("couldn't read the pack's picture for {}", app.id))?,
-                ),
-                None => None,
+        let set = png.is_some();
+        with_marker(&marker, set, || {
+            let changed = autoreleasepool(|_| {
+                let image = match png {
+                    // A picture macOS cannot read must not clear the icon that is there.
+                    Some(png) => Some(
+                        NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(png))
+                            .ok_or_else(|| format!("couldn't read the pack's picture for {}", app.id))?,
+                    ),
+                    None => None,
+                };
+                Ok::<bool, String>(NSWorkspace::sharedWorkspace().setIcon_forFile_options(
+                    image.as_deref(),
+                    &NSString::from_str(path),
+                    NSWorkspaceIconCreationOptions::empty(),
+                ))
+            })?;
+            if changed { Ok(()) } else { Err(format!("macOS wouldn't change the icon of {}", bundle.display())) }
+        })
+    }
+
+    /// Runs `change` with the marker in the state the icon will be in. A new icon writes the marker
+    /// first, so a failed write leaves the icon alone, and a failed `change` takes a marker this call
+    /// wrote away again (one that was already there stays: the icon it names is still on the bundle).
+    /// Going back to the app's own icon removes the marker once `change` has succeeded.
+    pub(super) fn with_marker(marker: &Path, set: bool, change: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+        if !set {
+            change()?;
+            return match std::fs::remove_file(marker) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("couldn't remove {} ({e})", marker.display())),
+                _ => Ok(()),
             };
-            Ok::<bool, String>(NSWorkspace::sharedWorkspace().setIcon_forFile_options(
-                image.as_deref(),
-                &NSString::from_str(path),
-                NSWorkspaceIconCreationOptions::empty(),
-            ))
-        })?;
-        if !changed {
-            return Err(format!("macOS wouldn't change the icon of {}", bundle.display()));
         }
-        if png.is_some() {
-            return crate::paths::write_atomic(&marker, b"");
+        let had_marker = marker.is_file();
+        crate::paths::write_atomic(marker, b"")?;
+        let Err(error) = change() else { return Ok(()) };
+        if had_marker {
+            return Err(error);
         }
-        match std::fs::remove_file(&marker) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("couldn't remove {} ({e})", marker.display())),
-            _ => Ok(()),
+        match std::fs::remove_file(marker) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{error}; couldn't remove {} ({e})", marker.display())),
+            _ => Err(error),
         }
     }
 }
@@ -683,6 +701,30 @@ mod tests {
         let paths = crate::paths::Paths { data: std::path::PathBuf::from("/data"), cache: std::path::PathBuf::from("/cache") };
         let app = CraftApp::by_id("photocraft").unwrap();
         assert_eq!(macos::marker(&paths, app), std::path::Path::new("/data/icons/photocraft.custom"));
+    }
+
+    /// The marker exists before the icon changes, and a failed change takes it away again, so
+    /// Default can always clear an icon the launcher set. Not compiled locally: macOS only.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_marker_is_written_before_the_icon_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("icons").join("photocraft.custom");
+        let seen = std::cell::Cell::new(false);
+        let failed = macos::with_marker(&marker, true, || {
+            seen.set(marker.is_file());
+            Err("setIcon failed".to_owned())
+        });
+        assert_eq!(failed, Err("setIcon failed".to_owned()));
+        assert!(seen.get(), "the marker was there when the icon changed");
+        assert!(!marker.exists(), "a failed change leaves no marker");
+
+        macos::with_marker(&marker, true, || Ok(())).unwrap();
+        assert!(marker.is_file(), "a changed icon keeps its marker");
+        assert!(macos::with_marker(&marker, true, || Err("again".to_owned())).is_err());
+        assert!(marker.is_file(), "a marker from an earlier change stays when this one fails");
+        macos::with_marker(&marker, false, || Ok(())).unwrap();
+        assert!(!marker.exists(), "Default removes the marker");
     }
 
     #[cfg(windows)]
