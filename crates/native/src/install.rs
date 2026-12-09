@@ -2423,19 +2423,11 @@ fi
         let input = std::fs::File::open(file).map_err(|e| e.to_string())?;
         let old_tree = previous.filter(|r| r.kind == super::PackageKind::TarGz);
         let prefix = Path::new(ROOT_PREFIX);
-        let mut old_paths = Vec::new();
-        if old_tree.is_some_and(|r| r.needs_root) {
-            let list = prefix.join(root_record::relative(app.id));
-            for path in root_record::owned(prefix, app.id, 0)? {
-                if root_record::has_symlink_ancestor(prefix, &path) {
-                    return Err(format!("refusing to migrate a file behind a symbolic link: {}", path.display()));
-                }
-                if path != list {
-                    old_paths.push(path);
-                }
-            }
-            old_paths.push(list);
-        }
+        let old_paths = if old_tree.is_some_and(|r| r.needs_root) {
+            root_record::migration_paths(prefix, app.id, 0, || crate::detect::freebsd::registered_release_package(app).is_some())?
+        } else {
+            Vec::new()
+        };
         let mut args = ["/bin/sh", "-c", INSTALL_PACKAGE, "sh", sha256, app.id, version, PKG].map(OsStr::new).to_vec();
         args.extend(old_paths.iter().map(|p| p.as_os_str()));
         super::run_as_root_with_input(&args, input.into())?;

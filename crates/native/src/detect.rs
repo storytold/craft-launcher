@@ -793,6 +793,11 @@ pub mod freebsd {
         if !bin.is_file() {
             return None;
         }
+        registered_release_package(app)
+    }
+
+    /// The package database remains authoritative if a repair must restore the executable.
+    pub(crate) fn registered_release_package(app: &CraftApp) -> Option<Installed> {
         let meta = crate::process::capture(crate::install::freebsd::PKG, &["query", "%o %v", app.id], Duration::from_secs(5))?;
         let (origin, release) = meta.trim().split_once(' ')?;
         if origin != format!("local/{}", app.id) {
@@ -801,7 +806,7 @@ pub mod freebsd {
         Some(Installed {
             version: version::parse(release),
             source: InstallSource::FreeBsdPkg,
-            location: bin.display().to_string(),
+            location: Path::new("/usr/local/bin").join(app.id).display().to_string(),
             package: Some(app.id.to_string()),
             externally_managed: false,
             origin: Some(origin.to_string()),
