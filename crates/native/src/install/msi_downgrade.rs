@@ -8,7 +8,7 @@
 //! checksums: the chosen one, and the installed version's own, to put back (or, for a copy whose
 //! version has no release of its own, the pre-release with its numbers that the person agreed to).
 //! A copy whose release was withdrawn has nothing to put back: it goes back only once the person
-//! agreed to that, and a failure then leaves the app uninstalled. Then:
+//! agreed to that, and a failure after a registration was removed can leave the app uninstalled. Then:
 //! 1. The installed copy is removed. If that fails, nothing has changed.
 //! 2. The chosen version is installed in the same folder and context. If that fails, the
 //!    installed version goes back in from its package.
