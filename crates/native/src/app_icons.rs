@@ -286,10 +286,12 @@ mod macos {
         })
     }
 
-    /// Runs `change` with the marker in the state the icon will be in. A new icon writes the marker
-    /// first, so a failed write leaves the icon alone, and a failed `change` takes a marker this call
-    /// wrote away again (one that was already there stays: the icon it names is still on the bundle).
-    /// Going back to the app's own icon removes the marker once `change` has succeeded.
+    /// Runs `change` with the marker in the state the icon will be in.
+    ///
+    /// A new icon writes the marker first, so a failed write leaves the icon alone. A failed `change`
+    /// takes a marker this call wrote away again; a marker that was already there stays, because the
+    /// icon it names is still on the bundle. Going back to the app's own icon removes the marker
+    /// once `change` has succeeded.
     pub(super) fn with_marker(marker: &Path, set: bool, change: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
         if !set {
             change()?;
@@ -318,8 +320,8 @@ mod macos {
 /// shortcut is read and written in this process through the shell's own `IShellLink` and
 /// `IPersistFile` (`winsafe`), so no script host starts (docs/incident-2026-10-windows-antivirus.md).
 ///
-/// Going back to [`IconStyle::Default`] clears the icon of every shortcut that still points at the
-/// launcher's `.ico`, so each one shows its target's own icon again, as it did before.
+/// Going back to [`IconStyle::Default`] points every shortcut that still names the launcher's `.ico`
+/// at its target again, so each one shows its target's own icon, as it did before.
 #[cfg(windows)]
 mod windows {
     use std::path::{Path, PathBuf};
@@ -487,9 +489,8 @@ mod windows {
         file.Load(name, co::STGM::READ).map_err(|e| e.to_string())?;
         let (current, _) = link.GetIconLocation().map_err(|e| e.to_string())?;
         let points_at = |icon: &Path| !current.is_empty() && key(Path::new(&current)) == key(icon);
-        // No flag: the target's long path with its environment strings expanded.
-        let plain = co::SLGP::SHORTPATH & co::SLGP::UNCPRIORITY;
-        let target = match link.GetPath(None, plain) {
+        // No flag (`SLGP::default()` is 0): the target's long path with its environment strings expanded.
+        let target = match link.GetPath(None, co::SLGP::default()) {
             Ok(target) => target,
             // A shortcut to something that isn't a file (a Store app, a control panel).
             Err(hr) if hr == co::HRESULT::S_FALSE => String::new(),
