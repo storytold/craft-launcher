@@ -10,8 +10,8 @@
 //!   rewritten. Inside the launcher's own Flatpak the host's data folder is used.
 //! - **macOS**: `NSWorkspace`'s custom file icon — the same thing Finder's Get Info → paste icon
 //!   sets. The bundle's `Contents/Resources` is never touched, so its code signature stays valid.
-//! - **Windows**: the icon of the app's shortcuts (Start menu, desktop, taskbar pin), through
-//!   PowerShell's `WScript.Shell`. The exe's own embedded icon is never touched.
+//! - **Windows**: the icon of the app's shortcuts (Start menu, desktop, taskbar pin), through the
+//!   shell's `IShellLink` in this process. The exe's own embedded icon is never touched.
 //!
 //! [`apply`] with [`IconStyle::Default`] puts the app's own icon back and takes away everything an
 //! earlier call wrote. Nothing here is fatal to an install: the caller logs a failure and carries
@@ -31,22 +31,31 @@ fn artwork(app: &CraftApp, style: &IconStyle) -> Option<artcraft_launcher_core::
 /// it (macOS and Windows); `paths` is where the launcher keeps its own files.
 pub fn apply(app: &CraftApp, style: &IconStyle, installed: Option<&Installed>, paths: &crate::paths::Paths) -> Result<(), String> {
     let style = if app.supports_icon_style(style) { style } else { &IconStyle::Default };
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-    {
-        let _ = (installed, paths);
-        return theme::apply(app, style);
-    }
-    #[cfg(target_os = "macos")]
-    {
-        return macos::apply(app, style, installed, paths);
-    }
-    #[cfg(windows)]
-    return windows::apply(app, style, installed, paths);
-    #[allow(unreachable_code)]
-    {
-        let _ = (app, style, installed, paths);
-        Err("changing an app's icon isn't supported here".into())
-    }
+    apply_here(app, style, installed, paths)
+}
+
+/// [`apply`] on Linux and FreeBSD: the icon theme, which needs neither the install nor our files.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn apply_here(app: &CraftApp, style: &IconStyle, _installed: Option<&Installed>, _paths: &crate::paths::Paths) -> Result<(), String> {
+    theme::apply(app, style)
+}
+
+/// [`apply`] on macOS: the bundle's custom Finder icon.
+#[cfg(target_os = "macos")]
+fn apply_here(app: &CraftApp, style: &IconStyle, installed: Option<&Installed>, paths: &crate::paths::Paths) -> Result<(), String> {
+    macos::apply(app, style, installed, paths)
+}
+
+/// [`apply`] on Windows: the icon of the app's shortcuts.
+#[cfg(windows)]
+fn apply_here(app: &CraftApp, style: &IconStyle, installed: Option<&Installed>, paths: &crate::paths::Paths) -> Result<(), String> {
+    windows::apply(app, style, installed, paths)
+}
+
+/// [`apply`] on any other system: nothing to change.
+#[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "macos", windows)))]
+fn apply_here(_app: &CraftApp, _style: &IconStyle, _installed: Option<&Installed>, _paths: &crate::paths::Paths) -> Result<(), String> {
+    Err("changing an app's icon isn't supported here".into())
 }
 
 /// Runs `run`, which gives several apps an icon through [`apply`], and lets the system look at what
@@ -249,46 +258,69 @@ mod macos {
             return Ok(());
         }
         let path = bundle.to_str().ok_or("unusual characters in the app's path")?;
-        let changed = autoreleasepool(|_| {
-            let image = match png {
-                // A picture macOS cannot read must not clear the icon that is there.
-                Some(png) => Some(
-                    NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(png))
-                        .ok_or_else(|| format!("couldn't read the pack's picture for {}", app.id))?,
-                ),
-                None => None,
+        let set = png.is_some();
+        with_marker(&marker, set, || {
+            let changed = autoreleasepool(|_| {
+                let image = match png {
+                    // A picture macOS cannot read must not clear the icon that is there.
+                    Some(png) => Some(
+                        NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(png))
+                            .ok_or_else(|| format!("couldn't read the pack's picture for {}", app.id))?,
+                    ),
+                    None => None,
+                };
+                Ok::<bool, String>(NSWorkspace::sharedWorkspace().setIcon_forFile_options(
+                    image.as_deref(),
+                    &NSString::from_str(path),
+                    NSWorkspaceIconCreationOptions::empty(),
+                ))
+            })?;
+            if changed { Ok(()) } else { Err(format!("macOS wouldn't change the icon of {}", bundle.display())) }
+        })
+    }
+
+    /// Runs `change` with the marker in the state the icon will be in. A new icon writes the marker
+    /// first, so a failed write leaves the icon alone, and a failed `change` takes a marker this call
+    /// wrote away again (one that was already there stays: the icon it names is still on the bundle).
+    /// Going back to the app's own icon removes the marker once `change` has succeeded.
+    pub(super) fn with_marker(marker: &Path, set: bool, change: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+        if !set {
+            change()?;
+            return match std::fs::remove_file(marker) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("couldn't remove {} ({e})", marker.display())),
+                _ => Ok(()),
             };
-            Ok::<bool, String>(NSWorkspace::sharedWorkspace().setIcon_forFile_options(
-                image.as_deref(),
-                &NSString::from_str(path),
-                NSWorkspaceIconCreationOptions::empty(),
-            ))
-        })?;
-        if !changed {
-            return Err(format!("macOS wouldn't change the icon of {}", bundle.display()));
         }
-        if png.is_some() {
-            return crate::paths::write_atomic(&marker, b"");
+        let had_marker = marker.is_file();
+        crate::paths::write_atomic(marker, b"")?;
+        let Err(error) = change() else { return Ok(()) };
+        if had_marker {
+            return Err(error);
         }
-        crate::paths::remove_if_present(&marker)
+        match std::fs::remove_file(marker) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{error}; couldn't remove {} ({e})", marker.display())),
+            _ => Err(error),
+        }
     }
 }
 
 /// Windows: the icon of the app's shortcuts.
 ///
 /// Windows takes a window's taskbar icon from its exe, so the exe is never touched; what changes is
-/// the icon each `.lnk` points at — the Start menu entry, a desktop shortcut, a taskbar pin. The
-/// work goes through PowerShell's `WScript.Shell`, because reading and writing a `.lnk` needs COM
-/// and the workspace forbids `unsafe`.
+/// the icon each `.lnk` points at — the Start menu entry, a desktop shortcut, a taskbar pin. Each
+/// shortcut is read and written in this process through the shell's own `IShellLink` and
+/// `IPersistFile` (`winsafe`), so no script host starts (docs/incident-2026-10-windows-antivirus.md).
 ///
-/// Going back to [`IconStyle::Default`] points the shortcuts at the exe again, which is where a
-/// Craft App's own installer puts them in the first place, so nothing has to be remembered.
+/// Going back to [`IconStyle::Default`] clears the icon of every shortcut that still points at the
+/// launcher's `.ico`, so each one shows its target's own icon again, as it did before.
 #[cfg(windows)]
 mod windows {
     use std::path::{Path, PathBuf};
     use std::time::Duration;
 
     use artcraft_launcher_core::{CraftApp, IconStyle, Installed};
+    use winsafe::co;
+    use winsafe::prelude::*;
 
     use super::{artwork, decoded};
 
@@ -296,50 +328,188 @@ mod windows {
     const ICO_SIZES: [u32; 7] = [16, 24, 32, 48, 64, 128, 256];
 
     pub fn apply(app: &CraftApp, style: &IconStyle, installed: Option<&Installed>, paths: &crate::paths::Paths) -> Result<(), String> {
+        apply_in(app, style, installed, paths, &shortcut_roots(), refresh_shell_icons)
+    }
+
+    /// [`apply`] over the shortcut folders `roots`; `refresh` runs once the shortcuts were visited.
+    pub(super) fn apply_in(
+        app: &CraftApp,
+        style: &IconStyle,
+        installed: Option<&Installed>,
+        paths: &crate::paths::Paths,
+        roots: &[PathBuf],
+        refresh: impl FnOnce(),
+    ) -> Result<(), String> {
         let Some(recorded) = installed.map(|i| PathBuf::from(&i.location)) else { return Ok(()) };
         // Detection records the exe on Windows and the folder for a portable copy; take either.
-        let (exe, folder) = if recorded.is_dir() {
-            (recorded.join(format!("{}.exe", app.id)), recorded.clone())
+        let (owner, exe, folder) = if recorded.is_dir() {
+            // A drive root holds every shortcut target on the drive, other apps' included.
+            if recorded.parent().is_none() {
+                return Err(format!("{} is a drive root, so its shortcuts can't be told from other apps'", recorded.display()));
+            }
+            (Owner::Folder(folder_key(&recorded)), recorded.join(format!("{}.exe", app.id)), recorded.clone())
         } else {
-            (recorded.clone(), recorded.parent().map_or_else(|| recorded.clone(), Path::to_path_buf))
+            (Owner::Exe(key(&recorded)), recorded.clone(), recorded.parent().map_or_else(|| recorded.clone(), Path::to_path_buf))
         };
         if !folder.is_dir() {
             return Ok(());
         }
         let ours = paths.data.join("icons").join(format!("{}.ico", app.id));
-        let icon = match artwork(app, style) {
+        let change = match artwork(app, style) {
             Some(art) => {
                 crate::paths::write_atomic(&ours, &ico(art.png.as_ref())?)?;
-                ours.clone()
+                Change::Point { owner, icon: ours.clone() }
             }
-            // No shortcut was ever pointed at an icon of ours, so they all still show the exe's
-            // own: nothing to put back, and no script host starts on an ordinary install or update
-            // (docs/incident-2026-10-windows-antivirus.md).
+            // No shortcut was ever pointed at an icon of ours, so they all still show their own:
+            // nothing to put back, and no shortcut is opened on an ordinary install or update.
             None if !ours.is_file() => return Ok(()),
-            // Back to the exe's own embedded icon, where the app's installer points the shortcuts.
-            None => exe.clone(),
+            None => Change::Clear { icon: ours.clone(), exe },
         };
-        let script = script(&exe, &folder, &icon, &shortcut_roots());
-        let output = crate::process::run("powershell", &["-NoProfile", "-NonInteractive", "-Command", &script], Duration::from_secs(180))?;
-        // A script that ended before its last line may have left shortcuts pointing at ours.
-        let failed = failed_count(&output).ok_or("PowerShell ended before it reported the shortcuts it changed")?;
-        if icon == exe && failed == 0 {
-            // Every shortcut shows the exe's icon again: ours is no longer pointed at. When one
-            // could not be reset it still points at ours, so the file stays.
-            let _ = std::fs::remove_file(&ours);
-        }
+        let failed = visit(roots, &change)?;
         // The shell holds shortcut icons in memory; this makes it read them again now rather than
         // at the next sign-in. Best effort.
-        let _ = crate::process::capture("ie4uinit.exe", &["-show"], Duration::from_secs(30));
+        refresh();
         if failed > 0 {
             return Err(format!("{failed} shortcuts could not be changed"));
+        }
+        if matches!(change, Change::Clear { .. }) {
+            // Every shortcut was read and none points at ours any more. When one could not be read
+            // or reset it may still point at ours, so the file stays (the early return above).
+            let _ = std::fs::remove_file(&ours);
         }
         Ok(())
     }
 
-    /// The count the script prints as its last `failed=<n>` line; `None` when the line is missing.
-    pub(super) fn failed_count(output: &str) -> Option<usize> {
-        output.lines().rev().find_map(|l| l.trim().strip_prefix("failed=")?.trim().parse().ok())
+    /// Which shortcuts are the app's: those that start its exe, or, for a folder install, anything
+    /// inside its folder. Both hold [`key`]s; a folder's ends at a separator.
+    enum Owner {
+        Exe(String),
+        Folder(String),
+    }
+
+    impl Owner {
+        fn claims(&self, target: &str) -> bool {
+            if target.is_empty() {
+                return false;
+            }
+            let target = key(Path::new(target));
+            match self {
+                Self::Exe(exe) => target == *exe,
+                Self::Folder(folder) => target.starts_with(folder.as_str()),
+            }
+        }
+    }
+
+    /// What happens to each shortcut.
+    enum Change {
+        /// The app's shortcuts point at `icon`.
+        Point { owner: Owner, icon: PathBuf },
+        /// Every shortcut that points at `icon` points at its target again (at `exe` when it has no
+        /// file target), so it shows the target's own icon. An empty icon location doesn't do: the
+        /// shell keeps reading the old one while that file exists.
+        Clear { icon: PathBuf, exe: PathBuf },
+    }
+
+    /// `path` as Windows compares it: long names, backslashes, any case. A path that isn't there is
+    /// taken as written.
+    fn key(path: &Path) -> String {
+        let path = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        path.to_string_lossy().replace('/', "\\").to_lowercase()
+    }
+
+    /// [`key`] of a folder, ending at a separator, so `C:\Apps\Photo` doesn't claim `C:\Apps\Photo2`.
+    fn folder_key(folder: &Path) -> String {
+        let mut key = key(folder);
+        if !key.ends_with('\\') {
+            key.push('\\');
+        }
+        key
+    }
+
+    /// Applies `change` to every `.lnk` under `roots`, hidden ones included, and counts what it
+    /// couldn't: a folder that can't be read may hold one of the app's shortcuts too.
+    fn visit(roots: &[PathBuf], change: &Change) -> Result<usize, String> {
+        let com = winsafe::CoInitializeEx(co::COINIT::APARTMENTTHREADED | co::COINIT::DISABLE_OLE1DDE)
+            .map_err(|e| format!("couldn't open the shortcuts ({e})"))?;
+        let _com = if com.hr() == co::HRESULT::RPC_E_CHANGED_MODE {
+            // COM was already set up on this thread in another mode, and this call didn't add a
+            // reference that CoUninitialize should drop.
+            std::mem::forget(com);
+            None
+        } else {
+            Some(com)
+        };
+        let mut failed = 0;
+        let mut folders = roots.to_vec();
+        while let Some(folder) = folders.pop() {
+            let entries = match std::fs::read_dir(&folder) {
+                Ok(entries) => entries,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => {
+                    log::warn!("couldn't read {} ({e})", folder.display());
+                    failed += 1;
+                    continue;
+                }
+            };
+            for entry in entries {
+                let Ok((path, kind)) = entry.and_then(|entry| Ok((entry.path(), entry.file_type()?))) else {
+                    failed += 1;
+                    continue;
+                };
+                // A link to a folder is not followed, so a loop of links can't trap the walk.
+                if kind.is_dir() {
+                    folders.push(path);
+                } else if kind.is_file()
+                    && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"))
+                    && let Err(e) = change_shortcut(&path, change)
+                {
+                    log::warn!("couldn't change the icon of {} ({e})", path.display());
+                    failed += 1;
+                }
+            }
+        }
+        Ok(failed)
+    }
+
+    /// Applies `change` to the one shortcut `lnk`, saving it only when its icon changes.
+    fn change_shortcut(lnk: &Path, change: &Change) -> Result<(), String> {
+        let name = lnk.to_str().ok_or("unusual characters in its path")?;
+        let link = winsafe::CoCreateInstance::<winsafe::IShellLink>(&co::CLSID::ShellLink, None::<&winsafe::IUnknown>, co::CLSCTX::INPROC_SERVER)
+            .map_err(|e| e.to_string())?;
+        let file = link.QueryInterface::<winsafe::IPersistFile>().map_err(|e| e.to_string())?;
+        file.Load(name, co::STGM::READ).map_err(|e| e.to_string())?;
+        let (current, _) = link.GetIconLocation().map_err(|e| e.to_string())?;
+        let points_at = |icon: &Path| !current.is_empty() && key(Path::new(&current)) == key(icon);
+        // No flag: the target's long path with its environment strings expanded.
+        let plain = co::SLGP::SHORTPATH & co::SLGP::UNCPRIORITY;
+        let target = match link.GetPath(None, plain) {
+            Ok(target) => target,
+            // A shortcut to something that isn't a file (a Store app, a control panel).
+            Err(hr) if hr == co::HRESULT::S_FALSE => String::new(),
+            Err(e) => return Err(e.to_string()),
+        };
+        let icon = match change {
+            Change::Point { owner, icon } if owner.claims(&target) && !points_at(icon) => icon.as_path(),
+            Change::Clear { icon, exe } if points_at(icon) => {
+                if target.is_empty() {
+                    exe.as_path()
+                } else {
+                    Path::new(&target)
+                }
+            }
+            _ => return Ok(()),
+        };
+        let icon = icon.to_str().ok_or("unusual characters in the icon's path")?;
+        link.SetIconLocation(icon, 0).map_err(|e| e.to_string())?;
+        file.Save(Some(name), true).map_err(|e| e.to_string())
+    }
+
+    /// Asks the shell to read shortcut icons again, through the system's own `ie4uinit.exe`: a bare
+    /// name would also find one beside the launcher.
+    fn refresh_shell_icons() {
+        let Ok(program) = crate::process::windows_system_program(r"System32\ie4uinit.exe") else { return };
+        let Some(program) = program.to_str() else { return };
+        let _ = crate::process::capture(program, &["-show"], Duration::from_secs(30));
     }
 
     /// The folders Windows keeps an app's shortcuts in: the Start menu (this user's, and the
@@ -380,53 +550,6 @@ mod windows {
         let mut out = Vec::new();
         image::codecs::ico::IcoEncoder::new(&mut out).encode_images(&frames).map_err(|e| format!("couldn't write the .ico ({e})"))?;
         Ok(out)
-    }
-
-    /// `path` as a PowerShell single-quoted string. PowerShell treats the typographic apostrophes
-    /// as quotes too, so each of them is doubled along with `'`.
-    pub(super) fn quote(path: &Path) -> String {
-        let mut out = String::from("'");
-        for c in path.display().to_string().chars() {
-            out.push(c);
-            if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
-                out.push(c);
-            }
-        }
-        out.push('\'');
-        out
-    }
-
-    /// The PowerShell run that points every shortcut of the app at `icon`. A shortcut counts as the
-    /// app's when it starts the app's exe or anything else inside its install folder.
-    pub(super) fn script(exe: &Path, folder: &Path, icon: &Path, roots: &[PathBuf]) -> String {
-        let roots: Vec<String> = roots.iter().map(|p| quote(p)).collect();
-        format!(
-            "$ErrorActionPreference = 'SilentlyContinue'\n\
-             $shell = New-Object -ComObject WScript.Shell\n\
-             $exe = {exe}\n\
-             $dir = {dir}\n\
-             $icon = {icon}\n\
-             $failed = 0\n\
-             foreach ($root in @({roots})) {{\n\
-             \x20 if (-not (Test-Path -LiteralPath $root)) {{ continue }}\n\
-             \x20 foreach ($file in Get-ChildItem -LiteralPath $root -Filter *.lnk -Recurse) {{\n\
-             \x20   try {{\n\
-             \x20     $shortcut = $shell.CreateShortcut($file.FullName)\n\
-             \x20     $target = $shortcut.TargetPath\n\
-             \x20     if ($target -and ($target -ieq $exe -or $target.StartsWith($dir, [StringComparison]::OrdinalIgnoreCase))) {{\n\
-             \x20       $shortcut.IconLocation = $icon + ',0'\n\
-             \x20       $shortcut.Save()\n\
-             \x20     }}\n\
-             \x20   }} catch {{ $failed++ }}\n\
-             \x20 }}\n\
-             }}\n\
-             Write-Output \"failed=$failed\"\n",
-            exe = quote(exe),
-            // The trailing separator keeps `C:\Apps\Photo` from claiming `C:\Apps\Photo2`.
-            dir = quote(&folder.join("")),
-            icon = quote(icon),
-            roots = roots.join(", "),
-        )
     }
 }
 
@@ -586,6 +709,30 @@ mod tests {
         assert_eq!(macos::marker(&paths, app), std::path::Path::new("/data/icons/photocraft.custom"));
     }
 
+    /// The marker exists before the icon changes, and a failed change takes it away again, so
+    /// Default can always clear an icon the launcher set. Not compiled locally: macOS only.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_marker_is_written_before_the_icon_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("icons").join("photocraft.custom");
+        let seen = std::cell::Cell::new(false);
+        let failed = macos::with_marker(&marker, true, || {
+            seen.set(marker.is_file());
+            Err("setIcon failed".to_owned())
+        });
+        assert_eq!(failed, Err("setIcon failed".to_owned()));
+        assert!(seen.get(), "the marker was there when the icon changed");
+        assert!(!marker.exists(), "a failed change leaves no marker");
+
+        macos::with_marker(&marker, true, || Ok(())).unwrap();
+        assert!(marker.is_file(), "a changed icon keeps its marker");
+        assert!(macos::with_marker(&marker, true, || Err("again".to_owned())).is_err());
+        assert!(marker.is_file(), "a marker from an earlier change stays when this one fails");
+        macos::with_marker(&marker, false, || Ok(())).unwrap();
+        assert!(!marker.exists(), "Default removes the marker");
+    }
+
     #[cfg(windows)]
     mod windows_shortcuts {
         use super::super::windows;
@@ -599,45 +746,6 @@ mod tests {
             assert_eq!(roots.iter().filter(|r| **r == desktop).count(), 1, "{roots:?}");
         }
 
-        /// PowerShell ends a single-quoted string at any of five apostrophe-like characters; each
-        /// is doubled, so a path never leaves its string.
-        #[test]
-        fn every_quote_character_stays_inside_the_string() {
-            for c in ['\'', '\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}'] {
-                let quoted = windows::quote(std::path::Path::new(&format!("C:\\Users\\Alice{c}s Apps")));
-                assert!(quoted.starts_with('\'') && quoted.ends_with('\''), "{quoted}");
-                assert!(quoted.contains(&format!("{c}{c}s Apps")), "{quoted}");
-            }
-        }
-
-        /// A folder `C:\Apps\PhotoCraft` must not claim a shortcut into `C:\Apps\PhotoCraft2`: the
-        /// folder test ends at a separator.
-        #[test]
-        fn the_script_matches_targets_at_a_folder_boundary() {
-            use std::path::{Path, PathBuf};
-            let script = windows::script(
-                Path::new("C:\\Apps\\PhotoCraft\\photocraft.exe"),
-                Path::new("C:\\Apps\\PhotoCraft"),
-                Path::new("C:\\icons\\photocraft.ico"),
-                &[PathBuf::from("C:\\Roots")],
-            );
-            assert!(script.contains("$dir = 'C:\\Apps\\PhotoCraft\\'\n"), "{script}");
-            assert!(script.contains("StartsWith($dir"), "{script}");
-            assert!(!script.contains("PhotoCraft'\n"), "{script}");
-        }
-
-        /// A shortcut that can't be saved (read-only, locked) is counted and reported, not hidden.
-        #[test]
-        fn the_script_reports_the_shortcuts_it_could_not_change() {
-            use std::path::{Path, PathBuf};
-            let script = windows::script(Path::new("C:\\A\\a.exe"), Path::new("C:\\A"), Path::new("C:\\i.ico"), &[PathBuf::from("C:\\R")]);
-            assert!(script.contains("catch"), "{script}");
-            assert!(script.trim_end().lines().last().is_some_and(|l| l.contains("failed=")), "{script}");
-            assert_eq!(windows::failed_count("noise\nfailed=2\n"), Some(2));
-            assert_eq!(windows::failed_count("failed=0\r\n"), Some(0));
-            assert_eq!(windows::failed_count(""), None, "a script that ended early reported nothing");
-        }
-
         /// A redirected Desktop replaces `<home>/Desktop`; the home folder's is only the fallback.
         #[test]
         fn a_redirected_desktop_replaces_the_home_folders() {
@@ -646,6 +754,208 @@ mod tests {
             assert_eq!(windows::user_desktop(Some(moved.clone()), Some(home.clone())), vec![moved]);
             assert_eq!(windows::user_desktop(None, Some(home.clone())), vec![home.join("Desktop")]);
             assert!(windows::user_desktop(None, None).is_empty());
+        }
+
+        use std::path::{Path, PathBuf};
+
+        use artcraft_launcher_core::{CraftApp, IconStyle, InstallSource, Installed};
+        use winsafe::co;
+        use winsafe::prelude::*;
+
+        /// A scratch machine: the app's folder, a shortcut folder and the launcher's data folder,
+        /// all under one temp folder. Nothing reaches the real Start menu, desktop or taskbar.
+        struct Machine {
+            dir: tempfile::TempDir,
+            paths: crate::paths::Paths,
+            roots: Vec<PathBuf>,
+        }
+
+        impl Machine {
+            fn new() -> Self {
+                let dir = tempfile::tempdir().unwrap();
+                let paths = crate::paths::Paths { data: dir.path().join("data"), cache: dir.path().join("cache") };
+                let roots = vec![dir.path().join("Start Menu"), dir.path().join("no such root")];
+                std::fs::create_dir_all(&roots[0]).unwrap();
+                Self { dir, paths, roots }
+            }
+
+            /// An empty file standing in for an exe.
+            fn exe(&self, relative: &str) -> PathBuf {
+                let path = self.dir.path().join(relative);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(&path, b"MZ").unwrap();
+                path
+            }
+
+            /// A real `.lnk` (written by `mslnk`, as the launcher's own desktop shortcut is) in
+            /// the shortcut folder, to `target`.
+            fn shortcut(&self, relative: &str, target: &Path) -> PathBuf {
+                let lnk = self.roots[0].join(relative);
+                std::fs::create_dir_all(lnk.parent().unwrap()).unwrap();
+                mslnk::ShellLink::new(target).unwrap().create_lnk(&lnk).unwrap();
+                lnk
+            }
+
+            /// The same, with the hidden attribute set.
+            fn hidden_shortcut(&self, relative: &str, target: &Path) -> PathBuf {
+                use std::os::windows::fs::OpenOptionsExt;
+                let plain = self.shortcut(&format!("{relative}.plain"), target);
+                let bytes = std::fs::read(&plain).unwrap();
+                std::fs::remove_file(&plain).unwrap();
+                let lnk = self.roots[0].join(relative);
+                // FILE_ATTRIBUTE_HIDDEN
+                let mut file = std::fs::OpenOptions::new().write(true).create_new(true).attributes(0x2).open(&lnk).unwrap();
+                std::io::Write::write_all(&mut file, &bytes).unwrap();
+                lnk
+            }
+
+            fn installed(&self, location: &Path) -> Installed {
+                Installed {
+                    version: None,
+                    source: InstallSource::Msi,
+                    location: location.to_string_lossy().into_owned(),
+                    package: None,
+                    externally_managed: false,
+                    origin: None,
+                    installation: None,
+                }
+            }
+
+            fn ico(&self, app: &CraftApp) -> PathBuf {
+                self.paths.data.join("icons").join(format!("{}.ico", app.id))
+            }
+
+            fn apply(&self, app: &CraftApp, style: &IconStyle, location: &Path) -> Result<(), String> {
+                windows::apply_in(app, style, Some(&self.installed(location)), &self.paths, &self.roots, || {})
+            }
+        }
+
+        /// The icon file a shortcut names, read back through the shell's own `IShellLink`.
+        fn icon_of(lnk: &Path) -> String {
+            let _com = winsafe::CoInitializeEx(co::COINIT::APARTMENTTHREADED | co::COINIT::DISABLE_OLE1DDE).unwrap();
+            let link = winsafe::CoCreateInstance::<winsafe::IShellLink>(&co::CLSID::ShellLink, None::<&winsafe::IUnknown>, co::CLSCTX::INPROC_SERVER)
+                .unwrap();
+            let file = link.QueryInterface::<winsafe::IPersistFile>().unwrap();
+            file.Load(lnk.to_str().unwrap(), co::STGM::READ).unwrap();
+            link.GetIconLocation().unwrap().0
+        }
+
+        fn same_file(a: &str, b: &Path) -> bool {
+            a.eq_ignore_ascii_case(&b.to_string_lossy())
+        }
+
+        /// `lnk`'s icon is `old` again, or, where `old` was empty (the target's own icon), the target.
+        fn shows_old_icon(lnk: &Path, old: &str, target: &Path) -> bool {
+            let icon = icon_of(lnk);
+            icon == old || old.is_empty() && dunce::canonicalize(&icon).ok() == dunce::canonicalize(target).ok()
+        }
+
+        fn photocraft() -> (&'static CraftApp, IconStyle) {
+            let app = CraftApp::by_id("photocraft").unwrap();
+            (app, app.icon_styles().into_iter().next().unwrap())
+        }
+
+        /// A pack changes the app's own shortcuts, a hidden one included, and leaves a sibling
+        /// app's shortcut in the same folder and a shortcut elsewhere alone.
+        #[test]
+        fn a_pack_changes_only_the_apps_shortcuts() {
+            let m = Machine::new();
+            let (app, pack) = photocraft();
+            let exe = m.exe("Tools/photocraft.exe");
+            let sibling = m.exe("Tools/other.exe");
+            let elsewhere = m.exe("Elsewhere/thing.exe");
+            let own = m.shortcut("PhotoCraft.lnk", &exe);
+            let hidden = m.hidden_shortcut("Sub/PhotoCraft hidden.lnk", &exe);
+            let other = m.shortcut("Other.lnk", &sibling);
+            let far = m.shortcut("Sub/Thing.lnk", &elsewhere);
+            let before = (icon_of(&other), icon_of(&far));
+
+            assert_eq!(m.apply(app, &pack, &exe), Ok(()));
+
+            assert!(same_file(&icon_of(&own), &m.ico(app)), "{}", icon_of(&own));
+            assert!(same_file(&icon_of(&hidden), &m.ico(app)), "a hidden shortcut is the app's too: {}", icon_of(&hidden));
+            assert_eq!((icon_of(&other), icon_of(&far)), before, "another app's shortcuts keep their icon");
+        }
+
+        /// A folder install claims targets under its folder, and only at a separator: a shortcut
+        /// into `PhotoCraft2` is not PhotoCraft's.
+        #[test]
+        fn a_folder_install_claims_targets_under_it_at_a_separator() {
+            let m = Machine::new();
+            let (app, pack) = photocraft();
+            let inside = m.exe("Apps/PhotoCraft/bin/helper.exe");
+            let next_door = m.exe("Apps/PhotoCraft2/photocraft.exe");
+            let ours = m.shortcut("Inside.lnk", &inside);
+            let theirs = m.shortcut("NextDoor.lnk", &next_door);
+            let before = icon_of(&theirs);
+
+            assert_eq!(m.apply(app, &pack, &m.dir.path().join("Apps/PhotoCraft")), Ok(()));
+
+            assert!(same_file(&icon_of(&ours), &m.ico(app)), "{}", icon_of(&ours));
+            assert_eq!(icon_of(&theirs), before);
+        }
+
+        /// Going back to the app's own icon puts each shortcut's old icon back (an empty location
+        /// shows the target's icon, so the target itself counts as the old value) and removes the
+        /// ICO, but keeps the ICO while a shortcut still points at it.
+        #[test]
+        fn default_puts_the_old_icon_back_and_keeps_the_ico_while_it_is_used() {
+            let m = Machine::new();
+            let (app, pack) = photocraft();
+            let exe = m.exe("Tools/photocraft.exe");
+            let first = m.shortcut("PhotoCraft.lnk", &exe);
+            let second = m.shortcut("Sub/PhotoCraft.lnk", &exe);
+            let old = icon_of(&first);
+            assert_eq!(m.apply(app, &pack, &exe), Ok(()));
+            assert!(m.ico(app).is_file());
+
+            // A shortcut that cannot be saved still points at the ICO.
+            let writable = std::fs::metadata(&second).unwrap().permissions();
+            let mut readonly = writable.clone();
+            readonly.set_readonly(true);
+            std::fs::set_permissions(&second, readonly).unwrap();
+            assert!(m.apply(app, &IconStyle::Default, &exe).is_err());
+            assert!(m.ico(app).is_file(), "the ICO stays while a shortcut points at it");
+            assert!(shows_old_icon(&first, &old, &exe), "{}", icon_of(&first));
+
+            std::fs::set_permissions(&second, writable).unwrap();
+            assert_eq!(m.apply(app, &IconStyle::Default, &exe), Ok(()));
+            assert!(shows_old_icon(&second, &old, &exe), "{}", icon_of(&second));
+            assert!(!m.ico(app).exists(), "no shortcut points at the ICO any more");
+        }
+
+        /// A shortcut folder that cannot be read may hold one of ours: the change fails and the
+        /// ICO stays.
+        #[test]
+        fn an_unreadable_folder_fails_and_keeps_the_ico() {
+            let mut m = Machine::new();
+            let (app, pack) = photocraft();
+            let exe = m.exe("Tools/photocraft.exe");
+            m.shortcut("PhotoCraft.lnk", &exe);
+            assert_eq!(m.apply(app, &pack, &exe), Ok(()));
+            // A file where a folder belongs: listing it fails, and not with "not found".
+            let unreadable = m.dir.path().join("unreadable");
+            std::fs::write(&unreadable, b"").unwrap();
+            m.roots.push(unreadable);
+
+            assert!(m.apply(app, &IconStyle::Default, &exe).is_err());
+            assert!(m.ico(app).is_file());
+        }
+
+        /// A folder install at a drive root would claim every shortcut on the drive: refused.
+        #[test]
+        fn a_folder_with_no_parent_is_refused() {
+            let m = Machine::new();
+            let (app, pack) = photocraft();
+            let exe = m.exe("Tools/photocraft.exe");
+            let lnk = m.shortcut("Tool.lnk", &exe);
+            let before = icon_of(&lnk);
+            let root = m.dir.path().ancestors().last().unwrap().to_path_buf();
+            assert!(root.parent().is_none() && root.is_dir(), "{}", root.display());
+
+            assert!(m.apply(app, &pack, &root).is_err());
+            assert_eq!(icon_of(&lnk), before);
+            assert!(!m.ico(app).exists());
         }
     }
 }

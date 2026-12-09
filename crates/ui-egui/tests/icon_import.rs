@@ -138,9 +138,19 @@ fn harness_in_settings(settings: Settings) -> (H, Sent, Told) {
             None,
         );
     h.run_steps(6);
+    open_icon_packs(&mut h);
+    (h, sent, told)
+}
+
+/// Opens Settings and its Icon packs category: Settings is a page with a navigation rail.
+fn open_icon_packs(h: &mut H) {
     h.get_by_label("Settings").click();
     h.run_steps(4);
-    (h, sent, told)
+    h.get_all_by_role_and_label(Role::Button, "Icon packs")
+        .find(|node| node.rect().top() > 62.0)
+        .expect("the Icon packs category in the navigation rail")
+        .click();
+    h.run_steps(4);
 }
 
 /// Opens the import window from Settings.
@@ -220,8 +230,6 @@ fn edit_and_remove_show_in_the_sidebar_layout_too() {
     let _turn = serial();
     let (mut h, _sent, _told) = harness_neon();
     h.set_size(egui::vec2(1300.0, 1200.0));
-    h.run_steps(4);
-    h.get_by_label("Icon packs").click();
     h.run_steps(4);
     h.get_by_label("Edit…");
     h.get_by_label("Remove…");
@@ -796,8 +804,7 @@ mod real_backend {
 
         let mut h = rig(&root);
         h.run_steps(6);
-        h.get_by_label("Settings").click();
-        h.run_steps(4);
+        open_icon_packs(&mut h);
         h.get_by_label("Import icon pack…").scroll_to_me();
         h.run_steps(3);
         h.get_by_label("Import icon pack…").click();
@@ -831,15 +838,16 @@ fn long_packs() {
 }
 
 /// Every pack cell of the Icon packs panel lies between the panel's left edge (its Import button)
-/// and the dialog's right edge (the Done button), which is where the right column ends.
+/// and the right edge of the page's centre column, which is where the context card begins.
 fn assert_cells_inside_the_panel(h: &mut H, screen_width: f32) {
     h.get_by_label("Import icon pack…").scroll_to_me();
     h.run_steps(4);
     let left = h.get_by_label("Import icon pack…").rect().min.x;
-    let right = h.get_by_role_and_label(Role::Button, "Done").rect().max.x;
+    // The panel ends where the context card beside it begins (its heading sits 20 px inside the
+    // card); a window too narrow for the card beside it stacks it, and the window's edge ends it.
+    let right = h.query_all_by_label("ArtCraft Launcher").map(|n| n.rect().min.x - 20.0).filter(|edge| *edge > left).fold(screen_width, f32::min);
     let cells: Vec<_> =
         h.query_all_by_role(Role::Button).filter(|n| n.accesskit_node().label().is_some_and(|l| l.starts_with("Pack "))).map(|n| n.rect()).collect();
-    assert!(right <= screen_width, "the dialog grew past the window: its Done button ends at {right} of {screen_width}");
     assert_eq!(cells.len(), 32, "every pack has a cell");
     for cell in cells {
         assert!(cell.min.x >= left - 0.5 && cell.max.x <= right + 0.5, "the cell {cell:?} leaves the panel [{left}, {right}]");

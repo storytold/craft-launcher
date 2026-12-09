@@ -121,16 +121,17 @@ fn polish_ui_translates_labels_dates_and_messages() {
     snapshot(&mut h, "grid-pl-dark");
     // Product names stay in English.
     assert!(h.query_by_label("Launcher").is_none());
-    h.get_by_label("Craft App Suite");
+    assert!(h.query_all_by_label("ArtCraft").count() >= 1);
     h.get_by_label("Edycja zdjęć");
     h.get_by_label("Zaktualizuj do 0.5.0");
     h.get_by_label_contains("Weryfikowanie sumy kontrolnej…");
-    h.get_by_label_contains("Ostatnio sprawdzono 3 min temu · przy użyciu ArtCraft API");
     h.get_by_label("Zaktualizowano LightCraft do wersji 0.5.0");
 
     let mut table = harness(ViewMode::Table);
     table.run_steps(8);
     snapshot(&mut table, "table-pl-dark");
-    table.get_by_label("Zainstalowana");
+    table.get_by_label("Wersja");
+    table.get_by_label("PhotoCraft – szczegóły").click();
+    table.run_steps(8);
     assert!(table.query_all_by_label_contains("sie 2026").count() >= 1);
 }

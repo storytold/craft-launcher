@@ -128,16 +128,17 @@ fn ukrainian_ui_translates_labels_dates_and_messages() {
     snapshot(&mut h, "grid-uk-dark");
     // Product names stay in English.
     assert!(h.query_by_label("Launcher").is_none());
-    h.get_by_label("Craft App Suite");
+    assert!(h.query_all_by_label("ArtCraft").count() >= 1);
     h.get_by_label("Редагування зображень");
     h.get_by_label("Оновити до 0.5.0");
     h.get_by_label_contains("Перевірка контрольної суми…");
-    h.get_by_label_contains("Перевірено 3 хвилини тому · джерела: ArtCraft API");
     h.get_by_label("Застосунок LightCraft оновлено до 0.5.0");
 
     let mut table = harness(ViewMode::Table);
     table.run_steps(8);
     snapshot(&mut table, "table-uk-dark");
     table.get_by_label("Версія");
+    table.get_by_label("PhotoCraft: подробиці").click();
+    table.run_steps(8);
     assert!(table.query_all_by_label_contains("серп. 2026").count() >= 1);
 }

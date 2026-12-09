@@ -224,7 +224,7 @@ impl IconImport {
             tl!("Your own pictures for the app icons"),
             |_| {},
         );
-        let footer_h = theme::CONTROL_H + 32.0 + 40.0;
+        let footer_h = crate::density::control_h(ui) + 32.0 + 40.0;
         let body_h = (size.y - hero_h - footer_h - 2.0).max(0.0);
         let saved = sheet::accent_scroll(ui, &t, t.accent);
         let mut next_rects = Vec::with_capacity(SUITE.len());
