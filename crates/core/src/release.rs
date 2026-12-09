@@ -286,6 +286,9 @@ pub enum Priority {
     NightlyTrack,
     /// Finding new builds for the Developer Builds page.
     Discovery,
+    /// Lifetime download totals for the cards: asked last, and only while every other kind of
+    /// request still has its reserve, so update checks always win.
+    Stats,
 }
 
 impl ReleaseQuery {
