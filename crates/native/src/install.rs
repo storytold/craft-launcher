@@ -2484,7 +2484,7 @@ file="$dir/app.pkg"
 pkg="$4"
 identity="$2 local/$2 $3"
 [ "$("$pkg" query -F "$file" '%n %o %v')" = "$identity" ] || { echo 'Unexpected package identity' >&2; exit 1; }
-"$pkg" install -y "$file"
+"$pkg" install -fy "$file"
 [ "$("$pkg" query '%n %o %v' "$2")" = "$identity" ]
 shift 4
 if [ "$#" -gt 0 ]; then
