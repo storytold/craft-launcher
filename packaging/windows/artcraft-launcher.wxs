@@ -133,6 +133,12 @@
         <Control Id="DesktopShortcut" Type="CheckBox" X="20" Y="186" Width="330" Height="17" Property="INSTALLDESKTOPSHORTCUT" CheckBoxValue="1" Text="!(loc.ArtCraftDesktopShortcut)" />
       </Dialog>
     </UI>
+    <!-- The folder check (WixUIValidatePath) sets this to 1 or 0 every time it runs, and the folder
+         page and the Browse dialog go on only when it is 1. On some PCs Windows Installer cannot
+         start the check at all (it reports error 1601), which left this empty, so every folder,
+         the default on C: too, was refused as "must be on a local hard drive". Starting at 1 lets
+         a check that could not run pass; a check that runs still decides. -->
+    <Property Id="WIXUI_INSTALLDIR_VALID" Value="1" />
     <!-- Our own art, drawn by package.ps1 from the ArtCraft mark and the Craft apps' icons. -->
     <WixVariable Id="WixUIBannerBmp" Value="$(var.BannerBmp)" />
     <WixVariable Id="WixUIDialogBmp" Value="$(var.DialogBmp)" />
