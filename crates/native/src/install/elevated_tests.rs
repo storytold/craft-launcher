@@ -50,12 +50,6 @@ fn job(folder: Option<&str>) -> Job {
     }
 }
 
-/// The package `job` puts back.
-fn previous(job: &mut Job) -> &mut Package {
-    let Previous::Package(package) = &mut job.previous else { unreachable!("the test job has a package to put back") };
-    package
-}
-
 /// Splits a command line the way the helper receives it: quotes group, and are removed.
 fn split(line: &str) -> Vec<OsString> {
     let mut out = Vec::new();
@@ -122,10 +116,10 @@ fn the_command_line_refuses_what_could_break_out_of_its_quotes_or_isnt_a_checksu
         parameters(&run, &job)
     };
     assert!(with(&|j| j.chosen.file = PathBuf::from("C:\\a\"b.msi")).is_err());
-    assert!(with(&|j| previous(j).file = PathBuf::from("C:\\a\nb.msi")).is_err());
+    assert!(with(&|j| j.previous = Previous::Package(Package { file: PathBuf::from("C:\\a\nb.msi"), ..j.chosen.clone() })).is_err());
     assert!(with(&|j| j.folder = Some(PathBuf::from("C:\\Program Files\\FilmCraft\\"))).is_err());
     assert!(with(&|j| j.chosen.sha256 = "ab".into()).is_err());
-    assert!(with(&|j| previous(j).sha256 = SHA_A.replace('a', "g")).is_err());
+    assert!(with(&|j| j.previous = Previous::Package(Package { sha256: SHA_A.replace('a', "g"), ..j.chosen.clone() })).is_err());
     assert!(with(&|j| j.chosen.version = "0.13.0 /x".into()).is_err());
     assert!(with(&|j| j.app = "FilmCraft \"x\"".into()).is_err());
     assert!(parameters("../../Windows", &good).is_err());
