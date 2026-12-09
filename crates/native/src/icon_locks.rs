@@ -11,7 +11,7 @@ use std::sync::Arc;
 use artcraft_launcher_core::SUITE;
 use artcraft_launcher_core::icons::{png_is_whole, suite_app};
 
-use crate::icon_packs::{read_stored_png, square_side};
+use crate::icon_packs::{MAX_FILE, read_stored_png, square_side};
 use crate::paths::{remove_if_present, write_atomic};
 
 /// The id of an app of the suite, as the suite spells it; any other string is refused.
@@ -21,6 +21,9 @@ fn suite_id(app: &str) -> Result<&'static str, String> {
 
 /// Why `bytes` can't be a snapshot: the checks of an imported picture, and a whole file.
 fn check_bytes(bytes: &[u8]) -> Result<(), String> {
+    if bytes.len() as u64 > MAX_FILE {
+        return Err("the file is larger than 8 MiB".to_string());
+    }
     square_side(bytes)?;
     if !png_is_whole(bytes) {
         return Err("the PNG is cut off".to_string());
@@ -158,6 +161,25 @@ mod tests {
         std::fs::write(&target, test_png(256, 256, [1, 2, 3])).unwrap();
         std::os::unix::fs::symlink(&target, locks.path().join("photocraft.png")).unwrap();
         assert!(load(locks.path()).is_empty());
+    }
+
+    #[test]
+    fn a_picture_over_8_mib_is_not_stored() {
+        let parent = tempfile::tempdir().unwrap();
+        let root = parent.path().join("icon-locks");
+        // A whole, square PNG with one oversized ancillary chunk before IEND.
+        let mut big = test_png(256, 256, [1, 2, 3]);
+        let iend = big.len() - 12;
+        let filler = vec![0u8; MAX_FILE as usize];
+        let mut chunk = (filler.len() as u32).to_be_bytes().to_vec();
+        chunk.extend_from_slice(b"junK");
+        chunk.extend_from_slice(&filler);
+        chunk.extend_from_slice(&[0; 4]);
+        big.splice(iend..iend, chunk);
+        assert!(big.len() as u64 > MAX_FILE);
+        assert!(square_side(&big).is_ok() && png_is_whole(&big), "only the size is wrong");
+        assert_eq!(lock(&root, "photocraft", &big), Err("photocraft: the file is larger than 8 MiB".to_string()));
+        assert!(!root.exists(), "nothing is written");
     }
 
     #[test]
