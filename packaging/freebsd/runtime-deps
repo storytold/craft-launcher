@@ -1,0 +1,13 @@
+libxkbcommon
+wayland
+libX11
+libXcursor
+libXrandr
+libXi
+libxcb
+mesa-libs
+vulkan-loader
+fontconfig
+freetype2
+polkit
+xdg-utils

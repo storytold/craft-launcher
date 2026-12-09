@@ -24,6 +24,23 @@ impl Paths {
         Ok(Self { data, cache })
     }
 
+    /// [`Self::new`] with aliases in the folders the OS (or the portable zip's folder) owns
+    /// resolved, such as `/home -> var/home` on Fedora Atomic desktops (Silverblue, Bazzite).
+    /// Nightly storage refuses any alias on its path, so it starts from these physical paths;
+    /// the launcher's own folder and everything below it are kept as named, so an alias there is
+    /// still refused. Stable storage keeps [`Self::new`], so its records stay byte-for-byte.
+    pub fn new_resolved() -> Result<Self, String> {
+        let (base, own) = match portable_root() {
+            Some(root) => (root.parent().ok_or("the portable folder has no parent")?.to_path_buf(), PathBuf::from("ArtCraftLauncherData")),
+            None => {
+                let data = dirs::data_local_dir().ok_or("no per-user data folder on this system")?;
+                let cache = dirs::cache_dir().ok_or("no per-user cache folder on this system")?;
+                return Ok(Self { data: resolve_existing(&data).join(DIR), cache: resolve_existing(&cache).join(DIR) });
+            }
+        };
+        Ok(Self::under(&resolve_existing(&base).join(own)))
+    }
+
     /// For tests: everything under one folder.
     pub fn under(root: &std::path::Path) -> Self {
         Self { data: root.join("data"), cache: root.join("cache") }
@@ -38,8 +55,33 @@ impl Paths {
         self
     }
 
+    /// Where downloads are kept: the folder the person chose in Settings > Storage, else
+    /// [`Self::default_downloads`]. Read each time, so a change applies to the next download
+    /// without a restart. The Nightly channel has its own data folder and so never has a choice.
     pub fn downloads(&self) -> PathBuf {
+        chosen_downloads(&self.data.join(DOWNLOADS_CHOICE)).unwrap_or_else(|| self.default_downloads())
+    }
+
+    pub fn default_downloads(&self) -> PathBuf {
         self.cache.join("downloads")
+    }
+
+    /// Keeps downloads in a folder of the launcher's own inside `parent` (`None`: the default
+    /// again), and returns that folder. It is always a folder only the launcher uses: the cache
+    /// is emptied by "Clear cache" and after 30 days, which must never reach the person's files.
+    pub fn choose_downloads(&self, parent: Option<&std::path::Path>) -> Result<PathBuf, String> {
+        let choice = self.data.join(DOWNLOADS_CHOICE);
+        let Some(parent) = parent else {
+            match std::fs::remove_file(&choice) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+                _ => return Ok(self.default_downloads()),
+            }
+        };
+        let folder = downloads_under(parent)?;
+        std::fs::create_dir_all(&folder).map_err(|e| format!("couldn't create {} ({e})", folder.display()))?;
+        let text = folder.to_str().ok_or("the folder's path isn't valid Unicode")?;
+        write_atomic(&choice, text.as_bytes())?;
+        Ok(folder)
     }
 
     pub fn release_cache(&self) -> PathBuf {
@@ -49,6 +91,11 @@ impl Paths {
     /// The GitHub API requests of the last hour, kept beside the release cache.
     pub fn github_budget(&self) -> PathBuf {
         self.cache.join("github-budget.json")
+    }
+
+    /// Each app repo's lifetime download total and when GitHub was last asked for it.
+    pub fn download_counts(&self) -> PathBuf {
+        self.cache.join("download-counts.json")
     }
 
     /// The last answer from ArtCraft's release feed, for an instant first paint and as a fallback.
@@ -65,6 +112,13 @@ impl Paths {
     /// pictures repository it was fetched from, so a new revision never reads an old picture.
     pub fn screenshot(&self, app: &str, key: &str) -> PathBuf {
         self.cache.join("screenshots").join(artcraft_launcher_core::details::SCREENSHOTS_REV).join(app).join(format!("{key}.jpg"))
+    }
+
+    /// Where the Extensions thumbnail fetched from `url` is kept. The name is the address's
+    /// SHA-256, so nothing a catalog sends becomes part of a path.
+    pub fn extension_thumbnail(&self, url: &str) -> PathBuf {
+        use sha2::{Digest, Sha256};
+        self.cache.join("extension-thumbs").join(format!("{:x}", Sha256::digest(url.as_bytes())))
     }
 
     /// Nightly-only bounded scheduling/result metadata, never release or descriptor bodies.
@@ -96,6 +150,55 @@ impl Paths {
     }
 }
 
+/// The file in the data folder that holds the chosen downloads folder, and that folder's name.
+const DOWNLOADS_CHOICE: &str = "downloads-folder.txt";
+pub const DOWNLOADS_FOLDER: &str = "ArtCraft Launcher downloads";
+
+/// The downloads folder written in `choice`, when it is still usable: an absolute path to an
+/// existing folder with the launcher's own name, and not a link. Anything else (a drive that is
+/// unplugged, an edited file) falls back to the default, so a download never fails or lands
+/// somewhere odd.
+fn chosen_downloads(choice: &std::path::Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(choice).ok()?;
+    let folder = PathBuf::from(text.trim());
+    (folder.is_absolute() && folder.file_name().is_some_and(|name| name == DOWNLOADS_FOLDER) && folder.is_dir() && !is_link(&folder))
+        .then_some(folder)
+}
+
+/// The launcher's own downloads folder under `parent`, when the launcher may use it: `parent` is
+/// a folder there now, and the launcher's folder in it is not a link to somewhere else. Nothing
+/// is created or saved; [`Paths::choose_downloads`] does that.
+pub fn downloads_under(parent: &std::path::Path) -> Result<PathBuf, String> {
+    if !parent.is_absolute() || !parent.is_dir() {
+        return Err(format!("{} isn't a folder", parent.display()));
+    }
+    let folder = parent.join(DOWNLOADS_FOLDER);
+    if is_link(&folder) {
+        return Err(format!("{} is a link to another folder. Remove it, or choose another folder.", folder.display()));
+    }
+    Ok(folder)
+}
+
+/// Whether `path` itself is a link (a symbolic link, or a Windows junction). The cache is cleared
+/// and aged out by the launcher, which must never happen to the folder a link points at.
+fn is_link(path: &std::path::Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| linked(&meta))
+}
+
+/// Whether `meta`, read without following, is a link: a symbolic link anywhere, and on Windows
+/// any reparse point, which covers a junction too.
+pub(crate) fn linked(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
+    }
+}
+
 /// Writes `bytes` to `path` via a temporary file and a rename, so a crash never leaves half a file.
 pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
     let dir = path.parent().ok_or("no parent folder")?;
@@ -104,6 +207,30 @@ pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> 
     tmp.write_all(bytes).map_err(|e| format!("couldn't write {} ({e})", tmp.path().display()))?;
     tmp.persist(path).map_err(|e| format!("couldn't replace {} ({e})", path.display()))?;
     Ok(())
+}
+
+/// `path` with the aliases in its longest existing ancestor resolved and the missing rest
+/// appended as named. Anything unresolvable (a relative path, a dangling alias, an unreadable
+/// folder) is returned unchanged, so the Nightly checks see and refuse it rather than this
+/// guessing.
+fn resolve_existing(path: &std::path::Path) -> PathBuf {
+    if !path.is_absolute() || path.components().any(|part| matches!(part, std::path::Component::CurDir | std::path::Component::ParentDir)) {
+        return path.to_path_buf();
+    }
+    for ancestor in path.ancestors() {
+        match std::fs::canonicalize(ancestor) {
+            Ok(resolved) => {
+                return match path.strip_prefix(ancestor) {
+                    Ok(rest) if rest.as_os_str().is_empty() => resolved,
+                    Ok(rest) => resolved.join(rest),
+                    Err(_) => path.to_path_buf(),
+                };
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound && std::fs::symlink_metadata(ancestor).is_err() => {}
+            Err(_) => return path.to_path_buf(),
+        }
+    }
+    path.to_path_buf()
 }
 
 /// Portable mode: a `portable.txt` beside the executable keeps everything in
@@ -119,6 +246,54 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_chosen_downloads_folder_is_the_launchers_own_and_falls_back_when_gone() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::under(&root.path().join("launcher"));
+        let picked = root.path().join("Big disk");
+        std::fs::create_dir_all(&picked).unwrap();
+        assert_eq!(paths.downloads(), paths.default_downloads());
+
+        let chosen = paths.choose_downloads(Some(&picked)).unwrap();
+        assert_eq!(chosen.parent(), Some(picked.as_path()), "never the picked folder itself");
+        assert_eq!(paths.downloads(), chosen);
+        let nightly = paths.clone().for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+        assert_eq!(nightly.downloads(), nightly.default_downloads(), "Nightly keeps its own folder");
+
+        std::fs::remove_dir_all(&chosen).unwrap();
+        assert_eq!(paths.downloads(), paths.default_downloads(), "the disk went away");
+        assert!(paths.choose_downloads(Some(&root.path().join("missing"))).is_err());
+        assert!(paths.choose_downloads(Some(std::path::Path::new("relative"))).is_err());
+
+        paths.choose_downloads(Some(&picked)).unwrap();
+        std::fs::write(paths.data.join(DOWNLOADS_CHOICE), picked.to_str().unwrap()).unwrap();
+        assert_eq!(paths.downloads(), paths.default_downloads(), "an edited file can't point at the person's own folder");
+        assert_eq!(paths.choose_downloads(None).unwrap(), paths.default_downloads());
+        assert_eq!(paths.downloads(), paths.default_downloads());
+    }
+
+    #[cfg(any(windows, unix))]
+    #[test]
+    fn a_link_is_never_the_downloads_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::under(&root.path().join("launcher"));
+        let (picked, theirs) = (root.path().join("Big disk"), root.path().join("their files"));
+        std::fs::create_dir_all(&picked).unwrap();
+        std::fs::create_dir_all(&theirs).unwrap();
+        let link = picked.join(DOWNLOADS_FOLDER);
+        #[cfg(windows)]
+        assert!(std::process::Command::new("cmd.exe").args(["/C", "mklink", "/J"]).arg(&link).arg(&theirs).status().unwrap().success());
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&theirs, &link).unwrap();
+
+        assert!(paths.choose_downloads(Some(&picked)).is_err(), "a link is not chosen");
+        assert_eq!(paths.downloads(), paths.default_downloads());
+        // A choice saved before the link was put there is not used either.
+        std::fs::create_dir_all(&paths.data).unwrap();
+        std::fs::write(paths.data.join(DOWNLOADS_CHOICE), link.to_str().unwrap()).unwrap();
+        assert_eq!(paths.downloads(), paths.default_downloads());
+    }
+
+    #[test]
     fn nightly_paths_do_not_alias_stable_records_downloads_or_apps() {
         use artcraft_launcher_core::nightly::InstallChannel;
         let root = tempfile::tempdir().unwrap();
@@ -131,6 +306,46 @@ mod tests {
         assert!(nightly.cache.starts_with(&stable.cache));
         assert_eq!(stable.clone().for_channel(InstallChannel::Stable).manifest(), stable.manifest());
         assert!(!nightly.data.exists(), "choosing a namespace never creates or removes data");
+    }
+
+    /// Fedora Atomic desktops link `/home` to `var/home`: an alias above the launcher's own
+    /// folder is resolved, so Nightly storage is usable there, while one inside it still is not.
+    #[cfg(unix)]
+    #[test]
+    fn an_os_alias_above_the_launcher_folder_is_resolved_but_one_inside_it_is_kept() {
+        use artcraft_launcher_core::nightly::InstallChannel;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        std::fs::create_dir_all(root.join("var/home/user/.local/share")).unwrap();
+        std::os::unix::fs::symlink("var/home", root.join("home")).unwrap();
+        let share = root.join("home/user/.local/share");
+        let resolved = resolve_existing(&share.join(DIR));
+        assert_eq!(resolved, root.join("var/home/user/.local/share").join(DIR));
+        let paths = Paths { data: resolved.clone(), cache: resolved.join("cache") }.for_channel(InstallChannel::Nightly);
+        assert!(crate::nightly_profile::validate_paths(&paths).is_ok(), "a resolved OS alias is accepted");
+        let raw = Paths { data: share.join(DIR), cache: share.join(DIR).join("cache") }.for_channel(InstallChannel::Nightly);
+        assert!(crate::nightly_profile::validate_paths(&raw).is_err(), "an unresolved alias is still refused");
+
+        let real = root.join("elsewhere");
+        std::fs::create_dir(&real).unwrap();
+        let own = root.join("var/home/user/.local/share").join(DIR);
+        std::os::unix::fs::symlink(&real, &own).unwrap();
+        let aliased = Paths { data: resolve_existing(&share).join(DIR), cache: resolve_existing(&share).join(DIR).join("c") }
+            .for_channel(InstallChannel::Nightly);
+        assert!(crate::nightly_profile::validate_paths(&aliased).is_err(), "an alias of the launcher's own folder is refused");
+    }
+
+    #[test]
+    fn resolving_leaves_missing_relative_and_dangling_paths_alone() {
+        assert_eq!(resolve_existing(std::path::Path::new("relative/dir")), PathBuf::from("relative/dir"));
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        assert_eq!(resolve_existing(&root.join("missing/deeper")), root.join("missing/deeper"));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("nowhere"), root.join("dangling")).unwrap();
+            assert_eq!(resolve_existing(&root.join("dangling/x")), root.join("dangling/x"));
+        }
     }
 
     #[test]
