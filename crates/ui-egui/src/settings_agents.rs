@@ -9,7 +9,7 @@
 //! `settings_agents_access.rs`.
 
 use artcraft_launcher_core::mcp_config::{McpConfigFormat, mcp_config};
-use artcraft_launcher_core::protocol::{Command, McpClient, McpClientState};
+use artcraft_launcher_core::protocol::{Command, McpClientState};
 use egui::{RichText, Ui, vec2};
 
 use crate::app::LauncherUi;
@@ -22,14 +22,6 @@ use crate::widgets::{self, Kind};
 /// One client in "MCP clients", and how many show before the list scrolls.
 const CLIENT_ROW_H: f32 = 74.0;
 const CLIENTS_SHOWN: f32 = 6.0;
-
-fn logo(client: McpClient) -> egui::ImageSource<'static> {
-    match client {
-        McpClient::ClaudeDesktop | McpClient::ClaudeCode => egui::include_image!("../../../assets/agent-logos/claude.png"),
-        McpClient::Cursor => egui::include_image!("../../../assets/agent-logos/cursor.png"),
-        McpClient::LmStudio => egui::include_image!("../../../assets/agent-logos/lmstudio.png"),
-    }
-}
 
 /// Text on a plate of its own in the monospace face: a configuration to read, not to edit.
 fn snippet_plate(ui: &mut Ui, text: &str) {
@@ -78,7 +70,7 @@ impl LauncherUi {
         });
         ui.add_space(10.0);
         rows_card(ui, |ui| {
-            let list_height = crate::settings_dialog::scaled(ui, CLIENTS_SHOWN * CLIENT_ROW_H);
+            let list_height = CLIENTS_SHOWN * crate::settings_dialog::row_scaled(ui, CLIENT_ROW_H);
             card_scroll(ui, "agent-apps", list_height, |ui| {
                 let mut found = false;
                 for client in agents.clients.iter().filter(|c| c.installed || c.added) {
@@ -114,14 +106,13 @@ impl LauncherUi {
         ui.add_space(14.0);
     }
 
-    /// One MCP client: its logo, name and state, and Add or Remove at the right. Add is offered
+    /// One MCP client: its name and state, and Add or Remove at the right. Add is offered
     /// only for a client that is installed, while the gateway is there to add.
     fn client_row(&mut self, ui: &mut Ui, c: &McpClientState, can_add: bool) {
         let t = Tokens::get(ui.ctx());
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), crate::settings_dialog::scaled(ui, CLIENT_ROW_H)), egui::Sense::hover());
+        let (rect, _) =
+            ui.allocate_exact_size(vec2(ui.available_width(), crate::settings_dialog::row_scaled(ui, CLIENT_ROW_H)), egui::Sense::hover());
         let mut line = ui.new_child(egui::UiBuilder::new().id_salt(&c.name).max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
-        line.add(egui::Image::new(logo(c.client)).fit_to_exact_size(vec2(28.0, 28.0)).tint(t.ink));
-        line.add_space(12.0);
         line.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             ui.add_space(18.0);

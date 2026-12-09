@@ -6,16 +6,17 @@ use std::path::{Path, PathBuf};
 use winsafe::prelude::oleaut_IDispatch;
 use winsafe::{CLSIDFromString, CoCreateInstance, CoInitializeEx, IDispatch, IUnknown, Variant, co};
 
-use super::{MsiScope, explain, msi_batch, msi_folder_argument, msi_log, msi_path, msi_scope_arguments};
+use super::{CraftApp, MsiScope, explain, held, msi_batch, msi_folder_argument, msi_log, msi_path, msi_scope_arguments, windows};
 
 // WindowsInstaller.Installer. Resolve the registered system class by its documented CLSID.
 const INSTALLER: &str = "{000C1090-0000-0000-C000-000000000046}";
 // INSTALLUILEVEL_NONE alone (/qn) suppresses the elevation prompt too. UACONLY keeps it.
 const NO_DIALOGS_WITH_UAC: i32 = 2 | 512; // INSTALLUILEVEL_NONE | INSTALLUILEVEL_UACONLY
 
-pub(super) fn install(file: &Path, sha256: &str, destination: Option<&Path>, scope: Option<MsiScope>) -> Result<(), String> {
-    let msi = msi_path(file)?;
-    let _held = msi_batch::hold(&msi, sha256)?;
+pub(super) fn install(app: &CraftApp, package: &windows::Package<'_>, destination: Option<&Path>, scope: Option<MsiScope>) -> Result<(), String> {
+    let msi = msi_path(package.file)?;
+    let _held = held::hold(&msi, package.sha256)?;
+    held::check_publisher(app, &msi, scope == Some(MsiScope::PerMachine))?;
     let mut properties = vec!["REBOOT=ReallySuppress".to_owned(), "MSIRESTARTMANAGERCONTROL=DisableShutdown".into(), "MSIDISABLERMRESTART=1".into()];
     if let Some(folder) = destination {
         properties.push(msi_folder_argument(folder)?);

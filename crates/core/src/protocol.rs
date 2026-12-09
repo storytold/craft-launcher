@@ -54,12 +54,12 @@ pub enum Command {
     /// older than the installed copy, the install goes back to it the way it goes back to a pinned
     /// version, also when `tag` is the latest release, whose track then goes on following new
     /// releases. Nothing is installed when the release to install is no longer `tag`. `fallback` is
-    /// the release the person agreed may be put back if going back fails
-    /// ([`Event::GoBackFallback`]). A backend that can't go back refuses it.
+    /// what the person agreed may be put back if going back fails ([`Event::GoBackFallback`]). A
+    /// backend that can't go back refuses it.
     InstallChosen {
         app: String,
         tag: String,
-        fallback: Option<String>,
+        fallback: Option<WayBack>,
     },
     Uninstall {
         app: String,
@@ -323,6 +323,17 @@ impl Source {
     }
 }
 
+/// What going back to an older version puts back if it fails, when the installed version has no
+/// release of its own ([`Event::GoBackFallback`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WayBack {
+    /// This published pre-release, with the installed copy's numbers.
+    Release(String),
+    /// Nothing: the installed release isn't published any more, so if going back fails the app
+    /// is left uninstalled.
+    Nothing,
+}
+
 /// Something the backend wants the UI to know.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -393,14 +404,14 @@ pub enum Event {
         path: String,
     },
     /// Going back from the installed `installed` (a version with no release of its own) to
-    /// `chosen` stopped before changing anything: if it fails, only `fallback`, a published
-    /// pre-release with the installed numbers, can be put back. `Command::InstallChosen` with
-    /// `fallback` goes ahead once the person agrees.
+    /// `chosen` stopped before changing anything: if it fails, only `fallback` can be put back, a
+    /// published pre-release with the installed numbers, or nothing at all (a release since
+    /// withdrawn). `Command::InstallChosen` with `fallback` goes ahead once the person agrees.
     GoBackFallback {
         app: String,
         installed: String,
         chosen: String,
-        fallback: String,
+        fallback: WayBack,
     },
     /// A job ended: `Ok` carries a short success message, `Err` what went wrong.
     /// Clears the app's in-progress job phase in the UI.
@@ -577,6 +588,19 @@ pub trait Backend {
 
     /// Keeps a whole catalog, read from the first page on, for the next launch. Must not block.
     fn save_extension_catalog(&self, _catalog: &crate::extensions::CatalogPage) {}
+
+    /// Starts fetching craft.ing's featured list, which names the cover of each featured listing
+    /// ([`crate::extensions::CatalogPage::apply_featured`]). `None` when this backend has none.
+    /// Must not block.
+    fn extension_featured(&self) -> Option<crate::extensions::FeaturedReply> {
+        None
+    }
+
+    /// Starts fetching listing thumbnails from `urls` ([`crate::extensions::Listing::thumbnail_url`]);
+    /// each is answered once on the reply. `None` when this backend fetches no pictures. Must not block.
+    fn extension_thumbnails(&self, _urls: Vec<String>) -> Option<crate::extensions::ThumbnailReply> {
+        None
+    }
 
     /// Admitted mutation/Open jobs, including the gap before their first progress event.
     /// Must be a cheap in-memory query; metadata discovery is not an active job.

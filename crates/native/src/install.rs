@@ -88,6 +88,9 @@ pub enum Downgrade<'a> {
     /// The installed copy stays until the older one is in place (see [`keeps_old_copy`]). No
     /// older package is needed.
     KeepOldCopy,
+    /// A Windows Installer copy whose release isn't published any more: nothing can be put back
+    /// if the downgrade fails, and the person agreed to go back anyway.
+    WithoutWayBack,
 }
 
 /// A failed Windows Installer downgrade that put the previous package back: the product code of
@@ -132,7 +135,9 @@ pub fn keeps_old_copy(kind: PackageKind, existing: Option<&Installed>, previous:
 fn downgrade_is_safe(downgrade: Option<Downgrade<'_>>, kind: PackageKind, existing: Option<&Installed>, previous: Option<&Record>) -> bool {
     match downgrade {
         None => true,
-        Some(Downgrade::Reinstall { .. }) => kind == PackageKind::Msi && existing.is_some_and(|inst| inst.source == InstallSource::Msi),
+        Some(Downgrade::Reinstall { .. } | Downgrade::WithoutWayBack) => {
+            kind == PackageKind::Msi && existing.is_some_and(|inst| inst.source == InstallSource::Msi)
+        }
         Some(Downgrade::KeepOldCopy) => keeps_old_copy(kind, existing, previous),
     }
 }
@@ -310,7 +315,7 @@ fn install_at_with_profile(
                 let (file, sha256) = download(previous, asset, job)?;
                 Some((file, sha256, previous.version_label()))
             }
-            Some(Downgrade::KeepOldCopy) | None => None,
+            Some(Downgrade::KeepOldCopy | Downgrade::WithoutWayBack) | None => None,
         };
         // The checksum is kept for the Windows all-users route, which checks the held package again.
         let (file, sha256) = download(release, asset, job)?;
@@ -425,17 +430,27 @@ fn install_at_with_profile(
             // An update lands in the same Windows Installer context as the copy being replaced:
             // per-machine needs elevation, per-user must not duplicate itself per-machine. A
             // fresh install passes no context and takes the package's own default.
-            let failure = match &rollback {
-                Some((previous, previous_sha256, previous_version)) => windows::downgrade_msi(
+            let installed = existing.and_then(|inst| inst.version.as_ref()).map(ToString::to_string).unwrap_or_default();
+            let failure = match (&rollback, job.downgrade) {
+                (Some((previous, previous_sha256, previous_version)), _) => windows::downgrade_msi(
                     app,
                     windows::Package { file: &file, sha256: &sha256, version: &version },
-                    windows::Package { file: previous, sha256: previous_sha256, version: previous_version },
+                    windows::Restore::Package(windows::Package { file: previous, sha256: previous_sha256, version: previous_version }),
                     destination.as_deref(),
                     msi_scope,
                     job.stop,
                     &mut *job.phase,
                 ),
-                None => windows::run_msi(
+                (None, Some(Downgrade::WithoutWayBack)) => windows::downgrade_msi(
+                    app,
+                    windows::Package { file: &file, sha256: &sha256, version: &version },
+                    windows::Restore::Nothing { installed: &installed },
+                    destination.as_deref(),
+                    msi_scope,
+                    job.stop,
+                    &mut *job.phase,
+                ),
+                (None, _) => windows::run_msi(
                     app,
                     windows::Package { file: &file, sha256: &sha256, version: &version },
                     destination.as_deref(),
@@ -508,6 +523,8 @@ fn install_at_with_profile(
                 Some(record(&version, kind, path, files, false))
             })
         }
+        #[cfg(target_os = "freebsd")]
+        PackageKind::FreeBsdPkg => freebsd::install_package(app, &file, &sha256, &version, previous).map(|()| None),
         #[cfg(target_os = "freebsd")]
         PackageKind::TarGz => freebsd::install_tree(app, &file, job.paths).map(|(bin, files, root)| Some(record(&version, kind, bin, files, root))),
         #[cfg(target_os = "linux")]
@@ -825,11 +842,19 @@ pub(crate) fn choose_kinds_with(
     // Formats the launcher can't verify for this app (a macOS build with no `mac_team`) never count.
     let available: Vec<PackageKind> = available.iter().copied().filter(|k| app.installs(*k)).collect();
     let available = available.as_slice();
+    // Never overlay pkg-owned files with an unmanaged tarball on update.
+    if existing.is_some_and(|i| i.source == InstallSource::FreeBsdPkg) {
+        return available.iter().copied().filter(|k| *k == PackageKind::FreeBsdPkg).collect();
+    }
+    if available.contains(&PackageKind::FreeBsdPkg) {
+        return available.to_vec();
+    }
     if let Some(inst) = existing {
         let kind = match inst.source {
             InstallSource::Launcher => record.map(|r| r.kind),
             InstallSource::MacApp => Some(PackageKind::Dmg),
             InstallSource::Msi => Some(PackageKind::Msi),
+            InstallSource::FreeBsdPkg => Some(PackageKind::FreeBsdPkg),
             InstallSource::Deb => Some(PackageKind::Deb),
             InstallSource::Rpm => Some(PackageKind::Rpm),
             // The release's own Arch package is updated like a .deb. AUR builds and repository
@@ -914,7 +939,11 @@ pub fn available_kinds() -> Vec<PackageKind> {
     #[cfg(target_os = "linux")]
     return linux::available_kinds();
     #[cfg(target_os = "freebsd")]
-    return vec![PackageKind::TarGz];
+    return if pkexec().is_some() && Path::new(freebsd::PKG).is_file() {
+        vec![PackageKind::FreeBsdPkg, PackageKind::TarGz]
+    } else {
+        vec![PackageKind::TarGz]
+    };
     #[allow(unreachable_code)]
     Vec::new()
 }
@@ -926,7 +955,7 @@ fn download_turn(app: &CraftApp, asset: &Asset, job: &mut Job<'_>) -> Result<Opt
     let here = |asset: &Asset| crate::http::finished(&download_path(job.paths, asset), asset.size);
     let put_back_here = match job.downgrade {
         Some(Downgrade::Reinstall { asset, .. }) => here(asset),
-        Some(Downgrade::KeepOldCopy) | None => true,
+        Some(Downgrade::KeepOldCopy | Downgrade::WithoutWayBack) | None => true,
     };
     let place = job.place.take();
     if here(asset) && put_back_here {
@@ -1088,8 +1117,10 @@ pub fn uninstall(
     if let Some(msg) = managed_elsewhere(app, installed, true) {
         return Err(msg);
     }
-    if matches!(installed.source, InstallSource::MacApp | InstallSource::Msi | InstallSource::AppImage | InstallSource::Launcher)
-        && process::is_running(&path)
+    if matches!(
+        installed.source,
+        InstallSource::MacApp | InstallSource::Msi | InstallSource::AppImage | InstallSource::Launcher | InstallSource::FreeBsdPkg
+    ) && process::is_running(&path)
     {
         return Err(format!("{} is running. Quit it, then try again.", app.name));
     }
@@ -1106,6 +1137,8 @@ pub fn uninstall(
         InstallSource::Deb | InstallSource::Rpm | InstallSource::Pacman | InstallSource::Flatpak => {
             linux::remove_package(app, installed, stop, phase)
         }
+        #[cfg(target_os = "freebsd")]
+        InstallSource::FreeBsdPkg => freebsd::remove_package(app),
         #[cfg(target_os = "freebsd")]
         InstallSource::Launcher => match record {
             Some(r) => freebsd::remove_files(app.id, &r.files, r.needs_root),
@@ -1179,7 +1212,7 @@ pub(crate) fn launch_with_notice(app: &CraftApp, installed: &Installed, paths: &
             cmd.arg(installed.package.clone().unwrap_or_else(|| app.bundle_id()));
             // After the app's id: flags before it would go to `flatpak run` itself.
             cmd.args(args);
-            process::spawn_detached(cmd)
+            process::spawn_app(cmd, None)
         }
         // `open` starts the app through Launch Services, which gives it the user's real home, so
         // it finds the file at its default path; not every macOS `open` takes an environment.
@@ -1203,7 +1236,7 @@ pub(crate) fn launch_with_notice(app: &CraftApp, installed: &Installed, paths: &
             if let Some(dir) = path.parent() {
                 cmd.current_dir(dir);
             }
-            process::spawn_detached(cmd)
+            process::spawn_app(cmd, Some(process::LibraryProbe::Local(path)))
         }
         _ if cfg!(target_os = "macos") && path.extension().is_some_and(|e| e == "app") => process::open_app(path, args),
         _ => {
@@ -1378,9 +1411,14 @@ fn pkexec() -> Option<PathBuf> {
 /// Runs a command as root through polkit (`pkexec`), which shows the desktop's password prompt.
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 fn run_as_root(args: &[&std::ffi::OsStr]) -> Result<(), String> {
+    run_as_root_with_input(args, std::process::Stdio::inherit())
+}
+
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn run_as_root_with_input(args: &[&std::ffi::OsStr], input: std::process::Stdio) -> Result<(), String> {
     let args = with_absolute_program(&SYSTEM_BIN_DIRS, args)?;
     let pkexec = pkexec().ok_or("installing system-wide needs polkit (pkexec), which isn't installed")?;
-    let status = process::command(pkexec).args(&args).status().map_err(|e| format!("couldn't ask for permission ({e})"))?;
+    let status = process::command(pkexec).args(&args).stdin(input).status().map_err(|e| format!("couldn't ask for permission ({e})"))?;
     root_outcome(status.code())
 }
 
@@ -2443,10 +2481,61 @@ mod tree {
 }
 
 #[cfg(target_os = "freebsd")]
-mod freebsd {
+pub(crate) mod freebsd {
     use std::ffi::OsStr;
 
     use super::{CraftApp, Path, PathBuf, Paths, pkexec, process, root_record, run_as_root, tree};
+
+    pub(crate) const PKG: &str = "/usr/local/sbin/pkg";
+
+    // pkg can execute install scripts as root. Read the download as the desktop user and
+    // verify the copy in a root-owned temporary directory before handing it to pkg.
+    const INSTALL_PACKAGE: &str = r#"set -eu
+dir=$(/usr/bin/mktemp -d /var/tmp/artcraft-pkg.XXXXXXXX)
+trap '/bin/rm -rf "$dir"' EXIT
+file="$dir/app.pkg"
+/bin/cat > "$file"
+[ "$(/sbin/sha256 -q "$file")" = "$1" ] || { echo 'Package checksum mismatch' >&2; exit 1; }
+pkg="$4"
+identity="$2 local/$2 $3"
+[ "$("$pkg" query -F "$file" '%n %o %v')" = "$identity" ] || { echo 'Unexpected package identity' >&2; exit 1; }
+"$pkg" install -fy "$file"
+[ "$("$pkg" query '%n %o %v' "$2")" = "$identity" ]
+shift 4
+if [ "$#" -gt 0 ]; then
+    "$pkg" query -a '%Fp' > "$dir/owned"
+    for old do
+        if /usr/bin/grep -Fqx -e "$old" "$dir/owned"; then continue; else status=$?; fi
+        [ "$status" -eq 1 ] || exit "$status"
+        [ -e "$old" ] || [ -L "$old" ] || continue
+        parent=${old%/*}
+        [ "$(/bin/realpath "$parent")" = "$parent" ] || exit 1
+        /bin/rm -f -- "$old"
+    done
+fi
+"#;
+
+    pub fn install_package(app: &CraftApp, file: &Path, sha256: &str, version: &str, previous: Option<&super::Record>) -> Result<(), String> {
+        let input = std::fs::File::open(file).map_err(|e| e.to_string())?;
+        let old_tree = previous.filter(|r| r.kind == super::PackageKind::TarGz);
+        let prefix = Path::new(ROOT_PREFIX);
+        let old_paths = if old_tree.is_some_and(|r| r.needs_root) {
+            root_record::migration_paths(prefix, app.id, 0, || crate::detect::freebsd::release_package(app).is_some())?
+        } else {
+            Vec::new()
+        };
+        let mut args = ["/bin/sh", "-c", INSTALL_PACKAGE, "sh", sha256, app.id, version, PKG].map(OsStr::new).to_vec();
+        args.extend(old_paths.iter().map(|p| p.as_os_str()));
+        super::run_as_root_with_input(&args, input.into())?;
+        if let Some(old) = old_tree.filter(|r| !r.needs_root) {
+            remove_files(app.id, &old.files, false)?;
+        }
+        Ok(())
+    }
+
+    pub fn remove_package(app: &CraftApp) -> Result<(), String> {
+        run_as_root(&[PKG, "delete", "-y", app.id].map(OsStr::new))
+    }
 
     /// Where system-wide tree installs go.
     const ROOT_PREFIX: &str = "/usr/local";
@@ -2553,7 +2642,7 @@ mod freebsd {
 }
 
 /// What a Windows Installer exit code means for the job that ran it.
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 fn explain(code: Option<i32>) -> Result<(), String> {
     match code {
         Some(0 | 3010 | 1641) => Ok(()),
@@ -2569,6 +2658,35 @@ fn explain(code: Option<i32>) -> Result<(), String> {
 #[cfg(any(windows, test))]
 mod msi_downgrade;
 
+/// All-users Windows Installer work run by the launcher's installer helper, under one prompt.
+#[cfg(any(windows, test))]
+pub mod elevated;
+
+/// Which packages the elevated helper may install: signed through the pinned root, and the app it replaces.
+#[cfg(any(windows, test))]
+pub mod identity;
+
+/// A downloaded package held unchanged from its last check until `msiexec` is done with it.
+#[cfg(any(windows, test))]
+mod held;
+
+/// Package revocation: online before the prompt, cache-only in the elevated helper.
+#[cfg(any(windows, test))]
+pub mod revocation;
+
+/// Which program the launcher may elevate as its helper: our helper, of this build.
+#[cfg(any(windows, test))]
+mod helper_build;
+
+/// `path` as text that can sit inside quotes on a Windows command line.
+#[cfg(any(windows, test))]
+fn windows_text(path: &Path) -> Result<&str, String> {
+    let text = path.to_str().ok_or("unusual characters in a path")?;
+    if text.chars().any(|c| c == '"' || c.is_control()) {
+        return Err(format!("couldn't use {text}: the path contains invalid characters"));
+    }
+    Ok(text)
+}
 /// Moving a per-user Windows Installer copy to another folder.
 #[cfg(any(windows, test))]
 pub(crate) mod msi_move;
@@ -2579,7 +2697,7 @@ mod root_record;
 
 #[cfg(windows)]
 mod msi_automation;
-/// Helpers for Windows Installer PowerShell scripts running under elevation.
+/// File checks and arguments for batch installations.
 #[cfg(any(windows, test))]
 mod msi_batch;
 /// One permission prompt for a batch of per-machine packages: the launcher's own exe, elevated
@@ -2602,7 +2720,8 @@ const LOG_AFTER_A_FAILURE: &str = "/l*v+";
 #[cfg_attr(not(windows), allow(dead_code))]
 fn msi_command_logging(program: &Path, msi: &Path, log: &str) -> Result<std::process::Command, String> {
     let msi = msi_path(msi)?;
-    let mut command = process::command(program);
+    // Not `process::command`: `msiexec` shows its own window, and nothing here hides one.
+    let mut command = std::process::Command::new(program);
     // A verbose log beside the package: Windows Installer's own errors (1603 above all) say
     // nothing without it.
     command.arg("/i").arg(&msi).args(["/passive", "/norestart", log]).arg(msi_log(&msi));
@@ -2632,12 +2751,16 @@ pub mod windows {
     use artcraft_launcher_core::protocol::CANCELLED;
 
     use super::{
-        CraftApp, INSTALLER, JobPhase, MsiScope, Path, PathBuf, Stop, cancelled, explain, msi_automation, msi_batch, msi_command, msi_downgrade,
-        msi_folder_argument, msi_log, msi_move, msi_scope_arguments, msi_session, process, turn,
+        CraftApp, INSTALLER, JobPhase, MsiScope, Path, PathBuf, Stop, cancelled, elevated, explain, held, msi_automation, msi_batch, msi_command,
+        msi_downgrade, msi_folder_argument, msi_log, msi_move, msi_path, msi_scope_arguments, msi_session, process, turn,
     };
 
-    pub(super) fn msiexec() -> PathBuf {
-        std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from).join(r"System32\msiexec.exe")
+    /// `msiexec` in the system folder, asked of Windows. Never from `SystemRoot`: the elevated
+    /// helper runs this, and an elevated program's environment takes the person's own variables,
+    /// which any program of theirs can set.
+    pub(super) fn msiexec() -> Result<PathBuf, String> {
+        let system = winsafe::GetSystemDirectory().map_err(|e| format!("couldn't locate the Windows system directory ({e})"))?;
+        Ok(PathBuf::from(system).join("msiexec.exe"))
     }
 
     /// Windows Installer owns the transaction and any elevation prompt. The launcher reports
@@ -2652,47 +2775,64 @@ pub mod windows {
         phase: &mut dyn FnMut(JobPhase),
     ) -> Result<(), String> {
         if let Some(gather) = batch {
-            let target = if scope == Some(MsiScope::PerMachine) {
-                match msi_session::entry(app, &package, destination, scope) {
-                    Ok(target) => Some(target),
-                    Err(error) => {
-                        log::warn!("{}: {error}; installing it by itself", app.name);
-                        None
-                    }
-                }
-            } else {
-                None
-            };
-            if let Some(target) = target {
-                let outcome = INSTALLER.batched_when(
-                    Some(gather),
-                    msi_session::command(),
-                    target,
-                    &cancelled(stop),
-                    &mut turn(phase, JobPhase::Installing),
-                    &msi_session::call,
-                );
-                if !matches!(outcome.as_ref(), Err(error) if error == msi_session::NO_SESSION) {
-                    return outcome;
-                }
-                log::warn!("{}: the batch session was unavailable for this package; installing it by itself", app.name);
-            } else {
-                gather.leave();
+            if scope == Some(MsiScope::PerMachine) {
+                return run_batched(Batched { app, package, destination, scope }, gather, stop, phase);
             }
+            // A per-user install asks Windows for nothing: its place in the batch goes back at
+            // once, so the per-machine members don't wait for it.
+            gather.leave();
         }
-        in_turn(stop, phase, JobPhase::Installing, || msi_automation::install(package.file, package.sha256, destination, scope))
+        in_turn(stop, phase, JobPhase::Installing, || msi_automation::install(app, &package, destination, scope))
+    }
+
+    /// One app's install, as the batch session runs it.
+    struct Batched<'a> {
+        app: &'a CraftApp,
+        package: Package<'a>,
+        destination: Option<&'a Path>,
+        scope: Option<MsiScope>,
+    }
+
+    /// One permission prompt for a batch of per-machine packages: the members meet in one call
+    /// of the installer queue, the one whose call it is starts the elevated session
+    /// ([`msi_session`]), and every member hears its own installer's exit code. A declined
+    /// prompt cancels the whole batch; a session that cannot start sends the members back to
+    /// installing one by one, the way a single app always installs.
+    fn run_batched(job: Batched<'_>, gather: crate::queue::Gather, stop: &Stop, phase: &mut dyn FnMut(JobPhase)) -> Result<(), String> {
+        let Batched { app, package, destination, scope } = job;
+        let target = match msi_session::entry(app, &package, destination, scope) {
+            Ok(target) => target,
+            Err(e) => {
+                log::warn!("{}: {e}; installing it by itself", app.name);
+                gather.leave();
+                return in_turn(stop, phase, JobPhase::Installing, || msi_automation::install(app, &package, destination, scope));
+            }
+        };
+        let outcome = INSTALLER.batched_when(
+            Some(gather),
+            msi_session::command(),
+            target,
+            &cancelled(stop),
+            &mut turn(phase, JobPhase::Installing),
+            &msi_session::call,
+        );
+        if outcome.as_ref().err().is_some_and(|e| e == msi_session::NO_SESSION) {
+            log::warn!("{}: the batch session could not start; installing it by itself", app.name);
+            return in_turn(stop, phase, JobPhase::Installing, || msi_automation::install(app, &package, destination, scope));
+        }
+        outcome
     }
 
     /// Runs one MSI by itself: `msiexec` asks for permission itself, and the prompt names the package's
     /// publisher.
-    fn run_direct(msi: &Path, destination: Option<&Path>, scope: Option<MsiScope>) -> Result<(), String> {
+    pub(super) fn run_direct(msi: &Path, destination: Option<&Path>, scope: Option<MsiScope>) -> Result<(), String> {
         run_logging(msi, destination, scope, "/l*v")
     }
 
     /// [`run_direct`] with the log switch given (`msi_command_logging`).
     fn run_logging(msi: &Path, destination: Option<&Path>, scope: Option<MsiScope>, log: &str) -> Result<(), String> {
         use std::os::windows::process::CommandExt;
-        let mut command = super::msi_command_logging(&msiexec(), msi, log)?;
+        let mut command = super::msi_command_logging(&msiexec()?, msi, log)?;
         if let Some(dir) = destination {
             command.raw_arg(msi_folder_argument(dir)?);
         }
@@ -2709,7 +2849,7 @@ pub mod windows {
     /// Runs the launcher's own MSI for a self-update and waits for it. The current Launcher
     /// window closes for this operation, so Windows Installer provides the progress window.
     pub fn reinstall(msi: &Path) -> Result<(), String> {
-        let status = msi_command(&msiexec(), msi)?.status().map_err(|e| format!("couldn't start the Windows Installer ({e})"))?;
+        let status = msi_command(&msiexec()?, msi)?.status().map_err(|e| format!("couldn't start the Windows Installer ({e})"))?;
         explain(status.code())
     }
 
@@ -2729,64 +2869,110 @@ pub mod windows {
         pub version: &'a str,
     }
 
+    /// What a downgrade puts back if the chosen version doesn't go in.
+    pub(super) enum Restore<'a> {
+        /// The installed version's package (or the pre-release the person agreed to).
+        Package(Package<'a>),
+        /// Nothing: the `installed` version isn't published any more, and the person agreed to go
+        /// back without a way back.
+        Nothing { installed: &'a str },
+    }
+
+    impl Restore<'_> {
+        /// The version the messages name as the one installed before.
+        fn version(&self) -> &str {
+            match self {
+                Self::Package(package) => package.version,
+                Self::Nothing { installed } => installed,
+            }
+        }
+
+        fn package(&self) -> Option<&Package<'_>> {
+            match self {
+                Self::Package(package) => Some(package),
+                Self::Nothing { .. } => None,
+            }
+        }
+    }
+
     /// Goes back to `chosen` from a newer installed copy, which the app packages won't install
     /// over: removes it, installs `chosen` in the same folder and context, and puts `previous`
-    /// back if that does not finish (see [`msi_downgrade`]). An all-users copy does all three
-    /// under one permission prompt, or not at all; a per-user copy needs none, and runs them one
-    /// by one in a single turn of the installer queue.
+    /// back if that does not finish and there is a package for it (see [`msi_downgrade`]). An
+    /// all-users copy does all three under one permission prompt, or not at all; a per-user copy
+    /// needs none, and runs them one by one in a single turn of the installer queue.
     pub(super) fn downgrade_msi(
         app: &CraftApp,
         chosen: Package<'_>,
-        previous: Package<'_>,
+        previous: Restore<'_>,
         destination: Option<&Path>,
         scope: Option<MsiScope>,
         stop: &Stop,
         phase: &mut dyn FnMut(JobPhase),
     ) -> Result<(), super::Failure> {
-        // The registrations the downgrade works on, listed once: that same listing is what the
-        // removal step removes, so a registration that appears afterwards is never removed behind
-        // the listing's back.
-        let installs = crate::detect::windows::msi_installs(app);
-        let previous_numbers = super::version::parse(previous.version);
-        if scope == Some(MsiScope::PerMachine) {
-            let mut elevated = None;
-            let started = in_turn(stop, phase, JobPhase::Installing, || {
-                elevated = downgrade_elevated(app, &chosen, &previous, destination, scope, &installs)?;
-                Ok(())
-            });
-            if let Err(error) = started {
-                return Err(super::Failure { error, put_back: None });
+        // Resolved once, before anything is checked or held, as in [`run_msi`].
+        let resolve = |path: &Path| msi_path(path).map_err(|error| super::Failure { error, put_back: None });
+        let chosen_file = resolve(chosen.file)?;
+        let previous_file = previous.package().map(|previous| resolve(previous.file)).transpose()?;
+        let chosen = Package { file: &chosen_file, ..chosen };
+        let previous_package = previous.package().zip(previous_file.as_deref()).map(|(previous, file)| Package {
+            file,
+            sha256: previous.sha256,
+            version: previous.version,
+        });
+        let previous_numbers = super::version::parse(previous.version());
+        let selected_scope = scope.unwrap_or(MsiScope::PerUser);
+        let installs = removable(crate::detect::windows::msi_installs(app), Some(selected_scope));
+        let outcome = INSTALLER.alone(&cancelled(stop), &mut turn(phase, JobPhase::Installing), || -> Result<(), msi_downgrade::Failed> {
+            if selected_scope == MsiScope::PerMachine {
+                // Asked before the prompt, so nobody gives permission for a downgrade that can't start.
+                if installs.is_empty() {
+                    return Err(format!("{} isn't registered with the Windows Installer", app.name).into());
+                }
+                if let Some(refused) = elevated::refusal(app) {
+                    return Err(refused.into());
+                }
+                // The helper refuses this too; asking first spares a prompt for nothing.
+                if destination.is_none() {
+                    return Err(elevated::no_folder(app.name).into());
+                }
+                // The helper checks these again itself; this only spares a prompt for packages it would refuse.
+                held::check_publisher(app, chosen.file, true)?;
+                if let Some(previous) = &previous_package {
+                    held::check_publisher(app, previous.file, true)?;
+                }
+                let package =
+                    |p: &Package<'_>| elevated::Package { file: p.file.to_path_buf(), sha256: p.sha256.to_string(), version: p.version.to_string() };
+                let job = elevated::Job {
+                    app: app.id.to_string(),
+                    chosen: package(&chosen),
+                    previous: match &previous_package {
+                        Some(previous) => elevated::Previous::Package(package(previous)),
+                        None => elevated::Previous::Withdrawn { version: previous.version().to_string() },
+                    },
+                    folder: destination.map(Path::to_path_buf),
+                };
+                // One prompt for all three steps: separate prompts are no route, since refusing a
+                // later one would leave no app at all.
+                return elevated::run(&job, app.name);
             }
-            // Separate prompts are no fallback: refusing a later one would leave no app at all.
-            return match elevated {
-                Some(ended) => msi_downgrade::report(ended, app.name, chosen.version, previous.version)
-                    .map_err(|failed| reported(app, failed, previous_numbers.as_ref())),
-                None => Err(super::Failure { error: msi_downgrade::no_session(app.name, chosen.version), put_back: None }),
-            };
-        }
-        // One turn for all three steps: once the copy is removed, nothing waiting in the queue
-        // (another install, or a cancel while waiting) can stop the put-back. The queue's turn
-        // carries a message out, so what the installer reported is kept beside it.
-        let mut failed = None;
-        let started = in_turn(stop, phase, JobPhase::Installing, || {
+            // One turn for all three steps: once the copy is removed, nothing waiting in the queue
+            let _held = (
+                held::hold(chosen.file, chosen.sha256)?,
+                previous_package.as_ref().map(|previous| held::hold(previous.file, previous.sha256)).transpose()?,
+            );
+            let mut reinstall = previous_package.as_ref().map(|previous| move || run_direct(previous.file, destination, scope));
             msi_downgrade::run(msi_downgrade::Steps {
                 app: app.name,
                 chosen: chosen.version,
-                previous: previous.version,
+                previous: previous.version(),
                 remove: &mut || remove_listed(app, &installs, None),
                 install_chosen: &mut || run_direct(chosen.file, destination, scope),
-                reinstall_previous: &mut || run_direct(previous.file, destination, scope),
-            })
-            .map_err(|stopped| {
-                let message = stopped.error.clone();
-                failed = Some(stopped);
-                message
+                reinstall_previous: reinstall.as_mut().map(|r| r as &mut dyn FnMut() -> Result<(), String>),
             })
         });
-        if let Some(failed) = failed {
-            return Err(reported(app, failed, previous_numbers.as_ref()));
-        }
-        started.map_err(|error| super::Failure { error, put_back: None })
+        outcome
+            .unwrap_or_else(|| Err(CANCELLED.to_string().into()))
+            .map_err(|failed| reported(app, failed, previous_numbers.as_ref(), selected_scope))
     }
 
     /// What a failed downgrade reports: its message, and — only when the installer says it removed
@@ -2796,53 +2982,14 @@ pub mod windows {
     /// `previous`'s numbers, even when Windows Installer reused a code the machine already had (the
     /// same package installs under the same code); several such registrations or none record
     /// nothing, and so does a put-back after a removal that stopped partway.
-    fn reported(app: &CraftApp, failed: msi_downgrade::Failed, previous: Option<&super::version::Version>) -> super::Failure {
+    fn reported(app: &CraftApp, failed: msi_downgrade::Failed, previous: Option<&super::version::Version>, scope: MsiScope) -> super::Failure {
         let mut put_back = None;
         if failed.put_back == msi_downgrade::PutBack::AfterRemoval {
-            let after: Vec<_> = crate::detect::windows::msi_installs(app).into_iter().map(|m| (m.product_code, m.version)).collect();
+            let after: Vec<_> =
+                crate::detect::windows::msi_installs(app).into_iter().filter(|m| m.scope == scope).map(|m| (m.product_code, m.version)).collect();
             put_back = msi_downgrade::put_back_registration(failed.put_back, &after, previous).map(|product_code| super::PutBack { product_code });
         }
         super::Failure { error: failed.error, put_back }
-    }
-
-    /// The one-prompt route: both packages held unchanged and checked again, then one elevated
-    /// session removes, installs and if needed puts back. `installs` is the downgrade's one listing,
-    /// which is what the session removes. `None` when that session can't start.
-    fn downgrade_elevated(
-        app: &CraftApp,
-        chosen: &Package<'_>,
-        previous: &Package<'_>,
-        destination: Option<&Path>,
-        scope: Option<MsiScope>,
-        installs: &[crate::detect::windows::MsiInstall],
-    ) -> Result<Option<msi_downgrade::Ended>, String> {
-        let _held = (msi_batch::hold(chosen.file, chosen.sha256)?, msi_batch::hold(previous.file, previous.sha256)?);
-        if installs.is_empty() {
-            return Err(format!("{} isn't registered with the Windows Installer", app.name));
-        }
-        let removals = msi_downgrade::elevated_removals(app.name, installs.iter().map(|m| (m.product_code.as_str(), m.scope)))?;
-        let script = msi_downgrade::script(
-            msi_batch::text(&msiexec())?,
-            &removals,
-            &msi_batch::line(chosen.file, destination, scope, msi_batch::Ui::Progress)?,
-            &msi_batch::line(previous.file, destination, scope, msi_batch::Ui::Progress)?,
-        );
-        let root =
-            std::env::var_os("SystemRoot").map(PathBuf::from).filter(|root| root.is_absolute()).ok_or("SystemRoot is not set to an absolute path")?;
-        let powershell = root.join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
-        let mut command = process::command(&powershell);
-        command
-            .args(["-NoProfile", "-NonInteractive", "-Command"])
-            .arg(msi_batch::outer_script(msi_batch::text(&powershell)?, &msi_batch::encoded(&script)));
-        log::info!("{}: going back to {} under one permission prompt", app.name, chosen.version);
-        let ended = match command.status() {
-            Ok(status) => msi_downgrade::ended(status.code()),
-            Err(e) => {
-                log::warn!("couldn't start PowerShell ({e})");
-                msi_downgrade::Ended::LaunchFailed
-            }
-        };
-        Ok((ended != msi_downgrade::Ended::LaunchFailed).then_some(ended))
     }
 
     /// Moves the per-user copy `install` of `app` from the folder `from` into the new folder `to`:
@@ -2919,11 +3066,18 @@ pub mod windows {
         })
     }
 
+    /// The registrations to remove: all of them, or only those in the `only` context. The elevated
+    /// helper passes the machine's: a per-user uninstall record lives in HKCU, which any program of
+    /// the person's can write, so its product code could name any product on the machine.
+    pub(super) fn removable(installs: Vec<crate::detect::windows::MsiInstall>, only: Option<MsiScope>) -> Vec<crate::detect::windows::MsiInstall> {
+        installs.into_iter().filter(|m| only.is_none_or(|scope| m.scope == scope)).collect()
+    }
+
     /// Removes exactly the registrations in `installs`, in turn, within the caller's queue turn. A
     /// downgrade passes the one listing it works from, so what the step removes is exactly what was
     /// listed — never a registration that appeared afterwards. A failure says whether an earlier
     /// registration was already removed, so a downgrade knows the app is partly gone.
-    fn remove_listed(
+    pub(super) fn remove_listed(
         app: &CraftApp,
         installs: &[crate::detect::windows::MsiInstall],
         background_session_dir: Option<&Path>,
@@ -2945,7 +3099,6 @@ pub mod windows {
             // The Windows Installer registration is authoritative, even when the uninstall-list hive disagrees.
             let scope = crate::msi_context::removal_scope(code, crate::msi_context::probe)?;
             if scope == MsiScope::PerMachine {
-                log::info!("{}: requesting permission for background MSI removal", app.name);
                 return msi_session::remove(app, code, dir);
             }
             msi_batch::Ui::Background
@@ -2953,7 +3106,11 @@ pub mod windows {
             msi_batch::Ui::Progress
         };
         log::info!("{}: removing MSI {code} with {}", app.name, ui.argument());
-        let mut command = process::command(msiexec());
+        let program = msiexec()?;
+        let mut command = match ui {
+            msi_batch::Ui::Background => process::command(program),
+            msi_batch::Ui::Progress => std::process::Command::new(program),
+        };
         command.args(["/x", code, ui.argument(), "/norestart"]);
         if matches!(ui, msi_batch::Ui::Background) {
             command.args(["MSIRESTARTMANAGERCONTROL=DisableShutdown", "MSIDISABLERMRESTART=1"]);
@@ -3037,6 +3194,30 @@ fn complete_nightly_install(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The elevated helper removes only the machine's registrations: a per-user record (HKCU) can
+    /// carry any product code, and must never reach an elevated `msiexec /x`.
+    #[cfg(windows)]
+    #[test]
+    fn the_elevated_removal_never_takes_a_per_user_record() {
+        let install =
+            |code: &str, scope| crate::detect::windows::MsiInstall { product_code: code.into(), version: None, exe: None, scope, confirmed: true };
+        let all = || vec![install("{machine}", MsiScope::PerMachine), install("{planted}", MsiScope::PerUser)];
+        let codes = |list: Vec<crate::detect::windows::MsiInstall>| list.into_iter().map(|m| m.product_code).collect::<Vec<_>>();
+        assert_eq!(codes(windows::removable(all(), Some(MsiScope::PerMachine))), ["{machine}"]);
+        assert_eq!(codes(windows::removable(all(), Some(MsiScope::PerUser))), ["{planted}"]);
+        assert_eq!(codes(windows::removable(all(), None)), ["{machine}", "{planted}"]);
+    }
+
+    /// The elevated helper's `msiexec` is the real one in the system folder Windows names.
+    #[cfg(windows)]
+    #[test]
+    fn msiexec_is_the_one_in_the_system_folder() {
+        let system = PathBuf::from(winsafe::GetSystemDirectory().unwrap());
+        let installer = windows::msiexec().unwrap();
+        assert_eq!(installer, system.join("msiexec.exe"));
+        assert!(installer.is_file());
+    }
 
     /// A bare app name is never a launchable location, even when the working folder holds a
     /// folder of that name (an app folder beside the launcher in a custom install folder).
@@ -4317,6 +4498,26 @@ mod tests {
         #[cfg(target_os = "linux")]
         assert_eq!(choose_kinds(app, Some(&inst(InstallSource::AppImage)), None, &[]), [PackageKind::AppImage]);
         let _ = inst;
+    }
+
+    #[test]
+    fn freebsd_tarball_updates_prefer_pkg_and_pkg_updates_never_overlay_a_tarball() {
+        let app = CraftApp::by_id("photocraft").unwrap();
+        let old = record("1.0.0", PackageKind::TarGz, "/usr/local/bin/photocraft".into(), vec![], true);
+        let mut installed = Installed {
+            version: None,
+            source: InstallSource::Launcher,
+            location: old.path.display().to_string(),
+            package: None,
+            externally_managed: false,
+            origin: None,
+            installation: None,
+        };
+        let both = [PackageKind::FreeBsdPkg, PackageKind::TarGz];
+        assert_eq!(choose_kinds_with(app, Some(&installed), Some(&old), &[PackageKind::TarGz], &both, false), both);
+        installed.source = InstallSource::FreeBsdPkg;
+        assert_eq!(choose_kinds_with(app, Some(&installed), None, &[], &both, false), [PackageKind::FreeBsdPkg]);
+        assert!(choose_kinds_with(app, Some(&installed), None, &[], &[PackageKind::TarGz], false).is_empty());
     }
 
     #[test]

@@ -5,7 +5,7 @@
 //!
 //! The icon squares are drawn by `buttons::square`; this file gives each its name and state.
 //!
-//! Invariants: every control is [`H`] tall; every colour comes from [`Tokens`]; nothing here owns
+//! Invariants: every control is [`h`] tall; every colour comes from [`Tokens`]; nothing here owns
 //! state, the caller passes the value in; every control exposes its visible label or its tip.
 
 use egui::{Ui, vec2};
@@ -13,13 +13,15 @@ use egui::{Ui, vec2};
 use crate::buttons::{Mark, Tone};
 use crate::theme::Tokens;
 
-/// The height of every toolbar control.
-pub(crate) const H: f32 = 36.0;
+/// The height of every toolbar control, at the density of `ui`.
+pub(crate) fn h(ui: &Ui) -> f32 {
+    crate::density::sized(ui, 36.0)
+}
 
-/// A page's tabs: joined cells, [`H`] tall and as wide as their labels, the chosen one underlined.
+/// A page's tabs: joined cells, [`h`] tall and as wide as their labels, the chosen one underlined.
 /// Returns whether the choice changed.
 pub(crate) fn tabs<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, crate::widgets::Cell<'_>)]) -> bool {
-    let sizes = vec![vec2(0.0, H); options.len()];
+    let sizes = vec![vec2(0.0, h(ui)); options.len()];
     crate::widgets::cells_with_focus(ui, value, options, 0.0, false, &sizes)
 }
 
@@ -38,14 +40,14 @@ pub(crate) fn view_button(ui: &mut Ui, glyph: &str, current: &str, next: &str) -
 
 /// Makes the dropdowns drawn in `ui` toolbar controls: the sunken fill, the same hairline as the
 /// tabs beside them (egui's own widget border is the strong line, which read as bold there:
-/// Jeremy, 05/12) and [`H`] tall. Call it inside a `ui.scope`.
+/// Jeremy, 05/12) and [`h`] tall. Call it inside a `ui.scope`.
 pub(crate) fn dropdown_style(ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
     let widgets = &mut ui.visuals_mut().widgets;
     widgets.inactive.weak_bg_fill = t.sunken;
     widgets.inactive.bg_fill = t.sunken;
     (widgets.inactive.bg_stroke, widgets.hovered.bg_stroke, widgets.open.bg_stroke) = (t.hairline(), t.hairline(), t.hairline());
-    ui.spacing_mut().interact_size.y = H;
+    ui.spacing_mut().interact_size.y = h(ui);
 }
 
 /// A toolbar dropdown over text `choices`. With nothing chosen (`value` empty) it shows
@@ -84,7 +86,7 @@ pub(crate) fn count(ui: &mut Ui, text: &str) -> egui::Response {
 
 /// A toolbar button with a text label, in the toolbar's hairline.
 pub(crate) fn text_button(ui: &mut Ui, label: &str) -> egui::Response {
-    let size = vec2(crate::widgets::button_width(ui, label, 0.0), H);
+    let size = vec2(crate::widgets::button_width(ui, label, 0.0), h(ui));
     crate::widgets::sized_button(ui, label, label, crate::widgets::Kind::Toolbar, size)
 }
 
@@ -117,7 +119,7 @@ pub fn update_all_button(ui: &mut Ui, updates: usize) -> egui::Response {
     let label = if updates == 1 { tl!("Update 1 app").to_string() } else { fmt(tl!("Update all ({count})"), &[("count", &count)]) };
     // The button shows "Update all", so its accessible name starts with that caption.
     let name = fmt(tl!("Update all ({count})"), &[("count", &count)]);
-    let size = vec2(104.0 + crate::widgets::JOINED_OVERLAP, H);
+    let size = vec2(104.0 + crate::widgets::JOINED_OVERLAP, h(ui));
     crate::widgets::sized_button(ui, tl!("Update all"), &name, crate::widgets::Kind::Toolbar, size).on_hover_text(label)
 }
 

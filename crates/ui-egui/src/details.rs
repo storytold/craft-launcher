@@ -38,7 +38,9 @@ pub(crate) enum DetailTab {
     Manage,
 }
 
-fn platform_icons(ui: &mut Ui, platforms: &str, t: &Tokens) {
+/// The platforms named in `platforms` (comma separated), each as its icon with its name as the
+/// tooltip, or as text when it has no icon. Shared with the Extensions page.
+pub(crate) fn platform_icons(ui: &mut Ui, platforms: &str, t: &Tokens) {
     ui.scope(|ui| {
         ui.spacing_mut().interact_size.y = PLATFORM_ICON_SIZE;
         ui.horizontal_wrapped(|ui| {
@@ -481,7 +483,7 @@ impl LauncherUi {
                     .zip(pair)
                     .map(|(col, (label, value, platforms))| {
                         egui::Frame::new()
-                            .inner_margin(theme::BOX_MARGIN)
+                            .inner_margin(crate::density::box_margin(col))
                             .show(col, |ui| {
                                 ui.set_width(ui.available_width());
                                 ui.set_min_height(32.0);
@@ -562,8 +564,10 @@ impl LauncherUi {
                         self.flip_shot(count, true);
                     }
                 }
-                let close =
-                    Rect::from_min_size(pos2(rect.right() - 16.0 - theme::CONTROL_H, rect.top() + 16.0), vec2(theme::CONTROL_H, theme::CONTROL_H));
+                let close = Rect::from_min_size(
+                    pos2(rect.right() - 16.0 - crate::density::control_h(ui), rect.top() + 16.0),
+                    vec2(crate::density::control_h(ui), crate::density::control_h(ui)),
+                );
                 let mut done = backdrop.clicked();
                 ui.scope_builder(egui::UiBuilder::new().max_rect(close), |ui| {
                     done |= widgets::glyph_button(ui, Glyph::Close, tl!("Close (Esc)")).clicked();
@@ -614,7 +618,7 @@ fn features(ui: &mut Ui, details: &AppDetails, app: &CraftApp, t: &Tokens) {
 /// The feature cells, one hairline box each.
 fn feature_boxes(ui: &mut Ui, details: &AppDetails, app: &CraftApp, t: &Tokens) {
     for (i, f) in details.features.iter().enumerate() {
-        egui::Frame::new().stroke(t.hairline()).inner_margin(theme::BOX_MARGIN).show(ui, |ui| {
+        egui::Frame::new().stroke(t.hairline()).inner_margin(crate::density::box_margin(ui)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 3.0;
             ui.horizontal(|ui| {

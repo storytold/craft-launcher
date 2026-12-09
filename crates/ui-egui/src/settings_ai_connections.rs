@@ -14,7 +14,7 @@ use crate::app::{Host, LauncherUi};
 use crate::i18n::fmt;
 use crate::settings_dialog::{context_card, note};
 use crate::settings_general::{fact, row_divider, rows_card};
-use crate::theme::{self, Tokens};
+use crate::theme::Tokens;
 use crate::widgets::{self, Kind};
 
 const CONNECTION_ROW_H: f32 = 66.0;
@@ -48,7 +48,8 @@ fn subtitle(c: &AiConnection) -> String {
 /// One saved connection: its name and facts, its state, and Manage (off) at the right.
 fn connection_row(ui: &mut Ui, index: usize, c: &AiConnection) {
     let t = Tokens::get(ui.ctx());
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), crate::settings_dialog::scaled(ui, CONNECTION_ROW_H)), egui::Sense::hover());
+    let (rect, _) =
+        ui.allocate_exact_size(vec2(ui.available_width(), crate::settings_dialog::row_scaled(ui, CONNECTION_ROW_H)), egui::Sense::hover());
     let mut line = ui
         .new_child(egui::UiBuilder::new().id_salt(("ai-connection", index)).max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
     line.vertical(|ui| {
@@ -70,7 +71,7 @@ fn connection_row(ui: &mut Ui, index: usize, c: &AiConnection) {
             let name = fmt(tl!("Manage {name}"), &[("name", &c.name)]);
             widgets::labelled_button(ui, tl!("Manage"), &name, Kind::Secondary, 108.0).on_disabled_hover_text(coming_later());
         });
-        ui.allocate_ui_with_layout(vec2(STATE_W, theme::CONTROL_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.allocate_ui_with_layout(vec2(STATE_W, crate::density::control_h(ui)), egui::Layout::left_to_right(egui::Align::Center), |ui| {
             // The word carries the state; the colour only repeats it.
             let (state, ink) = if c.enabled { (tl!("On"), t.muted) } else { (tl!("Off"), t.warn) };
             ui.label(RichText::new(state).size(crate::settings_dialog::scaled(ui, 13.0)).color(ink));
@@ -81,7 +82,7 @@ fn connection_row(ui: &mut Ui, index: usize, c: &AiConnection) {
 
 /// One app and the connections it chose, in a choice that is off.
 fn app_row(ui: &mut Ui, app_use: &AiAppUse) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), crate::settings_dialog::scaled(ui, APP_ROW_H)), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), crate::settings_dialog::row_scaled(ui, APP_ROW_H)), egui::Sense::hover());
     let mut line = ui
         .new_child(egui::UiBuilder::new().id_salt(("ai-app", &app_use.app)).max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
     if let Some(image) = crate::icons::app_image(line.ctx(), &app_use.app, true) {

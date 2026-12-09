@@ -155,7 +155,8 @@ pub(super) fn call(_command: &[OsString], targets: &[OsString]) -> Vec<Result<()
         }
     };
     let (results, pid_file) = (sibling(&manifest, "results"), sibling(&manifest, "pid"));
-    match ask_once(dir, &manifest, joined.len()) {
+    log::info!("requesting administrator permission for the shared MSI install session ({} packages)", joined.len());
+    match ask_once(dir, &manifest) {
         Prompt::Declined => {
             log::info!("the shared permission prompt was declined");
             for (at, _) in &joined {
@@ -312,9 +313,9 @@ enum Prompt {
     Failed(String),
 }
 
-/// Starts the launcher's own exe elevated on the manifest: the one prompt of the batch.
+/// Starts the launcher's own exe elevated on the manifest with one permission prompt.
 #[cfg(windows)]
-fn ask_once(dir: &Path, manifest: &Path, apps: usize) -> Prompt {
+fn ask_once(dir: &Path, manifest: &Path) -> Prompt {
     use winsafe::SHELLEXECUTEINFO;
     use winsafe::ShellExecuteEx;
     use winsafe::co;
@@ -324,7 +325,6 @@ fn ask_once(dir: &Path, manifest: &Path, apps: usize) -> Prompt {
         return Prompt::Failed("unusual characters in a path".into());
     };
     let parameters = format!("--install-msis \"{manifest}\"");
-    log::info!("asking once for permission to install {apps} apps together");
     match ShellExecuteEx(&SHELLEXECUTEINFO {
         verb: Some("runas"),
         file: exe,
@@ -355,7 +355,8 @@ pub(super) fn remove(app: &super::CraftApp, product_code: &str, dir: &Path) -> R
     let (manifest, token) = prepare(Vec::new(), Some(removal), &dir, &mut held)?;
     let results = sibling(&manifest, "results");
     let pid = sibling(&manifest, "pid");
-    let outcome = match ask_once(&dir, &manifest, 1) {
+    log::info!("{}: requesting administrator permission for MSI removal", app.name);
+    let outcome = match ask_once(&dir, &manifest) {
         Prompt::Declined => Err(CANCELLED.into()),
         Prompt::Failed(error) => Err(format!("couldn't start removal with administrator permission ({error})")),
         Prompt::Given => match wait_until_done(&pid, &results, &token, STARTED_WITHIN) {
@@ -364,7 +365,7 @@ pub(super) fn remove(app: &super::CraftApp, product_code: &str, dir: &Path) -> R
                 super::explain(code)
             }
             SessionEnd::OverWithoutReport => Err("the removal session ended without reporting a result".into()),
-            SessionEnd::Unknown => return Err("couldn't verify that Windows Installer finished removing the app".into()),
+            SessionEnd::Unknown => Err("couldn't verify that Windows Installer finished removing the app".into()),
         },
     };
     drop(held);
@@ -450,7 +451,7 @@ fn look_at_process(pid: u32) -> Seen {
 
     match HPROCESS::OpenProcess(co::PROCESS::SYNCHRONIZE, false, pid) {
         Ok(process) => {
-            // None is INFINITE: the session ends when its last progress window closes.
+            // None is INFINITE: wait until the helper has finished its Windows Installer work.
             if process.WaitForSingleObject(None).is_ok_and(|wait| wait == co::WAIT::OBJECT_0) {
                 Seen::Over
             } else {
@@ -580,10 +581,14 @@ fn remove_one(entry: &Removal) -> i32 {
     if !registered_machine_product(app, &entry.product_code) {
         return 1605;
     }
-    let Ok(system) = winsafe::GetSystemDirectory() else {
-        return -1;
+    let installer = match super::windows::msiexec() {
+        Ok(installer) => installer,
+        Err(error) => {
+            log::warn!("{}: {error}", app.name);
+            return -1;
+        }
     };
-    crate::process::command(PathBuf::from(system).join("msiexec.exe"))
+    crate::process::command(installer)
         .args(["/x", &entry.product_code, "/qn", "/norestart", "MSIRESTARTMANAGERCONTROL=DisableShutdown", "MSIDISABLERMRESTART=1"])
         .status()
         .ok()
@@ -632,7 +637,7 @@ fn checked_install(entry: &Entry, signed: &dyn Fn(&Path) -> Result<(), String>, 
 fn run_installer(line: &str) -> Result<i32, String> {
     use std::os::windows::process::CommandExt;
 
-    let status = crate::process::command(super::windows::msiexec())
+    let status = crate::process::command(super::windows::msiexec()?)
         .raw_arg(line)
         .status()
         .map_err(|e| format!("couldn't start the Windows Installer ({e})"))?;
