@@ -5,6 +5,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+mod cli;
 mod custom_icons;
 mod frame_log;
 #[cfg(target_os = "macos")]
@@ -68,7 +69,7 @@ fn main() -> ExitCode {
     }
     // `std::env::args` panics on an argument that is not UTF-8, and the launcher is started with
     // whatever the desktop hands it: a login entry, a file manager, a terminal in a Latin-1
-    // locale. It only ever looks for the two flags below, so an argument it cannot read is one it
+    // locale. It only ever looks for the flags and commands below, so an argument it cannot read is one it
     // would have ignored anyway — and a start-up that dies with "internal error: panicked at
     // library/std/src/env.rs" instead is the worst of both.
     let args: Vec<String> = std::env::args_os()
@@ -84,6 +85,10 @@ fn main() -> ExitCode {
     if args.iter().any(|a| a == "--version" || a == "-V") {
         println!("artcraft-launcher {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
+    }
+    // `--help` and the `agents` commands: no window, log file or single-instance claim either.
+    if let Some(done) = cli::run(&args) {
+        return done;
     }
     // An elevated copy running one batch of MSI installs ("update all" behind one permission
     // prompt): no window, log file or single-instance claim, like the self-update helper above.
