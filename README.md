@@ -176,8 +176,10 @@ removing an app takes the launcher's icon away with it. **Default** puts each ap
 
 **Lock icon** in an app's `App icon` menu keeps the icon the app shows now, whatever you later pick
 for the other apps, switch for every app, or change in or remove from an icon pack, and across the
-app's own updates. The launcher keeps a picture of that icon as `<app id>.png` in the `icon-locks`
-folder of its data folder; **Unlock icon** deletes the picture and lets the app follow the others again.
+app's own updates. When the icon comes from a pack, the launcher keeps a picture of it as
+`<app id>.png` in the `icon-locks` folder of its data folder, so removing the pack does not change it.
+A lock of the app's own icon writes no picture. **Unlock icon** deletes the picture, if there is one,
+and lets the app follow the others again.
 
 ## Downloads
 
