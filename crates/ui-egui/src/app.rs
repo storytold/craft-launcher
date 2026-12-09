@@ -426,10 +426,10 @@ pub(crate) struct PagePlace {
 }
 
 /// PageUp and PageDown scroll the page in `ui`, a page's scroll area, by its visible height. A text field, a dialog
-/// or an open popup keeps the keys.
-fn scroll_by_page_keys(ui: &mut egui::Ui) {
+/// or an open popup keeps the keys, and so does what `covered` says lies over the page.
+fn scroll_by_page_keys(ui: &mut egui::Ui, covered: bool) {
     let ctx = ui.ctx().clone();
-    if ctx.egui_wants_keyboard_input() || ctx.memory(|memory| memory.top_modal_layer().is_some()) || egui::Popup::is_any_open(&ctx) {
+    if covered || ctx.text_edit_focused() || ctx.memory(|memory| memory.top_modal_layer().is_some()) || egui::Popup::is_any_open(&ctx) {
         return;
     }
     let page = ui.clip_rect().height();
@@ -1563,10 +1563,12 @@ impl LauncherUi {
     ) {
         let PagePlace { room, rail, header_has_search } = place;
         let scroll = crate::back_to_top::scroll(ui.ctx(), key, scroll);
+        // The details drawer, a dialog and the announcements lie over the page without being egui modals.
+        let covered = self.detail.is_some() || self.dialog.is_some() || self.bell_open;
         let toolbar_gone = ui
             .scope_builder(egui::UiBuilder::new().max_rect(room), |ui| {
                 scroll.id_salt(key).auto_shrink(false).show(ui, |ui| {
-                    scroll_by_page_keys(ui);
+                    scroll_by_page_keys(ui, covered);
                     let view_top = ui.clip_rect().top();
                     let column = |left: f32, top: f32| egui::Rect::from_min_size(egui::pos2(left, top), egui::vec2(rail.width(), f32::INFINITY));
                     // The search and the toolbar keep the rail's place in the window: they scroll
