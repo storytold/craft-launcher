@@ -460,8 +460,8 @@ fn run(path: &Path, route: Option<String>, capture: Option<PathBuf>) -> Result<(
         if row.build_hash.len() != 7 || !row.build_hash.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(format!("Invalid nightly revision {}", row.build_hash));
         }
-        let date = jiff::civil::Date::strptime("%d %b %Y", &row.build_date).map_err(|error| format!("Invalid nightly date for {id}: {error}"))?;
-        let version = format!("0.0.0-nightly.{}.1.1.g{}00000", date.strftime("%Y%m%d"), row.build_hash);
+        let date = chrono::NaiveDate::parse_from_str(&row.build_date, "%d %b %Y").map_err(|error| format!("Invalid nightly date for {id}: {error}"))?;
+        let version = format!("0.0.0-nightly.{}.1.1.g{}00000", date.format("%Y%m%d"), row.build_hash);
         nightly.add(Row {
             id: id.into(),
             downloads_label: None,
