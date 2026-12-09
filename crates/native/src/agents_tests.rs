@@ -24,6 +24,17 @@ fn detected_copy(location: &Path, source: InstallSource) -> artcraft_launcher_co
     }
 }
 
+/// Gives the file at `path` execute permission, where the system has one.
+fn make_executable(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
 #[test]
 fn the_app_list_has_every_app_with_a_cli_started_as_plain_mcp() {
     let dir = tempfile::tempdir().unwrap();
@@ -475,10 +486,30 @@ fn a_macos_bundle_contributes_its_bundled_cli_to_the_app_list() {
     std::fs::create_dir_all(&bin).unwrap();
     let cli = bin.join("photocraft-cli");
     std::fs::write(&cli, []).unwrap();
+    make_executable(&cli);
 
     let entries = installed_apps(|app| (app.id == "photocraft").then(|| detected_copy(&bundle, InstallSource::MacApp)));
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].command, cli);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_bundled_cli_that_cannot_run_is_passed_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let bundle = dir.path().join("PhotoCraft.app");
+    let bin = bundle.join("Contents").join("MacOS");
+    std::fs::create_dir_all(&bin).unwrap();
+    let app = CraftApp { former_ids: &["oldcraft"], ..*app("photocraft") };
+    let copy = detected_copy(&bundle, InstallSource::MacApp);
+    let (current, former) = (bin.join("photocraft-cli"), bin.join("oldcraft-cli"));
+    std::fs::write(&current, []).unwrap();
+    assert_eq!(cli_path_for(&copy, &app), None, "the only CLI can't run");
+    std::fs::write(&former, []).unwrap();
+    make_executable(&former);
+    assert_eq!(cli_path_for(&copy, &app), Some(former), "it doesn't hide one that can");
+    make_executable(&current);
+    assert_eq!(cli_path_for(&copy, &app), Some(current), "the current name comes first");
 }
 
 #[test]

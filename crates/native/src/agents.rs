@@ -350,24 +350,35 @@ fn flatpak_consent_args(config: &Path, dir: &Path, inherited_flags: Option<&str>
 }
 
 /// The `-cli` binary of a detected copy, under any name the app has shipped as (current first),
-/// with or without `.exe`. A macOS app bundle's CLI is inside it, in `Contents/MacOS`; any other
-/// copy's is beside its main executable.
+/// with or without `.exe`. A macOS app bundle's CLI is inside it, in `Contents/MacOS`, and must be
+/// executable, or an agent couldn't start it; any other copy's is beside its main executable.
 fn cli_path_for(installed: &artcraft_launcher_core::Installed, app: &CraftApp) -> Option<PathBuf> {
     let location = Path::new(&installed.location);
-    let dir = if installed.source == artcraft_launcher_core::InstallSource::MacApp {
-        location.join("Contents").join("MacOS")
-    } else {
-        location.parent()?.to_path_buf()
-    };
+    let bundle = installed.source == artcraft_launcher_core::InstallSource::MacApp;
+    let dir = if bundle { location.join("Contents").join("MacOS") } else { location.parent()?.to_path_buf() };
     for stem in app.stems() {
         for ext in ["", ".exe"] {
             let candidate = dir.join(format!("{stem}-cli{ext}"));
-            if candidate.is_file() {
+            if candidate.is_file() && (!bundle || is_executable(&candidate)) {
                 return Some(candidate);
             }
         }
     }
     None
+}
+
+/// Whether anyone may run the file at `path`; always on a system without execute permissions.
+fn is_executable(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        true
+    }
 }
 
 /// Names another `craft-ai-mcp` than the one beside the launcher (development, tests).
