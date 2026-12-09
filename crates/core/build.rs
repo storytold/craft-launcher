@@ -347,6 +347,7 @@ fn read_packs(assets: &Path) -> Result<Vec<Pack>, String> {
 
     let mut packs: Vec<Pack> = Vec::new();
     let mut labels = BTreeSet::new();
+    let mut folders = BTreeSet::new();
     for (i, line) in text.lines().enumerate() {
         let line = line.trim_end();
         if line.is_empty() || line.starts_with('#') {
@@ -366,6 +367,10 @@ fn read_packs(assets: &Path) -> Result<Vec<Pack>, String> {
         // `default` is what a saved choice of `IconStyle::Default` reads back as.
         if *folder == "default" {
             return Err(format!("{} line {}: the icon pack folder \"default\" is reserved", registry.display(), i + 1));
+        }
+        // The folder is the pack's id; a second row for it would list the pack twice.
+        if !folders.insert(*folder) {
+            return Err(format!("{} line {}: the folder {folder:?} has two rows", registry.display(), i + 1));
         }
         if !labels.insert(*label) {
             return Err(format!("{} line {}: {label:?} is used by two packs", registry.display(), i + 1));
