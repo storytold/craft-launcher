@@ -3747,10 +3747,19 @@ impl Backend for NativeBackend {
                 let name = def.name;
                 let app_id = app;
                 let shared = self.shared.clone();
+                let paths = self.paths.clone();
                 // PowerShell-free .lnk write can still take a moment; don't freeze the UI thread.
                 std::thread::spawn(move || {
                     let result = match crate::process::create_desktop_shortcut(name, &path) {
-                        Ok(()) => Ok(format!("Desktop shortcut created for {name}")),
+                        Ok(()) => {
+                            // The new shortcut wears the icon chosen for the app, as its others do.
+                            if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable
+                                && let Err(e) = shared.apply_icon(def, None, Some(&inst), &paths)
+                            {
+                                log::warn!("{name}: couldn't give the new shortcut its icon: {e}");
+                            }
+                            Ok(format!("Desktop shortcut created for {name}"))
+                        }
                         Err(e) if e.starts_with("A desktop shortcut named ") => Err(e),
                         Err(e) => Err(format!("Couldn't create the desktop shortcut: {e}")),
                     };
