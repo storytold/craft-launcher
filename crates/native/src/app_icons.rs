@@ -31,22 +31,31 @@ fn artwork(app: &CraftApp, style: IconStyle) -> Option<artcraft_launcher_core::i
 /// it (macOS and Windows); `paths` is where the launcher keeps its own files.
 pub fn apply(app: &CraftApp, style: IconStyle, installed: Option<&Installed>, paths: &crate::paths::Paths) -> Result<(), String> {
     let style = if app.supports_icon_style(style) { style } else { IconStyle::Default };
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-    {
-        let _ = (installed, paths);
-        return theme::apply(app, style);
-    }
-    #[cfg(target_os = "macos")]
-    {
-        return macos::apply(app, style, installed, paths);
-    }
-    #[cfg(windows)]
-    return windows::apply(app, style, installed, paths);
-    #[allow(unreachable_code)]
-    {
-        let _ = (app, style, installed, paths);
-        Err("changing an app's icon isn't supported here".into())
-    }
+    apply_here(app, style, installed, paths)
+}
+
+/// [`apply`] on Linux and FreeBSD: the icon theme, which needs neither the install nor our files.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn apply_here(app: &CraftApp, style: IconStyle, _installed: Option<&Installed>, _paths: &crate::paths::Paths) -> Result<(), String> {
+    theme::apply(app, style)
+}
+
+/// [`apply`] on macOS: the bundle's custom Finder icon.
+#[cfg(target_os = "macos")]
+fn apply_here(app: &CraftApp, style: IconStyle, installed: Option<&Installed>, paths: &crate::paths::Paths) -> Result<(), String> {
+    macos::apply(app, style, installed, paths)
+}
+
+/// [`apply`] on Windows: the icon of the app's shortcuts.
+#[cfg(windows)]
+fn apply_here(app: &CraftApp, style: IconStyle, installed: Option<&Installed>, paths: &crate::paths::Paths) -> Result<(), String> {
+    windows::apply(app, style, installed, paths)
+}
+
+/// [`apply`] on any other system: nothing to change.
+#[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "macos", windows)))]
+fn apply_here(_app: &CraftApp, _style: IconStyle, _installed: Option<&Installed>, _paths: &crate::paths::Paths) -> Result<(), String> {
+    Err("changing an app's icon isn't supported here".into())
 }
 
 /// Runs `run`, which gives several apps an icon through [`apply`], and lets the system look at what
