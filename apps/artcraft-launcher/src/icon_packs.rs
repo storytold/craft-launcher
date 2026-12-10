@@ -210,12 +210,12 @@ fn check_official(app_id: &str) -> Result<(), String> {
     if official_ids().any(|id| id == app_id) { Ok(()) } else { Err(format!("{app_id} is not an official app")) }
 }
 
-/// Whether an entry of `root` has `name` in any letter case, not counting the entry `except` (compared in any letter case).
+/// Whether an entry of `root` has `name` in any letter case, not counting the entry named exactly `except`.
 fn name_taken(root: &Path, name: &str, except: Option<&str>) -> bool {
-    let (wanted, except) = (name.to_lowercase(), except.map(str::to_lowercase));
+    let wanted = name.to_lowercase();
     fs::read_dir(root).into_iter().flatten().flatten().any(|e| {
-        let entry = e.file_name().to_string_lossy().to_lowercase();
-        entry == wanted && except.as_deref() != Some(entry.as_str())
+        let entry = e.file_name().to_string_lossy().into_owned();
+        entry.to_lowercase() == wanted && except != Some(entry.as_str())
     })
 }
 
@@ -223,7 +223,7 @@ fn name_taken(root: &Path, name: &str, except: Option<&str>) -> bool {
 pub fn rename(root: &Path, from: &str, to: &str) -> Result<(), String> {
     check_name(to)?;
     let dir = pack_dir(root, from)?;
-    if name_taken(root, to, (from.to_lowercase() == to.to_lowercase()).then_some(from)) {
+    if name_taken(root, to, Some(from)) {
         return Err("A pack with this name exists".into());
     }
     fs::rename(dir, root.join(to)).map_err(|e| e.to_string())
@@ -266,8 +266,14 @@ pub fn delete(root: &Path, pack: &str) -> Result<(), String> {
 
 /// For each official app, the file in `folder` named `<id>.png` in any letter case. Not validated.
 pub fn scan_folder(folder: &Path) -> Vec<(&'static str, PathBuf)> {
-    let files: Vec<(String, PathBuf)> =
-        fs::read_dir(folder).into_iter().flatten().flatten().map(|e| (e.file_name().to_string_lossy().to_lowercase(), e.path())).collect();
+    // Regular files only, so a directory or link named like a picture cannot shadow the real one.
+    let files: Vec<(String, PathBuf)> = fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|kind| kind.is_file()))
+        .map(|e| (e.file_name().to_string_lossy().to_lowercase(), e.path()))
+        .collect();
     official_ids()
         .filter_map(|id| {
             let want = format!("{id}.png");
@@ -420,6 +426,34 @@ pub(crate) mod tests {
         let found = scan_folder(dir.path());
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].0, a);
+    }
+
+    #[test]
+    fn scan_folder_offers_only_regular_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = two_ids();
+        // A directory with a picture's name is no picture. (Both spellings of one name cannot
+        // exist side by side on every file system, so the real file has another name.)
+        fs::create_dir(dir.path().join(format!("{a}.png"))).unwrap();
+        write(dir.path(), &format!("{b}.png"), b"x");
+        let found = scan_folder(dir.path());
+        assert_eq!(found.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [b]);
+    }
+
+    /// A case-sensitive file system can hold `Mix` and `MIX`; renaming `Mix` to `mix` must not
+    /// leave two names that compare equal. Skipped where `MIX` cannot be made beside `Mix`.
+    #[test]
+    fn a_case_only_rename_is_refused_while_another_folder_matches() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("Mix")).unwrap();
+        let _ = fs::create_dir(root.path().join("MIX"));
+        if fs::read_dir(root.path()).unwrap().count() != 2 {
+            return;
+        }
+        assert!(rename(root.path(), "Mix", "mix").is_err());
+        assert!(root.path().join("Mix").exists() && root.path().join("MIX").exists());
+        fs::remove_dir(root.path().join("MIX")).unwrap();
+        rename(root.path(), "Mix", "mix").unwrap();
     }
 
     fn pack_with(root: &Path, name: &str, ids: &[&'static str]) {
