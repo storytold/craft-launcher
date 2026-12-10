@@ -508,11 +508,11 @@ fn a_bundled_cli_that_cannot_run_is_passed_over() {
     std::fs::write(&former, []).unwrap();
     make_executable(&former);
     assert_eq!(cli_path_for(&copy, &app), Some(former.clone()), "it doesn't hide one that can");
-    // others may run it, its owner (this user) may not; root may run whatever anyone may
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    // others may run it, its owner (this user) may not, unless it is root with the right to
+    use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&current, std::fs::Permissions::from_mode(0o611)).unwrap();
-    let root = std::fs::metadata(&current).unwrap().uid() == 0;
-    let expected = if root { &current } else { &former };
+    let may_run = rustix::fs::access(&current, rustix::fs::Access::EXEC_OK).is_ok();
+    let expected = if may_run { &current } else { &former };
     assert_eq!(cli_path_for(&copy, &app).as_ref(), Some(expected), "nor does one only another user can run");
     make_executable(&current);
     assert_eq!(cli_path_for(&copy, &app), Some(current), "the current name comes first");
