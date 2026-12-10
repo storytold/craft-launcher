@@ -8158,9 +8158,6 @@ impl Host for PackKeeper {
     fn icon_packs_supported(&self) -> bool {
         true
     }
-    fn icon_packs(&self) -> Vec<artcraft_launcher_ui_egui::IconPackInfo> {
-        self.0.borrow().packs.clone()
-    }
     fn scan_icon_packs(&self) -> std::sync::mpsc::Receiver<Vec<artcraft_launcher_ui_egui::IconPackInfo>> {
         let (sender, receiver) = std::sync::mpsc::channel();
         let mut log = self.0.borrow_mut();

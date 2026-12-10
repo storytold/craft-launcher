@@ -92,9 +92,6 @@ pub trait Host {
     fn icon_packs_supported(&self) -> bool {
         false
     }
-    fn icon_packs(&self) -> Vec<crate::IconPackInfo> {
-        Vec::new()
-    }
     /// Whether pack `name` is there, asked of the folder itself, not of the listing (which is cut
     /// at a limit). `Ok(false)` only when the host has confirmed it is gone; an error is no answer,
     /// and nothing is dropped on one.
@@ -102,12 +99,9 @@ pub trait Host {
         Ok(true)
     }
     /// Lists the packs where the work can run beside the window: the list comes on the receiver.
-    /// Listing reads every picture of every pack, which a window must not wait for. A host with
-    /// no thread of its own answers at once.
+    /// Listing reads every picture of every pack, which a window must not wait for.
     fn scan_icon_packs(&self) -> std::sync::mpsc::Receiver<Vec<crate::IconPackInfo>> {
-        let (sender, receiver) = std::sync::mpsc::channel();
-        let _ = sender.send(self.icon_packs());
-        receiver
+        std::sync::mpsc::channel().1
     }
     fn create_icon_pack(&mut self, _name: &str, _pictures: &[(&'static str, std::path::PathBuf)]) -> Result<(), String> {
         Err("not supported here".into())

@@ -151,6 +151,8 @@ struct Outcome {
     /// A picture of an existing pack changed, so the icons shown may be different.
     pictures: bool,
     renamed: Option<(String, String)>,
+    /// The name of a pack that was just made.
+    created: Option<String>,
 }
 
 /// The app a dropped or picked file is for: `<app id>.png`, ignoring case.
@@ -322,8 +324,7 @@ impl LauncherUi {
                             match host.create_icon_pack(&win.name, &pictures) {
                                 Ok(()) => {
                                     out.listing = true;
-                                    // The pack may be the picked one, or a pin, made again after it was removed.
-                                    out.pictures = true;
+                                    out.created = Some(win.name.clone());
                                     close = true;
                                 }
                                 Err(error) => fail(&mut win, error),
@@ -354,6 +355,12 @@ impl LauncherUi {
         if out.renamed.is_some() {
             // The opening Edit button is named for the old name and is gone.
             self.icon_packs_ui.return_focus = self.icon_packs_ui.new_button;
+        }
+        // A pack made again under the name of the picked pack or of a pin (it was removed by hand)
+        // gives the apps new pictures. Any other new pack changes none.
+        if let Some(name) = &out.created {
+            let named = |pack: &Option<String>| pack.as_ref() == Some(name);
+            out.pictures |= named(&self.settings.active_icon_pack) || self.settings.locked_icons.values().any(named);
         }
         if out.listing {
             self.icon_packs_ui.forget();

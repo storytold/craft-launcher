@@ -17,9 +17,8 @@ impl LauncherUi {
     /// The picked pack and the packs the locks pin that the host confirms are gone. A lookup that
     /// fails, or a pack the list does not show, confirms nothing: that pack and its pins stay.
     fn missing_packs(&self, host: &dyn Host) -> Vec<String> {
-        let mut names: Vec<&String> = self.settings.active_icon_pack.iter().chain(self.settings.locked_icons.values().flatten()).collect();
-        names.sort();
-        names.dedup();
+        let names: std::collections::BTreeSet<&String> =
+            self.settings.active_icon_pack.iter().chain(self.settings.locked_icons.values().flatten()).collect();
         names.into_iter().filter(|name| host.icon_pack_exists(name) == Ok(false)).cloned().collect()
     }
 
