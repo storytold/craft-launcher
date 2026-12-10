@@ -7714,7 +7714,23 @@ fn settings_sidebar_scrolls_to_a_focused_category_in_a_short_window() {
     assert!(advanced.rect().bottom() <= 450.0);
     h.key_press(egui::Key::Enter);
     h.run_steps(4);
-    h.get_by_label("Allow MCP connections for Nightly apps");
+    h.get_by_label("Enable Nightly builds…");
+}
+
+/// Settings > Advanced shows the Nightly row for MCP connections only where agents can be used:
+/// without the `AI-MCP` flag nothing about MCP connections is shown.
+#[test]
+fn advanced_shows_the_nightly_mcp_row_only_with_the_agents_flag() {
+    use artcraft_launcher_core::protocol::McpAgents;
+    for flag_on in [false, true] {
+        let mut evs = events();
+        evs.push(Event::Mcp { agents: McpAgents { flag_on, ..Default::default() } });
+        let (mut h, _sent) = harness_with(evs, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+        h.run_steps(6);
+        open_settings_category(&mut h, "Advanced");
+        h.get_by_label("Enable Nightly builds…");
+        assert_eq!(h.query_by_label("Allow MCP connections for Nightly apps").is_some(), flag_on, "flag {flag_on}");
+    }
 }
 
 #[test]
