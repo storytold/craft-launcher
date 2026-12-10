@@ -178,14 +178,16 @@ impl LauncherUi {
 
     /// Reset for one app: its shortcuts first, then its own picture. A failure is a toast and the
     /// app keeps its picture; whether it was reset.
-    fn reset_own_icon(&mut self, host: &mut dyn Host, app: &'static artcraft_launcher_core::CraftApp) -> bool {
+    fn reset_own_icon(&mut self, ctx: &egui::Context, host: &mut dyn Host, app: &'static artcraft_launcher_core::CraftApp) -> bool {
         if host.app_shortcuts_supported() && !self.restore_app_shortcuts(&[app], host) {
             return false;
         }
         match host.reset_app_icon(app) {
             Ok(()) => {
                 // Gone before the reload, so the reload does not restore the shortcuts a second time.
+                // The texture goes with it: a reload that then fails must not keep a deleted picture.
                 self.icon_sources.remove(app.id);
+                crate::icons::set_custom(ctx, app.id, None);
                 true
             }
             Err(error) => {
@@ -212,7 +214,7 @@ impl LauncherUi {
                 .filter(|app| !self.settings.locked_icons.contains_key(app.id) && self.icon_sources.get(app.id) == Some(&crate::IconSource::Own))
                 .collect();
             for app in apps {
-                self.reset_own_icon(host, app);
+                self.reset_own_icon(ctx, host, app);
             }
         }
         self.settings.active_icon_pack = name.map(str::to_owned);
@@ -344,7 +346,7 @@ impl LauncherUi {
         // when it was on. The shortcuts come first, and the picture stays if they could not be
         // put back: a shortcut may still show it, and the row keeps its Reset to try again.
         if let Some(app) = reset
-            && self.reset_own_icon(host, app)
+            && self.reset_own_icon(&ctx, host, app)
         {
             self.reload_app_icons(&ctx, host, Some(&[app.id]));
         }

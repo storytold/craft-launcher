@@ -2971,6 +2971,16 @@ mod tests {
     }
 
     #[test]
+    fn a_reset_clears_the_texture_even_when_the_reload_after_it_fails() {
+        let (mut launcher, ctx, store, mut host, [stuck, _]) = icon_launcher();
+        store.borrow_mut().fail_load = Some(stuck);
+        launcher.use_icon_pack(&ctx, &mut host, Some("Neon"));
+        assert!(store.borrow().resets.contains(&stuck), "its own picture was deleted");
+        assert!(!launcher.icon_sources.contains_key(stuck), "the source is gone");
+        assert!(crate::icons::custom(&ctx, stuck).is_none(), "and so is the deleted picture on screen");
+    }
+
+    #[test]
     fn a_pick_of_a_pack_that_is_gone_resets_nothing() {
         let (mut launcher, ctx, store, mut host, [free, _]) = icon_launcher();
         store.borrow_mut().packs.remove("Neon");
