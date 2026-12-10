@@ -8104,6 +8104,11 @@ fn lock_pins_app_to_the_pack_it_shows() {
     let pinned = h.state().as_ref().unwrap().settings.locked_icons.get("photocraft").cloned();
     assert_eq!(pinned, Some(Some("Neon".to_owned())));
     assert!(h.query_by_label("Locked · PhotoCraft").is_some(), "the button says it is locked");
+    assert_eq!(
+        h.get_by_label("Locked · PhotoCraft").accesskit_node().toggled(),
+        Some(egui::accesskit::Toggled::True),
+        "assistive technology reads the lock as on"
+    );
     h.get_by_label("Locked · PhotoCraft").click();
     h.run_steps(4);
     assert!(!h.state().as_ref().unwrap().settings.locked_icons.contains_key("photocraft"));

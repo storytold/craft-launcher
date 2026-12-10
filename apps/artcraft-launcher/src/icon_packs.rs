@@ -32,8 +32,11 @@ pub fn check_name(name: &str) -> Result<(), String> {
         return Err("A pack name cannot start or end with a dot or a space".into());
     }
     let stem = name.split('.').next().unwrap_or(name).trim_end().to_ascii_uppercase();
-    let numbered = |p: &str| stem.strip_prefix(p).is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']));
-    if ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str()) || numbered("COM") || numbered("LPT") {
+    let numbered = |p: &str| {
+        let mut rest = stem.strip_prefix(p).unwrap_or("").chars();
+        matches!((rest.next(), rest.next()), (Some('0'..='9' | '¹' | '²' | '³'), None))
+    };
+    if ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&stem.as_str()) || numbered("COM") || numbered("LPT") {
         return Err("This name is reserved by Windows".into());
     }
     Ok(())
@@ -65,8 +68,20 @@ pub fn validate_picture(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+/// A link or a Windows reparse point (a junction is one, and `is_dir` is true for it).
+fn is_link(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        meta.file_type().is_symlink() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    meta.file_type().is_symlink()
+}
+
 fn is_real_dir(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
+    fs::symlink_metadata(path).is_ok_and(|m| m.is_dir() && !is_link(&m))
 }
 
 /// The picture of `app` in `pack` when there is a valid one. Official apps only.
@@ -77,15 +92,21 @@ pub fn picture(root: &Path, pack: &str, app: &CraftApp) -> Option<PathBuf> {
 /// Like `picture`, with the bytes that passed the check, so a caller reads the file once.
 pub fn checked_picture(root: &Path, pack: &str, app: &CraftApp) -> Option<(PathBuf, Vec<u8>)> {
     check_name(pack).ok()?;
-    if app.kind != AppKind::Official || !is_real_dir(&root.join(pack)) {
+    if app.kind != AppKind::Official || !is_real_dir(root) || !is_real_dir(&root.join(pack)) {
         return None;
     }
     let path = root.join(pack).join(format!("{}.png", app.id));
+    if fs::symlink_metadata(&path).is_ok_and(|m| is_link(&m)) {
+        return None;
+    }
     validate_picture(&path).ok().map(|bytes| (path, bytes))
 }
 
 /// Names of the pack folders, sorted by lowercase name. Folders with a bad name are skipped.
 fn pack_names(root: &Path) -> Vec<String> {
+    if !is_real_dir(root) {
+        return Vec::new();
+    }
     let Ok(entries) = fs::read_dir(root) else { return Vec::new() };
     let mut names: Vec<String> = entries
         .flatten()
@@ -101,6 +122,9 @@ fn pack_names(root: &Path) -> Vec<String> {
 /// A pack folder and the apps it has a valid picture for, in catalog order.
 pub fn list(root: &Path) -> Vec<IconPackInfo> {
     let mut names = pack_names(root);
+    if names.len() > MAX_PACKS {
+        log::warn!("{} icon pack folders found; only the first {MAX_PACKS} are shown", names.len());
+    }
     names.truncate(MAX_PACKS);
     names
         .into_iter()
@@ -124,6 +148,9 @@ pub fn create(root: &Path, name: &str, pictures: &[(&'static str, PathBuf)]) -> 
         return Err(format!("There can be at most {MAX_PACKS} packs"));
     }
     fs::create_dir_all(root).map_err(|e| e.to_string())?;
+    if !is_real_dir(root) {
+        return Err("The icon packs folder is a link".into());
+    }
     // The temporary folder is removed on drop, so any error below leaves nothing in `root`.
     let temp = tempfile::Builder::new().prefix(".new-").tempdir_in(root).map_err(|e| e.to_string())?;
     for (id, source) in pictures {
@@ -131,8 +158,8 @@ pub fn create(root: &Path, name: &str, pictures: &[(&'static str, PathBuf)]) -> 
         if pictures.iter().filter(|(other, _)| other == id).count() > 1 {
             return Err(format!("{id} has more than one picture"));
         }
-        let bytes = validate_picture(source)?;
-        fs::write(temp.path().join(format!("{id}.png")), bytes).map_err(|e| e.to_string())?;
+        let bytes = validate_picture(source).map_err(|e| format!("{id}: {e}"))?;
+        fs::write(temp.path().join(format!("{id}.png")), bytes).map_err(|e| format!("{id}: {e}"))?;
     }
     let dir = temp.keep();
     fs::rename(&dir, root.join(name)).map_err(|e| {
@@ -145,7 +172,7 @@ pub fn create(root: &Path, name: &str, pictures: &[(&'static str, PathBuf)]) -> 
 fn pack_dir(root: &Path, pack: &str) -> Result<PathBuf, String> {
     check_name(pack)?;
     let dir = root.join(pack);
-    if !is_real_dir(&dir) {
+    if !is_real_dir(root) || !is_real_dir(&dir) {
         return Err("This pack does not exist".into());
     }
     Ok(dir)
@@ -178,7 +205,7 @@ pub fn rename(root: &Path, from: &str, to: &str) -> Result<(), String> {
 pub fn set_picture(root: &Path, pack: &str, app_id: &str, source: &Path) -> Result<(), String> {
     check_official(app_id)?;
     let dir = pack_dir(root, pack)?;
-    let bytes = validate_picture(source)?;
+    let bytes = validate_picture(source).map_err(|e| format!("{app_id}: {e}"))?;
     artcraft_launcher_native::paths::write_atomic(&dir.join(format!("{app_id}.png")), &bytes)
 }
 
@@ -199,7 +226,7 @@ pub fn delete(root: &Path, pack: &str) -> Result<(), String> {
     match fs::symlink_metadata(&dir) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e.to_string()),
-        Ok(m) if m.is_dir() => fs::remove_dir_all(&dir).map_err(|e| e.to_string()),
+        Ok(m) if m.is_dir() && !is_link(&m) => fs::remove_dir_all(&dir).map_err(|e| e.to_string()),
         Ok(_) => Err("This pack is not a folder".into()),
     }
 }
@@ -261,7 +288,7 @@ mod tests {
         let (a, b) = two_ids();
         let good = write(src.path(), "g.png", &png(128, 128));
         let bad = write(src.path(), "b.png", &png(100, 200));
-        assert!(create(root.path(), "Mine", &[(a, good), (b, bad)]).is_err());
+        assert!(create(root.path(), "Mine", &[(a, good), (b, bad)]).unwrap_err().starts_with(&format!("{b}: ")));
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
     }
 
@@ -269,9 +296,16 @@ mod tests {
     fn rejected_pictures() {
         let dir = tempfile::tempdir().unwrap();
         let whole = png(256, 256);
+        // A whole PNG with trailing bytes: only the size check can refuse it.
+        let mut padded = png(128, 128);
+        padded.resize(MAX_BYTES as usize + 1, 0);
+        let big = write(dir.path(), "big.png", &padded);
+        assert!(validate_picture(&big).unwrap_err().contains("8 MiB"));
+        let wide = write(dir.path(), "ns.png", &png(128, 256));
+        assert!(validate_picture(&wide).unwrap_err().contains("square"));
         let mut cases: Vec<(&str, PathBuf)> = vec![
-            ("too big", write(dir.path(), "big.png", &vec![0; 8 * 1024 * 1024 + 1])),
-            ("non-square", write(dir.path(), "ns.png", &png(100, 200))),
+            ("too big", big),
+            ("non-square", wide),
             ("127", write(dir.path(), "127.png", &png(127, 127))),
             ("2049", write(dir.path(), "2049.png", &png(2049, 2049))),
             ("truncated", write(dir.path(), "cut.png", &whole[..whole.len() / 2])),
@@ -295,10 +329,10 @@ mod tests {
     #[test]
     fn rejected_names() {
         let long = "x".repeat(MAX_NAME_CHARS + 1);
-        for name in ["", "a/b", "CON", "con.txt", "x.", " x", &long, ".."] {
+        for name in ["", "a/b", "CON", "con.txt", "x.", " x", &long, "..", "COM0", "lpt0", "COM¹", "LPT².txt", "com³", "CONIN$", "conout$.log"] {
             assert!(check_name(name).is_err(), "{name:?} was accepted");
         }
-        for name in ["Mine", "my pack", "x".repeat(MAX_NAME_CHARS).as_str(), "COM10"] {
+        for name in ["Mine", "my pack", "x".repeat(MAX_NAME_CHARS).as_str(), "COM10", "CONIN", "COM¹²"] {
             assert!(check_name(name).is_ok(), "{name:?} was refused");
         }
     }
@@ -394,7 +428,7 @@ mod tests {
         let file = root.path().join("Mine").join(format!("{a}.png"));
         let before = fs::read(&file).unwrap();
         let bad = write(src.path(), "bad.png", &png(100, 200));
-        assert!(set_picture(root.path(), "Mine", a, &bad).is_err());
+        assert!(set_picture(root.path(), "Mine", a, &bad).unwrap_err().starts_with(&format!("{a}: ")));
         assert_eq!(fs::read(&file).unwrap(), before);
         let good = write(src.path(), "good.png", &png(256, 256));
         set_picture(root.path(), "Mine", a, &good).unwrap();
@@ -442,6 +476,40 @@ mod tests {
         assert!(picture(root.path(), "Link", CraftApp::by_id(a).unwrap()).is_none());
         assert!(delete(root.path(), "Link").is_err());
         assert!(outside.path().join(format!("{a}.png")).exists());
+    }
+
+    #[cfg(windows)]
+    fn junction(link: &Path, target: &Path) {
+        let out = std::process::Command::new("cmd").arg("/C").arg("mklink").arg("/J").arg(link).arg(target).output().unwrap();
+        assert!(out.status.success(), "mklink failed: {}", String::from_utf8_lossy(&out.stdout));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_junction_is_not_followed() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let (a, _) = two_ids();
+        let app = CraftApp::by_id(a).unwrap();
+        write(outside.path(), &format!("{a}.png"), &png(128, 128));
+        junction(&root.path().join("Link"), outside.path());
+        assert!(picture(root.path(), "Link", app).is_none());
+        assert!(list(root.path()).is_empty());
+        assert!(delete(root.path(), "Link").is_err());
+        assert!(rename(root.path(), "Link", "Other").is_err());
+        assert!(outside.path().join(format!("{a}.png")).exists());
+        // The icon packs folder itself is a junction.
+        let holder = tempfile::tempdir().unwrap();
+        let real = holder.path().join("real");
+        pack_with(&real, "Mine", &[a]);
+        let linked = holder.path().join("packs");
+        junction(&linked, &real);
+        assert!(picture(&linked, "Mine", app).is_none());
+        assert!(list(&linked).is_empty());
+        let src = write(holder.path(), "s.png", &png(128, 128));
+        assert!(create(&linked, "New", &[(a, src.clone())]).is_err());
+        assert!(set_picture(&linked, "Mine", a, &src).is_err());
+        assert!(!real.join("New").exists());
     }
 
     #[test]

@@ -219,6 +219,10 @@ impl LauncherUi {
         if deleted.is_some() && self.settings.active_icon_pack.as_deref() == deleted {
             self.settings.active_icon_pack = None;
         }
+        // A lock pinned to the deleted name must not pick up a new pack of the same name.
+        for pin in self.settings.locked_icons.values_mut().filter(|pin| deleted.is_some() && pin.as_deref() == deleted) {
+            *pin = None;
+        }
         self.reload_app_icons(ctx, host, None);
     }
 
@@ -307,7 +311,10 @@ impl LauncherUi {
                         // The state is in the text, not only in the button's look.
                         let text = if locked { tl!("Locked") } else { tl!("Lock") };
                         let kind = if locked { Kind::Primary } else { Kind::Secondary };
-                        if widgets::labelled_button(ui, text, &format!("{text} · {}", app.name), kind, 84.0).on_hover_text(app.name).clicked() {
+                        let name = format!("{text} · {}", app.name);
+                        let toggle = widgets::labelled_button(ui, text, &name, kind, 84.0);
+                        toggle.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, locked, &name));
+                        if toggle.on_hover_text(app.name).clicked() {
                             lock = Some(app);
                         }
                     });

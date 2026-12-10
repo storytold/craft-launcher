@@ -968,10 +968,9 @@ impl LauncherUi {
                     }
                 }
                 Err(message) => {
-                    // The row must not keep a picture the host could not load. Shortcuts are not
-                    // restored here: a failed read says nothing about what they should show.
-                    crate::icons::set_custom(ctx, app.id, None);
-                    self.icon_sources.remove(app.id);
+                    // The old picture and its source stay, so a later `Ok(None)` still restores
+                    // the shortcuts. Shortcuts are not restored here: a failed read says nothing
+                    // about what they should show.
                     failures.push(format!("{}: {message}", app.name));
                 }
             }
@@ -2799,6 +2798,7 @@ mod tests {
         resets: Vec<&'static str>,
         restores: Vec<&'static str>,
         fail_restore: Option<&'static str>,
+        fail_load: Option<&'static str>,
     }
 
     struct IconHost(Rc<RefCell<Store>>);
@@ -2811,6 +2811,9 @@ mod tests {
             prefs: &crate::IconPrefs,
         ) -> Result<Option<(egui::ColorImage, crate::IconSource)>, String> {
             let store = self.0.borrow();
+            if store.fail_load == Some(app.id) {
+                return Err("unreadable".into());
+            }
             let image = || egui::ColorImage::filled([1, 1], egui::Color32::WHITE);
             if store.own.contains(app.id) {
                 return Ok(Some((image(), crate::IconSource::Own)));
@@ -2918,6 +2921,19 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_load_keeps_the_old_icon_so_a_later_none_restores_the_shortcuts() {
+        let (mut launcher, ctx, store, mut host, [stuck, _]) = icon_launcher();
+        store.borrow_mut().fail_load = Some(stuck);
+        launcher.reload_app_icons(&ctx, &mut host, None);
+        assert_eq!(launcher.icon_sources.get(stuck), Some(&crate::IconSource::Own), "the source stays");
+        assert!(crate::icons::custom(&ctx, stuck).is_some(), "the texture stays");
+        store.borrow_mut().fail_load = None;
+        store.borrow_mut().own.remove(stuck);
+        launcher.reload_app_icons(&ctx, &mut host, None);
+        assert!(store.borrow().restores.contains(&stuck), "the shortcuts are put back");
+    }
+
+    #[test]
     fn a_lock_to_a_deleted_pack_shows_the_default_icon() {
         let (mut launcher, ctx, store, mut host, [free, locked]) = icon_launcher();
         store.borrow_mut().own.clear();
@@ -2930,5 +2946,10 @@ mod tests {
         for id in [free, locked] {
             assert!(!launcher.icon_sources.contains_key(id) && crate::icons::custom(&ctx, id).is_none(), "{id} falls to the default icon");
         }
+        assert_eq!(launcher.settings.locked_icons.get(locked), Some(&None), "the pin to the deleted name is cleared");
+        // A new pack of the same name is not picked up by the old lock.
+        store.borrow_mut().packs.insert("Neon".into(), [free, locked].into_iter().collect());
+        launcher.after_pack_change(&ctx, &mut host, None);
+        assert!(!launcher.icon_sources.contains_key(locked), "the old lock does not follow the new pack");
     }
 }
