@@ -8500,6 +8500,35 @@ fn closing_the_pack_window_returns_the_focus_to_its_button() {
     assert!(h.get_by_label("New pack").accesskit_node().is_focused(), "a deleted pack's button is gone, so New pack takes the focus");
 }
 
+/// A refused picture while editing keeps the focus on the button; a failed Create sends it to the
+/// Name field. The error is a polite live region, so a screen reader says it.
+#[test]
+fn a_refused_picture_keeps_the_focus_and_a_failed_create_returns_it_to_the_name() {
+    let log = Rc::new(RefCell::new(PackLog { packs: vec![neon()], refuse: Some("photocraft"), ..Default::default() }));
+    let mut h = pack_keeper_harness(&log);
+    h.get_by_label("Edit · Neon").scroll_to_me();
+    h.run_steps(10);
+    h.get_by_label("Edit · Neon").click();
+    h.run_steps(4);
+    log.borrow_mut().picks.push("a.png".into());
+    h.get_by_label("Pick · PhotoCraft").click();
+    h.run_steps(4);
+    let error = h.get_by_label("photocraft is refused");
+    assert_eq!(error.accesskit_node().live(), egui::accesskit::Live::Polite, "the error is a live region");
+    assert!(!h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Name").accesskit_node().is_focused(), "the focus stays off Name");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    log.borrow_mut().create_error = Some("A pack with this name exists".into());
+    log.borrow_mut().picks.push("a.png".into());
+    open_new_pack_window(&mut h);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Name").type_text("Mine");
+    h.get_by_label("Pick · PhotoCraft").click();
+    h.run_steps(3);
+    h.get_by_label("Create").click();
+    h.run_steps(4);
+    assert!(h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Name").accesskit_node().is_focused(), "a failed Create focuses Name");
+}
+
 /// A long picked path shows its file name only, so the tile's buttons keep their place.
 #[test]
 fn a_long_picked_path_does_not_move_the_tile_buttons() {

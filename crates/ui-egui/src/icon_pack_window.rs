@@ -71,6 +71,12 @@ impl IconPackUi {
         if open && !self.settings_was_open {
             self.forget();
         }
+        if !open && self.settings_was_open {
+            // Settings left by another route: the window and prompt go, and no stale button gets the focus.
+            self.window = None;
+            self.confirm_delete = None;
+            self.return_focus = None;
+        }
         self.settings_was_open = open;
     }
 }
@@ -145,7 +151,8 @@ fn apply(host: &mut dyn Host, win: &mut PackWindow, out: &mut Outcome, app: &'st
                 out.pictures = true;
             }
         }
-        Err(error) => fail(win, error),
+        // A refused Pick, Remove or drop keeps the focus where the user pressed it.
+        Err(error) => win.error = Some(error),
     }
 }
 
@@ -204,7 +211,9 @@ impl LauncherUi {
             ui.label(RichText::new(tl!("Drop a folder, or PNG files named after the apps, here.")).color(t.muted));
             if let Some(error) = &win.error {
                 ui.add_space(6.0);
-                ui.label(RichText::new(error).color(t.bad));
+                let label = ui.label(RichText::new(error).color(t.bad));
+                // A polite live region: a screen reader says the refusal without moving the focus.
+                ui.ctx().accesskit_node_builder(label.id, |node| node.set_live(egui::accesskit::Live::Polite));
             }
             ui.add_space(10.0);
             let mut picked: Vec<(&'static str, Option<PathBuf>)> = Vec::new();
@@ -360,5 +369,23 @@ impl LauncherUi {
         if delete || cancel || response.should_close() {
             self.icon_packs_ui.confirm_delete = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Settings left while a window is up drops the window and the saved button, so a later open
+    /// gives no stale focus.
+    #[test]
+    fn leaving_settings_drops_the_window_and_its_return_focus() {
+        let mut ui = IconPackUi::default();
+        ui.settings_shown(true);
+        ui.opened_by(egui::Id::unique("edit"));
+        ui.window = Some(PackWindow::create());
+        ui.confirm_delete = Some("Neon".into());
+        ui.settings_shown(false);
+        assert!(!ui.open() && ui.return_focus.is_none());
     }
 }
