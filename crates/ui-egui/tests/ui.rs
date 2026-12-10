@@ -8524,6 +8524,26 @@ fn open_new_pack_window(h: &mut Harness<'static, Option<LauncherUi>>) {
     h.run_steps(4);
 }
 
+/// A pack name of the longest legal length never runs under Use, Edit and Delete, at any window width.
+#[test]
+fn a_long_pack_name_stays_clear_of_the_pack_buttons() {
+    let name = "W".repeat(48);
+    let long = artcraft_launcher_ui_egui::IconPackInfo { name: name.clone(), apps: vec!["photocraft"] };
+    for width in [1280.0, 640.0, 480.0, 380.0] {
+        let log = Rc::new(RefCell::new(PackLog { packs: vec![long.clone()], ..Default::default() }));
+        let mut h = pack_keeper_harness(&log);
+        h.set_size(egui::vec2(width, 820.0));
+        h.run_steps(6);
+        let use_button = format!("Use · {name}");
+        h.get_by_label(&use_button).scroll_to_me();
+        h.run_steps(6);
+        let (label, buttons) = (h.get_by_label(&name).rect(), h.get_by_label(&use_button).rect());
+        let beside = label.right() <= buttons.left();
+        let under = label.bottom() <= buttons.top();
+        assert!(beside || under, "{width}: the name {label:?} runs under the buttons {buttons:?}");
+    }
+}
+
 /// A pack made again under the name of the picked pack, with no Refresh between, shows its pictures.
 #[test]
 fn creating_a_pack_under_the_picked_name_reloads_the_icons() {

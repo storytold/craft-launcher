@@ -10,6 +10,8 @@ use crate::theme::Tokens;
 use crate::widgets::{self, Kind};
 
 const ROW_H: f32 = 56.0;
+/// The least width the pack name keeps beside the buttons; narrower rows put the buttons under it.
+const NAME_MIN_W: f32 = 160.0;
 
 impl LauncherUi {
     /// The picked pack and the packs the locks pin that the host confirms are gone. A lookup that
@@ -52,6 +54,13 @@ impl LauncherUi {
             });
         });
         ui.add_space(10.0);
+        // Use, Edit, Delete in reading order, at the right edge: a right-to-left layout
+        // would put Delete first in the keyboard order.
+        let labels = [tl!("Use"), tl!("Edit"), tl!("Delete")];
+        let widths = labels.map(|label| widgets::button_width(ui, label, 70.0));
+        let gap = ui.spacing().item_spacing.x;
+        let total = widths.iter().sum::<f32>() + gap * 2.0;
+        let button_h = crate::density::control_h(ui).max(ui.spacing().interact_size.y);
         rows_card(ui, |ui| {
             if loaded && packs.is_empty() {
                 ui.add_space(14.0);
@@ -60,10 +69,19 @@ impl LauncherUi {
             }
             for pack in packs {
                 let is_active = active.as_deref() == Some(pack.name.as_str());
-                let height = crate::settings_dialog::row_scaled(ui, ROW_H);
+                let row_h = crate::settings_dialog::row_scaled(ui, ROW_H);
+                // The name ends where the buttons start. When that leaves it too little, the buttons
+                // get a line of their own under it.
+                let narrow = ui.available_width() - total - gap < NAME_MIN_W;
+                let height = if narrow { row_h + button_h + 6.0 } else { row_h };
                 let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());
+                let text = if narrow {
+                    egui::Rect::from_min_size(rect.min, vec2(rect.width(), row_h))
+                } else {
+                    egui::Rect::from_min_max(rect.min, egui::pos2(rect.right() - total - gap, rect.bottom()))
+                };
                 let mut line =
-                    ui.new_child(egui::UiBuilder::new().id_salt(&pack.name).max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
+                    ui.new_child(egui::UiBuilder::new().id_salt(&pack.name).max_rect(text).layout(egui::Layout::left_to_right(egui::Align::Center)));
                 line.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     ui.add_space(10.0);
@@ -77,14 +95,8 @@ impl LauncherUi {
                         }
                     });
                 });
-                // Use, Edit, Delete in reading order, at the right edge: a right-to-left layout
-                // would put Delete first in the keyboard order.
-                let labels = [tl!("Use"), tl!("Edit"), tl!("Delete")];
-                let widths = labels.map(|label| widgets::button_width(ui, label, 70.0));
-                let gap = ui.spacing().item_spacing.x;
-                let total = widths.iter().sum::<f32>() + gap * 2.0;
-                let button_h = crate::density::control_h(ui).max(ui.spacing().interact_size.y);
-                let buttons = egui::Rect::from_min_size(egui::pos2(rect.right() - total, rect.center().y - button_h / 2.0), vec2(total, button_h));
+                let top = if narrow { rect.bottom() - button_h - 4.0 } else { rect.center().y - button_h / 2.0 };
+                let buttons = egui::Rect::from_min_size(egui::pos2((rect.right() - total).max(rect.left()), top), vec2(total, button_h));
                 let mut controls = ui.new_child(
                     egui::UiBuilder::new()
                         .id_salt((&pack.name, "buttons"))
