@@ -59,7 +59,11 @@ pub trait Host {
     fn reduce_motion(&self) -> bool {
         false
     }
-    fn load_app_icon(&self, _app: &artcraft_launcher_core::CraftApp) -> Result<Option<egui::ColorImage>, String> {
+    fn load_app_icon(
+        &self,
+        _app: &artcraft_launcher_core::CraftApp,
+        _prefs: &crate::IconPrefs,
+    ) -> Result<Option<(egui::ColorImage, crate::IconSource)>, String> {
         Ok(None)
     }
     fn change_app_icon(&mut self, _app: &artcraft_launcher_core::CraftApp) -> Result<Option<egui::ColorImage>, String> {
@@ -80,8 +84,38 @@ pub trait Host {
         _app: &artcraft_launcher_core::CraftApp,
         _location: Option<&str>,
         _on: bool,
+        _prefs: &crate::IconPrefs,
     ) -> Result<crate::ShortcutIcon, String> {
         Ok(crate::ShortcutIcon::NoneFound)
+    }
+    /// The host keeps icon packs (a folder of pictures per pack); the pack panel applies.
+    fn icon_packs_supported(&self) -> bool {
+        false
+    }
+    fn icon_packs(&self) -> Vec<crate::IconPackInfo> {
+        Vec::new()
+    }
+    fn create_icon_pack(&mut self, _name: &str, _pictures: &[(&'static str, std::path::PathBuf)]) -> Result<(), String> {
+        Err("not supported here".into())
+    }
+    fn rename_icon_pack(&mut self, _from: &str, _to: &str) -> Result<(), String> {
+        Err("not supported here".into())
+    }
+    fn delete_icon_pack(&mut self, _name: &str) -> Result<(), String> {
+        Err("not supported here".into())
+    }
+    fn set_pack_picture(&mut self, _pack: &str, _app_id: &str, _source: &std::path::Path) -> Result<(), String> {
+        Err("not supported here".into())
+    }
+    fn remove_pack_picture(&mut self, _pack: &str, _app_id: &str) -> Result<(), String> {
+        Err("not supported here".into())
+    }
+    fn pick_icon_file(&mut self) -> Option<std::path::PathBuf> {
+        None
+    }
+    /// The pictures in `folder` named after apps (`<app id>.png`), as app id and path.
+    fn scan_icon_folder(&self, _folder: &std::path::Path) -> Vec<(&'static str, std::path::PathBuf)> {
+        Vec::new()
     }
     fn pick_folder(&mut self, _initial: Option<&str>) -> Option<String> {
         None
@@ -906,8 +940,9 @@ impl LauncherUi {
             let mut failures = Vec::new();
             for entry in &self.entries {
                 if entry.app.kind == artcraft_launcher_core::catalog::AppKind::Official {
-                    match host.load_app_icon(entry.app) {
-                        Ok(Some(image)) => crate::icons::set_custom(ctx, entry.app.id, Some(image)),
+                    let prefs = crate::IconPrefs { pack: self.settings.active_icon_pack.as_deref(), locked: &self.settings.locked_icons };
+                    match host.load_app_icon(entry.app, &prefs) {
+                        Ok(Some((image, _))) => crate::icons::set_custom(ctx, entry.app.id, Some(image)),
                         Err(message) => failures.push(format!("{}: {message}", entry.app.name)),
                         Ok(None) => {}
                     }

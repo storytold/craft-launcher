@@ -88,7 +88,7 @@ pub use i18n::{
     Lang, LangInfo, current, detect_system_lang_in_background, fmt, has, lang_from_tag, message, msg, set_current, set_system_locales, system_lang,
     t, t_id, tn, tr, tr_ctx, tr_id, trn,
 };
-pub use settings::{FontSettings, Settings};
+pub use settings::{FontSettings, IconPackInfo, IconPrefs, IconSource, Settings};
 pub use settings_appearance::ShortcutIcon;
 pub use settings_general::{Runtime, RuntimeFolder};
 pub use settings_storage::{Disk, MoveSupport, Storage, StorageFolder};

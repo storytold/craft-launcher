@@ -130,6 +130,7 @@ impl LauncherUi {
         if !self.settings.update_app_shortcuts || !self.caps.manage_apps || !host.app_shortcuts_supported() {
             return;
         }
+        let prefs = crate::IconPrefs { pack: self.settings.active_icon_pack.as_deref(), locked: &self.settings.locked_icons };
         let mut failures = Vec::new();
         for entry in &self.entries {
             let app = entry.app;
@@ -138,7 +139,7 @@ impl LauncherUi {
             }
             // Not installed yet: it is done once it is, not marked done now with nothing to change.
             let Some(location) = entry.installed.as_ref().map(|installed| installed.location.as_str()) else { continue };
-            let state = host.sync_app_shortcut(app, Some(location), true).unwrap_or_else(|error| {
+            let state = host.sync_app_shortcut(app, Some(location), true, &prefs).unwrap_or_else(|error| {
                 failures.push(format!("{}: {error}", app.name));
                 ShortcutIcon::Failed
             });
@@ -152,10 +153,11 @@ impl LauncherUi {
     /// Puts the shortcuts of `apps` back as they were before their custom icons. Whether every
     /// one was put back; a failure is shown as a toast.
     fn restore_app_shortcuts(&mut self, apps: &[&'static artcraft_launcher_core::CraftApp], host: &mut dyn Host) -> bool {
+        let prefs = crate::IconPrefs { pack: self.settings.active_icon_pack.as_deref(), locked: &self.settings.locked_icons };
         let mut failures = Vec::new();
         for app in apps {
             let location = self.entry(app.id).and_then(|entry| entry.installed.as_ref()).map(|installed| installed.location.clone());
-            match host.sync_app_shortcut(app, location.as_deref(), false) {
+            match host.sync_app_shortcut(app, location.as_deref(), false, &prefs) {
                 Ok(_) => {
                     self.shortcut_icons.remove(app.id);
                     self.shortcut_resets_unfinished.remove(app.id);

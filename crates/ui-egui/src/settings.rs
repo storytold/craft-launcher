@@ -109,6 +109,27 @@ impl CheckEvery {
     }
 }
 
+/// The icon pick the host needs to choose an app's icon: the active pack and the apps pinned to a pack.
+#[derive(Clone, Copy, Debug)]
+pub struct IconPrefs<'a> {
+    pub pack: Option<&'a str>,
+    pub locked: &'a BTreeMap<String, Option<String>>,
+}
+
+/// Where an app's loaded icon comes from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum IconSource {
+    Own,
+    Pack(String),
+}
+
+/// An icon pack the host lists: its name and the apps it has a picture for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IconPackInfo {
+    pub name: String,
+    pub apps: Vec<&'static str>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -189,6 +210,10 @@ pub struct Settings {
     pub launch_flags: BTreeMap<String, String>,
     /// The Fonts page's sample text and size.
     pub fonts: FontSettings,
+    /// The icon pack applied to apps without their own icon (None: the default icons).
+    pub active_icon_pack: Option<String>,
+    /// Apps pinned to the pack they showed when locked: app id to pack name (None: the default icon).
+    pub locked_icons: BTreeMap<String, Option<String>>,
 }
 
 /// What the Fonts page keeps between runs.
@@ -400,6 +425,8 @@ impl Default for Settings {
             card_order_unlocked: false,
             launch_flags: BTreeMap::new(),
             fonts: FontSettings::default(),
+            active_icon_pack: None,
+            locked_icons: BTreeMap::new(),
         }
     }
 }
@@ -429,6 +456,17 @@ mod tests {
         s.forget_notices_not_in(&["a", "b", "new"].into_iter().collect());
         assert_eq!(s.read_notices, ids(&["a"]));
         assert_eq!(s.dismissed_notices, ids(&["b"]));
+    }
+
+    #[test]
+    fn old_settings_without_icon_fields_load_and_new_ones_round_trip() {
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert!(old.active_icon_pack.is_none() && old.locked_icons.is_empty());
+        let mut s = Settings { active_icon_pack: Some("Neon".into()), ..Settings::default() };
+        s.locked_icons.insert("photocraft".into(), Some("Neon".into()));
+        s.locked_icons.insert("other".into(), None);
+        let loaded: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(loaded, s);
     }
 
     #[test]

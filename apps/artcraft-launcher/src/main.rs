@@ -871,8 +871,12 @@ impl Host for DesktopHost {
         login::set_enabled(on)
     }
 
-    fn load_app_icon(&self, app: &artcraft_launcher_core::CraftApp) -> Result<Option<egui::ColorImage>, String> {
-        custom_icons::load(app)
+    fn load_app_icon(
+        &self,
+        app: &artcraft_launcher_core::CraftApp,
+        _prefs: &artcraft_launcher_ui_egui::IconPrefs,
+    ) -> Result<Option<(egui::ColorImage, artcraft_launcher_ui_egui::IconSource)>, String> {
+        Ok(custom_icons::load(app)?.map(|image| (image, artcraft_launcher_ui_egui::IconSource::Own)))
     }
     fn change_app_icon(&mut self, app: &artcraft_launcher_core::CraftApp) -> Result<Option<egui::ColorImage>, String> {
         custom_icons::change(app)
@@ -888,6 +892,7 @@ impl Host for DesktopHost {
         app: &artcraft_launcher_core::CraftApp,
         location: Option<&str>,
         on: bool,
+        _prefs: &artcraft_launcher_ui_egui::IconPrefs,
     ) -> Result<artcraft_launcher_ui_egui::ShortcutIcon, String> {
         custom_icons::sync_shortcut(app, location.map(Path::new), on)
     }
