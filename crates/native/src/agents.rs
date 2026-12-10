@@ -279,6 +279,10 @@ fn appimage_entry(
     cache: &Path,
     extract: impl FnOnce(&CraftApp, &Path, &Path) -> Option<PathBuf>,
 ) -> Option<AppEntry> {
+    // External AppImages need an explicit trust decision before they can be run.
+    if installed.source != InstallSource::Launcher {
+        return None;
+    }
     // The gateway runs on the host; a sandbox can neither see the image nor the extracted CLI.
     if crate::process::in_sandbox() {
         return None;
@@ -293,6 +297,7 @@ fn appimage_entry(
 /// Unpack the CLI from the image into `slot` once, and reuse it while the image is unchanged.
 #[cfg(target_os = "linux")]
 fn extract_appimage_cli(app: &CraftApp, image: &Path, slot: &Path) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
     use std::time::Duration;
 
     let stamp = image_stamp(image)?;
@@ -319,8 +324,11 @@ fn extract_appimage_cli(app: &CraftApp, image: &Path, slot: &Path) -> Option<Pat
         }
         let destination = slot.join(format!("{stem}-cli"));
         let bytes = std::fs::read(&unpacked).ok()?;
-        crate::paths::write_atomic(&destination, &bytes).ok()?;
-        std::fs::set_permissions(&destination, std::fs::metadata(&unpacked).ok()?.permissions()).ok()?;
+        std::fs::create_dir_all(slot).ok()?;
+        let mut staged = tempfile::NamedTempFile::new_in(slot).ok()?;
+        std::io::Write::write_all(&mut staged, &bytes).ok()?;
+        std::fs::set_permissions(staged.path(), std::fs::Permissions::from_mode(0o755)).ok()?;
+        staged.persist(&destination).ok()?;
         crate::paths::write_atomic(&marker, format!("{stamp}\n{stem}").as_bytes()).ok()?;
         return Some(destination);
     }

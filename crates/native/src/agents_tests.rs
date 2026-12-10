@@ -480,7 +480,7 @@ fn an_appimage_contributes_the_cli_we_extract_from_its_image() {
     std::fs::write(&image, b"image").unwrap();
     let installed = Installed {
         version: artcraft_launcher_core::version::parse("0.1.0"),
-        source: InstallSource::AppImage,
+        source: InstallSource::Launcher,
         location: image.display().to_string(),
         package: None,
         externally_managed: false,
@@ -499,6 +499,9 @@ fn an_appimage_contributes_the_cli_we_extract_from_its_image() {
     assert!(entry.command.is_absolute(), "the gateway must get a host path it can spawn: {entry:?}");
     assert!(entry.command.ends_with("photocraft-cli"));
     assert_eq!(entry.args, ["mcp"]);
+
+    let external = Installed { source: InstallSource::AppImage, ..installed.clone() };
+    assert!(appimage_entry(app("photocraft"), &external, &cache, |_, _, _| panic!("external image must not be executed")).is_none());
 
     let upgraded = Installed { version: artcraft_launcher_core::version::parse("0.2.0"), ..installed };
     let next = appimage_entry(app("photocraft"), &upgraded, &cache, |_, _, slot| Some(slot.join("photocraft-cli"))).unwrap();
