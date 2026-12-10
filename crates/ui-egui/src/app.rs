@@ -385,6 +385,8 @@ pub struct LauncherUi {
     /// weights before then would abort.
     fonts_ready: bool,
     custom_icons_loaded: bool,
+    /// Official apps a catalog update added: their saved icons are loaded once, as they appear.
+    new_official_apps: Vec<&'static str>,
     /// Where each official app's loaded icon comes from; an app without an entry shows its default.
     pub(crate) icon_sources: std::collections::HashMap<&'static str, crate::IconSource>,
     /// What happened to each app's shortcuts the last time its custom icon was put on them.
@@ -554,6 +556,7 @@ impl LauncherUi {
             applied_motion: None,
             fonts_ready: false,
             custom_icons_loaded: false,
+            new_official_apps: Vec::new(),
             icon_sources: std::collections::HashMap::new(),
             shortcut_icons: std::collections::HashMap::new(),
             shortcut_resets_unfinished: std::collections::HashSet::new(),
@@ -962,6 +965,13 @@ impl LauncherUi {
     /// current pick, and notes where each came from. An app that now has no custom icon but had one
     /// gets its shortcuts put back, because `sync_app_shortcuts` acts only on a custom texture.
     pub(crate) fn reload_app_icons(&mut self, ctx: &egui::Context, host: &mut dyn Host, only: Option<&[&'static str]>) {
+        self.reload_icons(ctx, host, only, false);
+    }
+
+    /// `reload_app_icons`. `restore_missing` is for the first load: nothing is known yet of what
+    /// the shortcuts hold, so each app that has no icon now has them put back, as one that just
+    /// lost its icon does (a pack may have gone while the launcher was closed).
+    fn reload_icons(&mut self, ctx: &egui::Context, host: &mut dyn Host, only: Option<&[&'static str]>, restore_missing: bool) {
         let apps: Vec<_> = self.official_apps().filter(|app| only.is_none_or(|ids| ids.contains(&app.id))).collect();
         let (mut failures, mut dropped) = (Vec::new(), Vec::new());
         for app in apps {
@@ -977,7 +987,9 @@ impl LauncherUi {
                 }
                 Ok(None) => {
                     crate::icons::set_custom(ctx, app.id, None);
-                    if self.icon_sources.remove(app.id).is_some() {
+                    // An unfinished restore is tried again here, though the source is long gone.
+                    let had_icon = self.icon_sources.remove(app.id).is_some();
+                    if had_icon || restore_missing || self.shortcut_resets_unfinished.contains(app.id) {
                         dropped.push(app);
                     }
                 }
@@ -1001,7 +1013,8 @@ impl LauncherUi {
     pub fn logic(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
         if !self.custom_icons_loaded {
             self.custom_icons_loaded = true;
-            self.reload_app_icons(ctx, host, None);
+            // With the switch off, the shortcuts were put back when it was turned off.
+            self.reload_icons(ctx, host, None, self.settings.update_app_shortcuts);
         }
         self.sync_app_shortcuts(ctx, host);
         // Messages made here (toasts, alerts) are drawn later, so use the language the UI can
@@ -1039,6 +1052,10 @@ impl LauncherUi {
         for event in self.backend.poll() {
             changed |= self.handle(event);
         }
+        if !self.new_official_apps.is_empty() {
+            let added = std::mem::take(&mut self.new_official_apps);
+            self.reload_app_icons(ctx, host, Some(&added));
+        }
         if changed {
             self.announce_updates(host);
         }
@@ -1067,6 +1084,9 @@ impl LauncherUi {
                         entry.app = app;
                     } else {
                         self.entries.push(AppEntry::new(app));
+                        if app.kind == artcraft_launcher_core::catalog::AppKind::Official {
+                            self.new_official_apps.push(app.id);
+                        }
                     }
                 }
                 self.entries.sort_by_key(|entry| artcraft_launcher_core::hosted_catalog::apps().iter().position(|app| app.id == entry.app.id));
@@ -2817,6 +2837,8 @@ mod tests {
         restores: Vec<&'static str>,
         fail_restore: Option<&'static str>,
         fail_load: Option<&'static str>,
+        /// The apps whose icon was asked for.
+        loads: RefCell<Vec<&'static str>>,
     }
 
     struct IconHost(Rc<RefCell<Store>>);
@@ -2829,6 +2851,7 @@ mod tests {
             prefs: &crate::IconPrefs,
         ) -> Result<Option<(egui::ColorImage, crate::IconSource)>, String> {
             let store = self.0.borrow();
+            store.loads.borrow_mut().push(app.id);
             if store.fail_load == Some(app.id) {
                 return Err("unreadable".into());
             }
@@ -2905,6 +2928,52 @@ mod tests {
         launcher.use_icon_pack(&ctx, &mut host, Some("Neon"));
         assert!(launcher.shortcut_resets_unfinished.contains(stuck), "the marker survives the reload");
         assert!(launcher.shortcut_icons.contains_key(stuck), "nothing puts the icon back on the restored shortcuts");
+    }
+
+    #[test]
+    fn a_restore_that_failed_is_tried_again_once_the_source_is_gone() {
+        let (mut launcher, ctx, store, mut host, [stuck, _]) = icon_launcher();
+        store.borrow_mut().own.clear();
+        launcher.use_icon_pack(&ctx, &mut host, Some("Neon"));
+        store.borrow_mut().fail_restore = Some(stuck);
+        launcher.use_icon_pack(&ctx, &mut host, None);
+        assert!(!launcher.icon_sources.contains_key(stuck) && launcher.shortcut_resets_unfinished.contains(stuck), "the restore is owed");
+        store.borrow_mut().fail_restore = None;
+        store.borrow_mut().restores.clear();
+        launcher.reload_app_icons(&ctx, &mut host, None);
+        assert!(store.borrow().restores.contains(&stuck), "the next reload puts the shortcuts back");
+        assert!(!launcher.shortcut_resets_unfinished.contains(stuck), "and the debt is paid");
+        store.borrow_mut().restores.clear();
+        launcher.reload_app_icons(&ctx, &mut host, None);
+        assert!(store.borrow().restores.is_empty(), "once");
+    }
+
+    #[test]
+    fn a_start_puts_back_the_shortcuts_of_an_app_whose_pack_is_gone() {
+        for switch_on in [true, false] {
+            let (mut launcher, _, ctx) = launcher();
+            let store = Rc::new(RefCell::new(Store::default()));
+            let mut host = IconHost(store.clone());
+            launcher.settings.update_app_shortcuts = switch_on;
+            launcher.logic(&ctx, &mut host);
+            let apps = launcher.official_apps().count();
+            assert_eq!(store.borrow().restores.len(), if switch_on { apps } else { 0 }, "switch on: {switch_on}");
+        }
+    }
+
+    #[test]
+    fn an_official_app_added_by_a_catalog_update_loads_its_saved_icon() {
+        let (mut launcher, ctx, store, mut host, [added, _]) = icon_launcher();
+        launcher.logic(&ctx, &mut host);
+        store.borrow_mut().own.clear();
+        launcher.settings.active_icon_pack = Some("Neon".into());
+        launcher.entries.retain(|entry| entry.app.id != added);
+        launcher.icon_sources.remove(added);
+        store.borrow().loads.borrow_mut().clear();
+        launcher.handle(Event::CatalogUpdated);
+        launcher.logic(&ctx, &mut host);
+        assert_eq!(*store.borrow().loads.borrow(), [added], "only the new app is loaded");
+        assert_eq!(launcher.icon_sources.get(added), Some(&crate::IconSource::Pack("Neon".into())));
     }
 
     #[test]
