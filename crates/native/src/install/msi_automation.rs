@@ -3,10 +3,11 @@
 
 use std::path::{Path, PathBuf};
 
+use artcraft_launcher_core::protocol::CANCELLED;
 use winsafe::prelude::oleaut_IDispatch;
-use winsafe::{CLSIDFromString, CoCreateInstance, CoInitializeEx, IDispatch, IUnknown, Variant, co};
+use winsafe::{CLSIDFromString, CoCreateInstance, CoInitializeEx, EXCEPINFO, IDispatch, IUnknown, Variant, co};
 
-use super::{CraftApp, MsiScope, explain, held, msi_batch, msi_folder_argument, msi_log, msi_path, msi_scope_arguments, windows};
+use super::{CraftApp, MsiScope, explain, held, msi_batch, msi_folder_argument, msi_log, msi_path, msi_scope_arguments, windows, with_msi_log};
 
 // WindowsInstaller.Installer. Resolve the registered system class by its documented CLSID.
 const INSTALLER: &str = "{000C1090-0000-0000-C000-000000000046}";
@@ -41,23 +42,28 @@ pub(super) fn install(app: &CraftApp, package: &windows::Package<'_>, destinatio
     drop(installer);
     let code = if result.is_err() { engine_result(&log) } else { None };
     let path = retain_log(log, &msi_log(&msi));
-    if result.is_ok() {
-        return Ok(());
-    }
+    result.map(|_| ()).or_else(|error| automation_failure(code, error.as_ref(), path.as_deref()))
+}
 
-    // Automation reports a generic COM failure for MSI errors. Read the engine's terminal
-    // status so a rejected UAC prompt, a busy installer and a reboot-required success retain
-    // their original meanings. A missing or incomplete log stays an error.
-    let message = match code {
-        Some(3010 | 1641) => return Ok(()),
-        Some(1602 | 1223) => return Err(artcraft_launcher_core::protocol::CANCELLED.into()),
-        Some(code) if code != 0 => explain(Some(code)).err().unwrap_or_else(|| format!("Windows Installer returned {code}")),
-        _ => format!("Windows Installer reported an error ({})", result.err().map_or_else(String::new, |error| error.to_string())),
+fn automation_failure(code: Option<i32>, error: &(dyn std::error::Error + 'static), log: Option<&Path>) -> Result<(), String> {
+    // A reported engine result takes precedence. Without one, only an explicit Win32
+    // cancellation HRESULT proves the prompt was cancelled. Automation can instead return a generic exception.
+    let result = match code {
+        Some(code) if code != 0 => explain(Some(code)),
+        None if com_cancelled(error) => Err(CANCELLED.into()),
+        _ => Err(format!("Windows Installer reported an error ({error})")),
     };
-    Err(match path {
-        Some(path) => format!("{message}. Its log is at {}", path.display()),
-        None => message,
-    })
+    result.map_err(|e| with_msi_log(e, log))
+}
+
+fn com_cancelled(error: &(dyn std::error::Error + 'static)) -> bool {
+    const CANCELLED_HRESULT: i32 = co::ERROR::CANCELLED.to_hresult().raw().cast_signed();
+    const USER_EXIT_HRESULT: i32 = co::ERROR::INSTALL_USEREXIT.to_hresult().raw().cast_signed();
+    let code = error
+        .downcast_ref::<co::HRESULT>()
+        .map(|hr| hr.raw().cast_signed())
+        .or_else(|| error.downcast_ref::<EXCEPINFO>().filter(|info| info.wCode == 0).map(|info| info.scode));
+    matches!(code, Some(CANCELLED_HRESULT | USER_EXIT_HRESULT))
 }
 
 /// Keep the latest transaction's log at the usual package log path for support.
@@ -89,7 +95,40 @@ fn engine_result(log: &Path) -> Option<i32> {
 
 #[cfg(test)]
 mod tests {
-    use super::engine_result;
+    use super::*;
+
+    #[test]
+    fn missing_engine_result_accepts_only_explicit_win32_com_cancellation() {
+        let mut exception = EXCEPINFO::default();
+        for error in [co::ERROR::CANCELLED, co::ERROR::INSTALL_USEREXIT] {
+            let cancelled = error.to_hresult();
+            exception.scode = cancelled.raw().cast_signed();
+            assert_eq!(automation_failure(None, &cancelled, None), Err(CANCELLED.into()));
+            assert_eq!(automation_failure(None, &exception, None), Err(CANCELLED.into()));
+        }
+
+        exception.wCode = 1223;
+        let error = automation_failure(None, &exception, None).unwrap_err();
+        assert!(error.starts_with("Windows Installer reported an error"));
+        exception.wCode = 0;
+        exception.scode = 1223;
+        let error = automation_failure(None, &exception, None).unwrap_err();
+        assert!(error.starts_with("Windows Installer reported an error"));
+        for hresult in [co::HRESULT::E_FAIL, co::HRESULT::E_ACCESSDENIED] {
+            let error = automation_failure(None, &hresult, None).unwrap_err();
+            assert!(error.starts_with("Windows Installer reported an error"));
+        }
+    }
+
+    #[test]
+    fn the_engine_result_takes_precedence_over_com_cancellation() {
+        let cancelled = co::ERROR::CANCELLED.to_hresult();
+        let path = Path::new("install.log");
+        let error = automation_failure(Some(1603), &cancelled, Some(path)).unwrap_err();
+        assert!(error.contains("1603") && error.contains("install.log"));
+        let error = automation_failure(Some(0), &cancelled, Some(path)).unwrap_err();
+        assert!(error.starts_with("Windows Installer reported an error") && error.contains("install.log"));
+    }
 
     #[test]
     fn engine_result_uses_the_final_code_with_non_utf8_messages() {

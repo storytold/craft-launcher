@@ -2646,11 +2646,21 @@ fi
 fn explain(code: Option<i32>) -> Result<(), String> {
     match code {
         Some(0 | 3010 | 1641) => Ok(()),
-        Some(1602) => Err("cancelled".into()),
+        Some(1602 | 1223) => Err(CANCELLED.into()),
         Some(1618) => Err("another installation is in progress. Wait for it to finish, then try again.".into()),
+        Some(1625) => Err("Windows Installer blocked the operation because of system policy".into()),
         Some(1925 | 1303) => Err("Windows didn't allow the install (administrator permission is needed)".into()),
         Some(c) => Err(format!("the Windows Installer stopped with error {c}")),
         None => Err("the Windows Installer was interrupted".into()),
+    }
+}
+
+/// Preserve the protocol's cancellation result when adding the log location.
+#[cfg(windows)]
+fn with_msi_log(error: String, log: Option<&Path>) -> String {
+    match log {
+        Some(path) if error != CANCELLED => format!("{error}. Its log is at {}", path.display()),
+        _ => error,
     }
 }
 
@@ -2752,8 +2762,9 @@ pub mod windows {
 
     use super::{
         CraftApp, INSTALLER, JobPhase, MsiScope, Path, PathBuf, Stop, cancelled, elevated, explain, held, msi_automation, msi_batch, msi_command,
-        msi_downgrade, msi_folder_argument, msi_log, msi_move, msi_path, msi_scope_arguments, msi_session, process, turn,
+        msi_downgrade, msi_folder_argument, msi_log, msi_move, msi_path, msi_scope_arguments, msi_session, process, turn, with_msi_log,
     };
+    use crate::detect::windows::MsiInstall;
 
     /// `msiexec` in the system folder, asked of Windows. Never from `SystemRoot`: the elevated
     /// helper runs this, and an elevated program's environment takes the person's own variables,
@@ -2840,10 +2851,8 @@ pub mod windows {
             command.raw_arg(argument);
         }
         let status = command.status().map_err(|e| format!("couldn't start the Windows Installer ({e})"))?;
-        explain(status.code()).map_err(|e| match status.code() {
-            Some(1602) | None => e,
-            _ => format!("{e}. Its log is at {}", msi_log(msi).display()),
-        })
+        let log = status.code().map(|_| msi_log(msi));
+        explain(status.code()).map_err(|e| with_msi_log(e, log.as_deref()))
     }
 
     /// Runs the launcher's own MSI for a self-update and waits for it. The current Launcher
@@ -3079,31 +3088,69 @@ pub mod windows {
     /// registration was already removed, so a downgrade knows the app is partly gone.
     pub(super) fn remove_listed(
         app: &CraftApp,
-        installs: &[crate::detect::windows::MsiInstall],
+        installs: &[MsiInstall],
         background_session_dir: Option<&Path>,
     ) -> Result<(), msi_downgrade::Removal> {
+        remove_listed_with(app.name, installs, |code| remove_product(app, code, background_session_dir))
+    }
+
+    fn remove_listed_with(
+        app: &str,
+        installs: &[MsiInstall],
+        mut remove: impl FnMut(&str) -> Result<Option<MsiScope>, String>,
+    ) -> Result<(), msi_downgrade::Removal> {
         if installs.is_empty() {
-            return Err(msi_downgrade::Removal { error: format!("{} isn't registered with the Windows Installer", app.name), partly: false });
+            return Err(msi_downgrade::Removal { error: format!("{app} isn't registered with the Windows Installer"), partly: false });
         }
+        let mut completed = Vec::new();
         for (removed, m) in installs.iter().enumerate() {
-            let status = remove_product(app, &m.product_code, background_session_dir);
-            if let Err(error) = status {
-                return Err(msi_downgrade::Removal { error, partly: removed > 0 });
+            match remove(&m.product_code) {
+                Ok(Some(scope)) => completed.push((m, scope)),
+                Ok(None) => {}
+                Err(error) => {
+                    let error = if completed.is_empty() {
+                        error
+                    } else {
+                        let removed = completed
+                            .iter()
+                            .map(|(install, scope)| {
+                                let who = match scope {
+                                    MsiScope::PerMachine => "all-users",
+                                    MsiScope::PerUser => "per-user",
+                                };
+                                format!("{who} {}", registration_label(install, installs))
+                            })
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        format!("Windows Installer removed {removed} before removal stopped at {} ({error}).", registration_label(m, installs))
+                    };
+                    return Err(msi_downgrade::Removal { error, partly: removed > 0 });
+                }
             }
         }
         Ok(())
     }
 
-    fn remove_product(app: &CraftApp, code: &str, background_session_dir: Option<&Path>) -> Result<(), String> {
-        let ui = if let Some(dir) = background_session_dir {
+    fn registration_label(install: &MsiInstall, installs: &[MsiInstall]) -> String {
+        match &install.version {
+            Some(version) if !installs.iter().any(|other| other.product_code != install.product_code && other.version == install.version) => {
+                format!("version {version}")
+            }
+            Some(version) => format!("version {version} ({})", install.product_code),
+            None => format!("registration {}", install.product_code),
+        }
+    }
+
+    fn remove_product(app: &CraftApp, code: &str, background_session_dir: Option<&Path>) -> Result<Option<MsiScope>, String> {
+        let (ui, scope) = if let Some(dir) = background_session_dir {
             // The Windows Installer registration is authoritative, even when the uninstall-list hive disagrees.
             let scope = crate::msi_context::removal_scope(code, crate::msi_context::probe)?;
             if scope == MsiScope::PerMachine {
-                return msi_session::remove(app, code, dir);
+                return msi_session::remove(app, code, dir).map(|()| Some(scope));
             }
-            msi_batch::Ui::Background
+            (msi_batch::Ui::Background, Some(scope))
         } else {
-            msi_batch::Ui::Progress
+            (msi_batch::Ui::Progress, None)
         };
         log::info!("{}: removing MSI {code} with {}", app.name, ui.argument());
         let program = msiexec()?;
@@ -3115,7 +3162,55 @@ pub mod windows {
         if matches!(ui, msi_batch::Ui::Background) {
             command.args(["MSIRESTARTMANAGERCONTROL=DisableShutdown", "MSIDISABLERMRESTART=1"]);
         }
-        explain(command.status().map_err(|e| format!("couldn't start the Windows Installer ({e})"))?.code())
+        explain(command.status().map_err(|e| format!("couldn't start the Windows Installer ({e})"))?.code())?;
+        Ok(scope)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn install(code: &str, version: &str) -> MsiInstall {
+            MsiInstall {
+                product_code: code.into(),
+                version: super::super::version::parse(version),
+                exe: None,
+                scope: MsiScope::PerUser,
+                confirmed: false,
+            }
+        }
+
+        #[test]
+        fn partial_background_removal_names_only_the_completed_registrations() {
+            let installs =
+                [install("{first}", "1.2.0"), install("{second}", "2.0.0"), install("{stopped}", "3.0.0"), install("{unattempted}", "1.2.0")];
+            let result = remove_listed_with("App", &installs, |code| match code {
+                "{first}" => Ok(Some(MsiScope::PerUser)),
+                "{second}" => Ok(Some(MsiScope::PerMachine)),
+                "{stopped}" => Err(CANCELLED.into()),
+                _ => panic!("removal should stop after the first failure"),
+            })
+            .unwrap_err();
+            assert!(result.partly);
+            assert!(result.error.contains("per-user version 1.2.0 ({first})"));
+            assert!(result.error.contains("all-users version 2.0.0"));
+            assert!(result.error.contains("stopped at version 3.0.0 (cancelled)"));
+            assert!(!result.error.contains("{stopped}"));
+            assert!(!result.error.contains("{unattempted}"));
+        }
+
+        #[test]
+        fn first_cancellation_and_partial_downgrade_keep_the_original_error() {
+            let installs = [install("{first}", "1.2.0"), install("{second}", "2.0.0")];
+            let declined = remove_listed_with("App", &installs, |_| Err(CANCELLED.into())).unwrap_err();
+            assert!(!declined.partly);
+            assert_eq!(declined.error, CANCELLED);
+
+            let downgrade =
+                remove_listed_with("App", &installs, |code| if code == "{first}" { Ok(None) } else { Err(CANCELLED.into()) }).unwrap_err();
+            assert!(downgrade.partly);
+            assert_eq!(downgrade.error, CANCELLED);
+        }
     }
 }
 
@@ -3194,6 +3289,23 @@ fn complete_nightly_install(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_installer_exit_codes_preserve_the_cancellation_result() {
+        let log = Path::new("install.log");
+        let report = |code| explain(Some(code)).map_err(|error| with_msi_log(error, Some(log)));
+        for code in [1602, 1223] {
+            assert_eq!(report(code), Err(CANCELLED.into()));
+        }
+        for code in [0, 3010, 1641] {
+            assert_eq!(report(code), Ok(()));
+        }
+        let policy_error = report(1625).unwrap_err();
+        assert!(policy_error.contains("system policy") && policy_error.contains("install.log"));
+        let fatal_error = report(1603).unwrap_err();
+        assert!(fatal_error.contains("1603") && fatal_error.contains("install.log"));
+    }
 
     /// The elevated helper removes only the machine's registrations: a per-user record (HKCU) can
     /// carry any product code, and must never reach an elevated `msiexec /x`.

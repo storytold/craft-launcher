@@ -180,7 +180,8 @@ pub(super) fn call(_command: &[OsString], targets: &[OsString]) -> Vec<Result<()
                         // A negative code is "no exit code" (see [`run_installer`]): no installer
                         // ran, so there is no log to point at.
                         Some((_, code)) => super::explain(Some(*code)).map_err(|e| {
-                            if *code == 1602 || *code < 0 { e } else { format!("{e}. Its log is at {}", super::msi_log(&entry.msi).display()) }
+                            let log = (*code >= 0).then(|| super::msi_log(&entry.msi));
+                            super::with_msi_log(e, log.as_deref())
                         }),
                         None => Err(format!("the shared install session never reported {}'s result", entry.app)),
                     };
