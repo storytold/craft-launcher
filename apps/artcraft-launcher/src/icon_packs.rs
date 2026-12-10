@@ -277,8 +277,24 @@ pub fn scan_folder(folder: &Path) -> Vec<(&'static str, PathBuf)> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// Makes `path` fail to open for reading, as a file another program holds does. `Some` while it
+    /// does; `None` where this system cannot (a Unix superuser reads any file).
+    pub(crate) fn lock_out(path: &Path) -> Option<impl Sized + use<>> {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            fs::OpenOptions::new().read(true).share_mode(0).open(path).ok()
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(path, fs::Permissions::from_mode(0)).ok()?;
+            File::open(path).err().map(|_| ())
+        }
+    }
 
     fn png(side_w: u32, side_h: u32) -> Vec<u8> {
         let mut out = std::io::Cursor::new(Vec::new());
@@ -570,22 +586,6 @@ mod tests {
         pack_with(root.path(), "Mine", &[a]);
         write(&root.path().join("Mine"), &format!("{b}.png"), b"not a png");
         assert_eq!(list(root.path())[0].apps, [a]);
-    }
-
-    /// Makes `path` fail to open for reading, as a file another program holds does. `Some` while it
-    /// does; `None` where this system cannot (a Unix superuser reads any file).
-    fn lock_out(path: &Path) -> Option<impl Sized + use<>> {
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            fs::OpenOptions::new().read(true).share_mode(0).open(path).ok()
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(path, fs::Permissions::from_mode(0)).ok()?;
-            File::open(path).err().map(|_| ())
-        }
     }
 
     #[test]

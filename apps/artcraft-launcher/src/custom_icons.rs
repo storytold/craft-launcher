@@ -85,9 +85,12 @@ fn resolve(dirs: &Dirs, app: &CraftApp, prefs: &IconPrefs) -> Option<(PathBuf, I
     resolve_checked(dirs, app, prefs).unwrap().map(|(path, source, _)| (path, source))
 }
 
+/// A resolved picture: where it is, where it comes from, and the bytes a pack picture passed its check with.
+type Resolved = (PathBuf, IconSource, Option<Vec<u8>>);
+
 /// `resolve`, plus the bytes a pack picture passed its check with. `Err` is a pack picture that
 /// could not be read now: the caller keeps what it shows.
-fn resolve_checked(dirs: &Dirs, app: &CraftApp, prefs: &IconPrefs) -> Result<Option<(PathBuf, IconSource, Option<Vec<u8>>)>, String> {
+fn resolve_checked(dirs: &Dirs, app: &CraftApp, prefs: &IconPrefs) -> Result<Option<Resolved>, String> {
     if let Some(own) = override_path(dirs, app).ok().filter(|path| path.is_file()) {
         return Ok(Some((own, IconSource::Own, None)));
     }
@@ -197,13 +200,27 @@ fn shortcut_icon_file(dirs: &Dirs, app: &CraftApp, picture: &Path, source: &Icon
     }
 }
 
+/// The install location and picture to put on the shortcuts, or `None` to put them back. The
+/// picture is read only when there is a location and `on`: putting back needs none.
+fn shortcut_target<'a>(
+    dirs: &Dirs,
+    app: &CraftApp,
+    location: Option<&'a Path>,
+    on: bool,
+    prefs: &IconPrefs,
+) -> Result<Option<(&'a Path, Resolved)>, String> {
+    match location.filter(|_| on) {
+        Some(location) => Ok(resolve_checked(dirs, app, prefs)?.map(|resolved| (location, resolved))),
+        None => Ok(None),
+    }
+}
+
 /// Shows `app`'s custom icon on the person's own shortcuts to it (`on`), or puts them back.
 /// `location` is where the app is installed, if it is. With no custom icon, `on` puts them back.
 pub fn sync_shortcut(app: &CraftApp, location: Option<&Path>, on: bool, prefs: &IconPrefs) -> Result<ShortcutIcon, String> {
     let dirs = dirs()?;
     let backups = dirs.overrides.join("shortcut-backups");
-    let resolved = resolve_checked(&dirs, app, prefs)?;
-    let outcome = match location.zip(resolved).filter(|_| on) {
+    let outcome = match shortcut_target(&dirs, app, location, on, prefs)? {
         Some((location, (picture, source, checked))) => {
             let icon = shortcut_icon_file(&dirs, app, &picture, &source, checked)?;
             shortcut_icons::apply(app, location, &icon, &backups)?
@@ -224,6 +241,7 @@ pub fn sync_shortcut(app: &CraftApp, location: Option<&Path>, on: bool, prefs: &
 mod tests {
     use std::collections::BTreeMap;
 
+    use super::icon_packs::tests::lock_out;
     use super::*;
 
     #[test]
@@ -388,6 +406,24 @@ mod tests {
         assert_eq!(icon.parent(), Some(dirs.overrides.as_path()));
         assert!(icon.is_file());
         assert_eq!(listing(picture.parent().unwrap()), before, "the pack folder gains no file");
+    }
+
+    #[test]
+    fn putting_shortcuts_back_reads_no_picture() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = dirs_in(root.path());
+        let picture = put_pack_picture(&dirs, "Blue", photocraft());
+        let locked = BTreeMap::new();
+        let prefs = prefs(Some("Blue"), &locked);
+        let place = Some(root.path());
+        let target = |location, on| shortcut_target(&dirs, photocraft(), location, on, &prefs);
+        assert!(matches!(target(place, true), Ok(Some(_))), "a picture goes on when on and installed");
+        let held = lock_out(&picture);
+        if held.is_some() {
+            assert!(target(place, true).is_err(), "the unreadable picture would be read to put it on");
+            assert!(matches!(target(place, false), Ok(None)), "switched off: nothing is read");
+            assert!(matches!(target(None, true), Ok(None)), "not installed: nothing is read");
+        }
     }
 
     #[test]
