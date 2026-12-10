@@ -557,12 +557,11 @@ pub(crate) mod tests {
     #[test]
     fn exists_looks_the_pack_up_without_the_list_and_its_cap() {
         let root = tempfile::tempdir().unwrap();
-        let (a, _) = two_ids();
         // 33 folders sort before "zz": the list shows 32, and "zz" is not among them.
         for i in 0..MAX_PACKS + 1 {
             fs::create_dir(root.path().join(format!("p{i:02}"))).unwrap();
         }
-        pack_with(root.path(), "zz", &[a]);
+        fs::create_dir(root.path().join("zz")).unwrap();
         assert!(list(root.path()).iter().all(|pack| pack.name != "zz"));
         assert_eq!(exists(root.path(), "zz"), Ok(true));
         assert_eq!(exists(root.path(), "Gone"), Ok(false));
