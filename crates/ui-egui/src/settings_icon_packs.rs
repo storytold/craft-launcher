@@ -21,11 +21,18 @@ impl LauncherUi {
         let packs = self.icon_packs_ui.packs(host);
         let active = self.settings.active_icon_pack.clone();
         let (mut new, mut clear, mut refresh, mut used, mut edit, mut delete) = (false, false, false, None, None, None);
+        // The button that opens a window or prompt, to give the focus back to.
+        let (mut opener, mut new_id) = (None, None);
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             ui.label(widgets::heading(tl!("Icon packs"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                new = widgets::button(ui, tl!("New pack"), Kind::Primary, 100.0).clicked();
+                let new_button = widgets::button(ui, tl!("New pack"), Kind::Primary, 100.0);
+                new = new_button.clicked();
+                new_id = Some(new_button.id);
+                if new {
+                    opener = Some(new_button.id);
+                }
                 if active.is_some() {
                     clear = widgets::button(ui, tl!("Clear pack"), Kind::Secondary, 100.0).clicked();
                 }
@@ -81,17 +88,25 @@ impl LauncherUi {
                 {
                     used = Some(pack.name.clone());
                 }
-                if widgets::labelled_button(&mut controls, labels[1], &name(labels[1]), Kind::Secondary, widths[1]).clicked() {
+                let edit_button = widgets::labelled_button(&mut controls, labels[1], &name(labels[1]), Kind::Secondary, widths[1]);
+                if edit_button.clicked() {
                     edit = Some(pack.name.clone());
+                    opener = Some(edit_button.id);
                 }
-                if widgets::labelled_button(&mut controls, labels[2], &name(labels[2]), Kind::Secondary, widths[2]).clicked() {
+                let delete_button = widgets::labelled_button(&mut controls, labels[2], &name(labels[2]), Kind::Secondary, widths[2]);
+                if delete_button.clicked() {
                     delete = Some(pack.name.clone());
+                    opener = Some(delete_button.id);
                 }
                 row_divider(ui, rect.x_range(), rect.top(), rect.bottom());
             }
         });
         ui.add_space(14.0);
         let ctx = ui.ctx().clone();
+        self.icon_packs_ui.new_button = new_id;
+        if let Some(opener) = opener {
+            self.icon_packs_ui.opened_by(opener);
+        }
         if refresh {
             // Packs placed by hand and changed pictures show: ask the host again for both.
             self.icon_packs_ui.forget();

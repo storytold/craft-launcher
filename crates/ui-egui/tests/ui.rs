@@ -8416,3 +8416,109 @@ fn a_later_success_keeps_the_error_of_an_earlier_failure() {
     h.run_steps(3);
     assert!(h.query_by_label(&format!("{bad} is refused")).is_some(), "the failure stays visible after the next picture succeeded");
 }
+
+fn open_new_pack_window(h: &mut Harness<'static, Option<LauncherUi>>) {
+    h.get_by_label("New pack").scroll_to_me();
+    h.run_steps(10);
+    h.get_by_label("New pack").click();
+    h.run_steps(4);
+}
+
+/// The pack window is modal: the Settings controls under it leave the accessibility tree, so a
+/// screen reader and Tab reach only the window.
+#[test]
+fn the_pack_window_hides_the_settings_controls_behind_it() {
+    let log = Rc::new(RefCell::new(PackLog { packs: vec![neon()], ..Default::default() }));
+    let mut h = pack_keeper_harness(&log);
+    h.get_by_label("Use · Neon").scroll_to_me();
+    h.run_steps(10);
+    assert!(h.query_by_label("Use · Neon").is_some() && h.query_by_label("Refresh · Icon packs").is_some());
+    h.get_by_label("Edit · Neon").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Rename").is_some(), "the window is open");
+    for behind in ["Use · Neon", "Edit · Neon", "Delete · Neon", "Refresh · Icon packs"] {
+        let hidden = h.query_by_label(behind).is_none_or(|node| node.accesskit_node().is_disabled());
+        assert!(hidden, "{behind} stays reachable behind the pack window");
+    }
+}
+
+/// The same for the Delete prompt.
+#[test]
+fn the_delete_prompt_hides_the_settings_controls_behind_it() {
+    let log = Rc::new(RefCell::new(PackLog { packs: vec![neon()], ..Default::default() }));
+    let mut h = pack_keeper_harness(&log);
+    h.get_by_label("Delete · Neon").scroll_to_me();
+    h.run_steps(10);
+    h.get_by_label("Delete · Neon").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Delete Neon?").is_some(), "the prompt is open");
+    for behind in ["Use · Neon", "Edit · Neon", "Refresh · Icon packs"] {
+        let hidden = h.query_by_label(behind).is_none_or(|node| node.accesskit_node().is_disabled());
+        assert!(hidden, "{behind} stays reachable behind the prompt");
+    }
+}
+
+/// After a failed Create the focus is on the name field, where the person fixes the name.
+#[test]
+fn a_failed_create_puts_the_focus_on_the_name_field() {
+    let log = Rc::new(RefCell::new(PackLog { create_error: Some("A pack with this name exists".into()), ..Default::default() }));
+    log.borrow_mut().picks.push("a.png".into());
+    let mut h = pack_keeper_harness(&log);
+    open_new_pack_window(&mut h);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Name").type_text("Mine");
+    h.get_by_label("Pick · PhotoCraft").click();
+    h.run_steps(3);
+    h.get_by_label("Create").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("A pack with this name exists").is_some());
+    assert!(h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Name").accesskit_node().is_focused());
+}
+
+/// Closing the window or the prompt gives the focus back to the button that opened it.
+#[test]
+fn closing_the_pack_window_returns_the_focus_to_its_button() {
+    let log = Rc::new(RefCell::new(PackLog { packs: vec![neon()], ..Default::default() }));
+    let mut h = pack_keeper_harness(&log);
+    open_new_pack_window(&mut h);
+    h.get_by_label("Cancel").click();
+    h.run_steps(4);
+    assert!(h.get_by_label("New pack").accesskit_node().is_focused(), "Cancel returns to New pack");
+    h.get_by_label("Edit · Neon").click();
+    h.run_steps(4);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(h.get_by_label("Edit · Neon").accesskit_node().is_focused(), "Escape returns to Edit");
+    h.get_by_label("Delete · Neon").click();
+    h.run_steps(4);
+    h.get_by_label("Cancel").click();
+    h.run_steps(4);
+    assert!(h.get_by_label("Delete · Neon").accesskit_node().is_focused(), "Cancel returns to Delete");
+    h.get_by_label("Delete · Neon").click();
+    h.run_steps(4);
+    h.get_by_label("Delete").click();
+    h.run_steps(4);
+    assert!(h.get_by_label("New pack").accesskit_node().is_focused(), "a deleted pack's button is gone, so New pack takes the focus");
+}
+
+/// A long picked path shows its file name only, so the tile's buttons keep their place.
+#[test]
+fn a_long_picked_path_does_not_move_the_tile_buttons() {
+    let log = Rc::new(RefCell::new(PackLog::default()));
+    let mut h = pack_keeper_harness(&log);
+    open_new_pack_window(&mut h);
+    let (pick, remove) = (h.get_by_label("Pick · PhotoCraft").rect(), h.get_by_label("Remove · PhotoCraft").rect());
+    let long_dirs: std::path::PathBuf = ["d".repeat(60), "e".repeat(60), "f".repeat(60), "pic.png".into()].iter().collect();
+    let long_name = std::path::PathBuf::from(format!("{}.png", "n".repeat(200)));
+    for path in [long_dirs.clone(), long_name] {
+        log.borrow_mut().picks.push(path);
+        h.get_by_label("Pick · PhotoCraft").click();
+        h.run_steps(3);
+        assert_eq!(h.get_by_label("Pick · PhotoCraft").rect().left(), pick.left(), "Pick moved");
+        assert_eq!(h.get_by_label("Remove · PhotoCraft").rect().left(), remove.left(), "Remove moved");
+    }
+    log.borrow_mut().picks.push(long_dirs);
+    h.get_by_label("Pick · PhotoCraft").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("pic.png").is_some(), "the tile names the file");
+    assert!(h.query_by_label_contains("eeeeeeeeee").is_none(), "and not the folders");
+}

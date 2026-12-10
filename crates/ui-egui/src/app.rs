@@ -1515,7 +1515,10 @@ impl LauncherUi {
             ui.scope_builder(egui::UiBuilder::new().max_rect(rail), |ui| {
                 if settings_page {
                     ui.add_space(20.0);
-                    let dismiss = self.settings_categories(ui, host);
+                    // A pack window or prompt is modal: the page under it is disabled, so it leaves the tab order.
+                    let page_enabled = !self.icon_packs_ui.open();
+                    self.icon_packs_ui.give_focus_back(&ctx);
+                    let dismiss = ui.add_enabled_ui(page_enabled, |ui| self.settings_categories(ui, host)).inner;
                     if dismiss
                         || (!self.nightly.consent_open
                             && !self.icon_packs_ui.open()

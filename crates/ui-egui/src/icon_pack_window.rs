@@ -28,6 +28,10 @@ pub(crate) struct IconPackUi {
     listed: Option<Vec<IconPackInfo>>,
     /// Settings was open in the last frame.
     settings_was_open: bool,
+    /// The New pack button, drawn by Settings each frame.
+    pub(crate) new_button: Option<egui::Id>,
+    /// Where the focus goes when the window or prompt closes: the button that opened it.
+    pub(crate) return_focus: Option<egui::Id>,
 }
 
 impl IconPackUi {
@@ -38,6 +42,23 @@ impl IconPackUi {
     /// Whether a window or prompt is up: Escape is theirs then, not the Settings page's.
     pub(crate) fn open(&self) -> bool {
         self.window.is_some() || self.confirm_delete.is_some()
+    }
+
+    /// Opens the window or the prompt from the button `opener`.
+    pub(crate) fn opened_by(&mut self, opener: egui::Id) {
+        self.return_focus = Some(opener);
+    }
+
+    /// Called as the page is drawn: once no window or prompt is up, the focus goes back to the
+    /// button that opened it. The page is enabled again in this frame, so it can take the focus.
+    pub(crate) fn give_focus_back(&mut self, ctx: &egui::Context) {
+        // egui still holds the closed modal's layer for one frame and refuses focus beneath it.
+        if !self.open()
+            && ctx.memory(|m| m.top_modal_layer().is_none())
+            && let Some(id) = self.return_focus.take()
+        {
+            ctx.memory_mut(|m| m.request_focus(id));
+        }
     }
 
     pub(crate) fn forget(&mut self) {
@@ -80,6 +101,12 @@ impl PackWindow {
     }
 }
 
+/// Shows `error` and puts the focus back on the name field.
+fn fail(win: &mut PackWindow, error: String) {
+    win.error = Some(error);
+    win.focus_name = true;
+}
+
 /// What the window did this frame, for the code that owns the launcher.
 #[derive(Default)]
 struct Outcome {
@@ -118,7 +145,7 @@ fn apply(host: &mut dyn Host, win: &mut PackWindow, out: &mut Outcome, app: &'st
                 out.pictures = true;
             }
         }
-        Err(error) => win.error = Some(error),
+        Err(error) => fail(win, error),
     }
 }
 
@@ -188,15 +215,27 @@ impl LauncherUi {
                             ui.add(image.fit_to_exact_size(vec2(28.0, 28.0)));
                         }
                         let has = if win.edit.is_some() { covered.contains(&app.id) } else { win.pictures.contains_key(app.id) };
+                        // Room for the buttons stays, however long the text is.
+                        let gap = ui.spacing().item_spacing.x;
+                        let buttons = widgets::button_width(ui, tl!("Remove"), 84.0) + widgets::button_width(ui, tl!("Pick"), 74.0) + gap * 2.0;
+                        let text_w = (ui.available_width() - buttons).max(40.0);
                         ui.vertical(|ui| {
+                            ui.set_max_width(text_w);
                             ui.spacing_mut().item_spacing.y = 2.0;
                             ui.strong(app.name);
-                            let state = match win.pictures.get(app.id) {
-                                Some(path) if win.edit.is_none() => path.display().to_string(),
-                                _ if has => tl!("Has a picture").to_owned(),
-                                _ => tl!("No picture").to_owned(),
+                            let (state, full) = match win.pictures.get(app.id) {
+                                // Display only: the `PathBuf` itself goes to the host unchanged.
+                                Some(path) if win.edit.is_none() => (
+                                    path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned()),
+                                    Some(path.display().to_string()),
+                                ),
+                                _ if has => (tl!("Has a picture").to_owned(), None),
+                                _ => (tl!("No picture").to_owned(), None),
                             };
-                            ui.add(egui::Label::new(RichText::new(state).size(12.0).color(t.muted)).truncate());
+                            let label = ui.add(egui::Label::new(RichText::new(state).size(12.0).color(t.muted)).truncate());
+                            if let Some(full) = full {
+                                label.on_hover_text(full);
+                            }
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             // Named for the app, so the tiles are not the same button to a screen reader.
@@ -233,7 +272,7 @@ impl LauncherUi {
                                     out.pictures = true;
                                     out.renamed = Some((from, win.name.clone()));
                                 }
-                                Err(error) => win.error = Some(error),
+                                Err(error) => fail(&mut win, error),
                             }
                         }
                         close = widgets::button(ui, tl!("Close"), Kind::Secondary, 90.0).clicked();
@@ -246,7 +285,7 @@ impl LauncherUi {
                                     out.listing = true;
                                     close = true;
                                 }
-                                Err(error) => win.error = Some(error),
+                                Err(error) => fail(&mut win, error),
                             }
                         }
                         close = widgets::button(ui, tl!("Cancel"), Kind::Secondary, 90.0).clicked() || close;
@@ -270,6 +309,10 @@ impl LauncherUi {
             for pinned in self.settings.locked_icons.values_mut().filter(|pinned| pinned.as_deref() == Some(from)) {
                 *pinned = Some(to.clone());
             }
+        }
+        if out.renamed.is_some() {
+            // The opening Edit button is named for the old name and is gone.
+            self.icon_packs_ui.return_focus = self.icon_packs_ui.new_button;
         }
         if out.listing {
             self.icon_packs_ui.forget();
@@ -306,6 +349,8 @@ impl LauncherUi {
         if delete {
             match host.delete_icon_pack(&name) {
                 Ok(()) => {
+                    // The Delete button is gone with its pack.
+                    self.icon_packs_ui.return_focus = self.icon_packs_ui.new_button;
                     self.icon_packs_ui.forget();
                     self.after_pack_change(ctx, host, Some(&name));
                 }
