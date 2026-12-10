@@ -513,12 +513,27 @@ pub(crate) fn flag_on_in(flags: &craft_flags::Flags) -> bool {
 ///
 /// An entry for the flag that could not be read, such as `AI-MCP = "false"`, counts as a no:
 /// the person named the flag, and using agents on a guess at what they meant is the wrong side
-/// to err on.
+/// to err on. The same holds for a `CRAFT_FLAGS` word such as `AI-MCP=nope`.
+///
+/// A flags file that does not parse at all is different: craft-flags reads nothing from it, so
+/// an `AI-MCP = false` inside it is not seen and agents that are already on stay in use. A
+/// damaged file cannot be told from one that never named the flag.
 fn turned_off_in(flags: &craft_flags::Flags) -> bool {
-    // shortcut: craft-flags reports an unreadable entry only as text that quotes its name, so
-    // the name is looked for in that text; use a typed report once craft-flags has one.
-    let unreadable = flags.problems.iter().any(|problem| problem.contains(&format!("`{}`", craft_flags::AI_MCP.id)));
+    let unreadable = flags.problems.iter().any(|problem| problem_names(problem, craft_flags::AI_MCP.id));
     unreadable || !flags.enabled(&craft_flags::Flag { default: true, ..craft_flags::AI_MCP })
+}
+
+/// Whether a craft-flags problem is about an entry for the flag `id`.
+///
+/// The text starts with the quoted file key (`` `AI-MCP` ``) or the quoted `CRAFT_FLAGS` word
+/// (`` `AI-MCP=nope` ``, `` `-AI-MCP=1` ``). The whole name is compared, so `AI-MCP-2` is another
+/// flag.
+// shortcut: craft-flags reports an unreadable entry only as text that quotes it, so the name is
+// read out of that text; use a typed report once craft-flags has one.
+fn problem_names(problem: &str, id: &str) -> bool {
+    let Some((word, _)) = problem.strip_prefix('`').and_then(|rest| rest.split_once('`')) else { return false };
+    let word = word.strip_prefix('-').unwrap_or(word);
+    word.split_once('=').map_or(word, |(name, _)| name) == id
 }
 
 /// Whether agents can be used, and turned on, here: the flag is on, or agents are already on in

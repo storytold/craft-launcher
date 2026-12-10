@@ -492,6 +492,11 @@ fn agents_already_on_are_not_used_when_the_flag_is_turned_off_by_name() {
     assert!(!available_in(&unreadable, Some(dir.path())), "an entry for the flag that cannot be read is a no");
     let other_unreadable = craft_flags::Flags::from_parts(Some("[flags]\nAI-MODELS = \"false\"\n"), None);
     assert!(available_in(&other_unreadable, Some(dir.path())), "another flag's unreadable entry changes nothing");
+
+    let env_unreadable = craft_flags::Flags::from_parts(None, Some("AI-MCP=nope"));
+    assert!(!available_in(&env_unreadable, Some(dir.path())), "a CRAFT_FLAGS word for the flag that cannot be read is a no");
+    let env_other_unreadable = craft_flags::Flags::from_parts(None, Some("AI-MODELS=nope,AI-MCP-2=nope"));
+    assert!(available_in(&env_other_unreadable, Some(dir.path())), "another flag's unreadable CRAFT_FLAGS word changes nothing");
 }
 
 /// Reading the state refreshes the app list for agents that are in use, and writes nothing while
