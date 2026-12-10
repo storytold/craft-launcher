@@ -12,6 +12,15 @@ use crate::widgets::{self, Kind};
 const ROW_H: f32 = 56.0;
 
 impl LauncherUi {
+    /// The picked pack and the packs the locks pin that the host confirms are gone. A lookup that
+    /// fails, or a pack the list does not show, confirms nothing: that pack and its pins stay.
+    fn missing_packs(&self, host: &dyn Host) -> Vec<String> {
+        let mut names: Vec<&String> = self.settings.active_icon_pack.iter().chain(self.settings.locked_icons.values().flatten()).collect();
+        names.sort();
+        names.dedup();
+        names.into_iter().filter(|name| host.icon_pack_exists(name) == Ok(false)).cloned().collect()
+    }
+
     /// Shown only where the host keeps packs.
     pub(crate) fn settings_icon_packs(&mut self, ui: &mut Ui, host: &mut dyn Host) {
         if !host.icon_packs_supported() {
@@ -110,14 +119,9 @@ impl LauncherUi {
         if refresh {
             // Packs placed by hand and changed pictures show: ask the host again for both.
             self.icon_packs_ui.forget();
-            // A pack folder removed by hand is no longer picked, as after a delete in the launcher.
-            let gone = self
-                .settings
-                .active_icon_pack
-                .as_ref()
-                .filter(|active| !self.icon_packs_ui.packs(host).iter().any(|pack| &pack.name == *active))
-                .cloned();
-            self.after_pack_change(&ctx, host, gone.as_deref());
+            // A pack folder removed by hand is no longer picked or pinned, as after a delete in the launcher.
+            let gone = self.missing_packs(host);
+            self.after_pack_change(&ctx, host, &gone.iter().map(String::as_str).collect::<Vec<_>>());
         }
         if new {
             self.icon_packs_ui.window = Some(PackWindow::create());

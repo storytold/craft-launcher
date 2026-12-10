@@ -8128,6 +8128,9 @@ struct PackLog {
     create_error: Option<String>,
     /// The apps whose icon the launcher asked for.
     loads: Vec<&'static str>,
+    /// Packs the folder holds that the listing leaves out (it is cut at a limit), and a lookup that fails.
+    unlisted: Vec<&'static str>,
+    exists_fails: bool,
 }
 
 struct PackKeeper(Rc<RefCell<PackLog>>);
@@ -8145,6 +8148,13 @@ impl Host for PackKeeper {
     }
     fn icon_packs(&self) -> Vec<artcraft_launcher_ui_egui::IconPackInfo> {
         self.0.borrow().packs.clone()
+    }
+    fn icon_pack_exists(&self, name: &str) -> Result<bool, String> {
+        let log = self.0.borrow();
+        if log.exists_fails {
+            return Err("the folder cannot be read".into());
+        }
+        Ok(log.packs.iter().any(|pack| pack.name == name) || log.unlisted.contains(&name))
     }
     fn create_icon_pack(&mut self, name: &str, pictures: &[(&'static str, std::path::PathBuf)]) -> Result<(), String> {
         let mut log = self.0.borrow_mut();
@@ -8249,6 +8259,49 @@ fn refresh_drops_the_pick_of_a_pack_removed_behind_the_ui() {
     h.get_by_label("Refresh · Icon packs").click();
     h.run_steps(4);
     assert!(h.query_by_label("Clear pack").is_none(), "the pick of a missing pack is dropped");
+}
+
+/// Refresh drops a pick or a pin only for a pack the host says is gone: not for one that the
+/// listing leaves out, and not when the lookup fails.
+#[test]
+fn refresh_keeps_a_pick_and_pins_the_host_cannot_call_gone() {
+    for exists_fails in [false, true] {
+        let log = Rc::new(RefCell::new(PackLog { unlisted: vec!["Neon"], exists_fails, ..Default::default() }));
+        let mut h = pack_keeper_harness(&log);
+        {
+            let settings = &mut h.state_mut().as_mut().unwrap().settings;
+            settings.active_icon_pack = Some("Neon".into());
+            settings.locked_icons.insert("photocraft".into(), Some("Neon".into()));
+        }
+        h.run_steps(2);
+        h.get_by_label("Refresh · Icon packs").scroll_to_me();
+        h.run_steps(10);
+        h.get_by_label("Refresh · Icon packs").click();
+        h.run_steps(4);
+        let settings = &h.state().as_ref().unwrap().settings;
+        assert_eq!(settings.active_icon_pack.as_deref(), Some("Neon"), "exists_fails: {exists_fails}");
+        assert_eq!(settings.locked_icons.get("photocraft"), Some(&Some("Neon".to_owned())), "exists_fails: {exists_fails}");
+    }
+}
+
+/// A pin to a pack removed by hand is cleared by Refresh, so a new pack of that name is not followed.
+#[test]
+fn refresh_clears_a_pin_to_a_pack_removed_behind_the_ui() {
+    let log = Rc::new(RefCell::new(PackLog { packs: vec![neon()], ..Default::default() }));
+    let mut h = pack_keeper_harness(&log);
+    {
+        let settings = &mut h.state_mut().as_mut().unwrap().settings;
+        settings.locked_icons.insert("photocraft".into(), Some("Mono".into()));
+        settings.locked_icons.insert("other".into(), Some("Neon".into()));
+    }
+    h.run_steps(2);
+    h.get_by_label("Refresh · Icon packs").scroll_to_me();
+    h.run_steps(10);
+    h.get_by_label("Refresh · Icon packs").click();
+    h.run_steps(4);
+    let settings = &h.state().as_ref().unwrap().settings;
+    assert_eq!(settings.locked_icons.get("photocraft"), Some(&None), "the pin to the missing pack is cleared");
+    assert_eq!(settings.locked_icons.get("other"), Some(&Some("Neon".to_owned())), "a pin to a pack that is there stays");
 }
 
 /// The list is asked again each time Settings opens.

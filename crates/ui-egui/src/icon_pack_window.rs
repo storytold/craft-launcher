@@ -327,7 +327,7 @@ impl LauncherUi {
             self.icon_packs_ui.forget();
         }
         if out.pictures {
-            self.after_pack_change(ctx, host, None);
+            self.after_pack_change(ctx, host, &[]);
         }
         if !close {
             self.icon_packs_ui.window = Some(win);
@@ -361,7 +361,7 @@ impl LauncherUi {
                     // The Delete button is gone with its pack.
                     self.icon_packs_ui.return_focus = self.icon_packs_ui.new_button;
                     self.icon_packs_ui.forget();
-                    self.after_pack_change(ctx, host, Some(&name));
+                    self.after_pack_change(ctx, host, &[&name]);
                 }
                 Err(error) => self.toast_from_ui(format!("{name}: {error}"), true),
             }

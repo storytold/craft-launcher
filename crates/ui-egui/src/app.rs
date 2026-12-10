@@ -95,6 +95,12 @@ pub trait Host {
     fn icon_packs(&self) -> Vec<crate::IconPackInfo> {
         Vec::new()
     }
+    /// Whether pack `name` is there, asked of the folder itself, not of the listing (which is cut
+    /// at a limit). `Ok(false)` only when the host has confirmed it is gone; an error is no answer,
+    /// and nothing is dropped on one.
+    fn icon_pack_exists(&self, _name: &str) -> Result<bool, String> {
+        Ok(true)
+    }
     fn create_icon_pack(&mut self, _name: &str, _pictures: &[(&'static str, std::path::PathBuf)]) -> Result<(), String> {
         Err("not supported here".into())
     }
@@ -2827,6 +2833,9 @@ mod tests {
                 .filter(|name| store.packs.get(*name).is_some_and(|apps| apps.contains(app.id)))
                 .map(|name| (image(), crate::IconSource::Pack(name.to_owned()))))
         }
+        fn icon_pack_exists(&self, name: &str) -> Result<bool, String> {
+            Ok(self.0.borrow().packs.contains_key(name))
+        }
         fn reset_app_icon(&mut self, app: &artcraft_launcher_core::CraftApp) -> Result<(), String> {
             let mut store = self.0.borrow_mut();
             if store.fail_reset == Some(app.id) {
@@ -2891,6 +2900,16 @@ mod tests {
     }
 
     #[test]
+    fn a_pick_of_a_pack_that_is_gone_resets_nothing() {
+        let (mut launcher, ctx, store, mut host, [free, _]) = icon_launcher();
+        store.borrow_mut().packs.remove("Neon");
+        launcher.use_icon_pack(&ctx, &mut host, Some("Neon"));
+        assert!(store.borrow().resets.is_empty(), "no own picture is deleted for a pack that is not there");
+        assert_eq!(launcher.icon_sources.get(free), Some(&crate::IconSource::Own));
+        assert!(launcher.settings.active_icon_pack.is_none());
+    }
+
+    #[test]
     fn a_pick_leaves_an_app_locked_to_a_pack_on_that_pack() {
         let (mut launcher, ctx, store, mut host, [_, pinned]) = icon_launcher();
         store.borrow_mut().packs.insert("Mono".into(), [pinned].into_iter().collect());
@@ -2945,7 +2964,7 @@ mod tests {
         launcher.use_icon_pack(&ctx, &mut host, Some("Neon"));
         assert!(launcher.icon_sources.contains_key(locked) && launcher.icon_sources.contains_key(free));
         store.borrow_mut().packs.remove("Neon");
-        launcher.after_pack_change(&ctx, &mut host, Some("Neon"));
+        launcher.after_pack_change(&ctx, &mut host, &["Neon"]);
         assert!(launcher.settings.active_icon_pack.is_none(), "a deleted pack is no longer picked");
         for id in [free, locked] {
             assert!(!launcher.icon_sources.contains_key(id) && crate::icons::custom(&ctx, id).is_none(), "{id} falls to the default icon");
@@ -2953,7 +2972,7 @@ mod tests {
         assert_eq!(launcher.settings.locked_icons.get(locked), Some(&None), "the pin to the deleted name is cleared");
         // A new pack of the same name is not picked up by the old lock.
         store.borrow_mut().packs.insert("Neon".into(), [free, locked].into_iter().collect());
-        launcher.after_pack_change(&ctx, &mut host, None);
+        launcher.after_pack_change(&ctx, &mut host, &[]);
         assert!(!launcher.icon_sources.contains_key(locked), "the old lock does not follow the new pack");
     }
 }

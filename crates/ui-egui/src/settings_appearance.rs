@@ -198,7 +198,13 @@ impl LauncherUi {
     /// Makes `name` the active icon pack (`None`: no pack, the apps keep their own pictures). Apps
     /// that are not locked lose their own picture to the pack; one whose reset fails keeps it.
     pub(crate) fn use_icon_pack(&mut self, ctx: &egui::Context, host: &mut dyn Host, name: Option<&str>) {
-        if name.is_some() {
+        if let Some(name) = name {
+            // The list may be old: a pack removed by hand must be found before any picture goes.
+            match host.icon_pack_exists(name) {
+                Ok(true) => {}
+                Ok(false) => return self.icon_packs_ui.forget(),
+                Err(error) => return self.toast_from_ui(format!("{name}: {error}"), true),
+            }
             let apps: Vec<_> = self
                 .entries
                 .iter()
@@ -213,14 +219,14 @@ impl LauncherUi {
         self.reload_app_icons(ctx, host, None);
     }
 
-    /// After a pack was edited or deleted (`deleted` is its name then): a deleted active pack is no
-    /// longer picked, and every app shows what the host now resolves for it.
-    pub(crate) fn after_pack_change(&mut self, ctx: &egui::Context, host: &mut dyn Host, deleted: Option<&str>) {
-        if deleted.is_some() && self.settings.active_icon_pack.as_deref() == deleted {
+    /// After a pack was edited or deleted (`deleted` names the packs that are gone): a deleted
+    /// active pack is no longer picked, and every app shows what the host now resolves for it.
+    pub(crate) fn after_pack_change(&mut self, ctx: &egui::Context, host: &mut dyn Host, deleted: &[&str]) {
+        if self.settings.active_icon_pack.as_deref().is_some_and(|active| deleted.contains(&active)) {
             self.settings.active_icon_pack = None;
         }
-        // A lock pinned to the deleted name must not pick up a new pack of the same name.
-        for pin in self.settings.locked_icons.values_mut().filter(|pin| deleted.is_some() && pin.as_deref() == deleted) {
+        // A lock pinned to a deleted name must not pick up a new pack of the same name.
+        for pin in self.settings.locked_icons.values_mut().filter(|pin| pin.as_deref().is_some_and(|name| deleted.contains(&name))) {
             *pin = None;
         }
         self.reload_app_icons(ctx, host, None);

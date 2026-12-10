@@ -902,6 +902,9 @@ impl Host for DesktopHost {
     fn icon_packs(&self) -> Vec<artcraft_launcher_ui_egui::IconPackInfo> {
         custom_icons::pack_root().map(|root| icon_packs::list(&root)).unwrap_or_default()
     }
+    fn icon_pack_exists(&self, name: &str) -> Result<bool, String> {
+        icon_packs::exists(&custom_icons::pack_root()?, name)
+    }
     fn create_icon_pack(&mut self, name: &str, pictures: &[(&'static str, PathBuf)]) -> Result<(), String> {
         icon_packs::create(&custom_icons::pack_root()?, name, pictures)
     }

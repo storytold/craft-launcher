@@ -247,6 +247,25 @@ pub fn remove_picture(root: &Path, pack: &str, app_id: &str) -> Result<(), Strin
     }
 }
 
+/// Whether pack `pack` is there. `Ok(false)` only when the folder is confirmed missing; a lookup
+/// that fails is an error, which is no answer.
+pub fn exists(root: &Path, pack: &str) -> Result<bool, String> {
+    if check_name(pack).is_err() {
+        return Ok(false);
+    }
+    match fs::symlink_metadata(root) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e.to_string()),
+        Ok(m) if !m.is_dir() || is_link(&m) => return Err("The icon packs folder is not a folder".into()),
+        Ok(_) => {}
+    }
+    match fs::symlink_metadata(root.join(pack)) {
+        Ok(m) => Ok(m.is_dir() && !is_link(&m)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 /// Deletes a pack folder. A pack that is not there is fine; a link is refused.
 pub fn delete(root: &Path, pack: &str) -> Result<(), String> {
     check_name(pack)?;
@@ -533,6 +552,25 @@ pub(crate) mod tests {
         let packs = list(root.path());
         assert_eq!(packs.len(), 1);
         assert!(packs[0].apps.is_empty());
+    }
+
+    #[test]
+    fn exists_looks_the_pack_up_without_the_list_and_its_cap() {
+        let root = tempfile::tempdir().unwrap();
+        let (a, _) = two_ids();
+        // 33 folders sort before "zz": the list shows 32, and "zz" is not among them.
+        for i in 0..MAX_PACKS + 1 {
+            fs::create_dir(root.path().join(format!("p{i:02}"))).unwrap();
+        }
+        pack_with(root.path(), "zz", &[a]);
+        assert!(list(root.path()).iter().all(|pack| pack.name != "zz"));
+        assert_eq!(exists(root.path(), "zz"), Ok(true));
+        assert_eq!(exists(root.path(), "Gone"), Ok(false));
+        assert_eq!(exists(root.path(), "../zz"), Ok(false));
+        assert_eq!(exists(&root.path().join("no-such-folder"), "zz"), Ok(false), "no packs folder: confirmed missing");
+        write(root.path(), "file", b"x");
+        assert_eq!(exists(root.path(), "file"), Ok(false), "a file is no pack");
+        assert!(exists(&root.path().join("file"), "zz").is_err(), "a packs folder that is a file answers nothing");
     }
 
     #[test]
