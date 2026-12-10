@@ -42,7 +42,8 @@ fn snippet_plate(ui: &mut Ui, text: &str) {
 
 impl LauncherUi {
     pub(crate) fn settings_agents(&mut self, ui: &mut Ui) {
-        // Behind the `AI-MCP` feature flag, set in `ArtCraft/flags.toml` or `CRAFT_FLAGS` only.
+        // Shown while agents can be used here, or something of theirs is left to take away
+        // (`McpAgents::offered`). `AI-MCP` is set in `ArtCraft/flags.toml` or `CRAFT_FLAGS` only.
         if !self.caps.manage_apps || !self.mcp_agents.offered() {
             return;
         }
@@ -200,6 +201,11 @@ impl LauncherUi {
 
     /// The card beside AI agents: the configuration Copy JSON copies.
     pub(crate) fn settings_agents_card(&mut self, ui: &mut Ui) {
+        // While agents cannot be used here the page only takes things away: there is no
+        // configuration to preview, and the gateway is not the reason.
+        if !self.mcp_agents.flag_on {
+            return;
+        }
         context_card(ui, tl!("MCP config preview"), 0.0, |ui| {
             if let Some(gateway) = self.mcp_agents.gateway.as_deref() {
                 let snippet = mcp_config(McpConfigFormat::Json, gateway);

@@ -487,4 +487,33 @@ fn agents_already_on_are_not_used_when_the_flag_is_turned_off_by_name() {
     let env_over_file = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = true\n"), Some("-AI-MCP"));
     assert!(!available_in(&env_over_file, Some(dir.path())), "CRAFT_FLAGS wins over the file");
     assert!(enabled(dir.path()), "the app list is left for Settings to show and remove");
+
+    let unreadable = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = \"false\"\n"), None);
+    assert!(!available_in(&unreadable, Some(dir.path())), "an entry for the flag that cannot be read is a no");
+    let other_unreadable = craft_flags::Flags::from_parts(Some("[flags]\nAI-MODELS = \"false\"\n"), None);
+    assert!(available_in(&other_unreadable, Some(dir.path())), "another flag's unreadable entry changes nothing");
+}
+
+/// Reading the state refreshes the app list for agents that are in use, and writes nothing while
+/// the flag is turned off by name: the list is shown as on, so it can be turned off.
+#[test]
+fn reading_the_state_writes_no_app_list_while_the_flag_is_turned_off_by_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let cli = dir.path().join("photocraft-cli.exe");
+    std::fs::write(&cli, []).unwrap();
+    let found: Vec<_> = native_entry(app("photocraft"), cli.to_str().unwrap()).into_iter().collect();
+    assert_eq!(found.len(), 1);
+    let list = dir.path().join("mcp");
+    write_apps(&list, &[]).unwrap();
+    let listed = || read(&list.join(APPS_FILE))["apps"].as_array().map_or(0, Vec::len);
+
+    let off = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = false\n"), None);
+    let state = state_in(&off, Some(list.clone()), &found);
+    assert!(state.enabled && !state.flag_on && state.gateway.is_none());
+    assert_eq!(listed(), 0, "the list is not refreshed");
+
+    let unnamed = craft_flags::Flags::from_parts(None, None);
+    let state = state_in(&unnamed, Some(list.clone()), &found);
+    assert!(state.enabled && state.flag_on);
+    assert_eq!(listed(), 1, "the list follows the installed apps");
 }

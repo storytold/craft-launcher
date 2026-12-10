@@ -57,6 +57,8 @@ struct Fake {
     asked: Vec<String>,
     downloads: std::collections::BTreeMap<String, (artcraft_launcher_core::PackageKind, u64)>,
     clock: Rc<Cell<i64>>,
+    /// The agents state last handed to the UI.
+    mcp: Option<artcraft_launcher_core::protocol::McpAgents>,
 }
 
 impl Backend for Fake {
@@ -64,15 +66,22 @@ impl Backend for Fake {
         if let Command::FetchScreenshots { app } = &command {
             self.asked.push(app.clone());
         }
-        // As the backend answers without the `AI-MCP` flag: agents are off and, unless the test
-        // set `MCP_OFF` to say otherwise, nothing is left.
+        // As the backend answers: agents are off, every entry is removed, and the flag is as it
+        // was. A test sets `MCP_OFF` for another answer, such as the flag off or an entry left.
         if let Command::McpSetAgents { enabled: false } = &command {
-            self.events.push(Event::Mcp { agents: MCP_OFF.with(|off| off.borrow().clone()).unwrap_or_default() });
+            let mut agents = self.mcp.clone().unwrap_or_default();
+            agents.enabled = false;
+            agents.gateway = None;
+            agents.clients.iter_mut().for_each(|client| client.added = false);
+            self.events.push(Event::Mcp { agents: MCP_OFF.with(|off| off.borrow().clone()).unwrap_or(agents) });
         }
         self.sent.borrow_mut().push(command);
     }
     fn poll(&mut self) -> Vec<Event> {
         for event in &self.events {
+            if let Event::Mcp { agents } = event {
+                self.mcp = Some(agents.clone());
+            }
             if let Event::Latest { app, latest: LatestRelease::Found(release), .. } = event
                 && let Some(def) = artcraft_launcher_core::CraftApp::by_id(app)
             {
@@ -281,7 +290,8 @@ fn harness_with_discord(discord_url: Option<&'static str>) -> (Harness<'static, 
 }
 
 thread_local! {
-    /// What this test's backend reports after agents are turned off; `None` is "nothing is left".
+    /// What this test's backend reports after agents are turned off, when it is not the usual
+    /// answer (off, nothing left, the flag as it was).
     static MCP_OFF: RefCell<Option<artcraft_launcher_core::protocol::McpAgents>> = const { RefCell::new(None) };
 }
 
@@ -324,7 +334,8 @@ fn harness_full(
     artcraft_launcher_ui_egui::i18n::set_test_lang(artcraft_launcher_ui_egui::i18n::Lang::EN);
     let sent = Rc::new(RefCell::new(Vec::new()));
     let sent2 = sent.clone();
-    let fake = Fake { events, sent: sent2, manage, pictures, asked: Vec::new(), downloads: Default::default(), clock: Rc::new(Cell::new(NOW)) };
+    let fake =
+        Fake { events, sent: sent2, manage, pictures, asked: Vec::new(), downloads: Default::default(), clock: Rc::new(Cell::new(NOW)), mcp: None };
     let mut backend: Option<Box<dyn Backend>> = Some(match platform {
         Some(platform) => Box::new(PlatformFake { inner: fake, platform }),
         None => Box::new(fake),
@@ -396,6 +407,7 @@ fn folder_harness(picked: Rc<RefCell<Option<String>>>) -> (Harness<'static, Opti
         asked: vec![],
         downloads: Default::default(),
         clock: Rc::new(Cell::new(NOW)),
+        mcp: None,
     });
     let mut host = Picker(picked);
     let harness = test_harness_builder(egui::Theme::Dark).with_size(egui::vec2(1180.0, 900.0)).build_ui_state(
@@ -1450,6 +1462,7 @@ fn the_install_folder_fields_default_to_the_hosts_answer() {
         pictures: Rc::default(),
         asked: vec![],
         clock: Rc::new(Cell::new(NOW)),
+        mcp: None,
     });
     let picked = Rc::new(RefCell::new(None));
     let initial = Rc::new(RefCell::new(None));
@@ -1535,6 +1548,7 @@ fn windows_package_harness(
         pictures: Rc::default(),
         asked: vec![],
         clock: Rc::new(Cell::new(NOW)),
+        mcp: None,
     };
     let mut backend: Option<Box<dyn Backend>> = Some(Box::new(PlatformFake { inner: fake, platform: Platform { os: Os::Windows, arch: Arch::X64 } }));
     let initial = Rc::new(RefCell::new(None));
@@ -2223,6 +2237,7 @@ fn a_job_finished_while_hidden_shows_one_fresh_toast_on_the_next_frame() {
         pictures: Rc::default(),
         asked: Vec::new(),
         clock: Rc::new(Cell::new(NOW)),
+        mcp: None,
     };
     // Build the harness with no launcher first: its construction pass runs at time 0, before a test
     // can set `RawInput::time`, and would otherwise consume the hidden message.
@@ -2309,6 +2324,7 @@ fn keeps_working_with_no_window_then_draws_in_a_new_one() {
         asked: Vec::new(),
         downloads: Default::default(),
         clock: Rc::new(Cell::new(NOW)),
+        mcp: None,
     };
     let windowless = egui::Context::default();
     let mut ui = LauncherUi::new(&windowless, Box::new(backend), Settings { notify: false, ..Settings::default() });
@@ -3529,6 +3545,7 @@ fn looks_again_at_installed_apps_every_few_minutes_not_every_frame() {
         asked: Vec::new(),
         downloads: Default::default(),
         clock: clock.clone(),
+        mcp: None,
     });
     let mut h = test_harness_builder(egui::Theme::Dark).with_size(egui::vec2(1180.0, 1200.0)).build_ui_state(
         move |ui, state: &mut Option<LauncherUi>| {
@@ -3603,6 +3620,7 @@ fn the_launcher_updates_itself_and_quits_to_restart() {
             asked: Vec::new(),
             downloads: Default::default(),
             clock: Rc::new(Cell::new(NOW)),
+            mcp: None,
         },
         later: shared_events.clone(),
     });
@@ -3707,6 +3725,7 @@ fn feed_announcements_and_alerts_show_until_dismissed() {
         asked: Vec::new(),
         downloads: Default::default(),
         clock: Rc::new(Cell::new(NOW)),
+        mcp: None,
     });
     let mut h = test_harness_builder(egui::Theme::Dark).with_size(egui::vec2(1180.0, 1200.0)).build_ui_state(
         move |ui, state: &mut Option<LauncherUi>| {
@@ -3779,6 +3798,7 @@ fn automatic_updates_queue_installs_for_outdated_apps_and_launcher() {
         asked: Vec::new(),
         downloads: Default::default(),
         clock: Rc::new(Cell::new(NOW)),
+        mcp: None,
     });
     let mut h = test_harness_builder(egui::Theme::Dark).with_size(egui::vec2(1180.0, 1200.0)).build_ui_state(
         move |ui, state: &mut Option<LauncherUi>| {
@@ -3815,6 +3835,7 @@ fn automatic_updates_skip_a_release_without_a_download_here() {
         asked: Vec::new(),
         downloads: Default::default(),
         clock: Rc::new(Cell::new(NOW)),
+        mcp: None,
     });
     let mut h = test_harness_builder(egui::Theme::Dark).with_size(egui::vec2(1180.0, 1200.0)).build_ui_state(
         move |ui, state: &mut Option<LauncherUi>| {
@@ -3886,6 +3907,7 @@ fn a_freebsd_system_binary_is_not_offered_an_update_it_would_refuse() {
         asked: Vec::new(),
         downloads: Default::default(),
         clock: Rc::new(Cell::new(NOW)),
+        mcp: None,
     };
     let mut backend = Some(PlatformFake { inner: fake, platform: Platform { os: Os::FreeBsd, arch: Arch::X64 } });
     let host_notices = notices.clone();
@@ -3935,6 +3957,7 @@ fn automatic_updates_are_disabled_by_default() {
         asked: Vec::new(),
         downloads: Default::default(),
         clock: Rc::new(Cell::new(NOW)),
+        mcp: None,
     });
     let mut h = test_harness_builder(egui::Theme::Dark).with_size(egui::vec2(1180.0, 1200.0)).build_ui_state(
         move |ui, state: &mut Option<LauncherUi>| {
@@ -3971,6 +3994,7 @@ fn the_footer_names_the_services_behind_what_is_on_screen() {
             asked: Vec::new(),
             downloads: Default::default(),
             clock: Rc::new(Cell::new(NOW)),
+            mcp: None,
         });
         let mut h = test_harness_builder(egui::Theme::Dark).with_size(egui::vec2(1180.0, 1200.0)).build_ui_state(
             move |ui, state: &mut Option<LauncherUi>| {
@@ -4031,6 +4055,7 @@ fn custom_title_bar_has_window_buttons() {
         asked: Vec::new(),
         downloads: Default::default(),
         clock: Rc::new(Cell::new(NOW)),
+        mcp: None,
     });
     let mut h = test_harness_builder(egui::Theme::Dark).with_size(egui::vec2(1180.0, 1200.0)).build_ui_state(
         move |ui, state: &mut Option<LauncherUi>| {
@@ -4261,6 +4286,7 @@ fn a_press_on_the_window_edge_only_resizes() {
         pictures: Rc::default(),
         asked: Vec::new(),
         clock: Rc::new(Cell::new(NOW)),
+        mcp: None,
     });
     let mut h = test_harness_builder(egui::Theme::Dark).with_size(egui::vec2(1180.0, 1200.0)).build_ui_state(
         move |ui, state: &mut Option<LauncherUi>| {
@@ -5208,6 +5234,7 @@ fn the_rate_limit_notice_never_runs_under_the_footer_links() {
             asked: Vec::new(),
             downloads: Default::default(),
             clock: Rc::new(Cell::new(NOW)),
+            mcp: None,
         });
         let mut h = test_harness_builder(egui::Theme::Dark).with_size(egui::vec2(width, 900.0)).build_ui_state(
             move |ui, state: &mut Option<LauncherUi>| {
@@ -5308,6 +5335,7 @@ fn saved_filters_are_migrated_on_ui_construction() {
             asked: Vec::new(),
             downloads: Default::default(),
             clock: Rc::new(Cell::new(NOW)),
+            mcp: None,
         };
         let ui = LauncherUi::new(&egui::Context::default(), Box::new(backend), settings);
         assert_eq!(ui.settings.filter, expected, "{saved}");
@@ -5417,6 +5445,7 @@ fn short_window(reduce: Rc<Cell<bool>>) -> Harness<'static, Option<LauncherUi>> 
         asked: Vec::new(),
         downloads: Default::default(),
         clock: Rc::new(Cell::new(NOW)),
+        mcp: None,
     });
     let mut host = OsMotion(reduce);
     let mut h =
@@ -5664,6 +5693,7 @@ fn download_size_preview_uses_the_managed_plan_or_manual_platform_formats() {
                 asked: Vec::new(),
                 downloads: Default::default(),
                 clock: Rc::new(Cell::new(NOW)),
+                mcp: None,
             },
             has_plan.then_some((PackageKind::Msi, installer_size)),
         ));
@@ -6393,6 +6423,8 @@ fn ai_agents_off_still_lists_a_client_whose_entry_was_left() {
 fn turning_agents_off_without_the_flag_moves_focus_to_the_category_shown_instead() {
     use artcraft_launcher_core::protocol::McpAgents;
     let mut evs = events();
+    // Agents were on without the flag: once they are off, the backend no longer offers them.
+    MCP_OFF.with(|off| *off.borrow_mut() = Some(McpAgents::default()));
     evs.push(Event::Mcp { agents: McpAgents { flag_on: true, gateway_found: true, enabled: true, ..Default::default() } });
     let (mut h, _sent) = harness_with(evs, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
     h.run_steps(6);
@@ -6453,6 +6485,21 @@ fn ai_agents_on_with_the_flag_turned_off_can_only_be_taken_away() {
     let sent = sent.borrow();
     assert!(sent.iter().any(|c| matches!(c, Command::McpSetClient { client: McpClient::Cursor, added: false })));
     assert!(sent.iter().any(|c| matches!(c, Command::McpSetAgents { enabled: false })));
+}
+
+/// With the flag on, turning agents off keeps the page and its switch, to turn them on again.
+#[test]
+fn turning_agents_off_with_the_flag_on_keeps_the_page() {
+    use artcraft_launcher_core::protocol::McpAgents;
+    let mut evs = events();
+    evs.push(Event::Mcp { agents: McpAgents { flag_on: true, gateway_found: true, enabled: true, ..Default::default() } });
+    let (mut h, _sent) = harness_with(evs, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+    h.run_steps(6);
+    open_settings_category(&mut h, "MCP connections");
+    h.get_by_label("Allow MCP connections to Craft apps").click();
+    h.run_steps(4);
+    h.get_by_label("Allow MCP connections to Craft apps");
+    assert!(h.query_by_label("MCP clients").is_none(), "agents are off");
 }
 
 /// Adding Claude Desktop says why it must restart and offers to do it; the button sends the
@@ -7121,7 +7168,7 @@ fn extension_host_tiles_work_without_an_editorial_feature() {
 }
 
 #[test]
-fn feature_flags_default_off_and_ai_agents_visible_on_stable() {
+fn feature_flags_default_off_hide_their_pages_on_stable() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1280.0, 820.0));
     h.run_steps(6);

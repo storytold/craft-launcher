@@ -442,8 +442,12 @@ fn lock() -> MutexGuard<'static, ()> {
 /// first, so an app installed (or a gateway updated) since then is used too; a failed refresh
 /// keeps the previous ones.
 pub fn state(services: &[AppEntry]) -> McpAgents {
-    let dir = mcp_dir();
-    let flag_on = available(dir.as_deref());
+    state_in(&craft_flags::load(), mcp_dir(), services)
+}
+
+/// [`state`] for the given flags and app list folder.
+fn state_in(flags: &craft_flags::Flags, dir: Option<PathBuf>, services: &[AppEntry]) -> McpAgents {
+    let flag_on = available_in(flags, dir.as_deref());
     let (on, access) = {
         let _guard = lock();
         // Read under the lock: a choice `set_access` is saving must not be written over here
@@ -499,20 +503,22 @@ pub fn state(services: &[AppEntry]) -> McpAgents {
 /// agents" message names a setting that a person without the flag cannot see.
 const LAUNCHER_AI_MCP: craft_flags::Flag = craft_flags::Flag { default: false, ..craft_flags::AI_MCP };
 
-/// Evaluate [`flag_on`] against an already-loaded [`craft_flags::Flags`].
+/// Whether the `AI-MCP` flag is on in the launcher: off unless turned on in
+/// `ArtCraft/flags.toml` or `CRAFT_FLAGS`.
 pub(crate) fn flag_on_in(flags: &craft_flags::Flags) -> bool {
     flags.enabled(&LAUNCHER_AI_MCP)
 }
 
-/// Whether AI agents are enabled in the launcher (`AI-MCP` is off unless turned on in
-/// `ArtCraft/flags.toml` or `CRAFT_FLAGS`).
-pub fn flag_on() -> bool {
-    flag_on_in(&craft_flags::load())
-}
-
 /// Whether the file or `CRAFT_FLAGS` turns `AI-MCP` off by name, as opposed to not naming it.
+///
+/// An entry for the flag that could not be read, such as `AI-MCP = "false"`, counts as a no:
+/// the person named the flag, and using agents on a guess at what they meant is the wrong side
+/// to err on.
 fn turned_off_in(flags: &craft_flags::Flags) -> bool {
-    !flags.enabled(&craft_flags::Flag { default: true, ..craft_flags::AI_MCP })
+    // shortcut: craft-flags reports an unreadable entry only as text that quotes its name, so
+    // the name is looked for in that text; use a typed report once craft-flags has one.
+    let unreadable = flags.problems.iter().any(|problem| problem.contains(&format!("`{}`", craft_flags::AI_MCP.id)));
+    unreadable || !flags.enabled(&craft_flags::Flag { default: true, ..craft_flags::AI_MCP })
 }
 
 /// Whether agents can be used, and turned on, here: the flag is on, or agents are already on in
