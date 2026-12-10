@@ -8131,6 +8131,9 @@ struct PackLog {
     /// Packs the folder holds that the listing leaves out (it is cut at a limit), and a lookup that fails.
     unlisted: Vec<&'static str>,
     exists_fails: bool,
+    /// Scans that wait for the test to answer them, instead of answering at once.
+    hold_scans: bool,
+    pending_scans: Vec<std::sync::mpsc::Sender<Vec<artcraft_launcher_ui_egui::IconPackInfo>>>,
 }
 
 struct PackKeeper(Rc<RefCell<PackLog>>);
@@ -8148,6 +8151,16 @@ impl Host for PackKeeper {
     }
     fn icon_packs(&self) -> Vec<artcraft_launcher_ui_egui::IconPackInfo> {
         self.0.borrow().packs.clone()
+    }
+    fn scan_icon_packs(&self) -> std::sync::mpsc::Receiver<Vec<artcraft_launcher_ui_egui::IconPackInfo>> {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let mut log = self.0.borrow_mut();
+        if log.hold_scans {
+            log.pending_scans.push(sender);
+        } else {
+            let _ = sender.send(log.packs.clone());
+        }
+        receiver
     }
     fn icon_pack_exists(&self, name: &str) -> Result<bool, String> {
         let log = self.0.borrow();
@@ -8259,6 +8272,29 @@ fn refresh_drops_the_pick_of_a_pack_removed_behind_the_ui() {
     h.get_by_label("Refresh · Icon packs").click();
     h.run_steps(4);
     assert!(h.query_by_label("Clear pack").is_none(), "the pick of a missing pack is dropped");
+}
+
+/// The pack list is read beside the window: Settings draws while a scan runs, and the last list
+/// stays on show until the next scan is done.
+#[test]
+fn the_pack_list_is_scanned_beside_the_window_and_the_old_list_stays_until_the_new_one_is_done() {
+    let log = Rc::new(RefCell::new(PackLog { hold_scans: true, ..Default::default() }));
+    let mut h = pack_keeper_harness(&log);
+    assert!(h.query_by_label("New pack").is_some(), "the page is drawn while the first scan runs");
+    assert!(h.query_by_label("No icon packs yet").is_none(), "nothing says there are no packs before the scan is done");
+    assert_eq!(log.borrow().pending_scans.len(), 1);
+    log.borrow().pending_scans[0].send(vec![neon()]).unwrap();
+    h.run_steps(3);
+    assert!(h.query_by_label("Edit · Neon").is_some(), "the list shows when the scan is done");
+    h.get_by_label("Refresh · Icon packs").scroll_to_me();
+    h.run_steps(10);
+    h.get_by_label("Refresh · Icon packs").click();
+    h.run_steps(4);
+    assert_eq!(log.borrow().pending_scans.len(), 2, "Refresh scans again");
+    assert!(h.query_by_label("Edit · Neon").is_some(), "the old list stays while the new scan runs");
+    log.borrow().pending_scans[1].send(vec![]).unwrap();
+    h.run_steps(3);
+    assert!(h.query_by_label("Edit · Neon").is_none() && h.query_by_label("No icon packs yet").is_some());
 }
 
 /// Refresh drops a pick or a pin only for a pack the host says is gone: not for one that the

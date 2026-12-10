@@ -899,8 +899,15 @@ impl Host for DesktopHost {
     fn icon_packs_supported(&self) -> bool {
         true
     }
-    fn icon_packs(&self) -> Vec<artcraft_launcher_ui_egui::IconPackInfo> {
-        custom_icons::pack_root().map(|root| icon_packs::list(&root)).unwrap_or_default()
+    fn scan_icon_packs(&self) -> std::sync::mpsc::Receiver<Vec<artcraft_launcher_ui_egui::IconPackInfo>> {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        // A thread that cannot start drops the sender: the window then shows no list, not a stuck one.
+        if let Ok(root) = custom_icons::pack_root() {
+            let _ = std::thread::Builder::new().name("icon-pack-scan".into()).spawn(move || {
+                let _ = sender.send(icon_packs::list(&root));
+            });
+        }
+        receiver
     }
     fn icon_pack_exists(&self, name: &str) -> Result<bool, String> {
         icon_packs::exists(&custom_icons::pack_root()?, name)

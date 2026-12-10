@@ -101,6 +101,14 @@ pub trait Host {
     fn icon_pack_exists(&self, _name: &str) -> Result<bool, String> {
         Ok(true)
     }
+    /// Lists the packs where the work can run beside the window: the list comes on the receiver.
+    /// Listing reads every picture of every pack, which a window must not wait for. A host with
+    /// no thread of its own answers at once.
+    fn scan_icon_packs(&self) -> std::sync::mpsc::Receiver<Vec<crate::IconPackInfo>> {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let _ = sender.send(self.icon_packs());
+        receiver
+    }
     fn create_icon_pack(&mut self, _name: &str, _pictures: &[(&'static str, std::path::PathBuf)]) -> Result<(), String> {
         Err("not supported here".into())
     }

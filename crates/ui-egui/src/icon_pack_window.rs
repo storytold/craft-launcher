@@ -24,8 +24,12 @@ pub(crate) struct IconPackUi {
     pub(crate) window: Option<PackWindow>,
     /// The pack a Delete prompt asks about.
     pub(crate) confirm_delete: Option<String>,
-    /// The host's list, asked again only after a change: listing reads every picture.
+    /// The host's last list. It stays on show while the next scan runs.
     listed: Option<Vec<IconPackInfo>>,
+    /// The scan that runs now, on the host's side.
+    scan: Option<std::sync::mpsc::Receiver<Vec<IconPackInfo>>>,
+    /// The list is old: scan again, once the scan that runs now is done.
+    stale: bool,
     /// Settings was open in the last frame.
     settings_was_open: bool,
     /// The New pack button, drawn by Settings each frame.
@@ -35,8 +39,33 @@ pub(crate) struct IconPackUi {
 }
 
 impl IconPackUi {
-    pub(crate) fn packs(&mut self, host: &dyn Host) -> &[IconPackInfo] {
-        self.listed.get_or_insert_with(|| host.icon_packs())
+    /// The packs of the last scan, or `None` before the first one is done. A change makes the list
+    /// old, and a new scan starts; the old list shows until it is done.
+    pub(crate) fn packs(&mut self, host: &dyn Host, ctx: &egui::Context) -> Option<&[IconPackInfo]> {
+        self.poll(ctx);
+        if self.scan.is_none() && (self.stale || self.listed.is_none()) {
+            self.stale = false;
+            self.scan = Some(host.scan_icon_packs());
+            self.poll(ctx);
+        }
+        self.listed.as_deref()
+    }
+
+    fn poll(&mut self, ctx: &egui::Context) {
+        use std::sync::mpsc::TryRecvError;
+        let Some(scan) = &self.scan else { return };
+        match scan.try_recv() {
+            Ok(list) => {
+                self.listed = Some(list);
+                self.scan = None;
+            }
+            // The scan could not run: no list is better than waiting for it for good.
+            Err(TryRecvError::Disconnected) => {
+                self.listed.get_or_insert_with(Vec::new);
+                self.scan = None;
+            }
+            Err(TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(50)),
+        }
     }
 
     /// Whether a window or prompt is up: Escape is theirs then, not the Settings page's.
@@ -61,8 +90,9 @@ impl IconPackUi {
         }
     }
 
+    /// The list is old: it is scanned again, and stays on show until then.
     pub(crate) fn forget(&mut self) {
-        self.listed = None;
+        self.stale = true;
     }
 
     /// Asks the host for the list again each time Settings opens: a pack may have been put in
@@ -170,7 +200,7 @@ impl LauncherUi {
         let covered = win
             .edit
             .as_ref()
-            .and_then(|pack| self.icon_packs_ui.packs(host).iter().find(|info| &info.name == pack))
+            .and_then(|pack| self.icon_packs_ui.packs(host, ctx).unwrap_or_default().iter().find(|info| &info.name == pack))
             .map(|info| info.apps.clone())
             .unwrap_or_default();
         // A dropped folder fills the tiles it has pictures for; a dropped file fills its own.

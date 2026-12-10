@@ -27,7 +27,9 @@ impl LauncherUi {
             return;
         }
         let t = Tokens::get(ui.ctx());
-        let packs = self.icon_packs_ui.packs(host);
+        let listing = self.icon_packs_ui.packs(host, ui.ctx());
+        // Before the first scan is done there is nothing to say yet, not even that there are no packs.
+        let (loaded, packs) = (listing.is_some(), listing.unwrap_or_default());
         let active = self.settings.active_icon_pack.clone();
         let (mut new, mut clear, mut refresh, mut used, mut edit, mut delete) = (false, false, false, None, None, None);
         // The button that opens a window or prompt, to give the focus back to.
@@ -51,7 +53,7 @@ impl LauncherUi {
         });
         ui.add_space(10.0);
         rows_card(ui, |ui| {
-            if packs.is_empty() {
+            if loaded && packs.is_empty() {
                 ui.add_space(14.0);
                 ui.label(RichText::new(tl!("No icon packs yet")).color(t.muted));
                 ui.add_space(14.0);
