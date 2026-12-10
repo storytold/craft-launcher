@@ -237,6 +237,11 @@ impl Default for FontSettings {
 }
 
 impl Settings {
+    /// The icon pick the host needs to choose each app's icon.
+    pub fn icon_prefs(&self) -> IconPrefs<'_> {
+        IconPrefs { pack: self.active_icon_pack.as_deref(), locked: &self.locked_icons }
+    }
+
     /// Machine-readable code for "follow the system language".
     pub const LANGUAGE_AUTO: &str = "auto";
 

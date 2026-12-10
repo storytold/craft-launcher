@@ -8042,3 +8042,69 @@ fn the_frame_that_chooses_compact_is_drawn_compact() {
     let compact = h.get_by_label("Compact").rect().height();
     assert!(compact < comfortable, "the control is shorter in the frame of the choice: {compact} against {comfortable}");
 }
+
+/// A host whose apps all show the picture of the pack "Neon" and which records nothing else.
+struct PackShowing;
+impl Host for PackShowing {
+    fn load_app_icon(
+        &self,
+        _app: &artcraft_launcher_core::CraftApp,
+        prefs: &artcraft_launcher_ui_egui::IconPrefs,
+    ) -> Result<Option<(egui::ColorImage, artcraft_launcher_ui_egui::IconSource)>, String> {
+        Ok(prefs
+            .pack
+            .map(|name| (egui::ColorImage::filled([1, 1], egui::Color32::WHITE), artcraft_launcher_ui_egui::IconSource::Pack(name.to_owned()))))
+    }
+}
+
+fn pack_showing_harness() -> Harness<'static, Option<LauncherUi>> {
+    artcraft_launcher_ui_egui::i18n::set_test_lang(artcraft_launcher_ui_egui::i18n::Lang::EN);
+    let mut backend: Option<Box<dyn Backend>> = Some(Box::new(Fake {
+        downloads: Default::default(),
+        events: vec![Event::Detected { app: "photocraft".into(), installed: None }],
+        sent: Rc::default(),
+        manage: true,
+        pictures: Rc::default(),
+        asked: vec![],
+        clock: Rc::new(Cell::new(NOW)),
+    }));
+    let mut host = PackShowing;
+    let mut h = test_harness_builder(egui::Theme::Dark).with_size(egui::vec2(1280.0, 820.0)).build_ui_state(
+        move |ui, state: &mut Option<LauncherUi>| {
+            if let Some(backend) = backend.take() {
+                let settings = Settings { notify: false, active_icon_pack: Some("Neon".into()), ..Default::default() };
+                *state = Some(LauncherUi::new(ui.ctx(), backend, settings));
+            }
+            if let Some(launcher) = state {
+                launcher.logic(ui.ctx(), &mut host);
+                launcher.ui(ui, &mut host);
+            }
+        },
+        None,
+    );
+    h.run_steps(8);
+    open_settings_category(&mut h, "Appearance");
+    h
+}
+
+/// The lock control is named for its app, so the rows are not the same button to a screen reader.
+#[test]
+fn lock_toggle_has_an_accessible_name_with_app() {
+    let h = pack_showing_harness();
+    assert!(h.query_by_label("Lock · PhotoCraft").is_some());
+    assert!(h.get_all_by_label("Pack: Neon").next().is_some(), "the row says which pack its picture is from");
+}
+
+/// A lock pins the app to the pack it shows, the state is in the text, and an unlock lets it go.
+#[test]
+fn lock_pins_app_to_the_pack_it_shows() {
+    let mut h = pack_showing_harness();
+    h.get_by_label("Lock · PhotoCraft").click();
+    h.run_steps(4);
+    let pinned = h.state().as_ref().unwrap().settings.locked_icons.get("photocraft").cloned();
+    assert_eq!(pinned, Some(Some("Neon".to_owned())));
+    assert!(h.query_by_label("Locked · PhotoCraft").is_some(), "the button says it is locked");
+    h.get_by_label("Locked · PhotoCraft").click();
+    h.run_steps(4);
+    assert!(!h.state().as_ref().unwrap().settings.locked_icons.contains_key("photocraft"));
+}

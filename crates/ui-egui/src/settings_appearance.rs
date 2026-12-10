@@ -130,7 +130,6 @@ impl LauncherUi {
         if !self.settings.update_app_shortcuts || !self.caps.manage_apps || !host.app_shortcuts_supported() {
             return;
         }
-        let prefs = crate::IconPrefs { pack: self.settings.active_icon_pack.as_deref(), locked: &self.settings.locked_icons };
         let mut failures = Vec::new();
         for entry in &self.entries {
             let app = entry.app;
@@ -139,7 +138,7 @@ impl LauncherUi {
             }
             // Not installed yet: it is done once it is, not marked done now with nothing to change.
             let Some(location) = entry.installed.as_ref().map(|installed| installed.location.as_str()) else { continue };
-            let state = host.sync_app_shortcut(app, Some(location), true, &prefs).unwrap_or_else(|error| {
+            let state = host.sync_app_shortcut(app, Some(location), true, &self.settings.icon_prefs()).unwrap_or_else(|error| {
                 failures.push(format!("{}: {error}", app.name));
                 ShortcutIcon::Failed
             });
@@ -152,12 +151,11 @@ impl LauncherUi {
 
     /// Puts the shortcuts of `apps` back as they were before their custom icons. Whether every
     /// one was put back; a failure is shown as a toast.
-    fn restore_app_shortcuts(&mut self, apps: &[&'static artcraft_launcher_core::CraftApp], host: &mut dyn Host) -> bool {
-        let prefs = crate::IconPrefs { pack: self.settings.active_icon_pack.as_deref(), locked: &self.settings.locked_icons };
+    pub(crate) fn restore_app_shortcuts(&mut self, apps: &[&'static artcraft_launcher_core::CraftApp], host: &mut dyn Host) -> bool {
         let mut failures = Vec::new();
         for app in apps {
             let location = self.entry(app.id).and_then(|entry| entry.installed.as_ref()).map(|installed| installed.location.clone());
-            match host.sync_app_shortcut(app, location.as_deref(), false, &prefs) {
+            match host.sync_app_shortcut(app, location.as_deref(), false, &self.settings.icon_prefs()) {
                 Ok(_) => {
                     self.shortcut_icons.remove(app.id);
                     self.shortcut_resets_unfinished.remove(app.id);
@@ -178,6 +176,52 @@ impl LauncherUi {
         done
     }
 
+    /// Reset for one app: its shortcuts first, then its own picture. A failure is a toast and the
+    /// app keeps its picture; whether it was reset.
+    fn reset_own_icon(&mut self, host: &mut dyn Host, app: &'static artcraft_launcher_core::CraftApp) -> bool {
+        if host.app_shortcuts_supported() && !self.restore_app_shortcuts(&[app], host) {
+            return false;
+        }
+        match host.reset_app_icon(app) {
+            Ok(()) => {
+                // Gone before the reload, so the reload does not restore the shortcuts a second time.
+                self.icon_sources.remove(app.id);
+                true
+            }
+            Err(error) => {
+                self.toast_from_ui(format!("{}: {error}", app.name), true);
+                false
+            }
+        }
+    }
+
+    /// Makes `name` the active icon pack (`None`: no pack, the apps keep their own pictures). Apps
+    /// that are not locked lose their own picture to the pack; one whose reset fails keeps it.
+    pub fn use_icon_pack(&mut self, ctx: &egui::Context, host: &mut dyn Host, name: Option<&str>) {
+        if name.is_some() {
+            let apps: Vec<_> = self
+                .entries
+                .iter()
+                .map(|entry| entry.app)
+                .filter(|app| !self.settings.locked_icons.contains_key(app.id) && self.icon_sources.get(app.id) == Some(&crate::IconSource::Own))
+                .collect();
+            for app in apps {
+                self.reset_own_icon(host, app);
+            }
+        }
+        self.settings.active_icon_pack = name.map(str::to_owned);
+        self.reload_app_icons(ctx, host, None);
+    }
+
+    /// After a pack was edited or deleted (`deleted` is its name then): a deleted active pack is no
+    /// longer picked, and every app shows what the host now resolves for it.
+    pub fn after_pack_change(&mut self, ctx: &egui::Context, host: &mut dyn Host, deleted: Option<&str>) {
+        if deleted.is_some() && self.settings.active_icon_pack.as_deref() == deleted {
+            self.settings.active_icon_pack = None;
+        }
+        self.reload_app_icons(ctx, host, None);
+    }
+
     /// One row per ArtCraft app: its icon, whether that icon is the person's own, and the buttons
     /// that set, change or reset it. Community apps keep the icons they ship.
     pub(crate) fn settings_app_icons(&mut self, ui: &mut Ui, host: &mut dyn Host) {
@@ -193,7 +237,7 @@ impl LauncherUi {
         ui.add_space(10.0);
         let mut failure = None;
         // Shortcut work waits until the rows are drawn: it needs `self` whole.
-        let (mut new_icon, mut reset, mut switched) = (None, None, false);
+        let (mut new_icon, mut reset, mut lock, mut switched) = (None, None, None, false);
         let shortcuts = host.app_shortcuts_supported();
         rows_card(ui, |ui| {
             if shortcuts {
@@ -219,11 +263,17 @@ impl LauncherUi {
                     }
                     line.add_space(4.0);
                     let custom = crate::icons::custom(line.ctx(), app.id).is_some();
+                    let source = self.icon_sources.get(app.id);
+                    let locked = self.settings.locked_icons.contains_key(app.id);
                     line.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
                         ui.add_space(10.0);
                         ui.strong(app.name);
-                        let (state, ink) = if custom { (tl!("Custom icon"), t.accent_ink) } else { (tl!("Default icon"), t.muted) };
+                        let (state, ink) = match source {
+                            Some(crate::IconSource::Own) => (tl!("Custom icon").to_owned(), t.accent_ink),
+                            Some(crate::IconSource::Pack(name)) => (crate::i18n::fmt(tl!("Pack: {name}"), &[("name", name)]), t.accent_ink),
+                            None => (tl!("Default icon").to_owned(), t.muted),
+                        };
                         let shortcut = self.shortcut_icons.get(app.id).filter(|_| custom && self.settings.update_app_shortcuts);
                         let state = shortcut.map_or_else(|| state.to_owned(), |shortcut| format!("{state} · {}", shortcut.label()));
                         ui.label(RichText::new(state).size(crate::settings_dialog::scaled(ui, 12.0)).color(ink));
@@ -240,7 +290,7 @@ impl LauncherUi {
                                     new_icon = Some(app.id);
                                 }
                             })
-                        } else if custom
+                        } else if source == Some(&crate::IconSource::Own)
                             && widgets::labelled_button(ui, tl!("Reset"), &format!("{} · {}", tl!("Reset"), app.name), Kind::Secondary, 74.0)
                                 .on_hover_text(app.name)
                                 .clicked()
@@ -254,6 +304,12 @@ impl LauncherUi {
                         if let Err(error) = result {
                             failure = Some(format!("{}: {error}", app.name));
                         }
+                        // The state is in the text, not only in the button's look.
+                        let text = if locked { tl!("Locked") } else { tl!("Lock") };
+                        let kind = if locked { Kind::Primary } else { Kind::Secondary };
+                        if widgets::labelled_button(ui, text, &format!("{text} · {}", app.name), kind, 84.0).on_hover_text(app.name).clicked() {
+                            lock = Some(app);
+                        }
                     });
                     row_divider(ui, rect.x_range(), rect.top(), rect.bottom());
                 }
@@ -264,20 +320,30 @@ impl LauncherUi {
             self.toast_from_ui(message, true);
         }
         // A new icon is put on the shortcuts by `sync_app_shortcuts`, on the next pass.
+        let ctx = ui.ctx().clone();
         if let Some(id) = new_icon {
-            self.shortcut_icons.remove(id);
             self.shortcut_resets_unfinished.remove(id);
+            self.reload_app_icons(&ctx, host, Some(&[id]));
         }
         // Reset puts the shortcuts back even with the switch off: they may hold an icon from
         // when it was on. The shortcuts come first, and the picture stays if they could not be
         // put back: a shortcut may still show it, and the row keeps its Reset to try again.
         if let Some(app) = reset
-            && (!shortcuts || self.restore_app_shortcuts(&[app], host))
+            && self.reset_own_icon(host, app)
         {
-            match host.reset_app_icon(app) {
-                Ok(()) => crate::icons::set_custom(ui.ctx(), app.id, None),
-                Err(error) => self.toast_from_ui(format!("{}: {error}", app.name), true),
+            self.reload_app_icons(&ctx, host, Some(&[app.id]));
+        }
+        // A lock pins the app to the pack it shows now (none when it shows its own picture or the
+        // default); an unlock lets it follow the active pack. No file is written.
+        if let Some(app) = lock {
+            if self.settings.locked_icons.remove(app.id).is_none() {
+                let pinned = match self.icon_sources.get(app.id) {
+                    Some(crate::IconSource::Pack(name)) => Some(name.clone()),
+                    _ => None,
+                };
+                self.settings.locked_icons.insert(app.id.to_owned(), pinned);
             }
+            self.reload_app_icons(&ctx, host, Some(&[app.id]));
         }
         if switched && !self.settings.update_app_shortcuts {
             let apps: Vec<_> = self.entries.iter().map(|entry| entry.app).filter(|app| crate::icons::custom(ui.ctx(), app.id).is_some()).collect();

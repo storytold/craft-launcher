@@ -371,6 +371,8 @@ pub struct LauncherUi {
     /// weights before then would abort.
     fonts_ready: bool,
     custom_icons_loaded: bool,
+    /// Where each official app's loaded icon comes from; an app without an entry shows its default.
+    pub(crate) icon_sources: std::collections::HashMap<&'static str, crate::IconSource>,
     /// What happened to each app's shortcuts the last time its custom icon was put on them.
     /// An app that is missing here is still to do (see `sync_app_shortcuts`).
     pub(crate) shortcut_icons: std::collections::HashMap<&'static str, crate::ShortcutIcon>,
@@ -536,6 +538,7 @@ impl LauncherUi {
             applied_motion: None,
             fonts_ready: false,
             custom_icons_loaded: false,
+            icon_sources: std::collections::HashMap::new(),
             shortcut_icons: std::collections::HashMap::new(),
             shortcut_resets_unfinished: std::collections::HashSet::new(),
             cjk_font,
@@ -933,24 +936,53 @@ impl LauncherUi {
         }
     }
 
+    /// Loads the icons of the official apps in `only` (all when `None`) from the host, with the
+    /// current pick, and notes where each came from. An app that now has no custom icon but had one
+    /// gets its shortcuts put back, because `sync_app_shortcuts` acts only on a custom texture.
+    pub(crate) fn reload_app_icons(&mut self, ctx: &egui::Context, host: &mut dyn Host, only: Option<&[&'static str]>) {
+        let apps: Vec<_> = self
+            .entries
+            .iter()
+            .map(|entry| entry.app)
+            .filter(|app| app.kind == artcraft_launcher_core::catalog::AppKind::Official && only.is_none_or(|ids| ids.contains(&app.id)))
+            .collect();
+        let (mut failures, mut dropped) = (Vec::new(), Vec::new());
+        for app in apps {
+            // Every reloaded app is looked at again by `sync_app_shortcuts`.
+            self.shortcut_icons.remove(app.id);
+            match host.load_app_icon(app, &self.settings.icon_prefs()) {
+                Ok(Some((image, source))) => {
+                    crate::icons::set_custom(ctx, app.id, Some(image));
+                    self.icon_sources.insert(app.id, source);
+                }
+                Ok(None) => {
+                    crate::icons::set_custom(ctx, app.id, None);
+                    if self.icon_sources.remove(app.id).is_some() {
+                        dropped.push(app);
+                    }
+                }
+                Err(message) => failures.push(format!("{}: {message}", app.name)),
+            }
+        }
+        if !dropped.is_empty() && host.app_shortcuts_supported() {
+            self.restore_app_shortcuts(&dropped, host);
+        }
+        if !failures.is_empty() {
+            self.toast(
+                failures.join(
+                    "
+",
+                ),
+                true,
+            );
+        }
+    }
+
     /// Non-drawing work: runs every frame and also while the window is hidden in the tray.
     pub fn logic(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
         if !self.custom_icons_loaded {
             self.custom_icons_loaded = true;
-            let mut failures = Vec::new();
-            for entry in &self.entries {
-                if entry.app.kind == artcraft_launcher_core::catalog::AppKind::Official {
-                    let prefs = crate::IconPrefs { pack: self.settings.active_icon_pack.as_deref(), locked: &self.settings.locked_icons };
-                    match host.load_app_icon(entry.app, &prefs) {
-                        Ok(Some((image, _))) => crate::icons::set_custom(ctx, entry.app.id, Some(image)),
-                        Err(message) => failures.push(format!("{}: {message}", entry.app.name)),
-                        Ok(None) => {}
-                    }
-                }
-            }
-            if !failures.is_empty() {
-                self.toast(failures.join("\n"), true);
-            }
+            self.reload_app_icons(ctx, host, None);
         }
         self.sync_app_shortcuts(ctx, host);
         // Messages made here (toasts, alerts) are drawn later, so use the language the UI can
@@ -2744,5 +2776,142 @@ mod tests {
         h.key_press(egui::Key::Enter);
         h.run_steps(2);
         assert_eq!(h.state().as_ref().expect("harness state").detail, third, "Enter in the next frame opens the third hit");
+    }
+
+    /// What a desktop host would hold: the apps with their own picture, the packs with the apps
+    /// they have a picture for, and what was asked of it.
+    #[derive(Default)]
+    struct Store {
+        own: std::collections::BTreeSet<&'static str>,
+        packs: std::collections::BTreeMap<String, std::collections::BTreeSet<&'static str>>,
+        fail_reset: Option<&'static str>,
+        resets: Vec<&'static str>,
+        restores: Vec<&'static str>,
+    }
+
+    struct IconHost(Rc<RefCell<Store>>);
+
+    impl Host for IconHost {
+        // The same order as the desktop host: own picture, then the pinned pack, else the active pack.
+        fn load_app_icon(
+            &self,
+            app: &artcraft_launcher_core::CraftApp,
+            prefs: &crate::IconPrefs,
+        ) -> Result<Option<(egui::ColorImage, crate::IconSource)>, String> {
+            let store = self.0.borrow();
+            let image = || egui::ColorImage::filled([1, 1], egui::Color32::WHITE);
+            if store.own.contains(app.id) {
+                return Ok(Some((image(), crate::IconSource::Own)));
+            }
+            let pack = prefs.locked.get(app.id).map_or(prefs.pack, |pinned| pinned.as_deref());
+            Ok(pack
+                .filter(|name| store.packs.get(*name).is_some_and(|apps| apps.contains(app.id)))
+                .map(|name| (image(), crate::IconSource::Pack(name.to_owned()))))
+        }
+        fn reset_app_icon(&mut self, app: &artcraft_launcher_core::CraftApp) -> Result<(), String> {
+            let mut store = self.0.borrow_mut();
+            if store.fail_reset == Some(app.id) {
+                return Err("locked by another program".into());
+            }
+            store.own.remove(app.id);
+            store.resets.push(app.id);
+            Ok(())
+        }
+        fn app_shortcuts_supported(&self) -> bool {
+            true
+        }
+        fn sync_app_shortcut(
+            &mut self,
+            app: &artcraft_launcher_core::CraftApp,
+            _location: Option<&str>,
+            on: bool,
+            _prefs: &crate::IconPrefs,
+        ) -> Result<crate::ShortcutIcon, String> {
+            if !on {
+                self.0.borrow_mut().restores.push(app.id);
+            }
+            Ok(crate::ShortcutIcon::NoneFound)
+        }
+    }
+
+    /// A launcher whose first two official apps are returned with the store and a host on it, the
+    /// pack "Neon" holding a picture for each, and both apps showing their own picture.
+    fn icon_launcher() -> (LauncherUi, egui::Context, Rc<RefCell<Store>>, IconHost, [&'static str; 2]) {
+        let (mut launcher, _, ctx) = launcher();
+        let ids: Vec<_> = launcher
+            .entries
+            .iter()
+            .map(|e| e.app)
+            .filter(|a| a.kind == artcraft_launcher_core::catalog::AppKind::Official)
+            .map(|a| a.id)
+            .take(2)
+            .collect();
+        let ids = [ids[0], ids[1]];
+        let store = Rc::new(RefCell::new(Store::default()));
+        store.borrow_mut().packs.insert("Neon".into(), ids.into_iter().collect());
+        store.borrow_mut().own.extend(ids);
+        let mut host = IconHost(store.clone());
+        launcher.reload_app_icons(&ctx, &mut host, None);
+        (launcher, ctx, store, host, ids)
+    }
+
+    #[test]
+    fn pick_resets_overrides_of_unlocked_apps_only() {
+        let (mut launcher, ctx, store, mut host, [free, locked]) = icon_launcher();
+        launcher.settings.locked_icons.insert(locked.into(), None);
+        launcher.use_icon_pack(&ctx, &mut host, Some("Neon"));
+        assert_eq!(launcher.icon_sources.get(free), Some(&crate::IconSource::Pack("Neon".into())));
+        assert_eq!(launcher.icon_sources.get(locked), Some(&crate::IconSource::Own), "a locked app keeps its own picture");
+        assert!(store.borrow().resets.contains(&free) && !store.borrow().resets.contains(&locked));
+        assert!(store.borrow().restores.contains(&free), "the shortcuts are put back before the picture goes");
+    }
+
+    #[test]
+    fn a_pick_leaves_an_app_locked_to_a_pack_on_that_pack() {
+        let (mut launcher, ctx, store, mut host, [_, pinned]) = icon_launcher();
+        store.borrow_mut().packs.insert("Mono".into(), [pinned].into_iter().collect());
+        store.borrow_mut().own.clear();
+        launcher.settings.locked_icons.insert(pinned.into(), Some("Mono".into()));
+        launcher.use_icon_pack(&ctx, &mut host, Some("Neon"));
+        assert_eq!(launcher.icon_sources.get(pinned), Some(&crate::IconSource::Pack("Mono".into())));
+    }
+
+    #[test]
+    fn a_failed_reset_does_not_stop_the_other_apps() {
+        let (mut launcher, ctx, store, mut host, [stuck, other]) = icon_launcher();
+        store.borrow_mut().fail_reset = Some(stuck);
+        launcher.use_icon_pack(&ctx, &mut host, Some("Neon"));
+        assert_eq!(launcher.icon_sources.get(stuck), Some(&crate::IconSource::Own), "the failed app keeps its override");
+        assert_eq!(launcher.icon_sources.get(other), Some(&crate::IconSource::Pack("Neon".into())));
+        assert!(launcher.pending.iter().any(|a| matches!(a, UiAction::Toast { error: true, .. })), "the failure is toasted");
+    }
+
+    #[test]
+    fn clearing_pack_removes_pack_pictures_but_keeps_overrides() {
+        let (mut launcher, ctx, store, mut host, [kept, shown]) = icon_launcher();
+        store.borrow_mut().own.remove(shown);
+        launcher.settings.locked_icons.insert(kept.into(), None);
+        launcher.use_icon_pack(&ctx, &mut host, Some("Neon"));
+        assert_eq!(launcher.icon_sources.get(shown), Some(&crate::IconSource::Pack("Neon".into())));
+        launcher.use_icon_pack(&ctx, &mut host, None);
+        assert!(launcher.settings.active_icon_pack.is_none());
+        assert!(!launcher.icon_sources.contains_key(shown) && crate::icons::custom(&ctx, shown).is_none(), "the pack picture is gone");
+        assert!(store.borrow().restores.contains(&shown), "its shortcuts are put back");
+        assert_eq!(launcher.icon_sources.get(kept), Some(&crate::IconSource::Own), "an override stays when the pick is cleared");
+    }
+
+    #[test]
+    fn deleted_pack_unpins_locked_apps_to_default() {
+        let (mut launcher, ctx, store, mut host, [free, locked]) = icon_launcher();
+        store.borrow_mut().own.clear();
+        launcher.settings.locked_icons.insert(locked.into(), Some("Neon".into()));
+        launcher.use_icon_pack(&ctx, &mut host, Some("Neon"));
+        assert!(launcher.icon_sources.contains_key(locked) && launcher.icon_sources.contains_key(free));
+        store.borrow_mut().packs.remove("Neon");
+        launcher.after_pack_change(&ctx, &mut host, Some("Neon"));
+        assert!(launcher.settings.active_icon_pack.is_none(), "a deleted pack is no longer picked");
+        for id in [free, locked] {
+            assert!(!launcher.icon_sources.contains_key(id) && crate::icons::custom(&ctx, id).is_none(), "{id} falls to the default icon");
+        }
     }
 }
