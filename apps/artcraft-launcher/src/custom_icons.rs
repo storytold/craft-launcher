@@ -44,15 +44,20 @@ fn override_path(dirs: &Dirs, app: &CraftApp) -> Result<PathBuf, String> {
 const FORMATS: [ImageFormat; 4] = [ImageFormat::Png, ImageFormat::Ico, ImageFormat::Jpeg, ImageFormat::Bmp];
 const ENDINGS: [&str; 5] = ["png", "ico", "jpg", "jpeg", "bmp"];
 
-fn decode(path: &Path) -> Result<DynamicImage, String> {
-    // Bound input bytes and decoded allocation separately, including unusually large pictures.
+/// The bytes of an own picture, at most 4 MiB.
+fn read_own(path: &Path) -> Result<Vec<u8>, String> {
     let file = File::open(path).map_err(|e| e.to_string())?;
     let mut input = Vec::new();
     file.take(4 * 1024 * 1024 + 1).read_to_end(&mut input).map_err(|e| e.to_string())?;
     if input.len() > 4 * 1024 * 1024 {
         return Err("The picture exceeds 4 MiB".into());
     }
-    decode_bytes(input)
+    Ok(input)
+}
+
+fn decode(path: &Path) -> Result<DynamicImage, String> {
+    // Bound input bytes and decoded allocation separately, including unusually large pictures.
+    decode_bytes(read_own(path)?)
 }
 
 fn decode_bytes(input: Vec<u8>) -> Result<DynamicImage, String> {
@@ -152,7 +157,7 @@ fn fingerprint(bytes: &[u8]) -> String {
 fn ico_for(app: &CraftApp, png: &Path, checked: Option<Vec<u8>>, out_dir: &Path) -> Result<PathBuf, String> {
     let bytes = match checked {
         Some(bytes) => bytes,
-        None => std::fs::read(png).map_err(|e| e.to_string())?,
+        None => read_own(png)?,
     };
     let ico = out_dir.join(format!("{}-{}.ico", app.id, fingerprint(&bytes)));
     if !ico.exists() {
@@ -266,6 +271,21 @@ mod tests {
         let missing = folder.path().join("gone.png");
         let copy = pack_png_for(CraftApp::by_id("photocraft").unwrap(), &missing, Some(bytes.clone()), folder.path()).unwrap();
         assert_eq!(std::fs::read(copy).unwrap(), bytes);
+    }
+
+    #[test]
+    fn an_own_picture_over_4_mib_gives_no_ico() {
+        let folder = tempfile::tempdir().unwrap();
+        let png = folder.path().join("photocraft.png");
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        DynamicImage::new_rgba8(32, 32).write_to(&mut bytes, ImageFormat::Png).unwrap();
+        // Trailing bytes keep it a decodable PNG, so only the size check can refuse it.
+        let mut padded = bytes.into_inner();
+        padded.resize(4 * 1024 * 1024 + 1, 0);
+        std::fs::write(&png, &padded).unwrap();
+        let app = CraftApp::by_id("photocraft").unwrap();
+        assert!(ico_for(app, &png, None, folder.path()).unwrap_err().contains("4 MiB"));
+        assert!(ico_for(app, &png, Some(padded), folder.path()).is_ok(), "a checked pack picture has its own, larger limit");
     }
 
     #[test]
