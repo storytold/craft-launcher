@@ -8232,6 +8232,25 @@ fn refresh_lists_a_pack_added_behind_the_ui_and_reloads_icons() {
     assert_eq!(log.borrow().loads, first_load, "every official app was reloaded");
 }
 
+/// A pack folder removed by hand while it was in use: Refresh drops the pick, as a delete does.
+#[test]
+fn refresh_drops_the_pick_of_a_pack_removed_behind_the_ui() {
+    let log = Rc::new(RefCell::new(PackLog::default()));
+    log.borrow_mut().packs.push(neon());
+    let mut h = pack_keeper_harness(&log);
+    h.get_by_label("Use · Neon").scroll_to_me();
+    h.run_steps(10);
+    h.get_by_label("Use · Neon").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Clear pack").is_some(), "Neon is picked");
+    log.borrow_mut().packs.clear();
+    h.get_by_label("Refresh · Icon packs").scroll_to_me();
+    h.run_steps(10);
+    h.get_by_label("Refresh · Icon packs").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Clear pack").is_none(), "the pick of a missing pack is dropped");
+}
+
 /// The list is asked again each time Settings opens.
 #[test]
 fn opening_settings_again_lists_a_pack_added_meanwhile() {

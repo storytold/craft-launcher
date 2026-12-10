@@ -95,7 +95,14 @@ impl LauncherUi {
         if refresh {
             // Packs placed by hand and changed pictures show: ask the host again for both.
             self.icon_packs_ui.forget();
-            self.reload_app_icons(&ctx, host, None);
+            // A pack folder removed by hand is no longer picked, as after a delete in the launcher.
+            let gone = self
+                .settings
+                .active_icon_pack
+                .as_ref()
+                .filter(|active| !self.icon_packs_ui.packs(host).iter().any(|pack| &pack.name == *active))
+                .cloned();
+            self.after_pack_change(&ctx, host, gone.as_deref());
         }
         if new {
             self.icon_packs_ui.window = Some(PackWindow::create());
