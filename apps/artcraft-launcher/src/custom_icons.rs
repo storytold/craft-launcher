@@ -77,23 +77,21 @@ fn texture(image: &DynamicImage) -> egui::ColorImage {
 /// locked to (a locked app never follows the active pack), else the active pack.
 #[cfg(test)]
 fn resolve(dirs: &Dirs, app: &CraftApp, prefs: &IconPrefs) -> Option<(PathBuf, IconSource)> {
-    resolve_checked(dirs, app, prefs).map(|(path, source, _)| (path, source))
+    resolve_checked(dirs, app, prefs).unwrap().map(|(path, source, _)| (path, source))
 }
 
-/// `resolve`, plus the bytes a pack picture passed its check with.
-fn resolve_checked(dirs: &Dirs, app: &CraftApp, prefs: &IconPrefs) -> Option<(PathBuf, IconSource, Option<Vec<u8>>)> {
+/// `resolve`, plus the bytes a pack picture passed its check with. `Err` is a pack picture that
+/// could not be read now: the caller keeps what it shows.
+fn resolve_checked(dirs: &Dirs, app: &CraftApp, prefs: &IconPrefs) -> Result<Option<(PathBuf, IconSource, Option<Vec<u8>>)>, String> {
     if let Some(own) = override_path(dirs, app).ok().filter(|path| path.is_file()) {
-        return Some((own, IconSource::Own, None));
+        return Ok(Some((own, IconSource::Own, None)));
     }
-    let pack = match prefs.locked.get(app.id) {
-        Some(pinned) => pinned.as_deref()?,
-        None => prefs.pack?,
-    };
-    icon_packs::checked_picture(&dirs.packs, pack, app).map(|(path, bytes)| (path, IconSource::Pack(pack.to_string()), Some(bytes)))
+    let Some(pack) = prefs.locked.get(app.id).map_or(prefs.pack, |pinned| pinned.as_deref()) else { return Ok(None) };
+    Ok(icon_packs::checked_picture(&dirs.packs, pack, app)?.map(|(path, bytes)| (path, IconSource::Pack(pack.to_string()), Some(bytes))))
 }
 
 pub fn load(app: &CraftApp, prefs: &IconPrefs) -> Result<Option<(egui::ColorImage, IconSource)>, String> {
-    let Some((path, source, checked)) = resolve_checked(&dirs()?, app, prefs) else { return Ok(None) };
+    let Some((path, source, checked)) = resolve_checked(&dirs()?, app, prefs)? else { return Ok(None) };
     let image = match checked {
         None => decode(&path)?,
         Some(bytes) => decode_bytes(bytes)?.thumbnail(256, 256),
@@ -199,7 +197,7 @@ fn shortcut_icon_file(dirs: &Dirs, app: &CraftApp, picture: &Path, source: &Icon
 pub fn sync_shortcut(app: &CraftApp, location: Option<&Path>, on: bool, prefs: &IconPrefs) -> Result<ShortcutIcon, String> {
     let dirs = dirs()?;
     let backups = dirs.overrides.join("shortcut-backups");
-    let resolved = resolve_checked(&dirs, app, prefs);
+    let resolved = resolve_checked(&dirs, app, prefs)?;
     let outcome = match location.zip(resolved).filter(|_| on) {
         Some((location, (picture, source, checked))) => {
             let icon = shortcut_icon_file(&dirs, app, &picture, &source, checked)?;

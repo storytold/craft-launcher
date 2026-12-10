@@ -42,17 +42,36 @@ pub fn check_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Reads a pack picture and returns its bytes when they are a whole, square PNG of 128 to 2048 px.
-pub fn validate_picture(path: &Path) -> Result<Vec<u8>, String> {
-    let meta = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+/// Why a picture was refused: `Unreadable` is a failed read of a file that may be fine, so a
+/// caller that already shows the picture keeps it; `Invalid` is the picture's own fault.
+enum Refusal {
+    Unreadable(String),
+    Invalid(String),
+}
+
+impl Refusal {
+    fn io(error: &std::io::Error) -> Self {
+        // A file that is not there is a fact about the pack; any other failure may pass.
+        if error.kind() == std::io::ErrorKind::NotFound { Self::Invalid(error.to_string()) } else { Self::Unreadable(error.to_string()) }
+    }
+
+    fn message(self) -> String {
+        match self {
+            Self::Unreadable(message) | Self::Invalid(message) => message,
+        }
+    }
+}
+
+fn check_picture(path: &Path) -> Result<Vec<u8>, Refusal> {
+    let meta = fs::symlink_metadata(path).map_err(|e| Refusal::io(&e))?;
     if !meta.is_file() {
-        return Err("The picture is not a regular file".into());
+        return Err(Refusal::Invalid("The picture is not a regular file".into()));
     }
     // shortcut: check-then-open leaves a race; upgrade when std offers a no-follow open.
     let mut bytes = Vec::new();
-    File::open(path).map_err(|e| e.to_string())?.take(MAX_BYTES + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    File::open(path).map_err(|e| Refusal::io(&e))?.take(MAX_BYTES + 1).read_to_end(&mut bytes).map_err(|e| Refusal::io(&e))?;
     if bytes.len() as u64 > MAX_BYTES {
-        return Err("The picture exceeds 8 MiB".into());
+        return Err(Refusal::Invalid("The picture exceeds 8 MiB".into()));
     }
     let mut limits = Limits::default();
     limits.max_image_width = Some(*SIDES.end());
@@ -61,11 +80,16 @@ pub fn validate_picture(path: &Path) -> Result<Vec<u8>, String> {
     let mut reader = ImageReader::with_format(std::io::Cursor::new(&bytes), ImageFormat::Png);
     reader.limits(limits);
     // Decoding to the end proves the file is whole.
-    let image = reader.decode().map_err(|e| e.to_string())?;
+    let image = reader.decode().map_err(|e| Refusal::Invalid(e.to_string()))?;
     if image.width() != image.height() || !SIDES.contains(&image.width()) {
-        return Err(format!("The picture must be square, {} to {} px a side", SIDES.start(), SIDES.end()));
+        return Err(Refusal::Invalid(format!("The picture must be square, {} to {} px a side", SIDES.start(), SIDES.end())));
     }
     Ok(bytes)
+}
+
+/// Reads a pack picture and returns its bytes when they are a whole, square PNG of 128 to 2048 px.
+pub fn validate_picture(path: &Path) -> Result<Vec<u8>, String> {
+    check_picture(path).map_err(Refusal::message)
 }
 
 /// A link or a Windows reparse point (a junction is one, and `is_dir` is true for it).
@@ -86,20 +110,24 @@ fn is_real_dir(path: &Path) -> bool {
 
 /// The picture of `app` in `pack` when there is a valid one. Official apps only.
 pub fn picture(root: &Path, pack: &str, app: &CraftApp) -> Option<PathBuf> {
-    checked_picture(root, pack, app).map(|(path, _)| path)
+    checked_picture(root, pack, app).ok().flatten().map(|(path, _)| path)
 }
 
-/// Like `picture`, with the bytes that passed the check, so a caller reads the file once.
-pub fn checked_picture(root: &Path, pack: &str, app: &CraftApp) -> Option<(PathBuf, Vec<u8>)> {
-    check_name(pack).ok()?;
-    if app.kind != AppKind::Official || !is_real_dir(root) || !is_real_dir(&root.join(pack)) {
-        return None;
+/// Like `picture`, with the bytes that passed the check, so a caller reads the file once. `Ok(None)`
+/// is a picture that is not there or is not valid; `Err` is a file that could not be read now.
+pub fn checked_picture(root: &Path, pack: &str, app: &CraftApp) -> Result<Option<(PathBuf, Vec<u8>)>, String> {
+    if check_name(pack).is_err() || app.kind != AppKind::Official || !is_real_dir(root) || !is_real_dir(&root.join(pack)) {
+        return Ok(None);
     }
     let path = root.join(pack).join(format!("{}.png", app.id));
     if fs::symlink_metadata(&path).is_ok_and(|m| is_link(&m)) {
-        return None;
+        return Ok(None);
     }
-    validate_picture(&path).ok().map(|bytes| (path, bytes))
+    match check_picture(&path) {
+        Ok(bytes) => Ok(Some((path, bytes))),
+        Err(Refusal::Invalid(_)) => Ok(None),
+        Err(Refusal::Unreadable(error)) => Err(format!("The picture of {} in pack {pack} could not be read: {error}", app.name)),
+    }
 }
 
 /// Names of the pack folders, sorted by lowercase name. Folders with a bad name are skipped.
@@ -542,6 +570,40 @@ mod tests {
         pack_with(root.path(), "Mine", &[a]);
         write(&root.path().join("Mine"), &format!("{b}.png"), b"not a png");
         assert_eq!(list(root.path())[0].apps, [a]);
+    }
+
+    /// Makes `path` fail to open for reading, as a file another program holds does. `Some` while it
+    /// does; `None` where this system cannot (a Unix superuser reads any file).
+    fn lock_out(path: &Path) -> Option<impl Sized + use<>> {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            fs::OpenOptions::new().read(true).share_mode(0).open(path).ok()
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(path, fs::Permissions::from_mode(0)).ok()?;
+            File::open(path).err().map(|_| ())
+        }
+    }
+
+    #[test]
+    fn a_failed_read_is_told_apart_from_a_missing_or_bad_picture() {
+        let root = tempfile::tempdir().unwrap();
+        let (a, b) = two_ids();
+        let (app, other) = (CraftApp::by_id(a).unwrap(), CraftApp::by_id(b).unwrap());
+        pack_with(root.path(), "Mine", &[a]);
+        assert!(checked_picture(root.path(), "Mine", app).unwrap().is_some());
+        assert!(checked_picture(root.path(), "Mine", other).unwrap().is_none(), "a missing picture is none");
+        write(&root.path().join("Mine"), &format!("{b}.png"), b"not a png");
+        assert!(checked_picture(root.path(), "Mine", other).unwrap().is_none(), "a bad picture is none");
+        let held = lock_out(&root.path().join("Mine").join(format!("{a}.png")));
+        if held.is_some() {
+            let error = checked_picture(root.path(), "Mine", app).unwrap_err();
+            assert!(error.contains("could not be read") && error.contains("Mine"), "{error}");
+            assert!(picture(root.path(), "Mine", app).is_none(), "the list does not count it");
+        }
     }
 
     #[cfg(unix)]
