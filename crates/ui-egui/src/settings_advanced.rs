@@ -103,7 +103,7 @@ impl LauncherUi {
             }
             ui.add_space(14.0);
         });
-        // With the `AI-MCP` flag turned off nothing about MCP connections is shown, this row included.
+        // Without the `AI-MCP` flag nothing about MCP connections is shown, this row included.
         if self.mcp_agents.flag_on {
             ui.add_space(10.0);
             rows_card(ui, |ui| {

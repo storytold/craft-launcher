@@ -436,65 +436,16 @@ fn a_gateway_of_the_same_size_but_other_bytes_replaces_the_copy() {
 }
 
 #[test]
-fn ai_agents_are_on_by_default_and_respect_explicit_opt_out() {
+fn ai_agents_are_off_by_default_and_respect_the_flag() {
     let default_flags = craft_flags::Flags::from_parts(None, None);
-    assert!(flag_on_in(&default_flags), "AI agents stay visible on Stable without flags.toml (#1654)");
+    assert!(!flag_on_in(&default_flags), "AI agents stay hidden without flags.toml");
 
-    let file_off = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = false\n"), None);
-    assert!(!flag_on_in(&file_off), "explicit AI-MCP = false hides AI agents");
+    let file_on = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = true\n"), None);
+    assert!(flag_on_in(&file_on), "AI-MCP = true shows AI agents");
 
-    let env_off = craft_flags::Flags::from_parts(None, Some("-AI-MCP"));
-    assert!(!flag_on_in(&env_off), "CRAFT_FLAGS=-AI-MCP hides AI agents");
+    let env_off = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = true\n"), Some("-AI-MCP"));
+    assert!(!flag_on_in(&env_off), "CRAFT_FLAGS=-AI-MCP overrides the file");
 
     let env_re_enables = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = false\n"), Some("AI-MCP"));
     assert!(flag_on_in(&env_re_enables), "CRAFT_FLAGS=AI-MCP overrides file opt-out");
-}
-
-/// `AI-MCP = false` and `CRAFT_FLAGS=-AI-MCP` are a person's own no: agents are not used, where
-/// leaving the flag unnamed keeps them in use. An entry for the flag that cannot be read is a no.
-#[test]
-fn agents_are_not_used_when_the_flag_is_turned_off_by_name() {
-    let unnamed = craft_flags::Flags::from_parts(Some("[flags]\nAI-MODELS = false\n"), None);
-    assert!(available_in(&unnamed), "a file that does not name the flag changes nothing");
-
-    let file_off = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = false\n"), None);
-    assert!(!available_in(&file_off), "AI-MCP = false");
-    let env_off = craft_flags::Flags::from_parts(None, Some("-AI-MCP"));
-    assert!(!available_in(&env_off), "CRAFT_FLAGS=-AI-MCP");
-    let env_over_file = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = true\n"), Some("-AI-MCP"));
-    assert!(!available_in(&env_over_file), "CRAFT_FLAGS wins over the file");
-
-    let unreadable = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = \"false\"\n"), None);
-    assert!(!available_in(&unreadable), "an entry for the flag that cannot be read is a no");
-    let other_unreadable = craft_flags::Flags::from_parts(Some("[flags]\nAI-MODELS = \"false\"\n"), None);
-    assert!(available_in(&other_unreadable), "another flag's unreadable entry changes nothing");
-
-    let env_unreadable = craft_flags::Flags::from_parts(None, Some("AI-MCP=nope"));
-    assert!(!available_in(&env_unreadable), "a CRAFT_FLAGS word for the flag that cannot be read is a no");
-    let env_other_unreadable = craft_flags::Flags::from_parts(None, Some("AI-MODELS=nope,AI-MCP-2=nope"));
-    assert!(available_in(&env_other_unreadable), "another flag's unreadable CRAFT_FLAGS word changes nothing");
-}
-
-/// Reading the state refreshes the app list for agents that are in use, and writes nothing while
-/// the flag is turned off by name: the list is shown as on, so it can be turned off.
-#[test]
-fn reading_the_state_writes_no_app_list_while_the_flag_is_turned_off_by_name() {
-    let dir = tempfile::tempdir().unwrap();
-    let cli = dir.path().join("photocraft-cli.exe");
-    std::fs::write(&cli, []).unwrap();
-    let found: Vec<_> = native_entry(app("photocraft"), cli.to_str().unwrap()).into_iter().collect();
-    assert_eq!(found.len(), 1);
-    let list = dir.path().join("mcp");
-    write_apps(&list, &[]).unwrap();
-    let listed = || read(&list.join(APPS_FILE))["apps"].as_array().map_or(0, Vec::len);
-
-    let off = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = false\n"), None);
-    let state = state_in(&off, Some(list.clone()), &found);
-    assert!(state.enabled && !state.flag_on && state.gateway.is_none());
-    assert_eq!(listed(), 0, "the list is not refreshed");
-
-    let unnamed = craft_flags::Flags::from_parts(None, None);
-    let state = state_in(&unnamed, Some(list.clone()), &found);
-    assert!(state.enabled && state.flag_on);
-    assert_eq!(listed(), 1, "the list follows the installed apps");
 }

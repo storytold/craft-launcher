@@ -42,52 +42,33 @@ fn snippet_plate(ui: &mut Ui, text: &str) {
 
 impl LauncherUi {
     pub(crate) fn settings_agents(&mut self, ui: &mut Ui) {
-        // Shown while agents can be used here, or something of theirs is left to take away
-        // (`McpAgents::offered`). `AI-MCP` is set in `ArtCraft/flags.toml` or `CRAFT_FLAGS` only.
-        if !self.caps.manage_apps || !self.mcp_agents.offered() {
+        // Behind the `AI-MCP` feature flag, set in `ArtCraft/flags.toml` or `CRAFT_FLAGS` only.
+        if !self.caps.manage_apps || !self.mcp_agents.flag_on {
             return;
         }
         let t = Tokens::get(ui.ctx());
         let agents = self.mcp_agents.clone();
-        // Turning agents off removes every entry added here, but one can be left when its client's
-        // configuration could not be written. Such a client stays listed, with Remove alone. The
-        // same holds while agents are on and the flag is turned off by name: what is there can be
-        // taken away, and nothing can be added or copied.
-        let left_only = !agents.enabled || !agents.flag_on;
-        let entry_left = agents.clients.iter().any(|c| c.added);
         if !agents.gateway_found {
             note(ui, tl!("The Craft gateway (craft-ai-mcp) is not installed beside the launcher."));
             ui.add_space(8.0);
-            // Agents that are on keep their switch, so they can be turned off from here.
-            if !agents.enabled && !entry_left {
+            // Without the gateway there is nothing to turn on; a switch already on can go off.
+            if !agents.enabled {
                 return;
             }
         }
-        // Without the gateway, or with the flag turned off, there is nothing to turn on; a switch
-        // already on can go off.
-        let switch = agents.enabled || agents.flag_on && agents.gateway_found;
-        // Turning agents off with the flag turned off takes the switch away while it has keyboard focus.
-        // When a client entry is left the page stays, so focus goes to that client's Remove.
-        let switch_focus = egui::Id::unique("agents-switch-had-focus");
-        let mut focus_remove = !switch && ui.data_mut(|d| d.remove_temp::<bool>(switch_focus)).unwrap_or(false);
-        if switch {
-            rows_card(ui, |ui| {
-                let mut on = agents.enabled;
-                let helper = tl!(
-                    "While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no MCP client can reach them, and the entries added here are removed."
-                );
-                let response = switch_row(ui, &mut on, tl!("Allow MCP connections to Craft apps"), helper);
-                let focused = response.has_focus();
-                ui.data_mut(|d| d.insert_temp(switch_focus, focused));
-                if response.changed() {
-                    self.act_command(Command::McpSetAgents { enabled: on });
-                }
-            });
-            ui.add_space(24.0);
-        }
-        if left_only && !entry_left {
+        rows_card(ui, |ui| {
+            let mut on = agents.enabled;
+            let helper = tl!(
+                "While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no MCP client can reach them, and the entries added here are removed."
+            );
+            if switch_row(ui, &mut on, tl!("Allow MCP connections to Craft apps"), helper).changed() {
+                self.act_command(Command::McpSetAgents { enabled: on });
+            }
+        });
+        if !agents.enabled {
             return;
         }
+        ui.add_space(24.0);
         ui.horizontal(|ui| {
             ui.label(widgets::heading(tl!("MCP clients"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -100,9 +81,9 @@ impl LauncherUi {
             let list_height = crate::settings_dialog::scaled(ui, CLIENTS_SHOWN * CLIENT_ROW_H);
             card_scroll(ui, "agent-apps", list_height, |ui| {
                 let mut found = false;
-                for client in agents.clients.iter().filter(|c| c.added || c.installed && !left_only) {
+                for client in agents.clients.iter().filter(|c| c.installed || c.added) {
                     found = true;
-                    self.client_row(ui, client, agents.gateway_found && !left_only, std::mem::take(&mut focus_remove) && client.added);
+                    self.client_row(ui, client, agents.gateway_found);
                 }
                 if !found {
                     ui.add_space(18.0);
@@ -128,9 +109,6 @@ impl LauncherUi {
                 });
             }
         });
-        if left_only {
-            return;
-        }
         self.agent_access_row(ui);
         self.agent_access_modal(ui.ctx());
         ui.add_space(14.0);
@@ -138,8 +116,7 @@ impl LauncherUi {
 
     /// One MCP client: its logo, name and state, and Add or Remove at the right. Add is offered
     /// only for a client that is installed, while the gateway is there to add.
-    /// `take_focus` moves keyboard focus to its button.
-    fn client_row(&mut self, ui: &mut Ui, c: &McpClientState, can_add: bool, take_focus: bool) {
+    fn client_row(&mut self, ui: &mut Ui, c: &McpClientState, can_add: bool) {
         let t = Tokens::get(ui.ctx());
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), crate::settings_dialog::scaled(ui, CLIENT_ROW_H)), egui::Sense::hover());
         let mut line = ui.new_child(egui::UiBuilder::new().id_salt(&c.name).max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
@@ -160,11 +137,7 @@ impl LauncherUi {
             }
             let label = if c.added { tl!("Remove") } else { tl!("Add") };
             // The hover names the client, so two "Add" buttons are not the same control.
-            let button = widgets::button(ui, label, Kind::Secondary, 132.0).on_hover_text(&c.name);
-            if take_focus {
-                button.request_focus();
-            }
-            if button.clicked() {
+            if widgets::button(ui, label, Kind::Secondary, 132.0).on_hover_text(&c.name).clicked() {
                 self.act_command(Command::McpSetClient { client: c.client, added: !c.added });
                 if c.added {
                     if self.mcp_restart_offer == Some(c.client) {
@@ -201,11 +174,6 @@ impl LauncherUi {
 
     /// The card beside AI agents: the configuration Copy JSON copies.
     pub(crate) fn settings_agents_card(&mut self, ui: &mut Ui) {
-        // While agents cannot be used here the page only takes things away: there is no
-        // configuration to preview, and the gateway is not the reason.
-        if !self.mcp_agents.flag_on {
-            return;
-        }
         context_card(ui, tl!("MCP config preview"), 0.0, |ui| {
             if let Some(gateway) = self.mcp_agents.gateway.as_deref() {
                 let snippet = mcp_config(McpConfigFormat::Json, gateway);

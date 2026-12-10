@@ -511,13 +511,12 @@ pub struct McpAccess {
 
 /// AI agents and the Craft apps: the `craft-ai-mcp` gateway (found beside the launcher?), the
 /// switch, and the MCP clients.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct McpAgents {
-    /// Whether agents can be used here: the `AI-MCP` flag is on. It is on by default in the
-    /// launcher, unless `ArtCraft/flags.toml` or `CRAFT_FLAGS` turns it off by name.
+    /// Whether AI agents are enabled for this build: the `AI-MCP` flag is on in
+    /// `ArtCraft/flags.toml` or `CRAFT_FLAGS`. It is off by default.
     pub flag_on: bool,
     pub gateway_found: bool,
-    /// Whether agents are on: the app list is on disk. With `flag_on` false it can only go off.
     pub enabled: bool,
     /// How many installed apps agents can reach (those with a CLI that the person allows).
     pub apps: usize,
@@ -526,21 +525,6 @@ pub struct McpAgents {
     pub clients: Vec<McpClientState>,
     /// The gateway clients start, while agents are on: what Copy puts in a configuration.
     pub gateway: Option<String>,
-}
-
-impl Default for McpAgents {
-    fn default() -> Self {
-        Self { flag_on: true, gateway_found: false, enabled: false, apps: 0, clients: Vec::new(), gateway: None, access: McpAccess::default() }
-    }
-}
-
-impl McpAgents {
-    /// Whether Settings shows the page: agents can be used here, or something is left to take
-    /// away. That is agents still on while the flag is turned off by name, or a client that
-    /// still holds the entry the launcher added (turning agents off could not remove it).
-    pub fn offered(&self) -> bool {
-        self.flag_on || self.enabled || self.clients.iter().any(|c| c.added)
-    }
 }
 
 /// Optional launcher surfaces gated by `craft-flags` (`ArtCraft/flags.toml` or `CRAFT_FLAGS`).
