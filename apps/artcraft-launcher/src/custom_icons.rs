@@ -1,20 +1,32 @@
 //! Local PNG overrides for official app icons, stored in the launcher's own profile, and the
 //! same picture on the person's own shortcuts to the app when they ask for that.
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use artcraft_launcher_core::{CraftApp, catalog::AppKind};
 use artcraft_launcher_native::shortcut_icons::{self, Outcome};
-use artcraft_launcher_ui_egui::ShortcutIcon;
+use artcraft_launcher_ui_egui::{IconPrefs, IconSource, ShortcutIcon};
 use image::{DynamicImage, ImageFormat, ImageReader};
 
-fn destination(app: &CraftApp) -> Result<PathBuf, String> {
+use super::icon_packs;
+
+/// Where the launcher keeps custom icons: hand-picked overrides, and the icon packs.
+pub struct Dirs {
+    pub overrides: PathBuf,
+    pub packs: PathBuf,
+}
+
+pub fn dirs() -> Result<Dirs, String> {
+    let profile = super::settings_file::path(super::APP_ID).ok_or("Launcher profile is unavailable")?;
+    Ok(Dirs { overrides: profile.with_file_name("app-icon-overrides"), packs: profile.with_file_name("icon-packs") })
+}
+
+fn override_path(dirs: &Dirs, app: &CraftApp) -> Result<PathBuf, String> {
     if app.kind != AppKind::Official || CraftApp::by_id(app.id) != Some(app) {
         return Err("Only an official app can use a custom icon".into());
     }
-    let profile = super::settings_file::path(super::APP_ID).ok_or("Launcher profile is unavailable")?;
-    Ok(profile.with_file_name("app-icon-overrides").join(format!("{}.png", app.id)))
+    Ok(dirs.overrides.join(format!("{}.png", app.id)))
 }
 
 /// The picture formats a custom icon may be picked in, and their file endings for the dialog.
@@ -30,6 +42,10 @@ fn decode(path: &Path) -> Result<DynamicImage, String> {
     if input.len() > 4 * 1024 * 1024 {
         return Err("The picture exceeds 4 MiB".into());
     }
+    decode_bytes(input)
+}
+
+fn decode_bytes(input: Vec<u8>) -> Result<DynamicImage, String> {
     let mut reader = ImageReader::new(std::io::Cursor::new(input)).with_guessed_format().map_err(|e| e.to_string())?;
     if !reader.format().is_some_and(|format| FORMATS.contains(&format)) {
         return Err("Pick a PNG, ICO, JPEG or BMP picture".into());
@@ -47,30 +63,51 @@ fn texture(image: &DynamicImage) -> egui::ColorImage {
     egui::ColorImage::from_rgba_unmultiplied([pixels.width() as usize, pixels.height() as usize], pixels.as_raw())
 }
 
-pub fn load(app: &CraftApp) -> Result<Option<egui::ColorImage>, String> {
-    let path = destination(app)?;
-    if !path.try_exists().map_err(|e| e.to_string())? {
-        return Ok(None);
+/// The picture `app` shows and where it comes from: its own override, else the pack it is
+/// locked to (a locked app never follows the active pack), else the active pack.
+fn resolve(dirs: &Dirs, app: &CraftApp, prefs: &IconPrefs) -> Option<(PathBuf, IconSource)> {
+    if let Some(own) = override_path(dirs, app).ok().filter(|path| path.is_file()) {
+        return Some((own, IconSource::Own));
     }
-    Ok(Some(texture(&decode(&path)?)))
+    let pack = match prefs.locked.get(app.id) {
+        Some(pinned) => pinned.as_deref()?,
+        None => prefs.pack?,
+    };
+    icon_packs::picture(&dirs.packs, pack, app).map(|path| (path, IconSource::Pack(pack.to_string())))
 }
 
-pub fn change(app: &CraftApp) -> Result<Option<egui::ColorImage>, String> {
-    let path = destination(app)?;
-    let Some(source) = rfd::FileDialog::new().add_filter("PNG, ICO, JPEG, BMP", &ENDINGS).pick_file() else {
-        return Ok(None);
+pub fn load(app: &CraftApp, prefs: &IconPrefs) -> Result<Option<(egui::ColorImage, IconSource)>, String> {
+    let Some((path, source)) = resolve(&dirs()?, app, prefs) else { return Ok(None) };
+    let image = match source {
+        IconSource::Own => decode(&path)?,
+        IconSource::Pack(_) => decode_bytes(icon_packs::validate_picture(&path)?)?,
     };
-    let image = decode(&source)?.thumbnail(256, 256);
+    Ok(Some((texture(&image), source)))
+}
+
+fn store_override(dirs: &Dirs, app: &CraftApp, image: &DynamicImage) -> Result<(), String> {
+    let path = override_path(dirs, app)?;
     let parent = path.parent().ok_or("Launcher profile is unavailable")?;
     std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     let mut temporary = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
     image.write_to(temporary.as_file_mut(), ImageFormat::Png).map_err(|e| e.to_string())?;
     temporary.persist(&path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub fn pick_and_store(app: &CraftApp) -> Result<Option<egui::ColorImage>, String> {
+    let dirs = dirs()?;
+    override_path(&dirs, app)?;
+    let Some(source) = rfd::FileDialog::new().add_filter("PNG, ICO, JPEG, BMP", &ENDINGS).pick_file() else {
+        return Ok(None);
+    };
+    let image = decode(&source)?.thumbnail(256, 256);
+    store_override(&dirs, app, &image)?;
     Ok(Some(texture(&image)))
 }
 
 pub fn reset(app: &CraftApp) -> Result<(), String> {
-    match std::fs::remove_file(destination(app)?) {
+    match std::fs::remove_file(override_path(&dirs()?, app)?) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e.to_string()),
@@ -91,38 +128,63 @@ fn fingerprint(bytes: &[u8]) -> String {
     format!("{hash:016x}")
 }
 
-/// The custom icon `png` as an `.ico` beside it, written if it is not there yet.
+/// The custom icon `png` as an `.ico` in `out_dir`, written if it is not there yet.
 ///
 /// An `.ico` written here is never removed, not for a new picture and not by Reset. A shortcut
 /// the launcher left alone can still name it: one the person renamed is not found again, and one
 /// they edited is theirs and keeps its icon. Removing the file would leave that shortcut blank.
 // shortcut: each picture chosen leaves one small file in the profile; sweep them once the
 // launcher can list every shortcut that names one.
-fn ico_for(app: &CraftApp, png: &Path) -> Result<PathBuf, String> {
+fn ico_for(app: &CraftApp, png: &Path, out_dir: &Path) -> Result<PathBuf, String> {
     let bytes = std::fs::read(png).map_err(|e| e.to_string())?;
-    let ico = png.with_file_name(format!("{}-{}.ico", app.id, fingerprint(&bytes)));
+    let ico = out_dir.join(format!("{}-{}.ico", app.id, fingerprint(&bytes)));
     if !ico.exists() {
-        let parent = ico.parent().ok_or("Launcher profile is unavailable")?;
-        let mut temporary = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
+        let mut temporary = tempfile::NamedTempFile::new_in(out_dir).map_err(|e| e.to_string())?;
         // An .ico picture is 256 pixels at most, and its reader wants RGBA: a picture that came
         // from a JPEG has no alpha, and would give an .ico that cannot be read back.
-        let picture = DynamicImage::ImageRgba8(decode(png)?.thumbnail(256, 256).to_rgba8());
+        let picture = DynamicImage::ImageRgba8(decode_bytes(bytes)?.thumbnail(256, 256).to_rgba8());
         picture.write_to(temporary.as_file_mut(), ImageFormat::Ico).map_err(|e| e.to_string())?;
         temporary.persist(&ico).map_err(|e| e.to_string())?;
     }
     Ok(ico)
 }
 
+/// A pack picture as a PNG in `out_dir`, named after its content and written once (a Linux menu
+/// entry needs a file that outlives the pick, and the pack folder is the person's).
+// shortcut: each pack picture used leaves one file in the profile, like the `.ico`; sweep them
+// once the launcher can list every shortcut that names one.
+fn pack_png_for(app: &CraftApp, picture: &Path, out_dir: &Path) -> Result<PathBuf, String> {
+    let bytes = icon_packs::validate_picture(picture)?;
+    let copy = out_dir.join(format!("{}-pack-{}.png", app.id, fingerprint(&bytes)));
+    if !copy.exists() {
+        std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
+        let mut temporary = tempfile::NamedTempFile::new_in(out_dir).map_err(|e| e.to_string())?;
+        temporary.write_all(&bytes).map_err(|e| e.to_string())?;
+        temporary.persist(&copy).map_err(|e| e.to_string())?;
+    }
+    Ok(copy)
+}
+
+/// The icon file a shortcut names for a resolved picture. Windows reads `.ico`; a Linux menu
+/// entry takes a PNG.
+fn shortcut_icon_file(dirs: &Dirs, app: &CraftApp, picture: &Path, source: &IconSource) -> Result<PathBuf, String> {
+    match (cfg!(windows), source) {
+        (true, _) => ico_for(app, picture, &dirs.overrides),
+        (false, IconSource::Own) => Ok(picture.to_path_buf()),
+        (false, IconSource::Pack(_)) => pack_png_for(app, picture, &dirs.overrides),
+    }
+}
+
 /// Shows `app`'s custom icon on the person's own shortcuts to it (`on`), or puts them back.
 /// `location` is where the app is installed, if it is. With no custom icon, `on` puts them back.
-pub fn sync_shortcut(app: &CraftApp, location: Option<&Path>, on: bool) -> Result<ShortcutIcon, String> {
-    let png = destination(app)?;
-    let folder = png.parent().ok_or("Launcher profile is unavailable")?;
-    let backups = folder.join("shortcut-backups");
-    let outcome = match location.filter(|_| on && png.is_file()) {
-        Some(location) => {
-            // Windows reads `.ico`; a Linux menu entry takes the PNG itself.
-            let icon = if cfg!(windows) { ico_for(app, &png)? } else { png.clone() };
+pub fn sync_shortcut(app: &CraftApp, location: Option<&Path>, on: bool, prefs: &IconPrefs) -> Result<ShortcutIcon, String> {
+    let dirs = dirs()?;
+    let backups = dirs.overrides.join("shortcut-backups");
+    let resolved = resolve(&dirs, app, prefs);
+    let outcome = match location.zip(resolved).filter(|_| on) {
+        Some((location, (picture, source))) => {
+            let icon = shortcut_icon_file(&dirs, app, &picture, &source)?;
             shortcut_icons::apply(app, location, &icon, &backups)?
         }
         None => {
@@ -139,6 +201,8 @@ pub fn sync_shortcut(app: &CraftApp, location: Option<&Path>, on: bool) -> Resul
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
 
     #[test]
@@ -162,9 +226,9 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let (app, png) = (CraftApp::by_id("photocraft").unwrap(), folder.path().join("photocraft.png"));
         DynamicImage::new_rgba8(32, 32).write_to(&mut File::create(&png).unwrap(), ImageFormat::Png).unwrap();
-        let first = ico_for(app, &png).unwrap();
+        let first = ico_for(app, &png, folder.path()).unwrap();
         DynamicImage::new_rgba8(48, 48).write_to(&mut File::create(&png).unwrap(), ImageFormat::Png).unwrap();
-        let second = ico_for(app, &png).unwrap();
+        let second = ico_for(app, &png, folder.path()).unwrap();
         assert_ne!(first, second, "a new picture is a new file");
         assert!(first.is_file() && second.is_file(), "a shortcut left alone may still name the first");
     }
@@ -176,9 +240,109 @@ mod tests {
         let png = folder.path().join("photocraft.png");
         // No alpha, as a picture picked as a JPEG is stored.
         DynamicImage::new_rgb8(300, 120).write_to(&mut File::create(&png).unwrap(), ImageFormat::Png).unwrap();
-        let ico = ico_for(CraftApp::by_id("photocraft").unwrap(), &png).unwrap();
+        let ico = ico_for(CraftApp::by_id("photocraft").unwrap(), &png, folder.path()).unwrap();
         let picture = image::open(&ico).unwrap();
         assert!(picture.width() <= 256 && picture.height() <= 256, "an .ico picture is 256 pixels at most");
-        assert_eq!(ico_for(CraftApp::by_id("photocraft").unwrap(), &png).unwrap(), ico, "the same picture keeps its file");
+        assert_eq!(ico_for(CraftApp::by_id("photocraft").unwrap(), &png, folder.path()).unwrap(), ico, "the same picture keeps its file");
+    }
+
+    fn dirs_in(root: &Path) -> Dirs {
+        Dirs { overrides: root.join("app-icon-overrides"), packs: root.join("icon-packs") }
+    }
+
+    fn photocraft() -> &'static CraftApp {
+        CraftApp::by_id("photocraft").unwrap()
+    }
+
+    fn put_pack_picture(dirs: &Dirs, pack: &str, app: &CraftApp) -> PathBuf {
+        let path = dirs.packs.join(pack).join(format!("{}.png", app.id));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        DynamicImage::new_rgba8(128, 128).write_to(&mut File::create(&path).unwrap(), ImageFormat::Png).unwrap();
+        path
+    }
+
+    fn put_override(dirs: &Dirs, app: &CraftApp) -> PathBuf {
+        store_override(dirs, app, &DynamicImage::new_rgba8(32, 32)).unwrap();
+        override_path(dirs, app).unwrap()
+    }
+
+    fn prefs<'a>(pack: Option<&'a str>, locked: &'a BTreeMap<String, Option<String>>) -> IconPrefs<'a> {
+        IconPrefs { pack, locked }
+    }
+
+    #[test]
+    fn override_beats_pack() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = dirs_in(root.path());
+        put_pack_picture(&dirs, "Blue", photocraft());
+        let own = put_override(&dirs, photocraft());
+        let locked = BTreeMap::new();
+        assert_eq!(resolve(&dirs, photocraft(), &prefs(Some("Blue"), &locked)), Some((own, IconSource::Own)));
+    }
+
+    #[test]
+    fn pack_used_when_no_override() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = dirs_in(root.path());
+        let picture = put_pack_picture(&dirs, "Blue", photocraft());
+        let locked = BTreeMap::new();
+        assert_eq!(resolve(&dirs, photocraft(), &prefs(Some("Blue"), &locked)), Some((picture, IconSource::Pack("Blue".into()))));
+        assert_eq!(resolve(&dirs, photocraft(), &prefs(None, &locked)), None);
+    }
+
+    #[test]
+    fn lock_pins_to_its_pack_and_ignores_the_active_one() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = dirs_in(root.path());
+        let pinned = put_pack_picture(&dirs, "Old", photocraft());
+        put_pack_picture(&dirs, "New", photocraft());
+        let locked = BTreeMap::from([(photocraft().id.to_string(), Some("Old".to_string()))]);
+        assert_eq!(resolve(&dirs, photocraft(), &prefs(Some("New"), &locked)), Some((pinned, IconSource::Pack("Old".into()))));
+    }
+
+    #[test]
+    fn lock_pinned_pack_deleted_gives_none() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = dirs_in(root.path());
+        put_pack_picture(&dirs, "New", photocraft());
+        let locked = BTreeMap::from([(photocraft().id.to_string(), Some("Gone".to_string()))]);
+        assert_eq!(resolve(&dirs, photocraft(), &prefs(Some("New"), &locked)), None);
+    }
+
+    #[test]
+    fn lock_without_pin_gives_none_even_with_active_pack() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = dirs_in(root.path());
+        put_pack_picture(&dirs, "New", photocraft());
+        let locked = BTreeMap::from([(photocraft().id.to_string(), None)]);
+        assert_eq!(resolve(&dirs, photocraft(), &prefs(Some("New"), &locked)), None);
+    }
+
+    #[test]
+    fn pack_ico_lands_beside_overrides_not_in_the_pack() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = dirs_in(root.path());
+        let picture = put_pack_picture(&dirs, "Blue", photocraft());
+        let listing = |dir: &Path| {
+            let mut names: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name()).collect();
+            names.sort();
+            names
+        };
+        let before = listing(picture.parent().unwrap());
+        let icon = shortcut_icon_file(&dirs, photocraft(), &picture, &IconSource::Pack("Blue".into())).unwrap();
+        assert_eq!(icon.parent(), Some(dirs.overrides.as_path()));
+        assert!(icon.is_file());
+        assert_eq!(listing(picture.parent().unwrap()), before, "the pack folder gains no file");
+    }
+
+    #[test]
+    fn store_override_replaces_atomically() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = dirs_in(root.path());
+        store_override(&dirs, photocraft(), &DynamicImage::new_rgba8(32, 32)).unwrap();
+        store_override(&dirs, photocraft(), &DynamicImage::new_rgba8(48, 40)).unwrap();
+        let path = override_path(&dirs, photocraft()).unwrap();
+        assert_eq!(decode(&path).map(|i| (i.width(), i.height())), Ok((48, 40)));
+        assert_eq!(std::fs::read_dir(&dirs.overrides).unwrap().count(), 1, "no temporary file stays");
     }
 }
