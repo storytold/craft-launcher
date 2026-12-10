@@ -8133,6 +8133,11 @@ struct PackLog {
     exists_fails: bool,
     /// Scans that wait for the test to answer them, instead of answering at once.
     hold_scans: bool,
+    /// A picked picture the host saves as an app's own, and a host that then cannot read it back.
+    picked_image: bool,
+    load_fails: bool,
+    /// The apps whose picture the launcher set in a pack, in order.
+    set_pictures: Vec<String>,
     pending_scans: Vec<std::sync::mpsc::Sender<Vec<artcraft_launcher_ui_egui::IconPackInfo>>>,
 }
 
@@ -8143,8 +8148,12 @@ impl Host for PackKeeper {
         app: &artcraft_launcher_core::CraftApp,
         _prefs: &artcraft_launcher_ui_egui::IconPrefs,
     ) -> Result<Option<(egui::ColorImage, artcraft_launcher_ui_egui::IconSource)>, String> {
-        self.0.borrow_mut().loads.push(app.id);
-        Ok(None)
+        let mut log = self.0.borrow_mut();
+        log.loads.push(app.id);
+        if log.load_fails { Err("cannot be read".into()) } else { Ok(None) }
+    }
+    fn change_app_icon(&mut self, _app: &artcraft_launcher_core::CraftApp) -> Result<Option<egui::ColorImage>, String> {
+        Ok(self.0.borrow().picked_image.then(|| egui::ColorImage::filled([1, 1], egui::Color32::WHITE)))
     }
     fn icon_packs_supported(&self) -> bool {
         true
@@ -8181,6 +8190,7 @@ impl Host for PackKeeper {
         self.0.borrow().scan.clone()
     }
     fn set_pack_picture(&mut self, _pack: &str, app_id: &str, _source: &std::path::Path) -> Result<(), String> {
+        self.0.borrow_mut().set_pictures.push(app_id.to_owned());
         if self.0.borrow().refuse == Some(app_id) { Err(format!("{app_id} is refused")) } else { Ok(()) }
     }
     fn rename_icon_pack(&mut self, from: &str, to: &str) -> Result<(), String> {
@@ -8503,6 +8513,7 @@ fn a_later_success_keeps_the_error_of_an_earlier_failure() {
     h.run_steps(4);
     h.input_mut().dropped_files.push(std::sync::Arc::new(DroppedPath("folder".into())));
     h.run_steps(3);
+    assert_eq!(log.borrow().set_pictures, [bad, good], "the picture after the failed one is still set, in order");
     assert!(h.query_by_label(&format!("{bad} is refused")).is_some(), "the failure stays visible after the next picture succeeded");
 }
 
@@ -8511,6 +8522,36 @@ fn open_new_pack_window(h: &mut Harness<'static, Option<LauncherUi>>) {
     h.run_steps(10);
     h.get_by_label("New pack").click();
     h.run_steps(4);
+}
+
+/// A pack made again under the name of the picked pack, with no Refresh between, shows its pictures.
+#[test]
+fn creating_a_pack_under_the_picked_name_reloads_the_icons() {
+    let log = Rc::new(RefCell::new(PackLog::default()));
+    log.borrow_mut().picks.push("a.png".into());
+    let mut h = pack_keeper_harness(&log);
+    h.state_mut().as_mut().unwrap().settings.active_icon_pack = Some("Neon".into());
+    open_new_pack_window(&mut h);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Name").type_text("Neon");
+    h.get_by_label("Pick · PhotoCraft").click();
+    h.run_steps(3);
+    log.borrow_mut().loads.clear();
+    h.get_by_label("Create").click();
+    h.run_steps(4);
+    assert!(log.borrow().loads.contains(&"photocraft"), "the icons are read again");
+}
+
+/// A picture the host saved is shown as the app's own even when it cannot be read back at once.
+#[test]
+fn a_picked_icon_is_the_apps_own_even_if_the_reload_fails() {
+    let log = Rc::new(RefCell::new(PackLog { picked_image: true, load_fails: true, ..Default::default() }));
+    let mut h = pack_keeper_harness(&log);
+    h.get_by_label("Set icon · PhotoCraft").scroll_to_me();
+    h.run_steps(10);
+    h.get_by_label("Set icon · PhotoCraft").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Reset · PhotoCraft").is_some(), "the row offers Reset for the new own icon");
+    assert!(h.query_by_label("Custom icon").is_some(), "and says it is a custom icon, not the default");
 }
 
 /// The pack window is modal: the Settings controls under it leave the accessibility tree, so a

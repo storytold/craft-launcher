@@ -332,11 +332,13 @@ impl LauncherUi {
         if let Some(message) = failure {
             self.toast_from_ui(message, true);
         }
-        // A new icon is put on the shortcuts by `sync_app_shortcuts`, on the next pass.
+        // The picked picture is the app's own, as the host saved it: no second read is needed to
+        // say so. `sync_app_shortcuts` puts it on the shortcuts on the next pass.
         let ctx = ui.ctx().clone();
         if let Some(id) = new_icon {
+            self.icon_sources.insert(id, crate::IconSource::Own);
+            self.shortcut_icons.remove(id);
             self.shortcut_resets_unfinished.remove(id);
-            self.reload_app_icons(&ctx, host, Some(&[id]));
         }
         // Reset puts the shortcuts back even with the switch off: they may hold an icon from
         // when it was on. The shortcuts come first, and the picture stays if they could not be

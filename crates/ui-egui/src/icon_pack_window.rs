@@ -322,6 +322,8 @@ impl LauncherUi {
                             match host.create_icon_pack(&win.name, &pictures) {
                                 Ok(()) => {
                                     out.listing = true;
+                                    // The pack may be the picked one, or a pin, made again after it was removed.
+                                    out.pictures = true;
                                     close = true;
                                 }
                                 Err(error) => fail(&mut win, error),
