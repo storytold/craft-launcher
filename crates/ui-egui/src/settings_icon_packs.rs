@@ -20,7 +20,7 @@ impl LauncherUi {
         let t = Tokens::get(ui.ctx());
         let packs = self.icon_packs_ui.packs(host);
         let active = self.settings.active_icon_pack.clone();
-        let (mut new, mut clear, mut used, mut edit, mut delete) = (false, false, None, None, None);
+        let (mut new, mut clear, mut refresh, mut used, mut edit, mut delete) = (false, false, false, None, None, None);
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             ui.label(widgets::heading(tl!("Icon packs"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
@@ -29,6 +29,8 @@ impl LauncherUi {
                 if active.is_some() {
                     clear = widgets::button(ui, tl!("Clear pack"), Kind::Secondary, 100.0).clicked();
                 }
+                let name = format!("{} · {}", tl!("Refresh"), tl!("Icon packs"));
+                refresh = widgets::labelled_button(ui, tl!("Refresh"), &name, Kind::Secondary, 100.0).clicked();
             });
         });
         ui.add_space(10.0);
@@ -90,6 +92,11 @@ impl LauncherUi {
         });
         ui.add_space(14.0);
         let ctx = ui.ctx().clone();
+        if refresh {
+            // Packs placed by hand and changed pictures show: ask the host again for both.
+            self.icon_packs_ui.forget();
+            self.reload_app_icons(&ctx, host, None);
+        }
         if new {
             self.icon_packs_ui.window = Some(PackWindow::create());
         }

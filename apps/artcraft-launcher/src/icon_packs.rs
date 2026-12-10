@@ -222,6 +222,9 @@ pub fn remove_picture(root: &Path, pack: &str, app_id: &str) -> Result<(), Strin
 /// Deletes a pack folder. A pack that is not there is fine; a link is refused.
 pub fn delete(root: &Path, pack: &str) -> Result<(), String> {
     check_name(pack)?;
+    if !is_real_dir(root) {
+        return Err("The icon packs folder is not a folder".into());
+    }
     let dir = root.join(pack);
     match fs::symlink_metadata(&dir) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -509,6 +512,8 @@ mod tests {
         let src = write(holder.path(), "s.png", &png(128, 128));
         assert!(create(&linked, "New", &[(a, src.clone())]).is_err());
         assert!(set_picture(&linked, "Mine", a, &src).is_err());
+        assert!(delete(&linked, "Mine").is_err());
+        assert!(real.join("Mine").exists());
         assert!(!real.join("New").exists());
     }
 

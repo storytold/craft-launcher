@@ -8126,10 +8126,20 @@ struct PackLog {
     scan: Vec<(&'static str, std::path::PathBuf)>,
     refuse: Option<&'static str>,
     create_error: Option<String>,
+    /// The apps whose icon the launcher asked for.
+    loads: Vec<&'static str>,
 }
 
 struct PackKeeper(Rc<RefCell<PackLog>>);
 impl Host for PackKeeper {
+    fn load_app_icon(
+        &self,
+        app: &artcraft_launcher_core::CraftApp,
+        _prefs: &artcraft_launcher_ui_egui::IconPrefs,
+    ) -> Result<Option<(egui::ColorImage, artcraft_launcher_ui_egui::IconSource)>, String> {
+        self.0.borrow_mut().loads.push(app.id);
+        Ok(None)
+    }
     fn icon_packs_supported(&self) -> bool {
         true
     }
@@ -8200,6 +8210,39 @@ fn neon() -> artcraft_launcher_ui_egui::IconPackInfo {
 fn the_card_is_hidden_when_the_host_has_no_packs() {
     let h = pack_showing_harness();
     assert!(h.query_by_label("Icon packs").is_none() && h.query_by_label("New pack").is_none());
+}
+
+/// A pack put in the folder by hand shows after Refresh, not before, and Refresh asks for every
+/// official app's icon again.
+#[test]
+fn refresh_lists_a_pack_added_behind_the_ui_and_reloads_icons() {
+    let log = Rc::new(RefCell::new(PackLog::default()));
+    let mut h = pack_keeper_harness(&log);
+    let first_load = log.borrow().loads.clone();
+    assert!(!first_load.is_empty(), "the start loads the official apps");
+    log.borrow_mut().packs.push(neon());
+    h.run_steps(4);
+    assert!(h.query_by_label("Edit · Neon").is_none(), "the list is kept until it is asked for again");
+    h.get_by_label("Refresh · Icon packs").scroll_to_me();
+    h.run_steps(10);
+    log.borrow_mut().loads.clear();
+    h.get_by_label("Refresh · Icon packs").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Edit · Neon").is_some(), "Refresh lists the new pack");
+    assert_eq!(log.borrow().loads, first_load, "every official app was reloaded");
+}
+
+/// The list is asked again each time Settings opens.
+#[test]
+fn opening_settings_again_lists_a_pack_added_meanwhile() {
+    let log = Rc::new(RefCell::new(PackLog::default()));
+    let mut h = pack_keeper_harness(&log);
+    log.borrow_mut().packs.push(neon());
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(h.query_by_label("Edit · Neon").is_none());
+    open_settings_category(&mut h, "Appearance");
+    assert!(h.query_by_label("Edit · Neon").is_some(), "the reopened page lists it");
 }
 
 #[test]

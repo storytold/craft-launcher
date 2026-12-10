@@ -26,6 +26,8 @@ pub(crate) struct IconPackUi {
     pub(crate) confirm_delete: Option<String>,
     /// The host's list, asked again only after a change: listing reads every picture.
     listed: Option<Vec<IconPackInfo>>,
+    /// Settings was open in the last frame.
+    settings_was_open: bool,
 }
 
 impl IconPackUi {
@@ -40,6 +42,15 @@ impl IconPackUi {
 
     pub(crate) fn forget(&mut self) {
         self.listed = None;
+    }
+
+    /// Asks the host for the list again each time Settings opens: a pack may have been put in
+    /// its folder by hand since.
+    pub(crate) fn settings_shown(&mut self, open: bool) {
+        if open && !self.settings_was_open {
+            self.forget();
+        }
+        self.settings_was_open = open;
     }
 }
 

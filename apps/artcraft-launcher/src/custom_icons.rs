@@ -146,11 +146,11 @@ fn fingerprint(bytes: &[u8]) -> String {
 /// An `.ico` written here is never removed, not for a new picture and not by Reset. A shortcut
 /// the launcher left alone can still name it: one the person renamed is not found again, and one
 /// they edited is theirs and keeps its icon. Removing the file would leave that shortcut blank.
-// shortcut: each picture chosen leaves one small file in the profile; sweep them once the
-// launcher can list every shortcut that names one.
 ///
 /// `checked` is the picture's bytes when a size check already read them (a pack picture); the
 /// file is then not read again.
+// shortcut: each picture chosen leaves one small file in the profile; sweep them once the
+// launcher can list every shortcut that names one.
 fn ico_for(app: &CraftApp, png: &Path, checked: Option<Vec<u8>>, out_dir: &Path) -> Result<PathBuf, String> {
     let bytes = match checked {
         Some(bytes) => bytes,
@@ -172,8 +172,11 @@ fn ico_for(app: &CraftApp, png: &Path, checked: Option<Vec<u8>>, out_dir: &Path)
 /// entry needs a file that outlives the pick, and the pack folder is the person's).
 // shortcut: each pack picture used leaves one file in the profile, like the `.ico`; sweep them
 // once the launcher can list every shortcut that names one.
-fn pack_png_for(app: &CraftApp, picture: &Path, out_dir: &Path) -> Result<PathBuf, String> {
-    let bytes = icon_packs::validate_picture(picture)?;
+fn pack_png_for(app: &CraftApp, picture: &Path, checked: Option<Vec<u8>>, out_dir: &Path) -> Result<PathBuf, String> {
+    let bytes = match checked {
+        Some(bytes) => bytes,
+        None => icon_packs::validate_picture(picture)?,
+    };
     let copy = out_dir.join(format!("{}-pack-{}.png", app.id, fingerprint(&bytes)));
     if !copy.exists() {
         artcraft_launcher_native::paths::write_atomic(&copy, &bytes)?;
@@ -187,7 +190,7 @@ fn shortcut_icon_file(dirs: &Dirs, app: &CraftApp, picture: &Path, source: &Icon
     match (cfg!(windows), source) {
         (true, _) => ico_for(app, picture, checked, &dirs.overrides),
         (false, IconSource::Own) => Ok(picture.to_path_buf()),
-        (false, IconSource::Pack(_)) => pack_png_for(app, picture, &dirs.overrides),
+        (false, IconSource::Pack(_)) => pack_png_for(app, picture, checked, &dirs.overrides),
     }
 }
 
@@ -256,6 +259,15 @@ mod tests {
         let missing = folder.path().join("gone.png");
         let ico = ico_for(CraftApp::by_id("photocraft").unwrap(), &missing, Some(bytes.into_inner()), folder.path()).unwrap();
         assert!(ico.is_file());
+    }
+
+    #[test]
+    fn a_checked_pack_picture_is_copied_without_a_second_read() {
+        let folder = tempfile::tempdir().unwrap();
+        let bytes = b"checked bytes".to_vec();
+        let missing = folder.path().join("gone.png");
+        let copy = pack_png_for(CraftApp::by_id("photocraft").unwrap(), &missing, Some(bytes.clone()), folder.path()).unwrap();
+        assert_eq!(std::fs::read(copy).unwrap(), bytes);
     }
 
     #[test]

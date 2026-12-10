@@ -1544,6 +1544,7 @@ impl LauncherUi {
         });
         // Draw the popup over the page but let any modal that opened this frame take precedence.
         self.nightly_check_details_popup(&ctx, footer);
+        self.icon_packs_ui.settings_shown(matches!(self.dialog, Some(Dialog::Settings)));
         if matches!(self.dialog, Some(Dialog::Settings)) {
             self.detail_zoom = false;
         } else {
