@@ -88,6 +88,9 @@ pub enum Downgrade<'a> {
     /// The installed copy stays until the older one is in place (see [`keeps_old_copy`]). No
     /// older package is needed.
     KeepOldCopy,
+    /// A Windows Installer copy whose release isn't published any more: nothing can be put back
+    /// if the downgrade fails, and the person agreed to go back anyway.
+    WithoutWayBack,
 }
 
 /// A failed Windows Installer downgrade that put the previous package back: the product code of
@@ -132,7 +135,9 @@ pub fn keeps_old_copy(kind: PackageKind, existing: Option<&Installed>, previous:
 fn downgrade_is_safe(downgrade: Option<Downgrade<'_>>, kind: PackageKind, existing: Option<&Installed>, previous: Option<&Record>) -> bool {
     match downgrade {
         None => true,
-        Some(Downgrade::Reinstall { .. }) => kind == PackageKind::Msi && existing.is_some_and(|inst| inst.source == InstallSource::Msi),
+        Some(Downgrade::Reinstall { .. } | Downgrade::WithoutWayBack) => {
+            kind == PackageKind::Msi && existing.is_some_and(|inst| inst.source == InstallSource::Msi)
+        }
         Some(Downgrade::KeepOldCopy) => keeps_old_copy(kind, existing, previous),
     }
 }
@@ -310,7 +315,7 @@ fn install_at_with_profile(
                 let (file, sha256) = download(previous, asset, job)?;
                 Some((file, sha256, previous.version_label()))
             }
-            Some(Downgrade::KeepOldCopy) | None => None,
+            Some(Downgrade::KeepOldCopy | Downgrade::WithoutWayBack) | None => None,
         };
         // The checksum is kept for the Windows all-users route, which checks the held package again.
         let (file, sha256) = download(release, asset, job)?;
@@ -425,17 +430,27 @@ fn install_at_with_profile(
             // An update lands in the same Windows Installer context as the copy being replaced:
             // per-machine needs elevation, per-user must not duplicate itself per-machine. A
             // fresh install passes no context and takes the package's own default.
-            let failure = match &rollback {
-                Some((previous, previous_sha256, previous_version)) => windows::downgrade_msi(
+            let installed = existing.and_then(|inst| inst.version.as_ref()).map(ToString::to_string).unwrap_or_default();
+            let failure = match (&rollback, job.downgrade) {
+                (Some((previous, previous_sha256, previous_version)), _) => windows::downgrade_msi(
                     app,
                     windows::Package { file: &file, sha256: &sha256, version: &version },
-                    windows::Package { file: previous, sha256: previous_sha256, version: previous_version },
+                    windows::Restore::Package(windows::Package { file: previous, sha256: previous_sha256, version: previous_version }),
                     destination.as_deref(),
                     msi_scope,
                     job.stop,
                     &mut *job.phase,
                 ),
-                None => windows::run_msi(
+                (None, Some(Downgrade::WithoutWayBack)) => windows::downgrade_msi(
+                    app,
+                    windows::Package { file: &file, sha256: &sha256, version: &version },
+                    windows::Restore::Nothing { installed: &installed },
+                    destination.as_deref(),
+                    msi_scope,
+                    job.stop,
+                    &mut *job.phase,
+                ),
+                (None, _) => windows::run_msi(
                     app,
                     windows::Package { file: &file, sha256: &sha256, version: &version },
                     destination.as_deref(),
@@ -940,7 +955,7 @@ fn download_turn(app: &CraftApp, asset: &Asset, job: &mut Job<'_>) -> Result<Opt
     let here = |asset: &Asset| crate::http::finished(&download_path(job.paths, asset), asset.size);
     let put_back_here = match job.downgrade {
         Some(Downgrade::Reinstall { asset, .. }) => here(asset),
-        Some(Downgrade::KeepOldCopy) | None => true,
+        Some(Downgrade::KeepOldCopy | Downgrade::WithoutWayBack) | None => true,
     };
     let place = job.place.take();
     if here(asset) && put_back_here {
@@ -2861,15 +2876,41 @@ pub mod windows {
         pub version: &'a str,
     }
 
+    /// What a downgrade puts back if the chosen version doesn't go in.
+    pub(super) enum Restore<'a> {
+        /// The installed version's package (or the pre-release the person agreed to).
+        Package(Package<'a>),
+        /// Nothing: the `installed` version isn't published any more, and the person agreed to go
+        /// back without a way back.
+        Nothing { installed: &'a str },
+    }
+
+    impl Restore<'_> {
+        /// The version the messages name as the one installed before.
+        fn version(&self) -> &str {
+            match self {
+                Self::Package(package) => package.version,
+                Self::Nothing { installed } => installed,
+            }
+        }
+
+        fn package(&self) -> Option<&Package<'_>> {
+            match self {
+                Self::Package(package) => Some(package),
+                Self::Nothing { .. } => None,
+            }
+        }
+    }
+
     /// Goes back to `chosen` from a newer installed copy, which the app packages won't install
     /// over: removes it, installs `chosen` in the same folder and context, and puts `previous`
-    /// back if that does not finish (see [`msi_downgrade`]). An all-users copy does all three
-    /// under one permission prompt, or not at all; a per-user copy needs none, and runs them one
-    /// by one in a single turn of the installer queue.
+    /// back if that does not finish and there is a package for it (see [`msi_downgrade`]). An
+    /// all-users copy does all three under one permission prompt, or not at all; a per-user copy
+    /// needs none, and runs them one by one in a single turn of the installer queue.
     pub(super) fn downgrade_msi(
         app: &CraftApp,
         chosen: Package<'_>,
-        previous: Package<'_>,
+        previous: Restore<'_>,
         destination: Option<&Path>,
         scope: Option<MsiScope>,
         stop: &Stop,
@@ -2877,10 +2918,15 @@ pub mod windows {
     ) -> Result<(), super::Failure> {
         // Resolved once, before anything is checked or held, as in [`run_msi`].
         let resolve = |path: &Path| msi_path(path).map_err(|error| super::Failure { error, put_back: None });
-        let (chosen_file, previous_file) = (resolve(chosen.file)?, resolve(previous.file)?);
+        let chosen_file = resolve(chosen.file)?;
+        let previous_file = previous.package().map(|previous| resolve(previous.file)).transpose()?;
         let chosen = Package { file: &chosen_file, ..chosen };
-        let previous = Package { file: &previous_file, ..previous };
-        let previous_numbers = super::version::parse(previous.version);
+        let previous_package = previous.package().zip(previous_file.as_deref()).map(|(previous, file)| Package {
+            file,
+            sha256: previous.sha256,
+            version: previous.version,
+        });
+        let previous_numbers = super::version::parse(previous.version());
         let selected_scope = scope.unwrap_or(MsiScope::PerUser);
         let installs = removable(crate::detect::windows::msi_installs(app), Some(selected_scope));
         let outcome = INSTALLER.alone(&cancelled(stop), &mut turn(phase, JobPhase::Installing), || -> Result<(), msi_downgrade::Failed> {
@@ -2896,15 +2942,20 @@ pub mod windows {
                 if destination.is_none() {
                     return Err(elevated::no_folder(app.name).into());
                 }
-                // The helper checks both again itself; this only spares a prompt for packages it would refuse.
+                // The helper checks these again itself; this only spares a prompt for packages it would refuse.
                 held::check_publisher(app, chosen.file, true)?;
-                held::check_publisher(app, previous.file, true)?;
+                if let Some(previous) = &previous_package {
+                    held::check_publisher(app, previous.file, true)?;
+                }
                 let package =
                     |p: &Package<'_>| elevated::Package { file: p.file.to_path_buf(), sha256: p.sha256.to_string(), version: p.version.to_string() };
                 let job = elevated::Job {
                     app: app.id.to_string(),
                     chosen: package(&chosen),
-                    previous: package(&previous),
+                    previous: match &previous_package {
+                        Some(previous) => elevated::Previous::Package(package(previous)),
+                        None => elevated::Previous::Withdrawn { version: previous.version().to_string() },
+                    },
                     folder: destination.map(Path::to_path_buf),
                 };
                 // One prompt for all three steps: separate prompts are no route, since refusing a
@@ -2912,14 +2963,18 @@ pub mod windows {
                 return elevated::run(&job, app.name);
             }
             // One turn for all three steps: once the copy is removed, nothing waiting in the queue
-            let _held = (held::hold(chosen.file, chosen.sha256)?, held::hold(previous.file, previous.sha256)?);
+            let _held = (
+                held::hold(chosen.file, chosen.sha256)?,
+                previous_package.as_ref().map(|previous| held::hold(previous.file, previous.sha256)).transpose()?,
+            );
+            let mut reinstall = previous_package.as_ref().map(|previous| move || run_direct(previous.file, destination, scope));
             msi_downgrade::run(msi_downgrade::Steps {
                 app: app.name,
                 chosen: chosen.version,
-                previous: previous.version,
+                previous: previous.version(),
                 remove: &mut || remove_listed(app, &installs),
                 install_chosen: &mut || run_direct(chosen.file, destination, scope),
-                reinstall_previous: &mut || run_direct(previous.file, destination, scope),
+                reinstall_previous: reinstall.as_mut().map(|r| r as &mut dyn FnMut() -> Result<(), String>),
             })
         });
         outcome

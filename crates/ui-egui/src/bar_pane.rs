@@ -37,7 +37,8 @@ impl BarPane {
         self.pane.set_label(label);
         let ctx = self.pane.context();
         if self.fonts != Some(cjk) {
-            ctx.set_fonts(theme::font_definitions(cjk));
+            // The platform's size: the launcher's text size does not reach the bars.
+            crate::ui_fonts::install(ctx, 1.0, cjk);
             self.fonts = Some(cjk);
         }
         if self.theme != Some(choice) {

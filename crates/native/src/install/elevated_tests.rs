@@ -41,11 +41,11 @@ fn job(folder: Option<&str>) -> Job {
     Job {
         app: "filmcraft".into(),
         chosen: Package { file: PathBuf::from(format!(r"{downloads}\filmcraft-0.13.0.msi")), sha256: SHA_A.into(), version: "0.13.0".into() },
-        previous: Package {
+        previous: Previous::Package(Package {
             file: PathBuf::from(format!(r"{downloads}\filmcraft-0.14.0-nightly.2.msi")),
             sha256: SHA_B.into(),
             version: "0.14.0-nightly.2".into(),
-        },
+        }),
         folder: folder.map(PathBuf::from),
     }
 }
@@ -84,6 +84,28 @@ fn the_whole_job_travels_on_the_command_line_and_round_trips() {
     }
 }
 
+/// A withdrawn release has no package to put back: the job says so, and nothing on the command
+/// line can turn that into a package, or a package into nothing to put back.
+#[test]
+fn a_job_with_nothing_to_put_back_round_trips_and_stays_that_way() {
+    let run = new_run().unwrap();
+    let withdrawn = Job { previous: Previous::Withdrawn { version: "0.24.0".into() }, ..job(Some(r"C:\Program Files\ArtCraft\FilmCraft")) };
+    let line = parameters(&run, &withdrawn).unwrap();
+    let args = split(&line);
+    assert_eq!(parse_args(&args), Some(Ok((run.clone(), withdrawn.clone()))), "{line}");
+    let bad_version = Job { previous: Previous::Withdrawn { version: "0.24.0 /x".into() }, ..withdrawn };
+    assert!(parameters(&run, &bad_version).is_err());
+    let with_package = split(&parameters(&run, &job(None)).unwrap());
+    for (at, value) in [(7, NO_PACKAGE), (8, "")] {
+        let mut changed = with_package.clone();
+        changed[at] = value.into();
+        assert!(matches!(parse_args(&changed), Some(Err(_))), "{at}: {value:?} alone is neither a package nor nothing");
+    }
+    let mut file_for_nothing = args.clone();
+    file_for_nothing[8] = r"C:\x.msi".into();
+    assert!(matches!(parse_args(&file_for_nothing), Some(Err(_))), "a file with no checksum");
+}
+
 #[test]
 fn the_command_line_refuses_what_could_break_out_of_its_quotes_or_isnt_a_checksum() {
     let run = new_run().unwrap();
@@ -94,10 +116,10 @@ fn the_command_line_refuses_what_could_break_out_of_its_quotes_or_isnt_a_checksu
         parameters(&run, &job)
     };
     assert!(with(&|j| j.chosen.file = PathBuf::from("C:\\a\"b.msi")).is_err());
-    assert!(with(&|j| j.previous.file = PathBuf::from("C:\\a\nb.msi")).is_err());
+    assert!(with(&|j| j.previous = Previous::Package(Package { file: PathBuf::from("C:\\a\nb.msi"), ..j.chosen.clone() })).is_err());
     assert!(with(&|j| j.folder = Some(PathBuf::from("C:\\Program Files\\FilmCraft\\"))).is_err());
     assert!(with(&|j| j.chosen.sha256 = "ab".into()).is_err());
-    assert!(with(&|j| j.previous.sha256 = SHA_A.replace('a', "g")).is_err());
+    assert!(with(&|j| j.previous = Previous::Package(Package { sha256: SHA_A.replace('a', "g"), ..j.chosen.clone() })).is_err());
     assert!(with(&|j| j.chosen.version = "0.13.0 /x".into()).is_err());
     assert!(with(&|j| j.app = "FilmCraft \"x\"".into()).is_err());
     assert!(parameters("../../Windows", &good).is_err());
