@@ -15,7 +15,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use artcraft_launcher_core::protocol::{McpAccess, McpAgents, McpAppAccess, McpClient, McpClientState};
 use serde_json::{Map, Value, json};
 
-use artcraft_launcher_core::CraftApp;
+#[cfg(target_os = "linux")]
+use artcraft_launcher_core::InstallSource;
+use artcraft_launcher_core::{CraftApp, Installed};
 
 /// The key our entry has in a client's `mcpServers`.
 pub use artcraft_launcher_core::mcp_config::SERVER_KEY;
@@ -223,15 +225,19 @@ pub fn unregister(config: &Path, gateway: &Path) -> Result<(), String> {
 
 /// Every installed Craft app with a usable MCP command, in suite order.
 /// The backend supplies detection so tests can substitute their own installed copies.
-pub fn installed_apps(detect: impl Fn(&CraftApp) -> Option<artcraft_launcher_core::Installed>) -> Vec<AppEntry> {
+pub fn installed_apps(detect: impl Fn(&CraftApp) -> Option<Installed>) -> Vec<AppEntry> {
     #[cfg(target_os = "linux")]
     let previous = mcp_dir().map(|dir| found_before(&dir)).unwrap_or_default();
+    // An AppImage keeps its CLI inside the image. Extract it once into the launcher's cache: the
+    // gateway starts on the host and needs a real executable path it can spawn.
+    #[cfg(target_os = "linux")]
+    let cli_cache = crate::paths::Paths::new().ok().map(|paths| paths.cache.join("mcp-cli"));
     artcraft_launcher_core::SUITE
         .iter()
         .filter_map(|app| {
             let installed = detect(app)?;
             #[cfg(target_os = "linux")]
-            if installed.source == artcraft_launcher_core::InstallSource::Flatpak {
+            if installed.source == InstallSource::Flatpak {
                 // The MCP gateway starts on the host and needs an absolute host path.
                 if crate::process::in_sandbox() {
                     return None;
@@ -241,6 +247,11 @@ pub fn installed_apps(detect: impl Fn(&CraftApp) -> Option<artcraft_launcher_cor
                     crate::process::run_command(info, "flatpak", std::time::Duration::from_secs(3))
                 });
             }
+            #[cfg(target_os = "linux")]
+            if is_appimage_install(&installed) {
+                let cache = cli_cache.as_deref()?;
+                return appimage_entry(app, &installed, cache, extract_appimage_cli);
+            }
             native_entry(app, &installed.location)
         })
         .collect()
@@ -249,6 +260,86 @@ pub fn installed_apps(detect: impl Fn(&CraftApp) -> Option<artcraft_launcher_cor
 fn native_entry(app: &CraftApp, location: &str) -> Option<AppEntry> {
     let command = cli_path_for(location, app).filter(|path| path.is_absolute())?;
     Some(AppEntry { id: app.id.into(), name: app.name.into(), command, args: vec!["mcp".into()] })
+}
+
+#[cfg(target_os = "linux")]
+fn is_appimage_install(installed: &Installed) -> bool {
+    installed.source == InstallSource::AppImage
+        || (installed.source == InstallSource::Launcher
+            && Path::new(&installed.location).extension().is_some_and(|extension| extension.eq_ignore_ascii_case("appimage")))
+}
+
+/// An AppImage has no CLI beside it: the CLI lives at `usr/bin/<stem>-cli` inside the image.
+/// `extract` supplies that path, so the registry names a binary the host can spawn, and tests can
+/// stand in for the AppImage runtime.
+#[cfg(target_os = "linux")]
+fn appimage_entry(
+    app: &CraftApp,
+    installed: &Installed,
+    cache: &Path,
+    extract: impl FnOnce(&CraftApp, &Path, &Path) -> Option<PathBuf>,
+) -> Option<AppEntry> {
+    // The gateway runs on the host; a sandbox can neither see the image nor the extracted CLI.
+    if crate::process::in_sandbox() {
+        return None;
+    }
+    // Keep one CLI per app. `extract_appimage_cli` refreshes it when the image stamp changes.
+    // Including the version here would leave a full old CLI behind after every update.
+    let slot = cache.join(app.id);
+    let command = extract(app, Path::new(&installed.location), &slot)?;
+    command.is_absolute().then(|| AppEntry { id: app.id.into(), name: app.name.into(), command, args: vec!["mcp".into()] })
+}
+
+/// Unpack the CLI from the image into `slot` once, and reuse it while the image is unchanged.
+#[cfg(target_os = "linux")]
+fn extract_appimage_cli(app: &CraftApp, image: &Path, slot: &Path) -> Option<PathBuf> {
+    use std::time::Duration;
+
+    let stamp = image_stamp(image)?;
+    let marker = slot.join("source.txt");
+    if let Ok(saved) = std::fs::read_to_string(&marker)
+        && let Some((saved_stamp, stem)) = saved.trim().split_once('\n')
+        && saved_stamp == stamp
+        && app.stems().any(|candidate| candidate == stem)
+    {
+        let cached = slot.join(format!("{stem}-cli"));
+        if runnable(&cached) {
+            return Some(cached);
+        }
+    }
+
+    let temp = tempfile::tempdir().ok()?;
+    for stem in app.stems() {
+        let mut info = crate::process::command(image);
+        info.current_dir(temp.path()).arg("--appimage-extract").arg(format!("usr/bin/{stem}-cli"));
+        let program = image.to_str()?;
+        let unpacked = temp.path().join("squashfs-root/usr/bin").join(format!("{stem}-cli"));
+        if crate::process::run_command(info, program, Duration::from_secs(60)).is_err() || !runnable(&unpacked) {
+            continue;
+        }
+        let destination = slot.join(format!("{stem}-cli"));
+        let bytes = std::fs::read(&unpacked).ok()?;
+        crate::paths::write_atomic(&destination, &bytes).ok()?;
+        std::fs::set_permissions(&destination, std::fs::metadata(&unpacked).ok()?.permissions()).ok()?;
+        crate::paths::write_atomic(&marker, format!("{stamp}\n{stem}").as_bytes()).ok()?;
+        return Some(destination);
+    }
+    log::warn!("no CLI inside {} for {}", image.display(), app.id);
+    None
+}
+
+/// A change to the image (path, size or modification time) invalidates the extracted CLI.
+#[cfg(target_os = "linux")]
+fn image_stamp(image: &Path) -> Option<String> {
+    let meta = std::fs::metadata(image).ok()?;
+    let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(format!("{}|{}|{}", image.display(), modified.as_nanos(), meta.len()))
+}
+
+#[cfg(target_os = "linux")]
+fn runnable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
 }
 
 #[cfg(target_os = "linux")]
