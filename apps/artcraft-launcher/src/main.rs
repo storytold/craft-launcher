@@ -9,6 +9,7 @@ mod custom_icons;
 mod frame_log;
 #[cfg(target_os = "macos")]
 mod hiding;
+mod icon_packs;
 mod logging;
 mod mock;
 mod motion;
