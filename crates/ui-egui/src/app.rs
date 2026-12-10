@@ -939,16 +939,16 @@ impl LauncherUi {
         }
     }
 
+    /// The official apps of the catalog, in the order of `entries`.
+    pub(crate) fn official_apps(&self) -> impl Iterator<Item = &'static artcraft_launcher_core::CraftApp> + '_ {
+        self.entries.iter().map(|entry| entry.app).filter(|app| app.kind == artcraft_launcher_core::catalog::AppKind::Official)
+    }
+
     /// Loads the icons of the official apps in `only` (all when `None`) from the host, with the
     /// current pick, and notes where each came from. An app that now has no custom icon but had one
     /// gets its shortcuts put back, because `sync_app_shortcuts` acts only on a custom texture.
     pub(crate) fn reload_app_icons(&mut self, ctx: &egui::Context, host: &mut dyn Host, only: Option<&[&'static str]>) {
-        let apps: Vec<_> = self
-            .entries
-            .iter()
-            .map(|entry| entry.app)
-            .filter(|app| app.kind == artcraft_launcher_core::catalog::AppKind::Official && only.is_none_or(|ids| ids.contains(&app.id)))
-            .collect();
+        let apps: Vec<_> = self.official_apps().filter(|app| only.is_none_or(|ids| ids.contains(&app.id))).collect();
         let (mut failures, mut dropped) = (Vec::new(), Vec::new());
         for app in apps {
             // Every reloaded app is looked at again by `sync_app_shortcuts`, except one whose Reset
@@ -2847,14 +2847,7 @@ mod tests {
     /// pack "Neon" holding a picture for each, and both apps showing their own picture.
     fn icon_launcher() -> (LauncherUi, egui::Context, Rc<RefCell<Store>>, IconHost, [&'static str; 2]) {
         let (mut launcher, _, ctx) = launcher();
-        let ids: Vec<_> = launcher
-            .entries
-            .iter()
-            .map(|e| e.app)
-            .filter(|a| a.kind == artcraft_launcher_core::catalog::AppKind::Official)
-            .map(|a| a.id)
-            .take(2)
-            .collect();
+        let ids: Vec<_> = launcher.official_apps().map(|a| a.id).take(2).collect();
         let ids = [ids[0], ids[1]];
         let store = Rc::new(RefCell::new(Store::default()));
         store.borrow_mut().packs.insert("Neon".into(), ids.into_iter().collect());

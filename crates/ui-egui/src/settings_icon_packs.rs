@@ -18,7 +18,7 @@ impl LauncherUi {
             return;
         }
         let t = Tokens::get(ui.ctx());
-        let packs = self.icon_packs_ui.packs(host).to_vec();
+        let packs = self.icon_packs_ui.packs(host);
         let active = self.settings.active_icon_pack.clone();
         let (mut new, mut clear, mut used, mut edit, mut delete) = (false, false, None, None, None);
         ui.add_space(10.0);
@@ -38,7 +38,7 @@ impl LauncherUi {
                 ui.label(RichText::new(tl!("No icon packs yet")).color(t.muted));
                 ui.add_space(14.0);
             }
-            for pack in &packs {
+            for pack in packs {
                 let is_active = active.as_deref() == Some(pack.name.as_str());
                 let height = crate::settings_dialog::row_scaled(ui, ROW_H);
                 let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());

@@ -122,8 +122,7 @@ impl LauncherUi {
     fn pack_window(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
         let Some(mut win) = self.icon_packs_ui.window.take() else { return };
         let t = Tokens::get(ctx);
-        let apps: Vec<_> =
-            self.entries.iter().map(|entry| entry.app).filter(|app| app.kind == artcraft_launcher_core::catalog::AppKind::Official).collect();
+        let apps: Vec<_> = self.official_apps().collect();
         let covered = win
             .edit
             .as_ref()
@@ -147,7 +146,7 @@ impl LauncherUi {
         }
         let modal = crate::sheet::modal(egui::Id::unique("icon-pack-window")).frame(crate::sheet::frame(&t).inner_margin(theme::PAD as i8));
         let response = modal.show(ctx, |ui| {
-            ui.set_width(520.0f32.min(ctx.content_rect().width() - 80.0));
+            ui.set_width(520.0f32.min((ctx.content_rect().width() - 80.0).max(0.0)));
             let title = match &win.edit {
                 Some(pack) => fmt(tl!("Edit pack · {name}"), &[("name", pack)]),
                 None => tl!("New pack").to_owned(),
@@ -273,7 +272,7 @@ impl LauncherUi {
         let modal = crate::sheet::modal(egui::Id::unique("icon-pack-delete")).frame(crate::sheet::frame(&t).inner_margin(theme::PAD as i8));
         let (mut delete, mut cancel) = (false, false);
         let response = modal.show(ctx, |ui| {
-            ui.set_width(420.0f32.min(ctx.content_rect().width() - 80.0));
+            ui.set_width(420.0f32.min((ctx.content_rect().width() - 80.0).max(0.0)));
             ui.label(widgets::heading(&fmt(tl!("Delete {name}?"), &[("name", &name)]), theme::DIALOG_TITLE, t.ink_strong));
             ui.add_space(14.0);
             ui.label(

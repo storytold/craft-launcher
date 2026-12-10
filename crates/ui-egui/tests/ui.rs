@@ -8116,6 +8116,7 @@ struct PackLog {
     picks: Vec<std::path::PathBuf>,
     created: Vec<(String, Vec<(&'static str, std::path::PathBuf)>)>,
     deleted: Vec<String>,
+    renamed: Vec<(String, String)>,
     create_error: Option<String>,
 }
 
@@ -8133,6 +8134,10 @@ impl Host for PackKeeper {
             return Err(error);
         }
         log.created.push((name.to_owned(), pictures.to_vec()));
+        Ok(())
+    }
+    fn rename_icon_pack(&mut self, from: &str, to: &str) -> Result<(), String> {
+        self.0.borrow_mut().renamed.push((from.to_owned(), to.to_owned()));
         Ok(())
     }
     fn delete_icon_pack(&mut self, name: &str) -> Result<(), String> {
@@ -8279,4 +8284,29 @@ fn use_pack_button_name_includes_the_pack() {
     assert_eq!(h.state().as_ref().unwrap().settings.active_icon_pack.as_deref(), Some("Neon"));
     assert!(h.query_by_label("Active").is_some(), "the mark is text");
     assert!(h.query_by_label("Clear pack").is_some());
+}
+
+#[test]
+fn renaming_a_pack_moves_the_pick_and_the_locks_with_it() {
+    let log = Rc::new(RefCell::new(PackLog { packs: vec![neon()], ..Default::default() }));
+    let mut h = pack_keeper_harness(&log);
+    {
+        let settings = &mut h.state_mut().as_mut().unwrap().settings;
+        settings.active_icon_pack = Some("Neon".into());
+        settings.locked_icons.insert("photocraft".into(), Some("Neon".into()));
+        settings.locked_icons.insert("other".into(), Some("Elsewhere".into()));
+    }
+    h.get_by_label("Edit · Neon").scroll_to_me();
+    h.run_steps(10);
+    h.get_by_label("Edit · Neon").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Name").type_text("er");
+    h.run_steps(2);
+    h.get_by_label("Rename").click();
+    h.run_steps(4);
+    assert_eq!(log.borrow().renamed, [("Neon".to_owned(), "Neoner".to_owned())]);
+    let settings = &h.state().as_ref().unwrap().settings;
+    assert_eq!(settings.active_icon_pack.as_deref(), Some("Neoner"));
+    assert_eq!(settings.locked_icons.get("photocraft"), Some(&Some("Neoner".to_owned())));
+    assert_eq!(settings.locked_icons.get("other"), Some(&Some("Elsewhere".to_owned())), "a lock on another pack stays");
 }
