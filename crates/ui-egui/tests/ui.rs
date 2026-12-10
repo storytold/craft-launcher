@@ -8117,6 +8117,9 @@ struct PackLog {
     created: Vec<(String, Vec<(&'static str, std::path::PathBuf)>)>,
     deleted: Vec<String>,
     renamed: Vec<(String, String)>,
+    /// What a dropped folder holds, and the app whose picture the host refuses.
+    scan: Vec<(&'static str, std::path::PathBuf)>,
+    refuse: Option<&'static str>,
     create_error: Option<String>,
 }
 
@@ -8135,6 +8138,12 @@ impl Host for PackKeeper {
         }
         log.created.push((name.to_owned(), pictures.to_vec()));
         Ok(())
+    }
+    fn scan_icon_folder(&self, _folder: &std::path::Path) -> Vec<(&'static str, std::path::PathBuf)> {
+        self.0.borrow().scan.clone()
+    }
+    fn set_pack_picture(&mut self, _pack: &str, app_id: &str, _source: &std::path::Path) -> Result<(), String> {
+        if self.0.borrow().refuse == Some(app_id) { Err(format!("{app_id} is refused")) } else { Ok(()) }
     }
     fn rename_icon_pack(&mut self, from: &str, to: &str) -> Result<(), String> {
         self.0.borrow_mut().renamed.push((from.to_owned(), to.to_owned()));
@@ -8309,4 +8318,34 @@ fn renaming_a_pack_moves_the_pick_and_the_locks_with_it() {
     assert_eq!(settings.active_icon_pack.as_deref(), Some("Neoner"));
     assert_eq!(settings.locked_icons.get("photocraft"), Some(&Some("Neoner".to_owned())));
     assert_eq!(settings.locked_icons.get("other"), Some(&Some("Elsewhere".to_owned())), "a lock on another pack stays");
+}
+
+#[derive(Debug)]
+struct DroppedPath(std::path::PathBuf);
+impl egui::DroppedFile for DroppedPath {
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        Err("not read".into())
+    }
+}
+
+#[test]
+fn a_later_success_keeps_the_error_of_an_earlier_failure() {
+    let mut ids = artcraft_launcher_core::hosted_catalog::apps()
+        .iter()
+        .filter(|app| app.kind == artcraft_launcher_core::catalog::AppKind::Official)
+        .map(|app| app.id);
+    let (bad, good) = (ids.next().unwrap(), ids.next().unwrap());
+    let log = Rc::new(RefCell::new(PackLog { packs: vec![neon()], refuse: Some(bad), ..Default::default() }));
+    log.borrow_mut().scan = vec![(bad, "bad.png".into()), (good, "good.png".into())];
+    let mut h = pack_keeper_harness(&log);
+    h.get_by_label("Edit · Neon").scroll_to_me();
+    h.run_steps(10);
+    h.get_by_label("Edit · Neon").click();
+    h.run_steps(4);
+    h.input_mut().dropped_files.push(std::sync::Arc::new(DroppedPath("folder".into())));
+    h.run_steps(3);
+    assert!(h.query_by_label(&format!("{bad} is refused")).is_some(), "the failure stays visible after the next picture succeeded");
 }

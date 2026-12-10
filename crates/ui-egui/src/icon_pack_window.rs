@@ -102,7 +102,6 @@ fn apply(host: &mut dyn Host, win: &mut PackWindow, out: &mut Outcome, app: &'st
     };
     match result {
         Ok(()) => {
-            win.error = None;
             if win.edit.is_some() {
                 out.listing = true;
                 out.pictures = true;
@@ -141,6 +140,10 @@ impl LauncherUi {
             }
         }
         let mut out = Outcome::default();
+        // Cleared once per batch: a later success must not hide an earlier failure.
+        if !dropped.is_empty() {
+            win.error = None;
+        }
         for (app, path) in dropped {
             apply(host, &mut win, &mut out, app, Some(path));
         }
@@ -239,6 +242,9 @@ impl LauncherUi {
                     }
                 });
             });
+            if !picked.is_empty() {
+                win.error = None;
+            }
             for (app, picture) in picked {
                 apply(host, &mut win, &mut out, app, picture);
             }

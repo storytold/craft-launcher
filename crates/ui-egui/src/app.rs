@@ -967,7 +967,13 @@ impl LauncherUi {
                         dropped.push(app);
                     }
                 }
-                Err(message) => failures.push(format!("{}: {message}", app.name)),
+                Err(message) => {
+                    // The row must not keep a picture the host could not load. Shortcuts are not
+                    // restored here: a failed read says nothing about what they should show.
+                    crate::icons::set_custom(ctx, app.id, None);
+                    self.icon_sources.remove(app.id);
+                    failures.push(format!("{}: {message}", app.name));
+                }
             }
         }
         if !dropped.is_empty() && host.app_shortcuts_supported() {
@@ -2912,7 +2918,7 @@ mod tests {
     }
 
     #[test]
-    fn deleted_pack_unpins_locked_apps_to_default() {
+    fn a_lock_to_a_deleted_pack_shows_the_default_icon() {
         let (mut launcher, ctx, store, mut host, [free, locked]) = icon_launcher();
         store.borrow_mut().own.clear();
         launcher.settings.locked_icons.insert(locked.into(), Some("Neon".into()));

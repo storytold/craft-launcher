@@ -63,7 +63,7 @@ fn decode_bytes(input: Vec<u8>) -> Result<DynamicImage, String> {
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(2048);
     limits.max_image_height = Some(2048);
-    limits.max_alloc = Some(32 * 1024 * 1024);
+    limits.max_alloc = Some(icon_packs::MAX_DECODE_ALLOC);
     reader.limits(limits);
     reader.decode().map_err(|e| e.to_string())
 }

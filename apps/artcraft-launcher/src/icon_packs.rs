@@ -11,6 +11,8 @@ use image::{ImageFormat, ImageReader, Limits};
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_PACKS: usize = 32;
 const MAX_NAME_CHARS: usize = 48;
+/// The decoded size a picture may take, for the check here and for every later decode.
+pub const MAX_DECODE_ALLOC: u64 = 64 * 1024 * 1024;
 const SIDES: std::ops::RangeInclusive<u32> = 128..=2048;
 
 fn official_ids() -> impl Iterator<Item = &'static str> {
@@ -52,7 +54,7 @@ pub fn validate_picture(path: &Path) -> Result<Vec<u8>, String> {
     let mut limits = Limits::default();
     limits.max_image_width = Some(*SIDES.end());
     limits.max_image_height = Some(*SIDES.end());
-    limits.max_alloc = Some(64 * 1024 * 1024);
+    limits.max_alloc = Some(MAX_DECODE_ALLOC);
     let mut reader = ImageReader::with_format(std::io::Cursor::new(&bytes), ImageFormat::Png);
     reader.limits(limits);
     // Decoding to the end proves the file is whole.
@@ -166,7 +168,7 @@ fn name_taken(root: &Path, name: &str, except: Option<&str>) -> bool {
 pub fn rename(root: &Path, from: &str, to: &str) -> Result<(), String> {
     check_name(to)?;
     let dir = pack_dir(root, from)?;
-    if name_taken(root, to, from.eq_ignore_ascii_case(to).then_some(from)) {
+    if name_taken(root, to, (from.to_lowercase() == to.to_lowercase()).then_some(from)) {
         return Err("A pack with this name exists".into());
     }
     fs::rename(dir, root.join(to)).map_err(|e| e.to_string())
@@ -365,6 +367,9 @@ mod tests {
         assert!(rename(root.path(), "mINE", "OTHER").is_err());
         let names: Vec<_> = list(root.path()).into_iter().map(|p| p.name).collect();
         assert_eq!(names, ["mINE", "Other"]);
+        pack_with(root.path(), "Élan", &[a]);
+        rename(root.path(), "Élan", "élan").unwrap();
+        assert!(list(root.path()).iter().any(|p| p.name == "élan"));
     }
 
     #[test]
