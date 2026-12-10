@@ -900,23 +900,22 @@ impl Host for DesktopHost {
         true
     }
     fn icon_packs(&self) -> Vec<artcraft_launcher_ui_egui::IconPackInfo> {
-        let Ok(dirs) = custom_icons::dirs() else { return Vec::new() };
-        icon_packs::list(&dirs.packs).into_iter().map(|p| artcraft_launcher_ui_egui::IconPackInfo { name: p.name, apps: p.apps }).collect()
+        custom_icons::pack_root().map(|root| icon_packs::list(&root)).unwrap_or_default()
     }
     fn create_icon_pack(&mut self, name: &str, pictures: &[(&'static str, PathBuf)]) -> Result<(), String> {
-        icon_packs::create(&custom_icons::dirs()?.packs, name, pictures)
+        icon_packs::create(&custom_icons::pack_root()?, name, pictures)
     }
     fn rename_icon_pack(&mut self, from: &str, to: &str) -> Result<(), String> {
-        icon_packs::rename(&custom_icons::dirs()?.packs, from, to)
+        icon_packs::rename(&custom_icons::pack_root()?, from, to)
     }
     fn delete_icon_pack(&mut self, name: &str) -> Result<(), String> {
-        icon_packs::delete(&custom_icons::dirs()?.packs, name)
+        icon_packs::delete(&custom_icons::pack_root()?, name)
     }
     fn set_pack_picture(&mut self, pack: &str, app_id: &str, source: &Path) -> Result<(), String> {
-        icon_packs::set_picture(&custom_icons::dirs()?.packs, pack, app_id, source)
+        icon_packs::set_picture(&custom_icons::pack_root()?, pack, app_id, source)
     }
     fn remove_pack_picture(&mut self, pack: &str, app_id: &str) -> Result<(), String> {
-        icon_packs::remove_picture(&custom_icons::dirs()?.packs, pack, app_id)
+        icon_packs::remove_picture(&custom_icons::pack_root()?, pack, app_id)
     }
     fn pick_icon_file(&mut self) -> Option<PathBuf> {
         rfd::FileDialog::new().add_filter("PNG", &["png"]).pick_file()

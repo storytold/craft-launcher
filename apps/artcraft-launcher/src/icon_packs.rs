@@ -5,18 +5,13 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use artcraft_launcher_core::{CraftApp, catalog::AppKind, hosted_catalog};
+use artcraft_launcher_ui_egui::IconPackInfo;
 use image::{ImageFormat, ImageReader, Limits};
 
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_PACKS: usize = 32;
 const MAX_NAME_CHARS: usize = 48;
 const SIDES: std::ops::RangeInclusive<u32> = 128..=2048;
-
-/// A pack folder and the apps it has a valid picture for, in catalog order.
-pub struct PackInfo {
-    pub name: String,
-    pub apps: Vec<&'static str>,
-}
 
 fn official_ids() -> impl Iterator<Item = &'static str> {
     hosted_catalog::apps().iter().filter(|a| a.kind == AppKind::Official).map(|a| a.id)
@@ -74,12 +69,17 @@ fn is_real_dir(path: &Path) -> bool {
 
 /// The picture of `app` in `pack` when there is a valid one. Official apps only.
 pub fn picture(root: &Path, pack: &str, app: &CraftApp) -> Option<PathBuf> {
+    checked_picture(root, pack, app).map(|(path, _)| path)
+}
+
+/// Like `picture`, with the bytes that passed the check, so a caller reads the file once.
+pub fn checked_picture(root: &Path, pack: &str, app: &CraftApp) -> Option<(PathBuf, Vec<u8>)> {
     check_name(pack).ok()?;
     if app.kind != AppKind::Official || !is_real_dir(&root.join(pack)) {
         return None;
     }
     let path = root.join(pack).join(format!("{}.png", app.id));
-    validate_picture(&path).ok().map(|_| path)
+    validate_picture(&path).ok().map(|bytes| (path, bytes))
 }
 
 /// Names of the pack folders, sorted by lowercase name. Folders with a bad name are skipped.
@@ -96,14 +96,15 @@ fn pack_names(root: &Path) -> Vec<String> {
 }
 
 /// Up to 32 packs, sorted by lowercase name.
-pub fn list(root: &Path) -> Vec<PackInfo> {
+/// A pack folder and the apps it has a valid picture for, in catalog order.
+pub fn list(root: &Path) -> Vec<IconPackInfo> {
     let mut names = pack_names(root);
     names.truncate(MAX_PACKS);
     names
         .into_iter()
         .map(|name| {
             let apps = hosted_catalog::apps().iter().filter(|a| picture(root, &name, a).is_some()).map(|a| a.id).collect();
-            PackInfo { name, apps }
+            IconPackInfo { name, apps }
         })
         .collect()
 }
@@ -114,22 +115,17 @@ pub fn create(root: &Path, name: &str, pictures: &[(&'static str, PathBuf)]) -> 
     if pictures.is_empty() {
         return Err("A pack needs at least one picture".into());
     }
-    let wanted = name.to_lowercase();
-    let taken = fs::read_dir(root).into_iter().flatten().flatten().any(|e| e.file_name().to_string_lossy().to_lowercase() == wanted);
-    if taken {
+    if name_taken(root, name, None) {
         return Err("A pack with this name exists".into());
     }
     if pack_names(root).len() >= MAX_PACKS {
         return Err(format!("There can be at most {MAX_PACKS} packs"));
     }
-    let official: Vec<&str> = official_ids().collect();
     fs::create_dir_all(root).map_err(|e| e.to_string())?;
     // The temporary folder is removed on drop, so any error below leaves nothing in `root`.
     let temp = tempfile::Builder::new().prefix(".new-").tempdir_in(root).map_err(|e| e.to_string())?;
     for (id, source) in pictures {
-        if !official.contains(id) {
-            return Err(format!("{id} is not an official app"));
-        }
+        check_official(id)?;
         if pictures.iter().filter(|(other, _)| other == id).count() > 1 {
             return Err(format!("{id} has more than one picture"));
         }
@@ -157,14 +153,20 @@ fn check_official(app_id: &str) -> Result<(), String> {
     if official_ids().any(|id| id == app_id) { Ok(()) } else { Err(format!("{app_id} is not an official app")) }
 }
 
+/// Whether an entry of `root` has `name` in any letter case, not counting the entry `except` (compared in any letter case).
+fn name_taken(root: &Path, name: &str, except: Option<&str>) -> bool {
+    let (wanted, except) = (name.to_lowercase(), except.map(str::to_lowercase));
+    fs::read_dir(root).into_iter().flatten().flatten().any(|e| {
+        let entry = e.file_name().to_string_lossy().to_lowercase();
+        entry == wanted && except.as_deref() != Some(entry.as_str())
+    })
+}
+
 /// Renames a pack. Only the letter case of its own name may match an existing name.
 pub fn rename(root: &Path, from: &str, to: &str) -> Result<(), String> {
     check_name(to)?;
     let dir = pack_dir(root, from)?;
-    let wanted = to.to_lowercase();
-    let taken =
-        fs::read_dir(root).into_iter().flatten().flatten().any(|e| e.file_name() != from && e.file_name().to_string_lossy().to_lowercase() == wanted);
-    if taken {
+    if name_taken(root, to, from.eq_ignore_ascii_case(to).then_some(from)) {
         return Err("A pack with this name exists".into());
     }
     fs::rename(dir, root.join(to)).map_err(|e| e.to_string())
@@ -175,9 +177,7 @@ pub fn set_picture(root: &Path, pack: &str, app_id: &str, source: &Path) -> Resu
     check_official(app_id)?;
     let dir = pack_dir(root, pack)?;
     let bytes = validate_picture(source)?;
-    let mut temp = tempfile::NamedTempFile::new_in(&dir).map_err(|e| e.to_string())?;
-    std::io::Write::write_all(&mut temp, &bytes).map_err(|e| e.to_string())?;
-    temp.persist(dir.join(format!("{app_id}.png"))).map(|_| ()).map_err(|e| e.error.to_string())
+    artcraft_launcher_native::paths::write_atomic(&dir.join(format!("{app_id}.png")), &bytes)
 }
 
 /// Removes the picture of `app_id` from `pack`. A picture that is not there is fine.
@@ -353,6 +353,18 @@ mod tests {
         assert_eq!((packs.len(), packs[0].name.as_str(), packs[0].apps.clone()), (1, "Other", vec![a]));
         rename(root.path(), "Other", "OTHER").unwrap();
         assert_eq!(list(root.path())[0].name, "OTHER");
+    }
+
+    #[test]
+    fn a_case_only_rename_works_and_a_clash_with_another_pack_does_not() {
+        let root = tempfile::tempdir().unwrap();
+        let (a, _) = two_ids();
+        pack_with(root.path(), "Mine", &[a]);
+        pack_with(root.path(), "Other", &[a]);
+        rename(root.path(), "Mine", "mINE").unwrap();
+        assert!(rename(root.path(), "mINE", "OTHER").is_err());
+        let names: Vec<_> = list(root.path()).into_iter().map(|p| p.name).collect();
+        assert_eq!(names, ["mINE", "Other"]);
     }
 
     #[test]

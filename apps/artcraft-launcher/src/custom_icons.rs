@@ -1,7 +1,7 @@
 //! Local PNG overrides for official app icons, stored in the launcher's own profile, and the
 //! same picture on the person's own shortcuts to the app when they ask for that.
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use artcraft_launcher_core::{CraftApp, catalog::AppKind};
@@ -22,10 +22,20 @@ pub fn dirs() -> Result<Dirs, String> {
     Ok(Dirs { overrides: profile.with_file_name("app-icon-overrides"), packs: profile.with_file_name("icon-packs") })
 }
 
-fn override_path(dirs: &Dirs, app: &CraftApp) -> Result<PathBuf, String> {
+/// The root folder of the icon packs.
+pub fn pack_root() -> Result<PathBuf, String> {
+    Ok(dirs()?.packs)
+}
+
+fn ensure_official(app: &CraftApp) -> Result<(), String> {
     if app.kind != AppKind::Official || CraftApp::by_id(app.id) != Some(app) {
         return Err("Only an official app can use a custom icon".into());
     }
+    Ok(())
+}
+
+fn override_path(dirs: &Dirs, app: &CraftApp) -> Result<PathBuf, String> {
+    ensure_official(app)?;
     Ok(dirs.overrides.join(format!("{}.png", app.id)))
 }
 
@@ -66,38 +76,40 @@ fn texture(image: &DynamicImage) -> egui::ColorImage {
 /// The picture `app` shows and where it comes from: its own override, else the pack it is
 /// locked to (a locked app never follows the active pack), else the active pack.
 fn resolve(dirs: &Dirs, app: &CraftApp, prefs: &IconPrefs) -> Option<(PathBuf, IconSource)> {
+    resolve_checked(dirs, app, prefs).map(|(path, source, _)| (path, source))
+}
+
+/// `resolve`, plus the bytes a pack picture passed its check with.
+fn resolve_checked(dirs: &Dirs, app: &CraftApp, prefs: &IconPrefs) -> Option<(PathBuf, IconSource, Option<Vec<u8>>)> {
     if let Some(own) = override_path(dirs, app).ok().filter(|path| path.is_file()) {
-        return Some((own, IconSource::Own));
+        return Some((own, IconSource::Own, None));
     }
     let pack = match prefs.locked.get(app.id) {
         Some(pinned) => pinned.as_deref()?,
         None => prefs.pack?,
     };
-    icon_packs::picture(&dirs.packs, pack, app).map(|path| (path, IconSource::Pack(pack.to_string())))
+    icon_packs::checked_picture(&dirs.packs, pack, app).map(|(path, bytes)| (path, IconSource::Pack(pack.to_string()), Some(bytes)))
 }
 
 pub fn load(app: &CraftApp, prefs: &IconPrefs) -> Result<Option<(egui::ColorImage, IconSource)>, String> {
-    let Some((path, source)) = resolve(&dirs()?, app, prefs) else { return Ok(None) };
-    let image = match source {
-        IconSource::Own => decode(&path)?,
-        IconSource::Pack(_) => decode_bytes(icon_packs::validate_picture(&path)?)?,
+    let Some((path, source, checked)) = resolve_checked(&dirs()?, app, prefs) else { return Ok(None) };
+    let image = match checked {
+        None => decode(&path)?,
+        Some(bytes) => decode_bytes(bytes)?.thumbnail(256, 256),
     };
     Ok(Some((texture(&image), source)))
 }
 
 fn store_override(dirs: &Dirs, app: &CraftApp, image: &DynamicImage) -> Result<(), String> {
     let path = override_path(dirs, app)?;
-    let parent = path.parent().ok_or("Launcher profile is unavailable")?;
-    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    let mut temporary = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-    image.write_to(temporary.as_file_mut(), ImageFormat::Png).map_err(|e| e.to_string())?;
-    temporary.persist(&path).map_err(|e| e.to_string())?;
-    Ok(())
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut bytes, ImageFormat::Png).map_err(|e| e.to_string())?;
+    artcraft_launcher_native::paths::write_atomic(&path, bytes.get_ref())
 }
 
 pub fn pick_and_store(app: &CraftApp) -> Result<Option<egui::ColorImage>, String> {
     let dirs = dirs()?;
-    override_path(&dirs, app)?;
+    ensure_official(app)?;
     let Some(source) = rfd::FileDialog::new().add_filter("PNG, ICO, JPEG, BMP", &ENDINGS).pick_file() else {
         return Ok(None);
     };
@@ -139,13 +151,12 @@ fn ico_for(app: &CraftApp, png: &Path, out_dir: &Path) -> Result<PathBuf, String
     let bytes = std::fs::read(png).map_err(|e| e.to_string())?;
     let ico = out_dir.join(format!("{}-{}.ico", app.id, fingerprint(&bytes)));
     if !ico.exists() {
-        std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
-        let mut temporary = tempfile::NamedTempFile::new_in(out_dir).map_err(|e| e.to_string())?;
         // An .ico picture is 256 pixels at most, and its reader wants RGBA: a picture that came
         // from a JPEG has no alpha, and would give an .ico that cannot be read back.
         let picture = DynamicImage::ImageRgba8(decode_bytes(bytes)?.thumbnail(256, 256).to_rgba8());
-        picture.write_to(temporary.as_file_mut(), ImageFormat::Ico).map_err(|e| e.to_string())?;
-        temporary.persist(&ico).map_err(|e| e.to_string())?;
+        let mut encoded = std::io::Cursor::new(Vec::new());
+        picture.write_to(&mut encoded, ImageFormat::Ico).map_err(|e| e.to_string())?;
+        artcraft_launcher_native::paths::write_atomic(&ico, encoded.get_ref())?;
     }
     Ok(ico)
 }
@@ -158,10 +169,7 @@ fn pack_png_for(app: &CraftApp, picture: &Path, out_dir: &Path) -> Result<PathBu
     let bytes = icon_packs::validate_picture(picture)?;
     let copy = out_dir.join(format!("{}-pack-{}.png", app.id, fingerprint(&bytes)));
     if !copy.exists() {
-        std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
-        let mut temporary = tempfile::NamedTempFile::new_in(out_dir).map_err(|e| e.to_string())?;
-        temporary.write_all(&bytes).map_err(|e| e.to_string())?;
-        temporary.persist(&copy).map_err(|e| e.to_string())?;
+        artcraft_launcher_native::paths::write_atomic(&copy, &bytes)?;
     }
     Ok(copy)
 }
