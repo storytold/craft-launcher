@@ -948,3 +948,19 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студія вінілу, тр
 	Themes	Themes
 	Show	Show
 	Hide	Hide
+	Icon packs	Icon packs
+	New pack	New pack
+	Clear pack	Clear pack
+	No icon packs yet	No icon packs yet
+	Use	Use
+	Edit	Edit
+	Delete	Delete
+	Rename	Rename
+	Create	Create
+	Pick	Pick
+	Edit pack · {name}	Edit pack · {name}
+	Delete {name}?	Delete {name}?
+	Drop a folder, or PNG files named after the apps, here.	Drop a folder, or PNG files named after the apps, here.
+	Has a picture	Has a picture
+	No picture	No picture
+	The pack and its pictures are deleted. Apps that show one of them go back to the default icon.	The pack and its pictures are deleted. Apps that show one of them go back to the default icon.

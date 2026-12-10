@@ -379,6 +379,8 @@ pub struct LauncherUi {
     /// Apps whose Reset could not put every shortcut back. Until Reset works or a new icon is
     /// chosen, their entry in `shortcut_icons` stays, so nothing puts the icon back.
     pub(crate) shortcut_resets_unfinished: std::collections::HashSet<&'static str>,
+    /// The icon pack window and prompt, and the list they show. Not saved.
+    pub(crate) icon_packs_ui: crate::icon_pack_window::IconPackUi,
     /// The CJK language whose system font is installed, if any.
     /// Set when such a language comes into use, then kept for the session.
     pub(crate) cjk_font: Option<crate::i18n::Lang>,
@@ -541,6 +543,7 @@ impl LauncherUi {
             icon_sources: std::collections::HashMap::new(),
             shortcut_icons: std::collections::HashMap::new(),
             shortcut_resets_unfinished: std::collections::HashSet::new(),
+            icon_packs_ui: Default::default(),
             cjk_font,
             sent_options: None,
             sent_order: Vec::new(),
@@ -948,8 +951,11 @@ impl LauncherUi {
             .collect();
         let (mut failures, mut dropped) = (Vec::new(), Vec::new());
         for app in apps {
-            // Every reloaded app is looked at again by `sync_app_shortcuts`.
-            self.shortcut_icons.remove(app.id);
+            // Every reloaded app is looked at again by `sync_app_shortcuts`, except one whose Reset
+            // is unfinished: its entry is what keeps the icon off the shortcuts that were restored.
+            if !self.shortcut_resets_unfinished.contains(app.id) {
+                self.shortcut_icons.remove(app.id);
+            }
             match host.load_app_icon(app, &self.settings.icon_prefs()) {
                 Ok(Some((image, source))) => {
                     crate::icons::set_custom(ctx, app.id, Some(image));
@@ -968,13 +974,7 @@ impl LauncherUi {
             self.restore_app_shortcuts(&dropped, host);
         }
         if !failures.is_empty() {
-            self.toast(
-                failures.join(
-                    "
-",
-                ),
-                true,
-            );
+            self.toast(failures.join("\n"), true);
         }
     }
 
@@ -1511,7 +1511,11 @@ impl LauncherUi {
                 if settings_page {
                     ui.add_space(20.0);
                     let dismiss = self.settings_categories(ui, host);
-                    if dismiss || (!self.nightly.consent_open && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))) {
+                    if dismiss
+                        || (!self.nightly.consent_open
+                            && !self.icon_packs_ui.open()
+                            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)))
+                    {
                         self.dialog = None;
                     }
                     return;
@@ -1541,6 +1545,7 @@ impl LauncherUi {
             self.details_drawer(&ctx);
         }
         self.dialogs(&ctx, host);
+        self.icon_pack_windows(&ctx, host);
         self.nightly_consent_modal(&ctx);
         self.flush_actions();
         self.draw_toasts(&ctx);
@@ -2787,6 +2792,7 @@ mod tests {
         fail_reset: Option<&'static str>,
         resets: Vec<&'static str>,
         restores: Vec<&'static str>,
+        fail_restore: Option<&'static str>,
     }
 
     struct IconHost(Rc<RefCell<Store>>);
@@ -2828,6 +2834,9 @@ mod tests {
             _prefs: &crate::IconPrefs,
         ) -> Result<crate::ShortcutIcon, String> {
             if !on {
+                if self.0.borrow().fail_restore == Some(app.id) {
+                    return Err("shortcut is in use".into());
+                }
                 self.0.borrow_mut().restores.push(app.id);
             }
             Ok(crate::ShortcutIcon::NoneFound)
@@ -2864,6 +2873,15 @@ mod tests {
         assert_eq!(launcher.icon_sources.get(locked), Some(&crate::IconSource::Own), "a locked app keeps its own picture");
         assert!(store.borrow().resets.contains(&free) && !store.borrow().resets.contains(&locked));
         assert!(store.borrow().restores.contains(&free), "the shortcuts are put back before the picture goes");
+    }
+
+    #[test]
+    fn a_pick_whose_shortcut_restore_fails_keeps_the_unfinished_marker_over_the_reload() {
+        let (mut launcher, ctx, store, mut host, [stuck, _]) = icon_launcher();
+        store.borrow_mut().fail_restore = Some(stuck);
+        launcher.use_icon_pack(&ctx, &mut host, Some("Neon"));
+        assert!(launcher.shortcut_resets_unfinished.contains(stuck), "the marker survives the reload");
+        assert!(launcher.shortcut_icons.contains_key(stuck), "nothing puts the icon back on the restored shortcuts");
     }
 
     #[test]

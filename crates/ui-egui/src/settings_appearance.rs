@@ -197,7 +197,7 @@ impl LauncherUi {
 
     /// Makes `name` the active icon pack (`None`: no pack, the apps keep their own pictures). Apps
     /// that are not locked lose their own picture to the pack; one whose reset fails keeps it.
-    pub fn use_icon_pack(&mut self, ctx: &egui::Context, host: &mut dyn Host, name: Option<&str>) {
+    pub(crate) fn use_icon_pack(&mut self, ctx: &egui::Context, host: &mut dyn Host, name: Option<&str>) {
         if name.is_some() {
             let apps: Vec<_> = self
                 .entries
@@ -215,7 +215,7 @@ impl LauncherUi {
 
     /// After a pack was edited or deleted (`deleted` is its name then): a deleted active pack is no
     /// longer picked, and every app shows what the host now resolves for it.
-    pub fn after_pack_change(&mut self, ctx: &egui::Context, host: &mut dyn Host, deleted: Option<&str>) {
+    pub(crate) fn after_pack_change(&mut self, ctx: &egui::Context, host: &mut dyn Host, deleted: Option<&str>) {
         if deleted.is_some() && self.settings.active_icon_pack.as_deref() == deleted {
             self.settings.active_icon_pack = None;
         }

@@ -47,6 +47,7 @@ pub use fonts::font_store_folder;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod framework;
 pub mod i18n;
+mod icon_pack_window;
 pub mod icons;
 mod install_target;
 mod local_time;
@@ -69,6 +70,7 @@ mod settings_extensions;
 #[cfg(not(target_arch = "wasm32"))]
 mod settings_fonts;
 mod settings_general;
+mod settings_icon_packs;
 mod settings_storage;
 mod settings_updates;
 mod sheet;

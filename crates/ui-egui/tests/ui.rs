@@ -8108,3 +8108,175 @@ fn lock_pins_app_to_the_pack_it_shows() {
     h.run_steps(4);
     assert!(!h.state().as_ref().unwrap().settings.locked_icons.contains_key("photocraft"));
 }
+
+/// What a host that keeps icon packs was asked.
+#[derive(Default)]
+struct PackLog {
+    packs: Vec<artcraft_launcher_ui_egui::IconPackInfo>,
+    picks: Vec<std::path::PathBuf>,
+    created: Vec<(String, Vec<(&'static str, std::path::PathBuf)>)>,
+    deleted: Vec<String>,
+    create_error: Option<String>,
+}
+
+struct PackKeeper(Rc<RefCell<PackLog>>);
+impl Host for PackKeeper {
+    fn icon_packs_supported(&self) -> bool {
+        true
+    }
+    fn icon_packs(&self) -> Vec<artcraft_launcher_ui_egui::IconPackInfo> {
+        self.0.borrow().packs.clone()
+    }
+    fn create_icon_pack(&mut self, name: &str, pictures: &[(&'static str, std::path::PathBuf)]) -> Result<(), String> {
+        let mut log = self.0.borrow_mut();
+        if let Some(error) = log.create_error.clone() {
+            return Err(error);
+        }
+        log.created.push((name.to_owned(), pictures.to_vec()));
+        Ok(())
+    }
+    fn delete_icon_pack(&mut self, name: &str) -> Result<(), String> {
+        self.0.borrow_mut().deleted.push(name.to_owned());
+        Ok(())
+    }
+    fn pick_icon_file(&mut self) -> Option<std::path::PathBuf> {
+        self.0.borrow_mut().picks.pop()
+    }
+}
+
+fn pack_keeper_harness(log: &Rc<RefCell<PackLog>>) -> Harness<'static, Option<LauncherUi>> {
+    artcraft_launcher_ui_egui::i18n::set_test_lang(artcraft_launcher_ui_egui::i18n::Lang::EN);
+    let mut backend: Option<Box<dyn Backend>> = Some(Box::new(Fake {
+        downloads: Default::default(),
+        events: vec![Event::Detected { app: "photocraft".into(), installed: None }],
+        sent: Rc::default(),
+        manage: true,
+        pictures: Rc::default(),
+        asked: vec![],
+        clock: Rc::new(Cell::new(NOW)),
+    }));
+    let mut host = PackKeeper(log.clone());
+    let mut h = test_harness_builder(egui::Theme::Dark).with_size(egui::vec2(1280.0, 820.0)).build_ui_state(
+        move |ui, state: &mut Option<LauncherUi>| {
+            if let Some(backend) = backend.take() {
+                *state = Some(LauncherUi::new(ui.ctx(), backend, Settings { notify: false, ..Default::default() }));
+            }
+            if let Some(launcher) = state {
+                launcher.logic(ui.ctx(), &mut host);
+                launcher.ui(ui, &mut host);
+            }
+        },
+        None,
+    );
+    h.run_steps(8);
+    open_settings_category(&mut h, "Appearance");
+    h
+}
+
+fn neon() -> artcraft_launcher_ui_egui::IconPackInfo {
+    artcraft_launcher_ui_egui::IconPackInfo { name: "Neon".into(), apps: vec!["photocraft"] }
+}
+
+#[test]
+fn the_card_is_hidden_when_the_host_has_no_packs() {
+    let h = pack_showing_harness();
+    assert!(h.query_by_label("Icon packs").is_none() && h.query_by_label("New pack").is_none());
+}
+
+#[test]
+fn create_is_disabled_without_name_or_picture() {
+    let log = Rc::new(RefCell::new(PackLog::default()));
+    let mut h = pack_keeper_harness(&log);
+    h.get_by_label("New pack").scroll_to_me();
+    h.run_steps(10);
+    h.get_by_label("New pack").click();
+    h.run_steps(4);
+    let name = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Name");
+    assert!(name.accesskit_node().is_focused(), "the window opens with the name field focused");
+    assert!(h.get_by_label("Create").accesskit_node().is_disabled(), "nothing is set yet");
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Name").type_text("Mine");
+    h.run_steps(2);
+    assert!(h.get_by_label("Create").accesskit_node().is_disabled(), "a name alone is not enough");
+    log.borrow_mut().picks.push("a.png".into());
+    h.get_by_label("Pick · PhotoCraft").click();
+    h.run_steps(3);
+    assert!(!h.get_by_label("Create").accesskit_node().is_disabled());
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert!(h.query_by_label("Create").is_none(), "Escape closes the window");
+    assert!(h.query_by_label("New pack").is_some(), "and leaves Settings open behind it");
+}
+
+#[test]
+fn create_calls_the_host_with_the_picked_pictures() {
+    let log = Rc::new(RefCell::new(PackLog::default()));
+    // Not UTF-8 on Unix: it must reach the host as it came from the dialog.
+    #[cfg(unix)]
+    let path: std::path::PathBuf = {
+        use std::os::unix::ffi::OsStrExt;
+        std::ffi::OsStr::from_bytes(b"/tmp/pic\xff.png").into()
+    };
+    #[cfg(not(unix))]
+    let path = std::path::PathBuf::from("pic.png");
+    log.borrow_mut().picks.push(path.clone());
+    let mut h = pack_keeper_harness(&log);
+    h.get_by_label("New pack").scroll_to_me();
+    h.run_steps(10);
+    h.get_by_label("New pack").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Name").type_text("Mine");
+    h.get_by_label("Pick · PhotoCraft").click();
+    h.run_steps(3);
+    h.get_by_label("Create").click();
+    h.run_steps(4);
+    assert_eq!(log.borrow().created, vec![("Mine".to_owned(), vec![("photocraft", path)])]);
+    assert!(h.query_by_label("Create").is_none(), "the window closes on success");
+}
+
+#[test]
+fn a_host_error_keeps_the_window_open_and_shows_the_message() {
+    let log = Rc::new(RefCell::new(PackLog { create_error: Some("A pack with this name exists".into()), ..Default::default() }));
+    log.borrow_mut().picks.push("a.png".into());
+    let mut h = pack_keeper_harness(&log);
+    h.get_by_label("New pack").scroll_to_me();
+    h.run_steps(10);
+    h.get_by_label("New pack").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Name").type_text("Mine");
+    h.get_by_label("Pick · PhotoCraft").click();
+    h.run_steps(3);
+    h.get_by_label("Create").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("A pack with this name exists").is_some());
+    assert!(h.query_by_label("Create").is_some(), "the window stays open");
+}
+
+#[test]
+fn delete_asks_first() {
+    let log = Rc::new(RefCell::new(PackLog { packs: vec![neon()], ..Default::default() }));
+    let mut h = pack_keeper_harness(&log);
+    h.get_by_label("Delete · Neon").scroll_to_me();
+    h.run_steps(10);
+    h.get_by_label("Delete · Neon").click();
+    h.run_steps(4);
+    assert!(log.borrow().deleted.is_empty(), "the click only asks");
+    assert!(h.query_by_label("Delete Neon?").is_some());
+    h.get_by_label("Delete").click();
+    h.run_steps(4);
+    assert_eq!(log.borrow().deleted, ["Neon"]);
+    assert!(h.query_by_label("Delete Neon?").is_none());
+}
+
+#[test]
+fn use_pack_button_name_includes_the_pack() {
+    let log = Rc::new(RefCell::new(PackLog { packs: vec![neon()], ..Default::default() }));
+    let mut h = pack_keeper_harness(&log);
+    assert!(h.query_by_label("Edit · Neon").is_some() && h.query_by_label("Delete · Neon").is_some());
+    h.get_by_label("Use · Neon").scroll_to_me();
+    h.run_steps(10);
+    h.get_by_label("Use · Neon").click();
+    h.run_steps(4);
+    assert_eq!(h.state().as_ref().unwrap().settings.active_icon_pack.as_deref(), Some("Neon"));
+    assert!(h.query_by_label("Active").is_some(), "the mark is text");
+    assert!(h.query_by_label("Clear pack").is_some());
+}

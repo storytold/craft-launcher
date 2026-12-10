@@ -244,6 +244,7 @@ impl LauncherUi {
                 self.settings_appearance(ui);
                 if self.caps.manage_apps {
                     self.settings_app_icons(ui, host);
+                    self.settings_icon_packs(ui, host);
                 }
             }
             Storage => self.settings_storage(ui, host),
