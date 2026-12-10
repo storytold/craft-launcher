@@ -295,7 +295,7 @@ const FLATPAK_REGISTRY_SETUP_FAILED: &str = "MCP connections are unavailable for
 /// uses a private XDG config directory, so expose only the registry directory, read-only.
 #[cfg(target_os = "linux")]
 pub(crate) fn flatpak_agent_args(app: &CraftApp) -> Result<Vec<String>, &'static str> {
-    if crate::process::in_sandbox() || craft_ai_agents::known_name(app.id).is_none() || !available(mcp_dir().as_deref()) {
+    if crate::process::in_sandbox() || craft_ai_agents::known_name(app.id).is_none() || !available() {
         return Ok(Vec::new());
     }
     let dir = mcp_dir().ok_or(FLATPAK_REGISTRY_SETUP_FAILED)?;
@@ -447,15 +447,14 @@ pub fn state(services: &[AppEntry]) -> McpAgents {
 
 /// [`state`] for the given flags and app list folder.
 fn state_in(flags: &craft_flags::Flags, dir: Option<PathBuf>, services: &[AppEntry]) -> McpAgents {
-    let flag_on = available_in(flags, dir.as_deref());
+    let flag_on = available_in(flags);
     let (on, access) = {
         let _guard = lock();
         // Read under the lock: a choice `set_access` is saving must not be written over here
         // with the one from before it.
         let access = dir.as_deref().map(crate::agents_access::load).unwrap_or_default();
-        // Agents that are on stay in use without the flag ([`available_in`]), and so stay
-        // refreshed. Turned off by name, they are shown as on so they can be turned off, and
-        // nothing is written for them.
+        // Agents that are on are refreshed. With the flag turned off by name ([`available_in`])
+        // they are shown as on so they can be turned off, and nothing is written for them.
         let on = dir.as_deref().is_some_and(enabled);
         if on
             && flag_on
@@ -495,15 +494,11 @@ fn state_in(flags: &craft_flags::Flags, dir: Option<PathBuf>, services: &[AppEnt
     }
 }
 
-/// AI agents are hidden by default in the launcher, like AI connections: the page shows only with
-/// `AI-MCP = true` in `ArtCraft/flags.toml` or `CRAFT_FLAGS=AI-MCP`. The client list and the Add
-/// flow are not finished, so the page is not yet offered to everyone.
-///
-/// This undoes the default from `#1654`. Until the page is on again, the gateway's "turn on AI
-/// agents" message names a setting that a person without the flag cannot see.
-const LAUNCHER_AI_MCP: craft_flags::Flag = craft_flags::Flag { default: false, ..craft_flags::AI_MCP };
+/// AI agents are visible and usable by default in the launcher (`#1654`, `INV-12`), while still
+/// honouring an explicit `AI-MCP = false` in `ArtCraft/flags.toml` or `CRAFT_FLAGS=-AI-MCP`.
+const LAUNCHER_AI_MCP: craft_flags::Flag = craft_flags::Flag { default: true, ..craft_flags::AI_MCP };
 
-/// Whether the `AI-MCP` flag is on in the launcher: off unless turned on in
+/// Whether the `AI-MCP` flag is on in the launcher: on unless turned off in
 /// `ArtCraft/flags.toml` or `CRAFT_FLAGS`.
 pub(crate) fn flag_on_in(flags: &craft_flags::Flags) -> bool {
     flags.enabled(&LAUNCHER_AI_MCP)
@@ -516,11 +511,11 @@ pub(crate) fn flag_on_in(flags: &craft_flags::Flags) -> bool {
 /// to err on. The same holds for a `CRAFT_FLAGS` word such as `AI-MCP=nope`.
 ///
 /// A flags file that does not parse at all is different: craft-flags reads nothing from it, so
-/// an `AI-MCP = false` inside it is not seen and agents that are already on stay in use. A
-/// damaged file cannot be told from one that never named the flag.
+/// an `AI-MCP = false` inside it is not seen and agents stay in use. A damaged file cannot be
+/// told from one that never named the flag.
 fn turned_off_in(flags: &craft_flags::Flags) -> bool {
     let unreadable = flags.problems.iter().any(|problem| problem_names(problem, craft_flags::AI_MCP.id));
-    unreadable || !flags.enabled(&craft_flags::Flag { default: true, ..craft_flags::AI_MCP })
+    unreadable || !flag_on_in(flags)
 }
 
 /// Whether a craft-flags problem is about an entry for the flag `id`.
@@ -536,25 +531,20 @@ fn problem_names(problem: &str, id: &str) -> bool {
     word.split_once('=').map_or(word, |(name, _)| name) == id
 }
 
-/// Whether agents can be used, and turned on, here: the flag is on, or agents are already on in
-/// `dir` and nothing turns the flag off by name.
+/// Whether agents can be used, and turned on, here: nothing turns the flag off by name.
 ///
-/// A person who turned agents on while the page was shown to everyone has an app list and client
-/// entries on disk. Hiding the page from them would leave that access in place with no way to
-/// take it away, and would stop the list following the installed apps. So for them agents work
-/// as before until they turn them off; after that it needs the flag.
-///
-/// `AI-MCP = false` or `CRAFT_FLAGS=-AI-MCP` is a person's own no, and it wins: nothing is
-/// refreshed, added or passed to a Flatpak app. Settings still shows what is on disk, so the
-/// switch can go off and each entry can be removed (`McpAgents::offered`). The same holds for a
-/// client entry that turning off could not remove: it can be removed, and nothing can be turned
-/// on from it.
-pub(crate) fn available_in(flags: &craft_flags::Flags, dir: Option<&Path>) -> bool {
-    flag_on_in(flags) || !turned_off_in(flags) && dir.is_some_and(enabled)
+/// `AI-MCP = false` or `CRAFT_FLAGS=-AI-MCP` is a person's own no, and it wins over agents that
+/// are already on: nothing is refreshed, turned on, added or passed to a Flatpak app. Settings
+/// still shows what is on disk, so the switch can go off and each entry can be removed
+/// (`McpAgents::offered`). Hiding the page would leave that access in place with no way to take
+/// it away. The same holds for a client entry that turning off could not remove: it can be
+/// removed, and with the flag off nothing can be turned on from it.
+pub(crate) fn available_in(flags: &craft_flags::Flags) -> bool {
+    !turned_off_in(flags)
 }
 
-fn available(dir: Option<&Path>) -> bool {
-    available_in(&craft_flags::load(), dir)
+fn available() -> bool {
+    available_in(&craft_flags::load())
 }
 
 const NO_FLAG: &str = "the AI-MCP feature flag is off (ArtCraft/flags.toml or CRAFT_FLAGS)";
@@ -567,7 +557,7 @@ pub fn set_enabled(on: bool, services: &[AppEntry]) -> Result<(), String> {
     let dir = mcp_dir().ok_or("couldn't find the per-user configuration folder")?;
     let _guard = lock();
     if on {
-        if !available(Some(&dir)) {
+        if !available() {
             return Err(NO_FLAG.into());
         }
         let src = locate_gateway().ok_or(NO_GATEWAY)?;
@@ -601,7 +591,7 @@ pub fn set_access(all: bool, apps: Vec<String>, services: &[AppEntry]) -> Result
     let _guard = lock();
     let access = crate::agents_access::Access::new(all, apps);
     crate::agents_access::save(&dir, &access)?;
-    if enabled(&dir) && available(Some(&dir)) {
+    if enabled(&dir) && available() {
         return write_allowed(&dir, &access, services);
     }
     Ok(())
@@ -615,10 +605,10 @@ pub fn set_client(client: McpClient, added: bool) -> Result<(), String> {
     if !added {
         return unregister(&config, &gateway_copy(&dir));
     }
-    let _guard = lock();
-    if !available(Some(&dir)) {
+    if !available() {
         return Err(NO_FLAG.into());
     }
+    let _guard = lock();
     if !enabled(&dir) {
         return Err("turn on \"Allow MCP connections to Craft apps\" first".into());
     }

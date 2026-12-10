@@ -6386,7 +6386,8 @@ fn ai_agents_switch_and_client_buttons_send_their_commands() {
 }
 
 /// With agents off, a client that still has the entry (turning off could not remove it) is listed
-/// with Remove, with or without the gateway. Without the flag nothing can be turned on or added.
+/// with Remove, with or without the gateway. With the flag turned off nothing can be turned on or
+/// added.
 #[test]
 fn ai_agents_off_still_lists_a_client_whose_entry_was_left() {
     use artcraft_launcher_core::protocol::{McpAgents, McpClient, McpClientState};
@@ -6417,14 +6418,14 @@ fn ai_agents_off_still_lists_a_client_whose_entry_was_left() {
     }
 }
 
-/// Turning agents off without the flag takes the page away with the switch that had focus: the
-/// category shown in its place takes keyboard focus.
+/// Turning agents off with the flag turned off by name takes the page away with the switch that
+/// had focus: the category shown in its place takes keyboard focus.
 #[test]
-fn turning_agents_off_without_the_flag_moves_focus_to_the_category_shown_instead() {
+fn turning_agents_off_with_the_flag_off_moves_focus_to_the_category_shown_instead() {
     use artcraft_launcher_core::protocol::McpAgents;
     let mut evs = events();
-    // Agents were on without the flag: once they are off, the backend no longer offers them.
-    MCP_OFF.with(|off| *off.borrow_mut() = Some(McpAgents::default()));
+    // Agents were on with the flag turned off: once they are off, the backend no longer offers them.
+    MCP_OFF.with(|off| *off.borrow_mut() = Some(McpAgents { flag_on: false, ..Default::default() }));
     evs.push(Event::Mcp { agents: McpAgents { flag_on: true, gateway_found: true, enabled: true, ..Default::default() } });
     let (mut h, _sent) = harness_with(evs, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
     h.run_steps(6);
@@ -6436,13 +6437,13 @@ fn turning_agents_off_without_the_flag_moves_focus_to_the_category_shown_instead
     assert!(general.accesskit_node().is_focused(), "focus is on the category that is shown now");
 }
 
-/// Turning agents off without the flag can leave a client entry: the page stays, the switch that
-/// had keyboard focus goes, and focus moves to that client's Remove.
+/// Turning agents off with the flag turned off by name can leave a client entry: the page stays,
+/// the switch that had keyboard focus goes, and focus moves to that client's Remove.
 #[test]
 fn turning_agents_off_with_an_entry_left_moves_focus_to_its_remove_button() {
     use artcraft_launcher_core::protocol::{McpAgents, McpClient, McpClientState};
     let clients = vec![McpClientState { client: McpClient::Cursor, name: "Cursor".into(), installed: true, added: true, restartable: false }];
-    MCP_OFF.with(|off| *off.borrow_mut() = Some(McpAgents { gateway_found: true, clients: clients.clone(), ..Default::default() }));
+    MCP_OFF.with(|off| *off.borrow_mut() = Some(McpAgents { flag_on: false, gateway_found: true, clients: clients.clone(), ..Default::default() }));
     let mut evs = events();
     evs.push(Event::Mcp { agents: McpAgents { flag_on: true, gateway_found: true, enabled: true, clients, ..Default::default() } });
     let (mut h, _sent) = harness_with(evs, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
@@ -6465,6 +6466,7 @@ fn ai_agents_on_with_the_flag_turned_off_can_only_be_taken_away() {
     let mut evs = events();
     evs.push(Event::Mcp {
         agents: McpAgents {
+            flag_on: false,
             gateway_found: true,
             enabled: true,
             clients: vec![client(McpClient::ClaudeDesktop, "Claude Desktop", false), client(McpClient::Cursor, "Cursor", true)],
@@ -6589,10 +6591,10 @@ fn ai_agents_left_on_without_the_gateway_can_still_be_turned_off() {
 /// Agents left on with the flag turned off by name, no gateway and no client entry: the switch is
 /// the only thing left to act on, and it still turns them off.
 #[test]
-fn ai_agents_left_on_without_the_flag_or_the_gateway_can_still_be_turned_off() {
+fn ai_agents_left_on_with_the_flag_off_and_no_gateway_can_still_be_turned_off() {
     use artcraft_launcher_core::protocol::McpAgents;
     let mut evs = events();
-    evs.push(Event::Mcp { agents: McpAgents { enabled: true, apps: 2, ..Default::default() } });
+    evs.push(Event::Mcp { agents: McpAgents { flag_on: false, enabled: true, apps: 2, ..Default::default() } });
     let (mut h, sent) = harness_with(evs, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
     h.run_steps(6);
     open_settings_category(&mut h, "MCP connections");
@@ -7168,7 +7170,7 @@ fn extension_host_tiles_work_without_an_editorial_feature() {
 }
 
 #[test]
-fn feature_flags_default_off_hide_their_pages_on_stable() {
+fn feature_flags_default_off_and_ai_agents_visible_on_stable() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1280.0, 820.0));
     h.run_steps(6);
@@ -7208,10 +7210,10 @@ fn feature_flags_default_off_hide_their_pages_on_stable() {
     h.key_press(egui::Key::Escape);
     h.run_steps(3);
 
-    // Wide Settings: MCP connections, Extensions and API & Local Models are hidden.
+    // Wide Settings: MCP connections is visible by default (#1654, INV-12); Extensions and AI connections are hidden.
     h.get_by_label("Settings").click();
     h.run_steps(6);
-    assert!(h.query_by_label("MCP connections").is_none(), "Settings -> MCP connections must stay hidden when flag is off");
+    h.get_by_label("MCP connections");
     assert!(h.query_by_label("Extensions").is_none(), "Settings -> Extensions must stay hidden when flag is off");
     assert!(h.query_by_label("API & Local Models").is_none(), "Settings -> API & Local Models must stay hidden when flag is off");
 
@@ -7288,10 +7290,10 @@ fn feature_flags_enable_extensions_ai_connections_and_themecraft_sync() {
     h.get_by_label("Nightly").click();
     h.run_steps(4);
     h.get_by_label("Nightly settings"); // The Nightly page has no title; its toolbar marks it.
-    // Wide Settings shows API & Local Models, Extensions, and the Theme dropdown in Appearance. MCP
-    // connections has its own flag (`AI-MCP`), which the backend reports with the agents state.
+    // Wide Settings shows MCP connections, AI connections, Extensions, and the Theme dropdown in Appearance.
     h.get_by_label("Settings").click();
     h.run_steps(6);
+    h.get_by_label("MCP connections");
     assert_eq!(h.query_all_by_label("Extensions").count(), 2, "Extensions appears in both Top Bar and Settings sidebar");
     h.get_by_label("API & Local Models").click();
     h.run_steps(4);
@@ -7718,7 +7720,7 @@ fn settings_sidebar_scrolls_to_a_focused_category_in_a_short_window() {
 }
 
 /// Settings > Advanced shows the Nightly row for MCP connections only where agents can be used:
-/// without the `AI-MCP` flag nothing about MCP connections is shown.
+/// with the `AI-MCP` flag turned off nothing about MCP connections is shown.
 #[test]
 fn advanced_shows_the_nightly_mcp_row_only_with_the_agents_flag() {
     use artcraft_launcher_core::protocol::McpAgents;

@@ -63,10 +63,10 @@ impl LauncherUi {
                 return;
             }
         }
-        // Without the gateway, or without the flag, there is nothing to turn on; a switch already
-        // on can go off.
+        // Without the gateway, or with the flag turned off, there is nothing to turn on; a switch
+        // already on can go off.
         let switch = agents.enabled || agents.flag_on && agents.gateway_found;
-        // Turning agents off without the flag takes the switch away while it has keyboard focus.
+        // Turning agents off with the flag turned off takes the switch away while it has keyboard focus.
         // When a client entry is left the page stays, so focus goes to that client's Remove.
         let switch_focus = egui::Id::unique("agents-switch-had-focus");
         let mut focus_remove = !switch && ui.data_mut(|d| d.remove_temp::<bool>(switch_focus)).unwrap_or(false);

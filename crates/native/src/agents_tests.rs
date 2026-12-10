@@ -436,67 +436,43 @@ fn a_gateway_of_the_same_size_but_other_bytes_replaces_the_copy() {
 }
 
 #[test]
-fn ai_agents_are_off_by_default_and_respect_the_flag() {
+fn ai_agents_are_on_by_default_and_respect_explicit_opt_out() {
     let default_flags = craft_flags::Flags::from_parts(None, None);
-    assert!(!flag_on_in(&default_flags), "AI agents stay hidden without flags.toml");
+    assert!(flag_on_in(&default_flags), "AI agents stay visible on Stable without flags.toml (#1654)");
 
-    let file_on = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = true\n"), None);
-    assert!(flag_on_in(&file_on), "AI-MCP = true shows AI agents");
+    let file_off = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = false\n"), None);
+    assert!(!flag_on_in(&file_off), "explicit AI-MCP = false hides AI agents");
 
-    let env_off = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = true\n"), Some("-AI-MCP"));
-    assert!(!flag_on_in(&env_off), "CRAFT_FLAGS=-AI-MCP overrides the file");
+    let env_off = craft_flags::Flags::from_parts(None, Some("-AI-MCP"));
+    assert!(!flag_on_in(&env_off), "CRAFT_FLAGS=-AI-MCP hides AI agents");
 
     let env_re_enables = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = false\n"), Some("AI-MCP"));
     assert!(flag_on_in(&env_re_enables), "CRAFT_FLAGS=AI-MCP overrides file opt-out");
 }
 
-/// Agents turned on before the page needed the flag can still be used and turned off; once they
-/// are off, turning them on needs the flag, also while a client still holds an entry.
+/// `AI-MCP = false` and `CRAFT_FLAGS=-AI-MCP` are a person's own no: agents are not used, where
+/// leaving the flag unnamed keeps them in use. An entry for the flag that cannot be read is a no.
 #[test]
-fn agents_already_on_stay_usable_without_the_flag_until_turned_off() {
-    let no_flag = craft_flags::Flags::from_parts(None, None);
-    let dir = tempfile::tempdir().unwrap();
-    assert!(!available_in(&no_flag, Some(dir.path())), "nothing is on, so the flag decides");
-    assert!(!available_in(&no_flag, None));
-
-    write_apps(dir.path(), &[]).unwrap();
-    assert!(available_in(&no_flag, Some(dir.path())), "an app list on disk can still be reached and removed");
-
-    // Turning agents off removed the list but could not remove one client's entry.
-    register(&dir.path().join("client").join("mcp.json"), &gateway_copy(dir.path())).unwrap();
-    remove_apps(dir.path()).unwrap();
-    assert!(!available_in(&no_flag, Some(dir.path())), "an entry left in a client does not let agents be turned on");
-
-    let flag = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = true\n"), None);
-    assert!(available_in(&flag, Some(dir.path())) && available_in(&flag, None), "the flag allows it whatever is on disk");
-}
-
-/// `AI-MCP = false` and `CRAFT_FLAGS=-AI-MCP` are a person's own no: agents that are on are not
-/// used, where leaving the flag unnamed keeps them in use.
-#[test]
-fn agents_already_on_are_not_used_when_the_flag_is_turned_off_by_name() {
-    let dir = tempfile::tempdir().unwrap();
-    write_apps(dir.path(), &[]).unwrap();
+fn agents_are_not_used_when_the_flag_is_turned_off_by_name() {
     let unnamed = craft_flags::Flags::from_parts(Some("[flags]\nAI-MODELS = false\n"), None);
-    assert!(available_in(&unnamed, Some(dir.path())), "a file that does not name the flag changes nothing");
+    assert!(available_in(&unnamed), "a file that does not name the flag changes nothing");
 
     let file_off = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = false\n"), None);
-    assert!(!available_in(&file_off, Some(dir.path())), "AI-MCP = false");
+    assert!(!available_in(&file_off), "AI-MCP = false");
     let env_off = craft_flags::Flags::from_parts(None, Some("-AI-MCP"));
-    assert!(!available_in(&env_off, Some(dir.path())), "CRAFT_FLAGS=-AI-MCP");
+    assert!(!available_in(&env_off), "CRAFT_FLAGS=-AI-MCP");
     let env_over_file = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = true\n"), Some("-AI-MCP"));
-    assert!(!available_in(&env_over_file, Some(dir.path())), "CRAFT_FLAGS wins over the file");
-    assert!(enabled(dir.path()), "the app list is left for Settings to show and remove");
+    assert!(!available_in(&env_over_file), "CRAFT_FLAGS wins over the file");
 
     let unreadable = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = \"false\"\n"), None);
-    assert!(!available_in(&unreadable, Some(dir.path())), "an entry for the flag that cannot be read is a no");
+    assert!(!available_in(&unreadable), "an entry for the flag that cannot be read is a no");
     let other_unreadable = craft_flags::Flags::from_parts(Some("[flags]\nAI-MODELS = \"false\"\n"), None);
-    assert!(available_in(&other_unreadable, Some(dir.path())), "another flag's unreadable entry changes nothing");
+    assert!(available_in(&other_unreadable), "another flag's unreadable entry changes nothing");
 
     let env_unreadable = craft_flags::Flags::from_parts(None, Some("AI-MCP=nope"));
-    assert!(!available_in(&env_unreadable, Some(dir.path())), "a CRAFT_FLAGS word for the flag that cannot be read is a no");
+    assert!(!available_in(&env_unreadable), "a CRAFT_FLAGS word for the flag that cannot be read is a no");
     let env_other_unreadable = craft_flags::Flags::from_parts(None, Some("AI-MODELS=nope,AI-MCP-2=nope"));
-    assert!(available_in(&env_other_unreadable, Some(dir.path())), "another flag's unreadable CRAFT_FLAGS word changes nothing");
+    assert!(available_in(&env_other_unreadable), "another flag's unreadable CRAFT_FLAGS word changes nothing");
 }
 
 /// Reading the state refreshes the app list for agents that are in use, and writes nothing while
