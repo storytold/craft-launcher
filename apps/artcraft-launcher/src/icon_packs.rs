@@ -75,15 +75,15 @@ fn is_real_dir(path: &Path) -> bool {
 /// The picture of `app` in `pack` when there is a valid one. Official apps only.
 pub fn picture(root: &Path, pack: &str, app: &CraftApp) -> Option<PathBuf> {
     check_name(pack).ok()?;
-    if app.kind != AppKind::Official {
+    if app.kind != AppKind::Official || !is_real_dir(&root.join(pack)) {
         return None;
     }
     let path = root.join(pack).join(format!("{}.png", app.id));
     validate_picture(&path).ok().map(|_| path)
 }
 
-/// Up to 32 packs, sorted by lowercase name. Folders with a bad name are skipped.
-pub fn list(root: &Path) -> Vec<PackInfo> {
+/// Names of the pack folders, sorted by lowercase name. Folders with a bad name are skipped.
+fn pack_names(root: &Path) -> Vec<String> {
     let Ok(entries) = fs::read_dir(root) else { return Vec::new() };
     let mut names: Vec<String> = entries
         .flatten()
@@ -92,6 +92,12 @@ pub fn list(root: &Path) -> Vec<PackInfo> {
         .filter(|n| check_name(n).is_ok())
         .collect();
     names.sort_by_key(|n| n.to_lowercase());
+    names
+}
+
+/// Up to 32 packs, sorted by lowercase name.
+pub fn list(root: &Path) -> Vec<PackInfo> {
+    let mut names = pack_names(root);
     names.truncate(MAX_PACKS);
     names
         .into_iter()
@@ -113,6 +119,9 @@ pub fn create(root: &Path, name: &str, pictures: &[(&'static str, PathBuf)]) -> 
     if taken {
         return Err("A pack with this name exists".into());
     }
+    if pack_names(root).len() >= MAX_PACKS {
+        return Err(format!("There can be at most {MAX_PACKS} packs"));
+    }
     let official: Vec<&str> = official_ids().collect();
     fs::create_dir_all(root).map_err(|e| e.to_string())?;
     // The temporary folder is removed on drop, so any error below leaves nothing in `root`.
@@ -120,6 +129,9 @@ pub fn create(root: &Path, name: &str, pictures: &[(&'static str, PathBuf)]) -> 
     for (id, source) in pictures {
         if !official.contains(id) {
             return Err(format!("{id} is not an official app"));
+        }
+        if pictures.iter().filter(|(other, _)| other == id).count() > 1 {
+            return Err(format!("{id} has more than one picture"));
         }
         let bytes = validate_picture(source)?;
         fs::write(temp.path().join(format!("{id}.png")), bytes).map_err(|e| e.to_string())?;
@@ -129,6 +141,65 @@ pub fn create(root: &Path, name: &str, pictures: &[(&'static str, PathBuf)]) -> 
         let _ = fs::remove_dir_all(&dir);
         e.to_string()
     })
+}
+
+/// The folder of an existing pack. Refuses a bad name and a link.
+fn pack_dir(root: &Path, pack: &str) -> Result<PathBuf, String> {
+    check_name(pack)?;
+    let dir = root.join(pack);
+    if !is_real_dir(&dir) {
+        return Err("This pack does not exist".into());
+    }
+    Ok(dir)
+}
+
+fn check_official(app_id: &str) -> Result<(), String> {
+    if official_ids().any(|id| id == app_id) { Ok(()) } else { Err(format!("{app_id} is not an official app")) }
+}
+
+/// Renames a pack. Only the letter case of its own name may match an existing name.
+pub fn rename(root: &Path, from: &str, to: &str) -> Result<(), String> {
+    check_name(to)?;
+    let dir = pack_dir(root, from)?;
+    let wanted = to.to_lowercase();
+    let taken =
+        fs::read_dir(root).into_iter().flatten().flatten().any(|e| e.file_name() != from && e.file_name().to_string_lossy().to_lowercase() == wanted);
+    if taken {
+        return Err("A pack with this name exists".into());
+    }
+    fs::rename(dir, root.join(to)).map_err(|e| e.to_string())
+}
+
+/// Replaces or adds the picture of `app_id` in `pack`. A bad `source` changes nothing.
+pub fn set_picture(root: &Path, pack: &str, app_id: &str, source: &Path) -> Result<(), String> {
+    check_official(app_id)?;
+    let dir = pack_dir(root, pack)?;
+    let bytes = validate_picture(source)?;
+    let mut temp = tempfile::NamedTempFile::new_in(&dir).map_err(|e| e.to_string())?;
+    std::io::Write::write_all(&mut temp, &bytes).map_err(|e| e.to_string())?;
+    temp.persist(dir.join(format!("{app_id}.png"))).map(|_| ()).map_err(|e| e.error.to_string())
+}
+
+/// Removes the picture of `app_id` from `pack`. A picture that is not there is fine.
+pub fn remove_picture(root: &Path, pack: &str, app_id: &str) -> Result<(), String> {
+    check_official(app_id)?;
+    let dir = pack_dir(root, pack)?;
+    match fs::remove_file(dir.join(format!("{app_id}.png"))) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        _ => Ok(()),
+    }
+}
+
+/// Deletes a pack folder. A pack that is not there is fine; a link is refused.
+pub fn delete(root: &Path, pack: &str) -> Result<(), String> {
+    check_name(pack)?;
+    let dir = root.join(pack);
+    match fs::symlink_metadata(&dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.to_string()),
+        Ok(m) if m.is_dir() => fs::remove_dir_all(&dir).map_err(|e| e.to_string()),
+        Ok(_) => Err("This pack is not a folder".into()),
+    }
 }
 
 /// For each official app, the file in `folder` named `<id>.png` in any letter case. Not validated.
@@ -264,6 +335,120 @@ mod tests {
         let found = scan_folder(dir.path());
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].0, a);
+    }
+
+    fn pack_with(root: &Path, name: &str, ids: &[&'static str]) {
+        let src = tempfile::tempdir().unwrap();
+        let pics: Vec<_> = ids.iter().map(|id| (*id, write(src.path(), &format!("{id}.png"), &png(128, 128)))).collect();
+        create(root, name, &pics).unwrap();
+    }
+
+    #[test]
+    fn rename_keeps_pictures() {
+        let root = tempfile::tempdir().unwrap();
+        let (a, _) = two_ids();
+        pack_with(root.path(), "Mine", &[a]);
+        rename(root.path(), "Mine", "Other").unwrap();
+        let packs = list(root.path());
+        assert_eq!((packs.len(), packs[0].name.as_str(), packs[0].apps.clone()), (1, "Other", vec![a]));
+        rename(root.path(), "Other", "OTHER").unwrap();
+        assert_eq!(list(root.path())[0].name, "OTHER");
+    }
+
+    #[test]
+    fn rename_refuses_taken_or_invalid_name() {
+        let root = tempfile::tempdir().unwrap();
+        let (a, _) = two_ids();
+        pack_with(root.path(), "One", &[a]);
+        pack_with(root.path(), "Two", &[a]);
+        assert!(rename(root.path(), "One", "tWO").is_err());
+        assert!(rename(root.path(), "One", "a/b").is_err());
+        assert!(rename(root.path(), "Nope", "Three").is_err());
+        let names: Vec<_> = list(root.path()).into_iter().map(|p| p.name).collect();
+        assert_eq!(names, ["One", "Two"]);
+    }
+
+    #[test]
+    fn replace_picture_is_atomic() {
+        let src = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let (a, b) = two_ids();
+        pack_with(root.path(), "Mine", &[a]);
+        let file = root.path().join("Mine").join(format!("{a}.png"));
+        let before = fs::read(&file).unwrap();
+        let bad = write(src.path(), "bad.png", &png(100, 200));
+        assert!(set_picture(root.path(), "Mine", a, &bad).is_err());
+        assert_eq!(fs::read(&file).unwrap(), before);
+        let good = write(src.path(), "good.png", &png(256, 256));
+        set_picture(root.path(), "Mine", a, &good).unwrap();
+        assert_ne!(fs::read(&file).unwrap(), before);
+        set_picture(root.path(), "Mine", b, &good).unwrap();
+        assert_eq!(list(root.path())[0].apps.len(), 2);
+        assert_eq!(fs::read_dir(root.path().join("Mine")).unwrap().count(), 2);
+        assert!(set_picture(root.path(), "Missing", a, &good).is_err());
+        assert!(set_picture(root.path(), "Mine", "../x", &good).is_err());
+    }
+
+    #[test]
+    fn remove_last_picture_keeps_pack() {
+        let root = tempfile::tempdir().unwrap();
+        let (a, _) = two_ids();
+        pack_with(root.path(), "Mine", &[a]);
+        remove_picture(root.path(), "Mine", a).unwrap();
+        remove_picture(root.path(), "Mine", a).unwrap();
+        let packs = list(root.path());
+        assert_eq!(packs.len(), 1);
+        assert!(packs[0].apps.is_empty());
+    }
+
+    #[test]
+    fn delete_removes_folder_and_is_quiet_when_missing() {
+        let root = tempfile::tempdir().unwrap();
+        let (a, _) = two_ids();
+        pack_with(root.path(), "Mine", &[a]);
+        delete(root.path(), "Mine").unwrap();
+        delete(root.path(), "Mine").unwrap();
+        assert!(list(root.path()).is_empty());
+        assert!(delete(root.path(), "../x").is_err());
+        write(root.path(), "file", b"x");
+        assert!(delete(root.path(), "file").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_pack_is_not_followed() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let (a, _) = two_ids();
+        write(outside.path(), &format!("{a}.png"), &png(128, 128));
+        std::os::unix::fs::symlink(outside.path(), root.path().join("Link")).unwrap();
+        assert!(picture(root.path(), "Link", CraftApp::by_id(a).unwrap()).is_none());
+        assert!(delete(root.path(), "Link").is_err());
+        assert!(outside.path().join(format!("{a}.png")).exists());
+    }
+
+    #[test]
+    fn create_refuses_a_33rd_pack_and_a_repeated_id() {
+        let src = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let (a, _) = two_ids();
+        let p = write(src.path(), "a.png", &png(128, 128));
+        assert!(create(root.path(), "Twice", &[(a, p.clone()), (a, p.clone())]).is_err());
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+        for i in 0..MAX_PACKS {
+            fs::create_dir(root.path().join(format!("p{i:02}"))).unwrap();
+        }
+        assert!(create(root.path(), "Extra", &[(a, p)]).is_err());
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), MAX_PACKS);
+    }
+
+    #[test]
+    fn list_does_not_count_a_corrupt_picture() {
+        let root = tempfile::tempdir().unwrap();
+        let (a, b) = two_ids();
+        pack_with(root.path(), "Mine", &[a]);
+        write(&root.path().join("Mine"), &format!("{b}.png"), b"not a png");
+        assert_eq!(list(root.path())[0].apps, [a]);
     }
 
     #[cfg(unix)]
