@@ -26,16 +26,20 @@ ARCH=universal
 SKIP_BUILD=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --arch) ARCH="$2"; shift 2 ;;
+    --arch)
+      [[ $# -ge 2 ]] || { echo "error: --arch requires a value" >&2; exit 2; }
+      ARCH="$2"
+      shift 2
+      ;;
     --skip-build) SKIP_BUILD=1; shift ;;
     -h | --help) sed -n '2,13p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 case "$ARCH" in
-  universal) TARGETS=(aarch64-apple-darwin x86_64-apple-darwin) ;;
-  aarch64) TARGETS=(aarch64-apple-darwin) ;;
-  x86_64) TARGETS=(x86_64-apple-darwin) ;;
+  universal) TARGETS=(aarch64-apple-darwin x86_64-apple-darwin); WANT_ARCHS="arm64 x86_64" ;;
+  aarch64) TARGETS=(aarch64-apple-darwin); WANT_ARCHS="arm64" ;;
+  x86_64) TARGETS=(x86_64-apple-darwin); WANT_ARCHS="x86_64" ;;
   *) echo "unknown --arch $ARCH" >&2; exit 2 ;;
 esac
 
@@ -66,17 +70,37 @@ if [[ "$SKIP_BUILD" = 0 ]]; then
   (cd "$ROOT" && cargo build --release --locked -p "$PKG" -p "$GATEWAY_PKG" "${args[@]}")
 fi
 
+check_macho_arch() {
+  local bin="$1" info have_archs
+  info="$(lipo -info "$bin")"
+  printf '%s\n' "$info"
+  have_archs="$(lipo -archs "$bin" | tr ' ' '\n' | awk 'NF' | LC_ALL=C sort | paste -sd ' ' -)"
+  if [[ "$have_archs" != "$WANT_ARCHS" ]]; then
+    echo "error: $bin architectures mismatch (want: $WANT_ARCHS, has: $have_archs)" >&2
+    exit 1
+  fi
+  if [[ "$ARCH" != universal && "$info" != "Non-fat file:"* ]]; then
+    echo "error: $bin must be a thin (non-fat) Mach-O for --arch $ARCH ($info)" >&2
+    exit 1
+  fi
+  if [[ "$ARCH" = universal && "$info" != "Architectures in the fat file:"* ]]; then
+    echo "error: $bin must be a universal (fat) Mach-O for --arch $ARCH ($info)" >&2
+    exit 1
+  fi
+}
+
 rm -rf "$WORK"
 mkdir -p "$WORK/bin"
 for bin in "$PKG" "$GATEWAY_BIN"; do
   inputs=()
   for target in "${TARGETS[@]}"; do inputs+=("$CARGO_TARGET_DIR/$target/release/$bin"); done
-  if [[ "$ARCH" == universal ]]; then
-    lipo -create -output "$WORK/bin/$bin" "${inputs[@]}"
-  else
+  if [[ "${#inputs[@]}" -eq 1 ]]; then
     cp "${inputs[0]}" "$WORK/bin/$bin"
+  else
+    lipo -create -output "$WORK/bin/$bin" "${inputs[@]}"
   fi
-  lipo -info "$WORK/bin/$bin"
+  chmod 755 "$WORK/bin/$bin"
+  check_macho_arch "$WORK/bin/$bin"
 done
 
 # ---- signing helpers ---------------------------------------------------------------------------
