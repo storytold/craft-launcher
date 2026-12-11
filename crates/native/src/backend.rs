@@ -3653,7 +3653,7 @@ impl NativeBackend {
 fn reveal_installed(inst: &Installed) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
-        reveal_installed_with(inst, crate::packages::flatpak_location, |path| crate::process::open(path.as_os_str()), crate::process::reveal)
+        reveal_installed_with(inst, crate::packages::flatpak_location, |path| crate::process::open_checked(path.as_os_str()), crate::process::reveal)
     }
     #[cfg(not(target_os = "linux"))]
     {
