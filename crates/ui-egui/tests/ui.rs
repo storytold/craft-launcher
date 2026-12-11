@@ -4872,6 +4872,44 @@ fn fetches(sent: &Rc<RefCell<Vec<Command>>>, app: &str) -> usize {
     sent.borrow().iter().filter(|c| matches!(c, Command::FetchScreenshots { app: a } if a == app)).count()
 }
 
+/// The label of the node that has the keyboard focus, or "" when it has none.
+fn focused_label(h: &Harness<'static, Option<LauncherUi>>) -> String {
+    let focused = h.root().query_all(egui_kittest::kittest::by()).find(|n| n.accesskit_node().is_focused());
+    focused.map_or(String::new(), |n| n.accesskit_node().label().unwrap_or_default().to_string())
+}
+
+/// Enlarged from the keyboard, the picture takes the focus like a dialog, Tab never stops on its
+/// unnamed backdrop, and Esc gives the focus back to the tile that opened it (#1978).
+#[test]
+fn the_enlarged_picture_takes_the_focus_and_gives_it_back() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(8);
+    h.get_by_label("PhotoCraft details").click();
+    h.run_steps(10);
+    open_gallery(&mut h);
+    h.get_by_label(LEAD_PICTURE).focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::Dialog, "Enlarge picture: PhotoCraft");
+    assert_eq!(focused_label(&h), "Close (Esc)", "opening the picture moves the focus into it");
+    // With the focus there, → still flips the picture and leaves the focus where it is.
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    h.get_by_label_contains("Levels with a live histogram · 2/4");
+    assert_eq!(focused_label(&h), "Close (Esc)", "the arrows flip pictures, not the focus");
+    // Back through the picture's controls and past them: every stop is a named control.
+    for _ in 0..3 {
+        h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Tab);
+        h.run_steps(2);
+        assert!(!focused_label(&h).is_empty(), "Tab stopped on a control with no name");
+    }
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Dialog, "Enlarge picture: PhotoCraft").is_none());
+    assert_eq!(focused_label(&h), LEAD_PICTURE, "closing gives the focus back to the tile that opened it");
+}
+
 #[test]
 fn opening_a_page_asks_for_its_pictures_once_and_only_while_it_lacks_some() {
     let (mut h, sent) = harness(ViewMode::Grid, egui::Theme::Dark, true);
