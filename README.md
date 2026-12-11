@@ -96,6 +96,29 @@ off.
 The desktop Extensions page browses public projects on craft.ing. Open a listing to see the publisher’s project page.
 The browser build offers the app catalog, platform downloads and a link to craft.ing. The Fonts library runs on desktop.
 
+## From a shell
+
+Settings > AI agents lets AI agents work in the Craft apps you have installed. The same switches
+work without the window, for a script or for an agent that is setting a computer up:
+
+```sh
+artcraft-launcher agents status            # the switch, the MCP clients, and every Craft app
+artcraft-launcher agents on                # let agents use the installed Craft apps
+artcraft-launcher agents add claude-code   # or claude-desktop, cursor, lm-studio
+artcraft-launcher agents off               # stop, and remove the entry from every client
+```
+
+`agents status` lists every app in the suite with whether it is installed and whether it has a
+command agents can use, so it also shows which apps agents cannot reach. Add `--json` for one JSON
+object. Each command prints the status it leaves and exits with 0 when done, 1 when it failed
+(the reason is on stderr) and 2 for a command it doesn't have. `artcraft-launcher --help` lists
+them. With the launcher window open, change these in Settings instead: the window refreshes the
+same files.
+
+On macOS the program is `"/Applications/ArtCraft Launcher.app/Contents/MacOS/ArtCraft Launcher"`.
+On Windows the launcher has no console, so read its output through a pipe or a file. Installing
+and updating apps still needs the window.
+
 ## Interface languages
 
 The interface is in English, Bosnian (Bosanski), Brazilian Portuguese (Português (Brasil)), Czech
