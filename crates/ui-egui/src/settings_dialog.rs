@@ -337,8 +337,9 @@ impl LauncherUi {
             .fit_to_exact_size(vec2(18.0, 18.0))
             .rotate(std::f32::consts::PI, vec2(0.5, 0.5))
             .tint(Tokens::get(ui.ctx()).ink);
-        let close =
-            ui.add_sized([36.0, 34.0], egui::Button::image(icon).frame(false)).accessible_name(tl!("Done")).on_hover_text(tl!("Done")).clicked();
+        let close = ui.add_sized([36.0, 34.0], egui::Button::image(icon).frame(false)).accessible_name(tl!("Done"));
+        crate::widgets::paint_focus(ui, &close, &Tokens::get(ui.ctx()));
+        let close = close.on_hover_text(tl!("Done")).clicked();
         ui.add_space(8.0);
         let categories = self.visible_settings_categories();
         if !categories.contains(&self.settings_category) {
