@@ -3729,6 +3729,10 @@ impl Backend for NativeBackend {
     /// Carries out a command from the UI. Long work (checks, installs, removals) runs on its own
     /// thread.
     fn send(&mut self, command: Command) {
+        #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+        if self.platform.is_none() {
+            self.platform = native_platform();
+        }
         if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
             match &command {
                 Command::UpdateLauncher
