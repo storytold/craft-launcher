@@ -342,7 +342,7 @@ fn save_capture(path: &Path, image: &egui::ColorImage) -> Result<(), String> {
 struct PreviewHost;
 impl Host for PreviewHost {
     fn title_bar(&self) -> TitleBar {
-        TitleBar::Custom
+        super::title_bar()
     }
     fn reduce_motion(&self) -> bool {
         true

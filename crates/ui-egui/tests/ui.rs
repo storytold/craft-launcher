@@ -5351,6 +5351,34 @@ fn assert_header_at_width(h: &mut Harness<'_, Option<LauncherUi>>, bar: artcraft
     }
 }
 
+/// macOS keeps its own traffic lights at the header's left. A header that also drew ours, or
+/// started the logo under them, would show two sets of controls.
+#[test]
+fn mac_header_draws_no_window_buttons_and_starts_clear_of_the_traffic_lights() {
+    use artcraft_launcher_ui_egui::TitleBar;
+    let brand_left = |bar| {
+        let (mut h, _) = harness_with_title_bar(events(), ViewMode::Grid, egui::Theme::Dark, true, 1.0, bar);
+        let mut lefts = Vec::new();
+        for width in [720.0, 1000.0, 1280.0, 1600.0] {
+            h.set_size(egui::vec2(width, 900.0));
+            h.run_steps(6);
+            for label in ["Minimize", "Maximize", "Close"] {
+                let drawn = h.query_by_role_and_label(egui::accesskit::Role::Button, label).is_some();
+                assert_eq!(drawn, bar == TitleBar::Custom, "{bar:?} at {width}: {label}");
+            }
+            // "ArtCraft" also names an origin tab under the header: the logo is the one at the top.
+            let logo = h.get_all_by_label("ArtCraft").map(|node| node.rect()).min_by(|a, b| a.top().total_cmp(&b.top()));
+            lefts.push(logo.map_or(f32::NAN, |rect| rect.left()));
+        }
+        lefts
+    };
+    let (mac, custom) = (brand_left(TitleBar::MacOs), brand_left(TitleBar::Custom));
+    // The three lights end about 60 points from the window's left edge.
+    for (mac, custom) in mac.iter().zip(&custom) {
+        assert!(*mac >= 60.0 && mac > custom, "the logo cell starts at {mac} on macOS, {custom} elsewhere");
+    }
+}
+
 #[test]
 fn mac_header_leaves_a_gutter_after_settings() {
     let (mut h, _) = harness_with_title_bar(events(), ViewMode::Grid, egui::Theme::Dark, true, 1.0, artcraft_launcher_ui_egui::TitleBar::MacOs);
@@ -7914,6 +7942,26 @@ fn reset_leaves_the_cache_alone_while_a_download_needs_it() {
     h.run_steps(3);
     assert_eq!(h.state().as_ref().unwrap().settings.hide_community_apps, default, "the settings are reset");
     assert_eq!(CACHE_CLEARS.get(), 0, "the cache is not cleared under a paused download");
+}
+
+/// Settings > Appearance offers the header's logo styles as a grid of tiles: a click on a tile
+/// chooses its style.
+#[test]
+fn appearance_logo_grid_chooses_the_header_logo_style() {
+    use artcraft_launcher_ui_egui::brand::LogoStyle;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 1100.0));
+    h.run_steps(6);
+    open_settings_category(&mut h, "Appearance");
+    assert_ne!(h.state().as_ref().unwrap().settings.logo, LogoStyle::Mark, "the test must change the style");
+    // A grid, not a column: the second tile is beside the first, and a later one is under it.
+    let tile = |label: &str| h.get_by_role_and_label(egui::accesskit::Role::Button, label).rect();
+    let [first, second, last] = [LogoStyle::ALL[0], LogoStyle::ALL[1], LogoStyle::ALL[LogoStyle::ALL.len() - 1]].map(|style| tile(style.label()));
+    assert!(second.left() >= first.right() && second.top() < first.bottom(), "the second tile is beside the first: {first:?} {second:?}");
+    assert!(last.top() >= first.bottom(), "the tiles wrap to a second row: {first:?} {last:?}");
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "A mark").click();
+    h.run_steps(3);
+    assert_eq!(h.state().as_ref().unwrap().settings.logo, LogoStyle::Mark, "the clicked tile's style is chosen");
 }
 
 /// Density (Settings > Appearance) changes the whole launcher, not only the cards: in Compact a

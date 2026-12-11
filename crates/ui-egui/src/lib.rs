@@ -21,6 +21,7 @@ mod back_to_top;
 mod bar;
 mod bell;
 mod boxes;
+pub mod brand;
 mod buttons;
 mod card_order;
 mod card_parts;

@@ -116,6 +116,8 @@ pub struct Settings {
     pub view: ViewMode,
     pub icon_size: IconSize,
     pub compact_density: bool,
+    /// How the ArtCraft logo is drawn in the header.
+    pub logo: crate::brand::LogoStyle,
     pub text_scale_pct: Option<u16>,
     /// Also show a custom app icon on the person's own desktop and menu shortcuts to the app.
     /// Off until asked for: it rewrites files outside the launcher's profile.
@@ -365,6 +367,7 @@ impl Default for Settings {
             view: ViewMode::Grid,
             icon_size: IconSize::Medium,
             compact_density: false,
+            logo: crate::brand::LogoStyle::AccentA,
             text_scale_pct: None,
             update_app_shortcuts: false,
             filter: Filter::All,
