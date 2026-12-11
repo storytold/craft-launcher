@@ -100,16 +100,20 @@ pub fn disk_space(path: &Path) -> Option<(u64, u64)> {
 
 /// Whether `a` and `b` are on one disk, so that removing what is at one makes room at the other.
 /// Each is read by the nearest folder that exists.
-// shortcut: disks are told apart by drive letter or share, so a disk mounted as a folder of
-// another reads as that other disk; ask Windows for the volume if that is ever reported.
+///
+/// A disk is known by where Windows says it is mounted, so a disk mounted as a folder of another
+/// (`C:\Mount\Data`) is told from the disk around it. Windows gives no answer for a disk that is
+/// not there, or a path too long for the call; the drive letter or share stands in then.
 #[cfg(windows)]
 pub fn same_disk(a: &Path, b: &Path) -> bool {
     fn disk(path: &Path) -> Option<String> {
         let real = existing_folder(path).and_then(|folder| dunce::canonicalize(folder).ok()).unwrap_or_else(|| path.to_path_buf());
-        match real.components().next()? {
-            std::path::Component::Prefix(prefix) => Some(prefix.as_os_str().to_string_lossy().to_uppercase()),
-            _ => None,
-        }
+        // Asked only about a path that names its disk: Windows reads any other from the folder
+        // the launcher happens to run in.
+        let std::path::Component::Prefix(prefix) = real.components().next()? else { return None };
+        let mounted = real.to_str().and_then(|real| winsafe::GetVolumePathName(real).ok());
+        let mounted = mounted.unwrap_or_else(|| prefix.as_os_str().to_string_lossy().into_owned());
+        Some(mounted.trim_end_matches('\\').to_uppercase())
     }
     matches!((disk(a), disk(b)), (Some(a), Some(b)) if a == b)
 }

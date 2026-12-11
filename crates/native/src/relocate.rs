@@ -7,6 +7,8 @@
 //!   once the record has switched stays whole: its files are never removed or renamed under it.
 //! - A folder inside another portable app's own folder is refused: that app's next move would
 //!   carry this one off. That holds for a folder a running move is still making too ([`reserve`]).
+//!   A folder inside an old copy that a move left whole is refused as well: the person is told
+//!   to remove that copy.
 //! - Only a copy the launcher itself owns is moved here: a portable ZIP it unpacked, or an
 //!   AppImage it recorded. A package belongs to the system's package manager.
 //! - Nothing follows a link. The destination is always a folder (or file) this move creates,
@@ -238,6 +240,33 @@ fn coming() -> std::sync::MutexGuard<'static, Vec<PathBuf>> {
     COMING.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// The old folders that moves left whole since the launcher started. The person is told to
+/// remove each one, and an app put inside it would go with it. No record names such a folder,
+/// so [`holder`] cannot see it.
+// shortcut: kept in memory, so a folder left whole before the launcher last started is not
+// known; save them with the records if a move into one is ever reported.
+static KEPT: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+fn kept() -> std::sync::MutexGuard<'static, Vec<PathBuf>> {
+    KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Marks `old` as a folder a move may leave whole. Called before the record switches, so the
+/// folder is held by the record or by this at every moment.
+#[cfg(windows)]
+pub(crate) fn keep(old: &Path) {
+    kept().push(old.to_path_buf());
+}
+
+/// Takes back [`keep`]: the move did not switch the record, or it removed the old copy.
+#[cfg(windows)]
+pub(crate) fn release(old: &Path) {
+    let mut kept = kept();
+    if let Some(at) = kept.iter().position(|folder| folder == old) {
+        kept.swap_remove(at);
+    }
+}
+
 /// Why [`reserve`] refused a folder.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Taken {
@@ -245,6 +274,8 @@ pub enum Taken {
     Held(String),
     /// Another move that is running makes a folder there an app's own, or goes inside this one's.
     Coming,
+    /// It is inside an old copy that a move left whole and told the person to remove.
+    Kept,
 }
 
 /// A place among the running moves, given up when the move is over.
@@ -277,6 +308,12 @@ pub fn reserve(folder: &Path, own: Option<PathBuf>, held: impl FnOnce() -> Optio
     }
     if coming.iter().any(|theirs| within(folder, theirs) || own.as_deref().is_some_and(|own| within(theirs, own))) {
         return Err(Taken::Coming);
+    }
+    // One the person has removed since holds nothing.
+    let mut kept = kept();
+    kept.retain(|old| old.is_dir());
+    if kept.iter().any(|old| within(folder, old)) {
+        return Err(Taken::Kept);
     }
     coming.extend(own.clone());
     Ok(Reserved(own))
@@ -338,8 +375,14 @@ pub(crate) fn move_file(
     #[cfg(unix)]
     {
         if let Err(e) = std::fs::File::open(&dir).and_then(|folder| folder.sync_all()) {
-            let _ = std::fs::remove_file(&to);
-            return Err(format!("couldn't put the app in place ({e})"));
+            // A new file that cannot be taken away again is in the way of the next try, so the
+            // person is told where it is.
+            return Err(match std::fs::remove_file(&to) {
+                Ok(()) => format!("couldn't put the app in place ({e})"),
+                Err(left) => {
+                    format!("couldn't put the app in place ({e}). {} was left there ({left}). Remove it before you try again.", to.display())
+                }
+            });
         }
     }
     let switched = integrate(&to, old).and_then(|files| {

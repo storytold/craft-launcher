@@ -2487,6 +2487,9 @@ fn run_move(
             format!("That folder is inside {name}'s own folder, which moves as a whole. Choose another folder.")
         }
         crate::relocate::Taken::Coming => "Another app is being moved there right now. Try again when that move has finished.".to_string(),
+        crate::relocate::Taken::Kept => {
+            "That folder is inside the old copy of an app that was moved. Remove that old copy first, or choose another folder.".to_string()
+        }
     })?;
     #[cfg(windows)]
     if crate::relocate::support(app, &installed.location, record) == crate::relocate::Support::PerUser {

@@ -60,9 +60,7 @@ pub fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String, St
 #[derive(Debug)]
 pub(crate) struct RunOutput {
     pub success: bool,
-    /// Read only by the macOS Gatekeeper verifier; other targets keep the field for the shared
-    /// command runner and its tests.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    /// The exit code, or `None` when a signal ended the helper.
     pub code: Option<i32>,
     pub status: String,
     pub stdout: String,
@@ -1054,8 +1052,8 @@ pub fn is_running(path: &Path) -> bool {
 /// [`is_running`], with `None` when the system gave no answer: the list of processes could not
 /// be asked for, or did not come in time. A caller about to remove a program's files must not
 /// read that as "not running".
-// shortcut: off Windows, `pgrep` gives one answer for "none found" and "could not ask", so the
-// answer there is always `Some`. Read its exit status if a caller off Windows ever needs to tell.
+// shortcut: inside a Flatpak sandbox, `flatpak-spawn` that cannot reach the host also exits 1,
+// which reads as "none found". Ask the portal directly if a caller there ever needs to tell.
 pub fn is_running_checked(path: &Path) -> Option<bool> {
     if cfg!(windows) {
         let name = path.file_name().and_then(OsStr::to_str)?;
@@ -1067,12 +1065,23 @@ pub fn is_running_checked(path: &Path) -> Option<bool> {
         Some(out.to_ascii_lowercase().contains(&name.to_ascii_lowercase()))
     } else {
         let pattern = pgrep_pattern(path.to_str()?);
-        // pgrep exits 0 when something matches; it never matches itself.
-        Some(if in_sandbox() {
-            capture("flatpak-spawn", &["--host", "pgrep", "-f", "--", &pattern], Duration::from_secs(5)).is_some()
+        // pgrep never matches itself.
+        let asked = if in_sandbox() {
+            run_with_output("flatpak-spawn", &["--host", "pgrep", "-f", "--", &pattern], Duration::from_secs(5))
         } else {
-            capture("pgrep", &["-f", "--", &pattern], Duration::from_secs(5)).is_some()
-        })
+            run_with_output("pgrep", &["-f", "--", &pattern], Duration::from_secs(5))
+        };
+        pgrep_answer(asked.ok()?.code)
+    }
+}
+
+/// What `pgrep`'s exit code says: 0 when a process matched and 1 when none did. Any other code,
+/// or none (a signal ended it), is no answer: the pattern was refused or the list was not read.
+fn pgrep_answer(code: Option<i32>) -> Option<bool> {
+    match code {
+        Some(0) => Some(true),
+        Some(1) => Some(false),
+        _ => None,
     }
 }
 

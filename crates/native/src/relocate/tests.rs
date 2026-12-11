@@ -309,6 +309,13 @@ mod portable {
         assert_eq!(std::fs::read(old_root.join("lib").join("runtime.dll")).unwrap(), b"library");
         assert_eq!(std::fs::read(old_root.join("data").join("deep").join("settings.json")).unwrap(), b"personal");
         assert_eq!(std::fs::read_dir(&old_root).unwrap().count(), std::fs::read_dir(f.picked.join("photocraft")).unwrap().count());
+        // The person is told to remove the old folder, so no other app may be moved into it.
+        // Once it is gone, a folder of that name is free again.
+        let inside = old_root.join("data");
+        assert_eq!(reserve(&inside, Some(inside.join("filmcraft")), || None).unwrap_err(), Taken::Kept);
+        assert!(reserve(&f.picked, None, || None).is_ok(), "a folder beside it is free");
+        std::fs::remove_dir_all(&old_root).unwrap();
+        assert!(reserve(&inside, None, || None).is_ok());
     }
 
     #[test]
