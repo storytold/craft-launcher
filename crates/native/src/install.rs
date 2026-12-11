@@ -1310,7 +1310,16 @@ fn staging_dir(dir: &Path) -> Result<tempfile::TempDir, String> {
     tempfile::Builder::new()
         .prefix(".artcraft-launcher-")
         .tempdir_in(dir)
-        .map_err(|e| format!("couldn't create a staging folder in {} ({e})", dir.display()))
+        .map_err(|e| {
+            let message = format!("couldn't create a staging folder in {} ({e})", dir.display());
+            #[cfg(target_os = "macos")]
+            if e.kind() == std::io::ErrorKind::PermissionDenied {
+                return format!(
+                    "{message}. This account cannot write to that folder. Ask an administrator to update the app using its signed disk image in Finder. For a new installation, choose a writable folder such as Applications in your home folder."
+                );
+            }
+            message
+        })
 }
 
 /// Moves `staged` into place at `dest`, keeping the old copy until the new one is there.
@@ -4948,6 +4957,26 @@ mod tests {
                 crate::detect::detect(photocraft(), &manifest, &crate::detect::Snapshot::default()).map(|i| i.source),
                 Some(InstallSource::Launcher)
             );
+        }
+
+        #[test]
+        fn an_update_in_a_non_writable_folder_explains_how_to_proceed() {
+            use std::os::unix::fs::PermissionsExt;
+            let root = tempfile::tempdir().unwrap();
+            let apps = root.path().join("Protected Applications");
+            std::fs::create_dir(&apps).unwrap();
+            let old = bundle(&apps, "0.5.0");
+            let installed = crate::detect::macos::read_bundle(photocraft(), &old).unwrap();
+            let image = dmg(root.path(), "0.6.0");
+            let paths = Paths::under(root.path());
+            let permissions = std::fs::metadata(&apps).unwrap().permissions();
+            std::fs::set_permissions(&apps, std::fs::Permissions::from_mode(0o555)).unwrap();
+            let result = install_dmg(photocraft(), &image, Some(&installed), None, None, &paths, &Expect { team: None, version: None });
+            std::fs::set_permissions(&apps, permissions).unwrap();
+            let error = result.unwrap_err();
+            assert!(error.contains("administrator"), "{error}");
+            assert!(error.contains("Applications"), "{error}");
+            assert_eq!(std::fs::read(old.join("Contents/MacOS/PhotoCraft")).unwrap(), b"0.5.0");
         }
 
         #[test]
