@@ -6480,6 +6480,7 @@ fn ai_agents_stay_hidden_until_their_flag_is_on() {
     h.run_steps(6);
     h.get_by_label("Settings").click();
     h.run_steps(4);
+    assert!(h.query_by_label("MCP connections").is_none(), "no agents page without the flag");
     assert!(h.query_by_label("Allow MCP connections to Craft apps").is_none(), "no agents box without the flag");
     assert!(h.query_by_label("Experimental features").is_none(), "flags have no switches in Settings");
     assert!(h.query_by_label("AI agents (MCP)").is_none());
@@ -7023,7 +7024,7 @@ fn extension_host_tiles_work_without_an_editorial_feature() {
 }
 
 #[test]
-fn feature_flags_default_off_and_ai_agents_visible_on_stable() {
+fn feature_flags_default_off_hide_their_pages_on_stable() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1280.0, 820.0));
     h.run_steps(6);
@@ -7063,10 +7064,10 @@ fn feature_flags_default_off_and_ai_agents_visible_on_stable() {
     h.key_press(egui::Key::Escape);
     h.run_steps(3);
 
-    // Wide Settings: MCP connections is visible by default (#1654, INV-12); Extensions and AI connections are hidden.
+    // Wide Settings: MCP connections, Extensions and API & Local Models are hidden.
     h.get_by_label("Settings").click();
     h.run_steps(6);
-    h.get_by_label("MCP connections");
+    assert!(h.query_by_label("MCP connections").is_none(), "Settings -> MCP connections must stay hidden when flag is off");
     assert!(h.query_by_label("Extensions").is_none(), "Settings -> Extensions must stay hidden when flag is off");
     assert!(h.query_by_label("API & Local Models").is_none(), "Settings -> API & Local Models must stay hidden when flag is off");
 
@@ -7144,10 +7145,10 @@ fn feature_flags_enable_extensions_ai_connections_and_themecraft_sync() {
     h.get_by_label("Nightly").click();
     h.run_steps(4);
     h.get_by_label("Nightly settings"); // The Nightly page has no title; its toolbar marks it.
-    // Wide Settings shows MCP connections, AI connections, Extensions, and the Theme dropdown in Appearance.
+    // Wide Settings shows API & Local Models, Extensions, and the Theme dropdown in Appearance. MCP
+    // connections has its own flag (`AI-MCP`), which the backend reports with the agents state.
     h.get_by_label("Settings").click();
     h.run_steps(6);
-    h.get_by_label("MCP connections");
     assert_eq!(h.query_all_by_label("Extensions").count(), 2, "Extensions appears in both Top Bar and Settings sidebar");
     h.get_by_label("API & Local Models").click();
     h.run_steps(4);
@@ -7570,7 +7571,23 @@ fn settings_sidebar_scrolls_to_a_focused_category_in_a_short_window() {
     assert!(advanced.rect().bottom() <= 450.0);
     h.key_press(egui::Key::Enter);
     h.run_steps(4);
-    h.get_by_label("Allow MCP connections for Nightly apps");
+    h.get_by_label("Enable Nightly builds…");
+}
+
+/// Settings > Advanced shows the Nightly row for MCP connections only where agents can be used:
+/// without the `AI-MCP` flag nothing about MCP connections is shown.
+#[test]
+fn advanced_shows_the_nightly_mcp_row_only_with_the_agents_flag() {
+    use artcraft_launcher_core::protocol::McpAgents;
+    for flag_on in [false, true] {
+        let mut evs = events();
+        evs.push(Event::Mcp { agents: McpAgents { flag_on, ..Default::default() } });
+        let (mut h, _sent) = harness_with(evs, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+        h.run_steps(6);
+        open_settings_category(&mut h, "Advanced");
+        h.get_by_label("Enable Nightly builds…");
+        assert_eq!(h.query_by_label("Allow MCP connections for Nightly apps").is_some(), flag_on, "flag {flag_on}");
+    }
 }
 
 #[test]

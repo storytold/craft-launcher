@@ -522,10 +522,10 @@ pub struct McpAccess {
 
 /// AI agents and the Craft apps: the `craft-ai-mcp` gateway (found beside the launcher?), the
 /// switch, and the MCP clients.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct McpAgents {
-    /// Whether AI agents are enabled for this build (`AI-MCP` defaults on in the launcher unless
-    /// explicitly disabled in `ArtCraft/flags.toml` or `CRAFT_FLAGS`).
+    /// Whether AI agents are enabled for this build: the `AI-MCP` flag is on in
+    /// `ArtCraft/flags.toml` or `CRAFT_FLAGS`. It is off by default.
     pub flag_on: bool,
     pub gateway_found: bool,
     pub enabled: bool,
@@ -536,12 +536,6 @@ pub struct McpAgents {
     pub clients: Vec<McpClientState>,
     /// The gateway clients start, while agents are on: what Copy puts in a configuration.
     pub gateway: Option<String>,
-}
-
-impl Default for McpAgents {
-    fn default() -> Self {
-        Self { flag_on: true, gateway_found: false, enabled: false, apps: 0, clients: Vec::new(), gateway: None, access: McpAccess::default() }
-    }
 }
 
 /// Optional launcher surfaces gated by `craft-flags` (`ArtCraft/flags.toml` or `CRAFT_FLAGS`).
