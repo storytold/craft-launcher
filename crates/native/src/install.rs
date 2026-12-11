@@ -4517,6 +4517,7 @@ mod tests {
         let root = linux::Root { queue: &queue, run: &run };
         let entered = Barrier::new(2);
         let release = Barrier::new(2);
+        let (waiting, arrivals) = std::sync::mpsc::channel();
         let results = std::thread::scope(|scope| {
             // Hold the queue busy so both reinstall jobs queue up behind it.
             let holder = scope.spawn(|| {
@@ -4533,7 +4534,11 @@ mod tests {
                     std::ffi::OsStr::new("/downloads/a.rpm"),
                     None,
                     &Stop::default(),
-                    &mut |_| (),
+                    &mut |phase| {
+                        if matches!(phase, JobPhase::Waiting) {
+                            let _ = waiting.send(());
+                        }
+                    },
                     JobPhase::Installing,
                 )
             });
@@ -4544,13 +4549,18 @@ mod tests {
                     std::ffi::OsStr::new("/downloads/b.rpm"),
                     None,
                     &Stop::default(),
-                    &mut |_| (),
+                    &mut |phase| {
+                        if matches!(phase, JobPhase::Waiting) {
+                            let _ = waiting.send(());
+                        }
+                    },
                     JobPhase::Installing,
                 )
             });
-            std::thread::sleep(std::time::Duration::from_millis(30));
+            let both_waited = (0..2).all(|_| arrivals.recv_timeout(std::time::Duration::from_secs(5)).is_ok());
             release.wait();
             holder.join().unwrap();
+            assert!(both_waited, "both jobs must observe the occupied queue before it is released");
             (a.join().unwrap(), b.join().unwrap())
         });
         let calls = ran.into_inner().unwrap();
