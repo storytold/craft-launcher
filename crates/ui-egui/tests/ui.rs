@@ -6690,6 +6690,92 @@ fn search_shortcut_stays_off_behind_extension_details() {
     assert!(h.query_by_label("↑ ↓ Move   Enter Open   Esc Close").is_none(), "Cmd+K must not open the results behind the dialog");
 }
 
+/// The search popup's toggle buttons under the field, as (label, on, height): the scope buttons
+/// in its heading row and the result rows.
+fn search_popup_toggles(h: &Harness<'static, Option<LauncherUi>>, field_rect: egui::Rect) -> Vec<(String, bool, f32)> {
+    h.query_all_by_role(egui::accesskit::Role::Button)
+        .filter(|n| n.accesskit_node().toggled().is_some() && n.rect().top() >= field_rect.bottom() && n.rect().left() >= field_rect.left() - 1.0)
+        .map(|n| {
+            let node = n.accesskit_node();
+            (node.label().unwrap_or_default(), node.toggled() == Some(egui::accesskit::Toggled::True), n.rect().height())
+        })
+        .collect()
+}
+
+/// `apps:` before the query searches only apps and lists more of them than the mixed list does.
+#[test]
+fn search_scope_prefix_lists_more_results_from_one_section() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    let field_rect = field.rect();
+    field.type_text("craft");
+    h.run_steps(4);
+    // A result row is taller than a scope button.
+    let rows = |h: &Harness<'static, Option<LauncherUi>>| {
+        let toggles = search_popup_toggles(h, field_rect);
+        let tallest = toggles.iter().map(|t| t.2).fold(0.0, f32::max);
+        toggles.into_iter().filter(|t| t.2 >= tallest - 1.0).count()
+    };
+    let mixed = rows(&h);
+    h.state_mut().as_mut().unwrap().set_search_for_test("apps: craft");
+    h.run_steps(4);
+    let scoped = rows(&h);
+    assert!(scoped > mixed, "the scoped list ({scoped}) must be longer than the mixed one ({mixed})");
+    let on: Vec<_> = search_popup_toggles(&h, field_rect).into_iter().filter(|t| t.1 && t.0 == "Apps").collect();
+    assert_eq!(on.len(), 1, "the Apps scope button must show as on");
+}
+
+/// The search shortcut on an empty field already shows the scope buttons, with no results yet.
+#[test]
+fn search_shortcut_shows_the_scope_buttons_before_any_text() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(4);
+    let field_rect = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").rect();
+    let toggles = search_popup_toggles(&h, field_rect);
+    assert!(toggles.iter().any(|t| t.0 == "Apps"), "the scope buttons must show: {toggles:?}");
+    assert!(toggles.iter().all(|t| ["All", "Apps", "Fonts", "Extensions"].contains(&t.0.as_str())), "no result is listed yet: {toggles:?}");
+}
+
+/// A scope button writes its scope into the field and leaves the keyboard there; All removes
+/// the scope. A query scoped to another section does not filter the app cards.
+#[test]
+fn search_scope_button_scopes_the_query_and_keeps_the_field_focused() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    let all_apps = h.state().as_ref().unwrap().visible_ids_for_test().len();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    let field_rect = field.rect();
+    field.type_text("txtur");
+    h.run_steps(4);
+    let press = |h: &mut Harness<'static, Option<LauncherUi>>, scope: &str| {
+        h.query_all_by_role_and_label(egui::accesskit::Role::Button, scope)
+            .find(|n| n.accesskit_node().toggled().is_some() && n.rect().top() >= field_rect.bottom())
+            .expect("the scope button in the results")
+            .click();
+        h.run_steps(4);
+    };
+    press(&mut h, "Fonts");
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    assert!(field.accesskit_node().is_focused(), "the field keeps the keyboard after a scope button");
+    assert_eq!(field.accesskit_node().value().as_deref(), Some("fonts: txtur"));
+    assert!(search_popup_toggles(&h, field_rect).iter().all(|t| t.0 != "TextureCraft"), "a fonts search lists no app");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert_eq!(h.state().as_ref().unwrap().visible_ids_for_test().len(), all_apps, "a fonts query must not hide app cards");
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(3);
+    press(&mut h, "All");
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    assert_eq!(field.accesskit_node().value().as_deref(), Some("txtur"));
+}
+
 /// Enter on a search result that Tab focused opens that result, not the highlighted first match.
 #[test]
 fn search_enter_opens_the_result_focused_with_tab() {
@@ -6701,10 +6787,12 @@ fn search_enter_opens_the_result_focused_with_tab() {
     let field_rect = field.rect();
     field.type_text("craft");
     h.run_steps(4);
-    // Result rows are the toggle buttons under the field; the highlighted one is toggled on.
+    // Result rows are the toggle buttons under the field, after the scope buttons in the popup's
+    // heading; the highlighted one is toggled on.
     let rows = |h: &Harness<'static, Option<LauncherUi>>| {
         h.query_all_by_role(egui::accesskit::Role::Button)
             .filter(|n| n.accesskit_node().toggled().is_some() && n.rect().top() >= field_rect.bottom() && n.rect().left() >= field_rect.left() - 1.0)
+            .filter(|n| !["All", "Apps", "Fonts", "Extensions"].contains(&n.accesskit_node().label().unwrap_or_default().as_str()))
             .map(|n| {
                 let node = n.accesskit_node();
                 (node.label().unwrap_or_default(), node.toggled() == Some(egui::accesskit::Toggled::True), node.is_focused())

@@ -84,8 +84,9 @@ fn with_launcher_defaults(store: SuiteStore) -> SuiteStore {
 }
 
 impl FontsTab {
-    pub fn search(&mut self, query: &str) -> Vec<(String, String)> {
-        self.grid.search(&self.catalog, &self.installer, query)
+    /// The `limit` best matches for `query` as (family, category).
+    pub fn search(&mut self, query: &str, limit: usize) -> Vec<(String, String)> {
+        self.grid.search(&self.catalog, &self.installer, query, limit)
     }
 
     /// The process's font catalog and the user's font store.

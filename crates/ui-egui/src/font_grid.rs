@@ -214,7 +214,7 @@ impl FontGrid {
         }
     }
 
-    pub(crate) fn search(&mut self, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>, query: &str) -> Vec<(String, String)> {
+    pub(crate) fn search(&mut self, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>, query: &str, limit: usize) -> Vec<(String, String)> {
         self.refresh(catalog, store);
         let mut hits: Vec<_> = self
             .families
@@ -225,7 +225,7 @@ impl FontGrid {
             })
             .collect();
         hits.sort_unstable();
-        hits.truncate(3);
+        hits.truncate(limit);
         hits.into_iter().map(|(_, family, category)| (family, category)).collect()
     }
 
