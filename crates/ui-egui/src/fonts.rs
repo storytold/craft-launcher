@@ -300,6 +300,26 @@ impl FontsTab {
         self.watch = None;
     }
 
+    /// Drops context-bound watches, preview registrations, and clocks when moving to a new window.
+    pub(crate) fn attach(&mut self) {
+        self.watch = None;
+        self.consent = None;
+        self.summary = None;
+        self.grid.detach_context();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn seed_context_state_for_test(&mut self, ctx: &egui::Context) {
+        self.watch_catalog(ctx);
+        self.consent = Some((true, 42.0));
+        self.grid.seed_context_state_for_test();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_context_state_for_test(&self) -> bool {
+        self.watch.is_some() || self.consent.is_some() || self.summary.is_some() || self.grid.has_context_state_for_test()
+    }
+
     /// The page's toolbar: the tabs, the count, the category, Filters and the view button.
     pub(crate) fn toolbar(&mut self, ui: &mut egui::Ui, settings: &mut FontSettings) {
         self.watch_catalog(ui.ctx());
