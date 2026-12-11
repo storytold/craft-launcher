@@ -58,7 +58,9 @@ mod portal {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use zbus::blocking::Proxy;
-    use zbus::zvariant::{OwnedValue, Value};
+    use zbus::zvariant::Value;
+
+    use crate::settings_portal::PortalEvent;
 
     pub static REDUCED: AtomicBool = AtomicBool::new(false);
 
@@ -66,16 +68,25 @@ mod portal {
     const GNOME_ANIMATIONS: (&str, &str) = ("org.gnome.desktop.interface", "enable-animations");
     const KDE_ANIMATION_SPEED: (&str, &str) = ("org.kde.kdeglobals.KDE", "AnimationDurationFactor");
 
-    /// Keeps [`REDUCED`] to what the portal says, until the portal goes away.
+    /// Keeps [`REDUCED`] to what the portal says, resetting it when the portal leaves and
+    /// re-reading when a portal owner returns.
     pub fn watch() -> zbus::Result<()> {
         let settings = crate::settings_portal::settings()?;
-        // Subscribe before reading so a change during startup is not missed.
-        let changes = settings.receive_signal("SettingChanged")?;
-        REDUCED.store(reduced(&settings), Ordering::Relaxed);
-        for message in changes {
-            let (namespace, key, _): (String, String, OwnedValue) = message.body().deserialize()?;
-            if is_animation_setting(&namespace, &key) {
-                REDUCED.store(reduced(&settings), Ordering::Relaxed);
+        // Subscribe before reading so a change or portal exit during startup is not missed.
+        let events = crate::settings_portal::events(&settings, None)?;
+        REDUCED.store(reduced(&settings)?, Ordering::Relaxed);
+        for event in events {
+            match event? {
+                PortalEvent::SettingChanged(namespace, key, _) if is_animation_setting(&namespace, &key) => {
+                    REDUCED.store(reduced(&settings)?, Ordering::Relaxed);
+                }
+                PortalEvent::OwnerLost => {
+                    REDUCED.store(false, Ordering::Relaxed);
+                }
+                PortalEvent::OwnerAcquired => {
+                    REDUCED.store(reduced(&settings)?, Ordering::Relaxed);
+                }
+                PortalEvent::SettingChanged(..) => {}
             }
         }
         Ok(())
@@ -90,18 +101,20 @@ mod portal {
     /// Any one of the settings desktops keep this in asking for fewer animations is enough: the
     /// portal's own `reduced-motion`, GNOME's `enable-animations` (which desktops built on GTK
     /// share), and KDE's animation speed, where 0 is "instant".
-    fn reduced(settings: &Proxy<'_>) -> bool {
-        let read = |(namespace, key): (&str, &str)| {
-            // `ReadOne` is the newer call; older portals only have `Read`.
-            ["ReadOne", "Read"].iter().find_map(|method| settings.call::<_, _, OwnedValue>(*method, &(namespace, key)).ok())
-        };
-        read(REDUCED_MOTION).is_some_and(|v| matches!(plain(&v), Value::U32(1)))
-            || read(GNOME_ANIMATIONS).is_some_and(|v| matches!(plain(&v), Value::Bool(false)))
-            || read(KDE_ANIMATION_SPEED).is_some_and(|v| match plain(&v) {
-                Value::Str(factor) => factor.trim().parse::<f64>().is_ok_and(|f| f == 0.0),
-                Value::F64(factor) => *factor == 0.0,
-                _ => false,
-            })
+    fn reduced(settings: &Proxy<'_>) -> zbus::Result<bool> {
+        if crate::settings_portal::read_setting(settings, REDUCED_MOTION.0, REDUCED_MOTION.1)?.is_some_and(|v| matches!(plain(&v), Value::U32(1))) {
+            return Ok(true);
+        }
+        if crate::settings_portal::read_setting(settings, GNOME_ANIMATIONS.0, GNOME_ANIMATIONS.1)?
+            .is_some_and(|v| matches!(plain(&v), Value::Bool(false)))
+        {
+            return Ok(true);
+        }
+        Ok(crate::settings_portal::read_setting(settings, KDE_ANIMATION_SPEED.0, KDE_ANIMATION_SPEED.1)?.is_some_and(|v| match plain(&v) {
+            Value::Str(factor) => factor.trim().parse::<f64>().is_ok_and(|f| f == 0.0),
+            Value::F64(factor) => *factor == 0.0,
+            _ => false,
+        }))
     }
 
     /// The value inside the variants the portal wraps it in (`Read` wraps it twice).

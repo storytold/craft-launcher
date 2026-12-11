@@ -62,14 +62,21 @@ fn scheme(value: OwnedValue) -> u8 {
 
 fn watch(publish: &impl Fn(u8)) -> zbus::Result<()> {
     let proxy = settings_portal::settings()?;
-    // Subscribe before reading so a theme switch during startup is not missed.
-    let changes = proxy.receive_signal_with_args("SettingChanged", &[(0, APPEARANCE), (1, COLOR_SCHEME)])?;
-    let initial: OwnedValue = proxy.call("ReadOne", &(APPEARANCE, COLOR_SCHEME)).or_else(|_| proxy.call("Read", &(APPEARANCE, COLOR_SCHEME)))?;
-    publish(scheme(initial));
-    for message in changes {
-        let (namespace, key, value): (String, String, OwnedValue) = message.body().deserialize()?;
-        if namespace == APPEARANCE && key == COLOR_SCHEME {
-            publish(scheme(value));
+    // Subscribe before reading so a theme switch or portal exit during startup is not missed.
+    let events = settings_portal::events(&proxy, Some((APPEARANCE, COLOR_SCHEME)))?;
+    let initial = settings_portal::read_setting(&proxy, APPEARANCE, COLOR_SCHEME)?.map_or(0, scheme);
+    publish(initial);
+    for event in events {
+        match event? {
+            settings_portal::PortalEvent::SettingChanged(namespace, key, value) if namespace == APPEARANCE && key == COLOR_SCHEME => {
+                publish(scheme(value));
+            }
+            settings_portal::PortalEvent::OwnerLost => publish(0),
+            settings_portal::PortalEvent::OwnerAcquired => {
+                let current = settings_portal::read_setting(&proxy, APPEARANCE, COLOR_SCHEME)?.map_or(0, scheme);
+                publish(current);
+            }
+            settings_portal::PortalEvent::SettingChanged(..) => {}
         }
     }
     Ok(())
