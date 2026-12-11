@@ -1393,7 +1393,13 @@ impl LauncherUi {
                     .frame(egui::Frame::new().fill(tokens.bg).inner_margin(egui::Margin::symmetric(footer_padding, 0)))
                     .exact_size(crate::views::FOOTER_H)
                     .resizable(false)
-                    .show(ui, |ui| self.footer(ui))
+                    .show(ui, |ui| {
+                        if host.title_bar() == TitleBar::MacOs {
+                            // The panel's padding is bar too.
+                            crate::widgets::status_bar_drag(ui, ui.max_rect().expand2(egui::vec2(f32::from(footer_padding), 0.0)));
+                        }
+                        self.footer(ui)
+                    })
                     .inner
             })
             .flatten();
