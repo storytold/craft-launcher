@@ -451,8 +451,11 @@ pub fn wait_for_exit(pid: u32, timeout: Duration) -> bool {
 }
 
 /// Whether this process is running inside a Flatpak container sandbox.
+///
+/// Checks only `/.flatpak-info`, never `$FLATPAK_ID`: a terminal inside a Flatpak IDE leaks its
+/// own `$FLATPAK_ID` into host child processes (see `login::flatpak_app`).
 pub fn in_sandbox() -> bool {
-    std::env::var_os("FLATPAK_ID").is_some() || Path::new("/.flatpak-info").exists()
+    Path::new("/.flatpak-info").exists()
 }
 
 /// A command to run `flatpak`, delegating to the host via `flatpak-spawn --host` if inside a sandbox.
