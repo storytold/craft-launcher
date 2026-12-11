@@ -73,6 +73,16 @@
 	Discard download	Download verwerfen
 	Release notes	Versionshinweise
 	Show in Finder	Im Finder zeigen
+	Quit {name}	{name} beenden
+	{name} has quit	{name} wurde beendet
+	{name} isn't running	{name} läuft nicht
+	Couldn't quit {name}: {error}	{name} konnte nicht beendet werden: {error}
+	{name} is running	{name} läuft
+	{name} can't be updated while it is running. Quit it and update now? Unsaved work in {name} may be lost.	{name} kann nicht aktualisiert werden, solange es läuft. Jetzt beenden und aktualisieren? Nicht gespeicherte Arbeit in {name} kann verloren gehen.
+	{name} is still running	{name} läuft noch
+	{name} was asked to quit but is still running. It may be waiting for you to save your work, or a background process of {name} can't be asked. Quit it anyway? Unsaved work in {name} is lost.	{name} wurde gebeten, sich zu beenden, läuft aber noch. Vielleicht wartet es darauf, dass du deine Arbeit speicherst, oder ein Hintergrundprozess von {name} kann nicht gefragt werden. Trotzdem beenden? Nicht gespeicherte Arbeit in {name} geht verloren.
+	Quit anyway	Trotzdem beenden
+	Quit and update	Beenden und aktualisieren
 	Show in Explorer	Im Explorer zeigen
 	Show in Files	Im Dateimanager zeigen
 	Reinstall	Neu installieren

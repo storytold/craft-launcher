@@ -42,6 +42,9 @@ pub struct AppEntry {
     /// `None` where it gives none (the web build), and then [`Self::has_download`] decides. Only
     /// read while a copy is installed.
     pub installable: Option<bool>,
+    /// The installed copy is running now ([`Event::Running`](artcraft_launcher_core::protocol::Event::Running)):
+    /// only then does the card offer Quit.
+    pub running: bool,
 }
 
 impl AppEntry {
@@ -78,6 +81,7 @@ impl AppEntry {
             interrupted: false,
             ready: false,
             installable: None,
+            running: false,
         }
     }
 

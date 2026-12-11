@@ -71,6 +71,16 @@
 	Discard download	Supprimer le téléchargement
 	Release notes	Notes de version
 	Show in Finder	Afficher dans le Finder
+	Quit {name}	Quitter {name}
+	{name} has quit	{name} a été quitté
+	{name} isn't running	{name} n'est pas en cours d'exécution
+	Couldn't quit {name}: {error}	Impossible de quitter {name} : {error}
+	{name} is running	{name} est en cours d'exécution
+	{name} can't be updated while it is running. Quit it and update now? Unsaved work in {name} may be lost.	{name} ne peut pas être mis à jour pendant son exécution. Le quitter et mettre à jour maintenant ? Le travail non enregistré dans {name} peut être perdu.
+	{name} is still running	{name} est toujours en cours d'exécution
+	{name} was asked to quit but is still running. It may be waiting for you to save your work, or a background process of {name} can't be asked. Quit it anyway? Unsaved work in {name} is lost.	{name} a été invité à quitter mais est toujours en cours d'exécution. Il attend peut-être que vous enregistriez votre travail, ou un processus d'arrière-plan de {name} ne peut pas être sollicité. Le quitter quand même ? Le travail non enregistré dans {name} sera perdu.
+	Quit anyway	Quitter quand même
+	Quit and update	Quitter et mettre à jour
 	Show in Explorer	Afficher dans l'Explorateur
 	Show in Files	Afficher dans Fichiers
 	Reinstall	Réinstaller

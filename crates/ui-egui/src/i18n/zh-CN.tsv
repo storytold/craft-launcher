@@ -246,6 +246,16 @@ filter	Installed	已安装
 	Maximize	最大化
 	Restore	还原
 	Show in Finder	在访达中显示
+	Quit {name}	退出 {name}
+	{name} has quit	{name} 已退出
+	{name} isn't running	{name} 未在运行
+	Couldn't quit {name}: {error}	无法退出 {name}：{error}
+	{name} is running	{name} 正在运行
+	{name} can't be updated while it is running. Quit it and update now? Unsaved work in {name} may be lost.	{name} 正在运行，无法更新。要退出并立即更新吗？{name} 中未保存的工作可能会丢失。
+	{name} is still running	{name} 仍在运行
+	{name} was asked to quit but is still running. It may be waiting for you to save your work, or a background process of {name} can't be asked. Quit it anyway? Unsaved work in {name} is lost.	已请求 {name} 退出，但它仍在运行。它可能在等你保存工作，或者 {name} 的后台进程无法接收请求。仍要退出吗？{name} 中未保存的工作将丢失。
+	Quit anyway	仍要退出
+	Quit and update	退出并更新
 	Show in Explorer	在资源管理器中显示
 	Show ArtCraft Launcher	显示 ArtCraft Launcher
 	Check for Updates	检查更新

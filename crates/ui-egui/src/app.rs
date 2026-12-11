@@ -233,6 +233,10 @@ pub(crate) enum Dialog {
         app: String,
         flags: String,
     },
+    /// An update stopped because the app is running: offer to quit it and update again.
+    AppRunning(String),
+    /// A gentle Quit left the app running: offer to end it anyway.
+    NotResponding(String),
 }
 
 impl Dialog {
@@ -250,6 +254,8 @@ impl Dialog {
             Dialog::LauncherUpdate(r) => ("launcher-update", &r.tag),
             Dialog::Versions(id) => ("versions", id),
             Dialog::LaunchFlags { app, .. } => ("launch-flags", app),
+            Dialog::AppRunning(app) => ("app-running", app),
+            Dialog::NotResponding(app) => ("not-responding", app),
         }
     }
 }
@@ -313,6 +319,8 @@ pub struct LauncherUi {
     pub(crate) dialog: Option<Dialog>,
     /// Release-note text scale for this session, independent of the main UI zoom.
     pub(crate) notes_zoom: f32,
+    /// The app whose update starts again once its Quit has ended it ("Quit and update").
+    pub(crate) update_after_quit: Option<String>,
     /// The app whose details drawer is open (or closing: see `detail_shown`).
     pub(crate) detail: Option<String>,
     /// The drawer was opened from search on an app the page's filters leave out, so its
@@ -495,6 +503,7 @@ impl LauncherUi {
             toasts: Vec::new(),
             dialog: None,
             notes_zoom: 1.0,
+            update_after_quit: None,
             detail: None,
             detail_catalog_navigation: false,
             detail_shown: None,
@@ -1088,6 +1097,16 @@ impl LauncherUi {
                 self.on_notice(result);
                 true
             }
+            Event::Running { app, running } => {
+                if let Some(e) = self.entry_mut(&app) {
+                    e.running = running;
+                }
+                true
+            }
+            Event::QuitFinished { app, forced, result } => {
+                self.on_quit_finished(app, forced, result);
+                true
+            }
             // Nightly never changes Stable scheduling or presentation.
             Event::NightlyStatus { .. }
             | Event::NightlyRevealFailed { .. }
@@ -1174,7 +1193,40 @@ impl LauncherUi {
             Err(e) if e == INSTALL_CANCELLED => self.toast(tl!("Install cancelled"), false),
             // The Replace dialog, or the question about going back, says it all.
             Err(_) if matches!(&self.dialog, Some(Dialog::Replace { app: a, .. } | Dialog::GoBackFallback { app: a, .. }) if *a == app) => {}
+            // The app is running: ask whether to quit it and try again, instead of a toast.
+            Err(e)
+                if self.caps.manage_apps
+                    && self.dialog.is_none()
+                    && self.entry(&app).is_some_and(|entry| artcraft_launcher_core::protocol::is_running_error(&e, entry.app.name)) =>
+            {
+                self.dialog = Some(Dialog::AppRunning(app));
+            }
             Err(e) => self.toast(e, true),
+        }
+    }
+
+    /// Says how a Quit went, and starts the update again when "Quit and update" asked for it and
+    /// nothing is left running.
+    fn on_quit_finished(&mut self, app: String, forced: bool, result: Result<bool, String>) {
+        let Some(name) = self.entry(&app).map(|e| e.app.name) else { return };
+        // Asked gently and still running (it may be asking about unsaved work): ending it is the
+        // person's call, so ask, keeping a waiting "Quit and update" for after.
+        if !forced && result.is_err() && self.dialog.is_none() {
+            self.dialog = Some(Dialog::NotResponding(app));
+            return;
+        }
+        let retry = self.update_after_quit.as_deref() == Some(app.as_str());
+        if retry {
+            self.update_after_quit = None;
+        }
+        let nothing_left = result.is_ok();
+        match result {
+            Ok(true) => self.toast(crate::i18n::fmt(tl!("{name} has quit"), &[("name", name)]), false),
+            Ok(false) => self.toast(crate::i18n::fmt(tl!("{name} isn't running"), &[("name", name)]), !retry),
+            Err(e) => self.toast(crate::i18n::fmt(tl!("Couldn't quit {name}: {error}"), &[("name", name), ("error", &e)]), true),
+        }
+        if retry && nothing_left {
+            self.install_app(&app);
         }
     }
 
@@ -2049,6 +2101,51 @@ mod tests {
         launcher.handle(Event::JobFinished { app: app(), result: Ok(String::new()) });
         assert_eq!(state(&launcher), Ready);
         assert_eq!(launcher.entry(id).unwrap().transfer_progress(), None);
+    }
+
+    /// An update stopped by the running app asks to quit it; after "Quit and update" the update
+    /// starts again only once nothing is left running.
+    #[test]
+    fn an_update_blocked_by_the_running_app_offers_quit_and_update() {
+        let id = "photocraft";
+        let (mut launcher, sent, ctx) = launcher();
+        launcher.caps.manage_apps = true;
+        launcher.handle(Event::Detected {
+            app: id.to_owned(),
+            installed: Some(artcraft_launcher_core::Installed {
+                version: None,
+                source: artcraft_launcher_core::InstallSource::Launcher,
+                location: "/apps/photocraft".into(),
+                package: None,
+                externally_managed: false,
+                origin: None,
+                installation: None,
+            }),
+        });
+        let name = launcher.entry(id).unwrap().app.name;
+        let blocked = || Event::JobFinished { app: id.to_owned(), result: Err(artcraft_launcher_core::protocol::running_error(name)) };
+
+        launcher.handle(blocked());
+        assert!(matches!(&launcher.dialog, Some(Dialog::AppRunning(app)) if app == id));
+
+        // "Quit and update" was pressed and the app didn't close when asked: nothing is updated,
+        // and the person is asked whether to quit it anyway, with the update still waiting.
+        launcher.dialog = None;
+        launcher.update_after_quit = Some(id.to_owned());
+        launcher.handle(Event::QuitFinished { app: id.to_owned(), forced: false, result: Err("it didn't close".into()) });
+        frame(&mut launcher, &ctx, 1.0);
+        assert_eq!(installs(&sent), 0);
+        assert!(matches!(&launcher.dialog, Some(Dialog::NotResponding(app)) if app == id));
+        assert_eq!(launcher.update_after_quit.as_deref(), Some(id));
+
+        // "Quit anyway" ended it: the update starts again, once.
+        launcher.dialog = None;
+        launcher.handle(Event::QuitFinished { app: id.to_owned(), forced: true, result: Ok(true) });
+        frame(&mut launcher, &ctx, 2.0);
+        assert_eq!(installs(&sent), 1);
+        launcher.handle(Event::QuitFinished { app: id.to_owned(), forced: false, result: Ok(true) });
+        frame(&mut launcher, &ctx, 3.0);
+        assert_eq!(installs(&sent), 1, "a plain Quit doesn't update");
     }
 
     /// One `run_ui` pass at a chosen input time, exactly like the native shell's callback order.

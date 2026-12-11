@@ -260,7 +260,7 @@ fn install_at_with_profile(
         && inst.source.launcher_can_update()
         && process::is_running(Path::new(&inst.location))
     {
-        return Err(format!("{} is running. Quit it, then try again.", app.name));
+        return Err(artcraft_launcher_core::protocol::running_error(app.name));
     }
     if kind == PackageKind::Flatpak
         && let Some(installed) = existing.filter(|installed| installed.source == InstallSource::Flatpak && installed.externally_managed)

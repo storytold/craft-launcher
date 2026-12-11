@@ -8332,3 +8332,22 @@ fn nightly_settings_button_opens_advanced_settings_category() {
     // Advanced shows the Developer builds (Nightly) section; Appearance does not.
     h.get_by_label("Turn off Nightly builds");
 }
+
+#[test]
+/// The stop button shows on an installed app's card only while it runs, and sends Quit.
+fn quit_button_shows_only_while_the_app_runs() {
+    for view in [ViewMode::Grid, ViewMode::Table] {
+        let (mut idle, _) = harness(view, egui::Theme::Dark, true);
+        idle.run_steps(10);
+        assert!(idle.query_by_label("Quit PhotoCraft").is_none(), "{view:?}: not running, no Quit");
+
+        let mut running = events();
+        running.push(Event::Running { app: "photocraft".into(), running: true });
+        let (mut h, sent) = harness_with(running, view, egui::Theme::Dark, true, 1.0);
+        h.run_steps(10);
+        assert!(h.query_by_label("Quit LightCraft").is_none(), "{view:?}: only the running app offers Quit");
+        h.get_by_label("Quit PhotoCraft").click();
+        h.run_steps(3);
+        assert!(sent.borrow().iter().any(|c| matches!(c, Command::Quit { app, force: false } if app == "photocraft")), "{view:?}");
+    }
+}

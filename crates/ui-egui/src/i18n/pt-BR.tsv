@@ -61,6 +61,16 @@
 	Discard download	Descartar download
 	Release notes	Notas de lançamento
 	Show in Finder	Mostrar no Finder
+	Quit {name}	Fechar {name}
+	{name} has quit	{name} foi fechado
+	{name} isn't running	{name} não está em execução
+	Couldn't quit {name}: {error}	Não foi possível fechar {name}: {error}
+	{name} is running	{name} está em execução
+	{name} can't be updated while it is running. Quit it and update now? Unsaved work in {name} may be lost.	{name} não pode ser atualizado enquanto está em execução. Fechar e atualizar agora? O trabalho não salvo em {name} pode ser perdido.
+	{name} is still running	{name} ainda está em execução
+	{name} was asked to quit but is still running. It may be waiting for you to save your work, or a background process of {name} can't be asked. Quit it anyway? Unsaved work in {name} is lost.	{name} foi solicitado a fechar, mas ainda está em execução. Talvez esteja esperando que você salve seu trabalho, ou um processo de {name} em segundo plano não pode receber a solicitação. Fechar mesmo assim? O trabalho não salvo em {name} será perdido.
+	Quit anyway	Fechar mesmo assim
+	Quit and update	Fechar e atualizar
 	Show in Explorer	Mostrar no Explorer
 	Show in Files	Mostrar no gerenciador de arquivos
 	Reinstall	Reinstalar

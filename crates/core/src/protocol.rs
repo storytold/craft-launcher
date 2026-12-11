@@ -79,6 +79,14 @@ pub enum Command {
     Reveal {
         app: String,
     },
+    /// End the running processes started from the installed app (its windows and any background
+    /// worker such as an MCP server). Without `force` the app is asked to end (SIGTERM, or a window
+    /// close request on Windows), and what happens to unsaved work is up to the app. With `force`
+    /// every process ends at once. [`Event::QuitFinished`] says how it went.
+    Quit {
+        app: String,
+        force: bool,
+    },
     /// Create a desktop shortcut for an installed app (Windows).
     CreateDesktopShortcut {
         app: String,
@@ -268,6 +276,17 @@ pub const PAUSED: &str = "paused";
 pub const PAUSED_BY_CONNECTION: &str = "The download paused because the connection keeps dropping. Press Resume to continue where it stopped.";
 /// The `JobFinished` error a cancelled job ends with (not a failure).
 pub const CANCELLED: &str = "cancelled";
+
+/// The `JobFinished` error of an install or update that stopped because `name` is running. The UI
+/// recognises it ([`is_running_error`]) and offers to quit the app and try again.
+pub fn running_error(name: &str) -> String {
+    format!("{name} is running. Quit it, then try again.")
+}
+
+/// Whether `error` is [`running_error`] for `name`.
+pub fn is_running_error(error: &str, name: &str) -> bool {
+    error == running_error(name)
+}
 /// The `JobFinished` error of an install whose system prompt (password, Windows Installer) the
 /// user dismissed after the download finished (not a failure).
 pub const INSTALL_CANCELLED: &str = "install cancelled";
@@ -430,6 +449,19 @@ pub enum Event {
         app: String,
         operation: NightlyOperation,
         error: String,
+    },
+    /// Whether an installed app is running now. The desktop backend looks every few seconds and
+    /// right after Open and Quit, and sends this only when it changes.
+    Running {
+        app: String,
+        running: bool,
+    },
+    /// [`Command::Quit`] ended: `Ok(true)` when the app was running and has ended, `Ok(false)` when
+    /// nothing was running, `Err` when something is still running. `forced` is the command's `force`.
+    QuitFinished {
+        app: String,
+        forced: bool,
+        result: Result<bool, String>,
     },
     /// A short status toast that is not tied to an install/uninstall job phase
     /// (e.g. creating a desktop shortcut). Does not clear `Progress` state.

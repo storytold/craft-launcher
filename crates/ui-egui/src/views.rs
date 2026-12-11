@@ -1322,8 +1322,13 @@ impl LauncherUi {
             self.actions_in(&mut actions, &entry, &status, footer.width(), Place::Card);
         } else {
             if status.is_installed() {
-                let width = actions.available_width();
+                let show_quit = self.caps.manage_apps && entry.installed.is_some() && entry.running;
+                let quit_w = if show_quit { action_h + actions.spacing().item_spacing.x } else { 0.0 };
+                let width = actions.available_width() - quit_w;
                 self.primary_button(&mut actions, &entry, id, &status, width, Place::Card);
+                if show_quit {
+                    self.quit_button_sized(&mut actions, &entry, action_h);
+                }
             } else {
                 // The lifetime total helps someone choose an app, so it sits with the download
                 // size on cards not yet installed, and stands alone when no size is known.
@@ -1434,11 +1439,13 @@ impl LauncherUi {
                     let open_w = widgets::button_width(ui, tl!("Open"), 76.0).max(widgets::button_width(ui, tl!("Install"), 76.0));
                     let update_w = widgets::button_width(ui, tl!("Update"), 132.0);
                     let pin_slot = crate::density::control_h(ui) + 8.0;
+                    // Room for the stop button on every row, so the columns line up whether an app runs or not.
+                    let quit_slot = if self.caps.manage_apps { crate::density::table_control_h(ui) + 8.0 } else { 0.0 };
                     // A pinned row leads its actions with the drag mark, unless the lock holds the order (`order_held`).
                     let marks = !self.order_held() && ids.iter().any(|id| self.settings.is_pinned(id));
                     let grip_slot = if marks { crate::card_order::MARK_SLOT_W + 8.0 } else { 0.0 };
                     // Whole points, so no column edge falls between pixels (button widths follow the text).
-                    let controls_w = (update_w + open_w + 16.0 + crate::density::table_control_h(ui) + pin_slot + grip_slot).ceil();
+                    let controls_w = (update_w + open_w + 16.0 + crate::density::table_control_h(ui) + pin_slot + quit_slot + grip_slot).ceil();
                     let show_description = avail_w >= 920.0;
                     let show_publisher = avail_w >= 740.0;
                     let app_w = (avail_w * (256.0 / 1320.0)).max(180.0).round();
@@ -1617,6 +1624,11 @@ impl LauncherUi {
                                                     self.launch_app(id);
                                                 }
                                             }
+                                            if self.caps.manage_apps && entry.installed.is_some() && entry.running {
+                                                self.quit_button_sized(ui, &entry, crate::density::table_control_h(ui));
+                                            } else if quit_slot > 0.0 {
+                                                ui.add_space(quit_slot);
+                                            }
                                             if self.settings.hidden.contains(id) {
                                                 ui.add_space(pin_slot);
                                             } else {
@@ -1777,7 +1789,9 @@ impl LauncherUi {
             self.order_mark_slot(ui, entry.app.id, entry.app.name);
             width -= crate::card_order::MARK_SLOT_W + gap;
         }
-        let squares = 1.0 + if show_pin { 1.0 } else { 0.0 };
+        // Quit sits on the card itself, not in the `⋯` menu: a hung app is ended in one click.
+        let show_quit = self.caps.manage_apps && entry.installed.is_some() && entry.running;
+        let squares = 1.0 + if show_pin { 1.0 } else { 0.0 } + if show_quit { 1.0 } else { 0.0 };
         let main_w = (width - squares * (crate::density::control_h(ui) + gap)).max(120.0);
         if entry.job.is_some() {
             self.job_actions(ui, entry, &id, main_w, width);
@@ -1787,10 +1801,28 @@ impl LauncherUi {
             return;
         }
         self.primary_button(ui, entry, &id, status, main_w, place);
+        if show_quit {
+            self.quit_button(ui, entry);
+        }
         if show_pin {
             self.pin_toggle_button(ui, entry);
         }
         self.menu(ui, entry, status, place.links_in_menu(), place.allows_reorder());
+    }
+
+    /// A square stop button: end every running process of the installed app. Named per app so
+    /// many cards do not share one accessible label (as the pin is).
+    fn quit_button(&mut self, ui: &mut Ui, entry: &AppEntry) {
+        let side = crate::density::control_h(ui);
+        self.quit_button_sized(ui, entry, side);
+    }
+
+    /// [`Self::quit_button`] as a square of `side` points.
+    fn quit_button_sized(&mut self, ui: &mut Ui, entry: &AppEntry, side: f32) {
+        let tip = fmt(tl!("Quit {name}"), &[("name", entry.app.name)]);
+        if widgets::glyph_button_sized(ui, widgets::Glyph::Stop, &tip, side).clicked() {
+            self.act_command(Command::Quit { app: entry.app.id.to_string(), force: false });
+        }
     }
 
     /// The wide details header's actions (Jeremy's mockup, 03/12), in a right-to-left `ui`: plain

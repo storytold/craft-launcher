@@ -76,6 +76,16 @@
 	Discard download	ჩამოტვირთულის მოშორება
 	Release notes	გამოშვების შენიშვნები
 	Show in Finder	Finder-ში ჩვენება
+	Quit {name}	{name}-ის დახურვა
+	{name} has quit	{name} დაიხურა
+	{name} isn't running	{name} არ არის გაშვებული
+	Couldn't quit {name}: {error}	{name}-ის დახურვა ვერ მოხერხდა: {error}
+	{name} is running	{name} გაშვებულია
+	{name} can't be updated while it is running. Quit it and update now? Unsaved work in {name} may be lost.	{name}-ის განახლება შეუძლებელია, სანამ ის გაშვებულია. დავხუროთ და ახლავე განვაახლოთ? {name}-ში შეუნახავი სამუშაო შეიძლება დაიკარგოს.
+	{name} is still running	{name} ჯერ კიდევ გაშვებულია
+	{name} was asked to quit but is still running. It may be waiting for you to save your work, or a background process of {name} can't be asked. Quit it anyway? Unsaved work in {name} is lost.	{name}-ს დახურვა ვთხოვეთ, მაგრამ ის ჯერ კიდევ გაშვებულია. შესაძლოა ელოდება, რომ სამუშაო შეინახოთ, ან {name}-ის ფონურ პროცესს ვერ ვთხოვთ. მაინც დავხუროთ? {name}-ში შეუნახავი სამუშაო დაიკარგება.
+	Quit anyway	მაინც დახურვა
+	Quit and update	დახურვა და განახლება
 	Show in Explorer	Explorer-ში ჩვენება
 	Show in Files	Files-ში ჩვენება
 	Reinstall	ხელახლა ინსტალაცია

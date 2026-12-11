@@ -58,6 +58,8 @@ impl LauncherUi {
             Dialog::LauncherUpdate(r) => modal.show(ctx, |ui| close = self.launcher_update_dialog(ui, r)),
             Dialog::Versions(id) => modal.show(ctx, |ui| close = self.version_dialog(ui, id)),
             Dialog::LaunchFlags { app, flags } => modal.show(ctx, |ui| close = self.launch_flags_dialog(ui, app, flags)),
+            Dialog::AppRunning(app) => modal.show(ctx, |ui| close = self.app_running_dialog(ui, app)),
+            Dialog::NotResponding(app) => modal.show(ctx, |ui| close = self.not_responding_dialog(ui, app)),
         };
         if self.dialog.as_ref().is_some_and(|active| active.key() != dialog.key()) {
             // A control inside a dialog opened a different one; don't restore the old dialog.
@@ -69,6 +71,13 @@ impl LauncherUi {
             } else {
                 None
             };
+            // Escape or a click outside leaves a still-running app alone, as Cancel does.
+            if let Dialog::NotResponding(app) = &dialog
+                && !close
+                && self.update_after_quit.as_deref() == Some(app.as_str())
+            {
+                self.update_after_quit = None;
+            }
             if matches!(dialog, Dialog::Versions(_)) {
                 // Close, Escape or a click outside: a version chosen there is dropped.
                 self.revert_version_choice();
@@ -310,6 +319,73 @@ impl LauncherUi {
                     close = true;
                 }
                 if widgets::button(ui, tl!("Cancel"), Kind::Secondary, 90.0).clicked() {
+                    close = true;
+                }
+            });
+        });
+        close
+    }
+
+    /// An update stopped because the app is running: quit it (unsaved work may be lost) and update
+    /// again once it has ended ([`LauncherUi::update_after_quit`]), or leave it. Returns `true`
+    /// when the dialog should close.
+    fn app_running_dialog(&mut self, ui: &mut egui::Ui, id: &str) -> bool {
+        let Some(app) = self.entry(id).map(|e| e.app) else { return true };
+        let t = Tokens::get(ui.ctx());
+        ui.set_width(440.0f32.min(ui.ctx().content_rect().width() - 80.0));
+        Self::title(ui, crate::icons::app(id), &fmt(tl!("{name} is running"), &[("name", app.name)]), "");
+        ui.label(
+            RichText::new(fmt(
+                tl!("{name} can't be updated while it is running. Quit it and update now? Unsaved work in {name} may be lost."),
+                &[("name", app.name)],
+            ))
+            .color(t.muted),
+        );
+        ui.add_space(20.0);
+        let mut close = false;
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if widgets::button(ui, tl!("Quit and update"), Kind::Primary, 150.0).clicked() {
+                    self.update_after_quit = Some(id.to_string());
+                    self.act_command(Command::Quit { app: id.to_string(), force: false });
+                    close = true;
+                }
+                if widgets::button(ui, tl!("Cancel"), Kind::Secondary, 90.0).clicked() {
+                    close = true;
+                }
+            });
+        });
+        close
+    }
+
+    /// A gentle Quit left the app running (it may be asking about unsaved work, or a background
+    /// process can't be asked): end it anyway, losing unsaved work, or leave it. A waiting "Quit and
+    /// update" goes on after a forced quit and is dropped by Cancel. Returns `true` when the dialog
+    /// should close.
+    fn not_responding_dialog(&mut self, ui: &mut egui::Ui, id: &str) -> bool {
+        let Some(app) = self.entry(id).map(|e| e.app) else { return true };
+        let t = Tokens::get(ui.ctx());
+        ui.set_width(440.0f32.min(ui.ctx().content_rect().width() - 80.0));
+        Self::title(ui, crate::icons::app(id), &fmt(tl!("{name} is still running"), &[("name", app.name)]), "");
+        ui.label(
+            RichText::new(fmt(
+                tl!("{name} was asked to quit but is still running. It may be waiting for you to save your work, or a background process of {name} can't be asked. Quit it anyway? Unsaved work in {name} is lost."),
+                &[("name", app.name)],
+            ))
+            .color(t.muted),
+        );
+        ui.add_space(20.0);
+        let mut close = false;
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if widgets::button(ui, tl!("Quit anyway"), Kind::Danger, 130.0).clicked() {
+                    self.act_command(Command::Quit { app: id.to_string(), force: true });
+                    close = true;
+                }
+                if widgets::button(ui, tl!("Cancel"), Kind::Secondary, 90.0).clicked() {
+                    if self.update_after_quit.as_deref() == Some(id) {
+                        self.update_after_quit = None;
+                    }
                     close = true;
                 }
             });
