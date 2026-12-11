@@ -8107,3 +8107,42 @@ fn the_frame_that_chooses_compact_is_drawn_compact() {
     let compact = h.get_by_label("Compact").rect().height();
     assert!(compact < comfortable, "the control is shorter in the frame of the choice: {compact} against {comfortable}");
 }
+
+/// Pressing Escape while a Settings dropdown is open closes only the dropdown; a second Escape
+/// closes Settings.
+#[test]
+fn escape_in_settings_dropdown_closes_only_the_dropdown() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(4);
+    open_settings_category(&mut h, "Appearance");
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Text size").click();
+    h.run_steps(4);
+    h.get_by_label("125%");
+
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(h.query_by_label("125%").is_none(), "first Escape closes the dropdown");
+    assert!(h.query_by_label("Done").is_some(), "Settings stays open after dismissing the dropdown");
+
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(h.query_by_label("Done").is_none(), "second Escape closes Settings");
+}
+
+/// Pressing Escape while the Details version menu is open closes only the menu; a second Escape
+/// closes the Details drawer.
+#[test]
+fn escape_in_details_version_menu_closes_only_the_menu() {
+    let (mut h, _, _) = details_version_list(Some(signed_photocraft("0.5.0")), vec![signed_photocraft("0.5.0"), signed_photocraft("0.4.0")]);
+    assert!(egui::Popup::is_any_open(&h.ctx), "the version menu popup must be open before pressing Escape");
+
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(!egui::Popup::is_any_open(&h.ctx), "first Escape closes the version menu");
+    assert!(h.query_by_label("Close (Esc)").is_some(), "Details stays open after dismissing the version menu");
+
+    h.key_press(egui::Key::Escape);
+    h.run_steps(30);
+    assert!(h.query_by_label("Close (Esc)").is_none(), "second Escape closes Details");
+}

@@ -294,6 +294,9 @@ pub struct LauncherUi {
     pub(crate) announcements: Vec<artcraft_launcher_core::notices::Notice>,
     /// The bell's panel is open.
     pub(crate) bell_open: bool,
+    /// A popup (dropdown, menu, or the bell panel) was open when this frame began, so Escape in
+    /// this frame belongs to that popup rather than closing Settings or App Details beneath it.
+    pub(crate) popup_open_before: bool,
     /// Announcements that were unread when the panel opened: they keep a dot while it is open.
     pub(crate) bell_unread_only: bool,
     pub(crate) notice_pages: std::collections::BTreeMap<String, Page>,
@@ -474,6 +477,7 @@ impl LauncherUi {
             restart_requested: false,
             announcements: Vec::new(),
             bell_open: false,
+            popup_open_before: false,
             bell_unread_only: true,
             notice_pages: Default::default(),
             bell_new: std::collections::BTreeSet::new(),
@@ -1376,6 +1380,8 @@ impl LauncherUi {
             ctx.request_repaint_after(Duration::from_millis(50));
         }
 
+        self.popup_open_before = self.bell_open || egui::Popup::is_any_open(&ctx);
+
         // The bars' separator lines are the hairlines under the header and over the footer.
         let header_has_search = egui::Panel::top("header")
             .frame(egui::Frame::new().fill(tokens.top_bar))
@@ -1444,7 +1450,12 @@ impl LauncherUi {
                 if settings_page {
                     ui.add_space(20.0);
                     let dismiss = self.settings_categories(ui, host);
-                    if dismiss || (!self.nightly.consent_open && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))) {
+                    if dismiss
+                        || (!self.nightly.consent_open
+                            && !self.popup_open_before
+                            && !egui::Popup::is_any_open(&ctx)
+                            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)))
+                    {
                         self.dialog = None;
                     }
                     return;
