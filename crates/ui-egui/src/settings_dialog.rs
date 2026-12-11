@@ -113,29 +113,37 @@ fn text_block_height(ui: &Ui, label: &str, helper: &str, width: f32) -> f32 {
 
 pub(crate) fn setting_row(ui: &mut Ui, label: &str, helper: &str, control: impl FnOnce(&mut Ui, egui::Id)) {
     let width = ui.available_width();
-    if width < 440.0 {
+    // The text takes a share of the row and the control the rest, at the right. A control wider
+    // than that rest (a narrow card, a longer translation, a larger text size) goes under the text
+    // instead of over it. Its width is known only once it is drawn: a pass that finds the control
+    // over the text keeps that width and is drawn again, and the row stays stacked until the room
+    // beside the text holds the width.
+    let text_width = (width * 0.47).floor();
+    let room = width - text_width - ui.spacing().item_spacing.x;
+    let too_wide_id = ui.scope_id().with(("setting-row-too-wide", label));
+    if width < 440.0 || ui.data(|d| d.get_temp::<f32>(too_wide_id)).is_some_and(|needed| needed > room) {
         stacked_row(ui, label, helper, 10.0, control);
         return;
     }
     // The row is its fixed height at least, and taller when the name and help need it (a help
     // line that wraps, a larger text size), so the text never crosses the divider of the next row.
-    let text_width = (width * 0.47).floor();
     let text_height = SETTING_ROW_LEAD + text_block_height(ui, label, helper, text_width);
     let height = (text_height + 4.0).max(row_scaled(ui, 62.0));
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
     let mut line = ui.new_child(egui::UiBuilder::new().id_salt(label).max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
-    let id = line
-        .vertical(|ui| {
-            ui.set_max_width(text_width);
-            ui.add_space(SETTING_ROW_LEAD);
-            let label = ui.strong(label);
-            note(ui, helper);
-            label.id
-        })
-        .inner;
-    line.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        ui.horizontal(|ui| control(ui, id));
+    let text = line.vertical(|ui| {
+        ui.set_max_width(text_width);
+        ui.add_space(SETTING_ROW_LEAD);
+        let label = ui.strong(label);
+        note(ui, helper);
+        label.id
     });
+    let id = text.inner;
+    let drawn = line.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.horizontal(|ui| control(ui, id)).response.rect).inner;
+    if drawn.left() < text.response.rect.right() {
+        ui.data_mut(|d| d.insert_temp(too_wide_id, drawn.width()));
+        ui.ctx().request_discard("a Settings control is wider than the room beside its text");
+    }
     crate::settings_general::row_divider(ui, rect.x_range(), rect.top(), rect.bottom());
 }
 
