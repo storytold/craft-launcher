@@ -121,3 +121,23 @@ fn sharing_targets_the_folder_of_the_installed_source() {
     let families = vec![("Abel".to_owned(), vec![root.join("custom").join("abel")]), ("Abel".to_owned(), vec![root.join("abel")])];
     assert_eq!(store_folder(families, "abel"), vec![root.join("abel")], "a folder of another source ending in the same path was shared");
 }
+
+#[test]
+fn script_and_language_chips_use_display_names_from_the_index() {
+    let index = Arc::new(craft_font_manager::index::bundled().unwrap());
+    let (script_id, script_name) = index
+        .scripts()
+        .iter()
+        .find(|s| s.id != s.name)
+        .map(|s| (s.id.clone(), s.name.clone()))
+        .expect("index has a script whose id differs from its name");
+    let (lang_id, lang_name) = index
+        .languages()
+        .iter()
+        .find(|l| l.id != l.name)
+        .map(|l| (l.id.clone(), l.name.clone()))
+        .expect("index has a language whose id differs from its name");
+    let grid = FontGrid { index: Some(index), script: script_id, language: lang_id, ..FontGrid::default() };
+    assert_eq!(grid.script_label(), script_name);
+    assert_eq!(grid.language_label(), lang_name);
+}
