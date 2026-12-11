@@ -381,6 +381,7 @@ dependencies = [
  "getrandom 0.3.4",
  "log",
  "mslnk",
+ "objc2-foundation 0.3.2",
  "plist",
  "rustix 1.1.6",
  "serde",
