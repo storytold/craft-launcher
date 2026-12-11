@@ -1499,3 +1499,32 @@ fn review_record_status_bounds_match_build_and_absence_freshness_without_promoti
         }
     }
 }
+
+#[test]
+fn invalidate_rearms_activation_revalidation_without_bypassing_backoff() {
+    let mut state = State::default();
+    let key = "photocraft/linux-x64".to_owned();
+    let keys = vec![key.clone()];
+    let installed = BTreeSet::new();
+    let expiries = BTreeMap::new();
+
+    // First sweep completes and clears `startup`.
+    let first = state.begin_at(&keys, &installed, &expiries, NOW, false, true);
+    assert_eq!(first, keys);
+    state.catalog_started();
+    state.attempt(&key, NOW);
+    state.records.get_mut(&key).unwrap().complete = true;
+    state.records.get_mut(&key).unwrap().verified_at = Some(NOW);
+    state.finish();
+
+    // Toggling Nightly OFF then ON calls `invalidate()`: records become due again at once.
+    state.invalidate();
+    let revalidated = state.begin_at(&keys, &installed, &expiries, NOW + 5, false, true);
+    assert_eq!(revalidated, keys, "re-enabling Nightly must revalidate invalidated records immediately");
+    state.finish();
+
+    // A record under server backoff (`retry_at`) is still held back after `invalidate()`.
+    state.records.get_mut(&key).unwrap().retry_at = Some(NOW + 600);
+    state.invalidate();
+    assert!(state.begin_at(&keys, &installed, &expiries, NOW + 5, false, true).is_empty());
+}
