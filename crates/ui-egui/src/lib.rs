@@ -16,6 +16,7 @@ macro_rules! tl {
     };
 }
 
+mod about_dialog;
 mod app;
 mod back_to_top;
 mod bar;
@@ -28,6 +29,7 @@ mod catalog_layout;
 mod catalog_sort;
 #[cfg(not(target_arch = "wasm32"))]
 mod cjk_font;
+mod credits;
 pub mod density;
 mod details;
 mod details_collapse;

@@ -420,6 +420,7 @@ dependencies = [
  "serde_json",
  "skrifa 0.44.0",
  "sys-locale",
+ "toml 0.8.2",
  "wasm-bindgen",
 ]
 
