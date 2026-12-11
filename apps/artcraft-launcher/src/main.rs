@@ -21,6 +21,7 @@ mod storage_info;
 mod system_theme;
 mod tray;
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -213,15 +214,14 @@ fn main() -> ExitCode {
                 // second `run_native` in this process can never work: winit lets a process
                 // create one event loop only (`EventLoopBuilder::build` sets a flag that
                 // is never cleared on native platforms), so the next attempt fails at once
-                // with "EventLoop can't be recreated". The retry is therefore a fresh
-                // process, with the budget left carried in the environment. This process
-                // exits once the new one is started: the new process can only claim the
-                // instance port once this one has freed it, so waiting for it here would
-                // make the new process exit as a second instance instead.
+                // with "EventLoop can't be recreated". The retry starts the launcher
+                // from scratch, with the budget left carried in the environment. If
+                // it spawns a new process, this one exits so the new process can claim
+                // the instance port instead of exiting as a second instance.
                 if matches!(e, eframe::Error::Winit(_) | eframe::Error::WinitEventLoop(_)) && wayland_retries.take(&e.to_string()) {
                     let attempt = WAYLAND_CONNECT_RETRIES - wayland_retries.remaining();
                     log::warn!("the Wayland connection wasn't ready yet ({e}); relaunching (attempt {attempt} of {WAYLAND_CONNECT_RETRIES})",);
-                    if relaunch_with_wayland_retries_left(wayland_retries.remaining()) {
+                    if relaunch_with_wayland_retries_left(wayland_retries.remaining(), hidden) {
                         return ExitCode::SUCCESS;
                     }
                     // Relaunching failed: fall through and report the original failure.
@@ -374,13 +374,104 @@ const WAYLAND_CONNECT_RETRY_DELAY: Duration = Duration::from_secs(1);
 /// retry, and so waits before claiming the instance port.
 const WAYLAND_RETRIES_LEFT_ENV: &str = "ARTCRAFT_LAUNCHER_WAYLAND_RETRIES_LEFT";
 
-/// Relaunches this executable with the Wayland retry budget left. `true` when the new
-/// process was started, so the caller exits and frees the instance port for it; `false`
-/// when the executable cannot be relaunched at all, so the caller reports the original
-/// failure instead.
-fn relaunch_with_wayland_retries_left(retries_left: u8) -> bool {
-    let Ok(exe) = std::env::current_exe() else { return false };
-    std::process::Command::new(exe).args(std::env::args_os().skip(1)).env(WAYLAND_RETRIES_LEFT_ENV, retries_left.to_string()).spawn().is_ok()
+/// Starts a fresh Wayland attempt. A FUSE AppImage needs a new mount, so start the
+/// outer image and let the caller exit once it has spawned. An extracted AppImage
+/// instead replaces its payload in place, keeping the original runtime (which owns
+/// the extraction directory) waiting on the same PID. Return false if the retry
+/// could not start, so the caller can report the original failure.
+fn relaunch_with_wayland_retries_left(retries_left: u8, hidden: bool) -> bool {
+    let args = relaunch_args(std::env::args_os().skip(1), hidden);
+    #[cfg(target_os = "linux")]
+    if appimage_is_extracted() {
+        use std::os::unix::process::CommandExt as _;
+
+        // AppRun execs the launcher. Replacing that process resets winit and
+        // closes the close-on-exec listener without racing AppImage cleanup.
+        let Ok(exe) = std::env::current_exe() else { return false };
+        let error = std::process::Command::new(exe).args(args).env(WAYLAND_RETRIES_LEFT_ENV, retries_left.to_string()).exec();
+        log::warn!("could not restart the extracted AppImage: {error}");
+        return false;
+    }
+
+    let Ok(program) = login::program() else { return false };
+    std::process::Command::new(program).args(args).env(WAYLAND_RETRIES_LEFT_ENV, retries_left.to_string()).spawn().is_ok()
+}
+
+/// Whether this AppImage is extracted rather than FUSE-mounted. The runtime can
+/// consume `--appimage-extract-and-run` without exporting the equivalent environment
+/// variable, so inspect the actual AppDir even if that variable is missing.
+#[cfg(target_os = "linux")]
+fn appimage_is_extracted() -> bool {
+    if std::env::var_os("APPIMAGE").is_none() {
+        return false;
+    }
+    let Some(appdir) = std::env::var_os("APPDIR").filter(|v| !v.is_empty()) else {
+        return false;
+    };
+    let appdir = PathBuf::from(appdir);
+    let appdir = std::fs::canonicalize(&appdir).unwrap_or(appdir);
+    let mountinfo = std::fs::read_to_string("/proc/self/mountinfo").ok();
+    appdir_is_extracted(&appdir, mountinfo.as_deref())
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn appdir_is_extracted(appdir: &Path, mountinfo: Option<&str>) -> bool {
+    if let Some(info) = mountinfo
+        && let Some((is_mount_point, fs_type)) = mount_fs_type(appdir, info)
+    {
+        // A mounted AppImage owns the AppDir mount itself. An extraction can be a directory
+        // under a separate FUSE mount (e.g. an SSHFS-backed TMPDIR).
+        return !is_mount_point || (fs_type != "fuse" && !fs_type.starts_with("fuse."));
+    }
+    appdir.file_name().and_then(|n| n.to_str()).is_some_and(|name| name.starts_with("appimage_extracted_"))
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn mount_fs_type<'a>(target: &Path, mountinfo: &'a str) -> Option<(bool, &'a str)> {
+    let mut best: Option<(usize, bool, &'a str)> = None;
+    for line in mountinfo.lines() {
+        let Some((left, right)) = line.split_once(" - ") else { continue };
+        let Some(mount_point) = left.split_ascii_whitespace().nth(4) else { continue };
+        let Some(fs_type) = right.split_ascii_whitespace().next() else { continue };
+        let mount_path = PathBuf::from(unescape_mountinfo(mount_point));
+        if target.starts_with(&mount_path) {
+            let depth = mount_path.components().count();
+            if best.is_none_or(|(best_depth, _, _)| depth >= best_depth) {
+                best = Some((depth, mount_path == target, fs_type));
+            }
+        }
+    }
+    best.map(|(_, is_mount_point, fs_type)| (is_mount_point, fs_type))
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn unescape_mountinfo(field: &str) -> String {
+    let mut out = String::with_capacity(field.len());
+    let mut rest = field;
+    while let Some(pos) = rest.find('\\') {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos + 1..];
+        if after.len() >= 3
+            && let Ok(byte) = u8::from_str_radix(&after[..3], 8)
+        {
+            out.push(byte as char);
+            rest = &after[3..];
+        } else {
+            out.push('\\');
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The arguments a relaunched Wayland retry starts with: this process's own, without
+/// `--hidden` unless the window that failed was itself a hidden start. A login start that
+/// had to open its window (no tray yet) stays a login start, so the retry goes to the tray
+/// if one has appeared since. A window asked for later, from the tray or a second start,
+/// is one the user wants to see; replaying `--hidden` would send the retry back to the tray.
+fn relaunch_args(args: impl IntoIterator<Item = OsString>, hidden: bool) -> Vec<OsString> {
+    args.into_iter().filter(|arg| hidden || arg != login::HIDDEN_FLAG).collect()
 }
 
 /// Retries a window start that failed because the Wayland connection was not ready yet.
@@ -1912,6 +2003,38 @@ mod tests {
         assert_eq!(wayland_retries_left_from_env(Some("99")), WAYLAND_CONNECT_RETRIES);
         assert_eq!(wayland_retries_left_from_env(Some("abc")), WAYLAND_CONNECT_RETRIES);
         assert_eq!(wayland_retries_left_from_env(Some("")), WAYLAND_CONNECT_RETRIES);
+    }
+
+    /// A Wayland retry of a window the user asked for opens it, rather than going back to
+    /// the tray because the process started at login with `--hidden`; a retry of a hidden
+    /// login start stays hidden (#1974).
+    #[test]
+    fn a_wayland_retry_is_hidden_only_when_the_failed_window_was() {
+        let args = || ["--hidden", "--other"].map(OsString::from);
+        let shown = relaunch_args(args(), false);
+        assert!(!shown.iter().any(|arg| arg == login::HIDDEN_FLAG));
+        assert!(shown.iter().any(|arg| arg == "--other"));
+        assert_eq!(relaunch_args(args(), true), args());
+    }
+
+    #[test]
+    fn extracted_appimage_is_detected_from_mountinfo_and_fallback_name() {
+        let mountinfo = "\
+25 1 0:23 / / rw - ext4 /dev/sda1 rw
+40 25 0:30 / /tmp rw - tmpfs tmpfs rw
+99 40 0:55 / /tmp/.mount_ArtCra123456 ro - fuse.ArtCraftLauncher.AppImage ArtCraftLauncher.AppImage ro
+";
+        assert!(!appdir_is_extracted(Path::new("/tmp/.mount_ArtCra123456"), Some(mountinfo)));
+        assert!(appdir_is_extracted(Path::new("/tmp/appimage_extracted_abcdef"), Some(mountinfo)));
+        assert!(appdir_is_extracted(Path::new("/tmp/appimage_extracted_abcdef"), None));
+        assert!(!appdir_is_extracted(Path::new("/tmp/.mount_ArtCra123456"), None));
+
+        let spaced = "40 25 0:30 / /tmp/my\\040dir/.mount_ArtCra ro - fuse.appimage appimage ro\n";
+        assert!(!appdir_is_extracted(Path::new("/tmp/my dir/.mount_ArtCra"), Some(spaced)));
+
+        // Extract-and-run on a FUSE-backed TMPDIR must keep the original runtime waiting.
+        let fuse_tmp = "40 25 0:30 / /mnt/tmp rw - fuse.sshfs sshfs rw\n";
+        assert!(appdir_is_extracted(Path::new("/mnt/tmp/appimage_extracted_abcdef"), Some(fuse_tmp)));
     }
 
     /// The fallback is OpenGL wherever it exists, never Vulkan (`wgpu_options` says why).
