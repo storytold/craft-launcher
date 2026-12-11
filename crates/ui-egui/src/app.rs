@@ -374,8 +374,8 @@ pub struct LauncherUi {
     /// Toasts created from logic (which may run with an old input time) or the UI. Their expiry is
     /// fixed when the next `ui` pass actually shows them.
     pending_toasts: Vec<(String, bool)>,
-    /// The latest protected-folder recovery, retained until dismissed.
-    install_recovery: Option<String>,
+    /// Protected-folder recovery, retained per app until dismissed.
+    install_recoveries: std::collections::BTreeMap<String, String>,
     /// While the user drags a pin handle: dragged catalog id and the pinned order at drag start
     /// (so Escape can restore it after live mid-drag reorders).
     pub(crate) pin_dragging: Option<(String, Vec<String>)>,
@@ -523,7 +523,7 @@ impl LauncherUi {
             frame: None,
             flushed: Vec::new(),
             pending_toasts: Vec::new(),
-            install_recovery: None,
+            install_recoveries: std::collections::BTreeMap::new(),
             pin_dragging: None,
             order_dragging: None,
             order_grab: egui::Vec2::ZERO,
@@ -1166,7 +1166,7 @@ impl LauncherUi {
             // The Replace dialog, or the question about going back, says it all.
             Err(_) if matches!(&self.dialog, Some(Dialog::Replace { app: a, .. } | Dialog::GoBackFallback { app: a, .. }) if *a == app) => {}
             Err(e) if e.ends_with(artcraft_launcher_core::protocol::MACOS_DMG_PERMISSION_GUIDANCE) => {
-                self.install_recovery = Some(e);
+                self.install_recoveries.insert(app, e);
             }
             Err(e) => self.toast(e, true),
         }
@@ -1867,7 +1867,7 @@ impl LauncherUi {
             }
         }
         self.toasts.retain(|t| t.until > now);
-        if self.toasts.is_empty() && self.install_recovery.is_none() {
+        if self.toasts.is_empty() && self.install_recoveries.is_empty() {
             return;
         }
         if !self.toasts.is_empty() {
@@ -1882,27 +1882,8 @@ impl LauncherUi {
             .show(ctx, |ui| {
                 ui.set_max_width(380.0);
                 let mut dismiss = None;
-                let mut dismiss_recovery = false;
-                let regular = self.toasts.iter().map(|toast| (toast.text.as_str(), toast.error, false));
-                let recovery = self.install_recovery.iter().map(|text| (text.as_str(), true, true));
-                for (i, (text, error, persistent)) in regular.chain(recovery).enumerate() {
-                    let accent = if error { t.bad } else { t.good };
-                    let r = egui::Frame::new()
-                        .fill(t.bg)
-                        .stroke(egui::Stroke::new(1.0, t.line_strong))
-                        .shadow(theme::shadow(&t))
-                        .inner_margin(egui::Margin::symmetric(14, 10))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                let (rect, _) = ui.allocate_exact_size(egui::vec2(6.0, 6.0), egui::Sense::hover());
-                                ui.painter().rect_filled(rect, egui::CornerRadius::ZERO, accent);
-                                ui.add(egui::Label::new(egui::RichText::new(crate::i18n::msg(text)).color(t.ink)).wrap());
-                            });
-                            persistent && crate::widgets::button(ui, tl!("Dismiss"), crate::widgets::Kind::Secondary, 0.0).clicked()
-                        });
-                    if persistent {
-                        dismiss_recovery = r.inner;
-                    } else if r.response.interact(egui::Sense::click()).clicked() {
+                for (i, toast) in self.toasts.iter().enumerate() {
+                    if draw_notice_card(ui, &t, &toast.text, toast.error, false) {
                         dismiss = Some(i);
                     }
                     ui.add_space(6.0);
@@ -1910,11 +1891,44 @@ impl LauncherUi {
                 if let Some(i) = dismiss {
                     self.toasts.remove(i);
                 }
-                if dismiss_recovery {
-                    self.install_recovery = None;
+                if self.install_recoveries.is_empty() {
+                    return;
+                }
+                // Update All may produce many recoveries at once. Keep all of them reachable
+                // without covering the entire window.
+                let mut dismiss_recovery = None;
+                egui::ScrollArea::vertical().max_height(ctx.content_rect().height() * 0.4).show(ui, |ui| {
+                    for (app, text) in &self.install_recoveries {
+                        if ui.push_id(app, |ui| draw_notice_card(ui, &t, text, true, true)).inner {
+                            dismiss_recovery = Some(app.clone());
+                        }
+                        ui.add_space(6.0);
+                    }
+                });
+                if let Some(app) = dismiss_recovery {
+                    self.install_recoveries.remove(&app);
                 }
             });
     }
+}
+
+/// Shared notice frame; persistent install recoveries have an accessible, explicit dismissal.
+fn draw_notice_card(ui: &mut egui::Ui, t: &Tokens, text: &str, error: bool, persistent: bool) -> bool {
+    let accent = if error { t.bad } else { t.good };
+    let r = egui::Frame::new()
+        .fill(t.bg)
+        .stroke(egui::Stroke::new(1.0, t.line_strong))
+        .shadow(theme::shadow(t))
+        .inner_margin(egui::Margin::symmetric(14, 10))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(6.0, 6.0), egui::Sense::hover());
+                ui.painter().rect_filled(rect, egui::CornerRadius::ZERO, accent);
+                ui.add(egui::Label::new(egui::RichText::new(crate::i18n::msg(text)).color(t.ink)).wrap());
+            });
+            persistent && crate::widgets::button(ui, tl!("Dismiss"), crate::widgets::Kind::Secondary, 0.0).clicked()
+        });
+    if persistent { r.inner } else { r.response.interact(egui::Sense::click()).clicked() }
 }
 
 #[cfg(test)]
@@ -2293,6 +2307,8 @@ mod tests {
         let guidance = artcraft_launcher_core::protocol::MACOS_DMG_PERMISSION_GUIDANCE;
         let error = format!("couldn't create a staging folder. {guidance}");
         launcher.handle(Event::JobFinished { app: "photocraft".into(), result: Err(error.clone()) });
+        let other_recovery = format!("couldn't create a staging folder for SoundCraft. {guidance}");
+        launcher.handle(Event::JobFinished { app: "soundcraft".into(), result: Err(other_recovery.clone()) });
         for n in 0..5 {
             launcher.handle(Event::JobFinished { app: "soundcraft".into(), result: Err(format!("unrelated error {n}")) });
         }
@@ -2301,7 +2317,9 @@ mod tests {
         assert_eq!(launcher.toasts.len(), 4);
         frame(&mut launcher, &ctx, 10.0);
         assert!(launcher.toasts.is_empty());
-        assert_eq!(launcher.install_recovery.as_deref(), Some(error.as_str()));
+        assert_eq!(launcher.install_recoveries.len(), 2);
+        assert_eq!(launcher.install_recoveries.get("photocraft"), Some(&error));
+        assert_eq!(launcher.install_recoveries.get("soundcraft"), Some(&other_recovery));
     }
 
     #[test]
