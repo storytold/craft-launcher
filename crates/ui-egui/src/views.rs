@@ -524,7 +524,14 @@ impl LauncherUi {
     pub(crate) fn apps_search(&mut self, ui: &mut Ui, width: f32) {
         // The field moves between header and page body as the window narrows.
         let field_id = egui::Id::unique("apps-search");
-        let can_search = self.detail.is_none() && self.dialog.is_none() && !self.nightly.consent_open && !self.bell_open;
+        // Any modal in front (a dialog, the details drawer, a Nightly prompt, Extension Details)
+        // keeps the shortcut and the results away from the page behind it.
+        let can_search = self.detail.is_none()
+            && self.dialog.is_none()
+            && !self.nightly.consent_open
+            && !self.nightly.uninstall_open()
+            && !(self.page == Page::Extensions && self.extensions.detail_open())
+            && !self.bell_open;
         if can_search && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::K)) {
             ui.memory_mut(|m| m.request_focus(field_id));
             self.search_open = true;

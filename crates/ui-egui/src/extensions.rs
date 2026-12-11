@@ -105,6 +105,11 @@ impl Extensions {
         hits.into_iter().take(3).map(|(_, name, summary)| (name, summary)).collect()
     }
 
+    /// A listing's details dialog is open (or asked for, until the page draws it).
+    pub(crate) fn detail_open(&self) -> bool {
+        self.detail.is_some()
+    }
+
     pub fn fixture(&mut self, catalog: CatalogPage, installed: Vec<String>) {
         self.page = Some(Ok(catalog));
         self.installed = Some(installed);
