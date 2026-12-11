@@ -457,8 +457,20 @@ fn the_agents_lock_holds_the_lock_file_until_it_is_dropped() {
     let dir = tempfile::tempdir().unwrap();
     let mcp = dir.path().join("mcp");
     let other = || std::fs::OpenOptions::new().write(true).open(mcp.join(LOCK_FILE)).unwrap();
-    let guard = lock_in(Some(&mcp));
+    let guard = lock_in(Some(&mcp), true).unwrap();
     assert!(matches!(other().try_lock(), Err(std::fs::TryLockError::WouldBlock)), "another handle is kept out while the guard is held");
     drop(guard);
     assert!(other().try_lock().is_ok(), "and gets in once it is dropped");
+}
+
+/// A lock file that can't be made (its folder's parent is a file) refuses the change where the
+/// lock is required, the shell command, and leaves only the in-process mutex in the window.
+#[test]
+fn an_agents_lock_that_cannot_be_taken_refuses_only_where_it_is_required() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("file");
+    std::fs::write(&file, "").unwrap();
+    let mcp = file.join("mcp");
+    assert!(lock_in(Some(&mcp), true).is_err(), "the shell command changes nothing without the file lock");
+    assert!(lock_in(Some(&mcp), false).is_ok(), "the window falls back to the in-process mutex");
 }

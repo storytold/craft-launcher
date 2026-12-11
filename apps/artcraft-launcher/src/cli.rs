@@ -139,6 +139,8 @@ fn detect_suite() -> Vec<(&'static CraftApp, Option<Installed>)> {
 }
 
 fn agents_command(action: &Action, json: bool) -> ExitCode {
+    // The open window may change the same files; never write without the lock it also takes.
+    agents::require_file_lock();
     let suite = detect_suite();
     let services = agents::installed_apps(|app| suite.iter().find(|(known, _)| known.id == app.id).and_then(|(_, found)| found.clone()));
     let result = match *action {

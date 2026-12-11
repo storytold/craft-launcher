@@ -10,6 +10,7 @@
 //! configuration that does not parse is never overwritten, and entries other than ours are kept.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use artcraft_launcher_core::protocol::{McpAccess, McpAgents, McpAppAccess, McpClient, McpClientState};
@@ -445,24 +446,46 @@ struct Lock {
     _mutex: MutexGuard<'static, ()>,
 }
 
-fn lock() -> Lock {
-    lock_in(mcp_dir().as_deref())
+/// Set by [`require_file_lock`]: this process changes nothing without the lock on [`LOCK_FILE`].
+static FILE_LOCK_REQUIRED: AtomicBool = AtomicBool::new(false);
+
+/// Make this process refuse every change when [`LOCK_FILE`] can't be locked, and skip the refresh
+/// in [`state`]. For `artcraft-launcher agents` in a shell, a second process beside the window:
+/// with it never writing unlocked, the window is the only process that can, and [`LOCK`] covers
+/// the window's own threads. The window keeps the fallback, so Settings still works on a file
+/// system without locks.
+pub fn require_file_lock() {
+    FILE_LOCK_REQUIRED.store(true, Ordering::Relaxed);
+}
+
+fn lock() -> Result<Lock, String> {
+    lock_in(mcp_dir().as_deref(), FILE_LOCK_REQUIRED.load(Ordering::Relaxed))
 }
 
 /// [`lock`] with the lock file in `dir`. The in-process mutex comes first, so threads here never
 /// wait on the file lock (whose behaviour between handles in one process is platform-dependent).
-/// A lock file that can't be taken leaves only the mutex: losing the cross-process guard is
-/// better than refusing the change.
-fn lock_in(dir: Option<&Path>) -> Lock {
+/// A lock file that can't be taken is an error when `required`; otherwise only the mutex is held:
+/// losing the cross-process guard is better than refusing the change in the window.
+fn lock_in(dir: Option<&Path>, required: bool) -> Result<Lock, String> {
     let mutex = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-    let file = dir.and_then(|dir| {
-        let path = dir.join(LOCK_FILE);
-        let file = std::fs::create_dir_all(dir)
-            .and_then(|()| std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(&path))
-            .and_then(|file| file.lock().map(|()| file));
-        file.map_err(|e| log::warn!("couldn't lock {} ({e}); other launcher processes may change agents at the same time", path.display())).ok()
-    });
-    Lock { _file: file, _mutex: mutex }
+    let Some(dir) = dir else {
+        return if required { Err("couldn't find the per-user configuration folder".into()) } else { Ok(Lock { _file: None, _mutex: mutex }) };
+    };
+    let path = dir.join(LOCK_FILE);
+    let file = std::fs::create_dir_all(dir)
+        .and_then(|()| std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(&path))
+        .and_then(|file| file.lock().map(|()| file));
+    match file {
+        Ok(file) => Ok(Lock { _file: Some(file), _mutex: mutex }),
+        Err(e) if required => Err(format!(
+            "couldn't lock {} ({e}), so nothing was changed: an open launcher window could change agents at the same time",
+            path.display()
+        )),
+        Err(e) => {
+            log::warn!("couldn't lock {} ({e}); other launcher processes may change agents at the same time", path.display());
+            Ok(Lock { _file: None, _mutex: mutex })
+        }
+    }
 }
 
 /// What Settings shows. While agents are on, the app list and the gateway copy are refreshed
@@ -472,12 +495,16 @@ pub fn state(services: &[AppEntry]) -> McpAgents {
     let flag_on = flag_on();
     let dir = mcp_dir();
     let (on, access) = {
-        let _guard = lock();
+        // Without the lock [`require_file_lock`] asks for, read but don't refresh.
+        let guard = lock();
         // Read under the lock: a choice `set_access` is saving must not be written over here
         // with the one from before it.
         let access = dir.as_deref().map(crate::agents_access::load).unwrap_or_default();
         let on = flag_on && dir.as_deref().is_some_and(enabled);
-        if on && let Some(d) = &dir {
+        if on
+            && guard.is_ok()
+            && let Some(d) = &dir
+        {
             let _ = write_allowed(d, &access, services);
             if let Some(src) = locate_gateway() {
                 let _ = install_gateway(&src, d);
@@ -535,7 +562,7 @@ const NO_GATEWAY: &str = "the Craft gateway (craft-ai-mcp) is not installed besi
 /// entry this module added, and the copy). All clients are tried; the first error is returned.
 pub fn set_enabled(on: bool, services: &[AppEntry]) -> Result<(), String> {
     let dir = mcp_dir().ok_or("couldn't find the per-user configuration folder")?;
-    let _guard = lock();
+    let _guard = lock()?;
     if on {
         if !flag_on() {
             return Err(NO_FLAG.into());
@@ -568,7 +595,7 @@ pub const ACCESS_EDITABLE: bool = false;
 /// list on each call to change that). The App access dialog says so.
 pub fn set_access(all: bool, apps: Vec<String>, services: &[AppEntry]) -> Result<(), String> {
     let dir = mcp_dir().ok_or("couldn't find the per-user configuration folder")?;
-    let _guard = lock();
+    let _guard = lock()?;
     let access = crate::agents_access::Access::new(all, apps);
     crate::agents_access::save(&dir, &access)?;
     if flag_on() && enabled(&dir) {
@@ -582,7 +609,7 @@ pub fn set_access(all: bool, apps: Vec<String>, services: &[AppEntry]) -> Result
 pub fn set_client(client: McpClient, added: bool) -> Result<(), String> {
     let (config, _) = client_paths(client).ok_or("couldn't find the home folder")?;
     let dir = mcp_dir().ok_or("couldn't find the per-user configuration folder")?;
-    let _guard = lock();
+    let _guard = lock()?;
     if !added {
         return unregister(&config, &gateway_copy(&dir));
     }
