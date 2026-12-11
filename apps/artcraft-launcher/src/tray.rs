@@ -24,6 +24,8 @@ pub struct Tray {
     tooltip: String,
     language: String,
     labels: Vec<(MenuItem, &'static str)>,
+    #[cfg(all(unix, not(target_os = "macos")))]
+    sni: sni::Monitor,
 }
 
 fn load_icon() -> Result<tray_icon::Icon, String> {
@@ -49,10 +51,227 @@ fn identity(builder: TrayIconBuilder) -> TrayIconBuilder {
     if cfg!(any(target_os = "macos", target_os = "windows")) { builder } else { builder.with_id("artcraft-launcher").with_title("ArtCraft Launcher") }
 }
 
+/// On Linux and the BSDs, `tray-icon`'s `ksni` backend builds with `assume_sni_available(true)`,
+/// so `TrayIconBuilder::build()` succeeds even on desktops without a StatusNotifier host (such as
+/// stock GNOME). Monitor `org.kde.StatusNotifierWatcher` in the background so:
+/// - normal startup never blocks the UI thread waiting on D-Bus,
+/// - closing the window or starting with `--hidden` never hides into a non-existent tray, and
+/// - a panel that registers its StatusNotifier host after login enables the tray automatically.
+#[cfg(all(unix, not(target_os = "macos")))]
+mod sni {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Condvar, Mutex, PoisonError};
+    use std::time::{Duration, Instant};
+
+    use zbus::MatchRule;
+    use zbus::blocking::fdo::DBusProxy;
+    use zbus::blocking::{MessageIterator, Proxy, connection::Builder, proxy::Builder as ProxyBuilder};
+    use zbus::message::Type as MessageType;
+    use zbus::proxy::CacheProperties;
+
+    const WATCHER_BUS: &str = "org.kde.StatusNotifierWatcher";
+    const WATCHER_PATH: &str = "/StatusNotifierWatcher";
+    const WATCHER_IFACE: &str = "org.kde.StatusNotifierWatcher";
+    const DBUS_IFACE: &str = "org.freedesktop.DBus";
+    const DBUS_PATH: &str = "/org/freedesktop/DBus";
+
+    const METHOD_TIMEOUT: Duration = Duration::from_secs(2);
+    pub(super) const INITIAL_WAIT: Duration = Duration::from_secs(2);
+    const FIRST_RETRY: Duration = Duration::from_secs(2);
+    const LONGEST_RETRY: Duration = Duration::from_secs(60);
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum SniEvent {
+        HostRegistered,
+        HostUnregistered,
+        WatcherLost,
+        WatcherAcquired,
+    }
+
+    pub(super) struct Monitor {
+        available: Arc<AtomicBool>,
+        ready: Arc<(Mutex<bool>, Condvar)>,
+    }
+
+    impl Monitor {
+        pub(super) fn start(wake: impl Fn() + Send + 'static) -> Self {
+            let available = Arc::new(AtomicBool::new(false));
+            let ready = Arc::new((Mutex::new(false), Condvar::new()));
+            let state = Arc::downgrade(&available);
+            let ready_bg = Arc::clone(&ready);
+            let mark_ready = move || {
+                let (lock, cv) = &*ready_bg;
+                let mut done = lock.lock().unwrap_or_else(PoisonError::into_inner);
+                if !*done {
+                    *done = true;
+                    cv.notify_all();
+                }
+            };
+            if let Err(e) = std::thread::Builder::new().name("sni-host".into()).spawn(move || {
+                let publish = |avail: bool| {
+                    if let Some(flag) = state.upgrade()
+                        && flag.swap(avail, Ordering::Relaxed) != avail
+                    {
+                        wake();
+                    }
+                };
+                let mut retry = FIRST_RETRY;
+                while state.strong_count() > 0 {
+                    match watch(&publish, &mark_ready) {
+                        Ok(()) => retry = FIRST_RETRY,
+                        Err(e) => log::debug!("StatusNotifierWatcher: {e}"),
+                    }
+                    mark_ready();
+                    publish(false);
+                    std::thread::sleep(retry);
+                    retry = (retry * 2).min(LONGEST_RETRY);
+                }
+            }) {
+                log::warn!("couldn't watch StatusNotifierWatcher: {e}");
+                let (lock, cv) = &*ready;
+                *lock.lock().unwrap_or_else(PoisonError::into_inner) = true;
+                cv.notify_all();
+            }
+            Self { available, ready }
+        }
+
+        pub(super) fn is_available(&self) -> bool {
+            self.available.load(Ordering::Relaxed)
+        }
+
+        pub(super) fn wait_initial(&self, timeout: Duration) {
+            let (lock, cv) = &*self.ready;
+            let deadline = Instant::now() + timeout;
+            let mut done = lock.lock().unwrap_or_else(PoisonError::into_inner);
+            while !*done {
+                let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                    break;
+                };
+                let (guard, result) = cv.wait_timeout(done, remaining).unwrap_or_else(PoisonError::into_inner);
+                done = guard;
+                if result.timed_out() {
+                    break;
+                }
+            }
+        }
+    }
+
+    /// A transient read error is not a permanent "no host" observation. Publish the safe
+    /// value immediately, then let the caller restart its watch.
+    fn publish_host_result<E>(result: Result<bool, E>, publish: &impl Fn(bool)) -> Result<(), E> {
+        publish(result.as_ref().copied().unwrap_or(false));
+        result.map(|_| ())
+    }
+
+    fn read_host_available(proxy: &Proxy<'_>, publish: &impl Fn(bool)) -> zbus::Result<()> {
+        publish_host_result(proxy.get_property::<bool>("IsStatusNotifierHostRegistered"), publish)
+    }
+
+    fn classify_signal(msg: &zbus::Message) -> zbus::Result<Option<SniEvent>> {
+        let header = msg.header();
+        if header.message_type() != MessageType::Signal {
+            return Ok(None);
+        }
+        let interface = header.interface().map(|i| i.as_str());
+        let member = header.member().map(|m| m.as_str());
+        match (interface, member) {
+            (Some(WATCHER_IFACE), Some("StatusNotifierHostRegistered")) => Ok(Some(SniEvent::HostRegistered)),
+            (Some(WATCHER_IFACE), Some("StatusNotifierHostUnregistered")) => Ok(Some(SniEvent::HostUnregistered)),
+            (Some(DBUS_IFACE), Some("NameOwnerChanged")) => {
+                let (name, _old_owner, new_owner): (String, String, String) = msg.body().deserialize()?;
+                if name != WATCHER_BUS {
+                    return Ok(None);
+                }
+                Ok(Some(if new_owner.is_empty() { SniEvent::WatcherLost } else { SniEvent::WatcherAcquired }))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn watch(publish: &impl Fn(bool), mark_ready: &impl Fn()) -> zbus::Result<()> {
+        let conn = Builder::session()?.method_timeout(METHOD_TIMEOUT).build()?;
+        // Disable property caching so `get_property` issues `Get` (subject to `method_timeout`)
+        // instead of an un-timed `GetAll`.
+        let proxy = ProxyBuilder::new(&conn)
+            .destination(WATCHER_BUS)?
+            .path(WATCHER_PATH)?
+            .interface(WATCHER_IFACE)?
+            .cache_properties(CacheProperties::No)
+            .build()?;
+        let dbus = DBusProxy::new(&conn)?;
+        for member in ["StatusNotifierHostRegistered", "StatusNotifierHostUnregistered"] {
+            let rule = MatchRule::builder().msg_type(MessageType::Signal).interface(WATCHER_IFACE)?.member(member)?.path(WATCHER_PATH)?.build();
+            dbus.add_match_rule(rule)?;
+        }
+        let owner_rule = MatchRule::builder()
+            .msg_type(MessageType::Signal)
+            .interface(DBUS_IFACE)?
+            .member("NameOwnerChanged")?
+            .path(DBUS_PATH)?
+            .arg(0, WATCHER_BUS)?
+            .build();
+        dbus.add_match_rule(owner_rule)?;
+        // Subscribe before reading so a host registering during startup is not missed.
+        let messages = MessageIterator::from(&conn);
+        read_host_available(&proxy, publish)?;
+        mark_ready();
+        for message in messages {
+            let msg = message?;
+            match classify_signal(&msg)? {
+                Some(SniEvent::HostRegistered | SniEvent::HostUnregistered | SniEvent::WatcherAcquired) => read_host_available(&proxy, publish)?,
+                Some(SniEvent::WatcherLost) => publish(false),
+                None => {}
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn host_availability_decision_covers_host_no_host_and_bus_error() {
+            let available = std::cell::Cell::new(false);
+            let publish = |value| available.set(value);
+            assert_eq!(publish_host_result(Ok::<_, &str>(true), &publish), Ok(()));
+            assert!(available.get());
+            assert_eq!(publish_host_result(Ok::<_, &str>(false), &publish), Ok(()));
+            assert!(!available.get());
+            available.set(true);
+            assert_eq!(publish_host_result(Err("session bus unavailable"), &publish), Err("session bus unavailable"));
+            assert!(!available.get());
+        }
+
+        #[test]
+        fn classify_signal_handles_host_and_watcher_lifecycle() {
+            let registered = zbus::Message::signal(WATCHER_PATH, WATCHER_IFACE, "StatusNotifierHostRegistered").unwrap().build(&()).unwrap();
+            assert_eq!(classify_signal(&registered).unwrap(), Some(SniEvent::HostRegistered));
+
+            let unregistered = zbus::Message::signal(WATCHER_PATH, WATCHER_IFACE, "StatusNotifierHostUnregistered").unwrap().build(&()).unwrap();
+            assert_eq!(classify_signal(&unregistered).unwrap(), Some(SniEvent::HostUnregistered));
+
+            let lost = zbus::Message::signal(DBUS_PATH, DBUS_IFACE, "NameOwnerChanged").unwrap().build(&(WATCHER_BUS, ":1.7", "")).unwrap();
+            assert_eq!(classify_signal(&lost).unwrap(), Some(SniEvent::WatcherLost));
+
+            let acquired = zbus::Message::signal(DBUS_PATH, DBUS_IFACE, "NameOwnerChanged").unwrap().build(&(WATCHER_BUS, "", ":1.9")).unwrap();
+            assert_eq!(classify_signal(&acquired).unwrap(), Some(SniEvent::WatcherAcquired));
+
+            let other = zbus::Message::signal(DBUS_PATH, DBUS_IFACE, "NameOwnerChanged").unwrap().build(&("org.example.Other", ":1.1", "")).unwrap();
+            assert_eq!(classify_signal(&other).unwrap(), None);
+        }
+    }
+}
+
 impl Tray {
     /// Creates the tray icon. `wake` repaints the UI so it sees the action, even when hidden.
     /// `on_quit` runs when Quit is picked, before the UI can see it: the UI may never get to.
     pub fn new(wake: impl Fn() + Send + Sync + Clone + 'static, on_quit: impl Fn() + Send + Sync + 'static) -> Result<Self, String> {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let sni = sni::Monitor::start({
+            let wake = wake.clone();
+            move || wake()
+        });
         let show = MenuItem::new(i18n::t("Show ArtCraft Launcher"), true, None);
         let check = MenuItem::new(i18n::t("Check for Updates"), true, None);
         use artcraft_launcher_core::catalog::{GITHUB_URL, WEBSITE_URL};
@@ -114,7 +333,37 @@ impl Tray {
             (discord, "Join the ArtCraft Discord"),
             (quit, "Quit ArtCraft Launcher"),
         ];
-        Ok(Self { icon, show: show_id, check: check_id, quit: quit_id, rx, tooltip: String::new(), language: String::new(), labels })
+        Ok(Self {
+            icon,
+            show: show_id,
+            check: check_id,
+            quit: quit_id,
+            rx,
+            tooltip: String::new(),
+            language: String::new(),
+            labels,
+            #[cfg(all(unix, not(target_os = "macos")))]
+            sni,
+        })
+    }
+
+    /// Whether the tray icon is backed by a live system tray host.
+    pub fn is_available(&self) -> bool {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            self.sni.is_available()
+        }
+        #[cfg(not(all(unix, not(target_os = "macos"))))]
+        {
+            true
+        }
+    }
+
+    /// Waits briefly for the initial StatusNotifier host check on Linux and the BSDs. Called only
+    /// on `--hidden` startup (before mapping a window) so normal startup never blocks the UI thread.
+    pub fn wait_for_host_check(&self) {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        self.sni.wait_initial(sni::INITIAL_WAIT);
     }
 
     pub fn actions(&self) -> Vec<TrayAction> {
