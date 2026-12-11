@@ -169,7 +169,9 @@ Download the build for your computer from the [latest release](https://github.co
 
 | File | What it is |
 |---|---|
-| `artcraft-launcher-<ver>-macos-universal.dmg` | Universal app for Apple silicon and Intel Macs, signed and notarized. Drag ArtCraft Launcher to Applications |
+| `artcraft-launcher-<ver>-macos-aarch64.dmg` | Apple silicon Macs. Drag ArtCraft Launcher to Applications |
+| `artcraft-launcher-<ver>-macos-x86_64.dmg` | Intel Macs. Drag ArtCraft Launcher to Applications |
+| `artcraft-launcher-<ver>-macos-universal.dmg` | Both architectures during the transition |
 
 **Linux** (x86_64 and aarch64; glibc 2.35 or newer, e.g. Ubuntu 22.04+, Debian 12+, Fedora 36+)
 
