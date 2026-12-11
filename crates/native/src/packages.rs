@@ -128,11 +128,9 @@ pub fn parse_flatpak_info(text: &str) -> Option<String> {
 /// The deployment folder printed by `flatpak info --show-location <id>`.
 pub fn parse_flatpak_location(output: &str) -> Option<std::path::PathBuf> {
     let trimmed = output.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let path = std::path::PathBuf::from(trimmed);
-    path.is_absolute().then_some(path)
+    // Flatpak reports Linux paths. Windows' host Path::is_absolute requires a drive or UNC
+    // prefix, even for the valid Linux paths exercised by this parser's cross-platform tests.
+    (trimmed.starts_with('/') && !trimmed.contains(['\n', '\r', '\0'])).then(|| trimmed.into())
 }
 
 /// Resolves the deployment folder of a Flatpak app via `flatpak info --show-location`.
@@ -430,6 +428,8 @@ mod remote_ownership_tests {
             parse_flatpak_location("/var/lib/flatpak/app/ai.storyteller.photocraft/x86_64/stable/abc\n"),
             Some(std::path::PathBuf::from("/var/lib/flatpak/app/ai.storyteller.photocraft/x86_64/stable/abc"))
         );
+        assert_eq!(parse_flatpak_location(r"C:\not-a-flatpak-path"), None);
+        assert_eq!(parse_flatpak_location("/first\n/second"), None);
         assert_eq!(parse_flatpak_location("relative/path\n"), None);
         assert_eq!(parse_flatpak_location("   \n"), None);
         assert_eq!(parse_flatpak_size("74058752\n"), Some(74_058_752));
