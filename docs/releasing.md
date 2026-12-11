@@ -58,3 +58,15 @@ The signed release catalog supplies stable release and Nightly discovery informa
 Nightly installation/update checks intentionally still use the GitHub Nightly verifier, which
 validates the platform-specific descriptor and checksums and retains the existing scheduling
 and rollback protections. A signed discovery entry alone is not permission to install a Nightly.
+
+## Flatpak OCI images
+
+The release run builds and signs the Flatpak OCI images but pushes no registry tag
+(`stage-flatpak-oci: true`, storytold/craft-common-actions#536). Publishing the draft starts the
+Release workflow's `flatpak-oci` job, which pushes the staged images to
+`ghcr.io/storytold/craft-launcher` (`<version>-<arch>` and, for a stable version, `stable-<arch>`), so
+nothing reaches Flatpak users while the release is a draft. Publish in the GitHub UI or with `gh`
+as yourself: a release published with the workflow's `GITHUB_TOKEN` fires no `release` event. If
+the job fails, rerun it, or run the Release workflow by hand on `release` with `flatpak-oci-tag`
+set to the tag (`v1.2.3`). The staged images expire with the run's artifacts (90 days by default),
+so publish before then or rebuild.
