@@ -14,9 +14,6 @@ use crate::theme::Tokens;
 /// How the ArtCraft logo is drawn in the header.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LogoStyle {
-    /// The wordmark with the "A" in the theme's accent. What a new install starts with.
-    #[default]
-    AccentA,
     /// The wordmark as supplied: one ink for the "A" and the letters.
     Wordmark,
     /// The whole wordmark in the theme's accent.
@@ -27,6 +24,10 @@ pub enum LogoStyle {
     AccentMark,
     /// The "A" cut out of an accent tile.
     Tile,
+    /// The wordmark with the "A" in the theme's accent. Default, including unknown future styles.
+    #[default]
+    #[serde(other)]
+    AccentA,
 }
 
 impl LogoStyle {

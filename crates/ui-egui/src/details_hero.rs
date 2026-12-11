@@ -208,6 +208,7 @@ pub(crate) fn step_button(ui: &mut Ui, left: bool, tip: &str, t: &Tokens) -> boo
         vec![pos2(c.x - s * 3.0, c.y - 5.5), pos2(c.x + s * 3.0, c.y), pos2(c.x - s * 3.0, c.y + 5.5)],
         Stroke::new(1.75, ink),
     ));
+    widgets::paint_focus(ui, &resp, t);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip).clicked()
 }

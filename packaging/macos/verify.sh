@@ -28,7 +28,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 case "$ARCH" in
-  universal) WANT_ARCHS="x86_64 arm64" ;;
+  universal) WANT_ARCHS="arm64 x86_64" ;;
   aarch64) WANT_ARCHS="arm64" ;;
   x86_64) WANT_ARCHS="x86_64" ;;
   *) echo "unknown --arch $ARCH" >&2; exit 2 ;;
@@ -113,12 +113,12 @@ if [[ ! -x "$EXE" ]]; then
 fi
 echo "==> $APP_NAME.app"
 
-archs="$(lipo -archs "$EXE")"
-for a in $WANT_ARCHS; do
-  case " $archs " in
-    *" $a "*) ;;
-    *) echo "error: $APP_NAME lacks $a (has: $archs)" >&2; exit 1 ;;
-  esac
+for bin in "$EXE" "$APP/Contents/MacOS/craft-ai-mcp"; do
+  archs="$(lipo -archs "$bin" | tr ' ' '\n' | LC_ALL=C sort | paste -sd ' ' -)"
+  if [[ "$archs" != "$WANT_ARCHS" ]]; then
+    echo "error: $bin has $archs, expected $WANT_ARCHS" >&2
+    exit 1
+  fi
 done
 
 if /usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$APP/Contents/Info.plist" >/dev/null 2>&1; then

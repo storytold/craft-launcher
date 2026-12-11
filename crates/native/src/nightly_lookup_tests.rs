@@ -798,8 +798,7 @@ fn shared_selection_unconfigured_platform_lookup_refuses_before_any_network_body
     let mut requests = 0;
     let result = lookup(
         app(),
-        // Intel Macs have no Nightly row; Apple silicon is admitted by its pinned signing team.
-        Platform { os: Os::MacOs, arch: Arch::X64 },
+        Platform { os: Os::MacOs, arch: Arch::X86 },
         NOW,
         &mut |_, _, _, _| {
             requests += 1;
@@ -913,6 +912,7 @@ fn catalog_uses_each_admitted_app_and_platform_row() {
         for (platform, os, arch, format, suffix) in [
             (Platform { os: Os::Linux, arch: Arch::X64 }, "linux", "x86_64", "tar_gz", "linux-x86_64-nightly.tar.gz"),
             (Platform { os: Os::MacOs, arch: Arch::Arm64 }, "macos", "aarch64", "portable_zip", "macos-aarch64-nightly.zip"),
+            (Platform { os: Os::MacOs, arch: Arch::X64 }, "macos", "x86_64", "portable_zip", "macos-x86_64-nightly.zip"),
             (Platform { os: Os::Windows, arch: Arch::X64 }, "windows", "x86_64", "portable_zip", "windows-x86_64-nightly.zip"),
         ] {
             let adapter = crate::nightly_profile::admit_new(app, platform).unwrap();
@@ -975,7 +975,7 @@ fn catalog_uses_each_admitted_app_and_platform_row() {
             checked += 1;
         }
     }
-    assert_eq!(checked, 3 * artcraft_launcher_core::hosted_catalog::apps().iter().filter(|app| app.has_separate_nightly_channel()).count());
+    assert_eq!(checked, 4 * artcraft_launcher_core::hosted_catalog::apps().iter().filter(|app| app.has_separate_nightly_channel()).count());
 }
 
 #[test]
