@@ -108,8 +108,42 @@ pub struct Platform {
     pub arch: Arch,
 }
 
+#[cfg(any(test, all(target_os = "macos", target_arch = "x86_64")))]
+const MAX_MACOS_ARCH_PROBES: usize = 3;
+
+#[cfg(any(test, all(target_os = "macos", target_arch = "x86_64")))]
+fn macos_x86_host_arch(stdout: &[u8]) -> Option<Arch> {
+    match stdout.trim_ascii() {
+        b"1" => Some(Arch::Arm64),
+        b"0" | b"" => Some(Arch::X64), // sysctl -i leaves an unknown key empty on Intel.
+        _ => None,
+    }
+}
+
+#[cfg(any(test, all(target_os = "macos", target_arch = "x86_64")))]
+fn probe_macos_x86_host_arch(
+    cached: &std::sync::OnceLock<Arch>,
+    failed_probes: &std::sync::atomic::AtomicUsize,
+    probe: impl FnOnce() -> Option<Arch>,
+) -> Option<Arch> {
+    use std::sync::atomic::Ordering;
+
+    if let Some(&arch) = cached.get() {
+        return Some(arch);
+    }
+    if failed_probes.load(Ordering::Relaxed) >= MAX_MACOS_ARCH_PROBES {
+        return None;
+    }
+    if let Some(detected) = probe() {
+        Some(*cached.get_or_init(|| detected))
+    } else {
+        failed_probes.fetch_add(1, Ordering::Relaxed);
+        None
+    }
+}
+
 impl Platform {
-    /// The native update platform, including Apple silicon when running through Rosetta, or `None` for wasm and unsupported targets.
+    /// The native update platform, including Apple silicon when running through Rosetta, or `None` when the host CPU or platform cannot be identified.
     pub fn current() -> Option<Self> {
         let os = if cfg!(target_os = "windows") {
             Os::Windows
@@ -122,6 +156,7 @@ impl Platform {
         } else {
             return None;
         };
+        #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
         let arch = if cfg!(target_arch = "x86_64") {
             Arch::X64
         } else if cfg!(target_arch = "x86") {
@@ -137,10 +172,11 @@ impl Platform {
         #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
         let arch = {
             static HOST_ARCH: std::sync::OnceLock<Arch> = std::sync::OnceLock::new();
-            *HOST_ARCH.get_or_init(|| match std::process::Command::new("/usr/sbin/sysctl").args(["-in", "sysctl.proc_translated"]).output() {
-                Ok(output) if output.status.success() && output.stdout.trim_ascii() == b"1" => Arch::Arm64,
-                _ => arch,
-            })
+            static FAILED_PROBES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            probe_macos_x86_host_arch(&HOST_ARCH, &FAILED_PROBES, || {
+                let output = std::process::Command::new("/usr/sbin/sysctl").args(["-in", "sysctl.proc_translated"]).output().ok()?;
+                output.status.success().then(|| macos_x86_host_arch(&output.stdout)).flatten()
+            })?
         };
         Some(Self { os, arch })
     }
@@ -313,6 +349,62 @@ mod tests {
         "photocraft-web-0.5.0.zip",
         "SHA256SUMS.txt",
     ];
+
+    #[test]
+    fn macos_x86_probe_distinguishes_intel_translation_and_unknown_output() {
+        assert_eq!(macos_x86_host_arch(b"1\n"), Some(Arch::Arm64));
+        assert_eq!(macos_x86_host_arch(b"0\n"), Some(Arch::X64));
+        assert_eq!(macos_x86_host_arch(b""), Some(Arch::X64));
+        assert_eq!(macos_x86_host_arch(b"unavailable"), None);
+    }
+
+    #[test]
+    fn macos_x86_probe_bounds_failed_retries_and_caches_success() {
+        use std::sync::OnceLock;
+        use std::sync::atomic::AtomicUsize;
+
+        // Stops spawning the probe after MAX_MACOS_ARCH_PROBES consecutive failures.
+        let cached = OnceLock::new();
+        let failed = AtomicUsize::new(0);
+        let mut calls = 0;
+        for _ in 0..6 {
+            assert_eq!(
+                probe_macos_x86_host_arch(&cached, &failed, || {
+                    calls += 1;
+                    None
+                }),
+                None
+            );
+        }
+        assert_eq!(calls, MAX_MACOS_ARCH_PROBES);
+
+        // Recovers from transient failures within the budget and caches the answer.
+        let cached = OnceLock::new();
+        let failed = AtomicUsize::new(0);
+        let mut calls = 0;
+        assert_eq!(
+            probe_macos_x86_host_arch(&cached, &failed, || {
+                calls += 1;
+                None
+            }),
+            None
+        );
+        assert_eq!(
+            probe_macos_x86_host_arch(&cached, &failed, || {
+                calls += 1;
+                Some(Arch::Arm64)
+            }),
+            Some(Arch::Arm64)
+        );
+        assert_eq!(
+            probe_macos_x86_host_arch(&cached, &failed, || {
+                calls += 1;
+                Some(Arch::X64)
+            }),
+            Some(Arch::Arm64)
+        );
+        assert_eq!(calls, 2);
+    }
 
     #[test]
     fn macos_prefers_native_builds_over_universal_and_keeps_fallback() {
