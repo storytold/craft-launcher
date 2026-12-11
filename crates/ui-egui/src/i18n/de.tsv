@@ -967,3 +967,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio für Vinyl, Schablonen u
 	Themes	Themes
 	Show	Show
 	Hide	Hide
+
+# Screen-reader names of the title bar and the status bar on macOS (English fallback; translations are maintained in craft-i18n).
+	Title bar	Title bar
+	Status bar	Status bar

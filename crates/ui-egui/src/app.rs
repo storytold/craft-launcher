@@ -31,10 +31,24 @@ pub enum TitleBar {
 }
 
 /// What only the shell can do. Every method has a do-nothing default (the web build).
+/// Where macOS's traffic lights are over the title bar, in points.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MacLights {
+    /// From the window's top to the lights' middle line.
+    pub centre_from_top: f32,
+    /// The room they take at the leading edge, with the gap after them.
+    pub leading: f32,
+}
+
 pub trait Host {
     /// Who draws the title bar.
     fn title_bar(&self) -> TitleBar {
         TitleBar::Native
+    }
+    /// macOS: where the traffic lights are over the title bar, measured; `None` before the window can be measured,
+    /// in full screen and elsewhere.
+    fn mac_lights(&mut self) -> Option<MacLights> {
+        None
     }
     /// Shows a system notification.
     fn notify(&mut self, _title: &str, _body: &str) {}
@@ -327,6 +341,11 @@ pub struct LauncherUi {
     pub(crate) pictures: std::collections::HashMap<(String, String), crate::details::Picture>,
     started: bool,
     applied_theme: Option<theme::ThemeChoice>,
+    /// macOS: the title bar's and the status bar's own contexts, at a fixed scale while the rest of the window zooms.
+    #[cfg(not(target_arch = "wasm32"))]
+    bar_panes: Option<(crate::bar_pane::BarPane, crate::bar_pane::BarPane)>,
+    /// macOS: the traffic lights, measured this frame.
+    pub(crate) lights: Option<MacLights>,
     /// The OS asks for fewer animations: what the host last said, and the context's time to ask
     /// it again at.
     pub(crate) reduce_motion: bool,
@@ -497,6 +516,9 @@ impl LauncherUi {
             pictures: std::collections::HashMap::new(),
             started: false,
             applied_theme: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            bar_panes: None,
+            lights: None,
             reduce_motion: false,
             motion_recheck: 0.0,
             applied_motion: None,
@@ -620,6 +642,10 @@ impl LauncherUi {
         self.fonts_ready = false;
         self.custom_icons_loaded = false;
         self.applied_theme = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.bar_panes = None;
+        }
         self.applied_motion = None;
         self.motion_recheck = 0.0;
         #[cfg(not(target_arch = "wasm32"))]
@@ -1377,26 +1403,72 @@ impl LauncherUi {
         }
 
         // The bars' separator lines are the hairlines under the header and over the footer.
-        let header_has_search = egui::Panel::top("header")
+        let bar = host.title_bar();
+        if bar == TitleBar::MacOs {
+            self.lights = host.mac_lights();
+        }
+        let header_h = self.header_h(bar);
+        // macOS: the title bar and the status bar are drawn by their own contexts at the platform's scale, so the
+        // status text matches the title bar's wordmark; the window's context keeps their places.
+        #[cfg(not(target_arch = "wasm32"))]
+        let panes = (bar == TitleBar::MacOs).then(|| {
+            use craft_window::panes::Place;
+            self.bar_panes.take().unwrap_or_else(|| {
+                (crate::bar_pane::BarPane::new(&ctx, "title bar", Place::Before), crate::bar_pane::BarPane::new(&ctx, "status bar", Place::After))
+            })
+        });
+        #[cfg(target_arch = "wasm32")]
+        let panes: Option<()> = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        let (header_room, footer_room) = match panes {
+            Some(_) => (header_h / ctx.zoom_factor(), crate::views::FOOTER_H / ctx.zoom_factor()),
+            None => (header_h, crate::views::FOOTER_H),
+        };
+        #[cfg(target_arch = "wasm32")]
+        let (header_room, footer_room) = (header_h, crate::views::FOOTER_H);
+        let header = egui::Panel::top("header")
             .frame(egui::Frame::new().fill(tokens.top_bar))
-            .exact_size(crate::views::header_height(&ctx))
+            .exact_size(header_room)
             .resizable(false)
-            .show(ui, |ui| self.header(ui, host.title_bar()))
-            .inner;
+            .show(ui, |ui| panes.is_none() && self.header(ui, bar));
+        let header_has_search = header.inner;
         let footer_padding = if self.nightly.active && ui.available_width() < 360.0 { 8 } else { 20 };
         // The footer (links, and check status while checking) stays at every width. 7a086ee hid it
         // on the wide layout outside Nightly and checks, so it only flashed up during a refresh;
         // Jeremy wants it kept (03/12), a departure from the v1.0 "no bottom bar on Ready" mockups.
-        let footer = (!matches!(self.dialog, Some(Dialog::Settings)))
-            .then(|| {
-                egui::Panel::bottom("footer")
-                    .frame(egui::Frame::new().fill(tokens.bg).inner_margin(egui::Margin::symmetric(footer_padding, 0)))
-                    .exact_size(crate::views::FOOTER_H)
-                    .resizable(false)
-                    .show(ui, |ui| self.footer(ui))
-                    .inner
-            })
-            .flatten();
+        let footer_panel = (!matches!(self.dialog, Some(Dialog::Settings))).then(|| {
+            egui::Panel::bottom("footer")
+                .frame(egui::Frame::new().fill(tokens.bg).inner_margin(egui::Margin::symmetric(footer_padding, 0)))
+                .exact_size(footer_room)
+                .resizable(false)
+                // shortcut: no Check details popup from the macOS status-bar pane (its trigger lives in another context); anchor it in the window if needed there.
+                .show(ui, |ui| if panes.is_none() { self.footer(ui) } else { None })
+        });
+        let footer_rect = footer_panel.as_ref().map(|panel| panel.response.rect);
+        let footer = footer_panel.and_then(|panel| panel.inner);
+        #[cfg(target_arch = "wasm32")]
+        let _ = footer_rect;
+        #[cfg(not(target_arch = "wasm32"))]
+        let header_has_search = if let Some((mut title, mut status)) = panes {
+            let mut header_has_search = false;
+            let look = (self.settings.theme, self.cjk_font);
+            title.show(&ctx, tl!("Title bar"), 1.0, header.response.rect, look, |ui, rect| {
+                ui.painter().rect_filled(rect, 0.0, tokens.top_bar);
+                header_has_search = self.header(ui, bar);
+                ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, ui.visuals().widgets.noninteractive.bg_stroke);
+            });
+            if let Some(footer_rect) = footer_rect {
+                status.show(&ctx, tl!("Status bar"), 1.0, footer_rect, look, |ui, rect| {
+                    ui.painter().rect_filled(rect, 0.0, tokens.bg);
+                    ui.painter().hline(rect.x_range(), rect.top() + 0.5, ui.visuals().widgets.noninteractive.bg_stroke);
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(f32::from(footer_padding), 0.0))), |ui| self.footer(ui));
+                });
+            }
+            self.bar_panes = Some((title, status));
+            header_has_search
+        } else {
+            header_has_search
+        };
         egui::CentralPanel::default().frame(egui::Frame::new().fill(tokens.bg)).show(ui, |ui| {
             let room = ui.available_rect_before_wrap();
             let layout = crate::catalog_layout::CatalogLayout::new(room.width(), self.settings.icon_size);

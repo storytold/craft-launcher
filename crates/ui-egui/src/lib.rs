@@ -19,6 +19,8 @@ macro_rules! tl {
 mod app;
 mod back_to_top;
 mod bar;
+#[cfg(not(target_arch = "wasm32"))]
+mod bar_pane;
 mod bell;
 mod boxes;
 pub mod brand;
@@ -84,7 +86,7 @@ mod versions;
 mod views;
 mod widgets;
 
-pub use app::{Drawn, Host, LauncherUi, Page, TitleBar};
+pub use app::{Drawn, Host, LauncherUi, MacLights, Page, TitleBar};
 pub use i18n::{
     Lang, LangInfo, current, detect_system_lang_in_background, fmt, has, lang_from_tag, message, msg, set_current, set_system_locales, system_lang,
     t, t_id, tn, tr, tr_ctx, tr_id, trn,

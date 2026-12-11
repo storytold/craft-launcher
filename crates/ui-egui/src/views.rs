@@ -173,7 +173,7 @@ pub(crate) fn header_height(_ctx: &egui::Context) -> f32 {
 /// Height of the footer bar.
 pub(crate) const FOOTER_H: f32 = 34.0;
 
-/// Room macOS's traffic lights take at the left of the header.
+/// Room macOS's traffic lights take at the left of the header until they are measured.
 const TRAFFIC_LIGHTS_W: f32 = 72.0;
 /// Minimum inline width needed to keep global search inside the top header bar.
 const MIN_HEADER_SEARCH_W: f32 = 200.0;
@@ -221,12 +221,28 @@ fn header_pages_width(ui: &Ui, choices: &[(Option<Page>, widgets::Cell<'static>)
 }
 
 impl LauncherUi {
+    /// The header's height: on macOS twice the measured lights' distance from the top, so they sit on its middle
+    /// line (a Finder window's 52 pt with the unified toolbar), never less than `HEADER_H`.
+    pub(crate) fn header_h(&self, bar: TitleBar) -> f32 {
+        match self.lights {
+            Some(lights) if bar == TitleBar::MacOs => (2.0 * lights.centre_from_top).max(HEADER_H),
+            _ => HEADER_H,
+        }
+    }
+
+    /// The room the traffic lights take at the left of a macOS header: measured, or `TRAFFIC_LIGHTS_W` until then.
+    fn lights_room(&self) -> f32 {
+        self.lights.map_or(TRAFFIC_LIGHTS_W, |lights| lights.leading)
+    }
+
     /// The header bar; with a custom or macOS title bar it is also the window's title bar.
     /// Returns whether global search fit inline in the header (false means the caller renders
     /// global search in a full-width row below the header).
     pub(crate) fn header(&mut self, ui: &mut Ui, bar: TitleBar) -> bool {
         let t = Tokens::get(ui.ctx());
-        let h = HEADER_H;
+        let h = self.header_h(bar);
+        // In full screen the lights are gone.
+        let lights = if ui.ctx().input(|i| i.viewport().fullscreen == Some(true)) { 0.0 } else { self.lights_room() };
         let width = ui.available_width();
         let wide_desktop = width >= 1200.0;
         let nightly_visible = self.nightly_tab_visible();
@@ -253,7 +269,7 @@ impl LauncherUi {
         let win_gap = if wide_desktop { 16.0 } else { 8.0 };
         let utility_w = if wide_desktop { 36.0 * 2.0 - widgets::JOINED_OVERLAP } else { utility * 2.0 };
         let right_w = right_inset + utility_w + if bar == TitleBar::Custom { widgets::window_buttons_width() + win_gap } else { 0.0 };
-        let mac_w = if bar == TitleBar::MacOs { TRAFFIC_LIGHTS_W } else { 0.0 };
+        let mac_w = if bar == TitleBar::MacOs { lights } else { 0.0 };
         let full_brand_w = if wide_desktop { 258.0 } else { side_pad + logo.x + 16.0 };
         let compact_brand = !wide_desktop && mac_w + full_brand_w + tabs_w + 12.0 + right_w > width;
         let brand_w = if compact_brand { 48.0 } else { full_brand_w };
@@ -264,7 +280,7 @@ impl LauncherUi {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             if bar == TitleBar::MacOs {
-                ui.add_space(TRAFFIC_LIGHTS_W);
+                ui.add_space(lights);
             }
             // The ArtCraft wordmark (or compact mark when narrow) in its own clickable home cell.
             let (cell, _) = ui.allocate_exact_size(vec2(brand_w, h), Sense::hover());
