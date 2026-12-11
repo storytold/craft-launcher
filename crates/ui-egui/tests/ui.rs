@@ -8143,7 +8143,7 @@ fn bell_view_announcement_exits_settings_and_nightly() {
             if state.is_none()
                 && let Some(b) = backend.take()
             {
-                let mut settings = Settings { notify: false, nightly_enabled: true, ..Settings::default() };
+                let mut settings = Settings { notify: false, nightly_enabled: true, language: "en".into(), ..Settings::default() };
                 settings.view = ViewMode::Grid;
                 let mut l = LauncherUi::new(ui.ctx(), Box::new(b), settings);
                 l.preview_notice_pages(BTreeMap::from([("fonts-launch".into(), Page::Fonts)]));
@@ -8158,11 +8158,29 @@ fn bell_view_announcement_exits_settings_and_nightly() {
     );
     h.run_steps(6);
 
-    // Open Nightly, then open Settings on top of it, then open Bell and click View announcement.
+    // Open app details, then open Settings on top of it (which preserves `self.detail`), then open
+    // Bell and click View announcement.
+    h.get_by_label("PhotoCraft details").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("PhotoCraft details").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("App details: PhotoCraft").is_some(), "PhotoCraft details drawer should be open");
+    open_settings_category(&mut h, "General");
+    h.get_by_label("Announcements, 1 unread").click();
+    h.run_steps(4);
+    h.get_by_label("View announcement").click();
+    h.run_steps(4);
+
+    assert!(h.query_by_label("Done").is_none(), "Settings must close when navigating to an announcement page");
+    assert!(h.query_by_label("App details: PhotoCraft").is_none(), "retained app details drawer must close when navigating to an announcement page");
+
+    // Also verify Nightly + Settings -> View announcement exits both.
     h.get_by_label("Nightly").click();
     h.run_steps(4);
     open_settings_category(&mut h, "General");
-    h.get_by_label("Announcements, 1 unread").click();
+    h.get_by_label("Announcements").click();
+    h.run_steps(4);
+    h.get_by_label("All").click();
     h.run_steps(4);
     h.get_by_label("View announcement").click();
     h.run_steps(4);
