@@ -4322,8 +4322,8 @@ mod tests {
     fn two_debs_reach_root_as_one_apt_call() {
         let (ran, results) = two_debs_through_pkexec(0);
         assert_eq!(ran.len(), 1, "{ran:?}");
-        let (command, files) = ran[0].split_at(6);
-        assert_eq!(command, ["apt-get", "-o", "DPkg::Lock::Timeout=60", "install", "-y", "--allow-downgrades"]);
+        let (command, files) = ran[0].split_at(7);
+        assert_eq!(command, ["apt-get", "-o", "DPkg::Lock::Timeout=60", "install", "-y", "--allow-downgrades", "--reinstall"]);
         let mut files = files.to_vec();
         files.sort();
         assert_eq!(files, ["/downloads/a.deb", "/downloads/b.deb"]);
@@ -4380,7 +4380,9 @@ mod tests {
         });
         let calls = ran.into_inner().unwrap();
         assert_eq!(calls.len(), 1, "one call for the whole batch: {calls:?}");
-        let mut files = calls[0].split_at(6).1.to_vec();
+        let (command, files) = calls[0].split_at(7);
+        assert_eq!(command, ["apt-get", "-o", "DPkg::Lock::Timeout=60", "install", "-y", "--allow-downgrades", "--reinstall"]);
+        let mut files = files.to_vec();
         files.sort();
         assert_eq!(files, ["/downloads/a.deb", "/downloads/b.deb"]);
         assert_eq!(results, vec![Ok(()), Ok(())]);
