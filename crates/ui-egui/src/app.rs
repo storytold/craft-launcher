@@ -425,6 +425,29 @@ pub(crate) struct PagePlace {
     pub(crate) header_has_search: bool,
 }
 
+/// PageUp and PageDown scroll the page in `ui`, a page's scroll area, by its visible height. A text field, a dialog
+/// or an open popup keeps the keys, and so does what `covered` says lies over the page.
+fn scroll_by_page_keys(ui: &mut egui::Ui, covered: bool) {
+    let ctx = ui.ctx().clone();
+    if covered || ctx.text_edit_focused() || ctx.memory(|memory| memory.top_modal_layer().is_some()) || egui::Popup::is_any_open(&ctx) {
+        return;
+    }
+    let page = ui.clip_rect().height();
+    let delta = ui.input_mut(|input| {
+        let mut delta = 0.0;
+        if input.consume_key(egui::Modifiers::NONE, egui::Key::PageUp) {
+            delta += page;
+        }
+        if input.consume_key(egui::Modifiers::NONE, egui::Key::PageDown) {
+            delta -= page;
+        }
+        delta
+    });
+    if delta != 0.0 {
+        ui.scroll_with_delta_animation(egui::vec2(0.0, delta), egui::style::ScrollAnimation::none());
+    }
+}
+
 impl LauncherUi {
     /// Builds the UI shell around `backend`: installs the bundled fonts, an available system
     /// CJK face when the effective language needs it, and (on desktop) a loader for the system font
@@ -1541,9 +1564,13 @@ impl LauncherUi {
     ) {
         let PagePlace { room, rail, header_has_search } = place;
         let scroll = crate::back_to_top::scroll(ui.ctx(), key, scroll);
+        // The details drawer, a dialog, the announcements and the search's results lie over the page without being
+        // egui modals or popups egui tracks.
+        let covered = self.detail.is_some() || self.dialog.is_some() || self.bell_open || crate::views::search_results_shown(ui.ctx());
         let toolbar_gone = ui
             .scope_builder(egui::UiBuilder::new().max_rect(room), |ui| {
                 scroll.id_salt(key).auto_shrink(false).show(ui, |ui| {
+                    scroll_by_page_keys(ui, covered);
                     let view_top = ui.clip_rect().top();
                     let column = |left: f32, top: f32| egui::Rect::from_min_size(egui::pos2(left, top), egui::vec2(rail.width(), f32::INFINITY));
                     // The search and the toolbar keep the rail's place in the window: they scroll

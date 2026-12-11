@@ -7870,6 +7870,49 @@ fn back_to_top_shows_once_the_toolbar_has_scrolled_away_and_brings_it_back() {
     assert!(h.query_by_label("Back to top").is_none());
 }
 
+/// PageDown scrolls the Apps page down by what is in sight and PageUp brings it back (#1888), also
+/// while a button has the focus. With the details drawer open over it, the page stays put.
+#[test]
+fn page_down_and_page_up_scroll_the_apps_page() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1180.0, 600.0));
+    h.run_steps(8);
+    let toolbar = h.get_by_label("All apps").rect();
+    h.get_by_label("All apps").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::PageDown);
+    h.run_steps(8);
+    let scrolled = h.get_by_label("All apps").rect();
+    assert!(scrolled.bottom() < toolbar.top(), "PageDown scrolled the toolbar away: {toolbar:?} -> {scrolled:?}");
+    h.key_press(egui::Key::PageUp);
+    h.run_steps(8);
+    assert_eq!(h.get_by_label("All apps").rect(), toolbar, "PageUp brought the page back to its top");
+    h.get_by_label("PhotoCraft details").click();
+    h.run_steps(8);
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft").is_some(), "the details drawer is open");
+    h.key_press(egui::Key::PageDown);
+    h.run_steps(8);
+    assert_eq!(h.get_by_label("All apps").rect(), toolbar, "the page under the details drawer did not scroll");
+}
+
+/// With the focus on a search result, PageDown leaves the Apps page under the results where it was.
+#[test]
+fn page_down_on_a_search_result_leaves_the_page_alone() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1180.0, 600.0));
+    h.run_steps(8);
+    let toolbar = h.get_by_label("All apps").rect();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text("craft");
+    h.run_steps(4);
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(3);
+    h.key_press(egui::Key::PageDown);
+    h.run_steps(8);
+    assert_eq!(h.get_by_label("All apps").rect(), toolbar, "the page under the search's results did not scroll");
+}
+
 /// Settings > Extensions has no feature behind its controls yet, so each one is off and disabled.
 /// The card beside them still leads to the Extensions page.
 #[test]

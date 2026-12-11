@@ -220,6 +220,19 @@ fn header_pages_width(ui: &Ui, choices: &[(Option<Page>, widgets::Cell<'static>)
         .sum()
 }
 
+fn search_field_id() -> egui::Id {
+    egui::Id::unique("apps-search")
+}
+
+fn search_results_shown_id() -> egui::Id {
+    search_field_id().with("results-shown")
+}
+
+/// Whether the search's results showed in the last pass that drew the search.
+pub(crate) fn search_results_shown(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(search_results_shown_id()).unwrap_or(false))
+}
+
 impl LauncherUi {
     /// The header bar; with a custom or macOS title bar it is also the window's title bar.
     /// Returns whether global search fit inline in the header (false means the caller renders
@@ -523,7 +536,7 @@ impl LauncherUi {
 
     pub(crate) fn apps_search(&mut self, ui: &mut Ui, width: f32) {
         // The field moves between header and page body as the window narrows.
-        let field_id = egui::Id::unique("apps-search");
+        let field_id = search_field_id();
         let can_search = self.detail.is_none() && self.dialog.is_none() && !self.nightly.consent_open && !self.bell_open;
         if can_search && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::K)) {
             ui.memory_mut(|m| m.request_focus(field_id));
@@ -573,7 +586,7 @@ impl LauncherUi {
         if !can_search {
             self.search_open = false;
         }
-        let shown_id = field_id.with("results-shown");
+        let shown_id = search_results_shown_id();
         let rows_id = field_id.with("results-rows");
         // Keyboard focus that moves past the field and its results (Tab from the last row) hides the
         // results until focus returns to the field, so they stop handling Enter and the arrow keys.
