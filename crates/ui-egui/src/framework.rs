@@ -35,7 +35,10 @@ fn install_with(ctx: &egui::Context, app_id: &str, shell: ShellInfo, windows: Ar
     let spec = craft_ui::InstallSpec::new(shell, windows).app_id(app_id);
     // `theme::install_fonts` replaces this first stack before anything is drawn.
     let fonts = UiFonts::new(&SCRIPTS).system_fonts(SystemFonts::Off);
-    embed::install(ctx, spec, &fonts).map(drop).map_err(|error| format!("the UI runtime could not be installed: {error}"))
+    embed::install(ctx, spec, &fonts).map_err(|error| format!("the UI runtime could not be installed: {error}"))?;
+    // Moving within the same hover target need not redraw the whole window (#415).
+    craft_ui::runtime::pointer::gate_pointer_moves(ctx);
+    Ok(())
 }
 
 /// Installs the runtime on a desktop window's context, once, before the launcher is attached to it. The launcher draws
