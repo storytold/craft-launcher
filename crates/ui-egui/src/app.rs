@@ -632,9 +632,11 @@ impl LauncherUi {
         self.applied_theme = None;
         self.applied_motion = None;
         self.motion_recheck = 0.0;
+        self.extensions.attach();
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.framework.zoom = None;
+            self.fonts.attach();
         }
         self.toasts.clear();
         // Actions belong to the old context's frame; messages waiting to be shown do not.
@@ -2294,6 +2296,24 @@ mod tests {
         launcher.toast("PhotoCraft updated", false);
         launcher.attach(&ctx);
         assert_eq!(launcher.pending_toasts.len(), 1, "a message from logic is not tied to the old window");
+    }
+
+    #[test]
+    /// Moving to a new window (reopening from tray on Wayland) drops per-context font previews,
+    /// watches, clocks, and extension thumbnail textures so the new context reloads them cleanly.
+    fn attaching_a_window_resets_fonts_and_extensions_context_state() {
+        let (mut launcher, _sent, ctx1) = launcher();
+        launcher.flags.extensions = true;
+        launcher.extensions.seed_context_state_for_test(&ctx1);
+        #[cfg(not(target_arch = "wasm32"))]
+        launcher.fonts.seed_context_state_for_test(&ctx1);
+
+        let ctx2 = egui::Context::default();
+        launcher.attach(&ctx2);
+
+        assert!(!launcher.extensions.has_context_state_for_test(), "extension textures and stage timer must reset for the new context");
+        #[cfg(not(target_arch = "wasm32"))]
+        assert!(!launcher.fonts.has_context_state_for_test(), "font previews, watch, and clock must reset for the new context");
     }
 
     /// A UI driven through the real toolbar → Settings → language picker path, with the test-only

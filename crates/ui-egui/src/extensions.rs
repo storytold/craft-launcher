@@ -115,6 +115,27 @@ impl Extensions {
         self.installed = Some(installed);
     }
 
+    /// Drops textures and timers tied to a destroyed `egui::Context` when moving to a new window.
+    pub(crate) fn attach(&mut self) {
+        self.thumbs.detach_context();
+        self.stage.started = false;
+        self.stage.turned = 0.0;
+        self.stage.held = None;
+        self.stage.attended = false;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn seed_context_state_for_test(&mut self, ctx: &egui::Context) {
+        self.thumbs.seed_context_state_for_test(ctx);
+        self.stage.started = true;
+        self.stage.turned = 42.0;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_context_state_for_test(&self) -> bool {
+        self.thumbs.has_context_state_for_test() || self.stage.started || self.stage.turned > 0.0
+    }
+
     /// Clears the search text and every filter: Reset in the Filters popover and Clear all after
     /// the chips.
     pub(super) fn reset_filters(&mut self) {
