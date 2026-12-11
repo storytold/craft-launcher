@@ -8272,6 +8272,87 @@ fn the_frame_that_chooses_compact_is_drawn_compact() {
     assert!(compact < comfortable, "the control is shorter in the frame of the choice: {compact} against {comfortable}");
 }
 
+/// Clicking "View announcement" for an in-app page from Bell exits Settings and Nightly so the
+/// target page is shown immediately.
+#[test]
+fn bell_view_announcement_exits_settings_and_nightly() {
+    use artcraft_launcher_core::notices::Notice;
+    use artcraft_launcher_ui_egui::Page;
+    use std::collections::BTreeMap;
+
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    let mut evs = events();
+    evs.push(Event::Notices {
+        announcements: vec![Notice {
+            id: "fonts-launch".into(),
+            title: "Fonts Library".into(),
+            body: "Browse and install fonts.".into(),
+            created_at: None,
+            expires: None,
+            link: None,
+        }],
+        alerts: Vec::new(),
+    });
+    let mut backend = Some(Fake {
+        events: evs,
+        sent,
+        manage: true,
+        pictures: Rc::default(),
+        asked: Vec::new(),
+        downloads: Default::default(),
+        clock: Rc::new(Cell::new(NOW)),
+    });
+    let mut h = test_harness_builder(egui::Theme::Dark).with_size(egui::vec2(1280.0, 820.0)).build_ui_state(
+        move |ui, state: &mut Option<LauncherUi>| {
+            if state.is_none()
+                && let Some(b) = backend.take()
+            {
+                let mut settings = Settings { notify: false, nightly_enabled: true, language: "en".into(), ..Settings::default() };
+                settings.view = ViewMode::Grid;
+                let mut l = LauncherUi::new(ui.ctx(), Box::new(b), settings);
+                l.preview_notice_pages(BTreeMap::from([("fonts-launch".into(), Page::Fonts)]));
+                *state = Some(l);
+            }
+            if let Some(l) = state.as_mut() {
+                l.logic(&ui.ctx().clone(), &mut NoHost);
+                l.ui(ui, &mut NoHost);
+            }
+        },
+        None,
+    );
+    h.run_steps(6);
+
+    // Open app details, then open Settings on top of it (which preserves `self.detail`), then open
+    // Bell and click View announcement.
+    h.get_by_label("PhotoCraft details").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("PhotoCraft details").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("App details: PhotoCraft").is_some(), "PhotoCraft details drawer should be open");
+    open_settings_category(&mut h, "General");
+    h.get_by_label("Announcements, 1 unread").click();
+    h.run_steps(4);
+    h.get_by_label("View announcement").click();
+    h.run_steps(4);
+
+    assert!(h.query_by_label("Done").is_none(), "Settings must close when navigating to an announcement page");
+    assert!(h.query_by_label("App details: PhotoCraft").is_none(), "retained app details drawer must close when navigating to an announcement page");
+
+    // Also verify Nightly + Settings -> View announcement exits both.
+    h.get_by_label("Nightly").click();
+    h.run_steps(4);
+    open_settings_category(&mut h, "General");
+    h.get_by_label("Announcements").click();
+    h.run_steps(4);
+    h.get_by_label("All").click();
+    h.run_steps(4);
+    h.get_by_label("View announcement").click();
+    h.run_steps(4);
+
+    assert!(h.query_by_label("Done").is_none(), "Settings must close when navigating to an announcement page");
+    assert!(h.query_by_label("Nightly settings").is_none(), "Nightly must close when navigating to an announcement page");
+}
+
 /// Pressing Escape while a Settings dropdown is open closes only the dropdown; a second Escape
 /// closes Settings.
 #[test]
