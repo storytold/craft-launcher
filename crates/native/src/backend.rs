@@ -1008,7 +1008,7 @@ impl NativeBackend {
             };
             // One signed catalog fetch (document + detached signature) for the entire roster.
             let (catalog, held, retry) = match http.as_ref() {
-                Some(http) if enabled() => nightly_catalog(http, &paths, &shared, &enabled),
+                Some(http) if enabled() => nightly_catalog(http, &paths, &shared, generation, &enabled),
                 _ => (None, false, None),
             };
             {
@@ -1021,7 +1021,7 @@ impl NativeBackend {
                     state.clear_catalog_hold();
                 }
                 if !held && catalog.is_some() {
-                    state.catalog_started();
+                    state.catalog_started(generation);
                 }
             }
             let mut used_catalog = false;
@@ -3419,7 +3419,7 @@ fn fetch_feed_with_catalog(
 /// Nightly uses the pinned signed endpoint only. A failed/bad/stale catalog never proves absence.
 /// Cached bytes are reverified; legacy JSON is not a Nightly source. The second value is set when
 /// the ArtCraft throttle held the request: nothing was asked; the third is its retry deadline.
-fn nightly_catalog(http: &Http, paths: &Paths, shared: &Shared, enabled: &impl Fn() -> bool) -> (Option<Feed>, bool, Option<i64>) {
+fn nightly_catalog(http: &Http, paths: &Paths, shared: &Shared, generation: u64, enabled: &impl Fn() -> bool) -> (Option<Feed>, bool, Option<i64>) {
     // Existing backend fixtures and the opt-in local mirror must stay deterministic.
     if !enabled() || local_mirror().is_some() {
         return (None, false, None);
@@ -3429,7 +3429,7 @@ fn nightly_catalog(http: &Http, paths: &Paths, shared: &Shared, enabled: &impl F
         return (shared.nightly_catalog_fixture.lock().unwrap_or_else(PoisonError::into_inner).clone(), false, None);
     }
     nightly_catalog_fetch(http, paths, &shared.feed_throttle, enabled, |url, max| {
-        shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner).catalog_started();
+        shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner).catalog_started(generation);
         http.get_catalog_feed_bytes(url, max)
     })
 }
