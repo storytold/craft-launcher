@@ -1058,7 +1058,8 @@ pub fn is_running(path: &Path) -> bool {
     } else {
         let Some(p) = path.to_str() else { return false };
         let pattern = pgrep_pattern(p);
-        // pgrep exits 0 when something matches; it never matches itself.
+        // pgrep exits 0 when something matches. It never matches itself, and the pattern
+        // doesn't match the command line that carries it (flatpak-spawn's).
         if in_sandbox() {
             capture("flatpak-spawn", &["--host", "pgrep", "-f", "--", &pattern], Duration::from_secs(5)).is_some()
         } else {
@@ -1078,10 +1079,18 @@ fn windows_system_program(relative: &str) -> Result<PathBuf, String> {
     Ok(root.join(relative))
 }
 
-/// Quote the path's metacharacters for pgrep's extended regular expression.
+/// Quote the path's metacharacters for pgrep's extended regular expression. One character
+/// goes in a bracket class, so the pattern never matches its own text: in the Flatpak sandbox
+/// the host's pgrep also sees `flatpak-spawn`, whose command line carries the pattern.
 fn pgrep_pattern(path: &str) -> String {
-    let mut pattern = String::with_capacity(path.len());
+    let mut pattern = String::with_capacity(path.len() + 2);
+    let mut bracketed = false;
     for c in path.chars() {
+        if !bracketed && !matches!(c, '^' | '[' | ']' | '\\') {
+            pattern.extend(['[', c, ']']);
+            bracketed = true;
+            continue;
+        }
         if matches!(c, '.' | '^' | '$' | '*' | '+' | '?' | '(' | ')' | '[' | ']' | '{' | '}' | '|' | '\\') {
             pattern.push('\\');
         }
@@ -1164,11 +1173,24 @@ mod tests {
             ("Apps [work]/PhotoCraft.app", "Apps [work]/PhotoCraft.app", true),
             ("other/PhotoCraftXapp", "other/PhotoCraft.app", false),
             ("symbols/应用.^$*+?()[]{}|\\.app", "symbols/应用.^$*+?()[]{}|\\.app", true),
+            ("dotless/WordCraft", "dotless/WordCraft", true),
         ] {
             let actual = format!("{root}/{actual}");
             let requested = format!("{root}/{requested}");
             let _probe = RunningProbe::start(&actual);
             assert_eq!(is_running(Path::new(&requested)), expected, "{requested}");
+        }
+    }
+
+    /// In the Flatpak sandbox the pattern sits on `flatpak-spawn`'s own command line while
+    /// the host's pgrep runs, so a process carrying the pattern must not count as the app.
+    #[test]
+    fn a_process_carrying_the_pattern_is_not_the_app() {
+        let root = format!("/tmp/artcraft-launcher-process-{}", std::process::id());
+        for path in ["dotless/WordCraft", "dotted/WordCraft.AppImage"] {
+            let path = format!("{root}/{path}");
+            let _spawner = RunningProbe::start(&pgrep_pattern(&path));
+            assert!(!is_running(Path::new(&path)), "{path}");
         }
     }
 }
