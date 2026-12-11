@@ -215,6 +215,7 @@ figcraft	Interface design and prototyping	ინტერფეისის დ�
 solidcraft	Parametric 3D CAD	პარამეტრული 3D დაპროექტება
 mailcraft	Mail, calendar and contacts	ფოსტა, კალენდარი და კონტაქტები
 notecraft	Notes, notebooks and canvas pages	შენიშვნები, ბლოკნოტები და ტილოს გვერდები
+tarahi	Diagrams for .vsdx files	დიაგრამები .vsdx ფაილებისთვის
 
 # Contextual: month abbreviations for date rendering
 month	Jan	იან
