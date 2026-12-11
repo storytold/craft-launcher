@@ -2026,7 +2026,7 @@ pub(crate) mod linux {
             Ok(old) => {
                 crate::desktop_entry::is_ours(&old)
                     || crate::desktop_entry::exec_program(&old)
-                        .is_some_and(|p| Path::new(&p) == appimage || replaced.iter().any(|r| r == Path::new(&p)))
+                        .is_some_and(|p| same_program_path(Path::new(&p), appimage) || replaced.iter().any(|r| same_program_path(r, Path::new(&p))))
             }
             Err(_) => !desktop.exists(),
         };
@@ -2041,6 +2041,23 @@ pub(crate) mod linux {
         written
     }
 
+    /// Whether `a` and `b` name the same AppImage file, resolving OS-owned symlinked ancestors
+    /// such as Fedora Atomic's `/home -> /var/home` even after the file itself has been removed.
+    fn same_program_path(a: &Path, b: &Path) -> bool {
+        if a == b {
+            return true;
+        }
+        if let (Ok(ca), Ok(cb)) = (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+            return ca == cb;
+        }
+        match (a.parent(), a.file_name(), b.parent(), b.file_name()) {
+            (Some(pa), Some(fa), Some(pb), Some(fb)) if fa == fb => {
+                matches!((std::fs::canonicalize(pa), std::fs::canonicalize(pb)), (Ok(ca), Ok(cb)) if ca == cb)
+            }
+            _ => false,
+        }
+    }
+
     /// Whether the app's menu entry runs `program`. After [`integrate`], an entry that still
     /// runs the copy it was to replace was not written. No entry, or one that runs something
     /// else, is `Ok(false)`; an entry that is there and cannot be read is an error, because
@@ -2053,7 +2070,7 @@ pub(crate) mod linux {
     pub(crate) fn entry_runs_in(data: &Path, app: &CraftApp, program: &Path) -> std::io::Result<bool> {
         let _entry = crate::desktop_entry::writing();
         match std::fs::read_to_string(desktop_path(data, app)) {
-            Ok(text) => Ok(crate::desktop_entry::exec_program(&text).is_some_and(|runs| Path::new(&runs) == program)),
+            Ok(text) => Ok(crate::desktop_entry::exec_program(&text).is_some_and(|runs| same_program_path(Path::new(&runs), program))),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
             Err(e) => Err(e),
         }
@@ -2074,7 +2091,7 @@ pub(crate) mod linux {
         let entry = crate::desktop_entry::writing();
         if let Ok(text) = std::fs::read_to_string(&desktop) {
             let program = crate::desktop_entry::exec_program(&text).map(PathBuf::from);
-            let runs_removed = program.as_deref() == Some(appimage);
+            let runs_removed = program.as_deref().is_some_and(|p| same_program_path(p, appimage));
             let ours_and_dangling = crate::desktop_entry::is_ours(&text) && program.is_none_or(|p| !p.exists());
             if runs_removed || ours_and_dangling {
                 let _ = std::fs::remove_file(&desktop);
@@ -4435,6 +4452,46 @@ mod tests {
         // What an entry that is not text runs is not known: that is not "runs something else".
         std::fs::write(&desktop, b"\xff\xfe\xfd").unwrap();
         assert!(linux::entry_runs_in(&data, app, &program).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn menu_entry_matching_handles_symlinked_home_like_fedora_atomic() {
+        let app = CraftApp::by_id("wordcraft").unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let real_home = root.path().join("var/home/user");
+        let real_apps = real_home.join("Applications");
+        std::fs::create_dir_all(&real_apps).unwrap();
+        let sym_home = root.path().join("home_link");
+        std::os::unix::fs::symlink(&real_home, &sym_home).unwrap();
+
+        let old_via_real = real_apps.join("wordcraft-0.3.0-linux-x86_64.AppImage");
+        let old_via_sym = sym_home.join("Applications/wordcraft-0.3.0-linux-x86_64.AppImage");
+        let new_via_sym = sym_home.join("Applications/wordcraft-0.4.0-linux-x86_64.AppImage");
+        std::fs::write(&old_via_real, b"").unwrap();
+        std::fs::write(&new_via_sym, b"").unwrap();
+
+        let data = root.path().join("share");
+        let desktop = data.join("applications/ai.storyteller.wordcraft.desktop");
+        std::fs::create_dir_all(desktop.parent().unwrap()).unwrap();
+        // Unmarked desktop entry written by AppRun using canonical `/var/home/...` path.
+        let app_run_entry = format!("[Desktop Entry]\nType=Application\nName=WordCraft\nExec=\"{}\" %F\n", old_via_real.display());
+        std::fs::write(&desktop, &app_run_entry).unwrap();
+
+        // `entry_runs_in` recognizes the symlinked path as the same AppImage.
+        assert!(matches!(linux::entry_runs_in(&data, app, &old_via_sym), Ok(true)));
+
+        // Updating replaces the unmarked entry when `replaced` carries the symlinked path.
+        linux::integrate_into(&data, app, &new_via_sym, std::slice::from_ref(&old_via_sym), None);
+        assert!(desktop_entry_is_ours(&desktop), "update must replace AppRun's canonical-path entry");
+        assert!(matches!(linux::entry_runs_in(&data, app, &new_via_sym), Ok(true)));
+
+        // Uninstalling removes the entry even if the AppImage file was already deleted and the
+        // entry held the canonical path while uninstall receives the symlinked path.
+        std::fs::write(&desktop, &app_run_entry).unwrap();
+        std::fs::remove_file(&old_via_real).unwrap();
+        linux::unintegrate_from(&data, app, &old_via_sym, None);
+        assert!(!desktop.exists(), "uninstall must remove unmarked entry whose canonical Exec matches removed symlinked AppImage");
     }
 
     #[cfg(target_os = "linux")]
