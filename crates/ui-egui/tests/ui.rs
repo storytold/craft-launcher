@@ -8310,3 +8310,25 @@ fn escape_in_details_version_menu_closes_only_the_menu() {
     h.run_steps(30);
     assert!(h.query_by_label("Close (Esc)").is_none(), "second Escape closes Details");
 }
+
+/// Clicking "Nightly settings" from the Nightly page opens Settings on Advanced, even when
+/// another Settings category was visited earlier.
+#[test]
+fn nightly_settings_button_opens_advanced_settings_category() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(4);
+    open_settings_category(&mut h, "Appearance");
+    h.get_by_label("Done").click();
+    h.run_steps(4);
+
+    h.state_mut().as_mut().unwrap().settings.nightly_enabled = true;
+    h.run_steps(4);
+    h.get_by_label("Nightly").click();
+    h.run_steps(4);
+    h.get_by_label("Nightly settings").click();
+    h.run_steps(4);
+
+    // Advanced shows the Developer builds (Nightly) section; Appearance does not.
+    h.get_by_label("Turn off Nightly builds");
+}
