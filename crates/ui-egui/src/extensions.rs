@@ -89,7 +89,8 @@ impl Extensions {
         self.kind = "theme".to_owned();
     }
 
-    pub fn search(&self, query: &str) -> Vec<(String, String)> {
+    /// The `limit` best matches for `query` on the loaded catalogue page, as (name, summary).
+    pub fn search(&self, query: &str, limit: usize) -> Vec<(String, String)> {
         let Some(Ok(page)) = &self.page else {
             return Vec::new();
         };
@@ -102,7 +103,7 @@ impl Extensions {
             })
             .collect();
         hits.sort_unstable();
-        hits.into_iter().take(3).map(|(_, name, summary)| (name, summary)).collect()
+        hits.into_iter().take(limit).map(|(_, name, summary)| (name, summary)).collect()
     }
 
     /// A listing's details dialog is open (or asked for, until the page draws it).

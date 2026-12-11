@@ -1731,7 +1731,12 @@ impl LauncherUi {
     /// The ids to show, filtered and sorted. Pinned apps stay first in the user's pin order;
     /// the active sort applies only to the rest, installed or not, in one list (Jeremy, 03/12).
     pub(crate) fn visible_ids(&self) -> Vec<&'static str> {
-        let needle = if self.search_open { String::new() } else { self.search.trim().to_lowercase() };
+        // A query scoped to another section (`fonts: …`) does not filter the app cards.
+        let needle = match crate::search_scope::split(&self.search, &crate::search_scope::Scope::ALL) {
+            _ if self.search_open => String::new(),
+            (None | Some(crate::search_scope::Scope::Apps), query) => query.to_lowercase(),
+            _ => String::new(),
+        };
         let mut list: Vec<(usize, &AppEntry)> = self
             .entries
             .iter()
