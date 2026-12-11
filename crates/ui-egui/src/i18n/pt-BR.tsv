@@ -490,41 +490,41 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Fonts you haven't installed show their previews from this server, and installs try it first. Empty uses the default server.	As fontes que você não instalou mostram a prévia a partir deste servidor, e as instalações tentam usá-lo primeiro. Vazio: o servidor padrão.
 
 # New pre-release UI: explicit English fallback; translations are supplied through craft-i18n.
-	Enable developer builds	Enable developer builds
-	Enable developer builds?	Enable developer builds?
-	Install developer build	Install developer build
-	New builds as the apps evolve. Stable copies stay separate.	New builds as the apps evolve. Stable copies stay separate.
-	No developer build is available yet.	No developer build is available yet.
-	Only this developer build will be removed. Stable copies and user data are kept.	Only this developer build will be removed. Stable copies and user data are kept.
-	Only verified, isolated builds are installable. Turning this off never deletes installed copies or their data.	Only verified, isolated builds are installable. Turning this off never deletes installed copies or their data.
-	Open stable	Open stable
+	Enable developer builds	Ativar builds de desenvolvedor
+	Enable developer builds?	Ativar builds de desenvolvedor?
+	Install developer build	Instalar build de desenvolvedor
+	New builds as the apps evolve. Stable copies stay separate.	Novas builds conforme os aplicativos evoluem. As cópias estáveis ficam separadas.
+	No developer build is available yet.	Nenhuma build de desenvolvedor está disponível ainda.
+	Only this developer build will be removed. Stable copies and user data are kept.	Somente esta build de desenvolvedor será removida. As cópias estáveis e os dados do usuário são mantidos.
+	Only verified, isolated builds are installable. Turning this off never deletes installed copies or their data.	Somente builds verificadas e isoladas podem ser instaladas. Desativar esta opção nunca exclui cópias instaladas nem seus dados.
+	Open stable	Abrir estável
 	Developer Builds	Developer Builds
 	Developer Build	Developer Build
-	Developer builds are off. Installed copies and their data are kept.	Developer builds are off. Installed copies and their data are kept.
-	Developer build installation is unavailable on this platform.	Developer build installation is unavailable on this platform.
-	Show installed copy	Show installed copy
-	Stable	Stable
-	These are developer builds. They will have issues and may lose work.	These are developer builds. They will have issues and may lose work.
-	They install separately with separate settings. Keep backups: files saved by a newer build may not open in stable versions.	They install separately with separate settings. Keep backups: files saved by a newer build may not open in stable versions.
-	Try nightly builds	Try nightly builds
-	Turn off developer builds	Turn off developer builds
-	Uninstall developer build	Uninstall developer build
-	Uninstall developer build?	Uninstall developer build?
-	Uninstall developer build…	Uninstall developer build…
+	Developer builds are off. Installed copies and their data are kept.	As builds de desenvolvedor estão desativadas. As cópias instaladas e seus dados são mantidos.
+	Developer build installation is unavailable on this platform.	A instalação de builds de desenvolvedor não está disponível nesta plataforma.
+	Show installed copy	Mostrar cópia instalada
+	Stable	Estável
+	These are developer builds. They will have issues and may lose work.	Estas são builds de desenvolvedor. Elas terão problemas e podem perder trabalho.
+	They install separately with separate settings. Keep backups: files saved by a newer build may not open in stable versions.	Elas são instaladas separadamente, com configurações próprias. Faça backups: arquivos salvos por uma build mais nova podem não abrir em versões estáveis.
+	Try nightly builds	Experimentar compilações nightly
+	Turn off developer builds	Desativar builds de desenvolvedor
+	Uninstall developer build	Desinstalar build de desenvolvedor
+	Uninstall developer build?	Desinstalar build de desenvolvedor?
+	Uninstall developer build…	Desinstalar build de desenvolvedor…
 
 # Nightly UI clarification (English fallback; translations are maintained in craft-i18n)
-	Developer builds are off.	Developer builds are off.
-	Installed copies and their data are kept. To discover new builds, enable developer builds in Settings.	Installed copies and their data are kept. To discover new builds, enable developer builds in Settings.
-	Installed developer build	Installed developer build
-	Nightly builds use a separate install and settings. Stable updates stay unchanged.	Nightly builds use a separate install and settings. Stable updates stay unchanged.
+	Developer builds are off.	As builds de desenvolvedor estão desativadas.
+	Installed copies and their data are kept. To discover new builds, enable developer builds in Settings.	As cópias instaladas e seus dados são mantidos. Para descobrir novas builds, ative as builds de desenvolvedor nas Configurações.
+	Installed developer build	Build de desenvolvedor instalada
+	Nightly builds use a separate install and settings. Stable updates stay unchanged.	As compilações nightly usam uma instalação e configurações separadas. As atualizações estáveis permanecem inalteradas.
 
 # Availability-only Developer Builds destination. English fallback, except the channel paragraph:
 # its translation predates the rename to Developer Builds and is kept until storytold/craft-i18n updates it.
-	Could not check for developer builds.	Could not check for developer builds.
-	No developer builds are available yet.	No developer builds are available yet.
-	The developer channel is updated automatically every night with the latest code. It may have bugs, performance and stability issues, and unfinished work. Please use the stable channel for important work.	O canal de pré-lançamento é atualizado automaticamente toda noite com o código mais recente. Ele pode ter erros, problemas de desempenho e estabilidade, além de recursos inacabados. Para trabalhos importantes, use o canal estável.
-	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.
-	It may have bugs, performance and stability issues, and unfinished work.	It may have bugs, performance and stability issues, and unfinished work.
+	Could not check for developer builds.	Não foi possível verificar builds de desenvolvedor.
+	No developer builds are available yet.	Ainda não há builds de desenvolvedor disponíveis.
+	The developer channel is updated automatically every night with the latest code. It may have bugs, performance and stability issues, and unfinished work. Please use the stable channel for important work.	O canal de desenvolvedor é atualizado automaticamente toda noite com o código mais recente. Ele pode ter erros, problemas de desempenho e estabilidade, além de recursos inacabados. Para trabalhos importantes, use o canal estável.
+	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.	O canal de desenvolvedor é atualizado automaticamente toda noite com o código mais recente. {warning} Para trabalhos importantes, use o canal estável.
+	It may have bugs, performance and stability issues, and unfinished work.	Ele pode ter erros, problemas de desempenho e estabilidade, além de recursos inacabados.
 
 # Approved consent Copy A: translated paragraphs. The translations predate the rename to Developer Builds
 # and are kept unchanged until storytold/craft-i18n updates their wording.
@@ -539,57 +539,57 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Nightly builds	Compilações nightly
 	Discover nightly builds (Developer Builds page)	Encontrar compilações nightly (página Developer Builds)
 	Separate installs, settings and data. Turning this off keeps installed copies and their data.	Instalações, configurações e dados separados. Desativar mantém as cópias instaladas e seus dados.
-	Developer builds aren't available on this platform yet.	Developer builds aren't available on this platform yet.
+	Developer builds aren't available on this platform yet.	As builds de desenvolvedor ainda não estão disponíveis nesta plataforma.
 	Betas and release candidates can replace your stable installation.	Betas e versões candidatas podem substituir sua instalação estável.
 
 # Nightly status (English fallback; localization is maintained upstream).
-	Previous verified result is stale. Check again before installing.	Previous verified result is stale. Check again before installing.
-	Last verified: {ago}	Last verified: {ago}
-	Last attempt: {ago}	Last attempt: {ago}
-	Retry available in {minutes} min	Retry available in {minutes} min
+	Previous verified result is stale. Check again before installing.	O resultado verificado anterior está desatualizado. Verifique novamente antes de instalar.
+	Last verified: {ago}	Verificado pela última vez: {ago}
+	Last attempt: {ago}	Última tentativa: {ago}
+	Retry available in {minutes} min	Nova tentativa disponível em {minutes} min
 	Announcements	Avisos
 	No announcements	Nenhum aviso
 @plural	Announcements, {n} unread|Announcements, {n} unread	Avisos, {n} não lido|Avisos, {n} não lidos
 # Going back from a copy whose version has no release of its own (English fallback; translations are maintained in craft-i18n).
-	Go back to {version}?	Go back to {version}?
-	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.
-	Go back	Go back
-	{app} {installed} isn't published any more, so if going back to {chosen} fails, the launcher can't put it back and {app} won't be installed. You can then install it again from the launcher.	{app} {installed} isn't published any more, so if going back to {chosen} fails, the launcher can't put it back and {app} won't be installed. You can then install it again from the launcher.
-	Going back to an older version of {app} isn't available for this kind of install yet.	Going back to an older version of {app} isn't available for this kind of install yet.
-@msg	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.
+	Go back to {version}?	Voltar para {version}?
+	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.	{app} {installed} não foi publicado; se voltar para {chosen} falhar, o launcher reinstalará {fallback}. Essa é provavelmente a versão que você tem.
+	Go back	Voltar
+	{app} {installed} isn't published any more, so if going back to {chosen} fails, the launcher can't put it back and {app} won't be installed. You can then install it again from the launcher.	{app} {installed} n?o ? mais publicado; se voltar para {chosen} falhar, o launcher n?o poder? restaurar {app}, que n?o ficar? instalado. Voc? poder? instal?-lo novamente pelo launcher.
+	Going back to an older version of {app} isn't available for this kind of install yet.	Voltar para uma versão mais antiga do {app} ainda não está disponível para este tipo de instalação.
+@msg	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.	A verificação desta Developer Build está aguardando o prazo de nova tentativa do servidor. Atualizar o catálogo não ignora essa espera.
 
 # Developer Builds card and operation feedback
-	Available · {date}	Available · {date}
-	Available: {version}	Available: {version}
-	Build details	Build details
-	Build info is outdated.	Build info is outdated.
-	Check for updates.	Check for updates.
-	Couldn’t check {app} for updates: {reason}	Couldn’t check {app} for updates: {reason}
-	Couldn’t finish installing the {app} developer build: {reason}	Couldn’t finish installing the {app} developer build: {reason}
-	Couldn’t finish uninstalling the {app} developer build: {reason}	Couldn’t finish uninstalling the {app} developer build: {reason}
-	Couldn’t open the {app} developer build: {reason}	Couldn’t open the {app} developer build: {reason}
-	Couldn’t show the {app} developer build: {reason}	Couldn’t show the {app} developer build: {reason}
-	Couldn’t verify the latest build.	Couldn’t verify the latest build.
-	Installed · {date}	Installed · {date}
-	Installed: {version}	Installed: {version}
-	Last seen	Last seen
-	Last seen · {date}	Last seen · {date}
-	Last seen: {version}	Last seen: {version}
-	No verified build information.	No verified build information.
-	Not checked yet.	Not checked yet.
-	This build can’t be installed.	This build can’t be installed.
-	Update available · {date}	Update available · {date}
-	Wait for the next check.	Wait for the next check.
-	{app} developer build: {reason}	{app} developer build: {reason}
-	Check for updates to install.	Check for updates to install.
-	Show in folder	Show in folder
-	Check details	Check details
-	Couldn’t check for developer builds.	Couldn’t check for developer builds.
-	Developer builds need attention.	Developer builds need attention.
-	No developer builds available · checked {ago}	No developer builds available · checked {ago}
-	Some apps couldn’t be checked.	Some apps couldn’t be checked.
-	Some apps still need to be checked.	Some apps still need to be checked.
-	Try checking again.	Try checking again.
+	Available · {date}	Disponível · {date}
+	Available: {version}	Disponível: {version}
+	Build details	Detalhes da build
+	Build info is outdated.	As informações da build estão desatualizadas.
+	Check for updates.	Verifique atualizações.
+	Couldn’t check {app} for updates: {reason}	Não foi possível verificar atualizações de {app}: {reason}
+	Couldn’t finish installing the {app} developer build: {reason}	Não foi possível concluir a instalação da build de desenvolvedor do {app}: {reason}
+	Couldn’t finish uninstalling the {app} developer build: {reason}	Não foi possível concluir a desinstalação da build de desenvolvedor do {app}: {reason}
+	Couldn’t open the {app} developer build: {reason}	Não foi possível abrir a build de desenvolvedor do {app}: {reason}
+	Couldn’t show the {app} developer build: {reason}	Não foi possível mostrar a build de desenvolvedor do {app}: {reason}
+	Couldn’t verify the latest build.	Não foi possível verificar a build mais recente.
+	Installed · {date}	Instalado · {date}
+	Installed: {version}	Instalado: {version}
+	Last seen	Visto pela última vez
+	Last seen · {date}	Visto pela última vez · {date}
+	Last seen: {version}	Visto pela última vez: {version}
+	No verified build information.	Nenhuma informação de build verificada.
+	Not checked yet.	Ainda não verificado.
+	This build can’t be installed.	Esta build não pode ser instalada.
+	Update available · {date}	Atualização disponível · {date}
+	Wait for the next check.	Aguarde a próxima verificação.
+	{app} developer build: {reason}	Build de desenvolvedor do {app}: {reason}
+	Check for updates to install.	Verifique atualizações para instalar.
+	Show in folder	Mostrar na pasta
+	Check details	Ver detalhes
+	Couldn’t check for developer builds.	Não foi possível verificar builds de desenvolvedor.
+	Developer builds need attention.	As builds de desenvolvedor precisam de atenção.
+	No developer builds available · checked {ago}	Nenhuma build de desenvolvedor disponível · verificado {ago}
+	Some apps couldn’t be checked.	Não foi possível verificar alguns aplicativos.
+	Some apps still need to be checked.	Alguns aplicativos ainda precisam ser verificados.
+	Try checking again.	Tente verificar novamente.
 	Nightly only	Somente noturna
 	Available in Developer Builds	Disponível em Developer Builds
 stencilcraft	Vinyl, stencil and laser cut studio	Estúdio de vinil, estêncil e corte a laser
@@ -610,7 +610,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Estúdio de vinil, estêncil e 
 	General	Geral
 	Storage	Armazenamento
 	Overview	Visão geral
-	Gallery	Gallery
+	Gallery	Galeria
 	Manage	Gerenciar
 	Discover	Descobrir
 	View	Visualização
@@ -650,286 +650,286 @@ stencilcraft	Vinyl, stencil and laser cut studio	Estúdio de vinil, estêncil e 
 	All categories	Todas as categorias
 	Close matches for “{query}”	Resultados próximos a “{query}”
 	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Navegar   Enter Abrir   Esc Fechar
-	Works with	Works with
-	Mode	Mode
-	Themes and presets	Themes and presets
-	Show less	Show less
-	View all	View all
+	Works with	Funciona com
+	Mode	Modo
+	Themes and presets	Temas e predefinições
+	Show less	Mostrar menos
+	View all	Ver tudo
 	Update all	Atualizar todos
-	Sort available: {order}	Sort available: {order}
-	No stable release	No stable release
-	Featured	Featured
-	Follow the system or choose a mode.	Follow the system or choose a mode.
-	Launcher color palette.	Launcher color palette.
-	Comfortable gives controls more room.	Comfortable gives controls more room.
-	Scales interface text.	Scales interface text.
-	Sets the app icon size on catalog cards.	Sets the app icon size on catalog cards.
-	{count} styles	{count} styles
-	View details	View details
-	Catalog source	Catalog source
-	App access	App access
-	Reset filters	Reset filters
+	Sort available: {order}	Ordenação disponível: {order}
+	No stable release	Nenhuma versão estável
+	Featured	Destaque
+	Follow the system or choose a mode.	Siga o sistema ou escolha um modo.
+	Launcher color palette.	Paleta de cores do launcher.
+	Comfortable gives controls more room.	Confortável dá mais espaço aos controles.
+	Scales interface text.	Ajusta o tamanho do texto da interface.
+	Sets the app icon size on catalog cards.	Define o tamanho dos ícones dos aplicativos nos cartões do catálogo.
+	{count} styles	{count} estilos
+	View details	Ver detalhes
+	Catalog source	Origem do catálogo
+	App access	Acesso dos aplicativos
+	Reset filters	Redefinir filtros
 	Script	Script
-	Any script	Any script
-	Any language	Any language
-	Source	Source
-	All sources	All sources
-	Catalog order	Catalog order
-	Styles	Styles
-	Category	Category
-	All types	All types
-	{count} extensions	{count} extensions
+	Any script	Qualquer script
+	Any language	Qualquer idioma
+	Source	Origem
+	All sources	Todas as origens
+	Catalog order	Ordem do catálogo
+	Styles	Estilos
+	Category	Categoria
+	All types	Todos os tipos
+	{count} extensions	{count} extensões
 	By {name}	Por {name}
 	Current Version	Versão instalada
-	Available Version	Available Version
-	Search apps, fonts	Search apps, fonts
-	AI connections	AI connections
-	AI provider connections are not configurable in this build yet.	AI provider connections are not configurable in this build yet.
-	Release	Release
-	App size	App size
+	Available Version	Versão disponível
+	Search apps, fonts	Pesquisar aplicativos, fontes
+	AI connections	Conexões de IA
+	AI provider connections are not configurable in this build yet.	As conexões com provedores de IA ainda não são configuráveis nesta versão.
+	Release	Lançamento
+	App size	Tamanho do aplicativo
 	Beta	Beta
-	Support	Support
-	Source code	Source code
-	App website	App website
-	Release history	Release history
-	What's new in {version}	What's new in {version}
-	Released {date} · {channel}	Released {date} · {channel}
-	Installing {version} keeps it pinned.	Installing {version} keeps it pinned.
-	Files saved by a newer version may not open in an older one.	Files saved by a newer version may not open in an older one.
-	Pause	Pause
-	Downloading {name} {version}	Downloading {name} {version}
+	Support	Suporte
+	Source code	Código-fonte
+	App website	Site do aplicativo
+	Release history	Histórico de lançamentos
+	What's new in {version}	Novidades na {version}
+	Released {date} · {channel}	Lançado em {date} · {channel}
+	Installing {version} keeps it pinned.	Instalar a {version} mantém essa versão fixada.
+	Files saved by a newer version may not open in an older one.	Arquivos salvos por uma versão mais nova podem não abrir em uma mais antiga.
+	Pause	Pausar
+	Downloading {name} {version}	Baixando {name} {version}
 	Nightly settings	Configurações das compilações nightly
 	Build {id}	Compilação {id}
-	Custom	Custom
-	Lock card order	Lock card order
-	Unlock card order	Unlock card order
-	Back to top	Back to top
-	Installed with	Installed with
-	Pinned to {version}	Pinned to {version}
-	Location	Location
-	Copy path	Copy path
-	Launch options	Launch options
-	Keep running in the tray	Keep running in the tray
-	When you close the window. Open or quit it from the tray icon.	When you close the window. Open or quit it from the tray icon.
-	Open on the current desktop	Open on the current desktop
-	Shows the window on the desktop you are using.	Shows the window on the desktop you are using.
-	Opens ArtCraft Launcher when you sign in.	Opens ArtCraft Launcher when you sign in.
-	Start with Windows	Start with Windows
-	Start at login	Start at login
-	Only show apps made by the Craft team.	Only show apps made by the Craft team.
-	Open Discord	Open Discord
-	The launcher follows your system language unless you pick one.	The launcher follows your system language unless you pick one.
-	Automatic	Automatic
-	Runtime & folders	Runtime & folders
-	Tray status	Tray status
-	Active	Active
-	On	On
-	Off	Off
-	Install scope	Install scope
-	Per user	Per user
-	All users	All users
-	Program folder	Program folder
-	Config & logs	Config & logs
-	Open config	Open config
-	Open logs	Open logs
-	Couldn't open the folder: {e}	Couldn't open the folder: {e}
-	How often the launcher looks for new versions.	How often the launcher looks for new versions.
-	Install updates automatically	Install updates automatically
-	Downloads and installs app updates in the background.	Downloads and installs app updates in the background.
-	Notify me when an update is ready	Notify me when an update is ready
-	Shows a notification when an installed app has an update.	Shows a notification when an installed app has an update.
-	Ask for permission once	Ask for permission once
-	One prompt covers every app when you update them all.	One prompt covers every app when you update them all.
-	Release channel	Release channel
-	Beta gets features early and can replace your stable installation. Each app can override this.	Beta gets features early and can replace your stable installation. Each app can override this.
-	Default channel	Default channel
-	Check now	Check now
-	Stay on the newest version, or keep one you choose.	Stay on the newest version, or keep one you choose.
-	Version {version} is available	Version {version} is available
-	Up to date · checked {ago}	Up to date · checked {ago}
-	Full release notes	Full release notes
-	Scales text only. Controls and icons stay the same size.	Scales text only. Controls and icons stay the same size.
-	Sets app icon size on cards in Apps and Nightly.	Sets app icon size on cards in Apps and Nightly.
-	ArtCraft apps only · Community apps keep their own icons	ArtCraft apps only · Community apps keep their own icons
-	Custom icon	Custom icon
-	Default icon	Default icon
-	Change	Change
-	Reset	Reset
-	Live preview	Live preview
-	Mode, Density, Text size and Icon size change this preview as you choose them. Text size scales text only; Icon size scales app icons.	Mode, Density, Text size and Icon size change this preview as you choose them. Text size scales text only; Icon size scales app icons.
-	Update app shortcuts	Update app shortcuts
-	Also update desktop and Start menu shortcut icons when you set a custom app icon	Also update desktop and Start menu shortcut icons when you set a custom app icon
-	Also update the app's menu icon when you set a custom app icon	Also update the app's menu icon when you set a custom app icon
-	Shortcut updated	Shortcut updated
-	Shortcut is shared by all users	Shortcut is shared by all users
-	No shortcut to update	No shortcut to update
-	Shortcut not updated	Shortcut not updated
-	Measuring…	Measuring…
-	{size} of paused and unfinished downloads. They are removed after 30 days.	{size} of paused and unfinished downloads. They are removed after 30 days.
-	Downloads cache	Downloads cache
-	Clear cache	Clear cache
-	Finish or cancel downloads before clearing the cache	Finish or cancel downloads before clearing the cache
-	Couldn't clear the cache: {e}	Couldn't clear the cache: {e}
-	Storage locations	Storage locations
-	Installed apps	Installed apps
-	Installer cache	Installer cache
-	Downloads cache cleared	Downloads cache cleared
-	Space used by apps	Space used by apps
-	{size} in total	{size} in total
-	{count} installed	{count} installed
-	Disk & folders	Disk & folders
-	Disk	Disk
-	Drive {name}	Drive {name}
-	{size} free	{size} free
-	{used} used of {total}	{used} used of {total}
-	Open apps	Open apps
-	Open cache	Open cache
-	Couldn't move the downloads: {e}	Couldn't move the downloads: {e}
-	Moving downloads…	Moving downloads…
-	Change moves the downloads there, into a folder of the launcher's own.	Change moves the downloads there, into a folder of the launcher's own.
-	Moving…	Moving…
-	Installed for all users. Moving it needs the launcher's signed helper, which is not available yet.	Installed for all users. Moving it needs the launcher's signed helper, which is not available yet.
-	The system's installer keeps this copy, so the launcher can't move it.	The system's installer keeps this copy, so the launcher can't move it.
-	Wait until this app's current job has finished.	Wait until this app's current job has finished.
-	Move {name}	Move {name}
-	Move	Move
-	Open {name}	Open {name}
-	Agent apps	Agent apps
-	MCP config preview	MCP config preview
-	Snippet copied by Copy JSON	Snippet copied by Copy JSON
-	No supported AI app was found on this computer.	No supported AI app was found on this computer.
-	The configuration shows here while the Craft gateway is installed.	The configuration shows here while the Craft gateway is installed.
-	Fonts download from their sources only when you install one. Every Craft app shares this setting.	Fonts download from their sources only when you install one. Every Craft app shares this setting.
-	Fonts you haven't installed show a preview from the font server.	Fonts you haven't installed show a preview from the font server.
-	Off: installing also copies fonts to your system's fonts folder, for all apps. Fonts already installed keep their own setting.	Off: installing also copies fonts to your system's fonts folder, for all apps. Fonts already installed keep their own setting.
-	Keep fonts in Craft apps only	Keep fonts in Craft apps only
-	Couldn't change where new fonts go: {e}	Couldn't change where new fonts go: {e}
-	Empty uses the default server. Installs try it first.	Empty uses the default server. Installs try it first.
-	Default	Default
-	Shared fonts	Shared fonts
-	This computer has no shared font folder.	This computer has no shared font folder.
-	Shared folder	Shared folder
-	Every Craft app reads its fonts from this folder.	Every Craft app reads its fonts from this folder.
-	Open fonts folder	Open fonts folder
-	Font sources	Font sources
-	Built-in index	Built-in index
-	Remove {source}	Remove {source}
-	Not curated	Not curated
-	Changed since added	Changed since added
-	The index at this address isn't the one first downloaded from it. Check the source before installing from it.	The index at this address isn't the one first downloaded from it. Check the source before installing from it.
-	Add a source	Add a source
-	Index address	Index address
-	A source you add isn't reviewed: add only indexes you trust. Every font is still checked against its index before it is used.	A source you add isn't reviewed: add only indexes you trust. Every font is still checked against its index before it is used.
-	Downloading the sources…	Downloading the sources…
-	Update sources	Update sources
-	Allow downloads to update	Allow downloads to update
-	Added. It downloads once downloads are allowed.	Added. It downloads once downloads are allowed.
-	The source couldn't be added: {error}	The source couldn't be added: {error}
-	The source couldn't be removed: {error}	The source couldn't be removed: {error}
-	{families} across {sources}	{families} across {sources}
-	Update extensions automatically	Update extensions automatically
-	Coming later. The launcher does not install or update extensions yet.	Coming later. The launcher does not install or update extensions yet.
-	Extra plugin folder	Extra plugin folder
-	Coming later. The launcher does not load plugins from a folder yet.	Coming later. The launcher does not load plugins from a folder yet.
-	Safety	Safety
-	Extensions from other makers	Extensions from other makers
-	Coming later, once review and signing are in place.	Coming later, once review and signing are in place.
-	The launcher lists extensions from craft.ing. It does not install or track them yet.	The launcher lists extensions from craft.ing. It does not install or track them yet.
-	Network	Network
+	Custom	Personalizado
+	Lock card order	Bloquear ordem dos cartões
+	Unlock card order	Desbloquear ordem dos cartões
+	Back to top	Voltar ao topo
+	Installed with	Instalado via
+	Pinned to {version}	Fixado na {version}
+	Location	Local
+	Copy path	Copiar caminho
+	Launch options	Opções de inicialização
+	Keep running in the tray	Continuar em execução na bandeja
+	When you close the window. Open or quit it from the tray icon.	Ao fechar a janela. Abra ou encerre pelo ícone da bandeja.
+	Open on the current desktop	Abrir na área de trabalho atual
+	Shows the window on the desktop you are using.	Mostra a janela na área de trabalho que você está usando.
+	Opens ArtCraft Launcher when you sign in.	Abre o ArtCraft Launcher quando você inicia sessão.
+	Start with Windows	Iniciar com o Windows
+	Start at login	Iniciar ao fazer login
+	Only show apps made by the Craft team.	Mostrar somente aplicativos feitos pela equipe Craft.
+	Open Discord	Abrir o Discord
+	The launcher follows your system language unless you pick one.	O launcher segue o idioma do sistema, a menos que você escolha um.
+	Automatic	Automático
+	Runtime & folders	Runtime e pastas
+	Tray status	Status da bandeja
+	Active	Ativo
+	On	Ativado
+	Off	Desativado
+	Install scope	Escopo da instalação
+	Per user	Por usuário
+	All users	Todos os usuários
+	Program folder	Pasta do programa
+	Config & logs	Configurações e logs
+	Open config	Abrir configurações
+	Open logs	Abrir logs
+	Couldn't open the folder: {e}	Não foi possível abrir a pasta: {e}
+	How often the launcher looks for new versions.	Com que frequência o launcher procura novas versões.
+	Install updates automatically	Instalar atualizações automaticamente
+	Downloads and installs app updates in the background.	Baixa e instala atualizações dos aplicativos em segundo plano.
+	Notify me when an update is ready	Notificar quando uma atualização estiver pronta
+	Shows a notification when an installed app has an update.	Mostra uma notificação quando um aplicativo instalado tiver uma atualização.
+	Ask for permission once	Pedir permissão uma vez
+	One prompt covers every app when you update them all.	Um único aviso cobre todos os aplicativos quando você atualiza todos.
+	Release channel	Canal de lançamento
+	Beta gets features early and can replace your stable installation. Each app can override this.	O canal Beta recebe recursos mais cedo e pode substituir sua instalação estável. Cada aplicativo pode substituir essa escolha.
+	Default channel	Canal padrão
+	Check now	Verificar agora
+	Stay on the newest version, or keep one you choose.	Fique na versão mais nova ou mantenha uma que você escolher.
+	Version {version} is available	A versão {version} está disponível
+	Up to date · checked {ago}	Atualizado · verificado {ago}
+	Full release notes	Notas de lançamento completas
+	Scales text only. Controls and icons stay the same size.	Ajusta somente o texto. Controles e ícones mantêm o mesmo tamanho.
+	Sets app icon size on cards in Apps and Nightly.	Define o tamanho dos ícones dos aplicativos nos cartões em Aplicativos e Nightly.
+	ArtCraft apps only · Community apps keep their own icons	Somente aplicativos ArtCraft · Aplicativos da comunidade mantêm seus próprios ícones
+	Custom icon	Ícone personalizado
+	Default icon	Ícone padrão
+	Change	Alterar
+	Reset	Redefinir
+	Live preview	Prévia ao vivo
+	Mode, Density, Text size and Icon size change this preview as you choose them. Text size scales text only; Icon size scales app icons.	Modo, Densidade, Tamanho do texto e Tamanho dos ícones alteram esta prévia conforme você os escolhe. O tamanho do texto ajusta somente o texto; o tamanho dos ícones ajusta os ícones dos aplicativos.
+	Update app shortcuts	Atualizar atalhos dos aplicativos
+	Also update desktop and Start menu shortcut icons when you set a custom app icon	Também atualizar os ícones dos atalhos da área de trabalho e do menu Iniciar quando você definir um ícone personalizado
+	Also update the app's menu icon when you set a custom app icon	Também atualizar o ícone de menu do aplicativo quando você definir um ícone personalizado
+	Shortcut updated	Atalho atualizado
+	Shortcut is shared by all users	O atalho é compartilhado por todos os usuários
+	No shortcut to update	Nenhum atalho para atualizar
+	Shortcut not updated	Atalho não atualizado
+	Measuring…	Medindo…
+	{size} of paused and unfinished downloads. They are removed after 30 days.	{size} de downloads pausados e inacabados. Eles são removidos após 30 dias.
+	Downloads cache	Cache de downloads
+	Clear cache	Limpar cache
+	Finish or cancel downloads before clearing the cache	Conclua ou cancele os downloads antes de limpar o cache
+	Couldn't clear the cache: {e}	Não foi possível limpar o cache: {e}
+	Storage locations	Locais de armazenamento
+	Installed apps	Aplicativos instalados
+	Installer cache	Cache do instalador
+	Downloads cache cleared	Cache de downloads limpo
+	Space used by apps	Espaço usado pelos aplicativos
+	{size} in total	{size} no total
+	{count} installed	{count} instalados
+	Disk & folders	Disco e pastas
+	Disk	Disco
+	Drive {name}	Unidade {name}
+	{size} free	{size} livres
+	{used} used of {total}	{used} usados de {total}
+	Open apps	Abrir aplicativos
+	Open cache	Abrir cache
+	Couldn't move the downloads: {e}	Não foi possível mover os downloads: {e}
+	Moving downloads…	Movendo downloads…
+	Change moves the downloads there, into a folder of the launcher's own.	Alterar move os downloads para lá, para uma pasta própria do launcher.
+	Moving…	Movendo…
+	Installed for all users. Moving it needs the launcher's signed helper, which is not available yet.	Instalado para todos os usuários. Movê-lo requer o auxiliar assinado do launcher, que ainda não está disponível.
+	The system's installer keeps this copy, so the launcher can't move it.	O instalador do sistema mantém esta cópia, então o launcher não pode movê-la.
+	Wait until this app's current job has finished.	Aguarde até que a tarefa atual deste aplicativo termine.
+	Move {name}	Mover {name}
+	Move	Mover
+	Open {name}	Abrir {name}
+	Agent apps	Aplicativos de agentes
+	MCP config preview	Prévia da configuração MCP
+	Snippet copied by Copy JSON	Trecho copiado por Copiar JSON
+	No supported AI app was found on this computer.	Nenhum aplicativo de IA compatível foi encontrado neste computador.
+	The configuration shows here while the Craft gateway is installed.	A configuração aparece aqui enquanto o gateway Craft estiver instalado.
+	Fonts download from their sources only when you install one. Every Craft app shares this setting.	As fontes são baixadas das suas origens somente quando você instala uma. Todos os aplicativos Craft compartilham esta configuração.
+	Fonts you haven't installed show a preview from the font server.	As fontes que você ainda não instalou mostram uma prévia do servidor de fontes.
+	Off: installing also copies fonts to your system's fonts folder, for all apps. Fonts already installed keep their own setting.	Desativado: instalar também copia as fontes para a pasta de fontes do sistema, para todos os aplicativos. As fontes já instaladas mantêm sua própria configuração.
+	Keep fonts in Craft apps only	Manter fontes somente nos aplicativos Craft
+	Couldn't change where new fonts go: {e}	Não foi possível alterar onde as novas fontes são salvas: {e}
+	Empty uses the default server. Installs try it first.	Vazio usa o servidor padrão. As instalações tentam usá-lo primeiro.
+	Default	Padrão
+	Shared fonts	Fontes compartilhadas
+	This computer has no shared font folder.	Este computador não tem uma pasta de fontes compartilhada.
+	Shared folder	Pasta compartilhada
+	Every Craft app reads its fonts from this folder.	Todos os aplicativos Craft leem suas fontes desta pasta.
+	Open fonts folder	Abrir pasta de fontes
+	Font sources	Origens das fontes
+	Built-in index	Índice integrado
+	Remove {source}	Remover {source}
+	Not curated	Não curado
+	Changed since added	Alterado desde que foi adicionado
+	The index at this address isn't the one first downloaded from it. Check the source before installing from it.	O índice neste endereço não é o mesmo que foi baixado dele pela primeira vez. Verifique a origem antes de instalar a partir dela.
+	Add a source	Adicionar uma origem
+	Index address	Endereço do índice
+	A source you add isn't reviewed: add only indexes you trust. Every font is still checked against its index before it is used.	Uma origem que você adiciona não é revisada: adicione somente índices em que você confia. Toda fonte ainda é verificada em relação ao seu índice antes de ser usada.
+	Downloading the sources…	Baixando as origens…
+	Update sources	Atualizar origens
+	Allow downloads to update	Permita downloads para atualizar
+	Added. It downloads once downloads are allowed.	Adicionado. Será baixado quando os downloads forem permitidos.
+	The source couldn't be added: {error}	Não foi possível adicionar a origem: {error}
+	The source couldn't be removed: {error}	Não foi possível remover a origem: {error}
+	{families} across {sources}	{families} em {sources}
+	Update extensions automatically	Atualizar extensões automaticamente
+	Coming later. The launcher does not install or update extensions yet.	Em breve. O launcher ainda não instala nem atualiza extensões.
+	Extra plugin folder	Pasta extra de plugins
+	Coming later. The launcher does not load plugins from a folder yet.	Em breve. O launcher ainda não carrega plugins de uma pasta.
+	Safety	Segurança
+	Extensions from other makers	Extensões de outros criadores
+	Coming later, once review and signing are in place.	Em breve, quando a revisão e a assinatura estiverem implementadas.
+	The launcher lists extensions from craft.ing. It does not install or track them yet.	O launcher lista extensões do craft.ing. Ele ainda não as instala nem as acompanha.
+	Network	Rede
 	Proxy	Proxy
-	System	System
-	Uses the proxy environment variables, then the system proxy. Automatic configuration is not supported.	Uses the proxy environment variables, then the system proxy. Automatic configuration is not supported.
-	Reset the launcher	Reset the launcher
-	Reset…	Reset…
-	This cannot be undone.	This cannot be undone.
-	Puts every setting back to its default and clears the download cache. Installed apps and your files stay.	Puts every setting back to its default and clears the download cache. Installed apps and your files stay.
-	Settings were reset.	Settings were reset.
-	Settings were reset. The download cache was not cleared: {e}	Settings were reset. The download cache was not cleared: {e}
-	Diagnostics	Diagnostics
-	Platform	Platform
-	Unknown	Unknown
-	Before you reset, copy the settings file from the config folder.	Before you reset, copy the settings file from the config folder.
-	Copy diagnostics	Copy diagnostics
-	Diagnostics copied.	Diagnostics copied.
-	Coming later. The launcher shows the connections saved for the Craft apps. It cannot add, change or test one yet.	Coming later. The launcher shows the connections saved for the Craft apps. It cannot add, change or test one yet.
-	On this computer	On this computer
+	System	Sistema
+	Uses the proxy environment variables, then the system proxy. Automatic configuration is not supported.	Usa as variáveis de ambiente de proxy e depois o proxy do sistema. A configuração automática não é suportada.
+	Reset the launcher	Redefinir o launcher
+	Reset…	Redefinir…
+	This cannot be undone.	Isto não pode ser desfeito.
+	Puts every setting back to its default and clears the download cache. Installed apps and your files stay.	Restaura todas as configurações para o padrão e limpa o cache de downloads. Os aplicativos instalados e seus arquivos permanecem.
+	Settings were reset.	As configurações foram redefinidas.
+	Settings were reset. The download cache was not cleared: {e}	As configurações foram redefinidas. O cache de downloads não foi limpo: {e}
+	Diagnostics	Diagnóstico
+	Platform	Plataforma
+	Unknown	Desconhecido
+	Before you reset, copy the settings file from the config folder.	Antes de redefinir, copie o arquivo de configurações da pasta de configuração.
+	Copy diagnostics	Copiar diagnóstico
+	Diagnostics copied.	Diagnóstico copiado.
+	Coming later. The launcher shows the connections saved for the Craft apps. It cannot add, change or test one yet.	Em breve. O launcher mostra as conexões salvas para os aplicativos Craft. Ele ainda não pode adicionar, alterar ou testar uma conexão.
+	On this computer	Neste computador
 	Online	Online
-	Key saved	Key saved
-	Manage {name}	Manage {name}
-	No AI connection is saved yet.	No AI connection is saved yet.
-	Add connection	Add connection
-	Which app uses which	Which app uses which
-	No app has chosen a connection of its own.	No app has chosen a connection of its own.
-	Apps without a choice of their own use the default connection.	Apps without a choice of their own use the default connection.
-	Credentials & routing	Credentials & routing
-	Saved keys	Saved keys
-	Local connections	Local connections
-	Feature flag	Feature flag
-	Flag key	Flag key
-	Hidden (off)	Hidden (off)
-	This page shows only while the flag is on.	This page shows only while the flag is on.
-	Test all connections	Test all connections
-	All {count} installed apps. An app you install later is included.	All {count} installed apps. An app you install later is included.
-	{count} of {total} installed apps. New apps stay off until you turn them on.	{count} of {total} installed apps. New apps stay off until you turn them on.
-	Apps agents can use	Apps agents can use
-	Change app access	Change app access
-	Changing this comes later.	Changing this comes later.
-	Choose which Craft apps AI agents can use.	Choose which Craft apps AI agents can use.
-	All installed apps	All installed apps
-	Includes apps you install later.	Includes apps you install later.
-	Only apps I choose	Only apps I choose
-	New apps stay off until you turn them on.	New apps stay off until you turn them on.
-	Search installed apps	Search installed apps
-	No installed Craft app works with agents yet.	No installed Craft app works with agents yet.
-	No app matches the search.	No app matches the search.
-	{count} of {total} apps	{count} of {total} apps
-	MCP connections	MCP connections
-	Allow MCP connections to Craft apps	Allow MCP connections to Craft apps
-	MCP clients	MCP clients
-	Apps MCP clients can use	Apps MCP clients can use
-	Choose which Craft apps MCP clients can use.	Choose which Craft apps MCP clients can use.
-	No installed Craft app works with MCP yet.	No installed Craft app works with MCP yet.
-	While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no MCP client can reach them, and the entries added here are removed.	While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no MCP client can reach them, and the entries added here are removed.
-	Nightly builds are on	Nightly builds are on
-	Nightly builds are off	Nightly builds are off
-	Experimental apps with separate installations, settings and data.	Experimental apps with separate installations, settings and data.
-	Turning this off keeps installed Nightly copies and their data.	Turning this off keeps installed Nightly copies and their data.
-	Turn off Nightly builds	Turn off Nightly builds
-	Enable Nightly builds…	Enable Nightly builds…
-	Nightly apps don't take MCP connections yet.	Nightly apps don't take MCP connections yet.
-	Enable Nightly builds first. Stays off by default even when Nightly builds are enabled.	Enable Nightly builds first. Stays off by default even when Nightly builds are enabled.
-	Allow MCP connections for Nightly apps	Allow MCP connections for Nightly apps
-	Uses the Windows setting unless you set one.	Uses the Windows setting unless you set one.
-	Clears settings and caches. Installed apps and your files stay.	Clears settings and caches. Installed apps and your files stay.
-	Diagnostics & backup	Diagnostics & backup
-	UI engine	UI engine
-	Config file	Config file
-	Before resetting	Before resetting
-	Export a copy of app.ron or grab diagnostics before resetting launcher state.	Export a copy of app.ron or grab diagnostics before resetting launcher state.
-	Export settings…	Export settings…
-	Settings exported.	Settings exported.
-	Couldn't export the settings: {e}	Couldn't export the settings: {e}
-	Enable Nightly builds?	Enable Nightly builds?
-	Experimental builds may crash or lose unsaved work.	Experimental builds may crash or lose unsaved work.
-	Each Nightly installs alongside its Stable app, with separate settings and data.	Each Nightly installs alongside its Stable app, with separate settings and data.
-	Back up important files. Files saved in Nightly may not open in Stable.	Back up important files. Files saved in Nightly may not open in Stable.
-	Enabling discovery does not install any apps.	Enabling discovery does not install any apps.
-	Enable Nightly builds	Enable Nightly builds
-	API & Local Models	API & Local Models
-	A change applies the next time an AI app connects. One that is running keeps the apps it started with.	A change applies the next time an AI app connects. One that is running keeps the apps it started with.
-	Windows removes this app, then installs it again in the folder you pick. That needs a connection.	Windows removes this app, then installs it again in the folder you pick. That needs a connection.
-	Works with app	Works with app
-	Publisher (craft.ing)	Publisher (craft.ing)
-	Official	Official
-	{count} matching on craft.ing	{count} matching on craft.ing
-	List	List
-	Font	Font
-	Styles & source	Styles & source
-	Clear all	Clear all
-	{matched} of {total} fonts	{matched} of {total} fonts
-	Shared AI models	Shared AI models
-	Model files the Craft apps share. Change the folder in an app's AI settings.	Model files the Craft apps share. Change the folder in an app's AI settings.
-	Open models	Open models
+	Key saved	Chave salva
+	Manage {name}	Gerenciar {name}
+	No AI connection is saved yet.	Nenhuma conexão de IA foi salva ainda.
+	Add connection	Adicionar conexão
+	Which app uses which	Qual aplicativo usa qual
+	No app has chosen a connection of its own.	Nenhum aplicativo escolheu uma conexão própria.
+	Apps without a choice of their own use the default connection.	Aplicativos sem uma escolha própria usam a conexão padrão.
+	Credentials & routing	Credenciais e roteamento
+	Saved keys	Chaves salvas
+	Local connections	Conexões locais
+	Feature flag	Sinalizador de recurso
+	Flag key	Chave do sinalizador
+	Hidden (off)	Oculto (desativado)
+	This page shows only while the flag is on.	Esta página aparece somente enquanto o sinalizador estiver ativado.
+	Test all connections	Testar todas as conexões
+	All {count} installed apps. An app you install later is included.	Todos os {count} aplicativos instalados. Um aplicativo instalado depois também é incluído.
+	{count} of {total} installed apps. New apps stay off until you turn them on.	{count} de {total} aplicativos instalados. Novos aplicativos ficam desativados até você ativá-los.
+	Apps agents can use	Aplicativos que os agentes podem usar
+	Change app access	Alterar acesso dos aplicativos
+	Changing this comes later.	A alteração virá depois.
+	Choose which Craft apps AI agents can use.	Escolha quais aplicativos Craft os agentes de IA podem usar.
+	All installed apps	Todos os aplicativos instalados
+	Includes apps you install later.	Inclui aplicativos que você instalar depois.
+	Only apps I choose	Somente os aplicativos que eu escolher
+	New apps stay off until you turn them on.	Novos aplicativos ficam desativados até você ativá-los.
+	Search installed apps	Pesquisar aplicativos instalados
+	No installed Craft app works with agents yet.	Nenhum aplicativo Craft instalado funciona com agentes ainda.
+	No app matches the search.	Nenhum aplicativo corresponde à pesquisa.
+	{count} of {total} apps	{count} de {total} aplicativos
+	MCP connections	Conexões MCP
+	Allow MCP connections to Craft apps	Permitir conexões MCP com aplicativos Craft
+	MCP clients	Clientes MCP
+	Apps MCP clients can use	Aplicativos que os clientes MCP podem usar
+	Choose which Craft apps MCP clients can use.	Escolha quais aplicativos Craft os clientes MCP podem usar.
+	No installed Craft app works with MCP yet.	Nenhum aplicativo Craft instalado funciona com MCP ainda.
+	While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no MCP client can reach them, and the entries added here are removed.	Enquanto isto estiver ativado, aplicativos de IA que usam MCP, como Claude, Cursor ou LM Studio, podem trabalhar com todos os aplicativos Craft instalados por meio de uma única entrada. Enquanto estiver desativado, nenhum cliente MCP poderá alcançá-los, e as entradas adicionadas aqui serão removidas.
+	Nightly builds are on	As compilações nightly estão ativadas
+	Nightly builds are off	As compilações nightly estão desativadas
+	Experimental apps with separate installations, settings and data.	Aplicativos experimentais com instalações, configurações e dados separados.
+	Turning this off keeps installed Nightly copies and their data.	Desativar isto mantém as cópias Nightly instaladas e seus dados.
+	Turn off Nightly builds	Desativar compilações nightly
+	Enable Nightly builds…	Ativar compilações nightly…
+	Nightly apps don't take MCP connections yet.	Aplicativos Nightly ainda não aceitam conexões MCP.
+	Enable Nightly builds first. Stays off by default even when Nightly builds are enabled.	Ative primeiro as compilações nightly. Permanece desativado por padrão mesmo quando as compilações nightly estão ativadas.
+	Allow MCP connections for Nightly apps	Permitir conexões MCP para aplicativos Nightly
+	Uses the Windows setting unless you set one.	Usa a configuração do Windows, a menos que você defina uma.
+	Clears settings and caches. Installed apps and your files stay.	Limpa configurações e caches. Os aplicativos instalados e seus arquivos permanecem.
+	Diagnostics & backup	Diagnóstico e backup
+	UI engine	Mecanismo da interface
+	Config file	Arquivo de configuração
+	Before resetting	Antes de redefinir
+	Export a copy of app.ron or grab diagnostics before resetting launcher state.	Exporte uma cópia do app.ron ou obtenha o diagnóstico antes de redefinir o estado do launcher.
+	Export settings…	Exportar configurações…
+	Settings exported.	Configurações exportadas.
+	Couldn't export the settings: {e}	Não foi possível exportar as configurações: {e}
+	Enable Nightly builds?	Ativar compilações nightly?
+	Experimental builds may crash or lose unsaved work.	Builds experimentais podem travar ou perder trabalho não salvo.
+	Each Nightly installs alongside its Stable app, with separate settings and data.	Cada compilação Nightly é instalada ao lado do seu aplicativo estável, com configurações e dados separados.
+	Back up important files. Files saved in Nightly may not open in Stable.	Faça backup dos arquivos importantes. Arquivos salvos no Nightly podem não abrir na versão estável.
+	Enabling discovery does not install any apps.	Ativar a descoberta não instala nenhum aplicativo.
+	Enable Nightly builds	Ativar compilações nightly
+	API & Local Models	API e modelos locais
+	A change applies the next time an AI app connects. One that is running keeps the apps it started with.	Uma alteração é aplicada na próxima vez que um aplicativo de IA se conectar. Um aplicativo em execução mantém os aplicativos com os quais foi iniciado.
+	Windows removes this app, then installs it again in the folder you pick. That needs a connection.	O Windows remove este aplicativo e o instala novamente na pasta que você escolher. Isso requer uma conexão.
+	Works with app	Funciona com o aplicativo
+	Publisher (craft.ing)	Publicador (craft.ing)
+	Official	Oficial
+	{count} matching on craft.ing	{count} correspondências no craft.ing
+	List	Lista
+	Font	Fonte
+	Styles & source	Estilos e origem
+	Clear all	Limpar tudo
+	{matched} of {total} fonts	{matched} de {total} fontes
+	Shared AI models	Modelos de IA compartilhados
+	Model files the Craft apps share. Change the folder in an app's AI settings.	Arquivos de modelo compartilhados pelos aplicativos Craft. Altere a pasta nas configurações de IA de um aplicativo.
+	Open models	Abrir modelos
 	Browse by type	Browse by type
 	Type	Type
 	Not rated yet	Not rated yet
