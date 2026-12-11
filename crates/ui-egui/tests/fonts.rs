@@ -263,6 +263,8 @@ fn sources_are_added_in_settings() {
     assert!(h.query_all_by_label("Not curated").next().is_some());
     click(&mut h, "Done");
     assert_eq!(font_count(&h), before + 1, "the page lists the new source's family without a restart");
+    assert!(h.query_by_label("Install · Abel · Google Fonts").is_some(), "bundled Abel includes its source");
+    assert!(h.query_by_label("Install · Abel · Example Fonts").is_some(), "added source's Abel has a distinct name");
 }
 
 #[test]
@@ -344,7 +346,7 @@ fn search(h: &mut Harness<'_, Option<LauncherUi>>, text: &str) {
 
 fn install_abel(h: &mut Harness<'_, Option<LauncherUi>>) {
     search(h, "abel");
-    click(h, "Install · Abel");
+    click(h, "Install · Abel · Google Fonts");
 }
 
 /// The tab reads the shared consent every few seconds, so another Craft app can turn downloads
