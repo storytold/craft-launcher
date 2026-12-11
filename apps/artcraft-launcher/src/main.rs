@@ -383,11 +383,81 @@ const WAYLAND_RETRIES_LEFT_ENV: &str = "ARTCRAFT_LAUNCHER_WAYLAND_RETRIES_LEFT";
 /// failed was a hidden start (`relaunch_args`).
 fn relaunch_with_wayland_retries_left(retries_left: u8, hidden: bool) -> bool {
     let Ok(program) = login::program() else { return false };
-    std::process::Command::new(program)
-        .args(relaunch_args(std::env::args_os().skip(1), hidden))
-        .env(WAYLAND_RETRIES_LEFT_ENV, retries_left.to_string())
-        .spawn()
-        .is_ok()
+    let mut cmd = std::process::Command::new(program);
+    cmd.args(relaunch_args(std::env::args_os().skip(1), hidden)).env(WAYLAND_RETRIES_LEFT_ENV, retries_left.to_string());
+    #[cfg(target_os = "linux")]
+    if appimage_is_extracted() {
+        cmd.env("APPIMAGE_EXTRACT_AND_RUN", "1");
+    }
+    cmd.spawn().is_ok()
+}
+
+/// Whether this AppImage process was started in extract-and-run mode (e.g. via
+/// `--appimage-extract-and-run` on a host without FUSE) rather than FUSE-mounted. The
+/// AppImage runtime consumes `--appimage-extract-and-run` without exporting
+/// `APPIMAGE_EXTRACT_AND_RUN`, so a relaunch must set that variable itself to avoid
+/// failing on FUSE.
+#[cfg(target_os = "linux")]
+fn appimage_is_extracted() -> bool {
+    if std::env::var_os("APPIMAGE").is_none() || std::env::var_os("APPIMAGE_EXTRACT_AND_RUN").is_some_and(|v| !v.is_empty()) {
+        return false;
+    }
+    let Some(appdir) = std::env::var_os("APPDIR").filter(|v| !v.is_empty()) else {
+        return false;
+    };
+    let appdir = PathBuf::from(appdir);
+    let appdir = std::fs::canonicalize(&appdir).unwrap_or(appdir);
+    let mountinfo = std::fs::read_to_string("/proc/self/mountinfo").ok();
+    appdir_is_extracted(&appdir, mountinfo.as_deref())
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn appdir_is_extracted(appdir: &Path, mountinfo: Option<&str>) -> bool {
+    if let Some(info) = mountinfo
+        && let Some(fs_type) = mount_fs_type(appdir, info)
+    {
+        return fs_type != "fuse" && !fs_type.starts_with("fuse.");
+    }
+    appdir.file_name().and_then(|n| n.to_str()).is_some_and(|name| name.starts_with("appimage_extracted_"))
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn mount_fs_type<'a>(target: &Path, mountinfo: &'a str) -> Option<&'a str> {
+    let mut best: Option<(usize, &'a str)> = None;
+    for line in mountinfo.lines() {
+        let Some((left, right)) = line.split_once(" - ") else { continue };
+        let Some(mount_point) = left.split_ascii_whitespace().nth(4) else { continue };
+        let Some(fs_type) = right.split_ascii_whitespace().next() else { continue };
+        let mount_path = PathBuf::from(unescape_mountinfo(mount_point));
+        if target.starts_with(&mount_path) {
+            let depth = mount_path.components().count();
+            if best.is_none_or(|(best_depth, _)| depth >= best_depth) {
+                best = Some((depth, fs_type));
+            }
+        }
+    }
+    best.map(|(_, fs_type)| fs_type)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn unescape_mountinfo(field: &str) -> String {
+    let mut out = String::with_capacity(field.len());
+    let mut rest = field;
+    while let Some(pos) = rest.find('\\') {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos + 1..];
+        if after.len() >= 3
+            && let Ok(byte) = u8::from_str_radix(&after[..3], 8)
+        {
+            out.push(byte as char);
+            rest = &after[3..];
+        } else {
+            out.push('\\');
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The arguments a relaunched Wayland retry starts with: this process's own, without
@@ -1940,6 +2010,22 @@ mod tests {
         assert!(!shown.iter().any(|arg| arg == login::HIDDEN_FLAG));
         assert!(shown.iter().any(|arg| arg == "--other"));
         assert_eq!(relaunch_args(args(), true), args());
+    }
+
+    #[test]
+    fn extracted_appimage_is_detected_from_mountinfo_and_fallback_name() {
+        let mountinfo = "\
+25 1 0:23 / / rw - ext4 /dev/sda1 rw
+40 25 0:30 / /tmp rw - tmpfs tmpfs rw
+99 40 0:55 / /tmp/.mount_ArtCra123456 ro - fuse.ArtCraftLauncher.AppImage ArtCraftLauncher.AppImage ro
+";
+        assert!(!appdir_is_extracted(Path::new("/tmp/.mount_ArtCra123456"), Some(mountinfo)));
+        assert!(appdir_is_extracted(Path::new("/tmp/appimage_extracted_abcdef"), Some(mountinfo)));
+        assert!(appdir_is_extracted(Path::new("/tmp/appimage_extracted_abcdef"), None));
+        assert!(!appdir_is_extracted(Path::new("/tmp/.mount_ArtCra123456"), None));
+
+        let spaced = "40 25 0:30 / /tmp/my\\040dir/.mount_ArtCra ro - fuse.appimage appimage ro\n";
+        assert!(!appdir_is_extracted(Path::new("/tmp/my dir/.mount_ArtCra"), Some(spaced)));
     }
 
     /// The fallback is OpenGL wherever it exists, never Vulkan (`wgpu_options` says why).
