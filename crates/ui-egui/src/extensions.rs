@@ -192,7 +192,9 @@ impl Extensions {
             if crate::bar::text_button(ui, "craft.ing ↗").clicked() {
                 widgets::open_external_link(ui.ctx(), MARKETPLACE);
             }
-            if !cfg!(target_arch = "wasm32") {
+            // A tab the launcher does not track shows only its notice (`body`): the catalog's
+            // controls and count would change nothing on it.
+            if !cfg!(target_arch = "wasm32") && !self.untracked() {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     // One click moves to the next view, in the order the Apps page uses.
                     use crate::settings::{IconSize, ViewMode, next_view};
@@ -223,9 +225,7 @@ impl Extensions {
                         .collect();
                     let kinds: Vec<String> = kinds.into_iter().map(str::to_owned).collect();
                     crate::bar::dropdown(ui, "extension-kind", tl!("All types"), tl!("All"), &mut self.kind, kinds.iter().map(String::as_str));
-                    if let Some(Ok(page)) = &self.page
-                        && !self.untracked()
-                    {
+                    if let Some(Ok(page)) = &self.page {
                         let count = if self.tab == Tab::Installed { self.installed.as_ref().map(Vec::len) } else { page.total };
                         if let Some(count) = count {
                             crate::bar::count(ui, &fmt(tl!("{count} extensions"), &[("count", &count.to_string())]));

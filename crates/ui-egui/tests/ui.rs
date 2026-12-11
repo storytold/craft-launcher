@@ -7023,6 +7023,38 @@ fn extension_host_tiles_work_without_an_editorial_feature() {
     h.get_by_label("Layout");
 }
 
+/// A tab the launcher does not track yet (Updates; Installed before anything reports it) shows
+/// only its notice: the catalog's View, Filters and type controls go with the count, as they
+/// would change nothing on it. Back on Discover they return.
+#[test]
+fn untracked_extension_tabs_hide_the_catalog_controls() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1440.0, 900.0));
+    h.run_steps(4);
+    let ctx = h.ctx.clone();
+    let launcher = h.state_mut().as_mut().expect("launcher");
+    launcher.set_feature_flags(artcraft_launcher_core::protocol::FeatureFlags { extensions: true, ..Default::default() });
+    launcher.preview_extensions(
+        serde_json::from_value(serde_json::json!({"items":[{"name":"Proof","summary":"Example","path_slug":"proof",
+            "namespace":{"handle":"example","display_name":"Example"},"compatibility":[{"host":"photocraft"}]}]}))
+        .expect("catalog"),
+        vec![],
+    );
+    launcher.preview_route(&ctx, "/extensions/discover").expect("discovery");
+    h.run_steps(4);
+    let controls = |h: &Harness<'static, Option<LauncherUi>>| {
+        ["View", "Filters", "All types"].into_iter().filter(|label| h.query_by_label(label).is_some()).collect::<Vec<_>>()
+    };
+    assert_eq!(controls(&h).len(), 3, "Discover has the catalog controls: {:?}", controls(&h));
+    h.get_by_label("Updates").click();
+    h.run_steps(4);
+    h.get_by_label("The launcher lists extensions from craft.ing. It does not install or track them yet.");
+    assert!(controls(&h).is_empty(), "an untracked tab has no catalog controls: {:?}", controls(&h));
+    h.get_by_label("Discover").click();
+    h.run_steps(4);
+    assert_eq!(controls(&h).len(), 3, "the controls return on Discover: {:?}", controls(&h));
+}
+
 #[test]
 fn feature_flags_default_off_hide_their_pages_on_stable() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
