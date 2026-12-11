@@ -69,4 +69,4 @@ nothing reaches Flatpak users while the release is a draft. Publish in the GitHu
 as yourself: a release published with the workflow's `GITHUB_TOKEN` fires no `release` event. If
 the job fails, rerun it, or run the Release workflow by hand on `release` with `flatpak-oci-tag`
 set to the tag (`v1.2.3`). The staged images expire with the run's artifacts (90 days by default),
-so publish before then or rebuild.
+so publish before then, or push to `release` again to rebuild the draft.
