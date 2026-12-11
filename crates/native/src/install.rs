@@ -1880,10 +1880,58 @@ pub(crate) mod linux {
     /// sandbox instead of on the host. `bin` and `share` are swapped in one at a time, so an
     /// update leaves the app's own `home/` beside them untouched.
     pub fn install_tree(app: &CraftApp, file: &Path, paths: &Paths) -> Result<PathBuf, String> {
-        let staged = paths.cache.join(format!("{}.new", app.id));
-        let result = unpack_tree(app, file, &staged, paths);
-        let _ = std::fs::remove_dir_all(&staged);
+        let apps = paths.apps();
+        std::fs::create_dir_all(&apps).map_err(|e| format!("couldn't create {} ({e})", apps.display()))?;
+        let prefix = format!(".{}.new-", app.id);
+        cleanup_stale_staging_dirs(&apps, &prefix);
+        // Stage beside the target tree on the same filesystem so `swap_into_place` never fails
+        // with EXDEV when XDG_CACHE_HOME and XDG_DATA_HOME are on different mounts.
+        let staged = tempfile::Builder::new()
+            .prefix(&prefix)
+            .tempdir_in(&apps)
+            .map_err(|e| format!("couldn't create staging folder in {} ({e})", apps.display()))?;
+        let result = unpack_tree(app, file, staged.path(), paths);
+        let staged_path = staged.keep();
+        if let Err(e) = remove_staging_dir(&staged_path) {
+            log::warn!("couldn't remove staging folder {} ({e})", staged_path.display());
+        }
         result
+    }
+
+    fn cleanup_stale_staging_dirs(apps: &Path, prefix: &str) {
+        let Ok(entries) = std::fs::read_dir(apps) else { return };
+        for entry in entries.flatten() {
+            if !entry.file_name().to_string_lossy().starts_with(prefix) {
+                continue;
+            }
+            let path = entry.path();
+            if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_dir()) {
+                let _ = remove_staging_dir(&path);
+            }
+        }
+    }
+
+    /// Removes a staging directory, restoring owner `rwx` permissions on non-symlink
+    /// subdirectories if an archive left restrictive modes (such as `000`) that block deletion.
+    fn remove_staging_dir(dir: &Path) -> std::io::Result<()> {
+        if std::fs::remove_dir_all(dir).is_ok() {
+            return Ok(());
+        }
+        make_dirs_removable(dir);
+        std::fs::remove_dir_all(dir)
+    }
+
+    fn make_dirs_removable(dir: &Path) {
+        let Ok(meta) = std::fs::symlink_metadata(dir) else { return };
+        if !meta.file_type().is_dir() {
+            return;
+        }
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                make_dirs_removable(&entry.path());
+            }
+        }
     }
 
     fn unpack_tree(app: &CraftApp, file: &Path, staged: &Path, paths: &Paths) -> Result<PathBuf, String> {
@@ -4085,7 +4133,10 @@ mod tests {
         assert_eq!(bin, root.join("bin").join("wordcraft"));
         assert!(bin.is_file(), "the app's binary wasn't unpacked");
         assert!(root.join("share/applications/ai.storyteller.wordcraft.desktop").is_file(), "share/ wasn't unpacked");
-        assert!(!paths.cache.join("wordcraft.new").exists(), "the staging folder was left behind");
+        assert!(
+            !std::fs::read_dir(paths.apps()).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(".wordcraft.new-")),
+            "the staging folder was left behind"
+        );
 
         // The app's own home sits beside the tree, and an update keeps it.
         let home = paths.app_home(app.id);
@@ -4099,6 +4150,71 @@ mod tests {
         assert!(!bin.exists() && !root.join("share").exists());
         assert!(home.join(".config/wordcraft/settings.toml").is_file(), "the app's settings were removed with it");
         assert!(linux::remove_tree(app, &paths).is_err(), "a second removal says there is nothing there");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_tarball_install_stages_inside_apps_dir_rather_than_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut paths = Paths::under(dir.path());
+        // Block `paths.cache` with a regular file: staging in cache would fail, proving staging
+        // happens on the destination filesystem under `paths.apps()`.
+        let blocked_cache = dir.path().join("blocked-cache");
+        std::fs::write(&blocked_cache, b"not a directory").unwrap();
+        paths.cache = blocked_cache;
+
+        let app = CraftApp::by_id("wordcraft").unwrap();
+        let file = dir.path().join("wordcraft-0.3.0-linux-x86_64.tar.gz");
+        tarball(&file, &["wordcraft-0.3.0-linux-x86_64/bin/wordcraft"]);
+
+        let bin = linux::install_tree(app, &file, &paths).unwrap();
+        assert!(bin.is_file());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_tarball_install_cleans_up_restrictive_and_stale_staging_dirs() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::under(dir.path());
+        let app = CraftApp::by_id("wordcraft").unwrap();
+
+        // Simulate a crashed prior install leaving behind a restrictive staging folder.
+        let stale = paths.apps().join(".wordcraft.new-crashed");
+        let stale_locked = stale.join("locked");
+        std::fs::create_dir_all(&stale_locked).unwrap();
+        std::fs::write(stale_locked.join("leftover"), b"x").unwrap();
+        std::fs::set_permissions(&stale_locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+        // Build a tarball with an unused mode-000 directory alongside bin/wordcraft.
+        let file = dir.path().join("wordcraft-0.3.0-linux-x86_64.tar.gz");
+        let gz = flate2::write::GzEncoder::new(std::fs::File::create(&file).unwrap(), flate2::Compression::fast());
+        let mut tar = tar::Builder::new(gz);
+        let mut bin_hdr = tar::Header::new_gnu();
+        bin_hdr.set_size(4);
+        bin_hdr.set_mode(0o755);
+        bin_hdr.set_cksum();
+        tar.append_data(&mut bin_hdr, "wordcraft-0.3.0-linux-x86_64/bin/wordcraft", &b"bin\n"[..]).unwrap();
+        let mut file_hdr = tar::Header::new_gnu();
+        file_hdr.set_size(2);
+        file_hdr.set_mode(0o644);
+        file_hdr.set_cksum();
+        tar.append_data(&mut file_hdr, "wordcraft-0.3.0-linux-x86_64/unused/item", &b"ok"[..]).unwrap();
+        let mut dir_hdr = tar::Header::new_gnu();
+        dir_hdr.set_entry_type(tar::EntryType::Directory);
+        dir_hdr.set_size(0);
+        dir_hdr.set_mode(0o000);
+        dir_hdr.set_cksum();
+        tar.append_data(&mut dir_hdr, "wordcraft-0.3.0-linux-x86_64/unused", std::io::empty()).unwrap();
+        tar.into_inner().unwrap().finish().unwrap();
+
+        let bin = linux::install_tree(app, &file, &paths).unwrap();
+        assert!(bin.is_file());
+        assert!(
+            !std::fs::read_dir(paths.apps()).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(".wordcraft.new-")),
+            "no staging folders should remain after install"
+        );
     }
 
     #[cfg(target_os = "linux")]
