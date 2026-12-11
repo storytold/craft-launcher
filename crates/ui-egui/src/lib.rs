@@ -48,6 +48,7 @@ pub use fonts::font_store_folder;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod framework;
 pub mod i18n;
+mod icon_pack_window;
 pub mod icons;
 mod install_target;
 mod local_time;
@@ -70,6 +71,7 @@ mod settings_extensions;
 #[cfg(not(target_arch = "wasm32"))]
 mod settings_fonts;
 mod settings_general;
+mod settings_icon_packs;
 mod settings_storage;
 mod settings_updates;
 mod sheet;
@@ -89,7 +91,7 @@ pub use i18n::{
     Lang, LangInfo, current, detect_system_lang_in_background, fmt, has, lang_from_tag, message, msg, set_current, set_system_locales, system_lang,
     t, t_id, tn, tr, tr_ctx, tr_id, trn,
 };
-pub use settings::{FontSettings, Settings};
+pub use settings::{FontSettings, IconPackInfo, IconPrefs, IconSource, Settings};
 pub use settings_appearance::ShortcutIcon;
 pub use settings_general::{Runtime, RuntimeFolder};
 pub use settings_storage::{Disk, MoveSupport, Storage, StorageFolder};

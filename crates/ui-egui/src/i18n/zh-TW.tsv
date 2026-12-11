@@ -733,6 +733,9 @@ stencilcraft	Vinyl, stencil and laser cut studio	卡典西德、模板與雷射�
 	ArtCraft apps only · Community apps keep their own icons	ArtCraft apps only · Community apps keep their own icons
 	Custom icon	Custom icon
 	Default icon	Default icon
+	Pack: {name}	Pack: {name}
+	Lock	Lock
+	Locked	Locked
 	Change	Change
 	Reset	Reset
 	Live preview	Live preview
@@ -927,3 +930,20 @@ stencilcraft	Vinyl, stencil and laser cut studio	卡典西德、模板與雷射�
 	Themes	Themes
 	Show	Show
 	Hide	Hide
+	Icon packs	Icon packs
+	New pack	New pack
+	Clear pack	Clear pack
+	Refresh	Refresh
+	No icon packs yet	No icon packs yet
+	Use	Use
+	Edit	Edit
+	Delete	Delete
+	Rename	Rename
+	Create	Create
+	Pick	Pick
+	Edit pack · {name}	Edit pack · {name}
+	Delete {name}?	Delete {name}?
+	Drop a folder, or PNG files named after the apps, here.	Drop a folder, or PNG files named after the apps, here.
+	Has a picture	Has a picture
+	No picture	No picture
+	The pack and its pictures are deleted. Apps that show one of them go back to the default icon.	The pack and its pictures are deleted. Apps that show one of them go back to the default icon.

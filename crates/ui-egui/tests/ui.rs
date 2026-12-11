@@ -8090,3 +8090,659 @@ fn the_frame_that_chooses_compact_is_drawn_compact() {
     let compact = h.get_by_label("Compact").rect().height();
     assert!(compact < comfortable, "the control is shorter in the frame of the choice: {compact} against {comfortable}");
 }
+
+/// A host whose apps all show the picture of the pack "Neon" and which records nothing else.
+struct PackShowing;
+impl Host for PackShowing {
+    fn load_app_icon(
+        &self,
+        _app: &artcraft_launcher_core::CraftApp,
+        prefs: &artcraft_launcher_ui_egui::IconPrefs,
+    ) -> Result<Option<(egui::ColorImage, artcraft_launcher_ui_egui::IconSource)>, String> {
+        Ok(prefs
+            .pack
+            .map(|name| (egui::ColorImage::filled([1, 1], egui::Color32::WHITE), artcraft_launcher_ui_egui::IconSource::Pack(name.to_owned()))))
+    }
+}
+
+fn pack_showing_harness() -> Harness<'static, Option<LauncherUi>> {
+    artcraft_launcher_ui_egui::i18n::set_test_lang(artcraft_launcher_ui_egui::i18n::Lang::EN);
+    let mut backend: Option<Box<dyn Backend>> = Some(Box::new(Fake {
+        downloads: Default::default(),
+        events: vec![Event::Detected { app: "photocraft".into(), installed: None }],
+        sent: Rc::default(),
+        manage: true,
+        pictures: Rc::default(),
+        asked: vec![],
+        clock: Rc::new(Cell::new(NOW)),
+    }));
+    let mut host = PackShowing;
+    let mut h = test_harness_builder(egui::Theme::Dark).with_size(egui::vec2(1280.0, 820.0)).build_ui_state(
+        move |ui, state: &mut Option<LauncherUi>| {
+            if let Some(backend) = backend.take() {
+                let settings = Settings { notify: false, active_icon_pack: Some("Neon".into()), ..Default::default() };
+                *state = Some(LauncherUi::new(ui.ctx(), backend, settings));
+            }
+            if let Some(launcher) = state {
+                launcher.logic(ui.ctx(), &mut host);
+                launcher.ui(ui, &mut host);
+            }
+        },
+        None,
+    );
+    h.run_steps(8);
+    open_settings_category(&mut h, "Appearance");
+    h
+}
+
+/// The lock control is named for its app, so the rows are not the same button to a screen reader.
+#[test]
+fn lock_toggle_has_an_accessible_name_with_app() {
+    let h = pack_showing_harness();
+    assert!(h.query_by_label("Lock · PhotoCraft").is_some());
+    assert!(h.get_all_by_label("Pack: Neon").next().is_some(), "the row says which pack its picture is from");
+}
+
+/// A lock pins the app to the pack it shows, the state is in the text, and an unlock lets it go.
+#[test]
+fn lock_pins_app_to_the_pack_it_shows() {
+    let mut h = pack_showing_harness();
+    h.get_by_label("Lock · PhotoCraft").click();
+    h.run_steps(4);
+    let pinned = h.state().as_ref().unwrap().settings.locked_icons.get("photocraft").cloned();
+    assert_eq!(pinned, Some(Some("Neon".to_owned())));
+    assert!(h.query_by_label("Locked · PhotoCraft").is_some(), "the button says it is locked");
+    assert_eq!(
+        h.get_by_label("Locked · PhotoCraft").accesskit_node().toggled(),
+        Some(egui::accesskit::Toggled::True),
+        "assistive technology reads the lock as on"
+    );
+    h.get_by_label("Locked · PhotoCraft").click();
+    h.run_steps(4);
+    assert!(!h.state().as_ref().unwrap().settings.locked_icons.contains_key("photocraft"));
+}
+
+/// What a host that keeps icon packs was asked.
+#[derive(Default)]
+struct PackLog {
+    packs: Vec<artcraft_launcher_ui_egui::IconPackInfo>,
+    picks: Vec<std::path::PathBuf>,
+    created: Vec<(String, Vec<(&'static str, std::path::PathBuf)>)>,
+    deleted: Vec<String>,
+    renamed: Vec<(String, String)>,
+    /// What a dropped folder holds, and the app whose picture the host refuses.
+    scan: Vec<(&'static str, std::path::PathBuf)>,
+    refuse: Option<&'static str>,
+    create_error: Option<String>,
+    /// The apps whose icon the launcher asked for.
+    loads: Vec<&'static str>,
+    /// Packs the folder holds that the listing leaves out (it is cut at a limit), and a lookup that fails.
+    unlisted: Vec<&'static str>,
+    exists_fails: bool,
+    /// Scans that wait for the test to answer them, instead of answering at once.
+    hold_scans: bool,
+    /// A picked picture the host saves as an app's own, and a host that then cannot read it back.
+    picked_image: bool,
+    load_fails: bool,
+    /// The apps whose picture the launcher set in a pack, in order.
+    set_pictures: Vec<String>,
+    pending_scans: Vec<std::sync::mpsc::Sender<Vec<artcraft_launcher_ui_egui::IconPackInfo>>>,
+}
+
+struct PackKeeper(Rc<RefCell<PackLog>>);
+impl Host for PackKeeper {
+    fn load_app_icon(
+        &self,
+        app: &artcraft_launcher_core::CraftApp,
+        _prefs: &artcraft_launcher_ui_egui::IconPrefs,
+    ) -> Result<Option<(egui::ColorImage, artcraft_launcher_ui_egui::IconSource)>, String> {
+        let mut log = self.0.borrow_mut();
+        log.loads.push(app.id);
+        if log.load_fails { Err("cannot be read".into()) } else { Ok(None) }
+    }
+    fn change_app_icon(&mut self, _app: &artcraft_launcher_core::CraftApp) -> Result<Option<egui::ColorImage>, String> {
+        Ok(self.0.borrow().picked_image.then(|| egui::ColorImage::filled([1, 1], egui::Color32::WHITE)))
+    }
+    fn icon_packs_supported(&self) -> bool {
+        true
+    }
+    fn scan_icon_packs(&self) -> std::sync::mpsc::Receiver<Vec<artcraft_launcher_ui_egui::IconPackInfo>> {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let mut log = self.0.borrow_mut();
+        if log.hold_scans {
+            log.pending_scans.push(sender);
+        } else {
+            let _ = sender.send(log.packs.clone());
+        }
+        receiver
+    }
+    fn icon_pack_exists(&self, name: &str) -> Result<bool, String> {
+        let log = self.0.borrow();
+        if log.exists_fails {
+            return Err("the folder cannot be read".into());
+        }
+        Ok(log.packs.iter().any(|pack| pack.name == name) || log.unlisted.contains(&name))
+    }
+    fn create_icon_pack(&mut self, name: &str, pictures: &[(&'static str, std::path::PathBuf)]) -> Result<(), String> {
+        let mut log = self.0.borrow_mut();
+        if let Some(error) = log.create_error.clone() {
+            return Err(error);
+        }
+        log.created.push((name.to_owned(), pictures.to_vec()));
+        Ok(())
+    }
+    fn scan_icon_folder(&self, _folder: &std::path::Path) -> Vec<(&'static str, std::path::PathBuf)> {
+        self.0.borrow().scan.clone()
+    }
+    fn set_pack_picture(&mut self, _pack: &str, app_id: &str, _source: &std::path::Path) -> Result<(), String> {
+        self.0.borrow_mut().set_pictures.push(app_id.to_owned());
+        if self.0.borrow().refuse == Some(app_id) { Err(format!("{app_id} is refused")) } else { Ok(()) }
+    }
+    fn rename_icon_pack(&mut self, from: &str, to: &str) -> Result<(), String> {
+        self.0.borrow_mut().renamed.push((from.to_owned(), to.to_owned()));
+        Ok(())
+    }
+    fn delete_icon_pack(&mut self, name: &str) -> Result<(), String> {
+        self.0.borrow_mut().deleted.push(name.to_owned());
+        Ok(())
+    }
+    fn pick_icon_file(&mut self) -> Option<std::path::PathBuf> {
+        self.0.borrow_mut().picks.pop()
+    }
+}
+
+fn pack_keeper_harness(log: &Rc<RefCell<PackLog>>) -> Harness<'static, Option<LauncherUi>> {
+    artcraft_launcher_ui_egui::i18n::set_test_lang(artcraft_launcher_ui_egui::i18n::Lang::EN);
+    let mut backend: Option<Box<dyn Backend>> = Some(Box::new(Fake {
+        downloads: Default::default(),
+        events: vec![Event::Detected { app: "photocraft".into(), installed: None }],
+        sent: Rc::default(),
+        manage: true,
+        pictures: Rc::default(),
+        asked: vec![],
+        clock: Rc::new(Cell::new(NOW)),
+    }));
+    let mut host = PackKeeper(log.clone());
+    let mut h = test_harness_builder(egui::Theme::Dark).with_size(egui::vec2(1280.0, 820.0)).build_ui_state(
+        move |ui, state: &mut Option<LauncherUi>| {
+            if let Some(backend) = backend.take() {
+                *state = Some(LauncherUi::new(ui.ctx(), backend, Settings { notify: false, ..Default::default() }));
+            }
+            if let Some(launcher) = state {
+                launcher.logic(ui.ctx(), &mut host);
+                launcher.ui(ui, &mut host);
+            }
+        },
+        None,
+    );
+    h.run_steps(8);
+    open_settings_category(&mut h, "Appearance");
+    h
+}
+
+fn neon() -> artcraft_launcher_ui_egui::IconPackInfo {
+    artcraft_launcher_ui_egui::IconPackInfo { name: "Neon".into(), apps: vec!["photocraft"] }
+}
+
+#[test]
+fn the_card_is_hidden_when_the_host_has_no_packs() {
+    let h = pack_showing_harness();
+    assert!(h.query_by_label("Icon packs").is_none() && h.query_by_label("New pack").is_none());
+}
+
+/// A pack put in the folder by hand shows after Refresh, not before, and Refresh asks for every
+/// official app's icon again.
+#[test]
+fn refresh_lists_a_pack_added_behind_the_ui_and_reloads_icons() {
+    let log = Rc::new(RefCell::new(PackLog::default()));
+    let mut h = pack_keeper_harness(&log);
+    let first_load = log.borrow().loads.clone();
+    assert!(!first_load.is_empty(), "the start loads the official apps");
+    log.borrow_mut().packs.push(neon());
+    h.run_steps(4);
+    assert!(h.query_by_label("Edit · Neon").is_none(), "the list is kept until it is asked for again");
+    h.get_by_label("Refresh · Icon packs").scroll_to_me();
+    h.run_steps(10);
+    log.borrow_mut().loads.clear();
+    h.get_by_label("Refresh · Icon packs").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Edit · Neon").is_some(), "Refresh lists the new pack");
+    assert_eq!(log.borrow().loads, first_load, "every official app was reloaded");
+}
+
+/// A pack folder removed by hand while it was in use: Refresh drops the pick, as a delete does.
+#[test]
+fn refresh_drops_the_pick_of_a_pack_removed_behind_the_ui() {
+    let log = Rc::new(RefCell::new(PackLog::default()));
+    log.borrow_mut().packs.push(neon());
+    let mut h = pack_keeper_harness(&log);
+    h.get_by_label("Use · Neon").scroll_to_me();
+    h.run_steps(10);
+    h.get_by_label("Use · Neon").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Clear pack").is_some(), "Neon is picked");
+    log.borrow_mut().packs.clear();
+    h.get_by_label("Refresh · Icon packs").scroll_to_me();
+    h.run_steps(10);
+    h.get_by_label("Refresh · Icon packs").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Clear pack").is_none(), "the pick of a missing pack is dropped");
+}
+
+/// The pack list is read beside the window: Settings draws while a scan runs, and the last list
+/// stays on show until the next scan is done.
+#[test]
+fn the_pack_list_is_scanned_beside_the_window_and_the_old_list_stays_until_the_new_one_is_done() {
+    let log = Rc::new(RefCell::new(PackLog { hold_scans: true, ..Default::default() }));
+    let mut h = pack_keeper_harness(&log);
+    assert!(h.query_by_label("New pack").is_some(), "the page is drawn while the first scan runs");
+    assert!(h.query_by_label("No icon packs yet").is_none(), "nothing says there are no packs before the scan is done");
+    assert_eq!(log.borrow().pending_scans.len(), 1);
+    log.borrow().pending_scans[0].send(vec![neon()]).unwrap();
+    h.run_steps(3);
+    assert!(h.query_by_label("Edit · Neon").is_some(), "the list shows when the scan is done");
+    h.get_by_label("Refresh · Icon packs").scroll_to_me();
+    h.run_steps(10);
+    h.get_by_label("Refresh · Icon packs").click();
+    h.run_steps(4);
+    assert_eq!(log.borrow().pending_scans.len(), 2, "Refresh scans again");
+    assert!(h.query_by_label("Edit · Neon").is_some(), "the old list stays while the new scan runs");
+    log.borrow().pending_scans[1].send(vec![]).unwrap();
+    h.run_steps(3);
+    assert!(h.query_by_label("Edit · Neon").is_none() && h.query_by_label("No icon packs yet").is_some());
+}
+
+/// Refresh drops a pick or a pin only for a pack the host says is gone: not for one that the
+/// listing leaves out, and not when the lookup fails.
+#[test]
+fn refresh_keeps_a_pick_and_pins_the_host_cannot_call_gone() {
+    for exists_fails in [false, true] {
+        let log = Rc::new(RefCell::new(PackLog { unlisted: vec!["Neon"], exists_fails, ..Default::default() }));
+        let mut h = pack_keeper_harness(&log);
+        {
+            let settings = &mut h.state_mut().as_mut().unwrap().settings;
+            settings.active_icon_pack = Some("Neon".into());
+            settings.locked_icons.insert("photocraft".into(), Some("Neon".into()));
+        }
+        h.run_steps(2);
+        h.get_by_label("Refresh · Icon packs").scroll_to_me();
+        h.run_steps(10);
+        h.get_by_label("Refresh · Icon packs").click();
+        h.run_steps(4);
+        let settings = &h.state().as_ref().unwrap().settings;
+        assert_eq!(settings.active_icon_pack.as_deref(), Some("Neon"), "exists_fails: {exists_fails}");
+        assert_eq!(settings.locked_icons.get("photocraft"), Some(&Some("Neon".to_owned())), "exists_fails: {exists_fails}");
+    }
+}
+
+/// A pin to a pack removed by hand is cleared by Refresh, so a new pack of that name is not followed.
+#[test]
+fn refresh_clears_a_pin_to_a_pack_removed_behind_the_ui() {
+    let log = Rc::new(RefCell::new(PackLog { packs: vec![neon()], ..Default::default() }));
+    let mut h = pack_keeper_harness(&log);
+    {
+        let settings = &mut h.state_mut().as_mut().unwrap().settings;
+        settings.locked_icons.insert("photocraft".into(), Some("Mono".into()));
+        settings.locked_icons.insert("other".into(), Some("Neon".into()));
+    }
+    h.run_steps(2);
+    h.get_by_label("Refresh · Icon packs").scroll_to_me();
+    h.run_steps(10);
+    h.get_by_label("Refresh · Icon packs").click();
+    h.run_steps(4);
+    let settings = &h.state().as_ref().unwrap().settings;
+    assert_eq!(settings.locked_icons.get("photocraft"), Some(&None), "the pin to the missing pack is cleared");
+    assert_eq!(settings.locked_icons.get("other"), Some(&Some("Neon".to_owned())), "a pin to a pack that is there stays");
+}
+
+/// The list is asked again each time Settings opens.
+#[test]
+fn opening_settings_again_lists_a_pack_added_meanwhile() {
+    let log = Rc::new(RefCell::new(PackLog::default()));
+    let mut h = pack_keeper_harness(&log);
+    log.borrow_mut().packs.push(neon());
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(h.query_by_label("Edit · Neon").is_none());
+    open_settings_category(&mut h, "Appearance");
+    assert!(h.query_by_label("Edit · Neon").is_some(), "the reopened page lists it");
+}
+
+#[test]
+fn create_is_disabled_without_name_or_picture() {
+    let log = Rc::new(RefCell::new(PackLog::default()));
+    let mut h = pack_keeper_harness(&log);
+    h.get_by_label("New pack").scroll_to_me();
+    h.run_steps(10);
+    h.get_by_label("New pack").click();
+    h.run_steps(4);
+    let name = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Name");
+    assert!(name.accesskit_node().is_focused(), "the window opens with the name field focused");
+    assert!(h.get_by_label("Create").accesskit_node().is_disabled(), "nothing is set yet");
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Name").type_text("Mine");
+    h.run_steps(2);
+    assert!(h.get_by_label("Create").accesskit_node().is_disabled(), "a name alone is not enough");
+    log.borrow_mut().picks.push("a.png".into());
+    h.get_by_label("Pick · PhotoCraft").click();
+    h.run_steps(3);
+    assert!(!h.get_by_label("Create").accesskit_node().is_disabled());
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert!(h.query_by_label("Create").is_none(), "Escape closes the window");
+    assert!(h.query_by_label("New pack").is_some(), "and leaves Settings open behind it");
+}
+
+#[test]
+fn create_calls_the_host_with_the_picked_pictures() {
+    let log = Rc::new(RefCell::new(PackLog::default()));
+    // Not UTF-8 on Unix: it must reach the host as it came from the dialog.
+    #[cfg(unix)]
+    let path: std::path::PathBuf = {
+        use std::os::unix::ffi::OsStrExt;
+        std::ffi::OsStr::from_bytes(b"/tmp/pic\xff.png").into()
+    };
+    #[cfg(not(unix))]
+    let path = std::path::PathBuf::from("pic.png");
+    log.borrow_mut().picks.push(path.clone());
+    let mut h = pack_keeper_harness(&log);
+    h.get_by_label("New pack").scroll_to_me();
+    h.run_steps(10);
+    h.get_by_label("New pack").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Name").type_text("Mine");
+    h.get_by_label("Pick · PhotoCraft").click();
+    h.run_steps(3);
+    h.get_by_label("Create").click();
+    h.run_steps(4);
+    assert_eq!(log.borrow().created, vec![("Mine".to_owned(), vec![("photocraft", path)])]);
+    assert!(h.query_by_label("Create").is_none(), "the window closes on success");
+}
+
+#[test]
+fn a_host_error_keeps_the_window_open_and_shows_the_message() {
+    let log = Rc::new(RefCell::new(PackLog { create_error: Some("A pack with this name exists".into()), ..Default::default() }));
+    log.borrow_mut().picks.push("a.png".into());
+    let mut h = pack_keeper_harness(&log);
+    h.get_by_label("New pack").scroll_to_me();
+    h.run_steps(10);
+    h.get_by_label("New pack").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Name").type_text("Mine");
+    h.get_by_label("Pick · PhotoCraft").click();
+    h.run_steps(3);
+    h.get_by_label("Create").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("A pack with this name exists").is_some());
+    assert!(h.query_by_label("Create").is_some(), "the window stays open");
+}
+
+#[test]
+fn delete_asks_first() {
+    let log = Rc::new(RefCell::new(PackLog { packs: vec![neon()], ..Default::default() }));
+    let mut h = pack_keeper_harness(&log);
+    h.get_by_label("Delete · Neon").scroll_to_me();
+    h.run_steps(10);
+    h.get_by_label("Delete · Neon").click();
+    h.run_steps(4);
+    assert!(log.borrow().deleted.is_empty(), "the click only asks");
+    assert!(h.query_by_label("Delete Neon?").is_some());
+    h.get_by_label("Delete").click();
+    h.run_steps(4);
+    assert_eq!(log.borrow().deleted, ["Neon"]);
+    assert!(h.query_by_label("Delete Neon?").is_none());
+}
+
+#[test]
+fn use_pack_button_name_includes_the_pack() {
+    let log = Rc::new(RefCell::new(PackLog { packs: vec![neon()], ..Default::default() }));
+    let mut h = pack_keeper_harness(&log);
+    assert!(h.query_by_label("Edit · Neon").is_some() && h.query_by_label("Delete · Neon").is_some());
+    h.get_by_label("Use · Neon").scroll_to_me();
+    h.run_steps(10);
+    h.get_by_label("Use · Neon").click();
+    h.run_steps(4);
+    assert_eq!(h.state().as_ref().unwrap().settings.active_icon_pack.as_deref(), Some("Neon"));
+    assert!(h.query_by_label("Active").is_some(), "the mark is text");
+    assert!(h.query_by_label("Clear pack").is_some());
+}
+
+#[test]
+fn renaming_a_pack_moves_the_pick_and_the_locks_with_it() {
+    let log = Rc::new(RefCell::new(PackLog { packs: vec![neon()], ..Default::default() }));
+    let mut h = pack_keeper_harness(&log);
+    {
+        let settings = &mut h.state_mut().as_mut().unwrap().settings;
+        settings.active_icon_pack = Some("Neon".into());
+        settings.locked_icons.insert("photocraft".into(), Some("Neon".into()));
+        settings.locked_icons.insert("other".into(), Some("Elsewhere".into()));
+    }
+    h.get_by_label("Edit · Neon").scroll_to_me();
+    h.run_steps(10);
+    h.get_by_label("Edit · Neon").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Name").type_text("er");
+    h.run_steps(2);
+    h.get_by_label("Rename").click();
+    h.run_steps(4);
+    assert_eq!(log.borrow().renamed, [("Neon".to_owned(), "Neoner".to_owned())]);
+    let settings = &h.state().as_ref().unwrap().settings;
+    assert_eq!(settings.active_icon_pack.as_deref(), Some("Neoner"));
+    assert_eq!(settings.locked_icons.get("photocraft"), Some(&Some("Neoner".to_owned())));
+    assert_eq!(settings.locked_icons.get("other"), Some(&Some("Elsewhere".to_owned())), "a lock on another pack stays");
+}
+
+#[derive(Debug)]
+struct DroppedPath(std::path::PathBuf);
+impl egui::DroppedFile for DroppedPath {
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        Err("not read".into())
+    }
+}
+
+#[test]
+fn a_later_success_keeps_the_error_of_an_earlier_failure() {
+    let mut ids = artcraft_launcher_core::hosted_catalog::apps()
+        .iter()
+        .filter(|app| app.kind == artcraft_launcher_core::catalog::AppKind::Official)
+        .map(|app| app.id);
+    let (bad, good) = (ids.next().unwrap(), ids.next().unwrap());
+    let log = Rc::new(RefCell::new(PackLog { packs: vec![neon()], refuse: Some(bad), ..Default::default() }));
+    log.borrow_mut().scan = vec![(bad, "bad.png".into()), (good, "good.png".into())];
+    let mut h = pack_keeper_harness(&log);
+    h.get_by_label("Edit · Neon").scroll_to_me();
+    h.run_steps(10);
+    h.get_by_label("Edit · Neon").click();
+    h.run_steps(4);
+    h.input_mut().dropped_files.push(std::sync::Arc::new(DroppedPath("folder".into())));
+    h.run_steps(3);
+    assert_eq!(log.borrow().set_pictures, [bad, good], "the picture after the failed one is still set, in order");
+    assert!(h.query_by_label(&format!("{bad} is refused")).is_some(), "the failure stays visible after the next picture succeeded");
+}
+
+fn open_new_pack_window(h: &mut Harness<'static, Option<LauncherUi>>) {
+    h.get_by_label("New pack").scroll_to_me();
+    h.run_steps(10);
+    h.get_by_label("New pack").click();
+    h.run_steps(4);
+}
+
+/// A pack name of the longest legal length never runs under Use, Edit and Delete, at any window width.
+#[test]
+fn a_long_pack_name_stays_clear_of_the_pack_buttons() {
+    let name = "W".repeat(48);
+    let long = artcraft_launcher_ui_egui::IconPackInfo { name: name.clone(), apps: vec!["photocraft"] };
+    for width in [1280.0, 640.0, 480.0, 380.0] {
+        let log = Rc::new(RefCell::new(PackLog { packs: vec![long.clone()], ..Default::default() }));
+        let mut h = pack_keeper_harness(&log);
+        h.set_size(egui::vec2(width, 820.0));
+        h.run_steps(6);
+        let use_button = format!("Use · {name}");
+        h.get_by_label(&use_button).scroll_to_me();
+        h.run_steps(6);
+        let (label, buttons) = (h.get_by_label(&name).rect(), h.get_by_label(&use_button).rect());
+        let beside = label.right() <= buttons.left();
+        let under = label.bottom() <= buttons.top();
+        assert!(beside || under, "{width}: the name {label:?} runs under the buttons {buttons:?}");
+    }
+}
+
+/// A pack made again under the name of the picked pack, with no Refresh between, shows its pictures.
+#[test]
+fn creating_a_pack_under_the_picked_name_reloads_the_icons() {
+    let log = Rc::new(RefCell::new(PackLog::default()));
+    log.borrow_mut().picks.push("a.png".into());
+    let mut h = pack_keeper_harness(&log);
+    h.state_mut().as_mut().unwrap().settings.active_icon_pack = Some("Neon".into());
+    open_new_pack_window(&mut h);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Name").type_text("Neon");
+    h.get_by_label("Pick · PhotoCraft").click();
+    h.run_steps(3);
+    log.borrow_mut().loads.clear();
+    h.get_by_label("Create").click();
+    h.run_steps(4);
+    assert!(log.borrow().loads.contains(&"photocraft"), "the icons are read again");
+}
+
+/// A picture the host saved is shown as the app's own even when it cannot be read back at once.
+#[test]
+fn a_picked_icon_is_the_apps_own_even_if_the_reload_fails() {
+    let log = Rc::new(RefCell::new(PackLog { picked_image: true, load_fails: true, ..Default::default() }));
+    let mut h = pack_keeper_harness(&log);
+    h.get_by_label("Set icon · PhotoCraft").scroll_to_me();
+    h.run_steps(10);
+    h.get_by_label("Set icon · PhotoCraft").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Reset · PhotoCraft").is_some(), "the row offers Reset for the new own icon");
+    assert!(h.query_by_label("Custom icon").is_some(), "and says it is a custom icon, not the default");
+}
+
+/// The pack window is modal: the Settings controls under it leave the accessibility tree, so a
+/// screen reader and Tab reach only the window.
+#[test]
+fn the_pack_window_hides_the_settings_controls_behind_it() {
+    let log = Rc::new(RefCell::new(PackLog { packs: vec![neon()], ..Default::default() }));
+    let mut h = pack_keeper_harness(&log);
+    h.get_by_label("Use · Neon").scroll_to_me();
+    h.run_steps(10);
+    assert!(h.query_by_label("Use · Neon").is_some() && h.query_by_label("Refresh · Icon packs").is_some());
+    h.get_by_label("Edit · Neon").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Rename").is_some(), "the window is open");
+    for behind in ["Use · Neon", "Edit · Neon", "Delete · Neon", "Refresh · Icon packs"] {
+        let hidden = h.query_by_label(behind).is_none_or(|node| node.accesskit_node().is_disabled());
+        assert!(hidden, "{behind} stays reachable behind the pack window");
+    }
+}
+
+/// The same for the Delete prompt.
+#[test]
+fn the_delete_prompt_hides_the_settings_controls_behind_it() {
+    let log = Rc::new(RefCell::new(PackLog { packs: vec![neon()], ..Default::default() }));
+    let mut h = pack_keeper_harness(&log);
+    h.get_by_label("Delete · Neon").scroll_to_me();
+    h.run_steps(10);
+    h.get_by_label("Delete · Neon").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Delete Neon?").is_some(), "the prompt is open");
+    for behind in ["Use · Neon", "Edit · Neon", "Refresh · Icon packs"] {
+        let hidden = h.query_by_label(behind).is_none_or(|node| node.accesskit_node().is_disabled());
+        assert!(hidden, "{behind} stays reachable behind the prompt");
+    }
+}
+
+/// After a failed Create the focus is on the name field, where the person fixes the name.
+#[test]
+fn a_failed_create_puts_the_focus_on_the_name_field() {
+    let log = Rc::new(RefCell::new(PackLog { create_error: Some("A pack with this name exists".into()), ..Default::default() }));
+    log.borrow_mut().picks.push("a.png".into());
+    let mut h = pack_keeper_harness(&log);
+    open_new_pack_window(&mut h);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Name").type_text("Mine");
+    h.get_by_label("Pick · PhotoCraft").click();
+    h.run_steps(3);
+    h.get_by_label("Create").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("A pack with this name exists").is_some());
+    assert!(h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Name").accesskit_node().is_focused());
+}
+
+/// Closing the window or the prompt gives the focus back to the button that opened it.
+#[test]
+fn closing_the_pack_window_returns_the_focus_to_its_button() {
+    let log = Rc::new(RefCell::new(PackLog { packs: vec![neon()], ..Default::default() }));
+    let mut h = pack_keeper_harness(&log);
+    open_new_pack_window(&mut h);
+    h.get_by_label("Cancel").click();
+    h.run_steps(4);
+    assert!(h.get_by_label("New pack").accesskit_node().is_focused(), "Cancel returns to New pack");
+    h.get_by_label("Edit · Neon").click();
+    h.run_steps(4);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(h.get_by_label("Edit · Neon").accesskit_node().is_focused(), "Escape returns to Edit");
+    h.get_by_label("Delete · Neon").click();
+    h.run_steps(4);
+    h.get_by_label("Cancel").click();
+    h.run_steps(4);
+    assert!(h.get_by_label("Delete · Neon").accesskit_node().is_focused(), "Cancel returns to Delete");
+    h.get_by_label("Delete · Neon").click();
+    h.run_steps(4);
+    h.get_by_label("Delete").click();
+    h.run_steps(4);
+    assert!(h.get_by_label("New pack").accesskit_node().is_focused(), "a deleted pack's button is gone, so New pack takes the focus");
+}
+
+/// A refused picture while editing keeps the focus on the button; a failed Create sends it to the
+/// Name field. The error is a polite live region, so a screen reader says it.
+#[test]
+fn a_refused_picture_keeps_the_focus_and_a_failed_create_returns_it_to_the_name() {
+    let log = Rc::new(RefCell::new(PackLog { packs: vec![neon()], refuse: Some("photocraft"), ..Default::default() }));
+    let mut h = pack_keeper_harness(&log);
+    h.get_by_label("Edit · Neon").scroll_to_me();
+    h.run_steps(10);
+    h.get_by_label("Edit · Neon").click();
+    h.run_steps(4);
+    log.borrow_mut().picks.push("a.png".into());
+    h.get_by_label("Pick · PhotoCraft").click();
+    h.run_steps(4);
+    let error = h.get_by_label("photocraft is refused");
+    assert_eq!(error.accesskit_node().live(), egui::accesskit::Live::Polite, "the error is a live region");
+    assert!(!h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Name").accesskit_node().is_focused(), "the focus stays off Name");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    log.borrow_mut().create_error = Some("A pack with this name exists".into());
+    log.borrow_mut().picks.push("a.png".into());
+    open_new_pack_window(&mut h);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Name").type_text("Mine");
+    h.get_by_label("Pick · PhotoCraft").click();
+    h.run_steps(3);
+    h.get_by_label("Create").click();
+    h.run_steps(4);
+    assert!(h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Name").accesskit_node().is_focused(), "a failed Create focuses Name");
+}
+
+/// A long picked path shows its file name only, so the tile's buttons keep their place.
+#[test]
+fn a_long_picked_path_does_not_move_the_tile_buttons() {
+    let log = Rc::new(RefCell::new(PackLog::default()));
+    let mut h = pack_keeper_harness(&log);
+    open_new_pack_window(&mut h);
+    let (pick, remove) = (h.get_by_label("Pick · PhotoCraft").rect(), h.get_by_label("Remove · PhotoCraft").rect());
+    let long_dirs: std::path::PathBuf = ["d".repeat(60), "e".repeat(60), "f".repeat(60), "pic.png".into()].iter().collect();
+    let long_name = std::path::PathBuf::from(format!("{}.png", "n".repeat(200)));
+    for path in [long_dirs.clone(), long_name] {
+        log.borrow_mut().picks.push(path);
+        h.get_by_label("Pick · PhotoCraft").click();
+        h.run_steps(3);
+        assert_eq!(h.get_by_label("Pick · PhotoCraft").rect().left(), pick.left(), "Pick moved");
+        assert_eq!(h.get_by_label("Remove · PhotoCraft").rect().left(), remove.left(), "Remove moved");
+    }
+    log.borrow_mut().picks.push(long_dirs);
+    h.get_by_label("Pick · PhotoCraft").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("pic.png").is_some(), "the tile names the file");
+    assert!(h.query_by_label_contains("eeeeeeeeee").is_none(), "and not the folders");
+}

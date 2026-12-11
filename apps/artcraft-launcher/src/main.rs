@@ -9,6 +9,7 @@ mod custom_icons;
 mod frame_log;
 #[cfg(target_os = "macos")]
 mod hiding;
+mod icon_packs;
 mod logging;
 mod mock;
 mod motion;
@@ -877,11 +878,15 @@ impl Host for DesktopHost {
         login::set_enabled(on)
     }
 
-    fn load_app_icon(&self, app: &artcraft_launcher_core::CraftApp) -> Result<Option<egui::ColorImage>, String> {
-        custom_icons::load(app)
+    fn load_app_icon(
+        &self,
+        app: &artcraft_launcher_core::CraftApp,
+        prefs: &artcraft_launcher_ui_egui::IconPrefs,
+    ) -> Result<Option<(egui::ColorImage, artcraft_launcher_ui_egui::IconSource)>, String> {
+        custom_icons::load(app, prefs)
     }
     fn change_app_icon(&mut self, app: &artcraft_launcher_core::CraftApp) -> Result<Option<egui::ColorImage>, String> {
-        custom_icons::change(app)
+        custom_icons::pick_and_store(app)
     }
     fn reset_app_icon(&mut self, app: &artcraft_launcher_core::CraftApp) -> Result<(), String> {
         custom_icons::reset(app)
@@ -894,8 +899,46 @@ impl Host for DesktopHost {
         app: &artcraft_launcher_core::CraftApp,
         location: Option<&str>,
         on: bool,
+        prefs: &artcraft_launcher_ui_egui::IconPrefs,
     ) -> Result<artcraft_launcher_ui_egui::ShortcutIcon, String> {
-        custom_icons::sync_shortcut(app, location.map(Path::new), on)
+        custom_icons::sync_shortcut(app, location.map(Path::new), on, prefs)
+    }
+    fn icon_packs_supported(&self) -> bool {
+        true
+    }
+    fn scan_icon_packs(&self) -> std::sync::mpsc::Receiver<Vec<artcraft_launcher_ui_egui::IconPackInfo>> {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        // A thread that cannot start drops the sender: the window then shows no list, not a stuck one.
+        if let Ok(root) = custom_icons::pack_root() {
+            let _ = std::thread::Builder::new().name("icon-pack-scan".into()).spawn(move || {
+                let _ = sender.send(icon_packs::list(&root));
+            });
+        }
+        receiver
+    }
+    fn icon_pack_exists(&self, name: &str) -> Result<bool, String> {
+        icon_packs::exists(&custom_icons::pack_root()?, name)
+    }
+    fn create_icon_pack(&mut self, name: &str, pictures: &[(&'static str, PathBuf)]) -> Result<(), String> {
+        icon_packs::create(&custom_icons::pack_root()?, name, pictures)
+    }
+    fn rename_icon_pack(&mut self, from: &str, to: &str) -> Result<(), String> {
+        icon_packs::rename(&custom_icons::pack_root()?, from, to)
+    }
+    fn delete_icon_pack(&mut self, name: &str) -> Result<(), String> {
+        icon_packs::delete(&custom_icons::pack_root()?, name)
+    }
+    fn set_pack_picture(&mut self, pack: &str, app_id: &str, source: &Path) -> Result<(), String> {
+        icon_packs::set_picture(&custom_icons::pack_root()?, pack, app_id, source)
+    }
+    fn remove_pack_picture(&mut self, pack: &str, app_id: &str) -> Result<(), String> {
+        icon_packs::remove_picture(&custom_icons::pack_root()?, pack, app_id)
+    }
+    fn pick_icon_file(&mut self) -> Option<PathBuf> {
+        rfd::FileDialog::new().add_filter("PNG", &["png"]).pick_file()
+    }
+    fn scan_icon_folder(&self, folder: &Path) -> Vec<(&'static str, PathBuf)> {
+        icon_packs::scan_folder(folder)
     }
     fn pick_folder(&mut self, initial: Option<&str>) -> Option<String> {
         let mut dialog = rfd::FileDialog::new();
