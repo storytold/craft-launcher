@@ -173,7 +173,7 @@ pub(crate) fn header_height(_ctx: &egui::Context) -> f32 {
 /// Height of the footer bar.
 pub(crate) const FOOTER_H: f32 = 34.0;
 
-/// Room macOS's traffic lights take at the left of the header.
+/// Room macOS's traffic lights take at the left of the header, in screen points.
 const TRAFFIC_LIGHTS_W: f32 = 72.0;
 /// Minimum inline width needed to keep global search inside the top header bar.
 const MIN_HEADER_SEARCH_W: f32 = 200.0;
@@ -253,7 +253,9 @@ impl LauncherUi {
         let win_gap = if wide_desktop { 16.0 } else { 8.0 };
         let utility_w = if wide_desktop { 36.0 * 2.0 - widgets::JOINED_OVERLAP } else { utility * 2.0 };
         let right_w = right_inset + utility_w + if bar == TitleBar::Custom { widgets::window_buttons_width() + win_gap } else { 0.0 };
-        let mac_w = if bar == TitleBar::MacOs { TRAFFIC_LIGHTS_W } else { 0.0 };
+        // macOS draws the traffic lights at the same size whatever the zoom, so their room in the zoom's points grows
+        // as it zooms out; else the wordmark slides under them.
+        let mac_w = if bar == TitleBar::MacOs { TRAFFIC_LIGHTS_W / ui.ctx().zoom_factor() } else { 0.0 };
         let full_brand_w = if wide_desktop { 258.0 } else { side_pad + logo.x + 16.0 };
         let compact_brand = !wide_desktop && mac_w + full_brand_w + tabs_w + 12.0 + right_w > width;
         let brand_w = if compact_brand { 48.0 } else { full_brand_w };
@@ -263,9 +265,7 @@ impl LauncherUi {
         let mut header_has_search = false;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            if bar == TitleBar::MacOs {
-                ui.add_space(TRAFFIC_LIGHTS_W);
-            }
+            ui.add_space(mac_w);
             // The ArtCraft wordmark (or compact mark when narrow) in its own clickable home cell.
             let (cell, _) = ui.allocate_exact_size(vec2(brand_w, h), Sense::hover());
             let logo_rect = if compact_brand {
