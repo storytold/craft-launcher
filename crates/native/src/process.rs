@@ -1186,7 +1186,7 @@ mod tests {
     /// the host's pgrep runs, so a process carrying the pattern must not count as the app.
     #[test]
     fn a_process_carrying_the_pattern_is_not_the_app() {
-        let root = format!("/tmp/artcraft-launcher-process-{}", std::process::id());
+        let root = format!("/tmp/artcraft-launcher-process-self-match-{}", std::process::id());
         for path in ["dotless/WordCraft", "dotted/WordCraft.AppImage"] {
             let path = format!("{root}/{path}");
             let _spawner = RunningProbe::start(&pgrep_pattern(&path));
