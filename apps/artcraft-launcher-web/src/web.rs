@@ -66,14 +66,15 @@ pub fn start() {
             log::error!("no canvas");
             return;
         };
+        let platform = visitor_platform().await;
         let result = eframe::WebRunner::new()
             .start(
                 canvas,
                 eframe::WebOptions::default(),
-                Box::new(|cc| {
+                Box::new(move |cc| {
                     let ctx = cc.egui_ctx.clone();
                     let settings: Settings = cc.storage.and_then(|s| eframe::get_value(s, SETTINGS_KEY)).unwrap_or_default();
-                    let backend = WebBackend::new(ctx.clone());
+                    let backend = WebBackend::new(ctx.clone(), platform);
                     Ok(Box::new(WebApp { ui: LauncherUi::new(&ctx, Box::new(backend), settings) }))
                 }),
             )
@@ -129,8 +130,8 @@ struct WebBackend {
 }
 
 impl WebBackend {
-    fn new(ctx: egui::Context) -> Self {
-        Self { events: Rc::default(), ctx, platform: visitor_platform(), checking: Rc::default(), prereleases: false, pictures_busy: Rc::default() }
+    fn new(ctx: egui::Context, platform: Option<Platform>) -> Self {
+        Self { events: Rc::default(), ctx, platform, checking: Rc::default(), prereleases: false, pictures_busy: Rc::default() }
     }
 
     /// Fetches the pictures of an app's details page, lead first. The browser keeps them in its own
@@ -339,9 +340,12 @@ async fn latest(query: &release::ReleaseQuery, prereleases: bool) -> Result<Late
 }
 
 /// The visitor's OS and CPU, as far as the browser says.
-fn visitor_platform() -> Option<Platform> {
+async fn visitor_platform() -> Option<Platform> {
     let nav = web_sys::window()?.navigator();
     let ua = nav.user_agent().ok()?.to_lowercase();
+    if ua.contains("iphone") || ua.contains("ipad") || (ua.contains("macintosh") && nav.max_touch_points() > 1) {
+        return None;
+    }
     let os = if ua.contains("windows") {
         Os::Windows
     } else if ua.contains("mac os") || ua.contains("macintosh") {
@@ -355,6 +359,18 @@ fn visitor_platform() -> Option<Platform> {
     };
     let arch = if ua.contains("aarch64") || ua.contains("arm64") || ua.contains("armv8") {
         Arch::Arm64
+    } else if os == Os::MacOs {
+        // Both Mac CPUs report "Intel Mac OS X" in reduced user agents. Without
+        // a client hint the download action opens the release's asset chooser.
+        let hints = js_sys::Reflect::get(&nav, &"userAgentData".into()).ok()?;
+        let get = js_sys::Reflect::get(&hints, &"getHighEntropyValues".into()).ok()?.dyn_into::<js_sys::Function>().ok()?;
+        let request = get.call1(&hints, &js_sys::Array::of1(&"architecture".into())).ok()?.dyn_into::<js_sys::Promise>().ok()?;
+        let values = JsFuture::from(request).await.ok()?;
+        match js_sys::Reflect::get(&values, &"architecture".into()).ok()?.as_string()?.as_str() {
+            "arm" | "arm64" | "aarch64" => Arch::Arm64,
+            "x86" | "x86_64" | "x64" => Arch::X64,
+            _ => return None,
+        }
     } else if ua.contains("riscv") {
         Arch::Riscv64
     } else {

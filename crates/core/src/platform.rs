@@ -109,7 +109,7 @@ pub struct Platform {
 }
 
 impl Platform {
-    /// The platform this binary was built for, or `None` for wasm and unsupported targets.
+    /// The native update platform, including Apple silicon when running through Rosetta, or `None` for wasm and unsupported targets.
     pub fn current() -> Option<Self> {
         let os = if cfg!(target_os = "windows") {
             Os::Windows
@@ -132,6 +132,15 @@ impl Platform {
             Arch::Riscv64
         } else {
             return None;
+        };
+        // A translated Intel process on Apple silicon can install the native ARM build.
+        #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+        let arch = {
+            static HOST_ARCH: std::sync::OnceLock<Arch> = std::sync::OnceLock::new();
+            *HOST_ARCH.get_or_init(|| match std::process::Command::new("/usr/sbin/sysctl").args(["-in", "sysctl.proc_translated"]).output() {
+                Ok(output) if output.status.success() && output.stdout.trim_ascii() == b"1" => Arch::Arm64,
+                _ => arch,
+            })
         };
         Some(Self { os, arch })
     }
