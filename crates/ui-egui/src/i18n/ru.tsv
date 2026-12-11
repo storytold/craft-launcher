@@ -186,6 +186,7 @@
 	RPM package (.rpm)	Пакет RPM (.rpm)
 	Arch package (.pkg.tar.zst)	Пакет Arch (.pkg.tar.zst)
 	Flatpak bundle	Пакет Flatpak
+	FreeBSD package (.pkg)	FreeBSD package (.pkg)
 	Tarball (.tar.gz)	Архив (.tar.gz)
 
 # Contextual: each app's tagline, keyed by app id
@@ -561,7 +562,7 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Go back to {version}?	Go back to {version}?
 	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.
 	Go back	Go back
-	{app} {version} isn't published any more, so it couldn't be put back if going back fails.	{app} {version} isn't published any more, so it couldn't be put back if going back fails.
+	{app} {installed} isn't published any more, so if going back to {chosen} fails, the launcher can't put it back and {app} won't be installed. You can then install it again from the launcher.	{app} {installed} isn't published any more, so if going back to {chosen} fails, the launcher can't put it back and {app} won't be installed. You can then install it again from the launcher.
 	Going back to an older version of {app} isn't available for this kind of install yet.	Going back to an older version of {app} isn't available for this kind of install yet.
 @msg	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.
 
@@ -937,3 +938,20 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студия винила, тр
 	Shared AI models	Shared AI models
 	Model files the Craft apps share. Change the folder in an app's AI settings.	Model files the Craft apps share. Change the folder in an app's AI settings.
 	Open models	Open models
+	Browse by type	Browse by type
+	Type	Type
+	Not rated yet	Not rated yet
+	Rating	Rating
+	Sort by	Sort by
+	Listed	Listed
+	Tags	Tags
+	Links	Links
+	License	License
+	Wiki	Wiki
+	Partner	Partner
+	Games	Games
+	Plugins	Plugins
+	Mods	Mods
+	Themes	Themes
+	Show	Show
+	Hide	Hide

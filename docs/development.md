@@ -41,7 +41,7 @@ Animations follow the OS: with Windows' "Animation effects" off, macOS' "Reduce 
 
 Every user-facing string goes through `crates/ui-egui/src/i18n`: `tl!("…")` for literals, `fmt` for `{placeholders}`, `tn` for counts. English in the code is the lookup key. Catalogs are the `*.tsv` files there. Product and app names (ArtCraft Launcher, Craft App Suite, PhotoCraft, ...) stay in English.
 
-A CJK language is drawn with the system's own CJK font (`crates/ui-egui/src/cjk_font.rs`, desktop only; English where there is none). Georgian borrows the system's Georgian font the same way.
+A CJK language is drawn with the system's own CJK font (`crates/ui-egui/src/cjk_font.rs`, desktop only; English where there is none). Georgian borrows the system's Georgian font the same way. On desktop the font stack is crates/ui-egui/src/ui_fonts.rs: it also loads a system font for any other script a visible character needs (Devanagari, Arabic, ...) when one is installed. The web build has no system fonts.
 
 ## Icons and brand assets
 

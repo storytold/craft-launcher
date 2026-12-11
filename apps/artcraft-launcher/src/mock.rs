@@ -553,6 +553,7 @@ fn run(path: &Path, route: Option<String>, capture: Option<PathBuf>) -> Result<(
                 details: artcraft_launcher_core::extensions::ListingDetails {
                     kind: item.kind,
                     category: None,
+                    platforms: Vec::new(),
                     official: item.official,
                     featured: item.featured,
                     size_label: item.size_label,
@@ -560,6 +561,10 @@ fn run(path: &Path, route: Option<String>, capture: Option<PathBuf>) -> Result<(
                     version: Some(item.version),
                     rating_average: Some(item.rating),
                     review_count: item.review_count,
+                    icon_url: None,
+                    public_id: None,
+                    cover_url: None,
+                    ..Default::default()
                 },
                 name: item.name,
                 summary: item.tagline,

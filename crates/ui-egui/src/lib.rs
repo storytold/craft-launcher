@@ -77,6 +77,8 @@ mod sheet;
 mod table;
 pub mod theme;
 mod toggle;
+#[cfg(not(target_arch = "wasm32"))]
+mod ui_fonts;
 mod version_menu;
 mod version_preview;
 mod versions;

@@ -161,7 +161,7 @@ fn out_of_reach_tip(newer: Option<String>) -> Option<String> {
 }
 
 /// The height of a table row.
-const TABLE_ROW_H: f32 = 54.0;
+const TABLE_ROW_H: f32 = crate::table::ROW_H;
 
 /// Height of the redesigned top header bar.
 pub(crate) const HEADER_H: f32 = 62.0;
@@ -1120,7 +1120,9 @@ impl LauncherUi {
                 ui.add_space(28.0);
             }
         }
-        self.grid_block(ui, rest, self.origin_filter == Some(AppKind::Community) && self.search.is_empty());
+        // The card only leads to the Extensions page, so it shows where that page does (`EXTENSIONS`).
+        let bridge = self.flags.extensions && self.origin_filter == Some(AppKind::Community) && self.search.is_empty();
+        self.grid_block(ui, rest, bridge);
         ui.add_space(24.0);
     }
 
@@ -1178,7 +1180,7 @@ impl LauncherUi {
         content.strong(tl!("Add a community app"));
         content.label(RichText::new(tl!("Browse community projects on craft.ing.")).size(12.0).color(t.muted));
         content.add_space(6.0);
-        if self.flags.extensions && widgets::button(&mut content, tl!("Open Extensions"), Kind::Secondary, 0.0).clicked() {
+        if widgets::button(&mut content, tl!("Open Extensions"), Kind::Secondary, 0.0).clicked() {
             self.set_page(Page::Extensions);
         }
     }
