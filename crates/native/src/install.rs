@@ -1314,9 +1314,7 @@ fn staging_dir(dir: &Path) -> Result<tempfile::TempDir, String> {
 fn staging_dir_error(dir: &Path, err: &std::io::Error, explain_macos_permissions: bool) -> String {
     let message = format!("couldn't create a staging folder in {} ({err})", dir.display());
     if explain_macos_permissions && err.kind() == std::io::ErrorKind::PermissionDenied {
-        format!(
-            "{message}. This account cannot write to that folder. Ask an administrator to update the app using its signed disk image in Finder. For a new installation, choose a writable folder such as Applications in your home folder."
-        )
+        format!("{message}. {}", artcraft_launcher_core::protocol::MACOS_DMG_PERMISSION_GUIDANCE)
     } else {
         message
     }
