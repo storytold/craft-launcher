@@ -143,6 +143,11 @@ fn location_row(ui: &mut Ui, name: &str, path: &str, help: &str, buttons: impl F
     row_divider(ui, rect.x_range(), rect.top(), rect.bottom());
 }
 
+/// A storage row's `label` button, named after its row too, since each row has its own Change.
+fn location_button(ui: &mut Ui, label: &str, row: &str, width: f32) -> egui::Response {
+    widgets::labelled_button(ui, label, &format!("{label} · {row}"), Kind::Secondary, width)
+}
+
 /// The Open button of a "Storage locations" row. Returns why the folder could not be opened.
 fn open_button(ui: &mut Ui, name: &str, enabled: bool, open: impl FnOnce() -> Result<(), String>) -> Option<String> {
     let label = fmt(tl!("Open {name}"), &[("name", name)]);
@@ -228,12 +233,12 @@ impl LauncherUi {
                     tl!("New installs use this folder. Updates stay in their current location.")
                 };
                 location_row(ui, tl!("Installed apps"), &path, help, |ui| {
-                    if widgets::button(ui, tl!("Change"), Kind::Secondary, 96.0).clicked()
+                    if location_button(ui, tl!("Change"), tl!("Installed apps"), 96.0).clicked()
                         && let Some(picked) = host.pick_folder(apps_folder.as_deref())
                     {
                         self.settings.install_locations.root = Some(picked);
                     }
-                    if custom.is_some() && widgets::button(ui, tl!("Use default"), Kind::Secondary, 110.0).clicked() {
+                    if custom.is_some() && location_button(ui, tl!("Use default"), tl!("Installed apps"), 110.0).clicked() {
                         self.settings.install_locations.root = None;
                     }
                     let opened = open_button(ui, tl!("Installed apps"), apps_folder.is_some(), || {
@@ -255,12 +260,12 @@ impl LauncherUi {
                     ui.add_enabled_ui(cache_free, |ui| {
                         // `None`: back to the default folder.
                         let mut target = None;
-                        if widgets::button(ui, tl!("Change"), Kind::Secondary, 96.0).clicked()
+                        if location_button(ui, tl!("Change"), tl!("Installer cache"), 96.0).clicked()
                             && let Some(picked) = host.pick_folder(None)
                         {
                             target = Some(Some(picked));
                         }
-                        if storage.cache_custom && widgets::button(ui, tl!("Use default"), Kind::Secondary, 110.0).clicked() {
+                        if storage.cache_custom && location_button(ui, tl!("Use default"), tl!("Installer cache"), 110.0).clicked() {
                             target = Some(None);
                         }
                         if let Some(target) = target

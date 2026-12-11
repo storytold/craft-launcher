@@ -36,6 +36,22 @@ pub struct LibraryFamily {
     pub favourite: bool,
 }
 
+fn shared_source_names(families: &[LibraryFamily]) -> BTreeSet<String> {
+    let mut source_ids = HashMap::new();
+    let mut shared = BTreeSet::new();
+    for item in families {
+        if item.source_id.is_empty() {
+            continue;
+        }
+        let name = item.source.as_str();
+        let id = item.source_id.as_str();
+        if source_ids.insert(name, id).is_some_and(|previous| previous != id) {
+            shared.insert(name.to_owned());
+        }
+    }
+    shared
+}
+
 /// Records the family's "available to all apps" choice and copies it into the OS user font
 /// folder when that is the choice, as an install from the Fonts panel does.
 /// `files` is the family's folder in the store, which tells it from a family of the same name
@@ -93,6 +109,7 @@ enum FontOrder {
 #[derive(Default)]
 pub(crate) struct FontGrid {
     families: Vec<LibraryFamily>,
+    shared_source_names: BTreeSet<String>,
     index: Option<Arc<Index>>,
     initialized: bool,
     fixture: bool,
@@ -141,6 +158,7 @@ fn preset_sample(preset: &str) -> &'static str {
 
 impl FontGrid {
     pub fn fixture(&mut self, families: Vec<LibraryFamily>) {
+        self.shared_source_names = shared_source_names(&families);
         self.families = families;
         self.initialized = true;
         self.fixture = true;
@@ -178,6 +196,7 @@ impl FontGrid {
                             favourite: false,
                         })
                         .collect();
+                    self.shared_source_names = shared_source_names(&self.families);
                     self.index = Some(Arc::new(index));
                 }
                 Err(error) => self.message = Some(error.to_string()),

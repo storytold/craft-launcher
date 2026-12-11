@@ -1287,10 +1287,10 @@ fn a_fresh_install_confirms_the_folder_and_configures_before_installing() {
     let (mut h, sent) = folder_harness(picked.clone());
     h.run_steps(8);
     open_settings_category(&mut h, "Storage");
-    h.get_all_by_label("Change").next().expect("the install folder's Change button").scroll_to_me();
+    h.get_by_label("Change · Installed apps").scroll_to_me();
     h.run_steps(4);
     *picked.borrow_mut() = Some("/Volumes/Craft Apps".into());
-    h.get_all_by_label("Change").next().expect("the install folder's Change button").click();
+    h.get_by_label("Change · Installed apps").click();
     h.run_steps(3);
     assert_eq!(h.state().as_ref().unwrap().settings.install_locations.root.as_deref(), Some("/Volumes/Craft Apps"));
     h.get_by_label("Done").click();
@@ -1353,9 +1353,9 @@ fn use_default_removes_an_app_override_and_settings_can_reset_the_root() {
         matches!(install_commands(&sent).first(), Some(Command::Configure(options)) if options.install_locations.folder("photocraft") == Some("/Volumes/Craft Apps"))
     );
     open_settings_category(&mut h, "Storage");
-    h.get_by_label("Use default").scroll_to_me();
+    h.get_by_label("Use default · Installed apps").scroll_to_me();
     h.run_steps(3);
-    h.get_by_label("Use default").click();
+    h.get_by_label("Use default · Installed apps").click();
     h.run_steps(2);
     assert_eq!(h.state().as_ref().unwrap().settings.install_locations.root, None);
 }
@@ -1470,9 +1470,9 @@ fn the_install_folder_fields_default_to_the_hosts_answer() {
     h.run_steps(8);
     // Settings' install folder starts at the host's default.
     open_settings_category(&mut h, "Storage");
-    h.get_all_by_label("Change").next().expect("the install folder's Change button").scroll_to_me();
+    h.get_by_label("Change · Installed apps").scroll_to_me();
     h.run_steps(4);
-    h.get_all_by_label("Change").next().expect("the install folder's Change button").click();
+    h.get_by_label("Change · Installed apps").click();
     h.run_steps(3);
     assert_eq!(initial.borrow().as_ref(), Some(&Some("/Applications".into())));
     h.get_by_label("Done").click();
@@ -1580,9 +1580,9 @@ fn settings_shows_a_default_folder_only_when_every_app_shares_it() {
         let (mut h, initial) = windows_package_harness(apps, vec![]);
         h.run_steps(8);
         open_settings_category(&mut h, "Storage");
-        h.get_all_by_label("Change").next().expect("the install folder's Change button").scroll_to_me();
+        h.get_by_label("Change · Installed apps").scroll_to_me();
         h.run_steps(4);
-        h.get_all_by_label("Change").next().expect("the install folder's Change button").click();
+        h.get_by_label("Change · Installed apps").click();
         h.run_steps(3);
         initial.take()
     };
@@ -6404,10 +6404,10 @@ fn ai_agents_switch_and_client_buttons_send_their_commands() {
         h.run_steps(3);
         assert!(h.query_all_by_label("Configuration copied.").next().is_some(), "{label}");
     }
-    // The font sources' "Add" button comes last in the tree: it sits in the other column.
-    h.get_all_by_label("Add").next().expect("client Add button").click();
+    // Each row's button is named after its client, so the two clients' buttons tell apart.
+    h.get_by_label("Add · Claude Desktop").click();
     h.run_steps(3);
-    h.get_by_label("Remove").click();
+    h.get_by_label("Remove · Cursor").click();
     h.run_steps(3);
     h.get_by_label("Allow MCP connections to Craft apps").click();
     h.run_steps(2);
@@ -6444,10 +6444,8 @@ fn ai_agents_offer_to_restart_a_client_right_after_adding_it() {
     h.get_by_label("MCP clients").scroll_to_me();
     h.run_steps(4);
     assert!(h.query_by_label("Restart Claude Desktop").is_none(), "nothing to restart before adding");
-    // The font sources' "Add" button comes last in the tree: it sits in the other column.
-    let adds: Vec<_> = h.get_all_by_label("Add").collect();
-    adds[0].click();
-    adds[1].click();
+    h.get_by_label("Add · Claude Desktop").click();
+    h.get_by_label("Add · Claude Code").click();
     h.run_steps(2);
     queue.borrow_mut().push(Event::Mcp { agents: agents(true) });
     h.run_steps(4);
@@ -6495,8 +6493,8 @@ fn ai_agents_left_on_without_the_gateway_can_still_be_turned_off() {
     open_settings_category(&mut h, "MCP connections");
     h.get_by_label("MCP clients").scroll_to_me();
     h.run_steps(6);
-    assert_eq!(h.query_all_by_label("Add").count(), 0, "nothing to add without the gateway");
-    h.get_by_label("Remove").click();
+    assert_eq!(h.query_all_by_label_contains("Add · ").count(), 0, "nothing to add without the gateway");
+    h.get_by_label("Remove · Cursor").click();
     h.run_steps(3);
     h.get_by_label("Allow MCP connections to Craft apps").click();
     h.run_steps(3);
@@ -8233,10 +8231,10 @@ fn a_compact_storage_location_holds_its_folder_at_the_largest_text_size() {
     h.run_steps(4);
     assert_eq!(h.state().as_ref().unwrap().settings.text_scale_pct, Some(125));
     open_settings_category(&mut h, "Storage");
-    h.get_all_by_label("Change").next().expect("the install folder's Change button").click();
+    h.get_by_label("Change · Installed apps").click();
     h.run_steps(4);
     let folder = h.get_by_label("/Volumes/Craft Apps").rect();
-    let middle = h.get_all_by_label("Change").next().expect("the install folder's Change button").rect().center().y;
+    let middle = h.get_by_label("Change · Installed apps").rect().center().y;
     let name = h
         .get_all_by_label("Installed apps")
         .map(|node| node.rect())

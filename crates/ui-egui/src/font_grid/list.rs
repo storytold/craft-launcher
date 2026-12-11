@@ -116,8 +116,16 @@ impl FontGrid {
             ui.spinner();
         } else {
             let enabled = self.job.is_none() && self.index.is_some() && self.downloads_allowed;
-            let install =
-                ui.add_enabled_ui(enabled, |ui| widgets::sized_button(ui, tl!("Install"), tl!("Install"), widgets::Kind::Primary, size)).inner;
+            // Named after the family and source too: every row has its own Install, and a user
+            // source can offer a family with the same name as the bundled index.
+            let name = if item.source.is_empty() {
+                format!("{} · {}", tl!("Install"), item.family)
+            } else if self.shared_source_names.contains(&item.source) {
+                format!("{} · {} · {} ({})", tl!("Install"), item.family, item.source, item.source_id)
+            } else {
+                format!("{} · {} · {}", tl!("Install"), item.family, item.source)
+            };
+            let install = ui.add_enabled_ui(enabled, |ui| widgets::sized_button(ui, tl!("Install"), &name, widgets::Kind::Primary, size)).inner;
             if install.clicked() {
                 self.start(item, store, ui.ctx());
             }
@@ -172,7 +180,7 @@ impl FontGrid {
                     if row + 1 < shown.len() {
                         crate::table::rule(ui, area.x_range(), area.bottom());
                     }
-                    let salt = ("font-list-row", item.family.as_str(), item.source.as_str());
+                    let salt = ("font-list-row", item.family.as_str(), item.source.as_str(), item.source_id.as_str());
                     cell(ui, area, Layout::left_to_right(Align::Center), salt, |ui| {
                         self.row(ui, area, cols, catalog, store, settings, &item, sample, &t)
                     });
