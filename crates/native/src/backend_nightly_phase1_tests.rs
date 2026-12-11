@@ -790,6 +790,20 @@ fn nightly_install_plan_and_planned_download_honor_settings_and_flatpak_first_de
     finish_nightly_result(app(), platform, 0, Outcome::Verified(Box::new(verified)), Origin::GitHub, &shared, &paths);
     shared.nightly_state.lock().unwrap().finish();
 
+    // Just after startup the system may not have been asked yet. The install's worker asks it,
+    // so a build chosen from an empty view would be refused as a different package: nothing is
+    // offered or selected until the view is known.
+    let asked = shared.system.lock().unwrap().take();
+    let options = shared.options.lock().unwrap().clone();
+    assert!(selected_nightly(app(), &shared, platform).is_err());
+    assert!(planned_download(app(), &shared, &paths, Some(platform), &options).is_none());
+    assert!(!nightly_installable(app(), &shared, Some(platform), &options, &shared.last_system_kinds(), true));
+    *shared.system.lock().unwrap() = asked;
+    assert_eq!(
+        selected_nightly(app(), &shared, platform).unwrap().kind,
+        nightly_install_plan(app(), &shared, &paths, Some(platform)).unwrap().artifact.kind
+    );
+
     // Default (empty Settings kinds) picks Flatpak first.
     let plan = nightly_install_plan(app(), &shared, &paths, Some(platform)).unwrap();
     assert_eq!(plan.artifact.kind, PackageKind::Flatpak);

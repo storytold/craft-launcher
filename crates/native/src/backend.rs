@@ -404,6 +404,13 @@ impl Shared {
             .map_or_else(|| install::SystemKinds { available: Vec::new(), can_pacman: false }, |(_, kinds)| kinds.clone())
     }
 
+    /// Whether this system has been asked what it can install yet. On Linux a Developer Build
+    /// install's worker asks it before it downloads, so until then no Linux build is offered or
+    /// selected: an empty view would pick a format the worker then refuses as a different package.
+    fn knows_system_kinds(&self) -> bool {
+        self.system.lock().unwrap_or_else(PoisonError::into_inner).is_some()
+    }
+
     /// Whether some copy of `app` is installed (as last detected).
     fn has_copy(&self, app: &CraftApp) -> bool {
         self.installed.lock().unwrap_or_else(PoisonError::into_inner).contains_key(app.id)
@@ -2814,6 +2821,9 @@ fn nightly_installable(
     enabled: bool,
 ) -> bool {
     let Some(platform) = platform else { return false };
+    if platform.os == artcraft_launcher_core::Os::Linux && !shared.knows_system_kinds() {
+        return false;
+    }
     let listing = shared.nightly_listings.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
     let record = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).apps.get(app.id).cloned();
     let existing = shared.installed.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
@@ -6708,6 +6718,9 @@ fn nightly_selection_impl(
             "Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait."
                 .into(),
         );
+    }
+    if platform.os == artcraft_launcher_core::Os::Linux && !shared.knows_system_kinds() {
+        return Err("ArtCraft Launcher is still checking which package formats this system can install. Try again in a moment.".into());
     }
     let existing = shared.installed.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
     let record = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).apps.get(app.id).cloned();
