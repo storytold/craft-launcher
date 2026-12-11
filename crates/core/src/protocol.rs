@@ -450,8 +450,8 @@ pub enum Event {
         operation: NightlyOperation,
         error: String,
     },
-    /// Whether an installed app is running now. The desktop backend looks every few seconds and
-    /// right after Open and Quit, and sends this only when it changes.
+    /// An installed app that [`Command::Quit`] can end started or stopped running. The desktop
+    /// backend looks every few seconds.
     Running {
         app: String,
         running: bool,

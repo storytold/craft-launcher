@@ -235,8 +235,12 @@ pub(crate) enum Dialog {
     },
     /// An update stopped because the app is running: offer to quit it and update again.
     AppRunning(String),
-    /// A gentle Quit left the app running: offer to end it anyway.
-    NotResponding(String),
+    /// The app was asked to quit and is still running: offer to end it anyway, then go on with the
+    /// update if `update`.
+    NotResponding {
+        app: String,
+        update: bool,
+    },
 }
 
 impl Dialog {
@@ -255,7 +259,7 @@ impl Dialog {
             Dialog::Versions(id) => ("versions", id),
             Dialog::LaunchFlags { app, .. } => ("launch-flags", app),
             Dialog::AppRunning(app) => ("app-running", app),
-            Dialog::NotResponding(app) => ("not-responding", app),
+            Dialog::NotResponding { app, .. } => ("not-responding", app),
         }
     }
 }
@@ -1195,9 +1199,10 @@ impl LauncherUi {
             Err(_) if matches!(&self.dialog, Some(Dialog::Replace { app: a, .. } | Dialog::GoBackFallback { app: a, .. }) if *a == app) => {}
             // The app is running: ask whether to quit it and try again, instead of a toast.
             Err(e)
-                if self.caps.manage_apps
-                    && self.dialog.is_none()
-                    && self.entry(&app).is_some_and(|entry| artcraft_launcher_core::protocol::is_running_error(&e, entry.app.name)) =>
+                if self.dialog.is_none()
+                    && self
+                        .entry(&app)
+                        .is_some_and(|entry| entry.can_quit() && artcraft_launcher_core::protocol::is_running_error(&e, entry.app.name)) =>
             {
                 self.dialog = Some(Dialog::AppRunning(app));
             }
@@ -1205,28 +1210,16 @@ impl LauncherUi {
         }
     }
 
-    /// Says how a Quit went, and starts the update again when "Quit and update" asked for it and
-    /// nothing is left running.
+    /// Says how a Quit went, or goes on with the update that waited for it.
     fn on_quit_finished(&mut self, app: String, forced: bool, result: Result<bool, String>) {
         let Some(name) = self.entry(&app).map(|e| e.app.name) else { return };
-        // Asked gently and still running (it may be asking about unsaved work): ending it is the
-        // person's call, so ask, keeping a waiting "Quit and update" for after.
-        if !forced && result.is_err() && self.dialog.is_none() {
-            self.dialog = Some(Dialog::NotResponding(app));
-            return;
-        }
-        let retry = self.update_after_quit.as_deref() == Some(app.as_str());
-        if retry {
-            self.update_after_quit = None;
-        }
-        let nothing_left = result.is_ok();
+        let update = self.update_after_quit.take_if(|waiting| *waiting == app).is_some();
         match result {
-            Ok(true) => self.toast(crate::i18n::fmt(tl!("{name} has quit"), &[("name", name)]), false),
-            Ok(false) => self.toast(crate::i18n::fmt(tl!("{name} isn't running"), &[("name", name)]), !retry),
+            Err(_) if !forced && self.dialog.is_none() => self.dialog = Some(Dialog::NotResponding { app, update }),
             Err(e) => self.toast(crate::i18n::fmt(tl!("Couldn't quit {name}: {error}"), &[("name", name), ("error", &e)]), true),
-        }
-        if retry && nothing_left {
-            self.install_app(&app);
+            Ok(_) if update => self.install_app(&app),
+            Ok(true) => self.toast(crate::i18n::fmt(tl!("{name} has quit"), &[("name", name)]), false),
+            Ok(false) => self.toast(crate::i18n::fmt(tl!("{name} isn't running"), &[("name", name)]), false),
         }
     }
 
@@ -2125,27 +2118,32 @@ mod tests {
         let name = launcher.entry(id).unwrap().app.name;
         let blocked = || Event::JobFinished { app: id.to_owned(), result: Err(artcraft_launcher_core::protocol::running_error(name)) };
 
+        // Not known as an app the launcher can quit (an AppImage): only the error is shown.
+        launcher.handle(blocked());
+        assert!(launcher.dialog.is_none());
+
+        launcher.handle(Event::Running { app: id.to_owned(), running: true });
         launcher.handle(blocked());
         assert!(matches!(&launcher.dialog, Some(Dialog::AppRunning(app)) if app == id));
 
-        // "Quit and update" was pressed and the app didn't close when asked: nothing is updated,
-        // and the person is asked whether to quit it anyway, with the update still waiting.
+        // "Quit and update", but the app stays open: ask before forcing it, and don't update yet.
+        let finished = |forced, result| Event::QuitFinished { app: id.to_owned(), forced, result };
         launcher.dialog = None;
         launcher.update_after_quit = Some(id.to_owned());
-        launcher.handle(Event::QuitFinished { app: id.to_owned(), forced: false, result: Err("it didn't close".into()) });
+        launcher.handle(finished(false, Err("it is still running".into())));
+        assert!(matches!(&launcher.dialog, Some(Dialog::NotResponding { app, update: true }) if app == id));
+
+        // Dismissed there, the update is dropped: a later plain Quit doesn't start it.
+        launcher.dialog = None;
+        launcher.handle(finished(false, Ok(true)));
         frame(&mut launcher, &ctx, 1.0);
         assert_eq!(installs(&sent), 0);
-        assert!(matches!(&launcher.dialog, Some(Dialog::NotResponding(app)) if app == id));
-        assert_eq!(launcher.update_after_quit.as_deref(), Some(id));
 
-        // "Quit anyway" ended it: the update starts again, once.
-        launcher.dialog = None;
-        launcher.handle(Event::QuitFinished { app: id.to_owned(), forced: true, result: Ok(true) });
+        // "Quit anyway" there goes on with the update.
+        launcher.update_after_quit = Some(id.to_owned());
+        launcher.handle(finished(true, Ok(true)));
         frame(&mut launcher, &ctx, 2.0);
         assert_eq!(installs(&sent), 1);
-        launcher.handle(Event::QuitFinished { app: id.to_owned(), forced: false, result: Ok(true) });
-        frame(&mut launcher, &ctx, 3.0);
-        assert_eq!(installs(&sent), 1, "a plain Quit doesn't update");
     }
 
     /// One `run_ui` pass at a chosen input time, exactly like the native shell's callback order.

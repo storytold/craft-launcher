@@ -1092,73 +1092,71 @@ pub fn is_running(path: &Path) -> bool {
     }
 }
 
-/// How long a gentle [`quit`] waits for the app to close before it says the app is still running.
-const QUIT_PATIENCE: Duration = Duration::from_secs(10);
+/// Whether a process that [`quit`] would end is running: one whose own program is `path`, or lies
+/// inside it for a `.app`. Stricter than [`is_running`], which also counts a process that only
+/// names `path` in its arguments (an editor, `tail`).
+///
+/// Always `false` for an AppImage: the app runs from a temporary mount, and the process that
+/// carries the AppImage's path only serves its files. Also `false` for a Flatpak, whose location
+/// is an app ID. Windows can only be asked by exe name, as `is_running` does.
+pub fn can_quit(path: &Path) -> bool {
+    if cfg!(windows) {
+        return is_running(path);
+    }
+    program_pattern(path).is_some_and(|pattern| on_host("pgrep", &["-f", "--", &pattern]).is_some())
+}
 
-/// Ends the processes [`is_running`] finds for `path`: the app's windows and any background worker
-/// started from it (`--cli mcp`). Says `Ok(false)` when nothing was running, `Ok(true)` once nothing
-/// is left, and `Err` when something is still running afterwards.
+/// Ends the processes [`can_quit`] finds. `Ok(false)` when there were none, `Ok(true)` once none is
+/// left, `Err` when one is still running afterwards.
 ///
-/// Gently (`force` false) the app is asked to end and nothing is ended against its will:
-/// - macOS, Linux and FreeBSD: SIGTERM. SolidCraft handles it and keeps unsaved changes for
-///   recovery; an app that doesn't handle it ends at once and loses them.
-/// - Windows: `taskkill` without `/F`, which asks each window to close. A worker without a window
-///   can't be asked, so it is still running afterwards and the result is `Err`.
-///
-/// Forced (`force` true) every process ends at once: SIGKILL, or `taskkill /F /T`. Unsaved work is lost.
+/// Without `force` they are asked to end: SIGTERM, or a close request to each window on Windows
+/// (a worker without a window can't be asked and stays). With `force` they end at once.
 pub fn quit(path: &Path, force: bool) -> Result<bool, String> {
-    quit_within(path, force, QUIT_PATIENCE)
+    quit_within(path, force, Duration::from_secs(10))
 }
 
 fn quit_within(path: &Path, force: bool, patience: Duration) -> Result<bool, String> {
-    if !is_running(path) {
+    if !can_quit(path) {
         return Ok(false);
     }
+    // Neither tool's exit code says whether everything ended; can_quit does.
     if cfg!(windows) {
         let name = path.file_name().and_then(OsStr::to_str).ok_or("the app's file name isn't valid text")?;
-        let filter = format!("IMAGENAME eq {name}");
-        let taskkill = windows_system_program(r"System32\taskkill.exe")?;
-        let mut cmd = command(taskkill);
+        let mut cmd = command(windows_system_program(r"System32\taskkill.exe")?);
+        cmd.args(["/T", "/FI", &format!("IMAGENAME eq {name}")]);
         if force {
-            cmd.args(["/F", "/T", "/FI", &filter]);
-        } else {
-            cmd.args(["/T", "/FI", &filter]);
+            cmd.arg("/F");
         }
-        // taskkill's exit code doesn't say whether everything ended; is_running does.
         let _ = run_command(cmd, "taskkill", Duration::from_secs(10));
-    } else if force {
-        signal_all(path, "-KILL")?;
-    } else {
-        signal_all(path, "-TERM")?;
+    } else if let Some(pattern) = program_pattern(path) {
+        let _ = on_host("pkill", &[if force { "-KILL" } else { "-TERM" }, "-f", "--", &pattern]);
     }
-    let wait = if force { Duration::from_secs(5) } else { patience };
-    if wait_for(|| !is_running(path), wait) { Ok(true) } else { Err("it is still running".into()) }
-}
-
-/// Sends `sig` to every process [`is_running`] finds for `path`.
-fn signal_all(path: &Path, sig: &str) -> Result<(), String> {
-    let p = path.to_str().ok_or("the app's path isn't valid text")?;
-    let pattern = pgrep_pattern(p);
-    // pkill exits 1 when nothing matched (it may have ended on its own): is_running decides.
-    let _ = if in_sandbox() {
-        capture("flatpak-spawn", &["--host", "pkill", sig, "-f", "--", &pattern], Duration::from_secs(5))
-    } else {
-        capture("pkill", &[sig, "-f", "--", &pattern], Duration::from_secs(5))
-    };
-    Ok(())
-}
-
-/// Polls `done` until it holds or `timeout` passes.
-fn wait_for(mut done: impl FnMut() -> bool, timeout: Duration) -> bool {
-    let deadline = Instant::now() + timeout;
-    loop {
-        if done() {
-            return true;
-        }
+    let deadline = Instant::now() + patience;
+    while can_quit(path) {
         if Instant::now() >= deadline {
-            return false;
+            return Err("it is still running".into());
         }
         std::thread::sleep(Duration::from_millis(250));
+    }
+    Ok(true)
+}
+
+/// The pgrep pattern for command lines that start with `path` (see [`can_quit`]).
+fn program_pattern(path: &Path) -> Option<String> {
+    let extension = path.extension().unwrap_or_default();
+    if !path.is_absolute() || extension.eq_ignore_ascii_case("AppImage") {
+        return None;
+    }
+    let end = if extension == "app" { "/" } else { "( |$)" };
+    Some(format!("^{}{end}", pgrep_pattern(path.to_str()?)))
+}
+
+/// Runs a process tool where the apps run: on the host, also from inside the Flatpak sandbox.
+fn on_host(tool: &str, args: &[&str]) -> Option<String> {
+    if in_sandbox() {
+        capture("flatpak-spawn", &[&["--host", tool], args].concat(), Duration::from_secs(5))
+    } else {
+        capture(tool, args, Duration::from_secs(5))
     }
 }
 
@@ -1294,70 +1292,60 @@ mod tests {
         }
     }
 
-    /// Quit ends every process of the app, says so, and leaves other apps alone.
-    #[test]
-    fn quit_ends_the_app_and_only_the_app() {
-        let root = format!("/tmp/artcraft-launcher-process-quit-{}", std::process::id());
-        let app = format!("{root}/WordCraft.app");
-        let other = format!("{root}/PhotoCraft.app");
-        // Reaped on their own threads, so an ended process doesn't linger as a zombie.
-        let start = |path: &str| {
-            let mut child = command("/bin/sh")
-                .args(["-c", "printf 'ready\\n'; read line", path])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()
-                .unwrap();
-            let mut ready = String::new();
-            BufReader::new(child.stdout.take().unwrap()).read_line(&mut ready).unwrap();
-            let child = std::sync::Arc::new(std::sync::Mutex::new(child));
-            let reaper = child.clone();
-            std::thread::spawn(move || {
-                while reaper.lock().unwrap().try_wait().ok().flatten().is_none() {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-            });
-            child
-        };
-        let _app = [start(&app), start(&app)];
-        let other_child = start(&other);
-        assert!(is_running(Path::new(&app)));
-
-        assert_eq!(quit(Path::new(&app), false), Ok(true));
-        assert!(!is_running(Path::new(&app)));
-        assert!(is_running(Path::new(&other)), "another app must keep running");
-        assert_eq!(quit(Path::new(&app), false), Ok(false), "nothing left to quit");
-
-        let _ = other_child.lock().unwrap().kill();
-    }
-
-    /// A gentle quit never ends a process that ignores the request (an app asking about unsaved
-    /// work); a forced one does.
-    #[test]
-    fn a_gentle_quit_leaves_an_app_that_declines_and_a_forced_one_ends_it() {
-        let app = format!("/tmp/artcraft-launcher-process-decline-{}/WordCraft", std::process::id());
+    /// Starts a shell whose own program name is `program`. It ends when the returned pipe is dropped.
+    fn start_as(program: &str, script: &str) -> std::process::ChildStdin {
+        use std::os::unix::process::CommandExt as _;
         let mut child = command("/bin/sh")
-            .args(["-c", "trap '' TERM; printf 'ready\\n'; read line", &app])
+            .arg0(program)
+            .args(["-c", &format!("{script} echo ready; read line")])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
             .spawn()
             .unwrap();
         let mut ready = String::new();
         BufReader::new(child.stdout.take().unwrap()).read_line(&mut ready).unwrap();
-        let child = std::sync::Arc::new(std::sync::Mutex::new(child));
-        let reaper = child.clone();
-        std::thread::spawn(move || {
-            while reaper.lock().unwrap().try_wait().ok().flatten().is_none() {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        });
+        let stdin = child.stdin.take().unwrap();
+        // Reaped here: an ended child that nobody waits for would still be listed.
+        std::thread::spawn(move || child.wait());
+        stdin
+    }
 
-        assert!(quit_within(Path::new(&app), false, Duration::from_secs(1)).is_err());
-        assert!(is_running(Path::new(&app)), "a gentle quit must not end it");
-        assert_eq!(quit_within(Path::new(&app), true, Duration::from_secs(1)), Ok(true));
-        assert!(!is_running(Path::new(&app)));
+    #[test]
+    fn quit_ends_only_the_apps_own_processes() {
+        let root = format!("/tmp/artcraft-launcher-process-quit-{}", std::process::id());
+        let app = format!("{root}/Word (Craft).app");
+        let other = format!("{root}/PhotoCraft.app");
+        let _window = start_as(&format!("{app}/Contents/MacOS/wordcraft"), "");
+        let _worker = start_as(&format!("{app}/Contents/MacOS/wordcraft-cli"), "");
+        let _other = start_as(&format!("{other}/Contents/MacOS/photocraft"), "");
+        // Names the app's path as an argument only, as an editor or `tail` would.
+        let _reader = RunningProbe::start(&format!("{app}/Contents/Info.plist"));
+
+        assert_eq!(quit(Path::new(&app), false), Ok(true));
+        assert!(!can_quit(Path::new(&app)));
+        assert!(can_quit(Path::new(&other)), "another app keeps running");
+        assert!(is_running(Path::new(&app)), "a process that only names the app keeps running");
+        assert_eq!(quit(Path::new(&app), false), Ok(false), "nothing left to quit");
+    }
+
+    #[test]
+    fn only_a_forced_quit_ends_an_app_that_ignores_the_request() {
+        let app = format!("/tmp/artcraft-launcher-process-decline-{}/wordcraft", std::process::id());
+        let app = Path::new(&app);
+        let _process = start_as(app.to_str().unwrap(), "trap '' TERM;");
+
+        assert!(quit_within(app, false, Duration::from_secs(1)).is_err());
+        assert!(can_quit(app));
+        assert_eq!(quit(app, true), Ok(true));
+    }
+
+    /// The process carrying an AppImage's path serves the running app's files: never signal it.
+    #[test]
+    fn an_appimage_is_never_signalled() {
+        let app = format!("/tmp/artcraft-launcher-process-image-{}/WordCraft.AppImage", std::process::id());
+        let _mount = start_as(&app, "");
+        assert_eq!(quit(Path::new(&app), true), Ok(false));
+        assert!(is_running(Path::new(&app)));
     }
 }
 
