@@ -776,7 +776,7 @@ pub mod linux {
     /// The pacman package owning `bin`: `pacman -Qo` names it and its version in one line.
     fn owned_by_pacman(bin: &Path) -> Option<Package> {
         let bin = bin.to_str()?;
-        let (name, version) = packages::parse_pacman_owner(&capture("pacman", &["-Qo", bin], Duration::from_secs(5))?)?;
+        let (name, version) = packages::parse_pacman_owner(&crate::process::capture_c_locale("pacman", &["-Qo", bin], Duration::from_secs(5))?)?;
         Some(Package { manager: InstallSource::Pacman, name, version, user: false, origin: None, installation: None })
     }
 
