@@ -1048,22 +1048,31 @@ mod desktop_shortcut_tests {
 
 /// Whether a process started from inside `path` (an exe, an AppImage, or a `.app`) is running.
 pub fn is_running(path: &Path) -> bool {
+    is_running_checked(path).unwrap_or(false)
+}
+
+/// [`is_running`], with `None` when the system gave no answer: the list of processes could not
+/// be asked for, or did not come in time. A caller about to remove a program's files must not
+/// read that as "not running".
+// shortcut: off Windows, `pgrep` gives one answer for "none found" and "could not ask", so the
+// answer there is always `Some`. Read its exit status if a caller off Windows ever needs to tell.
+pub fn is_running_checked(path: &Path) -> Option<bool> {
     if cfg!(windows) {
-        let Some(name) = path.file_name().and_then(OsStr::to_str) else { return false };
+        let name = path.file_name().and_then(OsStr::to_str)?;
         let filter = format!("IMAGENAME eq {name}");
-        let Ok(tasklist) = windows_system_program(r"System32\tasklist.exe") else { return false };
+        let tasklist = windows_system_program(r"System32\tasklist.exe").ok()?;
         let mut cmd = command(tasklist);
         cmd.args(["/FI", &filter, "/NH", "/FO", "CSV"]);
-        run_command(cmd, "tasklist", Duration::from_secs(5)).ok().is_some_and(|out| out.to_ascii_lowercase().contains(&name.to_ascii_lowercase()))
+        let out = run_command(cmd, "tasklist", Duration::from_secs(5)).ok()?;
+        Some(out.to_ascii_lowercase().contains(&name.to_ascii_lowercase()))
     } else {
-        let Some(p) = path.to_str() else { return false };
-        let pattern = pgrep_pattern(p);
+        let pattern = pgrep_pattern(path.to_str()?);
         // pgrep exits 0 when something matches; it never matches itself.
-        if in_sandbox() {
+        Some(if in_sandbox() {
             capture("flatpak-spawn", &["--host", "pgrep", "-f", "--", &pattern], Duration::from_secs(5)).is_some()
         } else {
             capture("pgrep", &["-f", "--", &pattern], Duration::from_secs(5)).is_some()
-        }
+        })
     }
 }
 

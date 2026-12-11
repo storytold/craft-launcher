@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use artcraft_launcher_core::CraftApp;
 
 use super::old_copy::{Stamp, remove_listed, stamp};
-use super::{Moved, STOPPED};
+use super::{Moved, OldCopy, STOPPED};
 use crate::http::Stop;
 use crate::manifest::Record;
 
@@ -61,10 +61,12 @@ struct Written {
 impl Written {
     fn undo(&self) {
         for file in &self.files {
+            removable(file);
             let _ = std::fs::remove_file(file);
         }
         // Never recursive: a file that is not this move's own keeps its folder.
         for folder in self.folders.iter().rev() {
+            removable(folder);
             let _ = std::fs::remove_dir(folder);
         }
     }
@@ -115,6 +117,17 @@ fn copy_tree(
     Ok(())
 }
 
+/// Takes the read-only mark off what this move wrote and is about to remove. The copy carries
+/// that mark over, and not every disk removes a file that has it: one left behind would make the
+/// next try find its folder already there.
+fn removable(path: &Path) {
+    use winsafe::co::FILE_ATTRIBUTE as Attribute;
+    let Some(path) = path.to_str() else { return };
+    if winsafe::GetFileAttributes(path).is_ok_and(|attributes| attributes.has(Attribute::READONLY)) {
+        let _ = winsafe::SetFileAttributes(path, Attribute::NORMAL);
+    }
+}
+
 /// When the file was made and last written, to give its copy.
 fn times(meta: &std::fs::Metadata) -> Option<std::fs::FileTimes> {
     use std::os::windows::fs::FileTimesExt;
@@ -142,15 +155,16 @@ fn carry_attributes(from: &Path, to: &Path) {
 /// Moves a portable app's folder (program files and whatever the app keeps beside them) into
 /// `<new_parent>/<app id>`, the one folder name the launcher accepts as owned.
 ///
-/// `running` says whether the old copy is running. It is asked once the record has switched and
-/// before anything of the old copy is removed: the copy took a while, and the app can have been
-/// started from a shortcut meanwhile. A running old copy stays whole, under its own names.
+/// `running` says whether the old copy is running, or `None` when the system gave no answer. It
+/// is asked once the record has switched and before anything of the old copy is removed: the
+/// copy took a while, and the app can have been started from a shortcut meanwhile. Only an old
+/// copy that is known not to run is removed; any other stays whole, under its own names.
 pub(crate) fn move_portable(
     app: &CraftApp,
     record: &Record,
     new_parent: &Path,
     stop: &Stop,
-    running: &mut dyn FnMut() -> bool,
+    running: &mut dyn FnMut() -> Option<bool>,
     commit: &mut dyn FnMut(&Record) -> Result<(), String>,
 ) -> Result<Moved, String> {
     use crate::portable::{recorded_files, resolve_missing, same_windows_path, validate_directory};
@@ -188,8 +202,10 @@ pub(crate) fn move_portable(
         written.undo();
         return Err(error);
     }
-    if running() {
-        return Ok(Moved { record: moved, left_behind: files.len(), old_copy_running: true });
-    }
-    Ok(Moved { record: moved, left_behind: remove_listed(root, &folders, &files, &copied), old_copy_running: false })
+    let old_copy = match running() {
+        Some(false) => return Ok(Moved { record: moved, left_behind: remove_listed(root, &folders, &files, &copied), old_copy: OldCopy::Removed }),
+        Some(true) => OldCopy::Running,
+        None => OldCopy::Unconfirmed,
+    };
+    Ok(Moved { record: moved, left_behind: files.len(), old_copy })
 }

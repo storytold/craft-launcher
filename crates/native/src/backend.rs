@@ -2462,15 +2462,22 @@ fn run_move(
     if record.is_some_and(|record| crate::relocate::overlaps(record, &paths.downloads())) {
         return Err("The launcher keeps its downloads with this app. Move the downloads to another folder first.".into());
     }
-    // Another portable app's folder moves whole too, and would take this app with it.
-    let holder = {
+    // Another portable app's folder moves whole too, and would take this app with it. Held to
+    // the end of the move, so a move started meanwhile sees this one's folder before any record
+    // names it.
+    let picked = std::path::Path::new(job.folder);
+    let own = record.filter(|record| record.kind == artcraft_launcher_core::PackageKind::PortableZip).map(|_| picked.join(app.id));
+    let held = || {
         let manifest = shared.manifest.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        crate::relocate::holder(&manifest.apps, app.id, std::path::Path::new(job.folder)).map(str::to_string)
+        crate::relocate::holder(&manifest.apps, app.id, picked).map(str::to_string)
     };
-    if let Some(holder) = holder {
-        let name = CraftApp::by_id(holder.strip_prefix("nightly:").unwrap_or(&holder)).map_or("another app", |other| other.name);
-        return Err(format!("That folder is inside {name}'s own folder, which moves as a whole. Choose another folder."));
-    }
+    let _place = crate::relocate::reserve(picked, own, held).map_err(|taken| match taken {
+        crate::relocate::Taken::Held(holder) => {
+            let name = CraftApp::by_id(holder.strip_prefix("nightly:").unwrap_or(&holder)).map_or("another app", |other| other.name);
+            format!("That folder is inside {name}'s own folder, which moves as a whole. Choose another folder.")
+        }
+        crate::relocate::Taken::Coming => "Another app is being moved there right now. Try again when that move has finished.".to_string(),
+    })?;
     #[cfg(windows)]
     if crate::relocate::support(app, &installed.location, record) == crate::relocate::Support::PerUser {
         return move_msi::run(app, shared, paths, installed, record, job);
@@ -2479,9 +2486,16 @@ fn run_move(
     let mut commit = |record: &crate::manifest::Record| commit_record(app, shared, paths, record);
     let moved = crate::relocate::move_install(app, &installed.location, record, std::path::Path::new(folder), &paths.cache, stop, &mut commit)?;
     let place = moved.record.path.parent().map_or_else(|| folder.to_string(), crate::relocate::shown);
-    Ok(if moved.old_copy_running {
+    // What the old copy saves from now on, when it quits for one, is in the old folder only.
+    let recover = "copy anything it saved since into the new folder before you remove the old one";
+    Ok(if moved.old_copy == crate::relocate::OldCopy::Running {
         format!(
-            "{} was moved to {place}. It was running from the old folder, so the old copy was left there whole. Quit it, then remove the old folder.",
+            "{} was moved to {place}. It was running from the old folder, so the old copy was left there whole. Quit it, then {recover}.",
+            app.name
+        )
+    } else if moved.old_copy == crate::relocate::OldCopy::Unconfirmed {
+        format!(
+            "{} was moved to {place}. Windows didn't say whether it was still running from the old folder, so the old copy was left there whole. Quit it if it is open, then {recover}.",
             app.name
         )
     } else if moved.left_behind == 0 {

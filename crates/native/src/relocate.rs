@@ -5,8 +5,8 @@
 //!   any point leaves one complete copy that the record names, so the app still opens.
 //! - The new copy is flushed to the disk before the record names it. An old copy that is running
 //!   once the record has switched stays whole: its files are never removed or renamed under it.
-//! - A folder inside another portable app's own folder is refused ([`holder`]): that app's next
-//!   move would carry this one off.
+//! - A folder inside another portable app's own folder is refused: that app's next move would
+//!   carry this one off. That holds for a folder a running move is still making too ([`reserve`]).
 //! - Only a copy the launcher itself owns is moved here: a portable ZIP it unpacked, or an
 //!   AppImage it recorded. A package belongs to the system's package manager.
 //! - Nothing follows a link. The destination is always a folder (or file) this move creates,
@@ -118,8 +118,19 @@ pub struct Moved {
     /// Files of the old copy that stayed: not removable, or written after they were copied. The
     /// app runs from the new place.
     pub left_behind: usize,
-    /// The old copy was running once the record had switched, so none of it was removed.
-    pub old_copy_running: bool,
+    /// What became of the old copy.
+    pub old_copy: OldCopy,
+}
+
+/// What a finished move did with the old copy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OldCopy {
+    /// Removed, but for the files counted in [`Moved::left_behind`].
+    Removed,
+    /// It was running once the record had switched, so none of it was removed.
+    Running,
+    /// The system did not say whether it was running, so none of it was removed.
+    Unconfirmed,
 }
 
 /// Moves the launcher's own copy of `app` into `folder`: a portable app into `<folder>/<app id>`,
@@ -152,7 +163,7 @@ pub fn move_install(
             changed = crate::shortcut_icons::retarget(app, &record.path, &moved.path, scratch);
             Ok(())
         };
-        let mut running = || crate::process::is_running(&record.path);
+        let mut running = || crate::process::is_running_checked(&record.path);
         let moved = move_portable(app, record, folder, stop, &mut running, &mut switch)?;
         log::info!("{}: moved to {}; {changed} shortcut(s) now open it there", app.name, moved.record.path.display());
         Ok(moved)
@@ -204,9 +215,63 @@ fn carries(record: &Record, folder: &Path) -> bool {
 
 /// The installed app, other than `moving`, whose own folder `folder` is inside. An app put there
 /// would be carried off, and then removed from where its record says it is, the next time that
-/// other app is moved. `records` are the launcher's records by app id.
+/// other app is moved. `records` are the launcher's records by app id. A record whose program is
+/// gone holds nothing: the app was removed outside the launcher, no move can carry that folder
+/// off, and the person may use it again.
 pub fn holder<'a>(records: impl IntoIterator<Item = (&'a String, &'a Record)>, moving: &str, folder: &Path) -> Option<&'a str> {
-    records.into_iter().find(|(id, record)| id.as_str() != moving && carries(record, folder)).map(|(id, _)| id.as_str())
+    records.into_iter().find(|(id, record)| id.as_str() != moving && record.path.is_file() && carries(record, folder)).map(|(id, _)| id.as_str())
+}
+
+/// The folders that portable moves running now will make their apps' own. A record names such a
+/// folder only once its move commits, so until then [`holder`] cannot see it.
+static COMING: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+fn coming() -> std::sync::MutexGuard<'static, Vec<PathBuf>> {
+    COMING.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Why [`reserve`] refused a folder.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Taken {
+    /// It is inside the own folder of the installed app with this id.
+    Held(String),
+    /// Another move that is running makes a folder there an app's own, or goes inside this one's.
+    Coming,
+}
+
+/// A place among the running moves, given up when the move is over.
+#[derive(Debug)]
+pub struct Reserved(Option<PathBuf>);
+
+impl Drop for Reserved {
+    fn drop(&mut self) {
+        if let Some(own) = self.0.take() {
+            let mut coming = coming();
+            if let Some(at) = coming.iter().position(|folder| *folder == own) {
+                coming.swap_remove(at);
+            }
+        }
+    }
+}
+
+/// Checks that a move into `folder` lands in no other app's own folder, and holds its place
+/// until the returned value is dropped, which must be after the move has committed.
+///
+/// `held` asks the records ([`holder`]) and `own` is the folder this move will make its app's own
+/// (a portable app's `<folder>/<app id>`; `None` for an app that carries no folder). The records
+/// and the running moves are read, and this move is added, under one lock: of two moves started
+/// together one sees the other here, and one that has just committed is seen in the records,
+/// since it leaves here only after that. So the rule holds whichever move starts first.
+pub fn reserve(folder: &Path, own: Option<PathBuf>, held: impl FnOnce() -> Option<String>) -> Result<Reserved, Taken> {
+    let mut coming = coming();
+    if let Some(id) = held() {
+        return Err(Taken::Held(id));
+    }
+    if coming.iter().any(|theirs| within(folder, theirs) || own.as_deref().is_some_and(|own| within(theirs, own))) {
+        return Err(Taken::Coming);
+    }
+    coming.extend(own.clone());
+    Ok(Reserved(own))
 }
 
 /// Writes the menu entry for the copy at the first path in place of the one at the second.
@@ -250,14 +315,14 @@ pub(crate) fn move_file(
     let mut temp = tempfile::NamedTempFile::new_in(&dir).map_err(|e| format!("couldn't write in {} ({e})", dir.display()))?;
     let mut input = std::fs::File::open(old).map_err(|e| format!("couldn't read {} ({e})", old.display()))?;
     std::io::copy(&mut input, temp.as_file_mut()).map_err(|e| format!("couldn't copy the app ({e})"))?;
-    // On the disk before the record names it and the old file goes.
-    temp.as_file().sync_all().map_err(|e| format!("couldn't copy the app ({e})"))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         // The program must be executable; 0o755 is not group or world writable.
         std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?; // NOSONAR
     }
+    // On the disk, with its mode, before the record names it and the old file goes.
+    temp.as_file().sync_all().map_err(|e| format!("couldn't copy the app ({e})"))?;
     stop.check().map_err(|_| STOPPED.to_string())?;
     temp.persist_noclobber(&to).map_err(|e| format!("couldn't put the app in place ({e})"))?;
     let switched = integrate(&to, old).and_then(|files| {
@@ -265,7 +330,7 @@ pub(crate) fn move_file(
         commit(&moved).map(|()| moved)
     });
     match switched {
-        Ok(moved) => Ok(Moved { record: moved, left_behind: usize::from(std::fs::remove_file(old).is_err()), old_copy_running: false }),
+        Ok(moved) => Ok(Moved { record: moved, left_behind: usize::from(std::fs::remove_file(old).is_err()), old_copy: OldCopy::Removed }),
         Err(error) => {
             // The old copy stays in use: whatever was written for the new one names it again.
             // Only then does the new copy go. An entry that may still run it keeps it.
