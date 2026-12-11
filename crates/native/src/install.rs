@@ -365,7 +365,17 @@ fn install_at_with_profile(
                         &version,
                         previous,
                         job.paths,
-                        &mut || linux::install_package(kind, verified_file, installation, None, job.stop, &mut *job.phase),
+                        &mut || {
+                            linux::install_package(
+                                kind,
+                                verified_file,
+                                installation,
+                                previous.is_some_and(|p| p.version == version),
+                                None,
+                                job.stop,
+                                &mut *job.phase,
+                            )
+                        },
                         &mut |record| match commit.as_deref_mut() {
                             Some(commit) => commit(record),
                             None => Ok(()),
@@ -505,6 +515,7 @@ fn install_at_with_profile(
             kind,
             &file,
             existing.and_then(|installed| installed.installation.as_deref()),
+            existing.is_some_and(|installed| installed.version.is_some() && installed.version == release.version),
             batch.take(),
             job.stop,
             &mut *job.phase,
@@ -1539,13 +1550,19 @@ pub(crate) mod linux {
         }
     }
 
-    /// The command that installs (or upgrades) a downloaded system package.
-    pub fn install_command(kind: PackageKind) -> Option<&'static [&'static str]> {
+    /// The command that installs, upgrades, or reinstalls a downloaded system package.
+    pub fn install_command(kind: PackageKind, reinstall: bool) -> Option<&'static [&'static str]> {
+        install_command_with(kind, reinstall, |tool| system_tool(tool).is_some())
+    }
+
+    pub(super) fn install_command_with(kind: PackageKind, reinstall: bool, has_tool: impl Fn(&str) -> bool) -> Option<&'static [&'static str]> {
         match kind {
-            // apt resolves dependencies and records the package like any other.
-            PackageKind::Deb => Some(&["apt-get", "-o", APT_WAITS, "install", "-y", "--allow-downgrades"]),
-            PackageKind::Rpm if system_tool("dnf").is_some() => Some(&["dnf", "install", "-y"]),
-            PackageKind::Rpm if system_tool("zypper").is_some() => Some(&["zypper", "--non-interactive", "install", "--allow-unsigned-rpm"]),
+            // apt resolves dependencies and records the package like any other; `--reinstall`
+            // installs when absent, upgrades/downgrades when versions differ, and restores files
+            // when reinstalling the same version.
+            PackageKind::Deb => Some(&["apt-get", "-o", APT_WAITS, "install", "-y", "--allow-downgrades", "--reinstall"]),
+            PackageKind::Rpm if has_tool("dnf") => Some(if reinstall { &["dnf", "reinstall", "-y"] } else { &["dnf", "install", "-y"] }),
+            PackageKind::Rpm if has_tool("zypper") => Some(&["zypper", "--non-interactive", "install", "--allow-unsigned-rpm", "--force"]),
             PackageKind::Rpm => Some(&["rpm", "-U", "--replacepkgs"]),
             PackageKind::ArchPkg => Some(&["pacman", "-U", "--noconfirm"]),
             _ => None,
@@ -1629,11 +1646,12 @@ pub(crate) mod linux {
         kinds
     }
 
-    /// Installs (or upgrades) a downloaded package with the system's own tools.
+    /// Installs (or upgrades/reinstalls) a downloaded package with the system's own tools.
     pub fn install_package(
         kind: PackageKind,
         file: &Path,
         installation: Option<&str>,
+        reinstall: bool,
         batch: Option<crate::queue::Gather>,
         stop: &Stop,
         phase: &mut dyn FnMut(JobPhase),
@@ -1653,9 +1671,17 @@ pub(crate) mod linux {
             }
             return Err(error.into());
         }
-        install_package_via(&SYSTEM, kind, file, installation, batch, stop, phase)
+        install_package_mode_via(&SYSTEM, PackageInstall { kind, file, installation, reinstall }, batch, stop, phase)
     }
 
+    struct PackageInstall<'a> {
+        kind: PackageKind,
+        file: &'a Path,
+        installation: Option<&'a str>,
+        reinstall: bool,
+    }
+
+    #[cfg(test)]
     pub fn install_package_via(
         root: &Root<'_>,
         kind: PackageKind,
@@ -1665,8 +1691,19 @@ pub(crate) mod linux {
         stop: &Stop,
         phase: &mut dyn FnMut(JobPhase),
     ) -> Result<(), String> {
+        install_package_mode_via(root, PackageInstall { kind, file, installation, reinstall: false }, batch, stop, phase)
+    }
+
+    fn install_package_mode_via(
+        root: &Root<'_>,
+        req: PackageInstall<'_>,
+        batch: Option<crate::queue::Gather>,
+        stop: &Stop,
+        phase: &mut dyn FnMut(JobPhase),
+    ) -> Result<(), String> {
+        let PackageInstall { kind, file, installation, reinstall } = req;
         let f = file.as_os_str();
-        if let Some(command) = install_command(kind) {
+        if let Some(command) = install_command(kind, reinstall) {
             return as_root(root, command, f, batch, stop, phase, JobPhase::Installing);
         }
         // This kind runs without the batch's shared prompt (Flatpak asks for itself, or not at
@@ -4214,10 +4251,17 @@ mod tests {
     fn several_debs_fit_one_apt_call_and_share_its_result() {
         // The files are appended to this, so it must end where apt expects packages.
         assert_eq!(
-            linux::install_command(PackageKind::Deb),
-            Some(&["apt-get", "-o", "DPkg::Lock::Timeout=60", "install", "-y", "--allow-downgrades"][..])
+            linux::install_command(PackageKind::Deb, false),
+            Some(&["apt-get", "-o", "DPkg::Lock::Timeout=60", "install", "-y", "--allow-downgrades", "--reinstall"][..])
         );
-        assert_eq!(linux::install_command(PackageKind::Flatpak), None);
+        assert_eq!(linux::install_command(PackageKind::Flatpak, false), None);
+        assert_eq!(linux::install_command_with(PackageKind::Rpm, false, |t| t == "dnf"), Some(&["dnf", "install", "-y"][..]));
+        assert_eq!(linux::install_command_with(PackageKind::Rpm, true, |t| t == "dnf"), Some(&["dnf", "reinstall", "-y"][..]));
+        assert_eq!(
+            linux::install_command_with(PackageKind::Rpm, true, |t| t == "zypper"),
+            Some(&["zypper", "--non-interactive", "install", "--allow-unsigned-rpm", "--force"][..])
+        );
+        assert_eq!(linux::install_command_with(PackageKind::Rpm, true, |_| false), Some(&["rpm", "-U", "--replacepkgs"][..]));
         let failed = || Err("the system installer stopped with error 100".to_string());
         assert_eq!(linux::shared_outcome(Ok(()), 3), Ok(()));
         assert_eq!(linux::shared_outcome(failed(), 1), failed());
