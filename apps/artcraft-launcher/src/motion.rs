@@ -70,11 +70,12 @@ mod portal {
 
     /// Keeps [`REDUCED`] to what the portal says, resetting it when the portal leaves and
     /// re-reading when a portal owner returns.
-    pub fn watch() -> zbus::Result<()> {
+    pub fn watch(ready: &mut dyn FnMut()) -> zbus::Result<()> {
         let settings = crate::settings_portal::settings()?;
         // Subscribe before reading so a change or portal exit during startup is not missed.
-        let events = crate::settings_portal::events(&settings, None)?;
+        let events = crate::settings_portal::events(None)?;
         REDUCED.store(reduced(&settings)?, Ordering::Relaxed);
+        ready();
         for event in events {
             match event? {
                 PortalEvent::SettingChanged(namespace, key, _) if is_animation_setting(&namespace, &key) => {

@@ -25,7 +25,13 @@ impl Monitor {
                     wake();
                 }
             };
-            settings_portal::keep_watching("desktop appearance", || state.strong_count() > 0, || watch(&publish), || publish(0), std::thread::sleep);
+            settings_portal::keep_watching(
+                "desktop appearance",
+                || state.strong_count() > 0,
+                |ready| watch(&publish, ready),
+                || publish(0),
+                std::thread::sleep,
+            );
         }) {
             log::warn!("couldn't monitor the system theme: {e}");
         }
@@ -60,12 +66,13 @@ fn scheme(value: OwnedValue) -> u8 {
     }
 }
 
-fn watch(publish: &impl Fn(u8)) -> zbus::Result<()> {
+fn watch(publish: &impl Fn(u8), ready: &mut dyn FnMut()) -> zbus::Result<()> {
     let proxy = settings_portal::settings()?;
     // Subscribe before reading so a theme switch or portal exit during startup is not missed.
-    let events = settings_portal::events(&proxy, Some((APPEARANCE, COLOR_SCHEME)))?;
+    let events = settings_portal::events(Some((APPEARANCE, COLOR_SCHEME)))?;
     let initial = settings_portal::read_setting(&proxy, APPEARANCE, COLOR_SCHEME)?.map_or(0, scheme);
     publish(initial);
+    ready();
     for event in events {
         match event? {
             settings_portal::PortalEvent::SettingChanged(namespace, key, value) if namespace == APPEARANCE && key == COLOR_SCHEME => {

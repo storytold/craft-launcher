@@ -43,11 +43,12 @@ pub fn settings() -> zbus::Result<Proxy<'static>> {
 }
 
 /// Subscribes to both `SettingChanged` signals (optionally filtered to one `(namespace, key)`)
-/// and `NameOwnerChanged` for `org.freedesktop.portal.Desktop` on the proxy's connection, so
-/// one blocking loop observes setting changes as well as portal exit and restart.
-pub fn events(settings: &Proxy<'_>, filter: Option<(&str, &str)>) -> zbus::Result<PortalEvents> {
-    let connection = settings.connection();
-    let dbus = DBusProxy::new(connection)?;
+/// and `NameOwnerChanged` for `org.freedesktop.portal.Desktop`. This connection only watches
+/// events; synchronous reads on the settings proxy must not feed their replies into its bounded
+/// queue while the consumer is waiting for those replies.
+pub fn events(filter: Option<(&str, &str)>) -> zbus::Result<PortalEvents> {
+    let connection = Builder::session()?.method_timeout(Duration::from_secs(3)).build()?;
+    let dbus = DBusProxy::new(&connection)?;
     let mut setting_rule = MatchRule::builder()
         .msg_type(MessageType::Signal)
         .sender(PORTAL_BUS)?
@@ -66,7 +67,7 @@ pub fn events(settings: &Proxy<'_>, filter: Option<(&str, &str)>) -> zbus::Resul
         .arg(0, PORTAL_BUS)?
         .build();
     dbus.add_match_rule(owner_rule)?;
-    Ok(PortalEvents { messages: MessageIterator::from(connection) })
+    Ok(PortalEvents { messages: MessageIterator::from(&connection) })
 }
 
 /// Blocking stream of [`PortalEvent`]s produced by [`events`].
@@ -156,15 +157,18 @@ fn read_setting_with(mut call: impl FnMut(&str) -> zbus::Result<OwnedValue>) -> 
 pub fn keep_watching(
     what: &str,
     mut alive: impl FnMut() -> bool,
-    mut watch: impl FnMut() -> zbus::Result<()>,
+    mut watch: impl FnMut(&mut dyn FnMut()) -> zbus::Result<()>,
     mut lost: impl FnMut(),
     mut sleep: impl FnMut(Duration),
 ) {
     let mut retry = FIRST_RETRY;
     while alive() {
-        match watch() {
-            Ok(()) => retry = FIRST_RETRY,
-            Err(e) => log::debug!("{what} portal: {e}"),
+        let mut ready = false;
+        if let Err(e) = watch(&mut || ready = true) {
+            log::debug!("{what} portal: {e}");
+        }
+        if ready {
+            retry = FIRST_RETRY;
         }
         lost();
         sleep(retry);
@@ -186,7 +190,7 @@ mod tests {
         keep_watching(
             "test",
             || watches.get() < 12,
-            || {
+            |_| {
                 watches.set(watches.get() + 1);
                 Err(zbus::Error::Failure("no portal".into()))
             },
@@ -202,11 +206,22 @@ mod tests {
 
     #[test]
     fn a_watch_that_worked_retries_soon_again() {
-        // Two failures, then a watch that ran until the portal left.
-        let results = RefCell::new(vec![Ok(()), Err(zbus::Error::Failure("gone".into())), Err(zbus::Error::Failure("gone".into()))]);
+        // Two startup failures, then a watch that initialized but later lost the portal.
+        let results = RefCell::new(vec![true, false, false]);
         let mut waits = Vec::new();
-        keep_watching("test", || !results.borrow().is_empty(), || results.borrow_mut().pop().unwrap_or(Ok(())), || {}, |wait| waits.push(wait));
-        assert!(waits.last() < waits.get(1));
+        keep_watching(
+            "test",
+            || !results.borrow().is_empty(),
+            |ready| {
+                if results.borrow_mut().pop().unwrap() {
+                    ready();
+                }
+                Err(zbus::Error::Failure("gone".into()))
+            },
+            || {},
+            |wait| waits.push(wait),
+        );
+        assert_eq!(waits, [FIRST_RETRY, FIRST_RETRY * 2, FIRST_RETRY]);
     }
 
     fn method_error(name: &'static str) -> zbus::Error {
