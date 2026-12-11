@@ -29,14 +29,14 @@ log = { workspace = true }
 # plus Windows Installer's read-only database API (package_facts.rs). Both crates are already in
 # Cargo.lock; sha2 hashes the signing root.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Security_Cryptography",
     "Win32_Security_WinTrust",
     "Win32_System_ApplicationInstallationAndServicing",
     "Win32_System_LibraryLoader",
 ] }
-sha2 = "0.10"
+sha2 = "0.11"
 
 [build-dependencies]
 # VERSIONINFO for the permission prompt and Task Manager; build.rs only uses it on Windows.
