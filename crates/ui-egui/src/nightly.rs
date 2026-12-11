@@ -379,6 +379,11 @@ impl NightlyState {
         self.available
     }
 
+    /// The "Uninstall developer build?" prompt is open.
+    pub(crate) fn uninstall_open(&self) -> bool {
+        self.uninstall.is_some()
+    }
+
     pub fn busy(&self) -> bool {
         self.backend.as_ref().is_some_and(|backend| backend.has_active_jobs()) || self.entries.iter().any(|entry| entry.job.is_some())
     }

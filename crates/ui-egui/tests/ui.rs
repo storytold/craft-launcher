@@ -6621,6 +6621,37 @@ fn search_shortcut_finds_an_app_by_subsequence() {
     h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: TextureCraft");
 }
 
+/// Cmd+K behind an open Extension Details dialog leaves focus in the dialog: the search behind it
+/// neither takes focus nor opens its results.
+#[test]
+fn search_shortcut_stays_off_behind_extension_details() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1440.0, 900.0));
+    h.run_steps(4);
+    let ctx = h.ctx.clone();
+    let launcher = h.state_mut().as_mut().expect("launcher");
+    launcher.set_feature_flags(artcraft_launcher_core::protocol::FeatureFlags { extensions: true, ..Default::default() });
+    launcher.preview_extensions(
+        serde_json::from_value(serde_json::json!({"items":[{"name":"Proof","summary":"Example","path_slug":"proof",
+            "namespace":{"handle":"example","display_name":"Example"},"compatibility":[{"host":"photocraft"}]}]}))
+        .expect("catalog"),
+        vec![],
+    );
+    launcher.preview_route(&ctx, "/extensions/discover").expect("discovery");
+    h.run_steps(4);
+    h.get_by_label("Proof").click();
+    h.run_steps(4);
+    assert!(h.query_all_by_role(egui::accesskit::Role::Dialog).count() > 0, "clicking the listing must open its details");
+    // A query in the field: the results would show as soon as the search opens.
+    h.state_mut().as_mut().expect("launcher").set_search_for_test("Proof");
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(3);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    assert!(!field.accesskit_node().is_focused(), "Cmd+K must not move focus behind the dialog");
+    assert!(h.query_by_label("↑ ↓ Move   Enter Open   Esc Close").is_none(), "Cmd+K must not open the results behind the dialog");
+}
+
 /// Enter on a search result that Tab focused opens that result, not the highlighted first match.
 #[test]
 fn search_enter_opens_the_result_focused_with_tab() {
