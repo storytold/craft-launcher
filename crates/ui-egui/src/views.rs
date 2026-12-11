@@ -1427,8 +1427,8 @@ impl LauncherUi {
                     let open_w = widgets::button_width(ui, tl!("Open"), 76.0).max(widgets::button_width(ui, tl!("Install"), 76.0));
                     let update_w = widgets::button_width(ui, tl!("Update"), 132.0);
                     let pin_slot = crate::density::control_h(ui) + 8.0;
-                    // A pinned row leads its actions with the drag mark, unless the order is locked.
-                    let marks = !self.settings.order_locked() && ids.iter().any(|id| self.settings.is_pinned(id));
+                    // A pinned row leads its actions with the drag mark, unless the lock holds the order (`order_held`).
+                    let marks = !self.order_held() && ids.iter().any(|id| self.settings.is_pinned(id));
                     let grip_slot = if marks { crate::card_order::MARK_SLOT_W + 8.0 } else { 0.0 };
                     // Whole points, so no column edge falls between pixels (button widths follow the text).
                     let controls_w = (update_w + open_w + 16.0 + crate::density::table_control_h(ui) + pin_slot + grip_slot).ceil();
@@ -1765,7 +1765,7 @@ impl LauncherUi {
         let gap = ui.spacing().item_spacing.x;
         let show_pin = !self.settings.hidden.contains(entry.app.id);
         // A table row leads with the drag mark; a card has its own on its left edge.
-        let show_grip = place == Place::Row && !self.settings.order_locked() && self.settings.is_pinned(entry.app.id);
+        let show_grip = place == Place::Row && !self.order_held() && self.settings.is_pinned(entry.app.id);
         if show_grip {
             self.order_mark_slot(ui, entry.app.id, entry.app.name);
             width -= crate::card_order::MARK_SLOT_W + gap;
@@ -2218,7 +2218,7 @@ impl LauncherUi {
                 self.settings.unpin_app(id);
                 ui.close();
             }
-            if allow_reorder && !self.settings.order_locked() {
+            if allow_reorder && !self.order_held() {
                 // Neighbors must be on screen under the current search/filter — catalog presence alone
                 // would let Move skip over a filtered pin with no visible change.
                 let visible: std::collections::HashSet<&str> = self.visible_ids().into_iter().collect();

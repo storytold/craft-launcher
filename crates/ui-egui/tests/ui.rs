@@ -2642,10 +2642,10 @@ fn pinning_an_app_keeps_it_on_top_until_unpinned() {
     h.state_mut().as_mut().unwrap().settings.reorder_pinned_to("photocraft", 3);
     h.run_steps(2);
     assert_eq!(&h.state().as_ref().unwrap().visible_ids_for_test()[..3], &["filmcraft", "wordcraft", "photocraft"]);
-    assert!(h.query_all_by_label_contains("Reorder").next().is_none(), "a locked order shows no drag marks");
-    unlock_card_order(&mut h);
-    h.run_steps(2);
-    h.get_all_by_label_contains("Reorder").next().expect("unlocked, pinned rows expose reorder handles");
+    // The table has no card-order lock (it sits beside Sort, on the cards), so the lock does not
+    // hold pinned rows: they keep their reorder handles with the card order locked (#1969).
+    assert!(h.state().as_ref().unwrap().settings.order_locked());
+    h.get_all_by_label_contains("Reorder").next().expect("pinned rows expose reorder handles");
 }
 
 #[test]
@@ -7586,6 +7586,30 @@ fn table_pin_menu_moves_rows_across_installation_status() {
     h.get_by_label("Move down").click();
     h.run_steps(4);
     assert_eq!(&h.state().as_ref().unwrap().visible_ids_for_test()[..3], &["vectorcraft", "wordcraft", "photocraft"]);
+}
+
+/// Table view shows no card-order lock, so the lock cannot hold its pinned rows: with the order
+/// locked (the default) a pinned row's menu still moves it, and Grid still hides Move (#1969).
+#[test]
+fn table_pinned_rows_move_with_the_card_order_locked() {
+    let (mut h, _) = harness(ViewMode::Table, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1300.0, 1200.0));
+    h.run_steps(4);
+    h.state_mut().as_mut().unwrap().settings.pinned = vec!["photocraft".into(), "vectorcraft".into()];
+    h.run_steps(4);
+    assert!(h.state().as_ref().unwrap().settings.order_locked());
+    assert!(h.query_by_label("Unlock card order").is_none(), "Table view has no lock to open");
+    h.get_by_label("More actions for PhotoCraft").click();
+    h.run_steps(4);
+    h.get_by_label("Move down").click();
+    h.run_steps(4);
+    assert_eq!(&h.state().as_ref().unwrap().visible_ids_for_test()[..2], &["vectorcraft", "photocraft"]);
+    // Grid has the lock beside Sort, and the lock still holds its pinned cards.
+    h.state_mut().as_mut().unwrap().settings.view = ViewMode::Grid;
+    h.run_steps(4);
+    h.get_by_label("More actions for PhotoCraft").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Move up").is_none() && h.query_by_label("Move down").is_none(), "a locked grid offers no Move");
 }
 
 #[test]
