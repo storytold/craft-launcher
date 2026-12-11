@@ -846,10 +846,7 @@ impl NativeBackend {
                 report_partial(app, &shared, &paths, platform);
             }
             // Local MCP state: which installed apps can be exposed + the unified bridge.
-            {
-                let _mcp = MCP_WORK.lock().unwrap_or_else(PoisonError::into_inner);
-                shared.emit(mcp_state(&shared));
-            }
+            refresh_mcp_state(&shared);
             drop(busy);
         });
     }
@@ -1461,12 +1458,21 @@ impl NativeBackend {
                     }
                     (result, _) => result,
                 };
+                #[cfg(target_os = "linux")]
+                let refresh_appimage_mcp = result.is_ok()
+                    && matches!(&work, Work::Install(_) | Work::Replace(_) | Work::Chosen(_))
+                    && manifest.apps.get(app.id).is_some_and(|record| record.kind == PackageKind::AppImage)
+                    && found.as_ref().is_some_and(|installed| installed.source == artcraft_launcher_core::InstallSource::Launcher);
                 // The manifest may change the package plan even when detection finds the same copy.
                 shared.invalidate_download_size(app.id);
                 // Counted before the job's own report: a detection that read the app earlier in
                 // this job must not publish after it, and a job need not change a record.
                 shared.advance_revision(&shared.job_key(app.id));
                 publish_detected(app, found, &shared, platform);
+                #[cfg(target_os = "linux")]
+                if refresh_appimage_mcp {
+                    refresh_mcp_state(&shared);
+                }
                 report_partial(app, &shared, &paths, platform);
                 if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
                     job.finish_nightly(work.nightly_operation(), result);
@@ -4042,6 +4048,12 @@ fn mcp_state_for(detected: &[crate::agents::AppEntry]) -> Event {
 /// Serialises MCP commands and every publication of the MCP state, so a state read before a
 /// command can't arrive after that command's own (newer) state.
 static MCP_WORK: Mutex<()> = Mutex::new(());
+
+/// Refreshes installed MCP commands while keeping publications ordered with MCP commands.
+fn refresh_mcp_state(shared: &Shared) {
+    let _mcp = MCP_WORK.lock().unwrap_or_else(PoisonError::into_inner);
+    shared.emit(mcp_state(shared));
+}
 
 /// One AI agents command, on a worker thread: detection can run package-manager queries for
 /// seconds (flatpak on Linux). Commands run one at a time; the new state is sent when done.
