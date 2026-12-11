@@ -2642,10 +2642,10 @@ fn pinning_an_app_keeps_it_on_top_until_unpinned() {
     h.state_mut().as_mut().unwrap().settings.reorder_pinned_to("photocraft", 3);
     h.run_steps(2);
     assert_eq!(&h.state().as_ref().unwrap().visible_ids_for_test()[..3], &["filmcraft", "wordcraft", "photocraft"]);
-    assert!(h.query_all_by_label_contains("Reorder").next().is_none(), "a locked order shows no drag marks");
-    unlock_card_order(&mut h);
-    h.run_steps(2);
-    h.get_all_by_label_contains("Reorder").next().expect("unlocked, pinned rows expose reorder handles");
+    // The table has no card-order lock (it sits beside Sort, on the cards), so the lock does not
+    // hold pinned rows: they keep their reorder handles with the card order locked (#1969).
+    assert!(h.state().as_ref().unwrap().settings.order_locked());
+    h.get_all_by_label_contains("Reorder").next().expect("pinned rows expose reorder handles");
 }
 
 #[test]
@@ -4872,6 +4872,44 @@ fn fetches(sent: &Rc<RefCell<Vec<Command>>>, app: &str) -> usize {
     sent.borrow().iter().filter(|c| matches!(c, Command::FetchScreenshots { app: a } if a == app)).count()
 }
 
+/// The label of the node that has the keyboard focus, or "" when it has none.
+fn focused_label(h: &Harness<'static, Option<LauncherUi>>) -> String {
+    let focused = h.root().query_all(egui_kittest::kittest::by()).find(|n| n.accesskit_node().is_focused());
+    focused.map_or(String::new(), |n| n.accesskit_node().label().unwrap_or_default().to_string())
+}
+
+/// Enlarged from the keyboard, the picture takes the focus like a dialog, Tab never stops on its
+/// unnamed backdrop, and Esc gives the focus back to the tile that opened it (#1978).
+#[test]
+fn the_enlarged_picture_takes_the_focus_and_gives_it_back() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(8);
+    h.get_by_label("PhotoCraft details").click();
+    h.run_steps(10);
+    open_gallery(&mut h);
+    h.get_by_label(LEAD_PICTURE).focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::Dialog, "Enlarge picture: PhotoCraft");
+    assert_eq!(focused_label(&h), "Close (Esc)", "opening the picture moves the focus into it");
+    // With the focus there, → still flips the picture and leaves the focus where it is.
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    h.get_by_label_contains("Levels with a live histogram · 2/4");
+    assert_eq!(focused_label(&h), "Close (Esc)", "the arrows flip pictures, not the focus");
+    // Back through the picture's controls and past them: every stop is a named control.
+    for _ in 0..3 {
+        h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Tab);
+        h.run_steps(2);
+        assert!(!focused_label(&h).is_empty(), "Tab stopped on a control with no name");
+    }
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Dialog, "Enlarge picture: PhotoCraft").is_none());
+    assert_eq!(focused_label(&h), LEAD_PICTURE, "closing gives the focus back to the tile that opened it");
+}
+
 #[test]
 fn opening_a_page_asks_for_its_pictures_once_and_only_while_it_lacks_some() {
     let (mut h, sent) = harness(ViewMode::Grid, egui::Theme::Dark, true);
@@ -6619,6 +6657,37 @@ fn search_shortcut_finds_an_app_by_subsequence() {
     h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: TextureCraft");
 }
 
+/// Cmd+K behind an open Extension Details dialog leaves focus in the dialog: the search behind it
+/// neither takes focus nor opens its results.
+#[test]
+fn search_shortcut_stays_off_behind_extension_details() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1440.0, 900.0));
+    h.run_steps(4);
+    let ctx = h.ctx.clone();
+    let launcher = h.state_mut().as_mut().expect("launcher");
+    launcher.set_feature_flags(artcraft_launcher_core::protocol::FeatureFlags { extensions: true, ..Default::default() });
+    launcher.preview_extensions(
+        serde_json::from_value(serde_json::json!({"items":[{"name":"Proof","summary":"Example","path_slug":"proof",
+            "namespace":{"handle":"example","display_name":"Example"},"compatibility":[{"host":"photocraft"}]}]}))
+        .expect("catalog"),
+        vec![],
+    );
+    launcher.preview_route(&ctx, "/extensions/discover").expect("discovery");
+    h.run_steps(4);
+    h.get_by_label("Proof").click();
+    h.run_steps(4);
+    assert!(h.query_all_by_role(egui::accesskit::Role::Dialog).count() > 0, "clicking the listing must open its details");
+    // A query in the field: the results would show as soon as the search opens.
+    h.state_mut().as_mut().expect("launcher").set_search_for_test("Proof");
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(3);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    assert!(!field.accesskit_node().is_focused(), "Cmd+K must not move focus behind the dialog");
+    assert!(h.query_by_label("↑ ↓ Move   Enter Open   Esc Close").is_none(), "Cmd+K must not open the results behind the dialog");
+}
+
 /// Enter on a search result that Tab focused opens that result, not the highlighted first match.
 #[test]
 fn search_enter_opens_the_result_focused_with_tab() {
@@ -7019,6 +7088,38 @@ fn extension_host_tiles_work_without_an_editorial_feature() {
     h.get_by_label("photocraft ×").click();
     h.run_steps(3);
     h.get_by_label("Layout");
+}
+
+/// A tab the launcher does not track yet (Updates; Installed before anything reports it) shows
+/// only its notice: the catalog's View, Filters and type controls go with the count, as they
+/// would change nothing on it. Back on Discover they return.
+#[test]
+fn untracked_extension_tabs_hide_the_catalog_controls() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1440.0, 900.0));
+    h.run_steps(4);
+    let ctx = h.ctx.clone();
+    let launcher = h.state_mut().as_mut().expect("launcher");
+    launcher.set_feature_flags(artcraft_launcher_core::protocol::FeatureFlags { extensions: true, ..Default::default() });
+    launcher.preview_extensions(
+        serde_json::from_value(serde_json::json!({"items":[{"name":"Proof","summary":"Example","path_slug":"proof",
+            "namespace":{"handle":"example","display_name":"Example"},"compatibility":[{"host":"photocraft"}]}]}))
+        .expect("catalog"),
+        vec![],
+    );
+    launcher.preview_route(&ctx, "/extensions/discover").expect("discovery");
+    h.run_steps(4);
+    let controls = |h: &Harness<'static, Option<LauncherUi>>| {
+        ["View", "Filters", "All types"].into_iter().filter(|label| h.query_by_label(label).is_some()).collect::<Vec<_>>()
+    };
+    assert_eq!(controls(&h).len(), 3, "Discover has the catalog controls: {:?}", controls(&h));
+    h.get_by_label("Updates").click();
+    h.run_steps(4);
+    h.get_by_label("The launcher lists extensions from craft.ing. It does not install or track them yet.");
+    assert!(controls(&h).is_empty(), "an untracked tab has no catalog controls: {:?}", controls(&h));
+    h.get_by_label("Discover").click();
+    h.run_steps(4);
+    assert_eq!(controls(&h).len(), 3, "the controls return on Discover: {:?}", controls(&h));
 }
 
 #[test]
@@ -7514,6 +7615,30 @@ fn table_pin_menu_moves_rows_across_installation_status() {
     h.get_by_label("Move down").click();
     h.run_steps(4);
     assert_eq!(&h.state().as_ref().unwrap().visible_ids_for_test()[..3], &["vectorcraft", "wordcraft", "photocraft"]);
+}
+
+/// Table view shows no card-order lock, so the lock cannot hold its pinned rows: with the order
+/// locked (the default) a pinned row's menu still moves it, and Grid still hides Move (#1969).
+#[test]
+fn table_pinned_rows_move_with_the_card_order_locked() {
+    let (mut h, _) = harness(ViewMode::Table, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1300.0, 1200.0));
+    h.run_steps(4);
+    h.state_mut().as_mut().unwrap().settings.pinned = vec!["photocraft".into(), "vectorcraft".into()];
+    h.run_steps(4);
+    assert!(h.state().as_ref().unwrap().settings.order_locked());
+    assert!(h.query_by_label("Unlock card order").is_none(), "Table view has no lock to open");
+    h.get_by_label("More actions for PhotoCraft").click();
+    h.run_steps(4);
+    h.get_by_label("Move down").click();
+    h.run_steps(4);
+    assert_eq!(&h.state().as_ref().unwrap().visible_ids_for_test()[..2], &["vectorcraft", "photocraft"]);
+    // Grid has the lock beside Sort, and the lock still holds its pinned cards.
+    h.state_mut().as_mut().unwrap().settings.view = ViewMode::Grid;
+    h.run_steps(4);
+    h.get_by_label("More actions for PhotoCraft").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Move up").is_none() && h.query_by_label("Move down").is_none(), "a locked grid offers no Move");
 }
 
 #[test]
@@ -8021,6 +8146,45 @@ fn choosing_compact_in_settings_makes_its_own_control_shorter() {
     assert!((height(&h, "Compact") - comfortable).abs() < 0.5, "Comfortable gives the room back");
 }
 
+/// At every window width, an Appearance row's control stays clear of the row's text: a control
+/// too wide for the room beside its name and help goes under them instead of over them (#1968).
+#[test]
+fn appearance_controls_never_cover_their_rows_text() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 900.0));
+    h.run_steps(4);
+    open_settings_category(&mut h, "Appearance");
+    // The help under each row's name: the widest part of the row's text.
+    let helps = [
+        "Follow the system or choose a mode.",
+        "Comfortable gives controls more room.",
+        "Scales text only. Controls and icons stay the same size.",
+        "Sets app icon size on cards in Apps and Nightly.",
+    ];
+    // Both Settings layouts: two columns (from 640 points of page) and three (from 1040).
+    for width in (660..=1200).step_by(20) {
+        h.set_size(egui::vec2(width as f32, 900.0));
+        h.run_steps(4);
+        let controls: Vec<egui::Rect> = h
+            .query_all_by_role(egui::accesskit::Role::Button)
+            .chain(h.query_all_by_role(egui::accesskit::Role::ComboBox))
+            .map(|node| node.rect())
+            .collect();
+        for help in helps {
+            let text = h.get_by_label(help).rect();
+            for control in &controls {
+                assert!(!control.shrink(0.5).intersects(text), "at {width} points a control {control:?} covers {help:?} {text:?}");
+            }
+        }
+    }
+    // Where there is room, the control stays beside its text rather than under it.
+    h.set_size(egui::vec2(1440.0, 900.0));
+    h.run_steps(4);
+    let help = h.get_by_label("Comfortable gives controls more room.").rect();
+    let compact = h.get_by_label("Compact").rect();
+    assert!(compact.left() > help.right() && compact.top() < help.bottom(), "a wide row keeps Density beside its help: {compact:?} {help:?}");
+}
+
 /// A Settings row is as tall as its text needs. In Compact with the largest text size, at a width
 /// where the help under "Text size" wraps to a second line, that help stays above the next row.
 #[test]
@@ -8104,4 +8268,65 @@ fn the_frame_that_chooses_compact_is_drawn_compact() {
     assert!(h.state().as_ref().unwrap().settings.compact_density, "the click chose Compact");
     let compact = h.get_by_label("Compact").rect().height();
     assert!(compact < comfortable, "the control is shorter in the frame of the choice: {compact} against {comfortable}");
+}
+
+/// Pressing Escape while a Settings dropdown is open closes only the dropdown; a second Escape
+/// closes Settings.
+#[test]
+fn escape_in_settings_dropdown_closes_only_the_dropdown() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(4);
+    open_settings_category(&mut h, "Appearance");
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Text size").click();
+    h.run_steps(4);
+    h.get_by_label("125%");
+
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(h.query_by_label("125%").is_none(), "first Escape closes the dropdown");
+    assert!(h.query_by_label("Done").is_some(), "Settings stays open after dismissing the dropdown");
+
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(h.query_by_label("Done").is_none(), "second Escape closes Settings");
+}
+
+/// Pressing Escape while the Details version menu is open closes only the menu; a second Escape
+/// closes the Details drawer.
+#[test]
+fn escape_in_details_version_menu_closes_only_the_menu() {
+    let (mut h, _, _) = details_version_list(Some(signed_photocraft("0.5.0")), vec![signed_photocraft("0.5.0"), signed_photocraft("0.4.0")]);
+    assert!(egui::Popup::is_any_open(&h.ctx), "the version menu popup must be open before pressing Escape");
+
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(!egui::Popup::is_any_open(&h.ctx), "first Escape closes the version menu");
+    assert!(h.query_by_label("Close (Esc)").is_some(), "Details stays open after dismissing the version menu");
+
+    h.key_press(egui::Key::Escape);
+    h.run_steps(30);
+    assert!(h.query_by_label("Close (Esc)").is_none(), "second Escape closes Details");
+}
+
+/// Clicking "Nightly settings" from the Nightly page opens Settings on Advanced, even when
+/// another Settings category was visited earlier.
+#[test]
+fn nightly_settings_button_opens_advanced_settings_category() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(4);
+    open_settings_category(&mut h, "Appearance");
+    h.get_by_label("Done").click();
+    h.run_steps(4);
+
+    h.state_mut().as_mut().unwrap().settings.nightly_enabled = true;
+    h.run_steps(4);
+    h.get_by_label("Nightly").click();
+    h.run_steps(4);
+    h.get_by_label("Nightly settings").click();
+    h.run_steps(4);
+
+    // Advanced shows the Developer builds (Nightly) section; Appearance does not.
+    h.get_by_label("Turn off Nightly builds");
 }

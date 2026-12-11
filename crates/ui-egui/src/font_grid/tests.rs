@@ -140,3 +140,23 @@ fn identical_display_names_are_shared_only_across_distinct_source_ids() {
     assert!(shared_source_names(&[abel.clone(), other]).is_empty());
     assert!(shared_source_names(&[abel, family("Abel".into(), "custom")]).contains("Google Fonts"));
 }
+
+#[test]
+fn script_and_language_chips_use_display_names_from_the_index() {
+    let index = Arc::new(craft_font_manager::index::bundled().unwrap());
+    let (script_id, script_name) = index
+        .scripts()
+        .iter()
+        .find(|s| s.id != s.name)
+        .map(|s| (s.id.clone(), s.name.clone()))
+        .expect("index has a script whose id differs from its name");
+    let (lang_id, lang_name) = index
+        .languages()
+        .iter()
+        .find(|l| l.id != l.name)
+        .map(|l| (l.id.clone(), l.name.clone()))
+        .expect("index has a language whose id differs from its name");
+    let grid = FontGrid { index: Some(index), script: script_id, language: lang_id, ..FontGrid::default() };
+    assert_eq!(grid.script_label(), script_name);
+    assert_eq!(grid.language_label(), lang_name);
+}

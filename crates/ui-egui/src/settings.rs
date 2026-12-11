@@ -329,10 +329,13 @@ impl Settings {
 }
 
 /// Whether this process is running inside a Flatpak container sandbox.
+///
+/// Checks only `/.flatpak-info`, never `$FLATPAK_ID`, because Flatpak IDEs/terminals leak
+/// `$FLATPAK_ID` into host child processes.
 pub fn is_flatpak_sandbox() -> bool {
     #[cfg(target_os = "linux")]
     {
-        std::env::var_os("FLATPAK_ID").is_some() || std::path::Path::new("/.flatpak-info").exists()
+        std::path::Path::new("/.flatpak-info").exists()
     }
     #[cfg(not(target_os = "linux"))]
     false
