@@ -61,6 +61,7 @@ pub fn events(filter: Option<(&str, &str)>) -> zbus::Result<PortalEvents> {
     dbus.add_match_rule(setting_rule.build())?;
     let owner_rule = MatchRule::builder()
         .msg_type(MessageType::Signal)
+        .sender(DBUS_IFACE)?
         .interface(DBUS_IFACE)?
         .member("NameOwnerChanged")?
         .path(DBUS_PATH)?
@@ -107,7 +108,10 @@ fn classify_signal(msg: &zbus::Message) -> zbus::Result<Option<PortalEvent>> {
             let (namespace, key, value): (String, String, OwnedValue) = msg.body().deserialize()?;
             Ok(Some(PortalEvent::SettingChanged(namespace, key, value)))
         }
-        (Some(DBUS_IFACE), Some("NameOwnerChanged")) => {
+        (Some(DBUS_IFACE), Some("NameOwnerChanged"))
+            if header.sender().is_some_and(|sender| sender.as_str() == DBUS_IFACE)
+                && header.path().is_some_and(|path| path.as_str() == DBUS_PATH) =>
+        {
             let (name, _old_owner, new_owner): (String, String, String) = msg.body().deserialize()?;
             if name != PORTAL_BUS {
                 return Ok(None);
@@ -263,14 +267,37 @@ mod tests {
 
     #[test]
     fn classify_signal_tracks_portal_owner_loss_and_acquisition() {
-        let lost_msg = zbus::Message::signal(DBUS_PATH, DBUS_IFACE, "NameOwnerChanged").unwrap().build(&(PORTAL_BUS, ":1.42", "")).unwrap();
+        let lost_msg = zbus::Message::signal(DBUS_PATH, DBUS_IFACE, "NameOwnerChanged")
+            .unwrap()
+            .sender(DBUS_IFACE)
+            .unwrap()
+            .build(&(PORTAL_BUS, ":1.42", ""))
+            .unwrap();
         assert!(matches!(classify_signal(&lost_msg).unwrap(), Some(PortalEvent::OwnerLost)));
 
-        let acquired_msg = zbus::Message::signal(DBUS_PATH, DBUS_IFACE, "NameOwnerChanged").unwrap().build(&(PORTAL_BUS, "", ":1.99")).unwrap();
+        let acquired_msg = zbus::Message::signal(DBUS_PATH, DBUS_IFACE, "NameOwnerChanged")
+            .unwrap()
+            .sender(DBUS_IFACE)
+            .unwrap()
+            .build(&(PORTAL_BUS, "", ":1.99"))
+            .unwrap();
         assert!(matches!(classify_signal(&acquired_msg).unwrap(), Some(PortalEvent::OwnerAcquired)));
 
-        let other_msg = zbus::Message::signal(DBUS_PATH, DBUS_IFACE, "NameOwnerChanged").unwrap().build(&("org.example.Other", ":1.1", "")).unwrap();
+        let other_msg = zbus::Message::signal(DBUS_PATH, DBUS_IFACE, "NameOwnerChanged")
+            .unwrap()
+            .sender(DBUS_IFACE)
+            .unwrap()
+            .build(&("org.example.Other", ":1.1", ""))
+            .unwrap();
         assert!(classify_signal(&other_msg).unwrap().is_none());
+
+        let other_sender = zbus::Message::signal(DBUS_PATH, DBUS_IFACE, "NameOwnerChanged")
+            .unwrap()
+            .sender(":1.22")
+            .unwrap()
+            .build(&(PORTAL_BUS, ":1.42", ""))
+            .unwrap();
+        assert!(classify_signal(&other_sender).unwrap().is_none());
 
         let changed_msg = zbus::Message::signal(PORTAL_PATH, SETTINGS_IFACE, "SettingChanged")
             .unwrap()
