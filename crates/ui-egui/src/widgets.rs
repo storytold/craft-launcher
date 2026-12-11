@@ -401,6 +401,9 @@ pub fn window_edges(ctx: &egui::Context) {
     let e = RESIZE_EDGE;
     let bands = [r.with_max_y(r.top() + e), r.with_min_y(r.bottom() - e), r.with_max_x(r.left() + e), r.with_min_x(r.right() - e)];
     for (edge, rect) in bands.into_iter().enumerate() {
+        // The cursor changes direction near a corner even within the same edge widget.
+        #[cfg(not(target_arch = "wasm32"))]
+        craft_ui::runtime::pointer::follows_pointer(ctx, rect);
         egui::Area::new(egui::Id::unique(("window-edge", edge)))
             .order(egui::Order::Tooltip)
             .movable(false)
