@@ -697,20 +697,17 @@ pub fn open(target: &std::ffi::OsStr) -> Result<(), String> {
     spawn_detached(opener(target)?)
 }
 
-/// Opens `target` with the system's default handler and watches briefly for an immediate failure
-/// exit (such as `xdg-open` failing on a missing path or broken handler). A long-running file
-/// manager is reaped in the background.
+/// Opens `target` and checks the handler's eventual exit status. Only call from a worker:
+/// file managers may stay running until the window is closed.
 #[cfg(target_os = "linux")]
 pub(crate) fn open_checked(target: &std::ffi::OsStr) -> Result<(), String> {
-    open_checked_cmd(opener(target)?, STARTUP)
+    open_checked_cmd(opener(target)?)
 }
 
 #[cfg(target_os = "linux")]
-fn open_checked_cmd(cmd: Command, startup: Duration) -> Result<(), String> {
-    match observe_startup(cmd, startup)? {
-        None => Ok(()),
-        Some(status) => Err(format!("the file manager exited with {status}")),
-    }
+fn open_checked_cmd(mut cmd: Command) -> Result<(), String> {
+    let status = cmd.status().map_err(|error| error.to_string())?;
+    if status.success() { Ok(()) } else { Err(format!("the file manager exited with {status}")) }
 }
 
 /// macOS: opens an `.app` bundle with `open`, handing `args` to the app (`open … --args`).
@@ -1574,14 +1571,14 @@ mod update_cancel_tests {
     }
 
     #[test]
-    fn open_checked_reports_immediate_nonzero_exit() {
+    fn open_checked_reports_late_nonzero_exit() {
         let mut ok = command("sh");
         ok.args(["-c", "exit 0"]);
-        assert_eq!(open_checked_cmd(ok, Duration::from_secs(1)), Ok(()));
+        assert_eq!(open_checked_cmd(ok), Ok(()));
 
         let mut fail = command("sh");
-        fail.args(["-c", "exit 4"]);
-        let err = open_checked_cmd(fail, Duration::from_secs(1)).unwrap_err();
+        fail.args(["-c", "sleep 1.1; exit 4"]);
+        let err = open_checked_cmd(fail).unwrap_err();
         assert!(err.contains("exited"), "expected exit failure message, got {err}");
     }
 }
