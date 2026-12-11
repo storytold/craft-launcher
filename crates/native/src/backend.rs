@@ -2158,11 +2158,7 @@ fn install_plan(
         Asking::Answer(system) => Some(system),
     };
     let (asset, kind) = planned_asset_on(app, &release, platform, options, (existing, record), system).ok_or_else(|| {
-        if platform.os == artcraft_launcher_core::Os::Linux
-            && options.install_locations.folder(app.id).is_some()
-            && existing.is_none()
-            && record.is_none()
-        {
+        if platform.os == artcraft_launcher_core::Os::Linux && options.install_locations.folder(app.id).is_some() && no_copy(existing, record) {
             "this release has no AppImage for a custom install folder".to_string()
         } else {
             format!("{} {} has no download for {}", app.name, release.version_label(), platform.label())
@@ -2337,7 +2333,7 @@ fn run_install(
     } else {
         previous.as_ref().zip(previous_asset.as_ref()).map(|(previous, asset)| install::Downgrade::Reinstall { previous, asset })
     };
-    let occupied = install::occupied(app, &asset, kind, existing, record, &options.install_locations, paths)?;
+    let occupied = occupied_for_install(app, &asset, kind, existing, record, &options.install_locations, paths)?;
     let replace = match replace_consent(occupied.as_deref(), approved) {
         Consent::Free => false,
         Consent::Given => true,
@@ -2648,6 +2644,29 @@ fn planned_asset(
     planned_asset_on(app, release, platform, options, (existing, record), None)
 }
 
+/// Checks whether a new install would overwrite an unrelated file at its destination. When the
+/// launcher will install a new AppImage after the old file was deleted, check the new destination.
+/// Other installers still use their recorded destinations; never transfer Replace consent.
+fn occupied_for_install(
+    app: &CraftApp,
+    asset: &artcraft_launcher_core::release::Asset,
+    kind: PackageKind,
+    existing: Option<&Installed>,
+    record: Option<&crate::manifest::Record>,
+    locations: &artcraft_launcher_core::protocol::InstallLocations,
+    paths: &Paths,
+) -> Result<Option<std::path::PathBuf>, String> {
+    let live_record = record.filter(|_| kind != PackageKind::AppImage || !no_copy(existing, record));
+    install::occupied(app, asset, kind, existing, live_record, locations, paths)
+}
+
+/// Nothing is installed: no copy was detected, and the launcher's record, if any, is of a file
+/// that is gone (the user deleted it by hand). Such a record is kept, since it still lists the
+/// menu entry and icon the launcher owns, but it doesn't make the install an update.
+fn no_copy(existing: Option<&Installed>, record: Option<&crate::manifest::Record>) -> bool {
+    existing.is_none() && record.is_none_or(|r| !r.path.exists())
+}
+
 /// [`planned_asset`], on what `system` can install when given (else asking this system now).
 fn planned_asset_on(
     app: &CraftApp,
@@ -2660,8 +2679,7 @@ fn planned_asset_on(
     let stems: Vec<&str> = app.stems().collect();
     let custom_linux = platform.os == artcraft_launcher_core::Os::Linux
         && !process::in_sandbox()
-        && existing.is_none()
-        && record.is_none()
+        && no_copy(existing, record)
         && options.install_locations.folder(app.id).is_some();
     let kinds = if existing.is_none() && record.is_some_and(|r| r.kind == PackageKind::PortableZip) {
         vec![PackageKind::PortableZip]
@@ -5432,6 +5450,29 @@ prerelease = true
         };
         let mut release = release("0.5.0");
         assert_eq!(planned_asset(app, &release, platform, &options, None, None).unwrap().1, PackageKind::AppImage);
+        // The record of an AppImage the user deleted by hand doesn't count as a copy.
+        let deleted = crate::manifest::Record {
+            version: "0.4.0".into(),
+            kind: PackageKind::AppImage,
+            path: "/custom/apps/deleted/PhotoCraft.AppImage".into(),
+            installed_at: 1,
+            files: vec![],
+            needs_root: false,
+        };
+        assert_eq!(planned_asset(app, &release, platform, &options, None, Some(&deleted)).unwrap().1, PackageKind::AppImage);
+        // With the old AppImage deleted, an unrelated file at the new custom destination still
+        // reports a collision so the UI can offer Replace.
+        let dir = tempfile::tempdir().unwrap();
+        let custom_dir = dir.path().join("custom");
+        std::fs::create_dir_all(&custom_dir).unwrap();
+        let (appimage_asset, _) = planned_asset(app, &release, platform, &options, None, Some(&deleted)).unwrap();
+        let unrelated = custom_dir.join(&appimage_asset.name);
+        std::fs::write(&unrelated, b"unrelated").unwrap();
+        let locations = artcraft_launcher_core::protocol::InstallLocations { root: Some(custom_dir.display().to_string()), ..Default::default() };
+        assert_eq!(
+            occupied_for_install(app, &appimage_asset, PackageKind::AppImage, None, Some(&deleted), &locations, &Paths::under(dir.path())).unwrap(),
+            Some(unrelated)
+        );
         release.assets.retain(|a| !a.name.ends_with(".AppImage"));
         assert!(planned_asset(app, &release, platform, &options, None, None).is_none());
         let existing = Installed {
@@ -5447,6 +5488,29 @@ prerelease = true
         assert_eq!(
             planned_asset(app, &release, platform, &options, Some(&existing), None),
             planned_asset(app, &release, platform, &system, Some(&existing), None)
+        );
+    }
+
+    #[test]
+    fn a_stale_portable_record_does_not_offer_replace_for_a_different_folder() {
+        let app = CraftApp::by_id(APP).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let new_root = dir.path().join("new");
+        std::fs::create_dir_all(new_root.join(app.id)).unwrap();
+        let record = crate::manifest::Record {
+            version: "0.4.0".into(),
+            kind: PackageKind::PortableZip,
+            path: dir.path().join("old").join(app.id).join("photocraft.exe"),
+            installed_at: 1,
+            files: vec![],
+            needs_root: false,
+        };
+        let locations = artcraft_launcher_core::protocol::InstallLocations { root: Some(new_root.display().to_string()), ..Default::default() };
+        let asset = release("0.5.0").assets.into_iter().find(|asset| asset.name.ends_with(".zip")).unwrap();
+        assert!(no_copy(None, Some(&record)));
+        assert_eq!(
+            occupied_for_install(app, &asset, PackageKind::PortableZip, None, Some(&record), &locations, &Paths::under(dir.path())).unwrap(),
+            None
         );
     }
 
