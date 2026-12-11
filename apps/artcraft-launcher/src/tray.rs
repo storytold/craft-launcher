@@ -156,15 +156,15 @@ mod sni {
         }
     }
 
-    /// Interprets the `IsStatusNotifierHostRegistered` property result: only an explicit `Ok(true)`
-    /// means a StatusNotifier host is present; `Ok(false)` and D-Bus errors treat the tray as absent.
-    fn host_available_from_property(result: Result<bool, &zbus::Error>) -> bool {
-        matches!(result, Ok(true))
+    /// A transient read error is not a permanent "no host" observation. Publish the safe
+    /// value immediately, then let the caller restart its watch.
+    fn publish_host_result<E>(result: Result<bool, E>, publish: &impl Fn(bool)) -> Result<(), E> {
+        publish(result.as_ref().copied().unwrap_or(false));
+        result.map(|_| ())
     }
 
-    fn read_host_available(proxy: &Proxy<'_>) -> bool {
-        let result = proxy.get_property::<bool>("IsStatusNotifierHostRegistered");
-        host_available_from_property(result.as_ref().map(|&b| b))
+    fn read_host_available(proxy: &Proxy<'_>, publish: &impl Fn(bool)) -> zbus::Result<()> {
+        publish_host_result(proxy.get_property::<bool>("IsStatusNotifierHostRegistered"), publish)
     }
 
     fn classify_signal(msg: &zbus::Message) -> zbus::Result<Option<SniEvent>> {
@@ -213,13 +213,12 @@ mod sni {
         dbus.add_match_rule(owner_rule)?;
         // Subscribe before reading so a host registering during startup is not missed.
         let messages = MessageIterator::from(&conn);
-        publish(read_host_available(&proxy));
+        read_host_available(&proxy, publish)?;
         mark_ready();
         for message in messages {
             let msg = message?;
             match classify_signal(&msg)? {
-                Some(SniEvent::HostRegistered) => publish(true),
-                Some(SniEvent::HostUnregistered | SniEvent::WatcherAcquired) => publish(read_host_available(&proxy)),
+                Some(SniEvent::HostRegistered | SniEvent::HostUnregistered | SniEvent::WatcherAcquired) => read_host_available(&proxy, publish)?,
                 Some(SniEvent::WatcherLost) => publish(false),
                 None => {}
             }
@@ -233,10 +232,15 @@ mod sni {
 
         #[test]
         fn host_availability_decision_covers_host_no_host_and_bus_error() {
-            assert!(host_available_from_property(Ok(true)));
-            assert!(!host_available_from_property(Ok(false)));
-            let err = zbus::Error::Failure("session bus unavailable".into());
-            assert!(!host_available_from_property(Err(&err)));
+            let available = std::cell::Cell::new(false);
+            let publish = |value| available.set(value);
+            assert_eq!(publish_host_result(Ok::<_, &str>(true), &publish), Ok(()));
+            assert!(available.get());
+            assert_eq!(publish_host_result(Ok::<_, &str>(false), &publish), Ok(()));
+            assert!(!available.get());
+            available.set(true);
+            assert_eq!(publish_host_result(Err("session bus unavailable"), &publish), Err("session bus unavailable"));
+            assert!(!available.get());
         }
 
         #[test]
