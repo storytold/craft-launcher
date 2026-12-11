@@ -300,6 +300,8 @@ pub struct LauncherUi {
     pub(crate) bell_new: std::collections::BTreeSet<String>,
     /// Alerts from the signed notices file, shown as popups until acknowledged.
     pub(crate) alerts: Vec<artcraft_launcher_core::notices::Notice>,
+    /// Messages from jobs (app id, text) that stay as popups until acknowledged, oldest first.
+    pub(crate) to_acknowledge: Vec<(String, String)>,
     pub(crate) extensions: crate::extensions::Extensions,
     pub(crate) search: String,
     pub(crate) search_open: bool,
@@ -478,6 +480,7 @@ impl LauncherUi {
             notice_pages: Default::default(),
             bell_new: std::collections::BTreeSet::new(),
             alerts: Vec::new(),
+            to_acknowledge: Vec::new(),
             extensions: Default::default(),
             search: String::new(),
             search_open: false,
@@ -1076,6 +1079,10 @@ impl LauncherUi {
                 self.on_notice(result);
                 true
             }
+            Event::Acknowledge { app, message } => {
+                self.to_acknowledge.push((app, message));
+                true
+            }
             // Nightly never changes Stable scheduling or presentation.
             Event::NightlyStatus { .. }
             | Event::NightlyRevealFailed { .. }
@@ -1146,6 +1153,8 @@ impl LauncherUi {
             self.chosen_installs.remove(&app);
         }
         match result {
+            // The popup that waits to be acknowledged says it already.
+            Ok(msg) if self.to_acknowledge.iter().any(|(_, waiting)| *waiting == msg) => {}
             Ok(msg) => self.toast(msg, false),
             // The paused card says it all.
             Err(e) if e == PAUSED => {}

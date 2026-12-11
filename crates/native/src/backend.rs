@@ -2501,7 +2501,7 @@ fn run_move(
     let place = moved.record.path.parent().map_or_else(|| folder.to_string(), crate::relocate::shown);
     // What the old copy saves from now on, when it quits for one, is in the old folder only.
     let recover = "copy anything it saved since into the new folder before you remove the old one";
-    Ok(if moved.old_copy == crate::relocate::OldCopy::Running {
+    let kept = if moved.old_copy == crate::relocate::OldCopy::Running {
         format!(
             "{} was moved to {place}. It was running from the old folder, so the old copy was left there whole. Quit it, then {recover}.",
             app.name
@@ -2512,10 +2512,13 @@ fn run_move(
             app.name
         )
     } else if moved.left_behind == 0 {
-        format!("{} was moved to {place}", app.name)
+        return Ok(format!("{} was moved to {place}", app.name));
     } else {
-        format!("{} was moved to {place}. Some files of the old copy were left in the old folder.", app.name)
-    })
+        return Ok(format!("{} was moved to {place}. Some files of the old copy were left in the old folder.", app.name));
+    };
+    // Nothing says this again later, and a message that goes by itself is easily missed.
+    shared.emit(Event::Acknowledge { app: app.id.to_string(), message: kept.clone() });
+    Ok(kept)
 }
 
 /// What the launcher keeps of the Windows Installer copy it just installed from `release` (see

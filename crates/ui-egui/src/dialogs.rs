@@ -78,37 +78,51 @@ impl LauncherUi {
         }
     }
 
-    /// The first current alert the user hasn't acknowledged, as a popup.
+    /// The first message a job left to be acknowledged, as a popup. With none, the first current
+    /// feed alert the user hasn't acknowledged.
     fn alert_popup(&mut self, ctx: &egui::Context) {
+        if let Some((app, message)) = self.to_acknowledge.first().cloned() {
+            let title = self.entry(&app).map_or(app.as_str(), |e| e.app.name);
+            // The text is part of the id: two messages about one app are two popups.
+            if Self::acknowledged(ctx, egui::Id::unique("job_message").with(&message), title, &crate::i18n::msg(&message), None) {
+                self.to_acknowledge.remove(0);
+            }
+            return;
+        }
         let now = self.backend.now();
         let Some(alert) = self.alerts.iter().find(|a| a.current(now) && !self.settings.dismissed_notices.contains(&a.id)).cloned() else { return };
+        if Self::acknowledged(ctx, egui::Id::unique("feed_alert").with(&alert.id), &alert.title, &alert.body, alert.link.as_deref()) {
+            self.settings.dismissed_notices.insert(alert.id);
+        }
+    }
+
+    /// A popup with a title, a text and OK, and whether OK was pressed. Only OK acknowledges it:
+    /// Escape or a click outside leaves it for later.
+    fn acknowledged(ctx: &egui::Context, id: egui::Id, title: &str, body: &str, link: Option<&str>) -> bool {
         let t = Tokens::get(ctx);
-        let modal = crate::sheet::modal(egui::Id::unique("feed_alert").with(&alert.id)).frame(crate::sheet::frame(&t).inner_margin(theme::PAD as i8));
+        let modal = crate::sheet::modal(id).frame(crate::sheet::frame(&t).inner_margin(theme::PAD as i8));
         let mut ok = false;
         modal.show(ctx, |ui| {
             ui.set_width(440.0f32.min(ctx.content_rect().width() - 80.0));
-            ui.label(RichText::new(&alert.title).size(18.0).family(theme::semibold()).color(t.ink_strong));
+            ui.label(RichText::new(title).size(18.0).family(theme::semibold()).color(t.ink_strong));
             ui.add_space(6.0);
             egui::ScrollArea::vertical().max_height(ctx.content_rect().height() * 0.5).show(ui, |ui| {
-                ui.add(egui::Label::new(RichText::new(&alert.body).color(t.muted)).wrap());
+                ui.add(egui::Label::new(RichText::new(body).color(t.muted)).wrap());
             });
             ui.add_space(14.0);
             // A row: a right-to-left layout straight in the column would fill the height left.
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ok = widgets::button(ui, tl!("OK"), Kind::Primary, 90.0).clicked();
-                    if let Some(link) = &alert.link
-                        && widgets::button(ui, tl!("Open link"), Kind::Secondary, 110.0).on_hover_text(link.as_str()).clicked()
+                    if let Some(link) = link
+                        && widgets::button(ui, tl!("Open link"), Kind::Secondary, 110.0).on_hover_text(link).clicked()
                     {
                         widgets::open_external_link(ui.ctx(), link);
                     }
                 });
             });
         });
-        // Only OK acknowledges it: Escape or a click outside leaves it for later.
-        if ok {
-            self.settings.dismissed_notices.insert(alert.id);
-        }
+        ok
     }
 
     /// Draws the optional icon beside a heading and an optional subtitle. The icon is decorative so

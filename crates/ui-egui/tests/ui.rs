@@ -3681,6 +3681,44 @@ fn the_current_desktop_setting_is_only_offered_where_the_os_has_desktops() {
 }
 
 #[test]
+/// A message a job leaves to be acknowledged is a popup that only OK takes away, and the job's
+/// own result does not say it a second time as a toast.
+fn a_message_to_acknowledge_stays_until_ok() {
+    let kept = "PhotoCraft was moved to D:\\Apps. The old copy was left there whole.";
+    let mut evs = events();
+    evs.push(Event::Acknowledge { app: "photocraft".into(), message: kept.into() });
+    evs.push(Event::JobFinished { app: "photocraft".into(), result: Ok(kept.into()) });
+    let mut backend = Some(Fake {
+        events: evs,
+        sent: Rc::new(RefCell::new(Vec::new())),
+        manage: true,
+        pictures: Rc::default(),
+        asked: Vec::new(),
+        downloads: Default::default(),
+        clock: Rc::new(Cell::new(NOW)),
+    });
+    let mut h = test_harness_builder(egui::Theme::Dark).with_size(egui::vec2(1180.0, 1200.0)).build_ui_state(
+        move |ui, state: &mut Option<LauncherUi>| {
+            if state.is_none()
+                && let Some(b) = backend.take()
+            {
+                *state = Some(LauncherUi::new(ui.ctx(), Box::new(b), Settings { notify: false, ..Settings::default() }));
+            }
+            if let Some(l) = state.as_mut() {
+                l.logic(&ui.ctx().clone(), &mut NoHost);
+                l.ui(ui, &mut NoHost);
+            }
+        },
+        None,
+    );
+    h.run_steps(6);
+    assert_eq!(h.query_all_by_label(kept).count(), 1, "the popup says it, and no toast repeats it");
+    h.get_by_label("OK").click();
+    h.run_steps(4);
+    assert!(h.query_by_label(kept).is_none());
+}
+
+#[test]
 /// A feed alert is acknowledged only by OK (persisted). An announcement waits in the header's bell,
 /// counted as unread until the bell is opened, and stays listed until its own Dismiss is clicked.
 fn feed_announcements_and_alerts_show_until_dismissed() {
