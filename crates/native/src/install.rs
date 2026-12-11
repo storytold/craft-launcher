@@ -2043,9 +2043,14 @@ pub(crate) mod linux {
 
     /// Whether `a` and `b` name the same AppImage file, resolving OS-owned symlinked ancestors
     /// such as Fedora Atomic's `/home -> /var/home` even after the file itself has been removed.
-    fn same_program_path(a: &Path, b: &Path) -> bool {
+    pub(super) fn same_program_path(a: &Path, b: &Path) -> bool {
         if a == b {
             return true;
+        }
+        // A relative `Exec=` (e.g. `Exec=wordcraft.AppImage`) resolves via `PATH`, not this
+        // process's working directory; only canonicalize absolute paths.
+        if !a.is_absolute() || !b.is_absolute() {
+            return false;
         }
         if let (Ok(ca), Ok(cb)) = (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
             return ca == cb;
@@ -4492,6 +4497,14 @@ mod tests {
         std::fs::remove_file(&old_via_real).unwrap();
         linux::unintegrate_from(&data, app, &old_via_sym, None);
         assert!(!desktop.exists(), "uninstall must remove unmarked entry whose canonical Exec matches removed symlinked AppImage");
+
+        // Relative paths (e.g. bare `Exec=wordcraft.AppImage` resolved via PATH) must not match
+        // an absolute path through the current working directory.
+        let cwd_file = std::env::current_dir().unwrap().join("Cargo.toml");
+        if cwd_file.is_file() {
+            assert!(!linux::same_program_path(Path::new("Cargo.toml"), &cwd_file));
+            assert!(!linux::same_program_path(&cwd_file, Path::new("./Cargo.toml")));
+        }
     }
 
     #[cfg(target_os = "linux")]
