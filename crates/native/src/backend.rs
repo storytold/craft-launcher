@@ -2333,7 +2333,7 @@ fn run_install(
     } else {
         previous.as_ref().zip(previous_asset.as_ref()).map(|(previous, asset)| install::Downgrade::Reinstall { previous, asset })
     };
-    let occupied = install::occupied(app, &asset, kind, existing, record, &options.install_locations, paths)?;
+    let occupied = occupied_for_install(app, &asset, kind, existing, record, &options.install_locations, paths)?;
     let replace = match replace_consent(occupied.as_deref(), approved) {
         Consent::Free => false,
         Consent::Given => true,
@@ -2642,6 +2642,23 @@ fn planned_asset(
     record: Option<&crate::manifest::Record>,
 ) -> Option<(Asset, PackageKind)> {
     planned_asset_on(app, release, platform, options, (existing, record), None)
+}
+
+/// Checks whether a new install would overwrite an unrelated file at its destination. When the
+/// launcher's record points to a file the user deleted (`no_copy`), check occupancy as a fresh
+/// install so the user is offered Replace, while the caller still keeps `record` for desktop
+/// integration cleanup.
+fn occupied_for_install(
+    app: &CraftApp,
+    asset: &artcraft_launcher_core::release::Asset,
+    kind: PackageKind,
+    existing: Option<&Installed>,
+    record: Option<&crate::manifest::Record>,
+    locations: &artcraft_launcher_core::protocol::InstallLocations,
+    paths: &Paths,
+) -> Result<Option<std::path::PathBuf>, String> {
+    let live_record = record.filter(|_| !no_copy(existing, record));
+    install::occupied(app, asset, kind, existing, live_record, locations, paths)
 }
 
 /// Nothing is installed: no copy was detected, and the launcher's record, if any, is of a file
@@ -5437,6 +5454,19 @@ prerelease = true
             needs_root: false,
         };
         assert_eq!(planned_asset(app, &release, platform, &options, None, Some(&deleted)).unwrap().1, PackageKind::AppImage);
+        // With the old AppImage deleted, an unrelated file at the new custom destination still
+        // reports a collision so the UI can offer Replace.
+        let dir = tempfile::tempdir().unwrap();
+        let custom_dir = dir.path().join("custom");
+        std::fs::create_dir_all(&custom_dir).unwrap();
+        let (appimage_asset, _) = planned_asset(app, &release, platform, &options, None, Some(&deleted)).unwrap();
+        let unrelated = custom_dir.join(&appimage_asset.name);
+        std::fs::write(&unrelated, b"unrelated").unwrap();
+        let locations = artcraft_launcher_core::protocol::InstallLocations { root: Some(custom_dir.display().to_string()), ..Default::default() };
+        assert_eq!(
+            occupied_for_install(app, &appimage_asset, PackageKind::AppImage, None, Some(&deleted), &locations, &Paths::under(dir.path())).unwrap(),
+            Some(unrelated)
+        );
         release.assets.retain(|a| !a.name.ends_with(".AppImage"));
         assert!(planned_asset(app, &release, platform, &options, None, None).is_none());
         let existing = Installed {
