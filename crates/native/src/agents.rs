@@ -241,13 +241,13 @@ pub fn installed_apps(detect: impl Fn(&CraftApp) -> Option<artcraft_launcher_cor
                     crate::process::run_command(info, "flatpak", std::time::Duration::from_secs(3))
                 });
             }
-            native_entry(app, &installed.location)
+            native_entry(app, &installed)
         })
         .collect()
 }
 
-fn native_entry(app: &CraftApp, location: &str) -> Option<AppEntry> {
-    let command = cli_path_for(location, app).filter(|path| path.is_absolute())?;
+fn native_entry(app: &CraftApp, installed: &artcraft_launcher_core::Installed) -> Option<AppEntry> {
+    let command = cli_path_for(installed, app).filter(|path| path.is_absolute())?;
     Some(AppEntry { id: app.id.into(), name: app.name.into(), command, args: vec!["mcp".into()] })
 }
 
@@ -349,19 +349,35 @@ fn flatpak_consent_args(config: &Path, dir: &Path, inherited_flags: Option<&str>
     Some(vec![format!("--filesystem={path}:ro"), format!("--env={DIR_ENV}={path}"), format!("--env={}={flags}", craft_flags::ENV)])
 }
 
-/// The `-cli` binary beside a detected main executable, under any name the app has shipped as
-/// (current first), with or without `.exe`.
-fn cli_path_for(location: &str, app: &CraftApp) -> Option<PathBuf> {
-    let dir = Path::new(location).parent()?;
+/// The `-cli` binary of a detected copy, under any name the app has shipped as (current first),
+/// with or without `.exe`. A macOS app bundle's CLI is inside it, in `Contents/MacOS`, and must be
+/// one this user can run; any other copy's is beside its main executable.
+fn cli_path_for(installed: &artcraft_launcher_core::Installed, app: &CraftApp) -> Option<PathBuf> {
+    let location = Path::new(&installed.location);
+    let bundle = installed.source == artcraft_launcher_core::InstallSource::MacApp;
+    let dir = if bundle { location.join("Contents").join("MacOS") } else { location.parent()?.to_path_buf() };
     for stem in app.stems() {
         for ext in ["", ".exe"] {
             let candidate = dir.join(format!("{stem}-cli{ext}"));
-            if candidate.is_file() {
+            if candidate.is_file() && (!bundle || is_executable(&candidate)) {
                 return Some(candidate);
             }
         }
     }
     None
+}
+
+/// Whether this user may run the file at `path`; always on a system without execute permissions.
+fn is_executable(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        rustix::fs::access(path, rustix::fs::Access::EXEC_OK).is_ok()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        true
+    }
 }
 
 /// Names another `craft-ai-mcp` than the one beside the launcher (development, tests).
