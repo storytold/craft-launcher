@@ -137,9 +137,19 @@ impl Platform {
         #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
         let arch = {
             static HOST_ARCH: std::sync::OnceLock<Arch> = std::sync::OnceLock::new();
-            *HOST_ARCH.get_or_init(|| match std::process::Command::new("/usr/sbin/sysctl").args(["-in", "sysctl.proc_translated"]).output() {
-                Ok(output) if output.status.success() && output.stdout.trim_ascii() == b"1" => Arch::Arm64,
-                _ => arch,
+            HOST_ARCH.get().copied().unwrap_or_else(|| {
+                let Ok(output) = std::process::Command::new("/usr/sbin/sysctl").args(["-in", "sysctl.proc_translated"]).output() else {
+                    return arch;
+                };
+                if !output.status.success() {
+                    return arch;
+                }
+                let detected = match output.stdout.trim_ascii() {
+                    b"1" => Arch::Arm64,
+                    b"0" | b"" => arch, // sysctl -i leaves an unknown key empty on Intel.
+                    _ => return arch,
+                };
+                *HOST_ARCH.get_or_init(|| detected)
             })
         };
         Some(Self { os, arch })
