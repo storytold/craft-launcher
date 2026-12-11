@@ -1307,19 +1307,19 @@ fn prepare_home(home: &Path) {
 /// the user's.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn staging_dir(dir: &Path) -> Result<tempfile::TempDir, String> {
-    tempfile::Builder::new()
-        .prefix(".artcraft-launcher-")
-        .tempdir_in(dir)
-        .map_err(|e| {
-            let message = format!("couldn't create a staging folder in {} ({e})", dir.display());
-            #[cfg(target_os = "macos")]
-            if e.kind() == std::io::ErrorKind::PermissionDenied {
-                return format!(
-                    "{message}. This account cannot write to that folder. Ask an administrator to update the app using its signed disk image in Finder. For a new installation, choose a writable folder such as Applications in your home folder."
-                );
-            }
-            message
-        })
+    tempfile::Builder::new().prefix(".artcraft-launcher-").tempdir_in(dir).map_err(|e| staging_dir_error(dir, &e, cfg!(target_os = "macos")))
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+fn staging_dir_error(dir: &Path, err: &std::io::Error, explain_macos_permissions: bool) -> String {
+    let message = format!("couldn't create a staging folder in {} ({err})", dir.display());
+    if explain_macos_permissions && err.kind() == std::io::ErrorKind::PermissionDenied {
+        format!(
+            "{message}. This account cannot write to that folder. Ask an administrator to update the app using its signed disk image in Finder. For a new installation, choose a writable folder such as Applications in your home folder."
+        )
+    } else {
+        message
+    }
 }
 
 /// Moves `staged` into place at `dest`, keeping the old copy until the new one is there.
@@ -4866,6 +4866,35 @@ mod tests {
         for (appimage, flatpak) in [(true, true), (false, false), (false, true)] {
             assert!(!order_available_kinds(false, appimage, flatpak, true, true, false).contains(&PackageKind::TarGz));
         }
+    }
+
+    #[test]
+    fn staging_dir_permission_denied_explains_how_to_proceed_on_macos() {
+        let dir = Path::new("/Applications");
+        let denied = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "permission denied");
+        let macos = staging_dir_error(dir, &denied, true);
+        assert!(macos.contains("couldn't create a staging folder in /Applications"), "{macos}");
+        assert!(macos.contains("administrator"), "{macos}");
+        assert!(macos.contains("Applications in your home folder"), "{macos}");
+
+        let non_macos = staging_dir_error(dir, &denied, false);
+        assert!(non_macos.contains("couldn't create a staging folder in /Applications"), "{non_macos}");
+        assert!(!non_macos.contains("administrator"), "{non_macos}");
+
+        let missing = std::io::Error::new(std::io::ErrorKind::NotFound, "not found");
+        let other = staging_dir_error(dir, &missing, true);
+        assert!(other.contains("couldn't create a staging folder in /Applications"), "{other}");
+        assert!(!other.contains("administrator"), "{other}");
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn staging_dir_reports_error_when_parent_folder_is_missing() {
+        let root = tempfile::tempdir().unwrap();
+        let missing = root.path().join("missing");
+        let error = staging_dir(&missing).unwrap_err();
+        assert!(error.contains("couldn't create a staging folder in"), "{error}");
+        assert!(error.contains(&missing.display().to_string()), "{error}");
     }
 
     #[cfg(target_os = "macos")]
