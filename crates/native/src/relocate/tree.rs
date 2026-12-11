@@ -1,0 +1,146 @@
+//! Moving a portable app's folder on Windows: the listing of the old folder, the copy into a
+//! folder this move creates, and the switch of the record. Invariants are in [`super`]; what
+//! happens to the old copy afterwards is in [`super::old_copy`].
+
+use std::path::{Path, PathBuf};
+
+use artcraft_launcher_core::CraftApp;
+
+use super::old_copy::{Stamp, remove_listed, stamp};
+use super::{Moved, STOPPED};
+use crate::http::Stop;
+use crate::manifest::Record;
+
+/// A walk gives up after this many files and folders. An app has a few thousand.
+const MAX_ENTRIES: usize = 100_000;
+
+/// `record` with every path under `root` placed under `to` instead.
+fn rebased(record: &Record, root: &Path, to: &Path) -> Result<Record, String> {
+    let place =
+        |path: &Path| path.strip_prefix(root).map(|inside| to.join(inside)).map_err(|_| "The install record points outside its folder.".to_string());
+    Ok(Record { path: place(&record.path)?, files: record.files.iter().map(|file| place(file)).collect::<Result<_, _>>()?, ..record.clone() })
+}
+
+/// The folders (each before what it holds) and files under `root`, relative to it, and the bytes
+/// the files hold. A link anywhere stops the move: its target is not the app's to carry along.
+fn listing(root: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>, u64), String> {
+    let (mut folders, mut files, mut bytes) = (Vec::new(), Vec::new(), 0u64);
+    let mut pending = vec![PathBuf::new()];
+    while let Some(folder) = pending.pop() {
+        for entry in std::fs::read_dir(root.join(&folder)).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let relative = folder.join(entry.file_name());
+            let meta = std::fs::symlink_metadata(entry.path()).map_err(|e| e.to_string())?;
+            if crate::portable::linked(&meta) || !(meta.is_dir() || meta.is_file()) {
+                return Err(format!("{} is a link, so the app was left where it is.", entry.path().display()));
+            }
+            if folders.len() + files.len() >= MAX_ENTRIES {
+                return Err("The app's folder holds too many files to move from here.".into());
+            }
+            if meta.is_dir() {
+                folders.push(relative.clone());
+                pending.push(relative);
+            } else {
+                bytes = bytes.saturating_add(meta.len());
+                files.push(relative);
+            }
+        }
+    }
+    // A folder is listed when its parent is read, so sorting by depth keeps parents first.
+    folders.sort_by_key(|folder| folder.components().count());
+    Ok((folders, files, bytes))
+}
+
+/// What a move has written so far, so that exactly that can be taken away again.
+#[derive(Default)]
+struct Written {
+    folders: Vec<PathBuf>,
+    files: Vec<PathBuf>,
+}
+
+impl Written {
+    fn undo(&self) {
+        for file in &self.files {
+            let _ = std::fs::remove_file(file);
+        }
+        // Never recursive: a file that is not this move's own keeps its folder.
+        for folder in self.folders.iter().rev() {
+            let _ = std::fs::remove_dir(folder);
+        }
+    }
+}
+
+fn copy_tree(
+    root: &Path,
+    to: &Path,
+    folders: &[PathBuf],
+    files: &[PathBuf],
+    stop: &Stop,
+    written: &mut Written,
+    copied: &mut Vec<Option<Stamp>>,
+) -> Result<(), String> {
+    let failed = |what: &Path, e: std::io::Error| format!("couldn't write {} ({e})", what.display());
+    // Only `create_dir` succeeding makes a folder this move's own.
+    for folder in std::iter::once(to.to_path_buf()).chain(folders.iter().map(|folder| to.join(folder))) {
+        std::fs::create_dir(&folder).map_err(|e| failed(&folder, e))?;
+        written.folders.push(folder);
+    }
+    for file in files {
+        stop.check().map_err(|_| STOPPED.to_string())?;
+        let target = to.join(file);
+        let mut input = std::fs::File::open(root.join(file)).map_err(|e| format!("couldn't read {} ({e})", root.join(file).display()))?;
+        // Taken before the first byte is read, so a write during the copy shows as a change too.
+        copied.push(input.metadata().ok().and_then(|meta| stamp(&meta)));
+        let mut output = std::fs::OpenOptions::new().write(true).create_new(true).open(&target).map_err(|e| failed(&target, e))?;
+        written.files.push(target.clone());
+        std::io::copy(&mut input, &mut output).map_err(|e| failed(&target, e))?;
+    }
+    Ok(())
+}
+
+/// Moves a portable app's folder (program files and whatever the app keeps beside them) into
+/// `<new_parent>/<app id>`, the one folder name the launcher accepts as owned.
+pub(crate) fn move_portable(
+    app: &CraftApp,
+    record: &Record,
+    new_parent: &Path,
+    stop: &Stop,
+    commit: &mut dyn FnMut(&Record) -> Result<(), String>,
+) -> Result<Moved, String> {
+    use crate::portable::{recorded_files, resolve_missing, same_windows_path, validate_directory};
+    let (root, _) = recorded_files(app, record)?;
+    validate_directory(new_parent)?;
+    if !new_parent.is_dir() {
+        return Err(format!("{} isn't a folder.", new_parent.display()));
+    }
+    let to = resolve_missing(new_parent)?.join(app.id);
+    if same_windows_path(&to, root) {
+        return Err(format!("{} is already in that folder.", app.name));
+    }
+    let holds = |outer: &Path, inner: &Path| inner.ancestors().any(|ancestor| same_windows_path(ancestor, outer));
+    if holds(root, &to) || holds(&to, root) {
+        return Err("Choose a folder outside the app's own folder.".into());
+    }
+    if std::fs::symlink_metadata(&to).is_ok() {
+        return Err(format!("{} already exists. Choose another folder, or remove it first.", to.display()));
+    }
+    let (folders, files, bytes) = listing(root)?;
+    if crate::storage::disk_space(new_parent).is_some_and(|(free, _)| free < bytes) {
+        return Err("There isn't enough free space on that disk.".into());
+    }
+    let moved = rebased(record, root, &to)?;
+    let (mut written, mut copied) = (Written::default(), Vec::with_capacity(files.len()));
+    // The program is looked for in the copy: one that left the old folder after the record was
+    // checked was not listed, and the new record must not name a file that is not there.
+    let program_came =
+        |()| if moved.path.is_file() { Ok(()) } else { Err(format!("{} is missing its program, so it was left where it is.", app.name)) };
+    let switched = copy_tree(root, &to, &folders, &files, stop, &mut written, &mut copied)
+        .and_then(program_came)
+        .and_then(|()| stop.check().map_err(|_| STOPPED.to_string()))
+        .and_then(|()| commit(&moved));
+    if let Err(error) = switched {
+        written.undo();
+        return Err(error);
+    }
+    Ok(Moved { record: moved, left_behind: remove_listed(root, &folders, &files, &copied) })
+}

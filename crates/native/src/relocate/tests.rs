@@ -107,6 +107,7 @@ fn an_appimage_moves_with_its_menu_entry_and_a_failed_switch_puts_both_back() {
 
 #[cfg(windows)]
 mod portable {
+    use super::super::old_copy::*;
     use super::super::*;
 
     struct Fixture {
