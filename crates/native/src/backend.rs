@@ -1459,7 +1459,8 @@ impl NativeBackend {
                     (result, _) => result,
                 };
                 #[cfg(target_os = "linux")]
-                let refresh_appimage_mcp = result.is_ok()
+                let refresh_appimage_mcp = shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable
+                    && result.is_ok()
                     && matches!(&work, Work::Install(_) | Work::Replace(_) | Work::Chosen(_))
                     && manifest.apps.get(app.id).is_some_and(|record| record.kind == PackageKind::AppImage)
                     && found.as_ref().is_some_and(|installed| installed.source == artcraft_launcher_core::InstallSource::Launcher);
