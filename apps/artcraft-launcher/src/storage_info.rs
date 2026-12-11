@@ -12,7 +12,7 @@ use artcraft_launcher_native::cache_gate;
 use artcraft_launcher_native::paths::Paths;
 use artcraft_launcher_native::relocate;
 use artcraft_launcher_native::storage;
-use artcraft_launcher_ui_egui::{Disk, MoveSupport, Storage, StorageFolder};
+use artcraft_launcher_ui_egui::{Disk, MoveSupport, Storage, StorageApp, StorageFolder};
 
 /// A measurement is taken again after this long while the page is shown.
 const FRESH_FOR: Duration = Duration::from_secs(60);
@@ -22,8 +22,8 @@ const MEASURERS: usize = 4;
 
 #[derive(Default)]
 struct Measured {
-    /// The apps (id, location) the sizes are for.
-    apps: Vec<(String, String)>,
+    /// The installed apps the sizes are for.
+    apps: Vec<StorageApp>,
     cache_bytes: u64,
     app_bytes: Vec<(String, u64)>,
     app_moves: Vec<(String, MoveSupport)>,
@@ -97,9 +97,9 @@ fn measured_together<T: Sync, R: Send>(items: &[T], measure: impl Fn(&T) -> R + 
 }
 
 impl StorageInfo {
-    /// The current answer for `apps` (id and location of each installed app). `apps_folder` is
-    /// where new apps are installed; its disk is the one reported.
-    pub fn snapshot(&self, apps: &[(String, String)], apps_folder: Option<&str>) -> Option<Storage> {
+    /// The current answer for `apps`. `apps_folder` is where new apps are installed; its disk is
+    /// the one reported.
+    pub fn snapshot(&self, apps: &[StorageApp], apps_folder: Option<&str>) -> Option<Storage> {
         let paths = Paths::new().ok()?;
         let mut measured = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if due(measured.running, measured.apps == apps, measured.finished.map(|at| at.elapsed())) {
@@ -111,14 +111,14 @@ impl StorageInfo {
                 let own_apps = paths.apps();
                 // Read from the record on disk and the registry, so it is asked here, not per frame.
                 let manifest = artcraft_launcher_native::manifest::Manifest::load(&paths.manifest());
-                let each = measured_together(&apps, |(id, location)| {
-                    let bytes = measure_app_bytes(location, &own_apps);
-                    let support =
-                        artcraft_launcher_core::CraftApp::by_id(id).map(|app| move_support(relocate::support(app, location, manifest.apps.get(id))));
+                let each = measured_together(&apps, |app| {
+                    let bytes = measure_app_bytes(app, &own_apps);
+                    let support = artcraft_launcher_core::CraftApp::by_id(&app.id)
+                        .map(|craft| move_support(relocate::support(craft, &app.location, manifest.apps.get(&app.id))));
                     (bytes, support)
                 });
-                let app_bytes = apps.iter().zip(&each).map(|((id, _), (bytes, _))| (id.clone(), *bytes)).collect();
-                let app_moves = apps.iter().zip(&each).filter_map(|((id, _), (_, support))| Some((id.clone(), (*support)?))).collect();
+                let app_bytes = apps.iter().zip(&each).map(|(app, (bytes, _))| (app.id.clone(), *bytes)).collect();
+                let app_moves = apps.iter().zip(&each).filter_map(|(app, (_, support))| Some((app.id.clone(), (*support)?))).collect();
                 let models_folder = artcraft_launcher_native::ai_models::shared_folder();
                 let mut measured = shared.lock().unwrap_or_else(PoisonError::into_inner);
                 // A move may have started or failed meanwhile: its state is not this worker's.
@@ -232,72 +232,45 @@ impl StorageInfo {
     }
 }
 
-/// Measures the disk size of an installed app from its recorded `location`.
+/// Measures the disk size of an installed app from its recorded `StorageApp`.
 /// On Linux, Flatpak apps record their bare application ID instead of a filesystem path; resolve
-/// the active deployment directory so Settings > Storage shows real sizes instead of 0 B and never
-/// interprets an app ID relative to the current working directory.
-fn measure_app_bytes(location: &str, own_apps: &Path) -> u64 {
-    let path = Path::new(location);
+/// the deployment through `packages::flatpak_location` using the recorded installation scope, and
+/// fall back to host `flatpak info --show-size` when the launcher's Flatpak sandbox cannot read
+/// host deployments directly.
+fn measure_app_bytes(app: &StorageApp, own_apps: &Path) -> u64 {
+    #[cfg(target_os = "linux")]
+    if app.source == artcraft_launcher_core::InstallSource::Flatpak {
+        return measure_flatpak_bytes(
+            &app.location,
+            app.installation.as_deref(),
+            artcraft_launcher_native::packages::flatpak_location,
+            artcraft_launcher_native::packages::flatpak_size,
+        );
+    }
+    let path = Path::new(&app.location);
     if path.is_absolute() {
         return storage::tree_size(&storage::measured_path(path, storage::LAYOUT, own_apps));
-    }
-    #[cfg(target_os = "linux")]
-    {
-        if let Some(dir) = resolve_flatpak_dir(location) {
-            return storage::tree_size(&dir);
-        }
     }
     0
 }
 
 #[cfg(target_os = "linux")]
-fn is_flatpak_id(location: &str) -> bool {
-    !location.is_empty() && !location.contains('/') && !location.contains('\\') && location != "." && location != ".." && location.contains('.')
-}
-
-#[cfg(target_os = "linux")]
-fn resolve_flatpak_dir(id: &str) -> Option<PathBuf> {
-    if !is_flatpak_id(id) {
-        return None;
-    }
-    let mut roots = Vec::new();
-    if let Some(host_data) = std::env::var_os("HOST_XDG_DATA_HOME").filter(|v| !v.is_empty()).map(PathBuf::from) {
-        roots.push(host_data.join("flatpak"));
-    }
-    if let Some(xdg_data) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()).map(PathBuf::from) {
-        let candidate = xdg_data.join("flatpak");
-        if !roots.contains(&candidate) {
-            roots.push(candidate);
+fn measure_flatpak_bytes(
+    id: &str,
+    installation: Option<&str>,
+    resolve_location: impl FnOnce(&str, Option<&str>) -> Option<PathBuf>,
+    resolve_host_size: impl FnOnce(&str, Option<&str>) -> Option<u64>,
+) -> u64 {
+    if let Some(dir) = resolve_location(id, installation) {
+        let target = std::fs::canonicalize(&dir).unwrap_or(dir);
+        if target.is_dir() {
+            let bytes = storage::tree_size(&target);
+            if bytes > 0 {
+                return bytes;
+            }
         }
     }
-    if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()).map(PathBuf::from) {
-        let candidate = home.join(".local/share/flatpak");
-        if !roots.contains(&candidate) {
-            roots.push(candidate);
-        }
-    }
-    roots.push(PathBuf::from("/var/lib/flatpak"));
-    resolve_flatpak_dir_in(id, &roots).or_else(|| {
-        let output = artcraft_launcher_native::process::capture_flatpak(&["info", "--show-location", id], Duration::from_secs(3))?;
-        let path = PathBuf::from(output.trim());
-        path.is_absolute().then(|| std::fs::canonicalize(&path).unwrap_or(path))
-    })
-}
-
-#[cfg(target_os = "linux")]
-fn resolve_flatpak_dir_in(id: &str, roots: &[PathBuf]) -> Option<PathBuf> {
-    if !is_flatpak_id(id) {
-        return None;
-    }
-    for root in roots {
-        let active = root.join("app").join(id).join("current/active");
-        if let Ok(resolved) = std::fs::canonicalize(&active)
-            && resolved.is_dir()
-        {
-            return Some(resolved);
-        }
-    }
-    None
+    resolve_host_size(id, installation).unwrap_or(0)
 }
 
 /// Shows the downloads cache, the folder new apps are installed in, the shared AI models folder
@@ -515,7 +488,7 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn flatpak_storage_resolves_symlinked_active_deployment_and_measures_its_files() {
+    fn flatpak_storage_uses_recorded_installation_and_falls_back_to_host_size() {
         let root = tempfile::tempdir().unwrap();
         let flatpak_root = root.path().join("flatpak");
         let commit_dir = flatpak_root.join("app/ai.storyteller.photocraft/x86_64/stable/abcdef");
@@ -525,11 +498,44 @@ mod tests {
         let branch_dir = flatpak_root.join("app/ai.storyteller.photocraft/x86_64/stable");
         std::os::unix::fs::symlink("abcdef", branch_dir.join("active")).unwrap();
         std::os::unix::fs::symlink("x86_64/stable", flatpak_root.join("app/ai.storyteller.photocraft/current")).unwrap();
+        let active = flatpak_root.join("app/ai.storyteller.photocraft/current/active");
 
-        let resolved = resolve_flatpak_dir_in("ai.storyteller.photocraft", std::slice::from_ref(&flatpak_root)).unwrap();
-        assert_eq!(storage::tree_size(&resolved), 4096);
-        // Non-absolute traversal or unknown IDs never resolve or read relative paths.
-        assert_eq!(resolve_flatpak_dir_in("../etc", std::slice::from_ref(&flatpak_root)), None);
-        assert_eq!(measure_app_bytes("not-a-path", root.path()), 0);
+        // Local readable deployment: passes recorded installation and measures files locally.
+        let mut saw_scope = None;
+        let bytes = measure_flatpak_bytes(
+            "ai.storyteller.photocraft",
+            Some("extra"),
+            |id, installation| {
+                saw_scope = Some((id.to_owned(), installation.map(str::to_owned)));
+                Some(active.clone())
+            },
+            |_, _| panic!("host size fallback is unnecessary when local deployment is readable"),
+        );
+        assert_eq!(bytes, 4096);
+        assert_eq!(saw_scope, Some(("ai.storyteller.photocraft".into(), Some("extra".into()))));
+
+        // Unreadable host deployment (e.g. `/var/lib/flatpak` from inside a Flatpak sandbox):
+        // falls back to host `flatpak info <scope> --show-size`.
+        let mut fallback_scope = None;
+        let sandbox_bytes = measure_flatpak_bytes(
+            "ai.storyteller.photocraft",
+            Some("system"),
+            |_, _| Some(root.path().join("unreadable-host-path")),
+            |id, installation| {
+                fallback_scope = Some((id.to_owned(), installation.map(str::to_owned)));
+                Some(74_058_752)
+            },
+        );
+        assert_eq!(sandbox_bytes, 74_058_752);
+        assert_eq!(fallback_scope, Some(("ai.storyteller.photocraft".into(), Some("system".into()))));
+
+        // Non-Flatpak relative locations never read relative to CWD.
+        let non_flatpak = StorageApp {
+            id: "photocraft".into(),
+            location: "not-a-path".into(),
+            source: artcraft_launcher_core::InstallSource::Launcher,
+            installation: None,
+        };
+        assert_eq!(measure_app_bytes(&non_flatpak, root.path()), 0);
     }
 }

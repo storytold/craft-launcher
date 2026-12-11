@@ -116,9 +116,9 @@ pub trait Host {
     fn ai_connections(&mut self) -> Option<artcraft_launcher_core::ai_connections::AiConnections> {
         None
     }
-    /// What Settings > Storage shows, for the installed `apps` (id and location) and the folder
+    /// What Settings > Storage shows, for the installed `apps` and the folder
     /// new apps go in. `None` where the shell cannot measure (the web build).
-    fn storage(&mut self, _apps: &[(String, String)], _apps_folder: Option<&str>) -> Option<crate::Storage> {
+    fn storage(&mut self, _apps: &[crate::StorageApp], _apps_folder: Option<&str>) -> Option<crate::Storage> {
         None
     }
     /// Removes the downloads the launcher is not using.
