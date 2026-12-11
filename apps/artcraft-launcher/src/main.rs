@@ -14,6 +14,8 @@ mod mock;
 mod motion;
 mod runtime_info;
 mod settings_file;
+#[cfg(all(unix, not(target_os = "macos")))]
+mod settings_portal;
 #[cfg(target_os = "macos")]
 mod spaces;
 mod storage_info;

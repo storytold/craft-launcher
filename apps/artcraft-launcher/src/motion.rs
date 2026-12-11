@@ -29,56 +29,75 @@ pub fn reduced() -> bool {
 
 /// Does the desktop ask for fewer animations? What its settings portal last said: the first call
 /// starts a thread that asks it and then follows its changes, as an answer over D-Bus can take a
-/// while and the UI must not wait for one. Animations stay on until it has answered, and where
-/// there is no portal.
+/// while and the UI must not wait for one. The thread tries again when the portal isn't up yet
+/// or goes away. Animations stay on until it has answered, and while there is no portal.
 #[cfg(all(unix, not(target_os = "macos")))]
 pub fn reduced() -> bool {
     use std::sync::Once;
     use std::sync::atomic::Ordering;
     static WATCH: Once = Once::new();
     WATCH.call_once(|| {
-        std::thread::spawn(|| {
-            if let Err(e) = portal::watch() {
-                log::debug!("the desktop's animation setting can't be read: {e}");
-            }
-        });
+        if let Err(e) = std::thread::Builder::new().name("reduced-motion".into()).spawn(|| {
+            crate::settings_portal::keep_watching(
+                "desktop animation setting",
+                || true,
+                portal::watch,
+                || portal::REDUCED.store(false, Ordering::Relaxed),
+                std::thread::sleep,
+            );
+        }) {
+            log::warn!("couldn't follow the desktop's animation setting: {e}");
+        }
     });
     portal::REDUCED.load(Ordering::Relaxed)
 }
 
-/// The XDG desktop portal's settings, which a sandboxed Flatpak can read as well.
+/// The desktop's animation settings, from the XDG desktop portal.
 #[cfg(all(unix, not(target_os = "macos")))]
 mod portal {
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use zbus::blocking::{Connection, Proxy};
+    use zbus::blocking::Proxy;
     use zbus::zvariant::{OwnedValue, Value};
 
     pub static REDUCED: AtomicBool = AtomicBool::new(false);
 
-    /// Keeps [`REDUCED`] to what the portal says, for as long as the session bus is there.
+    const REDUCED_MOTION: (&str, &str) = ("org.freedesktop.appearance", "reduced-motion");
+    const GNOME_ANIMATIONS: (&str, &str) = ("org.gnome.desktop.interface", "enable-animations");
+    const KDE_ANIMATION_SPEED: (&str, &str) = ("org.kde.kdeglobals.KDE", "AnimationDurationFactor");
+
+    /// Keeps [`REDUCED`] to what the portal says, until the portal goes away.
     pub fn watch() -> zbus::Result<()> {
-        let bus = Connection::session()?;
-        let settings = Proxy::new(&bus, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Settings")?;
+        let settings = crate::settings_portal::settings()?;
+        // Subscribe before reading so a change during startup is not missed.
         let changes = settings.receive_signal("SettingChanged")?;
         REDUCED.store(reduced(&settings), Ordering::Relaxed);
-        for _ in changes {
-            REDUCED.store(reduced(&settings), Ordering::Relaxed);
+        for message in changes {
+            let (namespace, key, _): (String, String, OwnedValue) = message.body().deserialize()?;
+            if is_animation_setting(&namespace, &key) {
+                REDUCED.store(reduced(&settings), Ordering::Relaxed);
+            }
         }
         Ok(())
+    }
+
+    /// Whether a changed setting is one [`reduced`] reads: the portal signals every setting a
+    /// desktop changes, and each other one would cost three calls for nothing.
+    fn is_animation_setting(namespace: &str, key: &str) -> bool {
+        [REDUCED_MOTION, GNOME_ANIMATIONS, KDE_ANIMATION_SPEED].contains(&(namespace, key))
     }
 
     /// Any one of the settings desktops keep this in asking for fewer animations is enough: the
     /// portal's own `reduced-motion`, GNOME's `enable-animations` (which desktops built on GTK
     /// share), and KDE's animation speed, where 0 is "instant".
     fn reduced(settings: &Proxy<'_>) -> bool {
-        let read = |namespace: &str, key: &str| {
+        let read = |(namespace, key): (&str, &str)| {
             // `ReadOne` is the newer call; older portals only have `Read`.
             ["ReadOne", "Read"].iter().find_map(|method| settings.call::<_, _, OwnedValue>(*method, &(namespace, key)).ok())
         };
-        read("org.freedesktop.appearance", "reduced-motion").is_some_and(|v| matches!(plain(&v), Value::U32(1)))
-            || read("org.gnome.desktop.interface", "enable-animations").is_some_and(|v| matches!(plain(&v), Value::Bool(false)))
-            || read("org.kde.kdeglobals.KDE", "AnimationDurationFactor").is_some_and(|v| match plain(&v) {
+        read(REDUCED_MOTION).is_some_and(|v| matches!(plain(&v), Value::U32(1)))
+            || read(GNOME_ANIMATIONS).is_some_and(|v| matches!(plain(&v), Value::Bool(false)))
+            || read(KDE_ANIMATION_SPEED).is_some_and(|v| match plain(&v) {
                 Value::Str(factor) => factor.trim().parse::<f64>().is_ok_and(|f| f == 0.0),
                 Value::F64(factor) => *factor == 0.0,
                 _ => false,

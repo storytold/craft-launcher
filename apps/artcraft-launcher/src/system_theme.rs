@@ -2,10 +2,9 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::time::Duration;
-
-use zbus::blocking::{Proxy, connection::Builder};
 use zbus::zvariant::{OwnedValue, Value};
+
+use crate::settings_portal;
 
 const APPEARANCE: &str = "org.freedesktop.appearance";
 const COLOR_SCHEME: &str = "color-scheme";
@@ -26,17 +25,7 @@ impl Monitor {
                     wake();
                 }
             };
-            // Retry after the portal goes away, backing off to every 5 minutes where there's none.
-            let mut retry = Duration::from_secs(5);
-            while state.strong_count() > 0 {
-                match watch(&publish) {
-                    Ok(()) => retry = Duration::from_secs(5),
-                    Err(e) => log::debug!("desktop appearance portal: {e}"),
-                }
-                publish(0);
-                std::thread::sleep(retry);
-                retry = (retry * 2).min(Duration::from_secs(300));
-            }
+            settings_portal::keep_watching("desktop appearance", || state.strong_count() > 0, || watch(&publish), || publish(0), std::thread::sleep);
         }) {
             log::warn!("couldn't monitor the system theme: {e}");
         }
@@ -72,8 +61,7 @@ fn scheme(value: OwnedValue) -> u8 {
 }
 
 fn watch(publish: &impl Fn(u8)) -> zbus::Result<()> {
-    let connection = Builder::session()?.method_timeout(Duration::from_secs(3)).build()?;
-    let proxy = Proxy::new(&connection, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Settings")?;
+    let proxy = settings_portal::settings()?;
     // Subscribe before reading so a theme switch during startup is not missed.
     let changes = proxy.receive_signal_with_args("SettingChanged", &[(0, APPEARANCE), (1, COLOR_SCHEME)])?;
     let initial: OwnedValue = proxy.call("ReadOne", &(APPEARANCE, COLOR_SCHEME)).or_else(|_| proxy.call("Read", &(APPEARANCE, COLOR_SCHEME)))?;
@@ -89,6 +77,8 @@ fn watch(publish: &impl Fn(u8)) -> zbus::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     #[test]
