@@ -5,10 +5,11 @@ on:
     branches: [release]
   # Publishing the draft (in the UI) pushes its staged Flatpak OCI images: nothing reaches
   # ghcr.io/storytold/craft-launcher, and stable-<arch> does not move, while the release is a draft.
-  # prereleased and released together fire once per publication; released also fires when a
-  # prerelease is promoted to a release, which published does not.
+  # published fires for every publication of a draft, prereleases included; released also fires
+  # when a prerelease is promoted. For a stable draft both fire: the concurrency group below runs
+  # the second after the first, and it re-pushes the same digests.
   release:
-    types: [prereleased, released]
+    types: [published, released]
   workflow_dispatch:
     inputs:
       version:
