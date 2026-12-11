@@ -8061,6 +8061,45 @@ fn choosing_compact_in_settings_makes_its_own_control_shorter() {
     assert!((height(&h, "Compact") - comfortable).abs() < 0.5, "Comfortable gives the room back");
 }
 
+/// At every window width, an Appearance row's control stays clear of the row's text: a control
+/// too wide for the room beside its name and help goes under them instead of over them (#1968).
+#[test]
+fn appearance_controls_never_cover_their_rows_text() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 900.0));
+    h.run_steps(4);
+    open_settings_category(&mut h, "Appearance");
+    // The help under each row's name: the widest part of the row's text.
+    let helps = [
+        "Follow the system or choose a mode.",
+        "Comfortable gives controls more room.",
+        "Scales text only. Controls and icons stay the same size.",
+        "Sets app icon size on cards in Apps and Nightly.",
+    ];
+    // Both Settings layouts: two columns (from 640 points of page) and three (from 1040).
+    for width in (660..=1200).step_by(20) {
+        h.set_size(egui::vec2(width as f32, 900.0));
+        h.run_steps(4);
+        let controls: Vec<egui::Rect> = h
+            .query_all_by_role(egui::accesskit::Role::Button)
+            .chain(h.query_all_by_role(egui::accesskit::Role::ComboBox))
+            .map(|node| node.rect())
+            .collect();
+        for help in helps {
+            let text = h.get_by_label(help).rect();
+            for control in &controls {
+                assert!(!control.shrink(0.5).intersects(text), "at {width} points a control {control:?} covers {help:?} {text:?}");
+            }
+        }
+    }
+    // Where there is room, the control stays beside its text rather than under it.
+    h.set_size(egui::vec2(1440.0, 900.0));
+    h.run_steps(4);
+    let help = h.get_by_label("Comfortable gives controls more room.").rect();
+    let compact = h.get_by_label("Compact").rect();
+    assert!(compact.left() > help.right() && compact.top() < help.bottom(), "a wide row keeps Density beside its help: {compact:?} {help:?}");
+}
+
 /// A Settings row is as tall as its text needs. In Compact with the largest text size, at a width
 /// where the help under "Text size" wraps to a second line, that help stays above the next row.
 #[test]
