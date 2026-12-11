@@ -424,7 +424,8 @@ fn install_at_with_profile(
             job.paths,
             &macos::Expect::release(app, release),
         )
-        .map(|path| Some(record(&version, kind, path, Vec::new(), false))),
+        .map(|path| Some(record(&version, kind, path, Vec::new(), false)))
+        .map_err(|error| macos_install_recovery_source(error, app, release, asset)),
         #[cfg(windows)]
         PackageKind::Msi => {
             // An update lands in the same Windows Installer context as the copy being replaced:
@@ -1307,10 +1308,26 @@ fn prepare_home(home: &Path) {
 /// the user's.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn staging_dir(dir: &Path) -> Result<tempfile::TempDir, String> {
-    tempfile::Builder::new()
-        .prefix(".artcraft-launcher-")
-        .tempdir_in(dir)
-        .map_err(|e| format!("couldn't create a staging folder in {} ({e})", dir.display()))
+    tempfile::Builder::new().prefix(".artcraft-launcher-").tempdir_in(dir).map_err(|e| staging_dir_error(dir, &e, cfg!(target_os = "macos")))
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+fn staging_dir_error(dir: &Path, err: &std::io::Error, explain_macos_permissions: bool) -> String {
+    let message = format!("couldn't create a staging folder in {} ({err})", dir.display());
+    if explain_macos_permissions && err.kind() == std::io::ErrorKind::PermissionDenied {
+        format!("{message}. {}", artcraft_launcher_core::protocol::MACOS_DMG_PERMISSION_GUIDANCE)
+    } else {
+        message
+    }
+}
+
+/// Identifies the requested installer from the app's known release source, not from a cache
+/// whose bundle signature this failed install never reached.
+#[cfg(any(target_os = "macos", test))]
+fn macos_install_recovery_source(error: String, app: &CraftApp, release: &Release, asset: &Asset) -> String {
+    let guidance = artcraft_launcher_core::protocol::MACOS_DMG_PERMISSION_GUIDANCE;
+    let Some(context) = error.strip_suffix(guidance) else { return error };
+    format!("{context}Release {}: {} on {}. {guidance}", release.tag, asset.name, app.releases_url())
 }
 
 /// Moves `staged` into place at `dest`, keeping the old copy until the new one is there.
@@ -5043,6 +5060,55 @@ mod tests {
         }
     }
 
+    #[test]
+    fn staging_dir_permission_denied_explains_how_to_proceed_on_macos() {
+        let dir = Path::new("/Applications");
+        let denied = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "permission denied");
+        let macos = staging_dir_error(dir, &denied, true);
+        assert!(macos.contains("couldn't create a staging folder in /Applications"), "{macos}");
+        assert!(macos.contains("administrator"), "{macos}");
+        assert!(macos.contains("Applications in your home folder"), "{macos}");
+
+        let non_macos = staging_dir_error(dir, &denied, false);
+        assert!(non_macos.contains("couldn't create a staging folder in /Applications"), "{non_macos}");
+        assert!(!non_macos.contains("administrator"), "{non_macos}");
+
+        let missing = std::io::Error::new(std::io::ErrorKind::NotFound, "not found");
+        let other = staging_dir_error(dir, &missing, true);
+        assert!(other.contains("couldn't create a staging folder in /Applications"), "{other}");
+        assert!(!other.contains("administrator"), "{other}");
+    }
+
+    #[test]
+    fn protected_macos_recovery_points_to_the_official_release_not_the_cache() {
+        let app = CraftApp::by_id("photocraft").unwrap();
+        let release = Release { tag: "v0.6.0".into(), ..Release::default() };
+        let asset = Asset {
+            name: "photocraft-0.6.0-macos-universal.dmg".into(),
+            url: "https://example.invalid/untrusted-asset".into(),
+            size: 0,
+            sha256: None,
+        };
+        let dir = Path::new("/Applications");
+        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        let error = macos_install_recovery_source(staging_dir_error(dir, &denied, true), app, &release, &asset);
+        assert!(error.contains("Release v0.6.0: photocraft-0.6.0-macos-universal.dmg"));
+        assert!(error.contains("https://github.com/storytold/photocraft/releases"));
+        assert!(error.contains("did not verify"));
+        assert!(!error.contains("example.invalid"));
+        assert_eq!(macos_install_recovery_source("other error".into(), app, &release, &asset), "other error");
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn staging_dir_reports_error_when_parent_folder_is_missing() {
+        let root = tempfile::tempdir().unwrap();
+        let missing = root.path().join("missing");
+        let error = staging_dir(&missing).unwrap_err();
+        assert!(error.contains("couldn't create a staging folder in"), "{error}");
+        assert!(error.contains(&missing.display().to_string()), "{error}");
+    }
+
     #[cfg(target_os = "macos")]
     mod macos_checks {
         use artcraft_launcher_core::{SUITE, version};
@@ -5132,6 +5198,26 @@ mod tests {
                 crate::detect::detect(photocraft(), &manifest, &crate::detect::Snapshot::default()).map(|i| i.source),
                 Some(InstallSource::Launcher)
             );
+        }
+
+        #[test]
+        fn an_update_in_a_non_writable_folder_explains_how_to_proceed() {
+            use std::os::unix::fs::PermissionsExt;
+            let root = tempfile::tempdir().unwrap();
+            let apps = root.path().join("Protected Applications");
+            std::fs::create_dir(&apps).unwrap();
+            let old = bundle(&apps, "0.5.0");
+            let installed = crate::detect::macos::read_bundle(photocraft(), &old).unwrap();
+            let image = dmg(root.path(), "0.6.0");
+            let paths = Paths::under(root.path());
+            let permissions = std::fs::metadata(&apps).unwrap().permissions();
+            std::fs::set_permissions(&apps, std::fs::Permissions::from_mode(0o555)).unwrap();
+            let result = install_dmg(photocraft(), &image, Some(&installed), None, None, &paths, &Expect { team: None, version: None });
+            std::fs::set_permissions(&apps, permissions).unwrap();
+            let error = result.unwrap_err();
+            assert!(error.contains("administrator"), "{error}");
+            assert!(error.contains("Applications"), "{error}");
+            assert_eq!(std::fs::read(old.join("Contents/MacOS/PhotoCraft")).unwrap(), b"0.5.0");
         }
 
         #[test]
