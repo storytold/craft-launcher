@@ -670,7 +670,7 @@ pub mod linux {
     /// app's binary ([`owned_install`]), else a binary found on disk.
     pub fn detect(app: &CraftApp, snapshot: &Snapshot) -> Option<Installed> {
         if let Some((path, version)) = appimages(app).into_iter().next() {
-            return Some(appimage_install(app, path, version));
+            return Some(appimage_install(path, version));
         }
         let order = [InstallSource::Deb, InstallSource::Rpm, InstallSource::Pacman, InstallSource::Flatpak];
         if let Some(p) = packages::find(app, &snapshot.packages, &order) {
@@ -705,7 +705,7 @@ pub mod linux {
 
     /// Bare AppImage names (for example Gear Lever's rename) carry no version (#471).
     /// Do not execute an external AppImage to discover its version.
-    pub(crate) fn appimage_install(app: &CraftApp, path: PathBuf, version: Option<version::Version>) -> Installed {
+    pub(crate) fn appimage_install(path: PathBuf, version: Option<version::Version>) -> Installed {
         Installed {
             version,
             source: InstallSource::AppImage,
@@ -846,15 +846,13 @@ mod linux_tests {
 
     #[test]
     fn renamed_appimage_keeps_unknown_version_without_running_it() {
-        let app = CraftApp::by_id("photocraft").unwrap();
-        let installed = linux::appimage_install(app, PathBuf::from("/tmp/My Apps/photocraft.appimage"), None);
+        let installed = linux::appimage_install(PathBuf::from("/tmp/My Apps/photocraft.appimage"), None);
         assert!(installed.version.is_none());
     }
 
     #[test]
     fn appimage_versions_from_release_filenames_are_kept() {
-        let app = CraftApp::by_id("photocraft").unwrap();
-        let known = linux::appimage_install(app, PathBuf::from("photocraft-0.7.0-linux-x86_64.AppImage"), version::parse("0.7.0"));
+        let known = linux::appimage_install(PathBuf::from("photocraft-0.7.0-linux-x86_64.AppImage"), version::parse("0.7.0"));
         assert_eq!(known.version.unwrap().to_string(), "0.7.0");
         assert_eq!(known.source, InstallSource::AppImage);
     }
