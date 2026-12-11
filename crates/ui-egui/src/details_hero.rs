@@ -170,12 +170,7 @@ impl LauncherUi {
             ui.vertical(|ui| {
                 ui.set_width(text_w);
                 ui.spacing_mut().item_spacing.y = 5.0;
-                ui.horizontal(|ui| {
-                    widgets::wordmark(ui, app, theme::PAGE_TITLE);
-                    if self.is_nightly_only(entry) {
-                        widgets::badge(ui, tl!("Nightly only"), t.accent_ink);
-                    }
-                });
+                widgets::wordmark(ui, app, theme::PAGE_TITLE);
                 ui.add(egui::Label::new(RichText::new(tr_ctx(current(), details.id, details.headline)).size(15.0).color(t.ink)).wrap());
                 // "Version 0.5.0 · Oct 8, 2026", or the installed-versus-latest line.
                 let version = crate::views::version_line(entry, status);
@@ -189,9 +184,13 @@ impl LauncherUi {
             if wide {
                 // The main button and its menu, at the right, level with the name.
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.allocate_ui_with_layout(vec2(ACTION_W, theme::CONTROL_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        self.actions_in(ui, entry, status, ACTION_W, crate::views::Place::Details);
-                    });
+                    ui.allocate_ui_with_layout(
+                        vec2(ACTION_W, crate::density::control_h(ui)),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            self.actions_in(ui, entry, status, ACTION_W, crate::views::Place::Details);
+                        },
+                    );
                 });
             }
         });
@@ -199,8 +198,8 @@ impl LauncherUi {
 }
 
 /// A square header-style button with a chevron: previous (`left`) or next app. True when clicked.
-fn step_button(ui: &mut Ui, left: bool, tip: &str, t: &Tokens) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(vec2(theme::CONTROL_H, theme::CONTROL_H), Sense::click());
+pub(crate) fn step_button(ui: &mut Ui, left: bool, tip: &str, t: &Tokens) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(vec2(crate::density::control_h(ui), crate::density::control_h(ui)), Sense::click());
     let (fill, ink) = if resp.hovered() { (t.invert_bg, t.invert_fg) } else { (Color32::TRANSPARENT, t.muted) };
     let painter = ui.painter();
     painter.rect(rect, CornerRadius::ZERO, fill, t.hairline(), egui::StrokeKind::Inside);

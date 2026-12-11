@@ -161,7 +161,7 @@ fn out_of_reach_tip(newer: Option<String>) -> Option<String> {
 }
 
 /// The height of a table row.
-const TABLE_ROW_H: f32 = 54.0;
+const TABLE_ROW_H: f32 = crate::table::ROW_H;
 
 /// Height of the redesigned top header bar.
 pub(crate) const HEADER_H: f32 = 62.0;
@@ -346,11 +346,7 @@ impl LauncherUi {
         if !self.settings.hide_community_apps {
             let options = [(None, tl!("All apps")), (Some(AppKind::Official), tl!("ArtCraft")), (Some(AppKind::Community), tl!("Community"))];
             let cells = options.map(|(kind, label)| (kind, widgets::Cell { label, tip: label, count: None }));
-            let sizes = if ui.available_width() >= 680.0 {
-                [vec2(96.0, 36.0), vec2(80.0, 36.0), vec2(136.0, 36.0)]
-            } else {
-                [vec2(0.0, 36.0), vec2(0.0, 36.0), vec2(0.0, 36.0)]
-            };
+            let sizes = if ui.available_width() >= 680.0 { [96.0, 80.0, 136.0] } else { [0.0; 3] }.map(|width| vec2(width, crate::bar::h(ui)));
             widgets::cells_with_focus(ui, &mut self.origin_filter, &cells, 0.0, false, &sizes);
         }
     }
@@ -1124,7 +1120,9 @@ impl LauncherUi {
                 ui.add_space(28.0);
             }
         }
-        self.grid_block(ui, rest, self.origin_filter == Some(AppKind::Community) && self.search.is_empty());
+        // The card only leads to the Extensions page, so it shows where that page does (`EXTENSIONS`).
+        let bridge = self.flags.extensions && self.origin_filter == Some(AppKind::Community) && self.search.is_empty();
+        self.grid_block(ui, rest, bridge);
         ui.add_space(24.0);
     }
 
@@ -1137,7 +1135,7 @@ impl LauncherUi {
         let (cols, card_w) = layout.columns(width);
         let mut rows = ids.chunks(cols).peekable();
         while let Some(row) = rows.next() {
-            let height = crate::card_parts::card_row_height(self.settings.icon_size, self.settings.compact_density);
+            let height = crate::card_parts::card_row_height(ui, self.settings.icon_size);
             let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
             for (column, id) in row.iter().enumerate() {
                 let min = area.min + vec2(column as f32 * (card_w + layout.gap), 0.0);
@@ -1164,7 +1162,7 @@ impl LauncherUi {
             if !ids.is_empty() {
                 ui.add_space(8.0);
             }
-            let height = crate::card_parts::card_row_height(self.settings.icon_size, self.settings.compact_density);
+            let height = crate::card_parts::card_row_height(ui, self.settings.icon_size);
             let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
             self.community_bridge(ui, Rect::from_min_size(area.min, vec2(card_w, height)));
         }
@@ -1182,7 +1180,7 @@ impl LauncherUi {
         content.strong(tl!("Add a community app"));
         content.label(RichText::new(tl!("Browse community projects on craft.ing.")).size(12.0).color(t.muted));
         content.add_space(6.0);
-        if self.flags.extensions && widgets::button(&mut content, tl!("Open Extensions"), Kind::Secondary, 0.0).clicked() {
+        if widgets::button(&mut content, tl!("Open Extensions"), Kind::Secondary, 0.0).clicked() {
             self.set_page(Page::Extensions);
         }
     }
@@ -1310,7 +1308,7 @@ impl LauncherUi {
             menu.spacing_mut().interact_size.y = menu_size;
             self.menu_sized(&mut menu, &entry, &status, true, true, menu_size);
         }
-        let action_h = if transfer { theme::CONTROL_H } else { crate::card_parts::CARD_ACTION_H };
+        let action_h = if transfer { crate::density::control_h(ui) } else { crate::card_parts::card_action_h(ui) };
         let footer = geometry.actions(action_h);
         let mut actions =
             ui.new_child(egui::UiBuilder::new().id_salt(("actions", id)).max_rect(footer).layout(egui::Layout::left_to_right(egui::Align::Center)));
@@ -1424,16 +1422,16 @@ impl LauncherUi {
                 crate::table::frame(ui, crate::table::SIDE, |ui| {
                     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                     let avail_w = ui.available_width();
-                    let row_height = if self.settings.compact_density { 44.0 } else { TABLE_ROW_H };
+                    let row_height = crate::density::row_h(ui, TABLE_ROW_H);
                     let rows = group.len();
                     let open_w = widgets::button_width(ui, tl!("Open"), 76.0).max(widgets::button_width(ui, tl!("Install"), 76.0));
                     let update_w = widgets::button_width(ui, tl!("Update"), 132.0);
-                    let pin_slot = theme::CONTROL_H + 8.0;
+                    let pin_slot = crate::density::control_h(ui) + 8.0;
                     // A pinned row leads its actions with the drag mark, unless the order is locked.
                     let marks = !self.settings.order_locked() && ids.iter().any(|id| self.settings.is_pinned(id));
                     let grip_slot = if marks { crate::card_order::MARK_SLOT_W + 8.0 } else { 0.0 };
                     // Whole points, so no column edge falls between pixels (button widths follow the text).
-                    let controls_w = (update_w + open_w + 16.0 + theme::TABLE_CONTROL_H + pin_slot + grip_slot).ceil();
+                    let controls_w = (update_w + open_w + 16.0 + crate::density::table_control_h(ui) + pin_slot + grip_slot).ceil();
                     let show_description = avail_w >= 920.0;
                     let show_publisher = avail_w >= 740.0;
                     let app_w = (avail_w * (256.0 / 1320.0)).max(180.0).round();
@@ -1569,7 +1567,7 @@ impl LauncherUi {
                                                     text,
                                                     &update,
                                                     Kind::TableUpdate,
-                                                    vec2(update_w, theme::TABLE_CONTROL_H),
+                                                    vec2(update_w, crate::density::table_control_h(ui)),
                                                 );
                                                 if self.size_hint(response, &entry).clicked() {
                                                     self.install_app(id);
@@ -1583,15 +1581,26 @@ impl LauncherUi {
                                             }
                                             if let Primary::Unavailable(label) = action {
                                                 ui.add_enabled_ui(false, |ui| {
-                                                    widgets::sized_button(ui, label, label, Kind::TableAction, vec2(open_w, theme::TABLE_CONTROL_H))
+                                                    widgets::sized_button(
+                                                        ui,
+                                                        label,
+                                                        label,
+                                                        Kind::TableAction,
+                                                        vec2(open_w, crate::density::table_control_h(ui)),
+                                                    )
                                                 });
                                             } else {
                                                 let install = matches!(action, Primary::Install);
                                                 let label = if install { tl!("Install") } else { tl!("Open") };
                                                 let open_hint = matches!(action, Primary::Update(_)).then(|| open_labels(&entry, &status)).flatten();
                                                 let full = open_hint.as_ref().map_or(label, |(_, hint)| hint.as_str());
-                                                let button =
-                                                    widgets::sized_button(ui, label, full, Kind::TableAction, vec2(open_w, theme::TABLE_CONTROL_H));
+                                                let button = widgets::sized_button(
+                                                    ui,
+                                                    label,
+                                                    full,
+                                                    Kind::TableAction,
+                                                    vec2(open_w, crate::density::table_control_h(ui)),
+                                                );
                                                 let button = if open_hint.is_some() { button.on_hover_text(full) } else { button };
                                                 if install {
                                                     if self.size_hint(button, &entry).clicked() {
@@ -1606,7 +1615,7 @@ impl LauncherUi {
                                             } else {
                                                 self.pin_toggle_button(ui, &entry);
                                             }
-                                            self.menu_sized(ui, &entry, &status, true, true, theme::TABLE_CONTROL_H);
+                                            self.menu_sized(ui, &entry, &status, true, true, crate::density::table_control_h(ui));
                                         } else {
                                             self.actions_in(ui, &entry, &status, ui.available_width(), Place::Row);
                                         }
@@ -1762,7 +1771,7 @@ impl LauncherUi {
             width -= crate::card_order::MARK_SLOT_W + gap;
         }
         let squares = 1.0 + if show_pin { 1.0 } else { 0.0 };
-        let main_w = (width - squares * (theme::CONTROL_H + gap)).max(120.0);
+        let main_w = (width - squares * (crate::density::control_h(ui) + gap)).max(120.0);
         if entry.job.is_some() {
             self.job_actions(ui, entry, &id, main_w, width);
             return;
@@ -1896,7 +1905,7 @@ impl LauncherUi {
         let gap = ui.spacing().item_spacing.x;
         let Some(phase) = entry.job else { return };
         // Two square buttons (pause, cancel) beside the bar while downloading.
-        let bar_w = (width - 2.0 * (theme::CONTROL_H + gap) - 4.0).max(100.0);
+        let bar_w = (width - 2.0 * (crate::density::control_h(ui) + gap) - 4.0).max(100.0);
         let short = bar_w < 200.0;
         let amount = |done: u64, total: u64| {
             if total > 0 {
@@ -1966,7 +1975,7 @@ impl LauncherUi {
         // was already drawn and subtracted by `actions_in`; do not reserve or draw it again.
         let show_pin = !self.settings.hidden.contains(entry.app.id);
         let squares = 2.0 + if show_pin { 1.0 } else { 0.0 };
-        let resume_w = (width - squares * (theme::CONTROL_H + gap)).max(90.0);
+        let resume_w = (width - squares * (crate::density::control_h(ui) + gap)).max(90.0);
         // Narrow (the table): just tl!("Resume"); the tooltip says how far it got.
         let label = match resume_w {
             _ if entry.interrupted => tl!("Retry").to_owned(),
@@ -2141,7 +2150,7 @@ impl LauncherUi {
     /// `links` adds the website/repository/releases rows, which the details drawer omits because it
     /// shows them as buttons.
     fn menu(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, links: bool, allow_reorder: bool) {
-        self.menu_sized(ui, entry, status, links, allow_reorder, theme::CONTROL_H);
+        self.menu_sized(ui, entry, status, links, allow_reorder, crate::density::control_h(ui));
     }
 
     fn menu_sized(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, links: bool, allow_reorder: bool, size: f32) {

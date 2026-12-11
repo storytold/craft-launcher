@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 
 use artcraft_launcher_core::details::AppDetails;
 use artcraft_launcher_core::protocol::{
-    Backend, CANCELLED, Capabilities, Command, Event, INSTALL_CANCELLED, JobPhase, LatestRelease, Origin, PausedDownload, Source,
+    Backend, CANCELLED, Capabilities, Command, Event, INSTALL_CANCELLED, JobPhase, LatestRelease, Origin, PausedDownload, Source, WayBack,
 };
 use artcraft_launcher_core::release::{Asset, Release};
 use artcraft_launcher_core::status::InstallSource;
@@ -1075,34 +1075,34 @@ fn dialog_button<'h>(h: &'h Harness<'static, Option<LauncherUi>>, label: &'h str
 }
 
 #[test]
-/// A chosen version the launcher already knows it won't install (going back from a copy whose
-/// version isn't published, so nothing could be put back) leaves Open as the card's main action,
-/// with the install beside it greyed out and saying why (#1616).
-fn a_chosen_version_that_cant_go_back_keeps_open_on_the_card() {
-    let (rc, latest) = rc_and_latest();
-    let (mut h, sent, _) = versions_harness(windows_with_msi_photocraft("0.24.0"), Some(rc.clone()), vec![rc, latest]);
-    h.state_mut()
-        .as_mut()
-        .expect("the harness built the launcher")
-        .settings
-        .versions
-        .insert("photocraft".into(), artcraft_launcher_core::protocol::VersionTrack::Pinned("v0.24.0-rc.1".into()));
-    h.run_steps(8);
-    h.get_by_label("More actions for PhotoCraft").scroll_to_me();
-    h.run_steps(3);
-    let install = h.get_by_label("Install version v0.24.0-rc.1");
-    assert!(install.accesskit_node().is_disabled(), "going back would be refused");
-    install.hover();
+/// Going back from a copy whose release was withdrawn, with nothing published to put back
+/// (#1738): Install is offered, the backend asks first, and the question says that a failure
+/// leaves the app uninstalled. Going ahead sends the same release with that answer.
+fn a_withdrawn_copy_goes_back_once_the_person_agrees_to_no_way_back() {
+    let latest = windows_photocraft("0.23.1");
+    let (mut h, sent, queue) = version_menu_on(windows_with_msi_photocraft("0.24.0"), latest.clone(), vec![latest]);
+    h.query_all_by_role_and_label(egui::accesskit::Role::Button, "v0.23.1 (latest release)").next().expect("the latest release is offered").click();
     h.run_steps(4);
-    h.get_by_label_contains("PhotoCraft 0.24.0 isn't published any more");
+    let install = dialog_button(&h, "Install version v0.23.1");
+    assert!(!install.accesskit_node().is_disabled(), "going back asks instead of being refused");
     sent.borrow_mut().clear();
-    h.get_by_label("Open 0.24.0").click();
-    h.run_steps(3);
-    assert_eq!(launches_and_installs(&sent, "photocraft"), (1, 0), "Open works: {:?}", sent.borrow());
+    install.click();
+    h.run_steps(4);
+    assert_eq!(installs(&sent), [Command::InstallChosen { app: "photocraft".into(), tag: "v0.23.1".into(), fallback: None }]);
+    queue.borrow_mut().extend([
+        Event::GoBackFallback { app: "photocraft".into(), installed: "0.24.0".into(), chosen: "v0.23.1".into(), fallback: WayBack::Nothing },
+        Event::JobFinished {
+            app: "photocraft".into(),
+            result: Err("PhotoCraft 0.24.0 isn't published, so going back waits for your answer.".into()),
+        },
+    ]);
+    h.run_steps(6);
+    h.get_by_label_contains("if going back to 0.23.1 fails, the launcher can't put it back");
     sent.borrow_mut().clear();
-    h.get_by_label("Install version v0.24.0-rc.1").click();
-    h.run_steps(3);
-    assert!(installs(&sent).is_empty(), "the refused install sends nothing: {:?}", sent.borrow());
+    h.get_by_label("Go back").click();
+    h.run_steps(4);
+    let agreed = Command::InstallChosen { app: "photocraft".into(), tag: "v0.23.1".into(), fallback: Some(WayBack::Nothing) };
+    assert_eq!(installs(&sent), [agreed], "{:?}", sent.borrow());
 }
 
 #[test]
@@ -1139,7 +1139,12 @@ fn a_stuck_copy_goes_back_to_the_latest_release_after_a_warning() {
     dialog_button(&h, "Install version v0.23.1").click();
     h.run_steps(4);
     queue.borrow_mut().extend([
-        Event::GoBackFallback { app: "photocraft".into(), installed: "0.24.0".into(), chosen: "v0.23.1".into(), fallback: "v0.24.0-rc.1".into() },
+        Event::GoBackFallback {
+            app: "photocraft".into(),
+            installed: "0.24.0".into(),
+            chosen: "v0.23.1".into(),
+            fallback: WayBack::Release("v0.24.0-rc.1".into()),
+        },
         Event::JobFinished {
             app: "photocraft".into(),
             result: Err("PhotoCraft 0.24.0 isn't published, so going back waits for your answer.".into()),
@@ -1151,7 +1156,7 @@ fn a_stuck_copy_goes_back_to_the_latest_release_after_a_warning() {
     sent.borrow_mut().clear();
     h.get_by_label("Go back").click();
     h.run_steps(4);
-    let agreed = Command::InstallChosen { app: "photocraft".into(), tag: "v0.23.1".into(), fallback: Some("v0.24.0-rc.1".into()) };
+    let agreed = Command::InstallChosen { app: "photocraft".into(), tag: "v0.23.1".into(), fallback: Some(WayBack::Release("v0.24.0-rc.1".into())) };
     assert_eq!(installs(&sent), std::slice::from_ref(&agreed), "{:?}", sent.borrow());
     // The connection drops mid-download: Resume asks for the same release by name, with the same answer.
     queue.borrow_mut().extend([
@@ -1184,7 +1189,12 @@ fn a_connection_caused_pause_keeps_the_agreed_version() {
     dialog_button(&h, "Install version v0.23.1").click();
     h.run_steps(4);
     queue.borrow_mut().extend([
-        Event::GoBackFallback { app: "photocraft".into(), installed: "0.24.0".into(), chosen: "v0.23.1".into(), fallback: "v0.24.0-rc.1".into() },
+        Event::GoBackFallback {
+            app: "photocraft".into(),
+            installed: "0.24.0".into(),
+            chosen: "v0.23.1".into(),
+            fallback: WayBack::Release("v0.24.0-rc.1".into()),
+        },
         Event::JobFinished {
             app: "photocraft".into(),
             result: Err("PhotoCraft 0.24.0 isn't published, so going back waits for your answer.".into()),
@@ -1194,7 +1204,7 @@ fn a_connection_caused_pause_keeps_the_agreed_version() {
     sent.borrow_mut().clear();
     h.get_by_label("Go back").click();
     h.run_steps(4);
-    let agreed = Command::InstallChosen { app: "photocraft".into(), tag: "v0.23.1".into(), fallback: Some("v0.24.0-rc.1".into()) };
+    let agreed = Command::InstallChosen { app: "photocraft".into(), tag: "v0.23.1".into(), fallback: Some(WayBack::Release("v0.24.0-rc.1".into())) };
     assert_eq!(installs(&sent), std::slice::from_ref(&agreed), "{:?}", sent.borrow());
     // The connection keeps dropping: the download pauses, and the job ends as a pause that says so.
     queue.borrow_mut().extend([
@@ -6995,10 +7005,10 @@ fn feature_flags_default_off_and_ai_agents_visible_on_stable() {
     h.get_by_label("Fonts");
     assert!(h.query_by_label("Extensions").is_none(), "Extensions tab must stay hidden when flag is off");
 
-    // Community dashed card hides the "Open Extensions" CTA when Extensions is off.
+    // The Community dashed card only leads to Extensions, so it is not drawn while Extensions is off.
     h.get_by_label("Community").click();
     h.run_steps(4);
-    h.get_by_label("Add a community app");
+    assert!(h.query_by_label("Add a community app").is_none(), "the Community card must stay hidden when Extensions flag is off");
     assert!(h.query_by_label("Open Extensions").is_none(), "Community CTA must stay hidden when Extensions flag is off");
 
     // Global Search omits the Extensions group when Extensions is off.
@@ -7097,6 +7107,7 @@ fn feature_flags_enable_extensions_ai_connections_and_themecraft_sync() {
     h.get_by_label("Extensions");
     h.get_by_label("Community").click();
     h.run_steps(4);
+    h.get_by_label("Add a community app");
     h.get_by_label("Open Extensions");
 
     // Open Settings from Nightly: the Appearance CTA must return to Stable Extensions.
@@ -7903,4 +7914,131 @@ fn reset_leaves_the_cache_alone_while_a_download_needs_it() {
     h.run_steps(3);
     assert_eq!(h.state().as_ref().unwrap().settings.hide_community_apps, default, "the settings are reset");
     assert_eq!(CACHE_CLEARS.get(), 0, "the cache is not cleared under a paused download");
+}
+
+/// Density (Settings > Appearance) changes the whole launcher, not only the cards: in Compact a
+/// table's buttons and its rows are shorter than in Comfortable.
+#[test]
+fn compact_density_makes_table_controls_and_rows_shorter() {
+    let (mut h, _) = harness(ViewMode::Table, egui::Theme::Dark, true);
+    h.run_steps(4);
+    // The height of an Install button, and the least distance from one to the next (one row).
+    let measure = |h: &Harness<'_, Option<LauncherUi>>| {
+        let mut rects: Vec<_> = h.query_all_by_label("Install").map(|node| node.rect()).collect();
+        rects.sort_by(|a, b| a.top().total_cmp(&b.top()));
+        let row = rects.windows(2).map(|pair| pair[1].top() - pair[0].top()).filter(|step| *step > 1.0).fold(f32::INFINITY, f32::min);
+        (rects.first().expect("the table offers an app to install").height(), row)
+    };
+    let (comfortable_button, comfortable_row) = measure(&h);
+    assert!(comfortable_row.is_finite(), "the table has two rows with Install");
+    h.state_mut().as_mut().unwrap().settings.compact_density = true;
+    h.run_steps(4);
+    let (compact_button, compact_row) = measure(&h);
+    assert!(compact_button < comfortable_button, "Compact buttons are shorter: {compact_button} against {comfortable_button}");
+    assert!(compact_row < comfortable_row, "Compact rows are shorter: {compact_row} against {comfortable_row}");
+}
+
+/// Choosing Compact in Settings > Appearance changes the page it is on at once: the Density
+/// control itself is shorter, and choosing Comfortable gives it its room back.
+#[test]
+fn choosing_compact_in_settings_makes_its_own_control_shorter() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(4);
+    open_settings_category(&mut h, "Appearance");
+    let height = |h: &Harness<'_, Option<LauncherUi>>, label: &str| h.get_by_label(label).rect().height();
+    let comfortable = height(&h, "Compact");
+    h.get_by_label("Compact").click();
+    h.run_steps(4);
+    assert!(h.state().as_ref().unwrap().settings.compact_density);
+    let compact = height(&h, "Compact");
+    assert!(compact < comfortable, "the control is shorter in Compact: {compact} against {comfortable}");
+    h.get_by_label("Comfortable").click();
+    h.run_steps(4);
+    assert!((height(&h, "Compact") - comfortable).abs() < 0.5, "Comfortable gives the room back");
+}
+
+/// A Settings row is as tall as its text needs. In Compact with the largest text size, at a width
+/// where the help under "Text size" wraps to a second line, that help stays above the next row.
+#[test]
+fn a_compact_settings_row_grows_to_hold_help_that_wraps() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(4);
+    open_settings_category(&mut h, "Appearance");
+    h.get_by_label("Compact").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Text size").click();
+    h.run_steps(4);
+    h.get_by_label("125%").click();
+    h.run_steps(4);
+    assert_eq!(h.state().as_ref().unwrap().settings.text_scale_pct, Some(125));
+    let mut wrapped = false;
+    for width in (760..=1280).step_by(20) {
+        h.set_size(egui::vec2(width as f32, 820.0));
+        h.run_steps(4);
+        let help = h.get_by_label("Scales text only. Controls and icons stay the same size.").rect();
+        let one_line = h.get_by_label("Launcher color palette.").rect().height();
+        let next = h.get_by_label("Icon size").rect();
+        assert!(help.bottom() <= next.top(), "at {width} wide the help ends at {} and the next row starts at {}", help.bottom(), next.top());
+        wrapped |= help.height() > one_line * 1.5;
+    }
+    assert!(wrapped, "no width made the help wrap, so the rows were never under test");
+}
+
+/// A "Storage locations" row is as tall as its name and folder need. Its buttons are in the
+/// middle of the row, so a row that holds its text has the folder end no further under them than
+/// the name starts above them. In Compact with the largest text size that is still so.
+#[test]
+fn a_compact_storage_location_holds_its_folder_at_the_largest_text_size() {
+    let picked = Rc::new(RefCell::new(Some("/Volumes/Craft Apps".to_owned())));
+    let (mut h, _) = folder_harness(picked);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(8);
+    open_settings_category(&mut h, "Appearance");
+    h.get_by_label("Compact").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Text size").click();
+    h.run_steps(4);
+    h.get_by_label("125%").click();
+    h.run_steps(4);
+    assert_eq!(h.state().as_ref().unwrap().settings.text_scale_pct, Some(125));
+    open_settings_category(&mut h, "Storage");
+    h.get_all_by_label("Change").next().expect("the install folder's Change button").click();
+    h.run_steps(4);
+    let folder = h.get_by_label("/Volumes/Craft Apps").rect();
+    let middle = h.get_all_by_label("Change").next().expect("the install folder's Change button").rect().center().y;
+    let name = h
+        .get_all_by_label("Installed apps")
+        .map(|node| node.rect())
+        .filter(|rect| rect.top() < folder.top())
+        .max_by(|a, b| a.top().total_cmp(&b.top()))
+        .expect("the row's name is above its folder");
+    assert!(
+        folder.bottom() - middle <= middle - name.top(),
+        "the folder ends {} under the middle of the row and the name starts {} above it",
+        folder.bottom() - middle,
+        middle - name.top()
+    );
+}
+
+/// The frame in which Compact is chosen is Compact already: the Density control, drawn before the
+/// choice was known, is not shown at its Comfortable height for one more frame.
+#[test]
+fn the_frame_that_chooses_compact_is_drawn_compact() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(4);
+    open_settings_category(&mut h, "Appearance");
+    let comfortable = h.get_by_label("Compact").rect().height();
+    h.get_by_label("Compact").click();
+    for _ in 0..4 {
+        h.step();
+        if h.state().as_ref().unwrap().settings.compact_density {
+            break;
+        }
+    }
+    assert!(h.state().as_ref().unwrap().settings.compact_density, "the click chose Compact");
+    let compact = h.get_by_label("Compact").rect().height();
+    assert!(compact < comfortable, "the control is shorter in the frame of the choice: {compact} against {comfortable}");
 }

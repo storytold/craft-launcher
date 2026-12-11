@@ -124,10 +124,7 @@ impl FontGrid {
             self.reset_filters();
         }
         filter_panel::section(ui, |ui| {
-            let heading = filter_panel::label(ui, tl!("Search fonts"));
-            ui.add_space(4.0);
-            ui.add(egui::TextEdit::singleline(&mut self.query).desired_width(ui.available_width()).hint_text(tl!("Search fonts")))
-                .labelled_by(heading.id);
+            filter_panel::search(ui, tl!("Search fonts"), &mut self.query);
             ui.add_space(10.0);
             self.filter_choices(ui);
             ui.add_space(10.0);

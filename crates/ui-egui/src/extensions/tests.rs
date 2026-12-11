@@ -21,7 +21,11 @@ impl Backend for NoBackend {
     }
 }
 
-fn listing(name: &str, slug: &str) -> Listing {
+mod market;
+mod stage;
+mod view;
+
+pub(super) fn listing(name: &str, slug: &str) -> Listing {
     Listing {
         details: Default::default(),
         name: name.into(),
@@ -252,4 +256,243 @@ fn clear_all_after_the_chips_removes_every_filter() {
     let extensions = harness.state();
     assert!(extensions.filter.is_empty() && extensions.publisher.is_none(), "Clear all removes the search text and the filters");
     assert!(harness.query_by_label("Clear all").is_none(), "with no filter there are no chips and no Clear all");
+}
+
+#[test]
+fn the_filters_search_field_is_as_tall_and_as_wide_as_the_dropdown_under_it() {
+    let mut harness = shown(false, false);
+    harness.get_by_label("Filters").click();
+    harness.run_steps(3);
+    let field = harness.get_by_role_and_label(egui::accesskit::Role::TextInput, "Filter extensions").rect();
+    let dropdown = harness.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Works with app").rect();
+    assert!((field.height() - dropdown.height()).abs() < 0.5, "the field {field:?} and the dropdown {dropdown:?} differ in height");
+    assert!((field.width() - dropdown.width()).abs() < 0.5, "the field {field:?} and the dropdown {dropdown:?} differ in width");
+    assert!(field.bottom() <= dropdown.top(), "the field {field:?} ends over the dropdown {dropdown:?}");
+}
+
+#[test]
+fn a_card_opens_the_listings_details_and_done_closes_them() {
+    let mut harness = shown(false, false);
+    assert!(harness.query_by_label("Studio · Community").is_none(), "the facts show only in the dialog");
+    harness.get_by_label("View details · Ink Brush").click();
+    harness.run_steps(3);
+    assert!(harness.state().detail.is_some());
+    harness.get_by_label("Studio · Community");
+    assert!(harness.query_all_by_label("Not rated yet").count() > 2, "the dialog says the listing has no rating, as both cards do");
+    harness.get_by_label("Done").click();
+    harness.run_steps(3);
+    assert!(harness.state().detail.is_none() && harness.query_by_label("Studio · Community").is_none());
+}
+
+/// What craft.ing says about a listing beyond its card reaches the page: the badge of a vetted
+/// partner on the card, and its text, tags and links in the dialog. A link that is not a plain
+/// https address is not offered.
+#[test]
+fn a_vetted_listing_shows_its_badge_and_the_dialog_its_text_tags_and_links() {
+    let mut vetted = listing("Ink Brush", "ink-brush");
+    vetted.summary = "Brushes".into();
+    vetted.details.vetted_partner = Some(true);
+    vetted.details.description = Some("Pressure curves for every brush.".into());
+    vetted.details.tags = vec!["drawing".into()];
+    vetted.details.project_url = Some("https://example.org/ink".into());
+    vetted.details.source_url = Some("http://example.org/ink.git".into());
+    let mut extensions = Extensions::default();
+    extensions.fixture(CatalogPage { items: vec![vetted, listing("Plain", "plain")], next_offset: None, total: Some(2) }, Vec::new());
+    let mut harness = egui_kittest::Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(400.0, 900.0))
+        .allow_missing_glyphs()
+        .build_ui_state(page, extensions);
+    harness.run_steps(3);
+    assert_eq!(harness.query_all_by_label("Partner").count(), 1, "only the vetted listing's card carries the badge");
+    assert!(harness.query_by_label("Pressure curves for every brush.").is_none(), "the longer text shows only in the dialog");
+    harness.get_by_label("View details · Ink Brush").click();
+    harness.run_steps(3);
+    harness.get_by_label("Studio · Partner");
+    harness.get_by_label("Pressure curves for every brush.");
+    harness.get_by_label("drawing");
+    harness.get_by_label("Website");
+    assert!(harness.query_by_label("Source code").is_none(), "a link that is not https is left out");
+}
+
+/// A featured listing under its cover says who stands behind it, as an ordinary card does, and
+/// the listing that leads the page names a partner as a partner, not as a community publisher.
+#[test]
+fn a_covered_card_shows_the_listings_trust() {
+    let covered = |name: &str| {
+        let mut listing = listing(name, name);
+        listing.details.featured = true;
+        listing.details.cover_url = Some(format!("/craft-apps/{name}.png"));
+        listing
+    };
+    let (mut lead, mut vetted, mut official, community) = (covered("Lead"), covered("Vetted"), covered("Ours"), covered("Theirs"));
+    lead.details.vetted_partner = Some(true);
+    vetted.details.vetted_partner = Some(true);
+    official.details.official = true;
+    // The stage is put away, so only the rails' cards are counted.
+    let mut extensions = Extensions { featured_hidden: true, ..Default::default() };
+    extensions.fixture(CatalogPage { items: vec![lead, vetted, official, community], next_offset: None, total: Some(4) }, Vec::new());
+    let mut harness = egui_kittest::Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(1440.0, 900.0))
+        .allow_missing_glyphs()
+        .build_ui_state(page, extensions);
+    harness.run_steps(3);
+    assert_eq!(harness.query_all_by_label("Partner").count(), 2);
+    assert_eq!(harness.query_all_by_label("Official").count(), 1);
+    assert!(harness.query_by_label("Community").is_none(), "a community listing has no badge");
+}
+
+/// List view offers View details at every width: in the table, and in the rows the table gives
+/// way to in a narrow window, down to the smallest window the launcher supports (720 by 500).
+#[test]
+fn list_rows_open_the_listings_details_at_every_width() {
+    for (width, height) in [(400.0, 700.0), (720.0, 500.0), (1280.0, 800.0)] {
+        let mut harness = shown(true, false);
+        harness.set_size(egui::vec2(width, height));
+        harness.run_steps(3);
+        let button = harness.get_by_label("View details · Ink Brush");
+        let rect = button.rect();
+        assert!(rect.min.x >= 0.0 && rect.max.x <= width && rect.max.y <= height, "the button is inside a {width} by {height} window: {rect:?}");
+        button.click();
+        harness.run_steps(3);
+        assert!(harness.state().detail.is_some(), "the details open at {width} by {height}");
+    }
+}
+
+/// The wide page with nothing chosen is the storefront, in the catalog's order. A chosen order
+/// replaces it: the listings are one grid in that order.
+#[test]
+fn a_chosen_order_is_one_grid_in_place_of_the_storefront() {
+    let zulu = listing("Zulu", "zulu");
+    let mut alpha = listing("Alpha", "alpha");
+    alpha.details.kind = "theme".into();
+    let mut extensions = Extensions::default();
+    extensions.fixture(CatalogPage { items: vec![zulu, listing("Mid", "mid"), alpha], next_offset: None, total: Some(3) }, Vec::new());
+    let mut harness = egui_kittest::Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(1440.0, 900.0))
+        .allow_missing_glyphs()
+        .build_ui_state(page, extensions);
+    harness.run_steps(3);
+    // Reading order: rows from the top, and from the left within a row. A name sits a line lower
+    // on a card that says its kind, so names less than a card apart are on one row.
+    let order = |harness: &egui_kittest::Harness<'static, Extensions>| {
+        let mut names = ["Zulu", "Mid", "Alpha"].map(|name| (harness.get_by_label(name).rect().left_top(), name));
+        names.sort_by(|a, b| if (a.0.y - b.0.y).abs() < 60.0 { a.0.x.total_cmp(&b.0.x) } else { a.0.y.total_cmp(&b.0.y) });
+        names.map(|(_, name)| name)
+    };
+    assert_eq!(order(&harness), ["Zulu", "Mid", "Alpha"], "the storefront keeps the catalog's order");
+    harness.get_by_label("Filters").click();
+    harness.run_steps(3);
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Name (A–Z)").click();
+    harness.run_steps(3);
+    assert_eq!(order(&harness), ["Alpha", "Mid", "Zulu"]);
+}
+
+#[test]
+fn a_type_tab_shows_only_that_kind_of_listing_and_all_brings_the_rest_back() {
+    let of_kind = |name: &str, kind: &str| {
+        let mut listing = listing(name, name);
+        listing.details.kind = kind.into();
+        listing
+    };
+    let mut extensions = Extensions::default();
+    let items = vec![of_kind("Ink Brush", "plugin"), of_kind("Dusk", "theme"), of_kind("Grain", "plugin")];
+    extensions.fixture(CatalogPage { items, next_offset: None, total: Some(3) }, Vec::new());
+    let mut harness = egui_kittest::Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(1440.0, 900.0))
+        .allow_missing_glyphs()
+        .build_ui_state(page, extensions);
+    harness.run_steps(3);
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Themes 1").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().kind, "theme");
+    assert!(harness.query_by_label("Dusk").is_some() && harness.query_by_label("Ink Brush").is_none(), "only the theme is listed");
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "All 3").click();
+    harness.run_steps(3);
+    assert!(harness.state().kind.is_empty() && harness.query_all_by_label("Ink Brush").count() > 0, "All lists every kind again");
+}
+
+#[test]
+fn the_filters_popover_sorts_the_listings_by_rating_then_by_name() {
+    let rated = |name: &str, rating: Option<f32>| {
+        let mut listing = listing(name, name);
+        listing.details.rating_average = rating;
+        listing
+    };
+    let mut extensions = Extensions { list: true, ..Default::default() };
+    let items = vec![rated("Grain", Some(3.5)), rated("Dusk", None), rated("Ink Brush", Some(4.8))];
+    extensions.fixture(CatalogPage { items, next_offset: None, total: Some(3) }, Vec::new());
+    let mut harness = egui_kittest::Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(1440.0, 900.0))
+        .allow_missing_glyphs()
+        .build_ui_state(page, extensions);
+    harness.run_steps(3);
+    // The rows from the top down, by where each name is drawn.
+    let rows = |harness: &egui_kittest::Harness<'static, Extensions>| {
+        let mut names = ["Grain", "Dusk", "Ink Brush"].map(|name| (harness.get_by_label(name).rect().top(), name));
+        names.sort_by(|a, b| a.0.total_cmp(&b.0));
+        names.map(|(_, name)| name)
+    };
+    assert_eq!(rows(&harness), ["Grain", "Dusk", "Ink Brush"], "the catalog's own order comes first");
+    harness.get_by_label("Filters").click();
+    harness.run_steps(3);
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Rating").click();
+    harness.run_steps(3);
+    assert_eq!(rows(&harness), ["Ink Brush", "Grain", "Dusk"], "the best rated leads and the unrated listing is last");
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Name (A–Z)").click();
+    harness.run_steps(3);
+    assert_eq!(rows(&harness), ["Dusk", "Grain", "Ink Brush"]);
+    harness.get_by_label("Reset filters").click();
+    harness.run_steps(3);
+    assert_eq!(rows(&harness), ["Grain", "Dusk", "Ink Brush"], "Reset returns to the catalog's order");
+}
+
+#[test]
+fn the_details_dialog_fits_a_small_window_and_keeps_its_footer_in_sight() {
+    let mut wordy = listing("Ink Brush", "ink-brush");
+    wordy.summary = "A brush that follows the grain of the paper. ".repeat(80);
+    let mut extensions = Extensions { detail: Some(("studio".into(), "ink-brush".into())), ..Default::default() };
+    extensions.fixture(CatalogPage { items: vec![wordy], next_offset: None, total: Some(1) }, Vec::new());
+    let window = egui::vec2(720.0, 500.0);
+    let mut harness = egui_kittest::Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(window)
+        .allow_missing_glyphs()
+        .build_ui_state(page, extensions);
+    harness.run_steps(3);
+    let inside = egui::Rect::from_min_size(egui::Pos2::ZERO, window);
+    let done = harness.get_by_label("Done").rect();
+    assert!(inside.contains_rect(done), "Done at {done:?} is outside the window");
+}
+
+#[test]
+fn a_craft_app_has_one_tile_however_listings_spell_its_name_and_it_shows_them_all() {
+    let app = &artcraft_launcher_core::SUITE[0];
+    let works_with = |name: &str, host: String| {
+        let mut listing = listing(name, &name.to_lowercase());
+        listing.compatibility = vec![artcraft_launcher_core::extensions::Compatibility { host }];
+        listing
+    };
+    let (lower, upper) = (app.name.to_lowercase(), app.name.to_uppercase());
+    assert!(lower != upper && lower != app.name && upper != app.name, "no listing spells the app's name as the launcher does");
+    let items = vec![works_with("Alder", lower), works_with("Birch", upper), works_with("Cedar", "Another host".into())];
+    let mut extensions = Extensions::default();
+    extensions.fixture(CatalogPage { items, next_offset: None, total: Some(3) }, Vec::new());
+    let mut harness = egui_kittest::Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(1440.0, 900.0))
+        .allow_missing_glyphs()
+        .build_ui_state(page, extensions);
+    harness.run_steps(3);
+    // `get_by` takes exactly one match: the app has one tile, under the launcher's name for it.
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, app.name).click();
+    harness.run_steps(3);
+    for name in ["Alder", "Birch"] {
+        assert!(harness.query_by_label(name).is_some(), "{name} works with the app, however it spells the name");
+    }
+    assert!(harness.query_by_label("Cedar").is_none(), "a listing for another host is not listed");
 }

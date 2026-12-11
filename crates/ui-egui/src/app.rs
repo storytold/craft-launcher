@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use artcraft_launcher_core::protocol::{
     Backend, BackendOptions, CANCELLED, Capabilities, Command, Event, FeatureFlags, INSTALL_CANCELLED, JobPhase, LatestRelease, McpAgents, PAUSED,
-    Source, is_paused,
+    Source, WayBack, is_paused,
 };
 use artcraft_launcher_core::release::Release;
 use artcraft_launcher_core::status::AppStatus;
@@ -218,13 +218,13 @@ pub(crate) enum Dialog {
         app: String,
         path: String,
     },
-    /// Going back to `chosen` can only put `fallback` back if it fails (see
+    /// Going back to `chosen` can only put `fallback` back if it fails, or nothing (see
     /// [`Event::GoBackFallback`](artcraft_launcher_core::protocol::Event::GoBackFallback)).
     GoBackFallback {
         app: String,
         installed: String,
         chosen: String,
-        fallback: String,
+        fallback: WayBack,
     },
     Settings,
     LauncherUpdate(artcraft_launcher_core::Release),
@@ -426,8 +426,9 @@ pub(crate) struct PagePlace {
 }
 
 impl LauncherUi {
-    /// Builds the UI shell around `backend`: installs the bundled fonts and an available system
-    /// CJK face when the effective language needs it, plus image loaders; snapshots capabilities and
+    /// Builds the UI shell around `backend`: installs the bundled fonts, an available system
+    /// CJK face when the effective language needs it, and (on desktop) a loader for the system font
+    /// of any other script that text needs, plus image loaders; snapshots capabilities and
     /// platform, and migrates the settings in memory. It does not save the migrated settings or
     /// send `Configure`; [`Self::logic`] sends the configuration and the shell owns persistence.
     /// `fonts_ready` starts false, so the first `ui` pass is a gate that draws nothing and flushes
@@ -884,7 +885,7 @@ impl LauncherUi {
 
     /// Installs the release `tag` the person picked by name ([`Command::InstallChosen`]), and keeps
     /// the request so Resume repeats it.
-    pub(crate) fn install_chosen(&mut self, id: &str, tag: String, fallback: Option<String>) {
+    pub(crate) fn install_chosen(&mut self, id: &str, tag: String, fallback: Option<WayBack>) {
         self.keep_version_choice(id);
         let command = Command::InstallChosen { app: id.to_string(), tag, fallback };
         self.chosen_installs.insert(id.to_string(), command.clone());
@@ -1362,6 +1363,7 @@ impl LauncherUi {
             theme::apply(&ctx, self.settings.theme);
             self.applied_theme = Some(self.settings.theme);
         }
+        crate::density::apply(ui, self.settings.compact_density);
         let now = ctx.input(|i| i.time);
         if now >= self.motion_recheck {
             self.reduce_motion = host.reduce_motion();
@@ -1511,7 +1513,10 @@ impl LauncherUi {
     }
 
     pub(crate) fn extensions_toolbar(&mut self, ui: &mut egui::Ui) {
+        // Hiding the featured stage is a saved setting: the page holds it only while it draws.
+        self.extensions.featured_hidden = self.settings.hide_featured_extensions;
         self.extensions.toolbar(ui);
+        self.settings.hide_featured_extensions = self.extensions.featured_hidden;
     }
 
     pub(crate) fn extensions_body(&mut self, ui: &mut egui::Ui) {

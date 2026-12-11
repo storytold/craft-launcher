@@ -534,7 +534,7 @@ pub fn button(ui: &mut Ui, text: &str, kind: Kind, width: f32) -> Response {
 
 /// [`button`], read out by assistive technology as `label` rather than its (shortened) `text`.
 pub fn labelled_button(ui: &mut Ui, text: &str, label: &str, kind: Kind, width: f32) -> Response {
-    sized_button(ui, text, label, kind, vec2(width, theme::CONTROL_H.max(ui.spacing().interact_size.y)))
+    sized_button(ui, text, label, kind, vec2(width, crate::density::control_h(ui).max(ui.spacing().interact_size.y)))
 }
 
 /// A button in a fixed-height catalog row, with the full label exposed to assistive technology.
@@ -616,7 +616,9 @@ pub enum Split<'a> {
 }
 
 /// The height of a [`Split::Stacked`] button: two buttons and the seam between them.
-pub const STACKED_H: f32 = 2.0 * theme::CONTROL_H + SPLIT_SEAM;
+pub fn stacked_h(ui: &Ui) -> f32 {
+    2.0 * crate::density::control_h(ui) + SPLIT_SEAM
+}
 
 /// Lays out a [`split_button`] within `width`: side by side when a pair of labels fits
 /// ([`split_fit`]); else, where `can_stack`, stacked, with the first pair whose labels each fit the
@@ -669,7 +671,7 @@ pub fn split_button(ui: &mut Ui, left: Half<'_>, right: Half<'_>, split: Split<'
         // Its exact size, so the row centres the pair on its line like any other control (a plain
         // vertical group would start at the top of the row).
         Split::Stacked { top, bottom, width } => {
-            ui.allocate_ui_with_layout(vec2(width, STACKED_H), egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.allocate_ui_with_layout(vec2(width, stacked_h(ui)), egui::Layout::top_down(egui::Align::Min), |ui| {
                 ui.spacing_mut().item_spacing.y = SPLIT_SEAM;
                 let l = ui.add_enabled_ui(left.enabled, |ui| labelled_button(ui, top, left.label, left.kind, width)).inner;
                 let r = ui.add_enabled_ui(right.enabled, |ui| labelled_button(ui, bottom, right.label, right.kind, width)).inner;
@@ -788,7 +790,7 @@ fn paint_cell<T: PartialEq + Copy>(
         vec2((content + 24.0).max(minimum.x), minimum.y)
     } else {
         let pad = if ui.ctx().content_rect().width() >= 1024.0 { 54.0 } else { 24.0 };
-        vec2(content + pad, theme::CONTROL_H)
+        vec2(content + pad, crate::density::control_h(ui))
     };
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     if on && focus_selected {
@@ -827,7 +829,7 @@ fn paint_cell<T: PartialEq + Copy>(
 /// A slim square progress bar with a caption above it.
 pub fn progress(ui: &mut Ui, fraction: Option<f32>, caption: &str, color: Color32, width: f32) {
     let t = Tokens::get(ui.ctx());
-    let (rect, _) = ui.allocate_exact_size(vec2(width, theme::CONTROL_H), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(width, crate::density::control_h(ui)), Sense::hover());
     let p = ui.painter();
     let bar = Rect::from_min_size(egui::pos2(rect.left(), rect.bottom() - 4.0), vec2(width, 4.0));
     p.rect_filled(bar, CornerRadius::ZERO, t.line);
@@ -870,6 +872,8 @@ pub fn human_bytes(n: u64) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Glyph {
     Pause,
+    /// A triangle pointing right: start again what Pause stopped.
+    Play,
     Close,
     /// An exact version is locked until the user confirms unlocking it.
     Lock,
@@ -902,6 +906,9 @@ fn glyph_shapes(rect: Rect, glyph: Glyph, color: Color32) -> Vec<egui::Shape> {
             .into_iter()
             .map(|dx| egui::Shape::rect_filled(Rect::from_center_size(m + vec2(dx, 0.0), vec2(2.5, 10.0)), CornerRadius::ZERO, color))
             .collect(),
+        Glyph::Play => {
+            vec![egui::Shape::convex_polygon(vec![m + vec2(-3.5, -5.5), m + vec2(5.0, 0.0), m + vec2(-3.5, 5.5)], color, Stroke::NONE)]
+        }
         Glyph::Close => {
             let s = 4.5;
             vec![
@@ -982,7 +989,7 @@ fn glyph_shapes(rect: Rect, glyph: Glyph, color: Color32) -> Vec<egui::Shape> {
 /// A small outlined square button with a drawn glyph; inverts on hover.
 pub fn glyph_button(ui: &mut Ui, glyph: Glyph, tip: &str) -> Response {
     let t = Tokens::get(ui.ctx());
-    let (rect, resp) = ui.allocate_exact_size(vec2(theme::CONTROL_H, theme::CONTROL_H), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(crate::density::control_h(ui), crate::density::control_h(ui)), Sense::click());
     let hovered = resp.hovered();
     let p = ui.painter();
     if hovered {
@@ -999,7 +1006,7 @@ pub fn glyph_button(ui: &mut Ui, glyph: Glyph, tip: &str) -> Response {
 /// Tabler pin toggle: a solid pin head marks the pinned state, with accent ink and border.
 pub fn pin_button(ui: &mut Ui, pinned: bool, tip: &str) -> Response {
     let t = Tokens::get(ui.ctx());
-    let (rect, resp) = ui.allocate_exact_size(vec2(theme::CONTROL_H, theme::CONTROL_H), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(crate::density::control_h(ui), crate::density::control_h(ui)), Sense::click());
     let hovered = resp.hovered();
     let p = ui.painter();
     if hovered {
@@ -1056,7 +1063,11 @@ pub fn more_menu<R>(ui: &mut Ui, app_name: &str, size: f32, add_contents: impl F
         .scope(|ui| {
             ui.spacing_mut().interact_size.y = size;
             ui.spacing_mut().button_padding = vec2(4.0, 4.0);
-            let btn = if size == theme::TABLE_CONTROL_H { btn.fill(t.table_action).stroke(Stroke::new(1.0, t.table_action_border)) } else { btn };
+            let btn = if size == crate::density::table_control_h(ui) {
+                btn.fill(t.table_action).stroke(Stroke::new(1.0, t.table_action_border))
+            } else {
+                btn
+            };
             ui.add(btn)
         })
         .inner;
@@ -1112,7 +1123,7 @@ fn styled_menu<R>(popup: egui::Popup<'_>, ctx: &egui::Context, add_contents: imp
     popup.frame(frame).show(|ui| {
         ui.set_min_width(MENU_W.min((ui.ctx().content_rect().width() - 16.0).max(1.0)));
         // Shorter windows keep the rows tighter, so the whole menu still fits.
-        let row = if ui.ctx().content_rect().height() >= 800.0 { MENU_ROW_H } else { theme::CONTROL_H - 6.0 };
+        let row = if ui.ctx().content_rect().height() >= 800.0 { crate::density::row_h(ui, MENU_ROW_H) } else { crate::density::control_h(ui) - 6.0 };
         let s = ui.style_mut();
         s.spacing.interact_size.y = row;
         s.spacing.item_spacing.y = 0.0;
@@ -1547,8 +1558,8 @@ mod tests {
     /// the tool-button and header-cell sizes, or a click target would draw outside its hit rect.
     #[test]
     fn every_painter_glyph_stays_inside_its_control() {
-        for glyph in [Glyph::Pause, Glyph::Close, Glyph::Lock, Glyph::LockOpen, Glyph::Pin, Glyph::PinFilled] {
-            for side in [20.0, crate::theme::CONTROL_H, 48.0] {
+        for glyph in [Glyph::Pause, Glyph::Play, Glyph::Close, Glyph::Lock, Glyph::LockOpen, Glyph::Pin, Glyph::PinFilled] {
+            for side in [20.0, crate::density::Density::COMPACT.control_h, crate::density::Density::COMFORTABLE.control_h, 48.0] {
                 let rect = Rect::from_min_size(egui::pos2(100.0, 200.0), egui::vec2(side, side));
                 let shapes = glyph_shapes(rect, glyph, Color32::WHITE);
                 assert!(!shapes.is_empty(), "{glyph:?} draws nothing at {side} px");
@@ -1653,7 +1664,7 @@ mod tests {
     /// Each glyph must be distinct geometry, not the same fallback shape for every variant.
     #[test]
     fn each_glyph_has_its_own_shapes() {
-        let rect = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(crate::theme::CONTROL_H, crate::theme::CONTROL_H));
+        let rect = Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::splat(crate::density::Density::COMFORTABLE.control_h));
         let box_of = |glyph: Glyph| {
             let union = glyph_shapes(rect, glyph, Color32::WHITE)
                 .into_iter()

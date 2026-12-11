@@ -80,13 +80,16 @@ impl Fold {
 /// Both headers are painted during the crossfade, but only the dominant one may take
 /// pointer or keyboard input or be exposed to assistive technology. The scroll position
 /// can remain between the two endpoints indefinitely. Apply opacity after disabling so
-/// the inactive header still paints at its intended crossfade opacity.
+/// the inactive header still paints at its intended crossfade opacity. `set_opacity` replaces
+/// what the card handed down, so the crossfade is scaled by it: otherwise the header stays
+/// solid while the card fades in or out around it.
 fn fade_header(ui: &mut Ui, active: bool, opacity: f32) {
+    let card = ui.opacity();
     if !active {
         ui.disable();
         ui.ctx().accesskit_node_builder(ui.unique_id(), |node| node.set_hidden());
     }
-    ui.set_opacity(opacity);
+    ui.set_opacity(card * opacity);
 }
 
 impl LauncherUi {
@@ -168,7 +171,7 @@ impl LauncherUi {
     fn wide_compact_bar(&mut self, ui: &mut Ui, entry: &AppEntry, t: &Tokens) {
         let status = entry.status(self.platform, self.caps.manage_apps);
         let area = ui.max_rect().shrink(16.0);
-        let row = Rect::from_min_size(area.min, vec2(area.width(), crate::theme::CONTROL_H));
+        let row = Rect::from_min_size(area.min, vec2(area.width(), crate::density::control_h(ui)));
         let mut left = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::left_to_right(egui::Align::Center)));
         left.spacing_mut().item_spacing.x = 10.0;
         if let Some(image) = crate::icons::app_image(left.ctx(), entry.app.id, true) {
