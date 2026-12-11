@@ -410,7 +410,7 @@ impl LauncherUi {
         if !open || self.dialog.is_some() {
             return;
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        if !self.popup_open_before && !egui::Popup::is_any_open(ctx) && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             if self.detail_zoom {
                 self.close_lightbox(ctx);
             } else {
