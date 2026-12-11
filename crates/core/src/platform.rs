@@ -108,8 +108,17 @@ pub struct Platform {
     pub arch: Arch,
 }
 
+#[cfg(any(test, all(target_os = "macos", target_arch = "x86_64")))]
+fn macos_x86_host_arch(stdout: &[u8]) -> Option<Arch> {
+    match stdout.trim_ascii() {
+        b"1" => Some(Arch::Arm64),
+        b"0" | b"" => Some(Arch::X64), // sysctl -i leaves an unknown key empty on Intel.
+        _ => None,
+    }
+}
+
 impl Platform {
-    /// The native update platform, including Apple silicon when running through Rosetta, or `None` for wasm and unsupported targets.
+    /// The native update platform, including Apple silicon when running through Rosetta, or `None` when the host CPU or platform cannot be identified.
     pub fn current() -> Option<Self> {
         let os = if cfg!(target_os = "windows") {
             Os::Windows
@@ -122,6 +131,7 @@ impl Platform {
         } else {
             return None;
         };
+        #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
         let arch = if cfg!(target_arch = "x86_64") {
             Arch::X64
         } else if cfg!(target_arch = "x86") {
@@ -137,20 +147,16 @@ impl Platform {
         #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
         let arch = {
             static HOST_ARCH: std::sync::OnceLock<Arch> = std::sync::OnceLock::new();
-            HOST_ARCH.get().copied().unwrap_or_else(|| {
-                let Ok(output) = std::process::Command::new("/usr/sbin/sysctl").args(["-in", "sysctl.proc_translated"]).output() else {
-                    return arch;
-                };
+            if let Some(&cached) = HOST_ARCH.get() {
+                cached
+            } else {
+                let output = std::process::Command::new("/usr/sbin/sysctl").args(["-in", "sysctl.proc_translated"]).output().ok()?;
                 if !output.status.success() {
-                    return arch;
+                    return None;
                 }
-                let detected = match output.stdout.trim_ascii() {
-                    b"1" => Arch::Arm64,
-                    b"0" | b"" => arch, // sysctl -i leaves an unknown key empty on Intel.
-                    _ => return arch,
-                };
+                let detected = macos_x86_host_arch(&output.stdout)?;
                 *HOST_ARCH.get_or_init(|| detected)
-            })
+            }
         };
         Some(Self { os, arch })
     }
@@ -323,6 +329,14 @@ mod tests {
         "photocraft-web-0.5.0.zip",
         "SHA256SUMS.txt",
     ];
+
+    #[test]
+    fn macos_x86_probe_distinguishes_intel_translation_and_unknown_output() {
+        assert_eq!(macos_x86_host_arch(b"1\n"), Some(Arch::Arm64));
+        assert_eq!(macos_x86_host_arch(b"0\n"), Some(Arch::X64));
+        assert_eq!(macos_x86_host_arch(b""), Some(Arch::X64));
+        assert_eq!(macos_x86_host_arch(b"unavailable"), None);
+    }
 
     #[test]
     fn macos_prefers_native_builds_over_universal_and_keeps_fallback() {
