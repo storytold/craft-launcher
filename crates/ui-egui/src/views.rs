@@ -1329,6 +1329,9 @@ impl LauncherUi {
                     (Some(total), Some((size, tip))) => (format!("{total} · {size}"), Some(tip)),
                     (None, Some((size, tip))) => (size, Some(tip)),
                     (Some(total), None) => (total, None),
+                    (None, None) if status == AppStatus::Unavailable && matches!(self.primary_action(&entry, &status), Primary::Download(_)) => {
+                        (String::new(), None)
+                    }
                     (None, None) if status != AppStatus::Available => (model::entry_status_text(&entry, &status, self.caps.manage_apps).0, None),
                     (None, None) => (String::new(), None),
                 };
