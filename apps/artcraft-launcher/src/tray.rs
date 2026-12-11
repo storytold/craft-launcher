@@ -49,10 +49,33 @@ fn identity(builder: TrayIconBuilder) -> TrayIconBuilder {
     if cfg!(any(target_os = "macos", target_os = "windows")) { builder } else { builder.with_id("artcraft-launcher").with_title("ArtCraft Launcher") }
 }
 
+/// On Linux and the BSDs, `tray-icon`'s `ksni` backend builds with `assume_sni_available(true)`,
+/// so `TrayIconBuilder::build()` succeeds even on desktops without a StatusNotifier host (such as
+/// stock GNOME). Ask `org.kde.StatusNotifierWatcher` whether a host is actually registered so
+/// closing the window or starting with `--hidden` never hides into a non-existent tray.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn status_notifier_host_available() -> bool {
+    let Ok(builder) = zbus::blocking::connection::Builder::session() else {
+        return false;
+    };
+    let Ok(conn) = builder.method_timeout(std::time::Duration::from_secs(2)).build() else {
+        return false;
+    };
+    let Ok(proxy) = zbus::blocking::Proxy::new(&conn, "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", "org.kde.StatusNotifierWatcher")
+    else {
+        return false;
+    };
+    proxy.get_property::<bool>("IsStatusNotifierHostRegistered").unwrap_or(false)
+}
+
 impl Tray {
     /// Creates the tray icon. `wake` repaints the UI so it sees the action, even when hidden.
     /// `on_quit` runs when Quit is picked, before the UI can see it: the UI may never get to.
     pub fn new(wake: impl Fn() + Send + Sync + Clone + 'static, on_quit: impl Fn() + Send + Sync + 'static) -> Result<Self, String> {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if !status_notifier_host_available() {
+            return Err("no StatusNotifier system tray host is registered".into());
+        }
         let show = MenuItem::new(i18n::t("Show ArtCraft Launcher"), true, None);
         let check = MenuItem::new(i18n::t("Check for Updates"), true, None);
         use artcraft_launcher_core::catalog::{GITHUB_URL, WEBSITE_URL};
