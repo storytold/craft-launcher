@@ -417,16 +417,18 @@ fn appimage_is_extracted() -> bool {
 #[cfg(any(target_os = "linux", test))]
 fn appdir_is_extracted(appdir: &Path, mountinfo: Option<&str>) -> bool {
     if let Some(info) = mountinfo
-        && let Some(fs_type) = mount_fs_type(appdir, info)
+        && let Some((is_mount_point, fs_type)) = mount_fs_type(appdir, info)
     {
-        return fs_type != "fuse" && !fs_type.starts_with("fuse.");
+        // A mounted AppImage owns the AppDir mount itself. An extraction can be a directory
+        // under a separate FUSE mount (e.g. an SSHFS-backed TMPDIR).
+        return !is_mount_point || (fs_type != "fuse" && !fs_type.starts_with("fuse."));
     }
     appdir.file_name().and_then(|n| n.to_str()).is_some_and(|name| name.starts_with("appimage_extracted_"))
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn mount_fs_type<'a>(target: &Path, mountinfo: &'a str) -> Option<&'a str> {
-    let mut best: Option<(usize, &'a str)> = None;
+fn mount_fs_type<'a>(target: &Path, mountinfo: &'a str) -> Option<(bool, &'a str)> {
+    let mut best: Option<(usize, bool, &'a str)> = None;
     for line in mountinfo.lines() {
         let Some((left, right)) = line.split_once(" - ") else { continue };
         let Some(mount_point) = left.split_ascii_whitespace().nth(4) else { continue };
@@ -434,12 +436,12 @@ fn mount_fs_type<'a>(target: &Path, mountinfo: &'a str) -> Option<&'a str> {
         let mount_path = PathBuf::from(unescape_mountinfo(mount_point));
         if target.starts_with(&mount_path) {
             let depth = mount_path.components().count();
-            if best.is_none_or(|(best_depth, _)| depth >= best_depth) {
-                best = Some((depth, fs_type));
+            if best.is_none_or(|(best_depth, _, _)| depth >= best_depth) {
+                best = Some((depth, mount_path == target, fs_type));
             }
         }
     }
-    best.map(|(_, fs_type)| fs_type)
+    best.map(|(_, is_mount_point, fs_type)| (is_mount_point, fs_type))
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -2029,6 +2031,10 @@ mod tests {
 
         let spaced = "40 25 0:30 / /tmp/my\\040dir/.mount_ArtCra ro - fuse.appimage appimage ro\n";
         assert!(!appdir_is_extracted(Path::new("/tmp/my dir/.mount_ArtCra"), Some(spaced)));
+
+        // Extract-and-run on a FUSE-backed TMPDIR must keep the original runtime waiting.
+        let fuse_tmp = "40 25 0:30 / /mnt/tmp rw - fuse.sshfs sshfs rw\n";
+        assert!(appdir_is_extracted(Path::new("/mnt/tmp/appimage_extracted_abcdef"), Some(fuse_tmp)));
     }
 
     /// The fallback is OpenGL wherever it exists, never Vulkan (`wgpu_options` says why).
