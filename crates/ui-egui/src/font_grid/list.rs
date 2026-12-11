@@ -116,8 +116,9 @@ impl FontGrid {
             ui.spinner();
         } else {
             let enabled = self.job.is_none() && self.index.is_some() && self.downloads_allowed;
-            let install =
-                ui.add_enabled_ui(enabled, |ui| widgets::sized_button(ui, tl!("Install"), tl!("Install"), widgets::Kind::Primary, size)).inner;
+            // Named after the family too: every row has its own Install.
+            let name = format!("{} · {}", tl!("Install"), item.family);
+            let install = ui.add_enabled_ui(enabled, |ui| widgets::sized_button(ui, tl!("Install"), &name, widgets::Kind::Primary, size)).inner;
             if install.clicked() {
                 self.start(item, store, ui.ctx());
             }

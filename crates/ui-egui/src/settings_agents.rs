@@ -127,8 +127,9 @@ impl LauncherUi {
                 return;
             }
             let label = if c.added { tl!("Remove") } else { tl!("Add") };
-            // The hover names the client, so two "Add" buttons are not the same control.
-            if widgets::button(ui, label, Kind::Secondary, 132.0).on_hover_text(&c.name).clicked() {
+            // The name and the hover say which client, so two "Add" buttons are not the same control.
+            let name = format!("{label} · {}", c.name);
+            if widgets::labelled_button(ui, label, &name, Kind::Secondary, 132.0).on_hover_text(&c.name).clicked() {
                 self.act_command(Command::McpSetClient { client: c.client, added: !c.added });
                 if c.added {
                     if self.mcp_restart_offer == Some(c.client) {

@@ -190,7 +190,7 @@ fn the_page_toggle_switches_between_apps_and_fonts() {
     for heading in ["Font", "Styles & source", "Status"] {
         assert!(h.query_by_label(heading).is_some(), "the list has a {heading} column");
     }
-    assert!(h.query_all_by_label("Install").next().is_some(), "rows offer Install");
+    assert!(h.query_all_by_label_contains("Install · ").next().is_some(), "rows offer Install");
     click(&mut h, "View");
     assert!(h.query_by_label("Styles & source").is_none());
 
@@ -209,7 +209,7 @@ fn preview_settings_are_shared_between_grid_and_list() {
     let fonts = |h: &Harness<'_, Option<LauncherUi>>| h.state().as_ref().unwrap().settings.fonts.clone();
     let initial = fonts(&h).size;
     let row = |h: &Harness<'_, Option<LauncherUi>>| {
-        let mut tops: Vec<f32> = h.query_all_by_label("Install").map(|n| n.rect().top()).collect();
+        let mut tops: Vec<f32> = h.query_all_by_label_contains("Install · ").map(|n| n.rect().top()).collect();
         tops.sort_by(f32::total_cmp);
         tops.windows(2).map(|pair| pair[1] - pair[0]).find(|gap| *gap > 1.0).unwrap_or_else(|| panic!("fewer than two rows"))
     };
@@ -344,7 +344,7 @@ fn search(h: &mut Harness<'_, Option<LauncherUi>>, text: &str) {
 
 fn install_abel(h: &mut Harness<'_, Option<LauncherUi>>) {
     search(h, "abel");
-    click(h, "Install");
+    click(h, "Install · Abel");
 }
 
 /// The tab reads the shared consent every few seconds, so another Craft app can turn downloads
@@ -355,12 +355,13 @@ fn a_click_the_store_refuses_turns_install_off_at_once() {
     let (mut h, store) = launcher("consent-revoked", "en");
     craft_font_manager::store::Installer::allow_downloads(&*store, true).unwrap();
     fonts_page(&mut h);
-    let install = |h: &Harness<'_, Option<LauncherUi>>| h.get_all_by_label("Install").next().is_some_and(|n| n.accesskit_node().is_disabled());
+    let install =
+        |h: &Harness<'_, Option<LauncherUi>>| h.get_all_by_label_contains("Install · ").next().is_some_and(|n| n.accesskit_node().is_disabled());
     assert!(!install(&h), "Install is on while downloads are allowed");
     craft_font_manager::store::Installer::allow_downloads(&*store, false).unwrap();
     // Two frames only: one takes the click, the next shows the answer. A longer wait would let
     // the tab's own reread turn the button off and hide a click that is not acted on.
-    h.get_all_by_label("Install").next().unwrap().click();
+    h.get_all_by_label_contains("Install · ").next().unwrap().click();
     h.run_steps(2);
     assert!(install(&h), "the refused click did not turn Install off");
 }
@@ -498,7 +499,7 @@ fn the_fonts_toolbar_scrolls_away_and_back_to_top_brings_it_back() {
     h.run_steps(30);
     let scrolled = h.get_by_label("All fonts").rect();
     assert!(scrolled.bottom() < toolbar.top(), "the toolbar scrolled away with the fonts: {toolbar:?} -> {scrolled:?}");
-    assert!(h.query_all_by_label("Install").next().is_some(), "the rows in sight are drawn after scrolling");
+    assert!(h.query_all_by_label_contains("Install · ").next().is_some(), "the rows in sight are drawn after scrolling");
     h.get_by_label("Back to top").click();
     h.run_steps(30);
     assert_eq!(h.get_by_label("All fonts").rect(), toolbar, "the page is back at its top");
