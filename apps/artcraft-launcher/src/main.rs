@@ -214,11 +214,10 @@ fn main() -> ExitCode {
                 // second `run_native` in this process can never work: winit lets a process
                 // create one event loop only (`EventLoopBuilder::build` sets a flag that
                 // is never cleared on native platforms), so the next attempt fails at once
-                // with "EventLoop can't be recreated". The retry is therefore a fresh
-                // process, with the budget left carried in the environment. This process
-                // exits once the new one is started: the new process can only claim the
-                // instance port once this one has freed it, so waiting for it here would
-                // make the new process exit as a second instance instead.
+                // with "EventLoop can't be recreated". The retry starts the launcher
+                // from scratch, with the budget left carried in the environment. If
+                // it spawns a new process, this one exits so the new process can claim
+                // the instance port instead of exiting as a second instance.
                 if matches!(e, eframe::Error::Winit(_) | eframe::Error::WinitEventLoop(_)) && wayland_retries.take(&e.to_string()) {
                     let attempt = WAYLAND_CONNECT_RETRIES - wayland_retries.remaining();
                     log::warn!("the Wayland connection wasn't ready yet ({e}); relaunching (attempt {attempt} of {WAYLAND_CONNECT_RETRIES})",);
@@ -375,31 +374,35 @@ const WAYLAND_CONNECT_RETRY_DELAY: Duration = Duration::from_secs(1);
 /// retry, and so waits before claiming the instance port.
 const WAYLAND_RETRIES_LEFT_ENV: &str = "ARTCRAFT_LAUNCHER_WAYLAND_RETRIES_LEFT";
 
-/// Relaunches the launcher with the Wayland retry budget left: the AppImage when running
-/// from one, since this executable's FUSE mount goes away when this process exits
-/// (`login::program`). `true` when the new process was started, so the caller exits and
-/// frees the instance port for it; `false` when the launcher cannot be relaunched at all,
-/// so the caller reports the original failure instead. `hidden` is whether the window that
-/// failed was a hidden start (`relaunch_args`).
+/// Starts a fresh Wayland attempt. A FUSE AppImage needs a new mount, so start the
+/// outer image and let the caller exit once it has spawned. An extracted AppImage
+/// instead replaces its payload in place, keeping the original runtime (which owns
+/// the extraction directory) waiting on the same PID. Return false if the retry
+/// could not start, so the caller can report the original failure.
 fn relaunch_with_wayland_retries_left(retries_left: u8, hidden: bool) -> bool {
-    let Ok(program) = login::program() else { return false };
-    let mut cmd = std::process::Command::new(program);
-    cmd.args(relaunch_args(std::env::args_os().skip(1), hidden)).env(WAYLAND_RETRIES_LEFT_ENV, retries_left.to_string());
+    let args = relaunch_args(std::env::args_os().skip(1), hidden);
     #[cfg(target_os = "linux")]
     if appimage_is_extracted() {
-        cmd.env("APPIMAGE_EXTRACT_AND_RUN", "1");
+        use std::os::unix::process::CommandExt as _;
+
+        // AppRun execs the launcher. Replacing that process resets winit and
+        // closes the close-on-exec listener without racing AppImage cleanup.
+        let Ok(exe) = std::env::current_exe() else { return false };
+        let error = std::process::Command::new(exe).args(args).env(WAYLAND_RETRIES_LEFT_ENV, retries_left.to_string()).exec();
+        log::warn!("could not restart the extracted AppImage: {error}");
+        return false;
     }
-    cmd.spawn().is_ok()
+
+    let Ok(program) = login::program() else { return false };
+    std::process::Command::new(program).args(args).env(WAYLAND_RETRIES_LEFT_ENV, retries_left.to_string()).spawn().is_ok()
 }
 
-/// Whether this AppImage process was started in extract-and-run mode (e.g. via
-/// `--appimage-extract-and-run` on a host without FUSE) rather than FUSE-mounted. The
-/// AppImage runtime consumes `--appimage-extract-and-run` without exporting
-/// `APPIMAGE_EXTRACT_AND_RUN`, so a relaunch must set that variable itself to avoid
-/// failing on FUSE.
+/// Whether this AppImage is extracted rather than FUSE-mounted. The runtime can
+/// consume `--appimage-extract-and-run` without exporting the equivalent environment
+/// variable, so inspect the actual AppDir even if that variable is missing.
 #[cfg(target_os = "linux")]
 fn appimage_is_extracted() -> bool {
-    if std::env::var_os("APPIMAGE").is_none() || std::env::var_os("APPIMAGE_EXTRACT_AND_RUN").is_some_and(|v| !v.is_empty()) {
+    if std::env::var_os("APPIMAGE").is_none() {
         return false;
     }
     let Some(appdir) = std::env::var_os("APPDIR").filter(|v| !v.is_empty()) else {
