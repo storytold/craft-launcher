@@ -120,6 +120,8 @@ impl FontGrid {
             // source can offer a family with the same name as the bundled index.
             let name = if item.source.is_empty() {
                 format!("{} · {}", tl!("Install"), item.family)
+            } else if self.shared_source_names.contains(&item.source) {
+                format!("{} · {} · {} ({})", tl!("Install"), item.family, item.source, item.source_id)
             } else {
                 format!("{} · {} · {}", tl!("Install"), item.family, item.source)
             };
@@ -178,7 +180,7 @@ impl FontGrid {
                     if row + 1 < shown.len() {
                         crate::table::rule(ui, area.x_range(), area.bottom());
                     }
-                    let salt = ("font-list-row", item.family.as_str(), item.source.as_str());
+                    let salt = ("font-list-row", item.family.as_str(), item.source.as_str(), item.source_id.as_str());
                     cell(ui, area, Layout::left_to_right(Align::Center), salt, |ui| {
                         self.row(ui, area, cols, catalog, store, settings, &item, sample, &t)
                     });

@@ -121,3 +121,22 @@ fn sharing_targets_the_folder_of_the_installed_source() {
     let families = vec![("Abel".to_owned(), vec![root.join("custom").join("abel")]), ("Abel".to_owned(), vec![root.join("abel")])];
     assert_eq!(store_folder(families, "abel"), vec![root.join("abel")], "a folder of another source ending in the same path was shared");
 }
+
+#[test]
+fn identical_display_names_are_shared_only_across_distinct_source_ids() {
+    let family = |name, source_id: &str| LibraryFamily {
+        family: name,
+        source_id: source_id.into(),
+        script: String::new(),
+        category: String::new(),
+        styles_count: 1,
+        variable: false,
+        source: "Google Fonts".into(),
+        installed: false,
+        favourite: false,
+    };
+    let abel = family("Abel".into(), "google");
+    let other = family("Roboto".into(), "google");
+    assert!(shared_source_names(&[abel.clone(), other]).is_empty());
+    assert!(shared_source_names(&[abel, family("Abel".into(), "custom")]).contains("Google Fonts"));
+}
