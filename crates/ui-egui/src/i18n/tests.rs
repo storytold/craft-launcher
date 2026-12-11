@@ -138,14 +138,21 @@ fn ellipsis_preserved() {
 fn complete_catalogs_cover_every_ui_literal() {
     let sources = [
         include_str!("../app.rs"),
+        include_str!("../bell.rs"),
         include_str!("../details.rs"),
+        include_str!("../details_gallery.rs"),
+        include_str!("../details_hero.rs"),
+        include_str!("../details_manage.rs"),
         include_str!("../dialogs.rs"),
         include_str!("../card_parts.rs"),
         include_str!("../model.rs"),
         include_str!("../notes.rs"),
+        include_str!("../nightly.rs"),
         include_str!("../settings.rs"),
         include_str!("../settings_dialog.rs"),
         include_str!("../versions.rs"),
+        include_str!("../settings_general.rs"),
+        include_str!("../version_menu.rs"),
         include_str!("../views.rs"),
         include_str!("../widgets.rs"),
         // The desktop shell's tray menu and tooltip.
@@ -199,6 +206,15 @@ fn complete_catalogs_translate_every_tagline() {
         for app in &artcraft_launcher_core::SUITE {
             assert_ne!(super::tr_ctx(lang, app.id, app.tagline), app.tagline, "{}: {}", lang.code(), app.id);
         }
+    }
+}
+
+#[test]
+fn update_all_accessible_name_starts_with_visible_caption_in_every_language() {
+    for lang in Lang::all() {
+        let caption = tr(lang, "Update all");
+        let accessible_name = tr(lang, "Update all ({count})");
+        assert!(accessible_name.starts_with(caption), "{}: {accessible_name:?} must start with {caption:?}", lang.code());
     }
 }
 
@@ -634,8 +650,8 @@ fn language_labels_come_from_the_registry() {
     assert_eq!(Settings::language_label(Lang::JA.code(), Some(Lang::JA)), "Japanese (日本語)");
     assert_eq!(Settings::language_label(Lang::KA.code(), None), "Georgian");
     assert_eq!(Settings::language_label(Lang::KA.code(), Some(Lang::KA)), "Georgian (ქართული)");
-    assert_eq!(Settings::language_label(Settings::LANGUAGE_AUTO, None), "Auto");
-    assert_eq!(Settings::language_label("xx", None), "Auto");
+    assert_eq!(Settings::language_label(Settings::LANGUAGE_AUTO, None), "Automatic");
+    assert_eq!(Settings::language_label("xx", None), "Automatic");
 }
 
 // The parser.
@@ -693,6 +709,7 @@ fn complete_catalogs_translate_package_formats() {
         PackageKind::Rpm,
         PackageKind::ArchPkg,
         PackageKind::Flatpak,
+        PackageKind::FreeBsdPkg,
         PackageKind::TarGz,
     ];
     for lang in Lang::all().filter(|l| l.complete_menus()) {

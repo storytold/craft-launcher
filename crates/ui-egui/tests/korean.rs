@@ -163,11 +163,15 @@ fn korean_switches_persists_and_keeps_install_actions() {
     if !artcraft_launcher_ui_egui::theme::cjk_font_available(Lang::KO) {
         assert_eq!(h.state().as_ref().unwrap().settings.language, "ko");
         h.get_by_label_contains("No font for this language was found");
-        h.get_by_label("Notify me when an installed app has an update");
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Updates").click();
+        h.run_steps(3);
+        h.get_by_label("Check for updates");
         return;
     }
     h.get_by_value("Korean (한국어)");
-    h.get_by_label("설치된 앱의 업데이트 알림 받기");
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "업데이트").click();
+    h.run_steps(3);
+    h.get_by_label("업데이트 확인");
     snapshot(&mut h, "settings-ko-dark");
     let settings = h.state().as_ref().unwrap().settings.clone();
     assert_eq!(settings.language, "ko");
@@ -177,8 +181,6 @@ fn korean_switches_persists_and_keeps_install_actions() {
     h.get_by_label("완료").click_accesskit();
     h.run_steps(3);
     h.get_by_label("이미지 편집");
-    h.get_by_label("레이어와 마스크를 지원하는 이미지 편집기.");
-    h.get_by_label_contains("확인: 3분 전 · 출처: ArtCraft API");
     h.get_by_label("0.5.0 업데이트");
     snapshot(&mut h, "grid-ko-dark");
     h.get_by_label("모두 업데이트(2)").click();
@@ -197,6 +199,8 @@ fn korean_switches_persists_and_keeps_install_actions() {
     let (mut table, _) = harness_language(ViewMode::Table, egui::Theme::Light, true, &restored.language);
     table.run_steps(6);
     table.get_by_label("버전");
+    table.get_by_label("PhotoCraft 상세 정보").click();
+    table.run_steps(8);
     assert!(table.query_all_by_label_contains("2026년 10월").count() >= 1);
     snapshot(&mut table, "table-ko-light");
     let (mut web, _) = harness_language(ViewMode::Grid, egui::Theme::Dark, false, &restored.language);
