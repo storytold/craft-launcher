@@ -3648,6 +3648,36 @@ impl NativeBackend {
     }
 }
 
+/// Opens the installed app's location in the file manager. On Linux, Flatpak apps record their
+/// bare application ID rather than a path, so their deployment folder is resolved via `flatpak info`.
+fn reveal_installed(inst: &Installed) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        reveal_installed_with(inst, crate::packages::flatpak_location, |path| crate::process::open(path.as_os_str()), crate::process::reveal)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let path = std::path::PathBuf::from(&inst.location);
+        if path.exists() { crate::process::reveal(&path) } else { Err("it isn't a file on this computer".into()) }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn reveal_installed_with(
+    inst: &Installed,
+    flatpak_location: impl FnOnce(&str, Option<&str>) -> Option<std::path::PathBuf>,
+    open_folder: impl FnOnce(&std::path::Path) -> Result<(), String>,
+    reveal_path: impl FnOnce(&std::path::Path) -> Result<(), String>,
+) -> Result<(), String> {
+    if inst.source == artcraft_launcher_core::InstallSource::Flatpak {
+        let location = flatpak_location(&inst.location, inst.installation.as_deref())
+            .ok_or_else(|| "the Flatpak deployment folder is unavailable".to_owned())?;
+        return open_folder(&location);
+    }
+    let path = std::path::PathBuf::from(&inst.location);
+    if path.exists() { reveal_path(&path) } else { Err("it isn't a file on this computer".into()) }
+}
+
 impl Backend for NativeBackend {
     fn extension_catalog(&self, offset: u32) -> Result<artcraft_launcher_core::extensions::CatalogReply, String> {
         let http = self.http.clone().ok_or("Secure connections are unavailable.")?;
@@ -3884,11 +3914,12 @@ impl Backend for NativeBackend {
             }
             Command::Reveal { app } => {
                 if let Some(inst) = self.installed(&app) {
-                    let path = std::path::PathBuf::from(&inst.location);
-                    let result = if path.exists() { crate::process::reveal(&path) } else { Err("it isn't a file on this computer".into()) };
-                    if let Err(e) = result {
-                        self.shared.emit(Event::JobFinished { app, result: Err(format!("Couldn't show it: {e}")) });
-                    }
+                    let shared = self.shared.clone();
+                    (self.spawn)(Box::new(move || {
+                        if let Err(e) = reveal_installed(&inst) {
+                            shared.emit(Event::Notice { app, result: Err(format!("Couldn't show it: {e}")) });
+                        }
+                    }));
                 }
             }
             Command::CreateDesktopShortcut { app } => {
@@ -5629,6 +5660,49 @@ prerelease = true
     /// so an answer doesn't depend on the computer the test runs on.
     fn system_installs(backend: &NativeBackend, available: Vec<PackageKind>) {
         *backend.shared.system.lock().unwrap() = Some((Instant::now(), install::SystemKinds { available, can_pacman: false }));
+    }
+
+    #[test]
+    fn reveal_failure_emits_notice_without_clearing_job_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), Platform { os: Os::Linux, arch: Arch::X64 }, None);
+        backend.spawn = Arc::new(|work| work());
+        backend.shared.installed.lock().unwrap().insert(APP.into(), copy_of("0.5.0", InstallSource::Launcher, "/nonexistent/photocraft.AppImage"));
+
+        backend.send(Command::Reveal { app: APP.into() });
+        let events = backend.poll();
+        assert!(
+            events.iter().any(|e| matches!(e, Event::Notice { app, result: Err(msg) } if app == APP && msg.starts_with("Couldn't show it:"))),
+            "expected Event::Notice error, got {events:?}"
+        );
+        assert!(
+            !events.iter().any(|e| matches!(e, Event::JobFinished { .. })),
+            "reveal errors must not emit Event::JobFinished and clear active jobs: {events:?}"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn reveal_installed_resolves_flatpak_deployment_folder_with_scope() {
+        let mut inst = copy_of("0.5.0", InstallSource::Flatpak, "ai.storyteller.photocraft");
+        inst.installation = Some("extra".into());
+        let mut looked_up = None;
+        let mut opened = None;
+        let result = reveal_installed_with(
+            &inst,
+            |id, installation| {
+                looked_up = Some((id.to_owned(), installation.map(str::to_owned)));
+                Some(std::path::PathBuf::from("/mnt/games/flatpak/app/ai.storyteller.photocraft/current/active"))
+            },
+            |path| {
+                opened = Some(path.to_path_buf());
+                Ok(())
+            },
+            |_| Err("Flatpak deployment folders open directly instead of calling reveal()".into()),
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(looked_up, Some(("ai.storyteller.photocraft".into(), Some("extra".into()))));
+        assert_eq!(opened, Some(std::path::PathBuf::from("/mnt/games/flatpak/app/ai.storyteller.photocraft/current/active")));
     }
 
     /// Each answer tells the UI whether an install would go ahead before it says the release is
