@@ -1717,8 +1717,8 @@ impl LauncherUi {
             return Primary::Unavailable(tl!("Nightly only"));
         }
         if !self.caps.manage_apps {
-            let platform = self.platform;
-            let url = entry.release().zip(platform).and_then(|(r, p)| {
+            let url = entry.release().and_then(|r| {
+                let Some(p) = self.platform else { return self.backend.manual_download_page(r) };
                 let stems: Vec<&str> = entry.app.stems().collect();
                 pick_asset(r, &stems, p, p.download_kinds()).map(|(a, _)| a.url.clone())
             });
