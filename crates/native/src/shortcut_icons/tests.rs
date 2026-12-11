@@ -252,3 +252,44 @@ mod windows {
         assert_eq!(std::fs::read(f.shortcut()).unwrap(), foreign_before);
     }
 }
+
+#[cfg(target_os = "linux")]
+mod linux_tests {
+    use super::*;
+
+    #[test]
+    fn apply_linux_ignores_stale_appimage_entries_and_reports_shared_flatpak_exports() {
+        let root = tempfile::tempdir().unwrap();
+        let app = CraftApp::by_id("photocraft").unwrap();
+        let old_appimage = root.path().join("photocraft-old.AppImage");
+        let current_appimage = root.path().join("photocraft-new.AppImage");
+        std::fs::write(&old_appimage, b"").unwrap();
+        std::fs::write(&current_appimage, b"").unwrap();
+
+        let own = root.path().join("applications/ai.storyteller.photocraft.desktop");
+        std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+        let entry = crate::desktop_entry::render(app, &old_appimage, true).unwrap();
+        std::fs::write(&own, &entry).unwrap();
+
+        let icon = root.path().join("photocraft-abc.png");
+        let backups = root.path().join("backups");
+
+        // Installed app is a Flatpak (bare ID) or a different binary: stale AppImage entry is not edited.
+        assert_eq!(apply_linux(Some(&own), &[], app, Path::new("ai.storyteller.photocraft"), &icon, &backups), Ok(Outcome::NoneFound));
+        assert_eq!(std::fs::read_to_string(&own).unwrap(), entry);
+
+        // When a system Flatpak export exists, report Shared rather than NoneFound.
+        let shared_flatpak = root.path().join("flatpak-shared/ai.storyteller.photocraft.desktop");
+        std::fs::create_dir_all(shared_flatpak.parent().unwrap()).unwrap();
+        std::fs::write(&shared_flatpak, "[Desktop Entry]\nName=PhotoCraft\n").unwrap();
+        assert_eq!(
+            apply_linux(Some(&own), std::slice::from_ref(&shared_flatpak), app, Path::new("ai.storyteller.photocraft"), &icon, &backups),
+            Ok(Outcome::Shared)
+        );
+
+        // Matching AppImage entry updates its Icon= cleanly.
+        assert_eq!(apply_linux(Some(&own), &[], app, &old_appimage, &icon, &backups), Ok(Outcome::Updated));
+        let updated = std::fs::read_to_string(&own).unwrap();
+        assert_eq!(desktop_icon(&updated), Some(icon.to_str().unwrap()));
+    }
+}

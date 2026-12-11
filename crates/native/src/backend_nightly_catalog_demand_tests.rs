@@ -1070,7 +1070,8 @@ fn review_followup_expired_uninstalled_offer_is_revalidated_before_its_cadence()
         expected.sort();
         assert_eq!(chosen, expected);
         // A completed prior catalog sweep: activation revalidation is already spent.
-        state.catalog_started();
+        let generation = state.generation;
+        state.catalog_started(generation);
         for key in &keys {
             state.attempt(key, checked);
         }
