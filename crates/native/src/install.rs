@@ -2309,13 +2309,11 @@ pub mod macos {
 
     /// Moves an app to the user's Trash (so it can be put back).
     pub fn move_to_trash(path: &Path) -> Result<(), String> {
-        let trash = dirs::home_dir().ok_or("no home folder")?.join(".Trash");
-        let name = path.file_name().ok_or("not an app")?;
-        let mut dest = trash.join(name);
-        if dest.exists() {
-            dest = trash.join(format!("{} {}", name.to_string_lossy(), crate::now()));
-        }
-        std::fs::rename(path, &dest).map_err(|e| format!("couldn't move {} to Trash ({e}). Remove it in Finder instead.", path.display()))
+        use objc2_foundation::{NSFileManager, NSURL};
+        let url = NSURL::from_directory_path(path).ok_or_else(|| format!("invalid app path: {}", path.display()))?;
+        NSFileManager::defaultManager()
+            .trashItemAtURL_resultingItemURL_error(&url, None)
+            .map_err(|error| format!("couldn't move {} to Trash ({error}). Remove it in Finder instead.", path.display()))
     }
 }
 
