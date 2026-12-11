@@ -46,6 +46,9 @@ pub struct Job<'a> {
     pub approved_path: Option<&'a Path>,
     /// Set only when the person chose this older version by name over a newer installed copy.
     pub downgrade: Option<Downgrade<'a>>,
+    /// Read the current automatic-update preference when the installer gets its turn.
+    /// Only existing per-user MSI updates may hide progress.
+    pub quiet: &'a dyn Fn() -> bool,
     /// The batch of installs this one belongs to (an "update all"): where the platform needs a
     /// permission prompt, the whole batch shares one. `None` for a job on its own.
     pub batch: Option<crate::queue::Gather>,
@@ -430,6 +433,8 @@ fn install_at_with_profile(
             // An update lands in the same Windows Installer context as the copy being replaced:
             // per-machine needs elevation, per-user must not duplicate itself per-machine. A
             // fresh install passes no context and takes the package's own default.
+            let preference = job.quiet;
+            let downgrade = job.downgrade.is_some();
             let installed = existing.and_then(|inst| inst.version.as_ref()).map(ToString::to_string).unwrap_or_default();
             let failure = match (&rollback, job.downgrade) {
                 (Some((previous, previous_sha256, previous_version)), _) => windows::downgrade_msi(
@@ -456,6 +461,7 @@ fn install_at_with_profile(
                     destination.as_deref(),
                     msi_scope,
                     batch.take(),
+                    &|| quiet_msi_update(msi_scope, existing.is_some(), downgrade, preference),
                     job.stop,
                     &mut *job.phase,
                 )
@@ -2641,6 +2647,13 @@ fi
     }
 }
 
+/// Quiet mode must never create an invisible elevated installation route. The preference reader
+/// is deliberately called at the installer turn, after downloads and queue waits.
+#[cfg(any(windows, test))]
+fn quiet_msi_update(scope: Option<MsiScope>, existing: bool, downgrade: bool, enabled: &dyn Fn() -> bool) -> bool {
+    existing && !downgrade && scope == Some(MsiScope::PerUser) && enabled()
+}
+
 /// What a Windows Installer exit code means for the job that ran it.
 #[cfg(windows)]
 fn explain(code: Option<i32>) -> Result<(), String> {
@@ -2706,7 +2719,7 @@ pub mod msi_session;
 /// without starting an installer.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn msi_command(program: &Path, msi: &Path) -> Result<std::process::Command, String> {
-    msi_command_logging(program, msi, "/l*v")
+    msi_command_with_options(program, msi, false, "/l*v")
 }
 
 /// The log switch of a run that follows a failed run of the same package: `+` adds to the log, so
@@ -2714,15 +2727,15 @@ fn msi_command(program: &Path, msi: &Path) -> Result<std::process::Command, Stri
 #[cfg_attr(not(windows), allow(dead_code))]
 const LOG_AFTER_A_FAILURE: &str = "/l*v+";
 
-/// [`msi_command`] with the log switch given: a new log, or one added to.
+/// Builds the command with the requested progress mode and log switch.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn msi_command_logging(program: &Path, msi: &Path, log: &str) -> Result<std::process::Command, String> {
+fn msi_command_with_options(program: &Path, msi: &Path, quiet: bool, log: &str) -> Result<std::process::Command, String> {
     let msi = msi_path(msi)?;
     // Not `process::command`: `msiexec` shows its own window, and nothing here hides one.
     let mut command = std::process::Command::new(program);
     // A verbose log beside the package: Windows Installer's own errors (1603 above all) say
     // nothing without it.
-    command.arg("/i").arg(&msi).args(["/passive", "/norestart", log]).arg(msi_log(&msi));
+    command.arg("/i").arg(&msi).args([if quiet { "/qn" } else { "/passive" }, "/norestart", log]).arg(msi_log(&msi));
     Ok(command)
 }
 
@@ -2760,17 +2773,19 @@ pub mod windows {
         winsafe::GetSystemDirectory().map_or_else(|_| PathBuf::from(r"C:\Windows\System32"), PathBuf::from).join("msiexec.exe")
     }
 
-    /// Runs an MSI with a progress window and no restart. Windows asks for permission itself.
+    /// Runs an MSI with the chosen progress UI and no restart. Required permission is always asked.
     /// `scope`, from the copy being replaced's registration, keeps the update in the same
     /// Windows Installer context (see [`MsiScope`]). A per-machine package with a `batch` joins
     /// it instead: the whole batch shares one permission prompt ([`run_batched`]). Only
     /// [`install_at`](super::install_at) calls it, so it stays as private as its [`Package`].
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn run_msi(
         app: &CraftApp,
         package: Package<'_>,
         destination: Option<&Path>,
         scope: Option<MsiScope>,
         batch: Option<crate::queue::Gather>,
+        quiet: &dyn Fn() -> bool,
         stop: &Stop,
         phase: &mut dyn FnMut(JobPhase),
     ) -> Result<(), String> {
@@ -2782,14 +2797,30 @@ pub mod windows {
             // once, so the per-machine members don't wait for it.
             gather.leave();
         }
-        in_turn(stop, phase, JobPhase::Installing, || checked_install(app, &package, destination, scope))
+        run_direct_in_turn(scope, quiet, stop, phase, &|quiet| checked_install(app, &package, destination, scope, quiet))
     }
 
-    fn checked_install(app: &CraftApp, package: &Package<'_>, destination: Option<&Path>, scope: Option<MsiScope>) -> Result<(), String> {
+    fn run_direct_in_turn(
+        scope: Option<MsiScope>,
+        quiet: &dyn Fn() -> bool,
+        stop: &Stop,
+        phase: &mut dyn FnMut(JobPhase),
+        run: &dyn Fn(bool) -> Result<(), String>,
+    ) -> Result<(), String> {
+        in_turn(stop, phase, JobPhase::Installing, || run(scope == Some(MsiScope::PerUser) && quiet()))
+    }
+
+    fn checked_install(
+        app: &CraftApp,
+        package: &Package<'_>,
+        destination: Option<&Path>,
+        scope: Option<MsiScope>,
+        quiet: bool,
+    ) -> Result<(), String> {
         let resolved = msi_path(package.file)?;
         let _held = held::hold(&resolved, package.sha256)?;
         held::check_publisher(app, &resolved, scope == Some(MsiScope::PerMachine))?;
-        run_direct(&resolved, destination, scope)
+        run_with_options(&resolved, destination, scope, quiet, "/l*v")
     }
 
     /// One app's install, as the batch session runs it.
@@ -2812,7 +2843,7 @@ pub mod windows {
             Err(e) => {
                 log::warn!("{}: {e}; installing it by itself", app.name);
                 gather.leave();
-                return in_turn(stop, phase, JobPhase::Installing, || checked_install(app, &package, destination, scope));
+                return in_turn(stop, phase, JobPhase::Installing, || checked_install(app, &package, destination, scope, false));
             }
         };
         let outcome = INSTALLER.batched_when(
@@ -2825,7 +2856,7 @@ pub mod windows {
         );
         if outcome.as_ref().err().is_some_and(|e| e == msi_session::NO_SESSION) {
             log::warn!("{}: the batch session could not start; installing it by itself", app.name);
-            return in_turn(stop, phase, JobPhase::Installing, || checked_install(app, &package, destination, scope));
+            return in_turn(stop, phase, JobPhase::Installing, || checked_install(app, &package, destination, scope, false));
         }
         outcome
     }
@@ -2833,13 +2864,12 @@ pub mod windows {
     /// Runs one MSI by itself: `msiexec` asks for permission itself, and the prompt names the package's
     /// publisher.
     pub(super) fn run_direct(msi: &Path, destination: Option<&Path>, scope: Option<MsiScope>) -> Result<(), String> {
-        run_logging(msi, destination, scope, "/l*v")
+        run_with_options(msi, destination, scope, false, "/l*v")
     }
 
-    /// [`run_direct`] with the log switch given (`msi_command_logging`).
-    fn run_logging(msi: &Path, destination: Option<&Path>, scope: Option<MsiScope>, log: &str) -> Result<(), String> {
+    fn run_with_options(msi: &Path, destination: Option<&Path>, scope: Option<MsiScope>, quiet: bool, log: &str) -> Result<(), String> {
         use std::os::windows::process::CommandExt;
-        let mut command = super::msi_command_logging(&msiexec(), msi, log)?;
+        let mut command = super::msi_command_with_options(&msiexec(), msi, quiet, log)?;
         if let Some(dir) = destination {
             command.raw_arg(msi_folder_argument(dir)?);
         }
@@ -3059,7 +3089,7 @@ pub mod windows {
                 install_new: &mut || run_direct(msi, Some(to), Some(MsiScope::PerUser)),
                 // The same package as the failed install, so the same log file: added to, or
                 // the log the failure message names would hold only the put-back.
-                put_back: &mut || run_logging(msi, Some(from), Some(MsiScope::PerUser), super::LOG_AFTER_A_FAILURE),
+                put_back: &mut || run_with_options(msi, Some(from), Some(MsiScope::PerUser), false, super::LOG_AFTER_A_FAILURE),
                 confirm_back: &mut || in_place(from),
             })
         })
@@ -3096,6 +3126,69 @@ pub mod windows {
             }
         }
         Ok(())
+    }
+    #[cfg(test)]
+    mod quiet_tests {
+        use super::*;
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+            mpsc,
+        };
+        use std::time::Duration;
+
+        #[test]
+        fn a_queued_installer_reads_the_preference_only_after_its_turn_arrives() {
+            let (held_tx, held_rx) = mpsc::channel();
+            let (release_tx, release_rx) = mpsc::channel();
+            let blocker = std::thread::spawn(move || {
+                in_turn(&Stop::default(), &mut |_| {}, JobPhase::Installing, || {
+                    held_tx.send(()).unwrap();
+                    release_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+                    Ok(())
+                })
+                .unwrap();
+            });
+            held_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            let enabled = Arc::new(AtomicBool::new(true));
+            let worker_enabled = enabled.clone();
+            let (waiting_tx, waiting_rx) = mpsc::channel();
+            let (mode_tx, mode_rx) = mpsc::channel();
+            let worker = std::thread::spawn(move || {
+                run_direct_in_turn(
+                    Some(MsiScope::PerUser),
+                    &|| worker_enabled.load(Ordering::SeqCst),
+                    &Stop::default(),
+                    &mut |phase| {
+                        if phase == JobPhase::Waiting {
+                            waiting_tx.send(()).unwrap();
+                        }
+                    },
+                    &|quiet| {
+                        mode_tx.send(quiet).unwrap();
+                        Ok(())
+                    },
+                )
+                .unwrap();
+            });
+            waiting_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            enabled.store(false, Ordering::SeqCst);
+            release_tx.send(()).unwrap();
+            assert!(!mode_rx.recv_timeout(Duration::from_secs(10)).unwrap());
+            blocker.join().unwrap();
+            worker.join().unwrap();
+        }
+
+        #[test]
+        fn direct_dispatch_never_hides_machine_or_unknown_scope() {
+            for scope in [Some(MsiScope::PerUser), Some(MsiScope::PerMachine), None] {
+                run_direct_in_turn(scope, &|| true, &Stop::default(), &mut |_| {}, &|quiet| {
+                    assert_eq!(quiet, scope == Some(MsiScope::PerUser));
+                    Ok(())
+                })
+                .unwrap();
+            }
+        }
     }
 }
 
@@ -3419,6 +3512,42 @@ mod tests {
     }
 
     #[test]
+    fn quiet_updates_require_current_opt_in_and_confirmed_per_user_update_scope() {
+        use std::cell::Cell;
+        let enabled = Cell::new(true);
+        let preference = || enabled.get();
+        for scope in [None, Some(MsiScope::PerMachine), Some(MsiScope::PerUser)] {
+            for existing in [false, true] {
+                for downgrade in [false, true] {
+                    let eligible = existing && !downgrade && scope == Some(MsiScope::PerUser);
+                    assert_eq!(quiet_msi_update(scope, existing, downgrade, &preference), eligible);
+                    enabled.set(false);
+                    assert!(!quiet_msi_update(scope, existing, downgrade, &preference));
+                    enabled.set(true);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn quiet_update_arguments_keep_package_log_and_restart_policy() {
+        let dir = tempfile::tempdir().unwrap();
+        let msi = dir.path().join("Craft update.msi");
+        std::fs::write(&msi, b"not executed").unwrap();
+        let program = Path::new("msiexec.exe");
+        let passive = msi_command(program, &msi).unwrap();
+        let quiet = msi_command_with_options(program, &msi, true, "/l*v").unwrap();
+        let put_back = msi_command_with_options(program, &msi, false, LOG_AFTER_A_FAILURE).unwrap();
+        let args = |cmd: &std::process::Command| cmd.get_args().map(|a| a.to_os_string()).collect::<Vec<_>>();
+        let mut quiet_args = args(&passive);
+        quiet_args[2] = "/qn".into();
+        assert_eq!(args(&quiet), quiet_args);
+        let mut put_back_args = args(&passive);
+        put_back_args[4] = "/l*v+".into();
+        assert_eq!(args(&put_back), put_back_args);
+    }
+
+    #[test]
     fn msi_updates_keep_the_registered_context_and_new_installs_send_no_scope() {
         // A fresh install passes nothing: the package's own default (per-user for a dual-scope
         // package) applies, and an older per-machine-only package keeps behaving exactly as
@@ -3646,6 +3775,7 @@ mod tests {
                 replace: false,
                 approved_path: None,
                 downgrade: Some(Downgrade::Reinstall { previous: &newer, asset: &newer_msi }),
+                quiet: &|| false,
                 batch: None,
                 place: None,
                 put_back: None,
@@ -3771,6 +3901,7 @@ mod tests {
                     replace: false,
                     approved_path: None,
                     downgrade,
+                    quiet: &|| false,
                     batch: None,
                     place: None,
                     put_back: None,
@@ -3813,6 +3944,7 @@ mod tests {
                 replace: false,
                 approved_path: None,
                 downgrade: None,
+                quiet: &|| false,
                 batch: None,
                 place: None,
                 put_back: None,
@@ -3849,6 +3981,7 @@ mod tests {
             replace: false,
             approved_path: None,
             downgrade: None,
+            quiet: &|| false,
             batch: None,
             place: None,
             put_back: None,
@@ -3884,6 +4017,7 @@ mod tests {
             replace: false,
             approved_path: None,
             downgrade: None,
+            quiet: &|| false,
             batch: None,
             place: None,
             put_back: None,
@@ -4697,6 +4831,7 @@ mod tests {
             replace: false,
             approved_path: None,
             downgrade: Some(Downgrade::Reinstall { previous: &previous, asset: &installed }),
+            quiet: &|| false,
             batch: None,
             place: None,
             put_back: None,
@@ -4746,6 +4881,7 @@ mod tests {
             replace: false,
             approved_path: None,
             downgrade: None,
+            quiet: &|| false,
             batch: None,
             place: None,
             put_back: None,
@@ -4781,6 +4917,7 @@ mod tests {
             replace: false,
             approved_path: None,
             downgrade: None,
+            quiet: &|| false,
             batch: None,
             place: None,
             put_back: None,
