@@ -21,6 +21,7 @@ mod storage_info;
 mod system_theme;
 mod tray;
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -221,7 +222,7 @@ fn main() -> ExitCode {
                 if matches!(e, eframe::Error::Winit(_) | eframe::Error::WinitEventLoop(_)) && wayland_retries.take(&e.to_string()) {
                     let attempt = WAYLAND_CONNECT_RETRIES - wayland_retries.remaining();
                     log::warn!("the Wayland connection wasn't ready yet ({e}); relaunching (attempt {attempt} of {WAYLAND_CONNECT_RETRIES})",);
-                    if relaunch_with_wayland_retries_left(wayland_retries.remaining()) {
+                    if relaunch_with_wayland_retries_left(wayland_retries.remaining(), hidden) {
                         return ExitCode::SUCCESS;
                     }
                     // Relaunching failed: fall through and report the original failure.
@@ -374,13 +375,28 @@ const WAYLAND_CONNECT_RETRY_DELAY: Duration = Duration::from_secs(1);
 /// retry, and so waits before claiming the instance port.
 const WAYLAND_RETRIES_LEFT_ENV: &str = "ARTCRAFT_LAUNCHER_WAYLAND_RETRIES_LEFT";
 
-/// Relaunches this executable with the Wayland retry budget left. `true` when the new
-/// process was started, so the caller exits and frees the instance port for it; `false`
-/// when the executable cannot be relaunched at all, so the caller reports the original
-/// failure instead.
-fn relaunch_with_wayland_retries_left(retries_left: u8) -> bool {
-    let Ok(exe) = std::env::current_exe() else { return false };
-    std::process::Command::new(exe).args(std::env::args_os().skip(1)).env(WAYLAND_RETRIES_LEFT_ENV, retries_left.to_string()).spawn().is_ok()
+/// Relaunches the launcher with the Wayland retry budget left: the AppImage when running
+/// from one, since this executable's FUSE mount goes away when this process exits
+/// (`login::program`). `true` when the new process was started, so the caller exits and
+/// frees the instance port for it; `false` when the launcher cannot be relaunched at all,
+/// so the caller reports the original failure instead. `hidden` is whether the window that
+/// failed was a hidden start (`relaunch_args`).
+fn relaunch_with_wayland_retries_left(retries_left: u8, hidden: bool) -> bool {
+    let Ok(program) = login::program() else { return false };
+    std::process::Command::new(program)
+        .args(relaunch_args(std::env::args_os().skip(1), hidden))
+        .env(WAYLAND_RETRIES_LEFT_ENV, retries_left.to_string())
+        .spawn()
+        .is_ok()
+}
+
+/// The arguments a relaunched Wayland retry starts with: this process's own, without
+/// `--hidden` unless the window that failed was itself a hidden start. A login start that
+/// had to open its window (no tray yet) stays a login start, so the retry goes to the tray
+/// if one has appeared since. A window asked for later, from the tray or a second start,
+/// is one the user wants to see; replaying `--hidden` would send the retry back to the tray.
+fn relaunch_args(args: impl IntoIterator<Item = OsString>, hidden: bool) -> Vec<OsString> {
+    args.into_iter().filter(|arg| hidden || arg != login::HIDDEN_FLAG).collect()
 }
 
 /// Retries a window start that failed because the Wayland connection was not ready yet.
@@ -1912,6 +1928,18 @@ mod tests {
         assert_eq!(wayland_retries_left_from_env(Some("99")), WAYLAND_CONNECT_RETRIES);
         assert_eq!(wayland_retries_left_from_env(Some("abc")), WAYLAND_CONNECT_RETRIES);
         assert_eq!(wayland_retries_left_from_env(Some("")), WAYLAND_CONNECT_RETRIES);
+    }
+
+    /// A Wayland retry of a window the user asked for opens it, rather than going back to
+    /// the tray because the process started at login with `--hidden`; a retry of a hidden
+    /// login start stays hidden (#1974).
+    #[test]
+    fn a_wayland_retry_is_hidden_only_when_the_failed_window_was() {
+        let args = || ["--hidden", "--other"].map(OsString::from);
+        let shown = relaunch_args(args(), false);
+        assert!(!shown.iter().any(|arg| arg == login::HIDDEN_FLAG));
+        assert!(shown.iter().any(|arg| arg == "--other"));
+        assert_eq!(relaunch_args(args(), true), args());
     }
 
     /// The fallback is OpenGL wherever it exists, never Vulkan (`wgpu_options` says why).
