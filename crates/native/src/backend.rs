@@ -2645,9 +2645,8 @@ fn planned_asset(
 }
 
 /// Checks whether a new install would overwrite an unrelated file at its destination. When the
-/// launcher's record points to a file the user deleted (`no_copy`), check occupancy as a fresh
-/// install so the user is offered Replace, while the caller still keeps `record` for desktop
-/// integration cleanup.
+/// launcher will install a new AppImage after the old file was deleted, check the new destination.
+/// Other installers still use their recorded destinations; never transfer Replace consent.
 fn occupied_for_install(
     app: &CraftApp,
     asset: &artcraft_launcher_core::release::Asset,
@@ -2657,7 +2656,7 @@ fn occupied_for_install(
     locations: &artcraft_launcher_core::protocol::InstallLocations,
     paths: &Paths,
 ) -> Result<Option<std::path::PathBuf>, String> {
-    let live_record = record.filter(|_| !no_copy(existing, record));
+    let live_record = record.filter(|_| kind != PackageKind::AppImage || !no_copy(existing, record));
     install::occupied(app, asset, kind, existing, live_record, locations, paths)
 }
 
@@ -5482,6 +5481,29 @@ prerelease = true
         assert_eq!(
             planned_asset(app, &release, platform, &options, Some(&existing), None),
             planned_asset(app, &release, platform, &system, Some(&existing), None)
+        );
+    }
+
+    #[test]
+    fn a_stale_portable_record_does_not_offer_replace_for_a_different_folder() {
+        let app = CraftApp::by_id(APP).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let new_root = dir.path().join("new");
+        std::fs::create_dir_all(new_root.join(app.id)).unwrap();
+        let record = crate::manifest::Record {
+            version: "0.4.0".into(),
+            kind: PackageKind::PortableZip,
+            path: dir.path().join("old").join(app.id).join("photocraft.exe"),
+            installed_at: 1,
+            files: vec![],
+            needs_root: false,
+        };
+        let locations = artcraft_launcher_core::protocol::InstallLocations { root: Some(new_root.display().to_string()), ..Default::default() };
+        let asset = release("0.5.0").assets.into_iter().find(|asset| asset.name.ends_with(".zip")).unwrap();
+        assert!(no_copy(None, Some(&record)));
+        assert_eq!(
+            occupied_for_install(app, &asset, PackageKind::PortableZip, None, Some(&record), &locations, &Paths::under(dir.path())).unwrap(),
+            None
         );
     }
 
