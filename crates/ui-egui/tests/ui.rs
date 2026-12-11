@@ -8107,3 +8107,19 @@ fn the_frame_that_chooses_compact_is_drawn_compact() {
     let compact = h.get_by_label("Compact").rect().height();
     assert!(compact < comfortable, "the control is shorter in the frame of the choice: {compact} against {comfortable}");
 }
+
+/// Settings -> Updates exposes "Simultaneous downloads" on every desktop platform, including
+/// Linux where "Ask for permission once" stays hidden because Linux always batches updates.
+#[test]
+fn settings_updates_shows_simultaneous_downloads_and_updates_the_setting() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(4);
+    open_settings_category(&mut h, "Updates");
+    assert_eq!(h.query_by_label("Ask for permission once").is_some(), !cfg!(target_os = "linux"));
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Simultaneous downloads").click();
+    h.run_steps(4);
+    h.get_by_label("4").click();
+    h.run_steps(4);
+    assert_eq!(h.state().as_ref().unwrap().settings.simultaneous_downloads, 4);
+}
