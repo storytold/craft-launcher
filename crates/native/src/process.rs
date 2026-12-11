@@ -54,6 +54,15 @@ pub fn capture(program: &str, args: &[&str], timeout: Duration) -> Option<String
     run(program, args, timeout).ok()
 }
 
+/// Runs a helper in the `C` locale (`LC_ALL=C`) so programmatic output parsing does not break
+/// under translated system locales.
+#[cfg(target_os = "linux")]
+pub fn capture_c_locale(program: &str, args: &[&str], timeout: Duration) -> Option<String> {
+    let mut cmd = command(program);
+    cmd.args(args).env("LC_ALL", "C");
+    run_command(cmd, program, timeout).ok()
+}
+
 /// Runs a helper and returns its standard output when it succeeds within `timeout`; otherwise
 /// the reason, in the helper's own words (its standard error) where it gave one.
 pub fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String, String> {
@@ -469,15 +478,23 @@ pub fn flatpak_command() -> Command {
     }
 }
 
-/// Runs a flatpak command and captures its standard output.
-pub fn capture_flatpak(args: &[&str], timeout: Duration) -> Option<String> {
-    if in_sandbox() {
-        let mut spawn_args = vec!["--host", "flatpak"];
-        spawn_args.extend_from_slice(args);
-        capture("flatpak-spawn", &spawn_args, timeout)
+fn flatpak_capture_command(args: &[&str], sandboxed: bool) -> (Command, &'static str) {
+    if sandboxed {
+        let mut cmd = command("flatpak-spawn");
+        cmd.args(["--host", "--env=LC_ALL=C", "flatpak"]).args(args);
+        (cmd, "flatpak-spawn")
     } else {
-        capture("flatpak", args, timeout)
+        let mut cmd = command("flatpak");
+        cmd.args(args).env("LC_ALL", "C");
+        (cmd, "flatpak")
     }
+}
+
+/// Runs a flatpak command and captures its standard output in the `C` locale so `flatpak info`
+/// and list columns stay unlocalized across every Linux locale.
+pub fn capture_flatpak(args: &[&str], timeout: Duration) -> Option<String> {
+    let (cmd, program) = flatpak_capture_command(args, in_sandbox());
+    run_command(cmd, program, timeout).ok()
 }
 
 /// Whether Flatpak is available on the machine (or on the host when sandboxed).
@@ -1498,5 +1515,23 @@ mod update_cancel_tests {
         assert_eq!(output.status.code(), Some(7));
         assert_eq!(output.stdout, b"output");
         assert_eq!(output.stderr, b"error");
+    }
+
+    #[test]
+    fn flatpak_capture_forces_c_locale_on_host_and_in_sandbox() {
+        let (host_cmd, host_prog) = flatpak_capture_command(&["info", "--user", "ai.storyteller.anicraft"], false);
+        assert_eq!(host_prog, "flatpak");
+        assert!(host_cmd.get_envs().any(|(k, v)| k == "LC_ALL" && v == Some(std::ffi::OsStr::new("C"))), "host flatpak capture must force LC_ALL=C");
+
+        let (sandbox_cmd, sandbox_prog) = flatpak_capture_command(&["info", "--user", "ai.storyteller.anicraft"], true);
+        assert_eq!(sandbox_prog, "flatpak-spawn");
+        let args: Vec<_> = sandbox_cmd.get_args().collect();
+        assert_eq!(args, ["--host", "--env=LC_ALL=C", "flatpak", "info", "--user", "ai.storyteller.anicraft"]);
+    }
+
+    #[test]
+    fn capture_c_locale_forces_c_locale() {
+        let out = capture_c_locale("sh", &["-c", "printf '%s' \"$LC_ALL\""], Duration::from_secs(5));
+        assert_eq!(out.as_deref(), Some("C"));
     }
 }
