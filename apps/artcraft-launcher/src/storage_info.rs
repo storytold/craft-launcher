@@ -261,14 +261,12 @@ fn measure_flatpak_bytes(
     resolve_location: impl FnOnce(&str, Option<&str>) -> Option<PathBuf>,
     resolve_host_size: impl FnOnce(&str, Option<&str>) -> Option<u64>,
 ) -> u64 {
-    if let Some(dir) = resolve_location(id, installation) {
-        let target = std::fs::canonicalize(&dir).unwrap_or(dir);
-        if target.is_dir() {
-            let bytes = storage::tree_size(&target);
-            if bytes > 0 {
-                return bytes;
-            }
-        }
+    if let Some(dir) = resolve_location(id, installation)
+        && let Ok(target) = std::fs::canonicalize(dir)
+        && target.is_dir()
+        && let Some(bytes) = storage::tree_size_checked(&target)
+    {
+        return bytes;
     }
     resolve_host_size(id, installation).unwrap_or(0)
 }
@@ -484,6 +482,22 @@ mod tests {
             assert_eq!(drive_name(Path::new(r"D:\Apps\ArtCraft")).as_deref(), Some("D:"));
             assert_eq!(drive_name(Path::new(r"\\server\share\Apps")), None);
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn flatpak_storage_rejects_partial_local_size() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let files = root.path().join("files");
+        std::fs::create_dir(&files).unwrap();
+        std::fs::write(root.path().join("metadata"), b"metadata").unwrap();
+        std::fs::set_permissions(&files, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let unreadable = std::fs::read_dir(&files).is_err();
+        let bytes = measure_flatpak_bytes("app", None, |_, _| Some(root.path().into()), |_, _| Some(1234));
+        std::fs::set_permissions(&files, std::fs::Permissions::from_mode(0o700)).unwrap();
+        // A privileged test runner may be able to read the directory anyway.
+        assert_eq!(bytes, if unreadable { 1234 } else { 8 });
     }
 
     #[cfg(target_os = "linux")]
