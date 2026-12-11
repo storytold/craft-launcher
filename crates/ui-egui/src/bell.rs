@@ -128,6 +128,10 @@ impl LauncherUi {
                     {
                         self.settings.read_notices.insert(n.id.clone());
                         if let Some(page) = target_page {
+                            if matches!(self.dialog, Some(crate::app::Dialog::Settings)) {
+                                self.dialog = None;
+                            }
+                            self.nightly.active = false;
                             self.set_page(page);
                             *close = true;
                         } else if let Some(url) = &n.link {
