@@ -412,7 +412,7 @@ impl LauncherUi {
         }
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             if self.detail_zoom {
-                self.detail_zoom = false;
+                self.close_lightbox(ctx);
             } else {
                 self.detail = None;
                 self.detail_catalog_navigation = false;
@@ -420,7 +420,12 @@ impl LauncherUi {
         }
         let shots = details.shots.len();
         // The arrows flip pictures only while one is enlarged; the Gallery tab shows them all.
-        if self.detail_zoom && shots > 1 && !ctx.egui_wants_keyboard_input() {
+        if self.detail_zoom && shots > 1 && !ctx.text_edit_focused() {
+            // The arrows are the pictures' here, so they don't also move the focus off the
+            // enlarged picture's buttons.
+            if let Some(id) = ctx.memory(|m| m.focused()) {
+                ctx.memory_mut(|m| m.set_focus_lock_filter(id, ARROWS_FLIP));
+            }
             if ctx.input(|i| i.key_pressed(egui::Key::ArrowRight)) {
                 self.flip_shot(shots, true);
             }
@@ -531,7 +536,8 @@ impl LauncherUi {
             .accessible_name(format!("{}: {}", tl!("Enlarge picture"), CraftApp::by_id(details.id).map_or("", |app| app.name)))
             .show(ctx, |ui| {
                 ui.set_clip_rect(ui.clip_rect().intersect(full));
-                let (rect, backdrop) = ui.allocate_exact_size(full.size(), Sense::click());
+                // Pointer only: the Close button is the keyboard's way out, so Tab skips the backdrop.
+                let (rect, backdrop) = ui.allocate_exact_size(full.size(), Sense::CLICK);
                 ui.painter().rect_filled(rect, CornerRadius::ZERO, theme::backdrop());
                 // As large as the window allows, but no larger than 1400 points: the files are 1200 px wide.
                 let room = rect.shrink2(vec2(112.0, 96.0));
@@ -570,12 +576,26 @@ impl LauncherUi {
                 );
                 let mut done = backdrop.clicked();
                 ui.scope_builder(egui::UiBuilder::new().max_rect(close), |ui| {
-                    done |= widgets::glyph_button(ui, Glyph::Close, tl!("Close (Esc)")).clicked();
+                    let close = widgets::glyph_button(ui, Glyph::Close, tl!("Close (Esc)"));
+                    // Opened, the picture takes the keyboard focus, like a dialog.
+                    if std::mem::take(&mut self.detail_zoom_focus) {
+                        ui.memory_mut(|m| m.request_focus_with_filter(close.id, ARROWS_FLIP));
+                    }
+                    done |= close.clicked();
                 });
                 if done {
-                    self.detail_zoom = false;
+                    self.close_lightbox(ctx);
                 }
             });
+    }
+
+    /// Closes the enlarged picture and gives the focus back to the gallery tile that opened it.
+    fn close_lightbox(&mut self, ctx: &egui::Context) {
+        self.detail_zoom = false;
+        self.detail_zoom_focus = false;
+        if let Some(from) = self.detail_zoom_from.take() {
+            ctx.memory_mut(|m| m.request_focus(from));
+        }
     }
 }
 
@@ -629,6 +649,9 @@ fn feature_boxes(ui: &mut Ui, details: &AppDetails, app: &CraftApp, t: &Tokens) 
         });
     }
 }
+
+/// While a picture is enlarged, ← and → flip through the pictures instead of moving the focus.
+const ARROWS_FLIP: egui::EventFilter = egui::EventFilter { tab: false, horizontal_arrows: true, vertical_arrows: false, escape: false };
 
 /// A square button with a chevron, drawn over a picture: opaque enough to read on any image,
 /// inverted on hover like the site's outlined buttons. True when clicked.

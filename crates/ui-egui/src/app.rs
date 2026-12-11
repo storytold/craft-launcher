@@ -322,6 +322,10 @@ pub struct LauncherUi {
     pub(crate) settings_category: crate::settings_dialog::Category,
     /// The screenshot is enlarged over the whole window.
     pub(crate) detail_zoom: bool,
+    /// The gallery tile that enlarged the screenshot: focus goes back to it when the picture closes.
+    pub(crate) detail_zoom_from: Option<egui::Id>,
+    /// Focus moves into the enlarged screenshot on the frame it opens.
+    pub(crate) detail_zoom_focus: bool,
     pub(crate) detail_tab: crate::details::DetailTab,
     /// The details pictures the backend has sent (or been asked for), by app and picture key.
     pub(crate) pictures: std::collections::HashMap<(String, String), crate::details::Picture>,
@@ -493,6 +497,8 @@ impl LauncherUi {
             detail_shot: 0,
             settings_category: Default::default(),
             detail_zoom: false,
+            detail_zoom_from: None,
+            detail_zoom_focus: false,
             detail_tab: Default::default(),
             pictures: std::collections::HashMap::new(),
             started: false,
