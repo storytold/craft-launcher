@@ -3037,7 +3037,10 @@ fn launcher_update(paths: &Paths, latest: Option<LatestRelease>, repo: &str, sha
     };
     if version::is_newer(newest, &current) && !crate::self_update::just_updated_to(paths, &r) {
         shared.self_install.get_or_init(crate::self_update::current);
-        shared.self_updating.get_or_init(crate::self_update::is_self_updating);
+        // An inconclusive Rosetta probe leaves eligibility open for the next update check.
+        if !cfg!(all(target_os = "macos", target_arch = "x86_64")) || craft_update::Platform::current().is_some() {
+            shared.self_updating.get_or_init(crate::self_update::is_self_updating);
+        }
         *shared.launcher_release.lock().unwrap_or_else(PoisonError::into_inner) = Some((r.clone(), repo.to_string()));
         shared.emit(Event::LauncherUpdate(r));
     }
