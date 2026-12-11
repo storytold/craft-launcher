@@ -591,8 +591,8 @@ impl State {
         self.held_until.filter(|until| *until > now)
     }
 
-    pub(crate) fn catalog_started(&mut self) {
-        if self.in_flight {
+    pub(crate) fn catalog_started(&mut self, generation: u64) {
+        if self.in_flight && self.generation == generation {
             self.startup = false;
         }
     }

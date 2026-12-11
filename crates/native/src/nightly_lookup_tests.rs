@@ -1335,7 +1335,8 @@ fn review_startup_survives_failed_scheduling_save_and_retries_transient_failures
     // A failed save releases the sweep without ever entering the catalog worker.
     restarted.finish();
     assert_eq!(restarted.begin(&keys, &Default::default(), NOW + 2, false, true), keys);
-    restarted.catalog_started();
+    let generation = restarted.generation;
+    restarted.catalog_started(generation);
     restarted.attempt("app", NOW + 2);
     restarted.finish();
     assert!(restarted.begin(&keys, &Default::default(), NOW + 3, false, true).is_empty());
@@ -1511,20 +1512,30 @@ fn invalidate_rearms_activation_revalidation_without_bypassing_backoff() {
     // First sweep completes and clears `startup`.
     let first = state.begin_at(&keys, &installed, &expiries, NOW, false, true);
     assert_eq!(first, keys);
-    state.catalog_started();
+    let gen0 = state.generation;
+    state.catalog_started(gen0);
     state.attempt(&key, NOW);
     state.records.get_mut(&key).unwrap().complete = true;
     state.records.get_mut(&key).unwrap().verified_at = Some(NOW);
     state.finish();
 
-    // Toggling Nightly OFF then ON calls `invalidate()`: records become due again at once.
+    // Toggling Nightly OFF then ON while an old sweep is in flight: `invalidate()` advances the
+    // generation and re-arms `startup`, so a stale `catalog_started(old_gen)` must not clear it.
+    let stale_sweep = state.begin_at(&keys, &installed, &expiries, NOW + 65, true, true);
+    assert_eq!(stale_sweep, keys);
+    let stale_gen = state.generation;
     state.invalidate();
-    let revalidated = state.begin_at(&keys, &installed, &expiries, NOW + 5, false, true);
+    state.catalog_started(stale_gen);
+    state.finish();
+
+    let revalidated = state.begin_at(&keys, &installed, &expiries, NOW + 70, false, true);
     assert_eq!(revalidated, keys, "re-enabling Nightly must revalidate invalidated records immediately");
+    let current_gen = state.generation;
+    state.catalog_started(current_gen);
     state.finish();
 
     // A record under server backoff (`retry_at`) is still held back after `invalidate()`.
     state.records.get_mut(&key).unwrap().retry_at = Some(NOW + 600);
     state.invalidate();
-    assert!(state.begin_at(&keys, &installed, &expiries, NOW + 5, false, true).is_empty());
+    assert!(state.begin_at(&keys, &installed, &expiries, NOW + 70, false, true).is_empty());
 }
