@@ -112,7 +112,7 @@ impl StorageInfo {
                 // Read from the record on disk and the registry, so it is asked here, not per frame.
                 let manifest = artcraft_launcher_native::manifest::Manifest::load(&paths.manifest());
                 let each = measured_together(&apps, |(id, location)| {
-                    let bytes = storage::tree_size(&storage::measured_path(Path::new(location), storage::LAYOUT, &own_apps));
+                    let bytes = measure_app_bytes(location, &own_apps);
                     let support =
                         artcraft_launcher_core::CraftApp::by_id(id).map(|app| move_support(relocate::support(app, location, manifest.apps.get(id))));
                     (bytes, support)
@@ -230,6 +230,74 @@ impl StorageInfo {
         }));
         Ok(())
     }
+}
+
+/// Measures the disk size of an installed app from its recorded `location`.
+/// On Linux, Flatpak apps record their bare application ID instead of a filesystem path; resolve
+/// the active deployment directory so Settings > Storage shows real sizes instead of 0 B and never
+/// interprets an app ID relative to the current working directory.
+fn measure_app_bytes(location: &str, own_apps: &Path) -> u64 {
+    let path = Path::new(location);
+    if path.is_absolute() {
+        return storage::tree_size(&storage::measured_path(path, storage::LAYOUT, own_apps));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(dir) = resolve_flatpak_dir(location) {
+            return storage::tree_size(&dir);
+        }
+    }
+    0
+}
+
+#[cfg(target_os = "linux")]
+fn is_flatpak_id(location: &str) -> bool {
+    !location.is_empty() && !location.contains('/') && !location.contains('\\') && location != "." && location != ".." && location.contains('.')
+}
+
+#[cfg(target_os = "linux")]
+fn resolve_flatpak_dir(id: &str) -> Option<PathBuf> {
+    if !is_flatpak_id(id) {
+        return None;
+    }
+    let mut roots = Vec::new();
+    if let Some(host_data) = std::env::var_os("HOST_XDG_DATA_HOME").filter(|v| !v.is_empty()).map(PathBuf::from) {
+        roots.push(host_data.join("flatpak"));
+    }
+    if let Some(xdg_data) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()).map(PathBuf::from) {
+        let candidate = xdg_data.join("flatpak");
+        if !roots.contains(&candidate) {
+            roots.push(candidate);
+        }
+    }
+    if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()).map(PathBuf::from) {
+        let candidate = home.join(".local/share/flatpak");
+        if !roots.contains(&candidate) {
+            roots.push(candidate);
+        }
+    }
+    roots.push(PathBuf::from("/var/lib/flatpak"));
+    resolve_flatpak_dir_in(id, &roots).or_else(|| {
+        let output = artcraft_launcher_native::process::capture_flatpak(&["info", "--show-location", id], Duration::from_secs(3))?;
+        let path = PathBuf::from(output.trim());
+        path.is_absolute().then(|| std::fs::canonicalize(&path).unwrap_or(path))
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn resolve_flatpak_dir_in(id: &str, roots: &[PathBuf]) -> Option<PathBuf> {
+    if !is_flatpak_id(id) {
+        return None;
+    }
+    for root in roots {
+        let active = root.join("app").join(id).join("current/active");
+        if let Ok(resolved) = std::fs::canonicalize(&active)
+            && resolved.is_dir()
+        {
+            return Some(resolved);
+        }
+    }
+    None
 }
 
 /// Shows the downloads cache, the folder new apps are installed in, the shared AI models folder
@@ -443,5 +511,25 @@ mod tests {
             assert_eq!(drive_name(Path::new(r"D:\Apps\ArtCraft")).as_deref(), Some("D:"));
             assert_eq!(drive_name(Path::new(r"\\server\share\Apps")), None);
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn flatpak_storage_resolves_symlinked_active_deployment_and_measures_its_files() {
+        let root = tempfile::tempdir().unwrap();
+        let flatpak_root = root.path().join("flatpak");
+        let commit_dir = flatpak_root.join("app/ai.storyteller.photocraft/x86_64/stable/abcdef");
+        std::fs::create_dir_all(commit_dir.join("files")).unwrap();
+        std::fs::write(commit_dir.join("files/photocraft"), vec![0u8; 4096]).unwrap();
+
+        let branch_dir = flatpak_root.join("app/ai.storyteller.photocraft/x86_64/stable");
+        std::os::unix::fs::symlink("abcdef", branch_dir.join("active")).unwrap();
+        std::os::unix::fs::symlink("x86_64/stable", flatpak_root.join("app/ai.storyteller.photocraft/current")).unwrap();
+
+        let resolved = resolve_flatpak_dir_in("ai.storyteller.photocraft", std::slice::from_ref(&flatpak_root)).unwrap();
+        assert_eq!(storage::tree_size(&resolved), 4096);
+        // Non-absolute traversal or unknown IDs never resolve or read relative paths.
+        assert_eq!(resolve_flatpak_dir_in("../etc", std::slice::from_ref(&flatpak_root)), None);
+        assert_eq!(measure_app_bytes("not-a-path", root.path()), 0);
     }
 }
