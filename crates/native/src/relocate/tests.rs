@@ -47,18 +47,22 @@ fn a_folder_inside_another_portable_apps_own_folder_names_that_app() {
     std::fs::write(apps.join("filmcraft").join("filmcraft.exe"), b"program").unwrap();
     records.insert("wordcraft".to_string(), record(PackageKind::AppImage, apps.join("wordcraft").join("wordcraft.AppImage"), vec![]));
 
+    let there = |_: &str, record: &Record| record.path.is_file();
     for inside in [apps.join("filmcraft"), apps.join("filmcraft").join("data"), apps.join("filmcraft").join("not there yet")] {
-        assert_eq!(holder(&records, "photocraft", &inside), Some("filmcraft"), "{}", inside.display());
+        assert_eq!(holder(&records, "photocraft", &inside, there), Some("filmcraft"), "{}", inside.display());
     }
     // The folder that holds the apps side by side is where apps go.
-    assert_eq!(holder(&records, "photocraft", &apps), None);
+    assert_eq!(holder(&records, "photocraft", &apps, there), None);
     // Its own folder is answered by the move itself, and a one-file app carries no folder off.
-    assert_eq!(holder(&records, "filmcraft", &apps.join("filmcraft").join("data")), None);
-    assert_eq!(holder(&records, "photocraft", &apps.join("wordcraft")), None);
+    assert_eq!(holder(&records, "filmcraft", &apps.join("filmcraft").join("data"), there), None);
+    assert_eq!(holder(&records, "photocraft", &apps.join("wordcraft"), there), None);
 
     // Removed outside the launcher, with its record still there: the folder is free again.
     std::fs::remove_file(apps.join("filmcraft").join("filmcraft.exe")).unwrap();
-    assert_eq!(holder(&records, "photocraft", &apps.join("filmcraft")), None);
+    assert_eq!(holder(&records, "photocraft", &apps.join("filmcraft"), there), None);
+    // Gone for a moment in the middle of an update: the folder is still that app's own.
+    let updating = |id: &str, record: &Record| record.path.is_file() || id == "filmcraft";
+    assert_eq!(holder(&records, "photocraft", &apps.join("filmcraft"), updating), Some("filmcraft"));
 }
 
 #[test]

@@ -215,11 +215,19 @@ fn carries(record: &Record, folder: &Path) -> bool {
 
 /// The installed app, other than `moving`, whose own folder `folder` is inside. An app put there
 /// would be carried off, and then removed from where its record says it is, the next time that
-/// other app is moved. `records` are the launcher's records by app id. A record whose program is
-/// gone holds nothing: the app was removed outside the launcher, no move can carry that folder
-/// off, and the person may use it again.
-pub fn holder<'a>(records: impl IntoIterator<Item = (&'a String, &'a Record)>, moving: &str, folder: &Path) -> Option<&'a str> {
-    records.into_iter().find(|(id, record)| id.as_str() != moving && record.path.is_file() && carries(record, folder)).map(|(id, _)| id.as_str())
+/// other app is moved. `records` are the launcher's records by app id.
+///
+/// `live` says whether a record still stands for an installed copy. One whose program is gone,
+/// with nothing at work on the app, holds nothing: the app was removed outside the launcher, no
+/// move can carry that folder off, and the person may use it again. The program is also gone
+/// for a moment in the middle of an update, and that folder is still the app's own.
+pub fn holder<'a>(
+    records: impl IntoIterator<Item = (&'a String, &'a Record)>,
+    moving: &str,
+    folder: &Path,
+    live: impl Fn(&str, &Record) -> bool,
+) -> Option<&'a str> {
+    records.into_iter().find(|(id, record)| id.as_str() != moving && carries(record, folder) && live(id, record)).map(|(id, _)| id.as_str())
 }
 
 /// The folders that portable moves running now will make their apps' own. A record names such a
@@ -325,6 +333,15 @@ pub(crate) fn move_file(
     temp.as_file().sync_all().map_err(|e| format!("couldn't copy the app ({e})"))?;
     stop.check().map_err(|_| STOPPED.to_string())?;
     temp.persist_noclobber(&to).map_err(|e| format!("couldn't put the app in place ({e})"))?;
+    // The file's name is in the folder, and a flush of the file does not cover that. Without it
+    // the name may not outlast a power cut, and by then the old file is gone.
+    #[cfg(unix)]
+    {
+        if let Err(e) = std::fs::File::open(&dir).and_then(|folder| folder.sync_all()) {
+            let _ = std::fs::remove_file(&to);
+            return Err(format!("couldn't put the app in place ({e})"));
+        }
+    }
     let switched = integrate(&to, old).and_then(|files| {
         let moved = Record { path: to.clone(), files, ..record.clone() };
         commit(&moved).map(|()| moved)

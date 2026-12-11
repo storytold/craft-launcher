@@ -2468,8 +2468,18 @@ fn run_move(
     let picked = std::path::Path::new(job.folder);
     let own = record.filter(|record| record.kind == artcraft_launcher_core::PackageKind::PortableZip).map(|_| picked.join(app.id));
     let held = || {
-        let manifest = shared.manifest.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        crate::relocate::holder(&manifest.apps, app.id, picked).map(str::to_string)
+        let ask = |busy: &std::collections::HashSet<String>| {
+            let manifest = shared.manifest.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            crate::relocate::holder(&manifest.apps, app.id, picked, |id, record| record.path.is_file() || busy.contains(id)).map(str::to_string)
+        };
+        // An update takes the old program away before it writes the new one, so a program that
+        // is missing is asked about twice, with the running jobs read in between: an update at
+        // work at the first look is either still running at the second, or has put a program
+        // back by then. The two locks are never held together.
+        ask(&Default::default()).or_else(|| {
+            let busy = shared.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys().cloned().collect();
+            ask(&busy)
+        })
     };
     let _place = crate::relocate::reserve(picked, own, held).map_err(|taken| match taken {
         crate::relocate::Taken::Held(holder) => {
