@@ -2462,6 +2462,35 @@ fn run_move(
     if record.is_some_and(|record| crate::relocate::overlaps(record, &paths.downloads())) {
         return Err("The launcher keeps its downloads with this app. Move the downloads to another folder first.".into());
     }
+    // Another portable app's folder moves whole too, and would take this app with it. Held to
+    // the end of the move, so a move started meanwhile sees this one's folder before any record
+    // names it.
+    let picked = std::path::Path::new(job.folder);
+    let own = record.filter(|record| record.kind == artcraft_launcher_core::PackageKind::PortableZip).map(|_| picked.join(app.id));
+    let held = || {
+        let ask = |busy: &std::collections::HashSet<String>| {
+            let manifest = shared.manifest.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            crate::relocate::holder(&manifest.apps, app.id, picked, |id, record| record.path.is_file() || busy.contains(id)).map(str::to_string)
+        };
+        // An update takes the old program away before it writes the new one, so a program that
+        // is missing is asked about twice, with the running jobs read in between: an update at
+        // work at the first look is either still running at the second, or has put a program
+        // back by then. The two locks are never held together.
+        ask(&Default::default()).or_else(|| {
+            let busy = shared.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys().cloned().collect();
+            ask(&busy)
+        })
+    };
+    let _place = crate::relocate::reserve(picked, own, held).map_err(|taken| match taken {
+        crate::relocate::Taken::Held(holder) => {
+            let name = CraftApp::by_id(holder.strip_prefix("nightly:").unwrap_or(&holder)).map_or("another app", |other| other.name);
+            format!("That folder is inside {name}'s own folder, which moves as a whole. Choose another folder.")
+        }
+        crate::relocate::Taken::Coming => "Another app is being moved there right now. Try again when that move has finished.".to_string(),
+        // Not "remove it first": what that copy saved since its move is in that folder only, and
+        // the move's own notice says how to keep it.
+        crate::relocate::Taken::Kept => "That folder is inside the old copy of an app that was moved. Choose another folder.".to_string(),
+    })?;
     #[cfg(windows)]
     if crate::relocate::support(app, &installed.location, record) == crate::relocate::Support::PerUser {
         return move_msi::run(app, shared, paths, installed, record, job);
@@ -2470,11 +2499,26 @@ fn run_move(
     let mut commit = |record: &crate::manifest::Record| commit_record(app, shared, paths, record);
     let moved = crate::relocate::move_install(app, &installed.location, record, std::path::Path::new(folder), &paths.cache, stop, &mut commit)?;
     let place = moved.record.path.parent().map_or_else(|| folder.to_string(), crate::relocate::shown);
-    Ok(if moved.left_behind == 0 {
-        format!("{} was moved to {place}", app.name)
+    // What the old copy saves from now on, when it quits for one, is in the old folder only.
+    let recover = "copy anything it saved since into the new folder before you remove the old one";
+    let kept = if moved.old_copy == crate::relocate::OldCopy::Running {
+        format!(
+            "{} was moved to {place}. It was running from the old folder, so the old copy was left there whole. Quit it, then {recover}.",
+            app.name
+        )
+    } else if moved.old_copy == crate::relocate::OldCopy::Unconfirmed {
+        format!(
+            "{} was moved to {place}. Windows didn't say whether it was still running from the old folder, so the old copy was left there whole. Quit it if it is open, then {recover}.",
+            app.name
+        )
+    } else if moved.left_behind == 0 {
+        return Ok(format!("{} was moved to {place}", app.name));
     } else {
-        format!("{} was moved to {place}. Some files of the old copy were left in the old folder.", app.name)
-    })
+        return Ok(format!("{} was moved to {place}. Some files of the old copy were left in the old folder.", app.name));
+    };
+    // Nothing says this again later, and a message that goes by itself is easily missed.
+    shared.emit(Event::Acknowledge { app: app.id.to_string(), message: kept.clone() });
+    Ok(kept)
 }
 
 /// What the launcher keeps of the Windows Installer copy it just installed from `release` (see

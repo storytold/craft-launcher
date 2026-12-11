@@ -103,7 +103,9 @@ pub(super) fn run(
     if crate::process::is_running(exe) {
         return Err(format!("{} is running. Quit it, then try again.", app.name));
     }
-    if crate::storage::disk_space(picked).is_some_and(|(free, _)| free < crate::storage::tree_size(from)) {
+    // The old copy is removed before the new one goes in, so on one disk it makes its own room.
+    if !crate::storage::same_disk(from, picked) && crate::storage::disk_space(picked).is_some_and(|(free, _)| free < crate::storage::tree_size(from))
+    {
         return Err("There isn't enough free space on that disk.".into());
     }
 

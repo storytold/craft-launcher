@@ -98,6 +98,26 @@ pub fn disk_space(path: &Path) -> Option<(u64, u64)> {
     }
 }
 
+/// Whether `a` and `b` are on one disk, so that removing what is at one makes room at the other.
+/// Each is read by the nearest folder that exists.
+///
+/// A disk is known by where Windows says it is mounted, so a disk mounted as a folder of another
+/// (`C:\Mount\Data`) is told from the disk around it. Windows gives no answer for a disk that is
+/// not there, or a path too long for the call; the drive letter or share stands in then.
+#[cfg(windows)]
+pub fn same_disk(a: &Path, b: &Path) -> bool {
+    fn disk(path: &Path) -> Option<String> {
+        let real = existing_folder(path).and_then(|folder| dunce::canonicalize(folder).ok()).unwrap_or_else(|| path.to_path_buf());
+        // Asked only about a path that names its disk: Windows reads any other from the folder
+        // the launcher happens to run in.
+        let std::path::Component::Prefix(prefix) = real.components().next()? else { return None };
+        let mounted = real.to_str().and_then(|real| winsafe::GetVolumePathName(real).ok());
+        let mounted = mounted.unwrap_or_else(|| prefix.as_os_str().to_string_lossy().into_owned());
+        Some(mounted.trim_end_matches('\\').to_uppercase())
+    }
+    matches!((disk(a), disk(b)), (Some(a), Some(b)) if a == b)
+}
+
 /// Removes the downloads the launcher is not writing right now: paused and unfinished files, and
 /// finished ones kept after an install that failed. Files touched in the last minute stay, as in
 /// the launcher's own clean-up, so a running download is never cut.
@@ -218,6 +238,22 @@ pub fn remove_moved(from: &Path, names: &[std::ffi::OsString]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn folders_on_one_disk_are_told_from_folders_on_two() {
+        let root = tempfile::tempdir().unwrap();
+        let (app, picked) = (root.path().join("app"), root.path().join("picked"));
+        std::fs::create_dir_all(&app).unwrap();
+        assert!(same_disk(&app, &picked.join("not there yet")), "a folder that is not there yet is on its parent's disk");
+        // Another drive letter, in either case, and a network share.
+        let here = dunce::canonicalize(root.path()).unwrap().to_string_lossy().chars().next().unwrap().to_ascii_uppercase();
+        let other = if here == 'Q' { 'R' } else { 'Q' };
+        assert!(!same_disk(&app, Path::new(&format!(r"{other}:\Apps"))));
+        assert!(same_disk(Path::new(&format!(r"{other}:\Apps")), Path::new(&format!(r"{}:\Else", other.to_ascii_lowercase()))));
+        assert!(!same_disk(&app, Path::new(r"\\server\share\Apps")));
+        assert!(!same_disk(Path::new("relative"), Path::new("relative")), "a path with no disk is on none");
+    }
 
     #[test]
     fn a_move_copies_first_and_removes_only_what_it_copied() {

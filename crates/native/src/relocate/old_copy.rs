@@ -1,0 +1,140 @@
+//! Removing the old copy after a portable move on Windows. Invariants (see also [`super`]):
+//! - Only a file that still has the size and time it was copied with is removed. One written
+//!   since, or open for writing, stays: what the app saved then exists nowhere else.
+//! - A file is set aside under a name of this move's own before it is checked, so a file another
+//!   program puts at its path afterwards is never the one removed.
+//! - Folders are removed only when empty, never as a tree.
+
+use std::path::{Path, PathBuf};
+
+/// A file's size and when it was last written: what tells a copied file from one written since.
+pub(super) type Stamp = (u64, std::time::SystemTime);
+
+pub(super) fn stamp(meta: &std::fs::Metadata) -> Option<Stamp> {
+    Some((meta.len(), meta.modified().ok()?))
+}
+
+/// Removes `path` when it still has the stamp it was copied with, and says whether it did.
+///
+/// The file is first renamed to a name of this move's own beside it, so what is checked and
+/// removed is the file that was at `path` at that moment: a file another program puts at `path`
+/// afterwards is never the one removed. A program that has the file open for writing makes the
+/// rename fail. The renamed file is then held open from the check to the removal, shared with
+/// readers and with the removal only, so no write falls between the two. A file that changed
+/// goes back to `path`, without replacing one that has arrived there since. So does a file that
+/// cannot be removed: Windows lets a running program's files be renamed but not removed, and
+/// they must keep the names the program knows them by.
+pub(super) fn remove_unchanged(path: &Path, at_copy: Option<Stamp>) -> bool {
+    remove_unchanged_with(path, at_copy, &mut || (), &mut |aside| std::fs::remove_file(aside))
+}
+
+/// [`remove_unchanged`], with `set_aside` called once the file has its other name (the moment
+/// from which a file put at `path` is someone else's), and `remove` taking the file away.
+pub(super) fn remove_unchanged_with(
+    path: &Path,
+    at_copy: Option<Stamp>,
+    set_aside: &mut dyn FnMut(),
+    remove: &mut dyn FnMut(&Path) -> std::io::Result<()>,
+) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    /// Others may read the file or mark it for removal, but not write it.
+    const FILE_SHARE_READ_DELETE: u32 = 0x1 | 0x4;
+    /// Opens a link itself instead of the file it points at.
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    let (Some(at_copy), Some(folder)) = (at_copy, path.parent()) else { return false };
+    // A unique name that is free: the empty file made under it is what the rename replaces. The
+    // name is kept as a plain path from here on, so nothing removes the app's file under it, or
+    // changes its attributes, unless this function says so.
+    let Ok(aside) =
+        tempfile::Builder::new().prefix(".moved-").tempfile_in(folder).map_err(drop).and_then(|empty| empty.into_temp_path().keep().map_err(drop))
+    else {
+        return false;
+    };
+    if std::fs::rename(path, &aside).is_err() {
+        let _ = std::fs::remove_file(&aside);
+        return false;
+    }
+    set_aside();
+    let unchanged = std::fs::File::options()
+        .read(true)
+        .share_mode(FILE_SHARE_READ_DELETE)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(&aside)
+        .ok()
+        .filter(|held| held.metadata().ok().and_then(|meta| stamp(&meta)) == Some(at_copy));
+    if let Some(held) = unchanged {
+        // shortcut: the file goes by its `.moved-` name while it is held, not through the handle
+        // (that call is `unsafe`). Upgrade when a safe removal by handle is available.
+        if remove(&aside).is_ok() {
+            return true;
+        }
+        // Not removable, so it is in use: it goes back under its own name. The hold ends first,
+        // since it would refuse the rename.
+        drop(held);
+    }
+    if !put_back(&aside, path) {
+        // Its place is taken, so it stays beside it under the other name. Never removed.
+        log::warn!("{} stays as {}: a file has arrived at its own name", path.display(), aside.display());
+    }
+    false
+}
+
+/// Gives the file at `aside` the name `path` again, never over a file that is there. It is one
+/// rename that does not replace, so `path` never holds half a file and `aside` is gone after it.
+fn put_back(aside: &Path, path: &Path) -> bool {
+    match (aside.to_str(), path.to_str()) {
+        (Some(from), Some(to)) => winsafe::MoveFile(from, to).is_ok(),
+        // shortcut: a name that is not Unicode cannot be given to that call, so the file gets a
+        // second name instead (also never over a file) and loses the first. A disk with no
+        // second names keeps it under the other name. Upgrade if such a name is ever reported.
+        _ => std::fs::hard_link(aside, path).is_ok() && std::fs::remove_file(aside).is_ok(),
+    }
+}
+
+/// Removes the old copy: the listed files, then the folders they emptied. Returns how many files
+/// stayed. A file that arrived after the listing keeps its folder. A file written after it was
+/// copied (`copied` holds each file's stamp at its copy) stays too, and so does one a program
+/// has open for writing: the old copy can still be started from a shortcut during the move, and
+/// what the app saved then exists nowhere else.
+pub(super) fn remove_listed(root: &Path, folders: &[PathBuf], files: &[PathBuf], copied: &[Option<Stamp>]) -> usize {
+    remove_listed_with(root, folders, files, copied, &mut remove_unchanged)
+}
+
+/// [`remove_listed`] with `remove` taking each file away. What stayed is counted in the old
+/// folder itself once the cleanup is over: a file that arrived at any point before then is in
+/// the old folder all the same, listed or not.
+pub(super) fn remove_listed_with(
+    root: &Path,
+    folders: &[PathBuf],
+    files: &[PathBuf],
+    copied: &[Option<Stamp>],
+    remove: &mut dyn FnMut(&Path, Option<Stamp>) -> bool,
+) -> usize {
+    for (file, at_copy) in files.iter().zip(copied) {
+        let _ = remove(&root.join(file), *at_copy);
+    }
+    for folder in folders.iter().rev() {
+        let _ = std::fs::remove_dir(root.join(folder));
+    }
+    if std::fs::remove_dir(root).is_ok() { 0 } else { files_under(root) }
+}
+
+/// How many files are under `root`. A link is one file, and so is a folder that cannot be read.
+pub(super) fn files_under(root: &Path) -> usize {
+    let (mut count, mut pending) = (0, vec![root.to_path_buf()]);
+    while let Some(folder) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            count += usize::from(std::fs::symlink_metadata(&folder).is_ok());
+            continue;
+        };
+        for entry in entries.flatten() {
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                pending.push(entry.path());
+            } else {
+                count += 1;
+            }
+        }
+    }
+    count
+}

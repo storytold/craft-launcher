@@ -60,9 +60,7 @@ pub fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String, St
 #[derive(Debug)]
 pub(crate) struct RunOutput {
     pub success: bool,
-    /// Read only by the macOS Gatekeeper verifier; other targets keep the field for the shared
-    /// command runner and its tests.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    /// The exit code, or `None` when a signal ended the helper.
     pub code: Option<i32>,
     pub status: String,
     pub stdout: String,
@@ -1048,22 +1046,42 @@ mod desktop_shortcut_tests {
 
 /// Whether a process started from inside `path` (an exe, an AppImage, or a `.app`) is running.
 pub fn is_running(path: &Path) -> bool {
+    is_running_checked(path).unwrap_or(false)
+}
+
+/// [`is_running`], with `None` when the system gave no answer: the list of processes could not
+/// be asked for, or did not come in time. A caller about to remove a program's files must not
+/// read that as "not running".
+// shortcut: inside a Flatpak sandbox, `flatpak-spawn` that cannot reach the host also exits 1,
+// which reads as "none found". Ask the portal directly if a caller there ever needs to tell.
+pub fn is_running_checked(path: &Path) -> Option<bool> {
     if cfg!(windows) {
-        let Some(name) = path.file_name().and_then(OsStr::to_str) else { return false };
+        let name = path.file_name().and_then(OsStr::to_str)?;
         let filter = format!("IMAGENAME eq {name}");
-        let Ok(tasklist) = windows_system_program(r"System32\tasklist.exe") else { return false };
+        let tasklist = windows_system_program(r"System32\tasklist.exe").ok()?;
         let mut cmd = command(tasklist);
         cmd.args(["/FI", &filter, "/NH", "/FO", "CSV"]);
-        run_command(cmd, "tasklist", Duration::from_secs(5)).ok().is_some_and(|out| out.to_ascii_lowercase().contains(&name.to_ascii_lowercase()))
+        let out = run_command(cmd, "tasklist", Duration::from_secs(5)).ok()?;
+        Some(out.to_ascii_lowercase().contains(&name.to_ascii_lowercase()))
     } else {
-        let Some(p) = path.to_str() else { return false };
-        let pattern = pgrep_pattern(p);
-        // pgrep exits 0 when something matches; it never matches itself.
-        if in_sandbox() {
-            capture("flatpak-spawn", &["--host", "pgrep", "-f", "--", &pattern], Duration::from_secs(5)).is_some()
+        let pattern = pgrep_pattern(path.to_str()?);
+        // pgrep never matches itself.
+        let asked = if in_sandbox() {
+            run_with_output("flatpak-spawn", &["--host", "pgrep", "-f", "--", &pattern], Duration::from_secs(5))
         } else {
-            capture("pgrep", &["-f", "--", &pattern], Duration::from_secs(5)).is_some()
-        }
+            run_with_output("pgrep", &["-f", "--", &pattern], Duration::from_secs(5))
+        };
+        pgrep_answer(asked.ok()?.code)
+    }
+}
+
+/// What `pgrep`'s exit code says: 0 when a process matched and 1 when none did. Any other code,
+/// or none (a signal ended it), is no answer: the pattern was refused or the list was not read.
+fn pgrep_answer(code: Option<i32>) -> Option<bool> {
+    match code {
+        Some(0) => Some(true),
+        Some(1) => Some(false),
+        _ => None,
     }
 }
 
