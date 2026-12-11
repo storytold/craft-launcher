@@ -2462,6 +2462,15 @@ fn run_move(
     if record.is_some_and(|record| crate::relocate::overlaps(record, &paths.downloads())) {
         return Err("The launcher keeps its downloads with this app. Move the downloads to another folder first.".into());
     }
+    // Another portable app's folder moves whole too, and would take this app with it.
+    let holder = {
+        let manifest = shared.manifest.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        crate::relocate::holder(&manifest.apps, app.id, std::path::Path::new(job.folder)).map(str::to_string)
+    };
+    if let Some(holder) = holder {
+        let name = CraftApp::by_id(holder.strip_prefix("nightly:").unwrap_or(&holder)).map_or("another app", |other| other.name);
+        return Err(format!("That folder is inside {name}'s own folder, which moves as a whole. Choose another folder."));
+    }
     #[cfg(windows)]
     if crate::relocate::support(app, &installed.location, record) == crate::relocate::Support::PerUser {
         return move_msi::run(app, shared, paths, installed, record, job);
@@ -2470,7 +2479,12 @@ fn run_move(
     let mut commit = |record: &crate::manifest::Record| commit_record(app, shared, paths, record);
     let moved = crate::relocate::move_install(app, &installed.location, record, std::path::Path::new(folder), &paths.cache, stop, &mut commit)?;
     let place = moved.record.path.parent().map_or_else(|| folder.to_string(), crate::relocate::shown);
-    Ok(if moved.left_behind == 0 {
+    Ok(if moved.old_copy_running {
+        format!(
+            "{} was moved to {place}. It was running from the old folder, so the old copy was left there whole. Quit it, then remove the old folder.",
+            app.name
+        )
+    } else if moved.left_behind == 0 {
         format!("{} was moved to {place}", app.name)
     } else {
         format!("{} was moved to {place}. Some files of the old copy were left in the old folder.", app.name)

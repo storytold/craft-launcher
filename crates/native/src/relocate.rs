@@ -3,6 +3,10 @@
 //! Invariants (do not "simplify" these away):
 //! - Copy first, switch the launcher's record, then remove the originals. A move that stops at
 //!   any point leaves one complete copy that the record names, so the app still opens.
+//! - The new copy is flushed to the disk before the record names it. An old copy that is running
+//!   once the record has switched stays whole: its files are never removed or renamed under it.
+//! - A folder inside another portable app's own folder is refused ([`holder`]): that app's next
+//!   move would carry this one off.
 //! - Only a copy the launcher itself owns is moved here: a portable ZIP it unpacked, or an
 //!   AppImage it recorded. A package belongs to the system's package manager.
 //! - Nothing follows a link. The destination is always a folder (or file) this move creates,
@@ -114,6 +118,8 @@ pub struct Moved {
     /// Files of the old copy that stayed: not removable, or written after they were copied. The
     /// app runs from the new place.
     pub left_behind: usize,
+    /// The old copy was running once the record had switched, so none of it was removed.
+    pub old_copy_running: bool,
 }
 
 /// Moves the launcher's own copy of `app` into `folder`: a portable app into `<folder>/<app id>`,
@@ -146,7 +152,8 @@ pub fn move_install(
             changed = crate::shortcut_icons::retarget(app, &record.path, &moved.path, scratch);
             Ok(())
         };
-        let moved = move_portable(app, record, folder, stop, &mut switch)?;
+        let mut running = || crate::process::is_running(&record.path);
+        let moved = move_portable(app, record, folder, stop, &mut running, &mut switch)?;
         log::info!("{}: moved to {}; {changed} shortcut(s) now open it there", app.name, moved.record.path.display());
         Ok(moved)
     }
@@ -186,8 +193,20 @@ pub fn move_install(
 /// Whether the installed copy in `record` and `folder` overlap: the copy is inside the folder,
 /// or the folder is inside a portable copy's own folder, which a move carries off whole.
 pub fn overlaps(record: &Record, folder: &Path) -> bool {
-    let carried = record.kind == PackageKind::PortableZip && record.path.parent().is_some_and(|root| within(folder, root));
-    carried || within(&record.path, folder)
+    carries(record, folder) || within(&record.path, folder)
+}
+
+/// Whether `folder` is the own folder of the portable copy in `record`, or inside it: a move of
+/// that copy carries the whole folder off.
+fn carries(record: &Record, folder: &Path) -> bool {
+    record.kind == PackageKind::PortableZip && record.path.parent().is_some_and(|root| within(folder, root))
+}
+
+/// The installed app, other than `moving`, whose own folder `folder` is inside. An app put there
+/// would be carried off, and then removed from where its record says it is, the next time that
+/// other app is moved. `records` are the launcher's records by app id.
+pub fn holder<'a>(records: impl IntoIterator<Item = (&'a String, &'a Record)>, moving: &str, folder: &Path) -> Option<&'a str> {
+    records.into_iter().find(|(id, record)| id.as_str() != moving && carries(record, folder)).map(|(id, _)| id.as_str())
 }
 
 /// Writes the menu entry for the copy at the first path in place of the one at the second.
@@ -231,6 +250,8 @@ pub(crate) fn move_file(
     let mut temp = tempfile::NamedTempFile::new_in(&dir).map_err(|e| format!("couldn't write in {} ({e})", dir.display()))?;
     let mut input = std::fs::File::open(old).map_err(|e| format!("couldn't read {} ({e})", old.display()))?;
     std::io::copy(&mut input, temp.as_file_mut()).map_err(|e| format!("couldn't copy the app ({e})"))?;
+    // On the disk before the record names it and the old file goes.
+    temp.as_file().sync_all().map_err(|e| format!("couldn't copy the app ({e})"))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -244,7 +265,7 @@ pub(crate) fn move_file(
         commit(&moved).map(|()| moved)
     });
     match switched {
-        Ok(moved) => Ok(Moved { record: moved, left_behind: usize::from(std::fs::remove_file(old).is_err()) }),
+        Ok(moved) => Ok(Moved { record: moved, left_behind: usize::from(std::fs::remove_file(old).is_err()), old_copy_running: false }),
         Err(error) => {
             // The old copy stays in use: whatever was written for the new one names it again.
             // Only then does the new copy go. An entry that may still run it keeps it.

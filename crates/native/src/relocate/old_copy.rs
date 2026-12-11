@@ -21,14 +21,21 @@ pub(super) fn stamp(meta: &std::fs::Metadata) -> Option<Stamp> {
 /// afterwards is never the one removed. A program that has the file open for writing makes the
 /// rename fail. The renamed file is then held open from the check to the removal, shared with
 /// readers and with the removal only, so no write falls between the two. A file that changed
-/// goes back to `path`, without replacing one that has arrived there since.
+/// goes back to `path`, without replacing one that has arrived there since. So does a file that
+/// cannot be removed: Windows lets a running program's files be renamed but not removed, and
+/// they must keep the names the program knows them by.
 pub(super) fn remove_unchanged(path: &Path, at_copy: Option<Stamp>) -> bool {
-    remove_unchanged_with(path, at_copy, &mut || ())
+    remove_unchanged_with(path, at_copy, &mut || (), &mut |aside| std::fs::remove_file(aside))
 }
 
-/// [`remove_unchanged`], with `set_aside` called once the file has its other name: the moment
-/// from which a file put at `path` is someone else's.
-pub(super) fn remove_unchanged_with(path: &Path, at_copy: Option<Stamp>, set_aside: &mut dyn FnMut()) -> bool {
+/// [`remove_unchanged`], with `set_aside` called once the file has its other name (the moment
+/// from which a file put at `path` is someone else's), and `remove` taking the file away.
+pub(super) fn remove_unchanged_with(
+    path: &Path,
+    at_copy: Option<Stamp>,
+    set_aside: &mut dyn FnMut(),
+    remove: &mut dyn FnMut(&Path) -> std::io::Result<()>,
+) -> bool {
     use std::os::windows::fs::OpenOptionsExt;
 
     /// Others may read the file or mark it for removal, but not write it.
@@ -36,12 +43,16 @@ pub(super) fn remove_unchanged_with(path: &Path, at_copy: Option<Stamp>, set_asi
     /// Opens a link itself instead of the file it points at.
     const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
     let (Some(at_copy), Some(folder)) = (at_copy, path.parent()) else { return false };
-    // A unique name that is free: the empty file made under it is what the rename replaces.
-    let Ok(aside) = tempfile::Builder::new().prefix(".moved-").tempfile_in(folder).map(tempfile::NamedTempFile::into_temp_path) else {
+    // A unique name that is free: the empty file made under it is what the rename replaces. The
+    // name is kept as a plain path from here on, so nothing removes the app's file under it, or
+    // changes its attributes, unless this function says so.
+    let Ok(aside) =
+        tempfile::Builder::new().prefix(".moved-").tempfile_in(folder).map_err(drop).and_then(|empty| empty.into_temp_path().keep().map_err(drop))
+    else {
         return false;
     };
     if std::fs::rename(path, &aside).is_err() {
-        // Dropping `aside` removes the empty file.
+        let _ = std::fs::remove_file(&aside);
         return false;
     }
     set_aside();
@@ -52,29 +63,33 @@ pub(super) fn remove_unchanged_with(path: &Path, at_copy: Option<Stamp>, set_asi
         .open(&aside)
         .ok()
         .filter(|held| held.metadata().ok().and_then(|meta| stamp(&meta)) == Some(at_copy));
-    if let Some(_held) = unchanged {
+    if let Some(held) = unchanged {
         // shortcut: the file goes by its `.moved-` name while it is held, not through the handle
         // (that call is `unsafe`). Upgrade when a safe removal by handle is available.
-        return aside.close().is_ok();
+        if remove(&aside).is_ok() {
+            return true;
+        }
+        // Not removable, so it is in use: it goes back under its own name. The hold ends first,
+        // since it would refuse the rename.
+        drop(held);
     }
-    if put_back(&aside, path) {
-        // The file is at `path` again: only the name of this move's own goes.
-        let _ = aside.close();
-    } else if let Err(kept) = aside.keep() {
+    if !put_back(&aside, path) {
         // Its place is taken, so it stays beside it under the other name. Never removed.
-        log::warn!("couldn't keep {} ({})", kept.path.display(), kept.error);
+        log::warn!("{} stays as {}: a file has arrived at its own name", path.display(), aside.display());
     }
     false
 }
 
-/// Puts the file at `aside` at `path` too, never over a file that is there: as a second name
-/// for the same file, or as a copy where the disk has no second names.
-pub(super) fn put_back(aside: &Path, path: &Path) -> bool {
-    if std::fs::hard_link(aside, path).is_ok() {
-        return true;
+/// Gives the file at `aside` the name `path` again, never over a file that is there. It is one
+/// rename that does not replace, so `path` never holds half a file and `aside` is gone after it.
+fn put_back(aside: &Path, path: &Path) -> bool {
+    match (aside.to_str(), path.to_str()) {
+        (Some(from), Some(to)) => winsafe::MoveFile(from, to).is_ok(),
+        // shortcut: a name that is not Unicode cannot be given to that call, so the file gets a
+        // second name instead (also never over a file) and loses the first. A disk with no
+        // second names keeps it under the other name. Upgrade if such a name is ever reported.
+        _ => std::fs::hard_link(aside, path).is_ok() && std::fs::remove_file(aside).is_ok(),
     }
-    let Ok(mut copy) = std::fs::File::options().write(true).create_new(true).open(path) else { return false };
-    std::fs::File::open(aside).and_then(|mut kept| std::io::copy(&mut kept, &mut copy)).is_ok()
 }
 
 /// Removes the old copy: the listed files, then the folders they emptied. Returns how many files

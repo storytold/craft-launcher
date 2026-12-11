@@ -90,21 +90,67 @@ fn copy_tree(
         let target = to.join(file);
         let mut input = std::fs::File::open(root.join(file)).map_err(|e| format!("couldn't read {} ({e})", root.join(file).display()))?;
         // Taken before the first byte is read, so a write during the copy shows as a change too.
-        copied.push(input.metadata().ok().and_then(|meta| stamp(&meta)));
+        let meta = input.metadata().ok();
+        copied.push(meta.as_ref().and_then(stamp));
         let mut output = std::fs::OpenOptions::new().write(true).create_new(true).open(&target).map_err(|e| failed(&target, e))?;
         written.files.push(target.clone());
         std::io::copy(&mut input, &mut output).map_err(|e| failed(&target, e))?;
+        // The copy keeps the file's dates. Best effort: a disk that cannot hold them still
+        // holds the app.
+        if let Some(times) = meta.as_ref().and_then(times) {
+            let _ = output.set_times(times);
+        }
+        // On the disk before the record names it and the old copy goes: a power cut after the
+        // move must not find the only copy still in memory.
+        output.sync_all().map_err(|e| failed(&target, e))?;
+        drop(output);
+        carry_attributes(&root.join(file), &target);
     }
+    // After the files: a folder's attributes change nothing about writing into it, and this way
+    // one that fails changes nothing either.
+    for folder in folders {
+        carry_attributes(&root.join(folder), &to.join(folder));
+    }
+    carry_attributes(root, to);
     Ok(())
+}
+
+/// When the file was made and last written, to give its copy.
+fn times(meta: &std::fs::Metadata) -> Option<std::fs::FileTimes> {
+    use std::os::windows::fs::FileTimesExt;
+    let times = std::fs::FileTimes::new().set_modified(meta.modified().ok()?);
+    Some(meta.created().map_or(times, |created| times.set_created(created)))
+}
+
+/// Gives the copy `to` the attributes of `from` that a person or the app set: read-only, hidden,
+/// system, and left out of the search index. Best effort, like the dates.
+fn carry_attributes(from: &Path, to: &Path) {
+    use winsafe::co::FILE_ATTRIBUTE as Attribute;
+    let (Some(from), Some(to)) = (from.to_str(), to.to_str()) else { return };
+    let (Ok(theirs), Ok(before)) = (winsafe::GetFileAttributes(from), winsafe::GetFileAttributes(to)) else { return };
+    let mut ours = before;
+    for flag in [Attribute::READONLY, Attribute::HIDDEN, Attribute::SYSTEM, Attribute::NOT_CONTENT_INDEXED] {
+        if theirs.has(flag) {
+            ours |= flag;
+        }
+    }
+    if ours != before {
+        let _ = winsafe::SetFileAttributes(to, ours);
+    }
 }
 
 /// Moves a portable app's folder (program files and whatever the app keeps beside them) into
 /// `<new_parent>/<app id>`, the one folder name the launcher accepts as owned.
+///
+/// `running` says whether the old copy is running. It is asked once the record has switched and
+/// before anything of the old copy is removed: the copy took a while, and the app can have been
+/// started from a shortcut meanwhile. A running old copy stays whole, under its own names.
 pub(crate) fn move_portable(
     app: &CraftApp,
     record: &Record,
     new_parent: &Path,
     stop: &Stop,
+    running: &mut dyn FnMut() -> bool,
     commit: &mut dyn FnMut(&Record) -> Result<(), String>,
 ) -> Result<Moved, String> {
     use crate::portable::{recorded_files, resolve_missing, same_windows_path, validate_directory};
@@ -142,5 +188,8 @@ pub(crate) fn move_portable(
         written.undo();
         return Err(error);
     }
-    Ok(Moved { record: moved, left_behind: remove_listed(root, &folders, &files, &copied) })
+    if running() {
+        return Ok(Moved { record: moved, left_behind: files.len(), old_copy_running: true });
+    }
+    Ok(Moved { record: moved, left_behind: remove_listed(root, &folders, &files, &copied), old_copy_running: false })
 }
