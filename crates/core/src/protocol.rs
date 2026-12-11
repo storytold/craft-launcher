@@ -274,7 +274,7 @@ pub const INSTALL_CANCELLED: &str = "install cancelled";
 
 /// Recovery advice included only when a macOS disk-image install cannot write its destination.
 /// The UI keeps this particular job failure visible until the user dismisses it.
-pub const MACOS_DMG_PERMISSION_GUIDANCE: &str = "This account cannot write to that folder. Ask an administrator to update the app using its signed disk image in Finder. For a new installation, choose a writable folder such as Applications in your home folder.";
+pub const MACOS_DMG_PERMISSION_GUIDANCE: &str = "This account cannot write to that folder. The launcher did not verify the downloaded app. Ask an administrator to obtain the disk image from the app's official releases and check its publisher before updating in Finder. For a new installation, choose a writable folder such as Applications in your home folder.";
 
 /// Whether a `JobFinished` error means the job paused rather than failed: the download is kept
 /// and Resume sends the request that started the job again ([`Command::InstallChosen`] included,
