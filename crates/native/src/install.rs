@@ -1582,19 +1582,46 @@ pub(crate) mod linux {
     /// Whether the downloaded `.rpm` has the exact same `(name, epoch, version, release, arch)` as
     /// an installed RPM. DNF 4's `reinstall` rejects an RPM whose release or architecture differs
     /// (e.g. `1.0.0-2` over `1.0.0-1`), whereas `dnf install` upgrades it cleanly.
-    fn rpm_file_matches_installed(file: &Path) -> bool {
-        let Some(file_str) = file.to_str() else { return false };
+    fn rpm_file_matches_installed(file: &Path) -> Result<bool, String> {
         const FMT: &str = "%{NAME}\t%{EPOCH}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\n";
-        let Some(file_out) =
-            process::capture("rpm", &["-qp", "--nosignature", "--queryformat", FMT, "--", file_str], std::time::Duration::from_secs(5))
-        else {
-            return false;
-        };
-        let Some((name, _)) = parse_rpm_identity(&file_out) else { return false };
-        let Some(installed_out) = process::capture("rpm", &["-q", "--queryformat", FMT, "--", name], std::time::Duration::from_secs(5)) else {
-            return false;
-        };
-        rpm_identity_matches(&file_out, &installed_out)
+        let mut query = process::command("rpm");
+        query.env("LC_ALL", "C").args(["-qp", "--nosignature", "--queryformat", FMT, "--"]).arg(file);
+        let file_out = process::run_command(query, "rpm", std::time::Duration::from_secs(5))?;
+        let (name, _) = parse_rpm_identity(&file_out).ok_or("RPM returned an invalid downloaded package identity")?;
+        let mut query = process::command("rpm");
+        query.env("LC_ALL", "C").args(["-q", "--queryformat", FMT, "--", name]);
+        let installed = process::run_command_with_output(query, "rpm", std::time::Duration::from_secs(5))?;
+        rpm_query_matches(&file_out, name, installed)
+    }
+
+    fn rpm_query_matches(file_out: &str, name: &str, installed: process::RunOutput) -> Result<bool, String> {
+        if installed.success && installed.stdout.lines().any(|line| !line.trim().is_empty()) {
+            if installed.stdout.lines().filter(|line| !line.trim().is_empty()).all(|line| parse_rpm_identity(line).is_some()) {
+                return Ok(rpm_identity_matches(file_out, &installed.stdout));
+            }
+        } else if installed.code == Some(1) {
+            let missing = format!("package {name} is not installed");
+            let stdout = installed.stdout.trim();
+            let stderr = installed.stderr.trim();
+            if (stdout == missing && stderr.is_empty()) || (stderr == missing && stdout.is_empty()) {
+                return Ok(false);
+            }
+        }
+        Err(format!("couldn't inspect installed RPM {name} ({})", installed.status))
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn rpm_query_failure_is_not_treated_as_an_absent_package() {
+        let identity = "photocraft\t0\t1.0.0\t1\tx86_64";
+        assert_eq!(rpm_query_matches(identity, "photocraft", process::RunOutput::success(identity)), Ok(true));
+        assert_eq!(rpm_query_matches(identity, "photocraft", process::RunOutput::success(identity.replace("1.0.0", "0.9.0"))), Ok(false));
+        assert_eq!(rpm_query_matches(identity, "photocraft", process::RunOutput::exit(1, "package photocraft is not installed", "")), Ok(false));
+        assert!(
+            rpm_query_matches(identity, "photocraft", process::RunOutput::exit(1, "package photocraft is not installed", "cannot read rpmdb"))
+                .is_err()
+        );
+        assert!(rpm_query_matches(identity, "photocraft", process::RunOutput::success("")).is_err());
     }
 
     /// What one call's result means for each of the `count` apps it handled: a failure can't be
@@ -1759,8 +1786,19 @@ pub(crate) mod linux {
     ) -> Result<(), String> {
         let PackageInstall { kind, file, installation, reinstall } = req;
         let f = file.as_os_str();
-        let effective_reinstall =
-            if kind == PackageKind::Rpm && reinstall && system_tool("dnf").is_some() { rpm_file_matches_installed(file) } else { reinstall };
+        let effective_reinstall = if kind == PackageKind::Rpm && reinstall && system_tool("dnf").is_some() {
+            match rpm_file_matches_installed(file) {
+                Ok(matches) => matches,
+                Err(error) => {
+                    if let Some(gather) = batch {
+                        gather.leave();
+                    }
+                    return Err(format!("Couldn't check the RPM for reinstall: {error}"));
+                }
+            }
+        } else {
+            reinstall
+        };
         if let Some(command) = install_command(kind, effective_reinstall) {
             if command.starts_with(&["dnf", "reinstall"]) {
                 return as_root_alone(root, command, f, batch, stop, phase, JobPhase::Installing);
