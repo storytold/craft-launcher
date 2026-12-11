@@ -1880,10 +1880,15 @@ pub(crate) mod linux {
     /// sandbox instead of on the host. `bin` and `share` are swapped in one at a time, so an
     /// update leaves the app's own `home/` beside them untouched.
     pub fn install_tree(app: &CraftApp, file: &Path, paths: &Paths) -> Result<PathBuf, String> {
-        let staged = paths.cache.join(format!("{}.new", app.id));
-        let result = unpack_tree(app, file, &staged, paths);
-        let _ = std::fs::remove_dir_all(&staged);
-        result
+        let apps = paths.apps();
+        std::fs::create_dir_all(&apps).map_err(|e| format!("couldn't create {} ({e})", apps.display()))?;
+        // Stage beside the target tree on the same filesystem so `swap_into_place` never fails
+        // with EXDEV when XDG_CACHE_HOME and XDG_DATA_HOME are on different mounts.
+        let staged = tempfile::Builder::new()
+            .prefix(&format!(".{}.new-", app.id))
+            .tempdir_in(&apps)
+            .map_err(|e| format!("couldn't create staging folder in {} ({e})", apps.display()))?;
+        unpack_tree(app, file, staged.path(), paths)
     }
 
     fn unpack_tree(app: &CraftApp, file: &Path, staged: &Path, paths: &Paths) -> Result<PathBuf, String> {
@@ -4087,7 +4092,10 @@ mod tests {
         assert_eq!(bin, root.join("bin").join("wordcraft"));
         assert!(bin.is_file(), "the app's binary wasn't unpacked");
         assert!(root.join("share/applications/ai.storyteller.wordcraft.desktop").is_file(), "share/ wasn't unpacked");
-        assert!(!paths.cache.join("wordcraft.new").exists(), "the staging folder was left behind");
+        assert!(
+            !std::fs::read_dir(paths.apps()).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(".wordcraft.new-")),
+            "the staging folder was left behind"
+        );
 
         // The app's own home sits beside the tree, and an update keeps it.
         let home = paths.app_home(app.id);
@@ -4101,6 +4109,25 @@ mod tests {
         assert!(!bin.exists() && !root.join("share").exists());
         assert!(home.join(".config/wordcraft/settings.toml").is_file(), "the app's settings were removed with it");
         assert!(linux::remove_tree(app, &paths).is_err(), "a second removal says there is nothing there");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_tarball_install_stages_inside_apps_dir_rather_than_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut paths = Paths::under(dir.path());
+        // Block `paths.cache` with a regular file: staging in cache would fail, proving staging
+        // happens on the destination filesystem under `paths.apps()`.
+        let blocked_cache = dir.path().join("blocked-cache");
+        std::fs::write(&blocked_cache, b"not a directory").unwrap();
+        paths.cache = blocked_cache;
+
+        let app = CraftApp::by_id("wordcraft").unwrap();
+        let file = dir.path().join("wordcraft-0.3.0-linux-x86_64.tar.gz");
+        tarball(&file, &["wordcraft-0.3.0-linux-x86_64/bin/wordcraft"]);
+
+        let bin = linux::install_tree(app, &file, &paths).unwrap();
+        assert!(bin.is_file());
     }
 
     #[cfg(target_os = "linux")]
