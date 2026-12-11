@@ -235,22 +235,43 @@ impl StorageInfo {
 /// Shows the downloads cache, the folder new apps are installed in, the shared AI models folder
 /// or the shared font folder in the file manager.
 pub fn open(folder: StorageFolder, apps_folder: Option<&str>) -> Result<(), String> {
+    let target = resolve_open_target(
+        folder,
+        apps_folder,
+        || Ok(Paths::new()?.downloads()),
+        artcraft_launcher_native::ai_models::shared_folder,
+        artcraft_launcher_ui_egui::font_store_folder,
+    )?;
+    artcraft_launcher_native::process::open(target.as_os_str())
+}
+
+fn resolve_open_target(
+    folder: StorageFolder,
+    apps_folder: Option<&str>,
+    downloads: impl FnOnce() -> Result<PathBuf, String>,
+    models: impl FnOnce() -> Option<PathBuf>,
+    fonts: impl FnOnce() -> Option<PathBuf>,
+) -> Result<PathBuf, String> {
     let target = match folder {
         StorageFolder::Cache => {
-            let downloads = Paths::new()?.downloads();
-            std::fs::create_dir_all(&downloads).map_err(|e| e.to_string())?;
-            downloads
+            let dir = downloads()?;
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            dir
         }
         StorageFolder::Apps => PathBuf::from(apps_folder.ok_or("no install folder is set")?),
         // Asked again here, never taken from the page: the page only holds text to show.
-        StorageFolder::Models => artcraft_launcher_native::ai_models::shared_folder().ok_or("no shared models folder is set")?,
-        StorageFolder::Fonts => artcraft_launcher_ui_egui::font_store_folder().ok_or("this computer has no shared font folder")?,
+        StorageFolder::Models => models().ok_or("no shared models folder is set")?,
+        StorageFolder::Fonts => {
+            let dir = fonts().ok_or("this computer has no shared font folder")?;
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            dir
+        }
     };
     // Only a folder that is there: the path comes from a setting, and "open" would run a file.
     if !target.is_dir() {
         return Err(format!("{} isn't a folder", target.display()));
     }
-    artcraft_launcher_native::process::open(target.as_os_str())
+    Ok(target)
 }
 
 #[cfg(test)]
@@ -443,5 +464,15 @@ mod tests {
             assert_eq!(drive_name(Path::new(r"D:\Apps\ArtCraft")).as_deref(), Some("D:"));
             assert_eq!(drive_name(Path::new(r"\\server\share\Apps")), None);
         }
+    }
+
+    #[test]
+    fn opening_the_fonts_folder_creates_it_on_a_fresh_install() {
+        let root = tempfile::tempdir().unwrap();
+        let fonts = root.path().join("craft-fonts");
+        assert!(!fonts.exists());
+        let resolved = resolve_open_target(StorageFolder::Fonts, None, || Err("unused".into()), || None, || Some(fonts.clone())).unwrap();
+        assert_eq!(resolved, fonts);
+        assert!(fonts.is_dir(), "Open fonts folder must create the shared font store folder when absent");
     }
 }

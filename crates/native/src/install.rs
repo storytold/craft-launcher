@@ -1880,10 +1880,58 @@ pub(crate) mod linux {
     /// sandbox instead of on the host. `bin` and `share` are swapped in one at a time, so an
     /// update leaves the app's own `home/` beside them untouched.
     pub fn install_tree(app: &CraftApp, file: &Path, paths: &Paths) -> Result<PathBuf, String> {
-        let staged = paths.cache.join(format!("{}.new", app.id));
-        let result = unpack_tree(app, file, &staged, paths);
-        let _ = std::fs::remove_dir_all(&staged);
+        let apps = paths.apps();
+        std::fs::create_dir_all(&apps).map_err(|e| format!("couldn't create {} ({e})", apps.display()))?;
+        let prefix = format!(".{}.new-", app.id);
+        cleanup_stale_staging_dirs(&apps, &prefix);
+        // Stage beside the target tree on the same filesystem so `swap_into_place` never fails
+        // with EXDEV when XDG_CACHE_HOME and XDG_DATA_HOME are on different mounts.
+        let staged = tempfile::Builder::new()
+            .prefix(&prefix)
+            .tempdir_in(&apps)
+            .map_err(|e| format!("couldn't create staging folder in {} ({e})", apps.display()))?;
+        let result = unpack_tree(app, file, staged.path(), paths);
+        let staged_path = staged.keep();
+        if let Err(e) = remove_staging_dir(&staged_path) {
+            log::warn!("couldn't remove staging folder {} ({e})", staged_path.display());
+        }
         result
+    }
+
+    fn cleanup_stale_staging_dirs(apps: &Path, prefix: &str) {
+        let Ok(entries) = std::fs::read_dir(apps) else { return };
+        for entry in entries.flatten() {
+            if !entry.file_name().to_string_lossy().starts_with(prefix) {
+                continue;
+            }
+            let path = entry.path();
+            if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_dir()) {
+                let _ = remove_staging_dir(&path);
+            }
+        }
+    }
+
+    /// Removes a staging directory, restoring owner `rwx` permissions on non-symlink
+    /// subdirectories if an archive left restrictive modes (such as `000`) that block deletion.
+    fn remove_staging_dir(dir: &Path) -> std::io::Result<()> {
+        if std::fs::remove_dir_all(dir).is_ok() {
+            return Ok(());
+        }
+        make_dirs_removable(dir);
+        std::fs::remove_dir_all(dir)
+    }
+
+    fn make_dirs_removable(dir: &Path) {
+        let Ok(meta) = std::fs::symlink_metadata(dir) else { return };
+        if !meta.file_type().is_dir() {
+            return;
+        }
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                make_dirs_removable(&entry.path());
+            }
+        }
     }
 
     fn unpack_tree(app: &CraftApp, file: &Path, staged: &Path, paths: &Paths) -> Result<PathBuf, String> {
@@ -2026,7 +2074,7 @@ pub(crate) mod linux {
             Ok(old) => {
                 crate::desktop_entry::is_ours(&old)
                     || crate::desktop_entry::exec_program(&old)
-                        .is_some_and(|p| Path::new(&p) == appimage || replaced.iter().any(|r| r == Path::new(&p)))
+                        .is_some_and(|p| same_program_path(Path::new(&p), appimage) || replaced.iter().any(|r| same_program_path(r, Path::new(&p))))
             }
             Err(_) => !desktop.exists(),
         };
@@ -2041,6 +2089,28 @@ pub(crate) mod linux {
         written
     }
 
+    /// Whether `a` and `b` name the same AppImage file, resolving OS-owned symlinked ancestors
+    /// such as Fedora Atomic's `/home -> /var/home` even after the file itself has been removed.
+    pub(super) fn same_program_path(a: &Path, b: &Path) -> bool {
+        if a == b {
+            return true;
+        }
+        // A relative `Exec=` (e.g. `Exec=wordcraft.AppImage`) resolves via `PATH`, not this
+        // process's working directory; only canonicalize absolute paths.
+        if !a.is_absolute() || !b.is_absolute() {
+            return false;
+        }
+        if let (Ok(ca), Ok(cb)) = (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+            return ca == cb;
+        }
+        match (a.parent(), a.file_name(), b.parent(), b.file_name()) {
+            (Some(pa), Some(fa), Some(pb), Some(fb)) if fa == fb => {
+                matches!((std::fs::canonicalize(pa), std::fs::canonicalize(pb)), (Ok(ca), Ok(cb)) if ca == cb)
+            }
+            _ => false,
+        }
+    }
+
     /// Whether the app's menu entry runs `program`. After [`integrate`], an entry that still
     /// runs the copy it was to replace was not written. No entry, or one that runs something
     /// else, is `Ok(false)`; an entry that is there and cannot be read is an error, because
@@ -2053,7 +2123,7 @@ pub(crate) mod linux {
     pub(crate) fn entry_runs_in(data: &Path, app: &CraftApp, program: &Path) -> std::io::Result<bool> {
         let _entry = crate::desktop_entry::writing();
         match std::fs::read_to_string(desktop_path(data, app)) {
-            Ok(text) => Ok(crate::desktop_entry::exec_program(&text).is_some_and(|runs| Path::new(&runs) == program)),
+            Ok(text) => Ok(crate::desktop_entry::exec_program(&text).is_some_and(|runs| same_program_path(Path::new(&runs), program))),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
             Err(e) => Err(e),
         }
@@ -2074,7 +2144,7 @@ pub(crate) mod linux {
         let entry = crate::desktop_entry::writing();
         if let Ok(text) = std::fs::read_to_string(&desktop) {
             let program = crate::desktop_entry::exec_program(&text).map(PathBuf::from);
-            let runs_removed = program.as_deref() == Some(appimage);
+            let runs_removed = program.as_deref().is_some_and(|p| same_program_path(p, appimage));
             let ours_and_dangling = crate::desktop_entry::is_ours(&text) && program.is_none_or(|p| !p.exists());
             if runs_removed || ours_and_dangling {
                 let _ = std::fs::remove_file(&desktop);
@@ -2309,13 +2379,11 @@ pub mod macos {
 
     /// Moves an app to the user's Trash (so it can be put back).
     pub fn move_to_trash(path: &Path) -> Result<(), String> {
-        let trash = dirs::home_dir().ok_or("no home folder")?.join(".Trash");
-        let name = path.file_name().ok_or("not an app")?;
-        let mut dest = trash.join(name);
-        if dest.exists() {
-            dest = trash.join(format!("{} {}", name.to_string_lossy(), crate::now()));
-        }
-        std::fs::rename(path, &dest).map_err(|e| format!("couldn't move {} to Trash ({e}). Remove it in Finder instead.", path.display()))
+        use objc2_foundation::{NSFileManager, NSURL};
+        let url = NSURL::from_directory_path(path).ok_or_else(|| format!("invalid app path: {}", path.display()))?;
+        NSFileManager::defaultManager()
+            .trashItemAtURL_resultingItemURL_error(&url, None)
+            .map_err(|error| format!("couldn't move {} to Trash ({error}). Remove it in Finder instead.", path.display()))
     }
 }
 
@@ -4087,7 +4155,10 @@ mod tests {
         assert_eq!(bin, root.join("bin").join("wordcraft"));
         assert!(bin.is_file(), "the app's binary wasn't unpacked");
         assert!(root.join("share/applications/ai.storyteller.wordcraft.desktop").is_file(), "share/ wasn't unpacked");
-        assert!(!paths.cache.join("wordcraft.new").exists(), "the staging folder was left behind");
+        assert!(
+            !std::fs::read_dir(paths.apps()).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(".wordcraft.new-")),
+            "the staging folder was left behind"
+        );
 
         // The app's own home sits beside the tree, and an update keeps it.
         let home = paths.app_home(app.id);
@@ -4101,6 +4172,71 @@ mod tests {
         assert!(!bin.exists() && !root.join("share").exists());
         assert!(home.join(".config/wordcraft/settings.toml").is_file(), "the app's settings were removed with it");
         assert!(linux::remove_tree(app, &paths).is_err(), "a second removal says there is nothing there");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_tarball_install_stages_inside_apps_dir_rather_than_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut paths = Paths::under(dir.path());
+        // Block `paths.cache` with a regular file: staging in cache would fail, proving staging
+        // happens on the destination filesystem under `paths.apps()`.
+        let blocked_cache = dir.path().join("blocked-cache");
+        std::fs::write(&blocked_cache, b"not a directory").unwrap();
+        paths.cache = blocked_cache;
+
+        let app = CraftApp::by_id("wordcraft").unwrap();
+        let file = dir.path().join("wordcraft-0.3.0-linux-x86_64.tar.gz");
+        tarball(&file, &["wordcraft-0.3.0-linux-x86_64/bin/wordcraft"]);
+
+        let bin = linux::install_tree(app, &file, &paths).unwrap();
+        assert!(bin.is_file());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_tarball_install_cleans_up_restrictive_and_stale_staging_dirs() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::under(dir.path());
+        let app = CraftApp::by_id("wordcraft").unwrap();
+
+        // Simulate a crashed prior install leaving behind a restrictive staging folder.
+        let stale = paths.apps().join(".wordcraft.new-crashed");
+        let stale_locked = stale.join("locked");
+        std::fs::create_dir_all(&stale_locked).unwrap();
+        std::fs::write(stale_locked.join("leftover"), b"x").unwrap();
+        std::fs::set_permissions(&stale_locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+        // Build a tarball with an unused mode-000 directory alongside bin/wordcraft.
+        let file = dir.path().join("wordcraft-0.3.0-linux-x86_64.tar.gz");
+        let gz = flate2::write::GzEncoder::new(std::fs::File::create(&file).unwrap(), flate2::Compression::fast());
+        let mut tar = tar::Builder::new(gz);
+        let mut bin_hdr = tar::Header::new_gnu();
+        bin_hdr.set_size(4);
+        bin_hdr.set_mode(0o755);
+        bin_hdr.set_cksum();
+        tar.append_data(&mut bin_hdr, "wordcraft-0.3.0-linux-x86_64/bin/wordcraft", &b"bin\n"[..]).unwrap();
+        let mut file_hdr = tar::Header::new_gnu();
+        file_hdr.set_size(2);
+        file_hdr.set_mode(0o644);
+        file_hdr.set_cksum();
+        tar.append_data(&mut file_hdr, "wordcraft-0.3.0-linux-x86_64/unused/item", &b"ok"[..]).unwrap();
+        let mut dir_hdr = tar::Header::new_gnu();
+        dir_hdr.set_entry_type(tar::EntryType::Directory);
+        dir_hdr.set_size(0);
+        dir_hdr.set_mode(0o000);
+        dir_hdr.set_cksum();
+        tar.append_data(&mut dir_hdr, "wordcraft-0.3.0-linux-x86_64/unused", std::io::empty()).unwrap();
+        tar.into_inner().unwrap().finish().unwrap();
+
+        let bin = linux::install_tree(app, &file, &paths).unwrap();
+        assert!(bin.is_file());
+        assert!(
+            !std::fs::read_dir(paths.apps()).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(".wordcraft.new-")),
+            "no staging folders should remain after install"
+        );
     }
 
     #[cfg(target_os = "linux")]
@@ -4435,6 +4571,54 @@ mod tests {
         // What an entry that is not text runs is not known: that is not "runs something else".
         std::fs::write(&desktop, b"\xff\xfe\xfd").unwrap();
         assert!(linux::entry_runs_in(&data, app, &program).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn menu_entry_matching_handles_symlinked_home_like_fedora_atomic() {
+        let app = CraftApp::by_id("wordcraft").unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let real_home = root.path().join("var/home/user");
+        let real_apps = real_home.join("Applications");
+        std::fs::create_dir_all(&real_apps).unwrap();
+        let sym_home = root.path().join("home_link");
+        std::os::unix::fs::symlink(&real_home, &sym_home).unwrap();
+
+        let old_via_real = real_apps.join("wordcraft-0.3.0-linux-x86_64.AppImage");
+        let old_via_sym = sym_home.join("Applications/wordcraft-0.3.0-linux-x86_64.AppImage");
+        let new_via_sym = sym_home.join("Applications/wordcraft-0.4.0-linux-x86_64.AppImage");
+        std::fs::write(&old_via_real, b"").unwrap();
+        std::fs::write(&new_via_sym, b"").unwrap();
+
+        let data = root.path().join("share");
+        let desktop = data.join("applications/ai.storyteller.wordcraft.desktop");
+        std::fs::create_dir_all(desktop.parent().unwrap()).unwrap();
+        // Unmarked desktop entry written by AppRun using canonical `/var/home/...` path.
+        let app_run_entry = format!("[Desktop Entry]\nType=Application\nName=WordCraft\nExec=\"{}\" %F\n", old_via_real.display());
+        std::fs::write(&desktop, &app_run_entry).unwrap();
+
+        // `entry_runs_in` recognizes the symlinked path as the same AppImage.
+        assert!(matches!(linux::entry_runs_in(&data, app, &old_via_sym), Ok(true)));
+
+        // Updating replaces the unmarked entry when `replaced` carries the symlinked path.
+        linux::integrate_into(&data, app, &new_via_sym, std::slice::from_ref(&old_via_sym), None);
+        assert!(desktop_entry_is_ours(&desktop), "update must replace AppRun's canonical-path entry");
+        assert!(matches!(linux::entry_runs_in(&data, app, &new_via_sym), Ok(true)));
+
+        // Uninstalling removes the entry even if the AppImage file was already deleted and the
+        // entry held the canonical path while uninstall receives the symlinked path.
+        std::fs::write(&desktop, &app_run_entry).unwrap();
+        std::fs::remove_file(&old_via_real).unwrap();
+        linux::unintegrate_from(&data, app, &old_via_sym, None);
+        assert!(!desktop.exists(), "uninstall must remove unmarked entry whose canonical Exec matches removed symlinked AppImage");
+
+        // Relative paths (e.g. bare `Exec=wordcraft.AppImage` resolved via PATH) must not match
+        // an absolute path through the current working directory.
+        let cwd_file = std::env::current_dir().unwrap().join("Cargo.toml");
+        if cwd_file.is_file() {
+            assert!(!linux::same_program_path(Path::new("Cargo.toml"), &cwd_file));
+            assert!(!linux::same_program_path(&cwd_file, Path::new("./Cargo.toml")));
+        }
     }
 
     #[cfg(target_os = "linux")]

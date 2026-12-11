@@ -7,10 +7,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// A `Command` that won't flash a console window on Windows, and clears AppImage-injected
-/// environment variables that corrupt system helper binaries and external applications.
+/// environment variables that corrupt system helper binaries and external applications. It also
+/// removes the launcher's own GitHub token from the child's environment, so a program started
+/// with a plain `Command::new` instead of this helper would inherit that credential.
 pub fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
-    #[allow(unused_mut)]
     let mut cmd = Command::new(program);
+    // The launcher's GitHub token is its own credential. Installed apps, including approved
+    // community apps, have no business with it (audit: launcher #2).
+    cmd.env_remove(crate::http::GITHUB_TOKEN_ENV);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -48,6 +52,15 @@ pub fn clean_appimage_env(cmd: &mut Command) {
 /// Runs a helper and returns its standard output when it succeeds within `timeout`.
 pub fn capture(program: &str, args: &[&str], timeout: Duration) -> Option<String> {
     run(program, args, timeout).ok()
+}
+
+/// Runs a helper in the `C` locale (`LC_ALL=C`) so programmatic output parsing does not break
+/// under translated system locales.
+#[cfg(target_os = "linux")]
+pub fn capture_c_locale(program: &str, args: &[&str], timeout: Duration) -> Option<String> {
+    let mut cmd = command(program);
+    cmd.args(args).env("LC_ALL", "C");
+    run_command(cmd, program, timeout).ok()
 }
 
 /// Runs a helper and returns its standard output when it succeeds within `timeout`; otherwise
@@ -447,8 +460,11 @@ pub fn wait_for_exit(pid: u32, timeout: Duration) -> bool {
 }
 
 /// Whether this process is running inside a Flatpak container sandbox.
+///
+/// Checks only `/.flatpak-info`, never `$FLATPAK_ID`: a terminal inside a Flatpak IDE leaks its
+/// own `$FLATPAK_ID` into host child processes (see `login::flatpak_app`).
 pub fn in_sandbox() -> bool {
-    std::env::var_os("FLATPAK_ID").is_some() || Path::new("/.flatpak-info").exists()
+    Path::new("/.flatpak-info").exists()
 }
 
 /// A command to run `flatpak`, delegating to the host via `flatpak-spawn --host` if inside a sandbox.
@@ -462,15 +478,23 @@ pub fn flatpak_command() -> Command {
     }
 }
 
-/// Runs a flatpak command and captures its standard output.
-pub fn capture_flatpak(args: &[&str], timeout: Duration) -> Option<String> {
-    if in_sandbox() {
-        let mut spawn_args = vec!["--host", "flatpak"];
-        spawn_args.extend_from_slice(args);
-        capture("flatpak-spawn", &spawn_args, timeout)
+fn flatpak_capture_command(args: &[&str], sandboxed: bool) -> (Command, &'static str) {
+    if sandboxed {
+        let mut cmd = command("flatpak-spawn");
+        cmd.args(["--host", "--env=LC_ALL=C", "flatpak"]).args(args);
+        (cmd, "flatpak-spawn")
     } else {
-        capture("flatpak", args, timeout)
+        let mut cmd = command("flatpak");
+        cmd.args(args).env("LC_ALL", "C");
+        (cmd, "flatpak")
     }
+}
+
+/// Runs a flatpak command and captures its standard output in the `C` locale so `flatpak info`
+/// and list columns stay unlocalized across every Linux locale.
+pub fn capture_flatpak(args: &[&str], timeout: Duration) -> Option<String> {
+    let (cmd, program) = flatpak_capture_command(args, in_sandbox());
+    run_command(cmd, program, timeout).ok()
 }
 
 /// Whether Flatpak is available on the machine (or on the host when sandboxed).
@@ -1074,7 +1098,8 @@ pub fn is_running(path: &Path) -> bool {
     } else {
         let Some(p) = path.to_str() else { return false };
         let pattern = pgrep_pattern(p);
-        // pgrep exits 0 when something matches; it never matches itself.
+        // pgrep exits 0 when something matches. It never matches itself, and the pattern
+        // doesn't match the command line that carries it (flatpak-spawn's).
         if in_sandbox() {
             capture("flatpak-spawn", &["--host", "pgrep", "-f", "--", &pattern], Duration::from_secs(5)).is_some()
         } else {
@@ -1094,10 +1119,18 @@ fn windows_system_program(relative: &str) -> Result<PathBuf, String> {
     Ok(root.join(relative))
 }
 
-/// Quote the path's metacharacters for pgrep's extended regular expression.
+/// Quote the path's metacharacters for pgrep's extended regular expression. One character
+/// goes in a bracket class, so the pattern never matches its own text: in the Flatpak sandbox
+/// the host's pgrep also sees `flatpak-spawn`, whose command line carries the pattern.
 fn pgrep_pattern(path: &str) -> String {
-    let mut pattern = String::with_capacity(path.len());
+    let mut pattern = String::with_capacity(path.len() + 2);
+    let mut bracketed = false;
     for c in path.chars() {
+        if !bracketed && !matches!(c, '^' | '[' | ']' | '\\') {
+            pattern.extend(['[', c, ']']);
+            bracketed = true;
+            continue;
+        }
         if matches!(c, '.' | '^' | '$' | '*' | '+' | '?' | '(' | ')' | '[' | ']' | '{' | '}' | '|' | '\\') {
             pattern.push('\\');
         }
@@ -1109,6 +1142,12 @@ fn pgrep_pattern(path: &str) -> String {
 #[cfg(test)]
 mod env_tests {
     use super::*;
+
+    #[test]
+    fn commands_do_not_pass_the_launchers_github_token_on() {
+        let cmd = command("x");
+        assert!(cmd.get_envs().any(|(name, value)| name == crate::http::GITHUB_TOKEN_ENV && value.is_none()));
+    }
 
     #[test]
     fn each_variable_becomes_one_env_argument_with_its_value_intact() {
@@ -1180,11 +1219,24 @@ mod tests {
             ("Apps [work]/PhotoCraft.app", "Apps [work]/PhotoCraft.app", true),
             ("other/PhotoCraftXapp", "other/PhotoCraft.app", false),
             ("symbols/应用.^$*+?()[]{}|\\.app", "symbols/应用.^$*+?()[]{}|\\.app", true),
+            ("dotless/WordCraft", "dotless/WordCraft", true),
         ] {
             let actual = format!("{root}/{actual}");
             let requested = format!("{root}/{requested}");
             let _probe = RunningProbe::start(&actual);
             assert_eq!(is_running(Path::new(&requested)), expected, "{requested}");
+        }
+    }
+
+    /// In the Flatpak sandbox the pattern sits on `flatpak-spawn`'s own command line while
+    /// the host's pgrep runs, so a process carrying the pattern must not count as the app.
+    #[test]
+    fn a_process_carrying_the_pattern_is_not_the_app() {
+        let root = format!("/tmp/artcraft-launcher-process-self-match-{}", std::process::id());
+        for path in ["dotless/WordCraft", "dotted/WordCraft.AppImage"] {
+            let path = format!("{root}/{path}");
+            let _spawner = RunningProbe::start(&pgrep_pattern(&path));
+            assert!(!is_running(Path::new(&path)), "{path}");
         }
     }
 }
@@ -1501,6 +1553,24 @@ mod update_cancel_tests {
         assert_eq!(output.status.code(), Some(7));
         assert_eq!(output.stdout, b"output");
         assert_eq!(output.stderr, b"error");
+    }
+
+    #[test]
+    fn flatpak_capture_forces_c_locale_on_host_and_in_sandbox() {
+        let (host_cmd, host_prog) = flatpak_capture_command(&["info", "--user", "ai.storyteller.anicraft"], false);
+        assert_eq!(host_prog, "flatpak");
+        assert!(host_cmd.get_envs().any(|(k, v)| k == "LC_ALL" && v == Some(std::ffi::OsStr::new("C"))), "host flatpak capture must force LC_ALL=C");
+
+        let (sandbox_cmd, sandbox_prog) = flatpak_capture_command(&["info", "--user", "ai.storyteller.anicraft"], true);
+        assert_eq!(sandbox_prog, "flatpak-spawn");
+        let args: Vec<_> = sandbox_cmd.get_args().collect();
+        assert_eq!(args, ["--host", "--env=LC_ALL=C", "flatpak", "info", "--user", "ai.storyteller.anicraft"]);
+    }
+
+    #[test]
+    fn capture_c_locale_forces_c_locale() {
+        let out = capture_c_locale("sh", &["-c", "printf '%s' \"$LC_ALL\""], Duration::from_secs(5));
+        assert_eq!(out.as_deref(), Some("C"));
     }
 
     #[test]

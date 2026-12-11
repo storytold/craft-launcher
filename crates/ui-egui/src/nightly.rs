@@ -379,6 +379,11 @@ impl NightlyState {
         self.available
     }
 
+    /// The "Uninstall developer build?" prompt is open.
+    pub(crate) fn uninstall_open(&self) -> bool {
+        self.uninstall.is_some()
+    }
+
     pub fn busy(&self) -> bool {
         self.backend.as_ref().is_some_and(|backend| backend.has_active_jobs()) || self.entries.iter().any(|entry| entry.job.is_some())
     }
@@ -734,6 +739,7 @@ impl LauncherUi {
     fn nightly_settings_button(&mut self, ui: &mut Ui) {
         // The toolbar's hairline, as on Update all beside it (Jeremy, 05/12).
         if crate::bar::text_button(ui, tl!("Nightly settings")).clicked() {
+            self.settings_category = crate::settings_dialog::Category::Advanced;
             self.dialog = Some(crate::app::Dialog::Settings);
         }
     }
@@ -1007,6 +1013,7 @@ impl LauncherUi {
                     );
                     // Only Settings may enable the channel; this page only manages retained copies.
                     if crate::widgets::button(ui, tl!("Settings"), crate::widgets::Kind::Secondary, 0.0).clicked() {
+                        self.settings_category = crate::settings_dialog::Category::Advanced;
                         self.dialog = Some(crate::app::Dialog::Settings);
                     }
                 });

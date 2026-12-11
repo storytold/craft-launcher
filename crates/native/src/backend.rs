@@ -1008,7 +1008,7 @@ impl NativeBackend {
             };
             // One signed catalog fetch (document + detached signature) for the entire roster.
             let (catalog, held, retry) = match http.as_ref() {
-                Some(http) if enabled() => nightly_catalog(http, &paths, &shared, &enabled),
+                Some(http) if enabled() => nightly_catalog(http, &paths, &shared, generation, &enabled),
                 _ => (None, false, None),
             };
             {
@@ -1021,7 +1021,7 @@ impl NativeBackend {
                     state.clear_catalog_hold();
                 }
                 if !held && catalog.is_some() {
-                    state.catalog_started();
+                    state.catalog_started(generation);
                 }
             }
             let mut used_catalog = false;
@@ -3037,7 +3037,10 @@ fn launcher_update(paths: &Paths, latest: Option<LatestRelease>, repo: &str, sha
     };
     if version::is_newer(newest, &current) && !crate::self_update::just_updated_to(paths, &r) {
         shared.self_install.get_or_init(crate::self_update::current);
-        shared.self_updating.get_or_init(crate::self_update::is_self_updating);
+        // An inconclusive Rosetta probe leaves eligibility open for the next update check.
+        if !cfg!(all(target_os = "macos", target_arch = "x86_64")) || craft_update::Platform::current().is_some() {
+            shared.self_updating.get_or_init(crate::self_update::is_self_updating);
+        }
         *shared.launcher_release.lock().unwrap_or_else(PoisonError::into_inner) = Some((r.clone(), repo.to_string()));
         shared.emit(Event::LauncherUpdate(r));
     }
@@ -3416,7 +3419,7 @@ fn fetch_feed_with_catalog(
 /// Nightly uses the pinned signed endpoint only. A failed/bad/stale catalog never proves absence.
 /// Cached bytes are reverified; legacy JSON is not a Nightly source. The second value is set when
 /// the ArtCraft throttle held the request: nothing was asked; the third is its retry deadline.
-fn nightly_catalog(http: &Http, paths: &Paths, shared: &Shared, enabled: &impl Fn() -> bool) -> (Option<Feed>, bool, Option<i64>) {
+fn nightly_catalog(http: &Http, paths: &Paths, shared: &Shared, generation: u64, enabled: &impl Fn() -> bool) -> (Option<Feed>, bool, Option<i64>) {
     // Existing backend fixtures and the opt-in local mirror must stay deterministic.
     if !enabled() || local_mirror().is_some() {
         return (None, false, None);
@@ -3426,7 +3429,7 @@ fn nightly_catalog(http: &Http, paths: &Paths, shared: &Shared, enabled: &impl F
         return (shared.nightly_catalog_fixture.lock().unwrap_or_else(PoisonError::into_inner).clone(), false, None);
     }
     nightly_catalog_fetch(http, paths, &shared.feed_throttle, enabled, |url, max| {
-        shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner).catalog_started();
+        shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner).catalog_started(generation);
         http.get_catalog_feed_bytes(url, max)
     })
 }
@@ -3759,6 +3762,10 @@ impl Backend for NativeBackend {
     /// Carries out a command from the UI. Long work (checks, installs, removals) runs on its own
     /// thread.
     fn send(&mut self, command: Command) {
+        #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+        if self.platform.is_none() {
+            self.platform = native_platform();
+        }
         if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
             match &command {
                 Command::UpdateLauncher

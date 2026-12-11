@@ -229,6 +229,34 @@ impl FontGrid {
         hits.into_iter().map(|(_, family, category)| (family, category)).collect()
     }
 
+    /// Drops resources and clocks tied to a destroyed `egui::Context` (e.g. reopening from tray on Wayland).
+    pub(crate) fn detach_context(&mut self) {
+        self.registered_bytes = 0;
+        self.requested.clear();
+        self.previews = None;
+        self.pending_previews.clear();
+        self.preview_available = false;
+        self.check_preview_after = 0.0;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn seed_context_state_for_test(&mut self) {
+        self.registered_bytes = 4096;
+        self.requested.insert("library-preview/Abel".into());
+        self.preview_available = true;
+        self.check_preview_after = 42.0;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_context_state_for_test(&self) -> bool {
+        self.registered_bytes > 0
+            || !self.requested.is_empty()
+            || self.previews.is_some()
+            || !self.pending_previews.is_empty()
+            || self.preview_available
+            || self.check_preview_after > 0.0
+    }
+
     fn typeface(&mut self, ui: &Ui, catalog: &Arc<Catalog>, item: &LibraryFamily) -> FontFamily {
         let key = format!("library-preview/{}", item.family);
         let family = FontFamily::Name(key.clone().into());
@@ -443,6 +471,20 @@ impl FontGrid {
         self.shown = shown;
     }
 
+    fn script_label(&self) -> String {
+        self.index
+            .as_ref()
+            .and_then(|idx| idx.scripts().iter().find(|script| script.id == self.script).map(|script| script.name.clone()))
+            .unwrap_or_else(|| self.script.clone())
+    }
+
+    fn language_label(&self) -> String {
+        self.index
+            .as_ref()
+            .and_then(|idx| idx.languages().iter().find(|lang| lang.id == self.language).map(|lang| lang.name.clone()))
+            .unwrap_or_else(|| self.language.clone())
+    }
+
     /// The page under its toolbar: the preview bar, the filter chips, then the cards or the list.
     /// The page shell owns the scrolling.
     pub fn body(&mut self, ui: &mut Ui, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>, settings: &mut FontSettings) {
@@ -456,10 +498,20 @@ impl FontGrid {
         if filtered {
             ui.horizontal_wrapped(|ui| {
                 use crate::page_parts::chip;
-                for value in [&mut self.category, &mut self.script, &mut self.language, &mut self.source, &mut self.query] {
-                    if !value.is_empty() && chip(ui, value) {
-                        value.clear();
-                    }
+                if !self.category.is_empty() && chip(ui, &self.category) {
+                    self.category.clear();
+                }
+                if !self.script.is_empty() && chip(ui, &self.script_label()) {
+                    self.script.clear();
+                }
+                if !self.language.is_empty() && chip(ui, &self.language_label()) {
+                    self.language.clear();
+                }
+                if !self.source.is_empty() && chip(ui, &self.source) {
+                    self.source.clear();
+                }
+                if !self.query.is_empty() && chip(ui, &self.query) {
+                    self.query.clear();
                 }
                 if self.variable_only && chip(ui, tl!("Variable fonts")) {
                     self.variable_only = false;
