@@ -118,6 +118,14 @@ impl FontGrid {
             let enabled = self.job.is_none() && self.index.is_some() && self.downloads_allowed;
             let install =
                 ui.add_enabled_ui(enabled, |ui| widgets::sized_button(ui, tl!("Install"), tl!("Install"), widgets::Kind::Primary, size)).inner;
+            // Downloads off is the one refusal the user can undo: say so on hover and to a screen reader.
+            let install = if self.downloads_allowed {
+                install
+            } else {
+                let why = tl!("Font downloads are off. Turn on Allow font downloads in Settings > Fonts.");
+                ui.ctx().accesskit_node_builder(install.id, |node| node.set_description(why));
+                install.on_disabled_hover_text(why)
+            };
             if install.clicked() {
                 self.start(item, store, ui.ctx());
             }
