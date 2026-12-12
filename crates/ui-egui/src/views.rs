@@ -2287,8 +2287,13 @@ impl LauncherUi {
             .download_kinds()
             .iter()
             .filter_map(|k| {
-                pick_asset(r, &stems, p, &[*k])
-                    .map(|(a, _)| (format!("{} · {}", crate::i18n::t(k.label()), widgets::human_bytes(a.size)), a.url.clone()))
+                pick_asset(r, &stems, p, &[*k]).map(|(a, _)| {
+                    let label = match widgets::known_bytes(a.size) {
+                        Some(size) => format!("{} · {size}", crate::i18n::t(k.label())),
+                        None => crate::i18n::t(k.label()).to_string(),
+                    };
+                    (label, a.url.clone())
+                })
             })
             .collect();
         if !options.is_empty() {
