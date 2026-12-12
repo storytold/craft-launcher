@@ -155,6 +155,8 @@
       <Component Id="ArtCraftLauncherApp" Directory="INSTALLFOLDER" Guid="55DCC431-EBEF-4C11-BABB-6D78CE0ECF4E">
         <File Id="ArtCraftLauncherNotice" Source="$(var.BinDir)\NOTICE" KeyPath="no" />
         <File Id="ArtCraftLauncherExe" Source="$(var.BinDir)\artcraft-launcher.exe" KeyPath="no" />
+        <!-- The installer helper: the only program the launcher starts elevated (install/elevated.rs). -->
+        <File Id="ArtCraftLauncherHelperExe" Source="$(var.BinDir)\artcraft-launcher-helper.exe" KeyPath="no" />
         <!-- The craft-ai-mcp gateway the launcher ships (Settings › AI agents). Every upgrade is a major
              upgrade, so a file added to this component is installed and removed with it. -->
         <File Id="ArtCraftLauncherMcpGatewayExe" Source="$(var.BinDir)\craft-ai-mcp.exe" KeyPath="no" />

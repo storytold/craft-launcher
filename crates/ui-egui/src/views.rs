@@ -161,7 +161,7 @@ fn out_of_reach_tip(newer: Option<String>) -> Option<String> {
 }
 
 /// The height of a table row.
-const TABLE_ROW_H: f32 = 54.0;
+const TABLE_ROW_H: f32 = crate::table::ROW_H;
 
 /// Height of the redesigned top header bar.
 pub(crate) const HEADER_H: f32 = 62.0;
@@ -233,8 +233,8 @@ impl LauncherUi {
         let choices = header_page_choices(nightly_visible, self.flags.extensions);
         let tab_sizes = header_page_sizes(&choices, nightly_visible, wide_desktop);
         let tabs_w = header_pages_width(ui, &choices, &tab_sizes);
-        let logo_h = 16.5;
-        let logo = vec2(logo_h * crate::icons::ARTCRAFT_LOGO_ASPECT, logo_h);
+        let logo_style = self.settings.logo;
+        let logo = crate::brand::size(logo_style, false);
         let side_pad = if bar == TitleBar::MacOs {
             8.0
         } else if width >= 1024.0 {
@@ -269,19 +269,16 @@ impl LauncherUi {
             // The ArtCraft wordmark (or compact mark when narrow) in its own clickable home cell.
             let (cell, _) = ui.allocate_exact_size(vec2(brand_w, h), Sense::hover());
             let logo_rect = if compact_brand {
-                let rect = Rect::from_center_size(cell.center(), vec2(28.0, 28.0));
-                egui::Image::new(crate::icons::artcraft_mark()).alt_text(tl!("ArtCraft")).paint_at(ui, rect);
-                rect
+                Rect::from_center_size(cell.center(), crate::brand::size(logo_style, true))
             } else {
                 let logo_center = if wide_desktop {
                     egui::pos2(cell.left() + 40.0 + logo.x / 2.0, cell.center().y)
                 } else {
                     egui::pos2(cell.left() + side_pad + logo.x / 2.0, cell.center().y)
                 };
-                let rect = Rect::from_center_size(logo_center, logo);
-                egui::Image::new(crate::icons::artcraft_logo(t.dark)).alt_text(tl!("ArtCraft")).paint_at(ui, rect);
-                rect
+                Rect::from_center_size(logo_center, logo)
             };
+            crate::brand::paint(ui, logo_style, compact_brand, logo_rect, &t);
             let home = ui.interact(cell, ui.scope_id().with("brand-home"), Sense::click());
             home.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tl!("ArtCraft")));
             if home.has_focus() {
@@ -530,7 +527,14 @@ impl LauncherUi {
     pub(crate) fn apps_search(&mut self, ui: &mut Ui, width: f32) {
         // The field moves between header and page body as the window narrows.
         let field_id = egui::Id::unique("apps-search");
-        let can_search = self.detail.is_none() && self.dialog.is_none() && !self.nightly.consent_open && !self.bell_open;
+        // Any modal in front (a dialog, the details drawer, a Nightly prompt, Extension Details)
+        // keeps the shortcut and the results away from the page behind it.
+        let can_search = self.detail.is_none()
+            && self.dialog.is_none()
+            && !self.nightly.consent_open
+            && !self.nightly.uninstall_open()
+            && !(self.page == Page::Extensions && self.extensions.detail_open())
+            && !self.bell_open;
         if can_search && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::K)) {
             ui.memory_mut(|m| m.request_focus(field_id));
             self.search_open = true;
@@ -1134,7 +1138,9 @@ impl LauncherUi {
                 ui.add_space(28.0);
             }
         }
-        self.grid_block(ui, rest, self.origin_filter == Some(AppKind::Community) && self.search.is_empty());
+        // The card only leads to the Extensions page, so it shows where that page does (`EXTENSIONS`).
+        let bridge = self.flags.extensions && self.origin_filter == Some(AppKind::Community) && self.search.is_empty();
+        self.grid_block(ui, rest, bridge);
         ui.add_space(24.0);
     }
 
@@ -1198,7 +1204,7 @@ impl LauncherUi {
         content.strong(tl!("Add a community app"));
         content.label(RichText::new(tl!("Browse community projects on craft.ing.")).size(12.0).color(t.muted));
         content.add_space(6.0);
-        if self.flags.extensions && widgets::button(&mut content, tl!("Open Extensions"), Kind::Secondary, 0.0).clicked() {
+        if widgets::button(&mut content, tl!("Open Extensions"), Kind::Secondary, 0.0).clicked() {
             self.set_page(Page::Extensions);
         }
     }
@@ -1350,6 +1356,9 @@ impl LauncherUi {
                     (Some(total), Some((size, tip))) => (format!("{total} · {size}"), Some(tip)),
                     (None, Some((size, tip))) => (size, Some(tip)),
                     (Some(total), None) => (total, None),
+                    (None, None) if status == AppStatus::Unavailable && matches!(self.primary_action(&entry, &status), Primary::Download(_)) => {
+                        (String::new(), None)
+                    }
                     (None, None) if status != AppStatus::Available => (model::entry_status_text(&entry, &status, self.caps.manage_apps).0, None),
                     (None, None) => (String::new(), None),
                 };
@@ -1445,8 +1454,8 @@ impl LauncherUi {
                     let open_w = widgets::button_width(ui, tl!("Open"), 76.0).max(widgets::button_width(ui, tl!("Install"), 76.0));
                     let update_w = widgets::button_width(ui, tl!("Update"), 132.0);
                     let pin_slot = crate::density::control_h(ui) + 8.0;
-                    // A pinned row leads its actions with the drag mark, unless the order is locked.
-                    let marks = !self.settings.order_locked() && ids.iter().any(|id| self.settings.is_pinned(id));
+                    // A pinned row leads its actions with the drag mark, unless the lock holds the order (`order_held`).
+                    let marks = !self.order_held() && ids.iter().any(|id| self.settings.is_pinned(id));
                     let grip_slot = if marks { crate::card_order::MARK_SLOT_W + 8.0 } else { 0.0 };
                     // Whole points, so no column edge falls between pixels (button widths follow the text).
                     let controls_w = (update_w + open_w + 16.0 + crate::density::table_control_h(ui) + pin_slot + grip_slot).ceil();
@@ -1738,8 +1747,8 @@ impl LauncherUi {
             return Primary::Unavailable(tl!("Nightly only"));
         }
         if !self.caps.manage_apps {
-            let platform = self.platform;
-            let url = entry.release().zip(platform).and_then(|(r, p)| {
+            let url = entry.release().and_then(|r| {
+                let Some(p) = self.platform else { return self.backend.manual_download_page(r) };
                 let stems: Vec<&str> = entry.app.stems().collect();
                 pick_asset(r, &stems, p, p.download_kinds()).map(|(a, _)| a.url.clone())
             });
@@ -1783,7 +1792,7 @@ impl LauncherUi {
         let gap = ui.spacing().item_spacing.x;
         let show_pin = !self.settings.hidden.contains(entry.app.id);
         // A table row leads with the drag mark; a card has its own on its left edge.
-        let show_grip = place == Place::Row && !self.settings.order_locked() && self.settings.is_pinned(entry.app.id);
+        let show_grip = place == Place::Row && !self.order_held() && self.settings.is_pinned(entry.app.id);
         if show_grip {
             self.order_mark_slot(ui, entry.app.id, entry.app.name);
             width -= crate::card_order::MARK_SLOT_W + gap;
@@ -2236,7 +2245,7 @@ impl LauncherUi {
                 self.settings.unpin_app(id);
                 ui.close();
             }
-            if allow_reorder && !self.settings.order_locked() {
+            if allow_reorder && !self.order_held() {
                 // Neighbors must be on screen under the current search/filter — catalog presence alone
                 // would let Move skip over a filtered pin with no visible change.
                 let visible: std::collections::HashSet<&str> = self.visible_ids().into_iter().collect();

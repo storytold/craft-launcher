@@ -116,6 +116,8 @@ pub struct Settings {
     pub view: ViewMode,
     pub icon_size: IconSize,
     pub compact_density: bool,
+    /// How the ArtCraft logo is drawn in the header.
+    pub logo: crate::brand::LogoStyle,
     pub text_scale_pct: Option<u16>,
     /// Also show a custom app icon on the person's own desktop and menu shortcuts to the app.
     /// Off until asked for: it rewrites files outside the launcher's profile.
@@ -168,6 +170,8 @@ pub struct Settings {
     pub last_check: Option<i64>,
     /// Hide community apps from the catalog without changing their installation or update settings.
     pub hide_community_apps: bool,
+    /// The Extensions page's featured stage is put away (Hide in its heading row).
+    pub hide_featured_extensions: bool,
     /// Catalog ids of apps hidden from the main lists (`photocraft`, …).
     pub hidden: std::collections::BTreeSet<String>,
     /// The one-time notice that closing the window keeps the launcher in the tray has been shown.
@@ -325,10 +329,13 @@ impl Settings {
 }
 
 /// Whether this process is running inside a Flatpak container sandbox.
+///
+/// Checks only `/.flatpak-info`, never `$FLATPAK_ID`, because Flatpak IDEs/terminals leak
+/// `$FLATPAK_ID` into host child processes.
 pub fn is_flatpak_sandbox() -> bool {
     #[cfg(target_os = "linux")]
     {
-        std::env::var_os("FLATPAK_ID").is_some() || std::path::Path::new("/.flatpak-info").exists()
+        std::path::Path::new("/.flatpak-info").exists()
     }
     #[cfg(not(target_os = "linux"))]
     false
@@ -363,6 +370,7 @@ impl Default for Settings {
             view: ViewMode::Grid,
             icon_size: IconSize::Medium,
             compact_density: false,
+            logo: crate::brand::LogoStyle::AccentA,
             text_scale_pct: None,
             update_app_shortcuts: false,
             filter: Filter::All,
@@ -389,6 +397,7 @@ impl Default for Settings {
             notified: BTreeMap::new(),
             last_check: None,
             hide_community_apps: false,
+            hide_featured_extensions: false,
             hidden: std::collections::BTreeSet::new(),
             tray_hint_shown: false,
             launches: BTreeMap::new(),

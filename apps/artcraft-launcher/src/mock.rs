@@ -342,7 +342,7 @@ fn save_capture(path: &Path, image: &egui::ColorImage) -> Result<(), String> {
 struct PreviewHost;
 impl Host for PreviewHost {
     fn title_bar(&self) -> TitleBar {
-        TitleBar::Custom
+        super::title_bar()
     }
     fn reduce_motion(&self) -> bool {
         true
@@ -399,7 +399,6 @@ impl eframe::App for Preview {
                 ui.ctx().request_repaint_after(Duration::from_millis(50));
             } else if let Some(path) = self.capture.take() {
                 self.waiting = Some(Instant::now());
-                ui.ctx().request_repaint_after(Duration::from_secs(10));
                 let ctx = ui.ctx().clone();
                 let result = self.result.clone();
                 ui.ctx().request_screenshot(move |image| {
@@ -408,6 +407,10 @@ impl eframe::App for Preview {
                     ctx.request_repaint();
                 });
             }
+        }
+        // Keep submitting frames while the GPU readback is pending, even on idle routes.
+        if self.waiting.is_some() {
+            ui.ctx().request_repaint_after(Duration::from_millis(50));
         }
         if self.waiting.is_some_and(|start| start.elapsed() >= Duration::from_secs(10)) {
             let _ = self.result.send(Err("Renderer timed out capturing this window".into()));
@@ -553,6 +556,7 @@ fn run(path: &Path, route: Option<String>, capture: Option<PathBuf>) -> Result<(
                 details: artcraft_launcher_core::extensions::ListingDetails {
                     kind: item.kind,
                     category: None,
+                    platforms: Vec::new(),
                     official: item.official,
                     featured: item.featured,
                     size_label: item.size_label,
@@ -560,6 +564,10 @@ fn run(path: &Path, route: Option<String>, capture: Option<PathBuf>) -> Result<(
                     version: Some(item.version),
                     rating_average: Some(item.rating),
                     review_count: item.review_count,
+                    icon_url: None,
+                    public_id: None,
+                    cover_url: None,
+                    ..Default::default()
                 },
                 name: item.name,
                 summary: item.tagline,

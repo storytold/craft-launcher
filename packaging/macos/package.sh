@@ -68,14 +68,16 @@ fi
 
 rm -rf "$WORK"
 mkdir -p "$WORK/bin"
-inputs=()
-for t in "${TARGETS[@]}"; do inputs+=("$CARGO_TARGET_DIR/$t/release/$PKG"); done
-lipo -create -output "$WORK/bin/$PKG" "${inputs[@]}"
-lipo -info "$WORK/bin/$PKG"
-gw_inputs=()
-for t in "${TARGETS[@]}"; do gw_inputs+=("$CARGO_TARGET_DIR/$t/release/$GATEWAY_BIN"); done
-lipo -create -output "$WORK/bin/$GATEWAY_BIN" "${gw_inputs[@]}"
-lipo -info "$WORK/bin/$GATEWAY_BIN"
+for bin in "$PKG" "$GATEWAY_BIN"; do
+  inputs=()
+  for target in "${TARGETS[@]}"; do inputs+=("$CARGO_TARGET_DIR/$target/release/$bin"); done
+  if [[ "$ARCH" == universal ]]; then
+    lipo -create -output "$WORK/bin/$bin" "${inputs[@]}"
+  else
+    cp "${inputs[0]}" "$WORK/bin/$bin"
+  fi
+  lipo -info "$WORK/bin/$bin"
+done
 
 # ---- signing helpers ---------------------------------------------------------------------------
 sign() {

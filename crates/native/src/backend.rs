@@ -10,7 +10,7 @@ use artcraft_launcher_core::feed::{Feed, FeedAnswer};
 use artcraft_launcher_core::platform::{Arch, Os, Platform, pick_asset};
 use artcraft_launcher_core::protocol::{
     Backend, BackendOptions, CANCELLED, Capabilities, Command, Event, INSTALL_CANCELLED, JobPhase, LatestRelease, NightlyOperation, Origin,
-    PAUSED_BY_CONNECTION, PausedDownload, Source, VersionTrack, is_paused,
+    PAUSED_BY_CONNECTION, PausedDownload, Source, VersionTrack, WayBack, is_paused,
 };
 use artcraft_launcher_core::release::{Asset, Priority, Release, ReleaseQuery};
 use artcraft_launcher_core::{CraftApp, Installed, PackageKind, version};
@@ -1008,7 +1008,7 @@ impl NativeBackend {
             };
             // One signed catalog fetch (document + detached signature) for the entire roster.
             let (catalog, held, retry) = match http.as_ref() {
-                Some(http) if enabled() => nightly_catalog(http, &paths, &shared, &enabled),
+                Some(http) if enabled() => nightly_catalog(http, &paths, &shared, generation, &enabled),
                 _ => (None, false, None),
             };
             {
@@ -1021,7 +1021,7 @@ impl NativeBackend {
                     state.clear_catalog_hold();
                 }
                 if !held && catalog.is_some() {
-                    state.catalog_started();
+                    state.catalog_started(generation);
                 }
             }
             let mut used_catalog = false;
@@ -1638,12 +1638,12 @@ impl Work {
     }
 }
 
-/// The release the person picked by name in the version dialog, and the release they agreed may be
-/// put back instead of the installed version if going back fails ([`Event::GoBackFallback`]).
+/// The release the person picked by name in the version dialog, and what they agreed may be put
+/// back instead of the installed version if going back fails ([`Event::GoBackFallback`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Chosen {
     tag: String,
-    fallback: Option<String>,
+    fallback: Option<WayBack>,
 }
 
 /// Whether `release` may be installed on `track`. The app stays part of the call because the
@@ -1677,15 +1677,26 @@ enum NoWayBack {
     /// Nothing changed, and nothing will until something else does.
     Refused(String),
     /// Only this release can be put back
-    /// ([`RestorePoint::SameNumbers`](artcraft_launcher_core::rollback::RestorePoint::SameNumbers)): the person decides.
-    Ask(Box<Release>),
+    /// ([`RestorePoint::SameNumbers`](artcraft_launcher_core::rollback::RestorePoint::SameNumbers)),
+    /// or, for a Windows Installer copy whose release isn't published any more, nothing: the
+    /// person decides.
+    Ask(Option<Box<Release>>),
 }
 
-/// For a version chosen by name that is older than the installed copy: the release to put back if
-/// the downgrade fails ([`artcraft_launcher_core::rollback::restore_point`]), the installed
-/// version's own or, once the person agreed to it (`by_name`'s `fallback`), a pre-release with its
-/// numbers. `recorded`: the launcher's own record says which release the copy is. `None` for
-/// anything else, without asking `list`.
+/// What a downgrade puts back if it fails.
+#[derive(Debug, PartialEq, Eq)]
+enum Previous {
+    Release(Release),
+    /// Nothing, as the person agreed ([`WayBack::Nothing`]).
+    Nothing,
+}
+
+/// For a version chosen by name that is older than the installed copy: what to put back if the
+/// downgrade fails ([`artcraft_launcher_core::rollback::restore_point`]), the installed version's
+/// own release or, once the person agreed to it (`by_name`'s `fallback`), a pre-release with its
+/// numbers, or for a Windows Installer copy whose release was withdrawn, nothing.
+/// `recorded`: the launcher's own record says which release the copy is. `None` for anything
+/// else, without asking `list`.
 fn downgrade_previous(
     app: &CraftApp,
     track: &VersionTrack,
@@ -1694,7 +1705,7 @@ fn downgrade_previous(
     recorded: bool,
     by_name: Option<&Chosen>,
     list: impl FnOnce() -> Result<Vec<Release>, String>,
-) -> Result<Option<Release>, NoWayBack> {
+) -> Result<Option<Previous>, NoWayBack> {
     use artcraft_launcher_core::rollback::{RestorePoint, restore_point};
     let Some(installed) = existing.filter(|_| is_chosen_downgrade(track, chosen, existing, by_name)) else {
         return Ok(None);
@@ -1703,12 +1714,20 @@ fn downgrade_previous(
     let releases = list().map_err(|e| {
         NoWayBack::Refused(format!("couldn't find {} {installed_v} to put back if going back fails ({e}), so nothing was changed.", app.name))
     })?;
+    let agreed = by_name.and_then(|c| c.fallback.as_ref());
     match restore_point(&releases, installed, chosen, recorded) {
-        RestorePoint::Exact(previous) => Ok(Some(previous.clone())),
-        RestorePoint::SameNumbers(fallback) if by_name.and_then(|c| c.fallback.as_deref()) == Some(fallback.tag.as_str()) => {
-            Ok(Some(fallback.clone()))
+        RestorePoint::Exact(previous) => Ok(Some(Previous::Release(previous.clone()))),
+        RestorePoint::SameNumbers(fallback) if agreed == Some(&WayBack::Release(fallback.tag.clone())) => {
+            Ok(Some(Previous::Release(fallback.clone())))
         }
-        RestorePoint::SameNumbers(fallback) => Err(NoWayBack::Ask(Box::new(fallback.clone()))),
+        RestorePoint::SameNumbers(fallback) => Err(NoWayBack::Ask(Some(Box::new(fallback.clone())))),
+        // Going back is most wanted right after a release is withdrawn: the person may go back
+        // without a way back, once they agreed to it. Only Windows Installer copies remove the
+        // installed copy first; the rest keep the old copy or can't go back at all.
+        RestorePoint::None if installed.source == artcraft_launcher_core::InstallSource::Msi && agreed == Some(&WayBack::Nothing) => {
+            Ok(Some(Previous::Nothing))
+        }
+        RestorePoint::None if installed.source == artcraft_launcher_core::InstallSource::Msi => Err(NoWayBack::Ask(None)),
         RestorePoint::None => Err(NoWayBack::Refused(format!(
             "{} {installed_v} isn't published any more, so it couldn't be put back if going back fails. Nothing was changed.",
             app.name
@@ -2280,8 +2299,10 @@ fn run_install(
             Err(NoWayBack::Refused(why)) => return Err(why),
             // Asked first, like an overwrite: the UI's question answers it.
             Err(NoWayBack::Ask(fallback)) => {
-                // Only asked when that release has a package to put back.
-                if planned_asset(app, &fallback, platform, options, existing, record).is_none_or(|(_, k)| k != kind) {
+                // Only asked about a release that has a package to put back.
+                if let Some(fallback) = &fallback
+                    && planned_asset(app, fallback, platform, options, existing, record).is_none_or(|(_, k)| k != kind)
+                {
                     return Err(format!("{} {} has no matching download to put back, so nothing was changed.", app.name, fallback.version_label()));
                 }
                 let installed = existing.and_then(|i| i.version.as_ref()).map(ToString::to_string).unwrap_or_default();
@@ -2289,11 +2310,16 @@ fn run_install(
                     app: app.id.to_string(),
                     installed: installed.clone(),
                     chosen: release.tag.clone(),
-                    fallback: fallback.tag.clone(),
+                    fallback: fallback.map_or(WayBack::Nothing, |f| WayBack::Release(f.tag.clone())),
                 });
                 return Err(format!("{} {installed} isn't published, so going back waits for your answer. Nothing was changed.", app.name));
             }
         }
+    };
+    let without_way_back = previous == Some(Previous::Nothing);
+    let previous = match previous {
+        Some(Previous::Release(previous)) => Some(previous),
+        Some(Previous::Nothing) | None => None,
     };
     let previous_asset = match &previous {
         Some(p) => Some(
@@ -2306,6 +2332,8 @@ fn run_install(
     };
     let downgrade = if keeps_old_copy {
         is_chosen_downgrade(track, &release, existing, by_name).then_some(install::Downgrade::KeepOldCopy)
+    } else if without_way_back {
+        Some(install::Downgrade::WithoutWayBack)
     } else {
         previous.as_ref().zip(previous_asset.as_ref()).map(|(previous, asset)| install::Downgrade::Reinstall { previous, asset })
     };
@@ -3009,7 +3037,10 @@ fn launcher_update(paths: &Paths, latest: Option<LatestRelease>, repo: &str, sha
     };
     if version::is_newer(newest, &current) && !crate::self_update::just_updated_to(paths, &r) {
         shared.self_install.get_or_init(crate::self_update::current);
-        shared.self_updating.get_or_init(crate::self_update::is_self_updating);
+        // An inconclusive Rosetta probe leaves eligibility open for the next update check.
+        if !cfg!(all(target_os = "macos", target_arch = "x86_64")) || craft_update::Platform::current().is_some() {
+            shared.self_updating.get_or_init(crate::self_update::is_self_updating);
+        }
         *shared.launcher_release.lock().unwrap_or_else(PoisonError::into_inner) = Some((r.clone(), repo.to_string()));
         shared.emit(Event::LauncherUpdate(r));
     }
@@ -3388,7 +3419,7 @@ fn fetch_feed_with_catalog(
 /// Nightly uses the pinned signed endpoint only. A failed/bad/stale catalog never proves absence.
 /// Cached bytes are reverified; legacy JSON is not a Nightly source. The second value is set when
 /// the ArtCraft throttle held the request: nothing was asked; the third is its retry deadline.
-fn nightly_catalog(http: &Http, paths: &Paths, shared: &Shared, enabled: &impl Fn() -> bool) -> (Option<Feed>, bool, Option<i64>) {
+fn nightly_catalog(http: &Http, paths: &Paths, shared: &Shared, generation: u64, enabled: &impl Fn() -> bool) -> (Option<Feed>, bool, Option<i64>) {
     // Existing backend fixtures and the opt-in local mirror must stay deterministic.
     if !enabled() || local_mirror().is_some() {
         return (None, false, None);
@@ -3398,7 +3429,7 @@ fn nightly_catalog(http: &Http, paths: &Paths, shared: &Shared, enabled: &impl F
         return (shared.nightly_catalog_fixture.lock().unwrap_or_else(PoisonError::into_inner).clone(), false, None);
     }
     nightly_catalog_fetch(http, paths, &shared.feed_throttle, enabled, |url, max| {
-        shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner).catalog_started();
+        shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner).catalog_started(generation);
         http.get_catalog_feed_bytes(url, max)
     })
 }
@@ -3620,6 +3651,36 @@ impl NativeBackend {
     }
 }
 
+/// Opens the installed app's location in the file manager. On Linux, Flatpak apps record their
+/// bare application ID rather than a path, so their deployment folder is resolved via `flatpak info`.
+fn reveal_installed(inst: &Installed) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        reveal_installed_with(inst, crate::packages::flatpak_location, |path| crate::process::open_checked(path.as_os_str()), crate::process::reveal)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let path = std::path::PathBuf::from(&inst.location);
+        if path.exists() { crate::process::reveal(&path) } else { Err("it isn't a file on this computer".into()) }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn reveal_installed_with(
+    inst: &Installed,
+    flatpak_location: impl FnOnce(&str, Option<&str>) -> Option<std::path::PathBuf>,
+    open_folder: impl FnOnce(&std::path::Path) -> Result<(), String>,
+    reveal_path: impl FnOnce(&std::path::Path) -> Result<(), String>,
+) -> Result<(), String> {
+    if inst.source == artcraft_launcher_core::InstallSource::Flatpak {
+        let location = flatpak_location(&inst.location, inst.installation.as_deref())
+            .ok_or_else(|| "the Flatpak deployment folder is unavailable".to_owned())?;
+        return open_folder(&location);
+    }
+    let path = std::path::PathBuf::from(&inst.location);
+    if path.exists() { reveal_path(&path) } else { Err("it isn't a file on this computer".into()) }
+}
+
 impl Backend for NativeBackend {
     fn extension_catalog(&self, offset: u32) -> Result<artcraft_launcher_core::extensions::CatalogReply, String> {
         let http = self.http.clone().ok_or("Secure connections are unavailable.")?;
@@ -3631,6 +3692,22 @@ impl Backend for NativeBackend {
             })
             .map_err(|error| error.to_string())?;
         Ok(rx)
+    }
+
+    fn extension_featured(&self) -> Option<artcraft_launcher_core::extensions::FeaturedReply> {
+        let http = self.http.clone()?;
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let fetch = move || {
+            // The covers are an extra: a list that cannot be had or read sends nothing, and the
+            // page shows its listings without them.
+            if let Ok(Some(bytes)) = http.extension_featured()
+                && let Some(featured) = artcraft_launcher_core::extensions::Featured::parse(&bytes)
+            {
+                let _ = tx.send(featured);
+            }
+        };
+        std::thread::Builder::new().name("extension-featured".into()).spawn(fetch).ok()?;
+        Some(rx)
     }
 
     fn saved_extension_catalog(&self) -> Option<artcraft_launcher_core::extensions::CatalogPage> {
@@ -3647,6 +3724,23 @@ impl Backend for NativeBackend {
             // A thread that cannot start only costs the copy; the next whole catalog saves again.
             saves.give_up();
         }
+    }
+
+    fn extension_thumbnails(&self, urls: Vec<String>) -> Option<artcraft_launcher_core::extensions::ThumbnailReply> {
+        // A few at a time, so one large cover does not hold the small icons back.
+        const WORKERS: usize = 4;
+        let (tx, rx) = std::sync::mpsc::channel();
+        crate::screenshots::share_thumbnails(&urls, WORKERS, &tx, |share, tx| {
+            let (http, paths) = (self.http.clone(), self.paths.clone());
+            let worker = std::thread::Builder::new().name("extension-thumbnails".into()).spawn(move || {
+                // The page that asked may have gone; the pictures are still kept for next time.
+                crate::screenshots::fetch_thumbnails(http.as_ref(), &paths, &share, |url, result| {
+                    let _ = tx.send((url.to_owned(), result));
+                });
+            });
+            worker.map(drop)
+        });
+        Some(rx)
     }
 
     fn has_active_jobs(&self) -> bool {
@@ -3668,6 +3762,10 @@ impl Backend for NativeBackend {
     /// Carries out a command from the UI. Long work (checks, installs, removals) runs on its own
     /// thread.
     fn send(&mut self, command: Command) {
+        #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+        if self.platform.is_none() {
+            self.platform = native_platform();
+        }
         if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
             match &command {
                 Command::UpdateLauncher
@@ -3809,23 +3907,26 @@ impl Backend for NativeBackend {
                 let Some(def) = CraftApp::by_id(&app) else {
                     return;
                 };
-                let result = match self.installed(&app) {
-                    Some(inst) => install::launch_with_notice(def, &inst, &self.paths, &args),
-                    None => Err(format!("{} isn't installed", def.name)),
+                let Some(inst) = self.installed(&app) else {
+                    self.shared.emit(Event::Notice { app, result: Err(format!("{} isn't installed", def.name)) });
+                    return;
                 };
-                match result {
-                    Ok(Some(message)) => self.shared.emit(Event::Notice { app, result: Err(message.into()) }),
+                let shared = self.shared.clone();
+                let paths = self.paths.clone();
+                std::thread::spawn(move || match install::launch_with_notice(def, &inst, &paths, &args) {
+                    Ok(Some(message)) => shared.emit(Event::Notice { app, result: Err(message.into()) }),
                     Ok(None) => {}
-                    Err(e) => self.shared.emit(Event::JobFinished { app, result: Err(e) }),
-                }
+                    Err(e) => shared.emit(Event::Notice { app, result: Err(e) }),
+                });
             }
             Command::Reveal { app } => {
                 if let Some(inst) = self.installed(&app) {
-                    let path = std::path::PathBuf::from(&inst.location);
-                    let result = if path.exists() { crate::process::reveal(&path) } else { Err("it isn't a file on this computer".into()) };
-                    if let Err(e) = result {
-                        self.shared.emit(Event::JobFinished { app, result: Err(format!("Couldn't show it: {e}")) });
-                    }
+                    let shared = self.shared.clone();
+                    (self.spawn)(Box::new(move || {
+                        if let Err(e) = reveal_installed(&inst) {
+                            shared.emit(Event::Notice { app, result: Err(format!("Couldn't show it: {e}")) });
+                        }
+                    }));
                 }
             }
             Command::CreateDesktopShortcut { app } => {
@@ -4210,16 +4311,55 @@ mod tests {
         // Going back finds the installed version's own release.
         let found =
             downgrade_previous(app, &pinned, &tagged("0.13.0"), Some(&installed), false, None, || Ok(vec![tagged("0.14.0"), tagged("0.13.0")]));
-        assert_eq!(found.unwrap().map(|r| r.tag), Some("v0.14.0".to_string()));
+        assert_eq!(put_back_tag(found), Some("v0.14.0".to_string()));
         // Without it, or without the list, the downgrade doesn't start.
-        let refused = |result: Result<Option<Release>, NoWayBack>| match result {
+        let refused = |result: Result<Option<Previous>, NoWayBack>| match result {
             Err(NoWayBack::Refused(why)) => why,
             other => panic!("not refused: {other:?}"),
         };
-        let gone = refused(downgrade_previous(app, &pinned, &tagged("0.13.0"), Some(&installed), false, None, || Ok(vec![tagged("0.13.0")])));
+        let portable = Installed { source: InstallSource::Launcher, ..installed.clone() };
+        let gone = refused(downgrade_previous(app, &pinned, &tagged("0.13.0"), Some(&portable), false, None, || Ok(vec![tagged("0.13.0")])));
         assert!(gone.contains("FilmCraft 0.14.0 isn't published any more") && gone.contains("Nothing was changed"), "{gone}");
         let offline = refused(downgrade_previous(app, &pinned, &tagged("0.13.0"), Some(&installed), false, None, || Err("offline".into())));
         assert!(offline.contains("(offline)") && offline.contains("nothing was changed"), "{offline}");
+    }
+
+    /// The release a downgrade puts back if it fails.
+    fn put_back_tag(result: Result<Option<Previous>, NoWayBack>) -> Option<String> {
+        match result {
+            Ok(Some(Previous::Release(release))) => Some(release.tag),
+            other => panic!("no release to put back: {other:?}"),
+        }
+    }
+
+    /// A Windows Installer copy whose release was withdrawn (with no pre-release of its numbers)
+    /// asks before going back with nothing to put back, and goes back once the person agreed.
+    #[test]
+    fn a_withdrawn_installer_copy_goes_back_without_a_way_back_only_once_the_person_agrees() {
+        let app = CraftApp::by_id("photocraft").unwrap();
+        let withdrawn = msi_copy("0.24.0");
+        let published = || Ok(vec![tagged("0.23.1"), tagged("0.23.0")]);
+        let picked = |fallback: Option<WayBack>| Chosen { tag: "v0.23.1".into(), fallback };
+        let ask = downgrade_previous(app, &VersionTrack::Stable, &tagged("0.23.1"), Some(&withdrawn), true, Some(&picked(None)), published);
+        assert_eq!(ask, Err(NoWayBack::Ask(None)));
+        let agreed = downgrade_previous(
+            app,
+            &VersionTrack::Stable,
+            &tagged("0.23.1"),
+            Some(&withdrawn),
+            true,
+            Some(&picked(Some(WayBack::Nothing))),
+            published,
+        );
+        assert_eq!(agreed, Ok(Some(Previous::Nothing)));
+        // Also for an older release than the latest one.
+        let pinned = VersionTrack::Pinned("v0.23.0".into());
+        assert_eq!(downgrade_previous(app, &pinned, &tagged("0.23.0"), Some(&withdrawn), false, None, published), Err(NoWayBack::Ask(None)));
+        // Agreeing to go without a way back never skips a release that can be put back.
+        let rc = || Ok(published().unwrap().into_iter().chain([Release { prerelease: true, ..tagged("0.24.0-rc.1") }]).collect());
+        let other =
+            downgrade_previous(app, &VersionTrack::Stable, &tagged("0.23.1"), Some(&withdrawn), false, Some(&picked(Some(WayBack::Nothing))), rc);
+        assert!(matches!(&other, Err(NoWayBack::Ask(Some(fallback))) if fallback.tag == "v0.24.0-rc.1"), "{other:?}");
     }
 
     fn msi_copy(v: &str) -> Installed {
@@ -4248,10 +4388,10 @@ mod tests {
         let rc = msi_copy("0.24.0-rc.1");
         let picked = Chosen { tag: "v0.23.1".into(), fallback: None };
         let back = downgrade_previous(app, &VersionTrack::Stable, &tagged("0.23.1"), Some(&rc), false, Some(&picked), || Ok(published()));
-        assert_eq!(back.unwrap().map(|r| r.tag).as_deref(), Some("v0.24.0-rc.1"));
+        assert_eq!(put_back_tag(back).as_deref(), Some("v0.24.0-rc.1"));
         let pinned = VersionTrack::Pinned("v0.23.0".into());
         let back = downgrade_previous(app, &pinned, &tagged("0.23.0"), Some(&rc), false, None, || Ok(published()));
-        assert_eq!(back.unwrap().map(|r| r.tag).as_deref(), Some("v0.24.0-rc.1"));
+        assert_eq!(put_back_tag(back).as_deref(), Some("v0.24.0-rc.1"));
         // The candidate itself, chosen again, is the installed version: nothing to go back to.
         let same = VersionTrack::Pinned("v0.24.0-rc.1".into());
         let never = || -> Result<Vec<Release>, String> { panic!("no list is needed") };
@@ -4267,22 +4407,23 @@ mod tests {
         let app = CraftApp::by_id("photocraft").unwrap();
         let stuck = msi_copy("0.24.0");
         let latest = tagged("0.23.1");
-        let picked = |fallback: Option<&str>| Chosen { tag: "v0.23.1".into(), fallback: fallback.map(String::from) };
+        let picked = |fallback: Option<&str>| Chosen { tag: "v0.23.1".into(), fallback: fallback.map(|tag| WayBack::Release(tag.into())) };
         let ask = downgrade_previous(app, &VersionTrack::Stable, &latest, Some(&stuck), false, Some(&picked(None)), || Ok(published()));
-        assert!(matches!(&ask, Err(NoWayBack::Ask(fallback)) if fallback.tag == "v0.24.0-rc.1"), "{ask:?}");
+        assert!(matches!(&ask, Err(NoWayBack::Ask(Some(fallback))) if fallback.tag == "v0.24.0-rc.1"), "{ask:?}");
         let agreed =
             downgrade_previous(app, &VersionTrack::Stable, &latest, Some(&stuck), false, Some(&picked(Some("v0.24.0-rc.1"))), || Ok(published()));
-        assert_eq!(agreed.unwrap().map(|r| r.tag).as_deref(), Some("v0.24.0-rc.1"));
+        assert_eq!(put_back_tag(agreed).as_deref(), Some("v0.24.0-rc.1"));
         // An answer about another release isn't an answer about this one.
         let other = downgrade_previous(app, &VersionTrack::Stable, &latest, Some(&stuck), false, Some(&picked(Some("v0.23.0"))), || Ok(published()));
-        assert!(matches!(other, Err(NoWayBack::Ask(_))), "{other:?}");
-        // A copy the launcher recorded as the final 0.24.0 (since withdrawn) is never taken for the candidate.
+        assert!(matches!(other, Err(NoWayBack::Ask(Some(_)))), "{other:?}");
+        // A copy the launcher recorded as the final 0.24.0 (since withdrawn) is never taken for the
+        // candidate: nothing can be put back.
         let recorded = downgrade_previous(app, &VersionTrack::Stable, &latest, Some(&stuck), true, Some(&picked(None)), || Ok(published()));
-        assert!(matches!(recorded, Err(NoWayBack::Refused(_))), "{recorded:?}");
-        // Not the latest release: refused as before.
+        assert_eq!(recorded, Err(NoWayBack::Ask(None)));
+        // Not the latest release: the candidate is never put back for it.
         let older =
             downgrade_previous(app, &VersionTrack::Pinned("v0.23.0".into()), &tagged("0.23.0"), Some(&stuck), false, None, || Ok(published()));
-        assert!(matches!(older, Err(NoWayBack::Refused(_))), "{older:?}");
+        assert_eq!(older, Err(NoWayBack::Ask(None)));
     }
 
     /// What the launcher records after a Windows Installer install: the release it checked, tied to
@@ -4340,15 +4481,15 @@ mod tests {
         };
         // The record says the copy is the final 0.24.0 (since withdrawn): never taken for the candidate.
         manifest.releases.insert(app.id.to_string(), record("v0.24.0", "0.24.0"));
-        assert!(matches!(outcome(&manifest), Err(NoWayBack::Refused(_))), "{:?}", outcome(&manifest));
+        assert_eq!(outcome(&manifest), Err(NoWayBack::Ask(None)));
         // The record's numbers don't match the copy: it describes another release, so detection
         // keeps what Windows reports and the candidate with the same numbers is put up for a yes.
         manifest.releases.insert(app.id.to_string(), record("v0.23.5", "0.23.5"));
-        assert!(matches!(outcome(&manifest), Err(NoWayBack::Ask(_))), "{:?}", outcome(&manifest));
+        assert!(matches!(outcome(&manifest), Err(NoWayBack::Ask(Some(_)))), "{:?}", outcome(&manifest));
         // Another registration is another copy, whatever it reports.
         let elsewhere = crate::manifest::InstalledRelease { package: "{00000000-0000-0000-0000-000000000000}".into(), ..record("v0.24.0", "0.24.0") };
         manifest.releases.insert(app.id.to_string(), elsewhere);
-        assert!(matches!(outcome(&manifest), Err(NoWayBack::Ask(_))), "{:?}", outcome(&manifest));
+        assert!(matches!(outcome(&manifest), Err(NoWayBack::Ask(Some(_)))), "{:?}", outcome(&manifest));
     }
 
     /// Going back is a conscious choice: a check for a pinned app reports the pinned release, so
@@ -5526,6 +5667,49 @@ prerelease = true
     /// so an answer doesn't depend on the computer the test runs on.
     fn system_installs(backend: &NativeBackend, available: Vec<PackageKind>) {
         *backend.shared.system.lock().unwrap() = Some((Instant::now(), install::SystemKinds { available, can_pacman: false }));
+    }
+
+    #[test]
+    fn reveal_failure_emits_notice_without_clearing_job_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), Platform { os: Os::Linux, arch: Arch::X64 }, None);
+        backend.spawn = Arc::new(|work| work());
+        backend.shared.installed.lock().unwrap().insert(APP.into(), copy_of("0.5.0", InstallSource::Launcher, "/nonexistent/photocraft.AppImage"));
+
+        backend.send(Command::Reveal { app: APP.into() });
+        let events = backend.poll();
+        assert!(
+            events.iter().any(|e| matches!(e, Event::Notice { app, result: Err(msg) } if app == APP && msg.starts_with("Couldn't show it:"))),
+            "expected Event::Notice error, got {events:?}"
+        );
+        assert!(
+            !events.iter().any(|e| matches!(e, Event::JobFinished { .. })),
+            "reveal errors must not emit Event::JobFinished and clear active jobs: {events:?}"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn reveal_installed_resolves_flatpak_deployment_folder_with_scope() {
+        let mut inst = copy_of("0.5.0", InstallSource::Flatpak, "ai.storyteller.photocraft");
+        inst.installation = Some("extra".into());
+        let mut looked_up = None;
+        let mut opened = None;
+        let result = reveal_installed_with(
+            &inst,
+            |id, installation| {
+                looked_up = Some((id.to_owned(), installation.map(str::to_owned)));
+                Some(std::path::PathBuf::from("/mnt/games/flatpak/app/ai.storyteller.photocraft/current/active"))
+            },
+            |path| {
+                opened = Some(path.to_path_buf());
+                Ok(())
+            },
+            |_| Err("Flatpak deployment folders open directly instead of calling reveal()".into()),
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(looked_up, Some(("ai.storyteller.photocraft".into(), Some("extra".into()))));
+        assert_eq!(opened, Some(std::path::PathBuf::from("/mnt/games/flatpak/app/ai.storyteller.photocraft/current/active")));
     }
 
     /// Each answer tells the UI whether an install would go ahead before it says the release is

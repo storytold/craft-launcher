@@ -21,7 +21,7 @@ fn platform_kinds(os: Os) -> &'static [PackageKind] {
     match os {
         Os::Windows => &[PackageKind::Msi, PackageKind::PortableZip],
         Os::MacOs => &[PackageKind::Dmg],
-        Os::FreeBsd => &[PackageKind::TarGz],
+        Os::FreeBsd => &[PackageKind::FreeBsdPkg, PackageKind::TarGz],
         Os::Linux => &[],
     }
 }
@@ -37,6 +37,9 @@ fn certain_kinds(os: Os) -> &'static [PackageKind] {
 
 /// The order a fresh install of `app` tries formats in: `preferred` first, then the rest.
 fn fresh_kinds(app: &CraftApp, os: Os, preferred: &[PackageKind]) -> Vec<PackageKind> {
+    if os == Os::FreeBsd {
+        return platform_kinds(os).to_vec();
+    }
     let available: Vec<PackageKind> = platform_kinds(os).iter().copied().filter(|kind| app.installs(*kind)).collect();
     let mut kinds: Vec<PackageKind> = preferred.iter().copied().filter(|kind| available.contains(kind)).collect();
     for kind in available {
@@ -56,6 +59,7 @@ fn installed_kind(os: Os, source: InstallSource) -> Option<PackageKind> {
         (Os::Windows, InstallSource::Msi) => Some(PackageKind::Msi),
         (Os::Windows, InstallSource::Launcher) => Some(PackageKind::PortableZip),
         (Os::MacOs, InstallSource::MacApp | InstallSource::Launcher) => Some(PackageKind::Dmg),
+        (Os::FreeBsd, InstallSource::FreeBsdPkg) => Some(PackageKind::FreeBsdPkg),
         (Os::Linux, InstallSource::AppImage) => Some(PackageKind::AppImage),
         _ => None,
     }
@@ -156,9 +160,9 @@ mod tests {
         // Nothing installed: the preference, then the rest.
         assert_eq!(kinds(Os::Windows, None, &[PortableZip]), [PortableZip, Msi]);
         assert_eq!(kinds(Os::MacOs, Some(InstallSource::MacApp), &[]), [Dmg]);
-        // FreeBSD installs only the tarball.
-        assert_eq!(kinds(Os::FreeBsd, None, &[]), [PackageKind::TarGz]);
-        assert_eq!(kinds(Os::FreeBsd, Some(InstallSource::Binary), &[]), [PackageKind::TarGz]);
+        // FreeBSD prefers the native package.
+        assert_eq!(kinds(Os::FreeBsd, None, &[]), [PackageKind::FreeBsdPkg, PackageKind::TarGz]);
+        assert_eq!(kinds(Os::FreeBsd, Some(InstallSource::Binary), &[]), [PackageKind::FreeBsdPkg, PackageKind::TarGz]);
         // An AppImage is always installable on Linux, so an AppImage copy updates as one.
         assert_eq!(kinds(Os::Linux, Some(InstallSource::AppImage), &[PackageKind::Deb]), [PackageKind::AppImage]);
         // Other Linux formats depend on package managers the UI can't see: no answer.

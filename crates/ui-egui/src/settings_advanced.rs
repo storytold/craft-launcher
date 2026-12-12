@@ -5,7 +5,8 @@
 //! - Nightly consent goes through `open_nightly_consent` and `UiAction::NightlyConsent` only. The
 //!   consent dialog returns keyboard focus to the button that opened it.
 //! - "Allow MCP connections for Nightly apps" is drawn off and disabled: Nightly apps take no
-//!   agent connections, so nothing may suggest the switch does something.
+//!   agent connections, so nothing may suggest the switch does something. It is drawn only where
+//!   agents can be used (`McpAgents::flag_on`), like the MCP connections page it belongs with.
 //! - The proxy list has one choice, System: the launcher has no proxy setting of its own
 //!   (`native::proxy`).
 //! - Reset needs a second click, changes settings only through [`reset_settings`], and never
@@ -102,18 +103,21 @@ impl LauncherUi {
             }
             ui.add_space(14.0);
         });
-        ui.add_space(10.0);
-        rows_card(ui, |ui| {
-            // Nightly apps take no agent connections yet, so the switch stays off and can't be
-            // turned on: it shows where the choice will be, and says so once Nightly is on.
-            let help = if enabled {
-                tl!("Nightly apps don't take MCP connections yet.")
-            } else {
-                tl!("Enable Nightly builds first. Stays off by default even when Nightly builds are enabled.")
-            };
-            let mut off = false;
-            ui.add_enabled_ui(false, |ui| switch_row(ui, &mut off, tl!("Allow MCP connections for Nightly apps"), help));
-        });
+        // Without the `AI-MCP` flag nothing about MCP connections is shown, this row included.
+        if self.mcp_agents.flag_on {
+            ui.add_space(10.0);
+            rows_card(ui, |ui| {
+                // Nightly apps take no agent connections yet, so the switch stays off and can't be
+                // turned on: it shows where the choice will be, and says so once Nightly is on.
+                let help = if enabled {
+                    tl!("Nightly apps don't take MCP connections yet.")
+                } else {
+                    tl!("Enable Nightly builds first. Stays off by default even when Nightly builds are enabled.")
+                };
+                let mut off = false;
+                ui.add_enabled_ui(false, |ui| switch_row(ui, &mut off, tl!("Allow MCP connections for Nightly apps"), help));
+            });
+        }
         if let Some(id) = clicked {
             if enabled {
                 self.act(UiAction::NightlyConsent(false));

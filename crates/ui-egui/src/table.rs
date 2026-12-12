@@ -15,6 +15,9 @@ use crate::theme::Tokens;
 pub(crate) const SIDE: i8 = 19;
 /// The height of the heading row.
 pub(crate) const HEADER_H: f32 = 33.0;
+/// The height of a row that holds one icon and up to two lines of text (the Apps table, the
+/// Extensions list).
+pub(crate) const ROW_H: f32 = 54.0;
 
 /// The frame around a table, with `side` room left and right of its content ([`SIDE`], or 0 for a
 /// table that places its own columns from edge to edge).

@@ -88,6 +88,9 @@ pub enum Downgrade<'a> {
     /// The installed copy stays until the older one is in place (see [`keeps_old_copy`]). No
     /// older package is needed.
     KeepOldCopy,
+    /// A Windows Installer copy whose release isn't published any more: nothing can be put back
+    /// if the downgrade fails, and the person agreed to go back anyway.
+    WithoutWayBack,
 }
 
 /// A failed Windows Installer downgrade that put the previous package back: the product code of
@@ -132,7 +135,9 @@ pub fn keeps_old_copy(kind: PackageKind, existing: Option<&Installed>, previous:
 fn downgrade_is_safe(downgrade: Option<Downgrade<'_>>, kind: PackageKind, existing: Option<&Installed>, previous: Option<&Record>) -> bool {
     match downgrade {
         None => true,
-        Some(Downgrade::Reinstall { .. }) => kind == PackageKind::Msi && existing.is_some_and(|inst| inst.source == InstallSource::Msi),
+        Some(Downgrade::Reinstall { .. } | Downgrade::WithoutWayBack) => {
+            kind == PackageKind::Msi && existing.is_some_and(|inst| inst.source == InstallSource::Msi)
+        }
         Some(Downgrade::KeepOldCopy) => keeps_old_copy(kind, existing, previous),
     }
 }
@@ -310,7 +315,7 @@ fn install_at_with_profile(
                 let (file, sha256) = download(previous, asset, job)?;
                 Some((file, sha256, previous.version_label()))
             }
-            Some(Downgrade::KeepOldCopy) | None => None,
+            Some(Downgrade::KeepOldCopy | Downgrade::WithoutWayBack) | None => None,
         };
         // The checksum is kept for the Windows all-users route, which checks the held package again.
         let (file, sha256) = download(release, asset, job)?;
@@ -360,7 +365,17 @@ fn install_at_with_profile(
                         &version,
                         previous,
                         job.paths,
-                        &mut || linux::install_package(kind, verified_file, installation, None, job.stop, &mut *job.phase),
+                        &mut || {
+                            linux::install_package(
+                                kind,
+                                verified_file,
+                                installation,
+                                previous.is_some_and(|p| p.version == version),
+                                None,
+                                job.stop,
+                                &mut *job.phase,
+                            )
+                        },
                         &mut |record| match commit.as_deref_mut() {
                             Some(commit) => commit(record),
                             None => Ok(()),
@@ -425,17 +440,27 @@ fn install_at_with_profile(
             // An update lands in the same Windows Installer context as the copy being replaced:
             // per-machine needs elevation, per-user must not duplicate itself per-machine. A
             // fresh install passes no context and takes the package's own default.
-            let failure = match &rollback {
-                Some((previous, previous_sha256, previous_version)) => windows::downgrade_msi(
+            let installed = existing.and_then(|inst| inst.version.as_ref()).map(ToString::to_string).unwrap_or_default();
+            let failure = match (&rollback, job.downgrade) {
+                (Some((previous, previous_sha256, previous_version)), _) => windows::downgrade_msi(
                     app,
                     windows::Package { file: &file, sha256: &sha256, version: &version },
-                    windows::Package { file: previous, sha256: previous_sha256, version: previous_version },
+                    windows::Restore::Package(windows::Package { file: previous, sha256: previous_sha256, version: previous_version }),
                     destination.as_deref(),
                     msi_scope,
                     job.stop,
                     &mut *job.phase,
                 ),
-                None => windows::run_msi(
+                (None, Some(Downgrade::WithoutWayBack)) => windows::downgrade_msi(
+                    app,
+                    windows::Package { file: &file, sha256: &sha256, version: &version },
+                    windows::Restore::Nothing { installed: &installed },
+                    destination.as_deref(),
+                    msi_scope,
+                    job.stop,
+                    &mut *job.phase,
+                ),
+                (None, _) => windows::run_msi(
                     app,
                     windows::Package { file: &file, sha256: &sha256, version: &version },
                     destination.as_deref(),
@@ -490,6 +515,7 @@ fn install_at_with_profile(
             kind,
             &file,
             existing.and_then(|installed| installed.installation.as_deref()),
+            existing.is_some_and(|installed| installed.version.is_some() && installed.version == release.version),
             batch.take(),
             job.stop,
             &mut *job.phase,
@@ -508,6 +534,8 @@ fn install_at_with_profile(
                 Some(record(&version, kind, path, files, false))
             })
         }
+        #[cfg(target_os = "freebsd")]
+        PackageKind::FreeBsdPkg => freebsd::install_package(app, &file, &sha256, &version, previous).map(|()| None),
         #[cfg(target_os = "freebsd")]
         PackageKind::TarGz => freebsd::install_tree(app, &file, job.paths).map(|(bin, files, root)| Some(record(&version, kind, bin, files, root))),
         #[cfg(target_os = "linux")]
@@ -825,11 +853,19 @@ pub(crate) fn choose_kinds_with(
     // Formats the launcher can't verify for this app (a macOS build with no `mac_team`) never count.
     let available: Vec<PackageKind> = available.iter().copied().filter(|k| app.installs(*k)).collect();
     let available = available.as_slice();
+    // Never overlay pkg-owned files with an unmanaged tarball on update.
+    if existing.is_some_and(|i| i.source == InstallSource::FreeBsdPkg) {
+        return available.iter().copied().filter(|k| *k == PackageKind::FreeBsdPkg).collect();
+    }
+    if available.contains(&PackageKind::FreeBsdPkg) {
+        return available.to_vec();
+    }
     if let Some(inst) = existing {
         let kind = match inst.source {
             InstallSource::Launcher => record.map(|r| r.kind),
             InstallSource::MacApp => Some(PackageKind::Dmg),
             InstallSource::Msi => Some(PackageKind::Msi),
+            InstallSource::FreeBsdPkg => Some(PackageKind::FreeBsdPkg),
             InstallSource::Deb => Some(PackageKind::Deb),
             InstallSource::Rpm => Some(PackageKind::Rpm),
             // The release's own Arch package is updated like a .deb. AUR builds and repository
@@ -914,7 +950,11 @@ pub fn available_kinds() -> Vec<PackageKind> {
     #[cfg(target_os = "linux")]
     return linux::available_kinds();
     #[cfg(target_os = "freebsd")]
-    return vec![PackageKind::TarGz];
+    return if pkexec().is_some() && Path::new(freebsd::PKG).is_file() {
+        vec![PackageKind::FreeBsdPkg, PackageKind::TarGz]
+    } else {
+        vec![PackageKind::TarGz]
+    };
     #[allow(unreachable_code)]
     Vec::new()
 }
@@ -926,7 +966,7 @@ fn download_turn(app: &CraftApp, asset: &Asset, job: &mut Job<'_>) -> Result<Opt
     let here = |asset: &Asset| crate::http::finished(&download_path(job.paths, asset), asset.size);
     let put_back_here = match job.downgrade {
         Some(Downgrade::Reinstall { asset, .. }) => here(asset),
-        Some(Downgrade::KeepOldCopy) | None => true,
+        Some(Downgrade::KeepOldCopy | Downgrade::WithoutWayBack) | None => true,
     };
     let place = job.place.take();
     if here(asset) && put_back_here {
@@ -1088,8 +1128,10 @@ pub fn uninstall(
     if let Some(msg) = managed_elsewhere(app, installed, true) {
         return Err(msg);
     }
-    if matches!(installed.source, InstallSource::MacApp | InstallSource::Msi | InstallSource::AppImage | InstallSource::Launcher)
-        && process::is_running(&path)
+    if matches!(
+        installed.source,
+        InstallSource::MacApp | InstallSource::Msi | InstallSource::AppImage | InstallSource::Launcher | InstallSource::FreeBsdPkg
+    ) && process::is_running(&path)
     {
         return Err(format!("{} is running. Quit it, then try again.", app.name));
     }
@@ -1106,6 +1148,8 @@ pub fn uninstall(
         InstallSource::Deb | InstallSource::Rpm | InstallSource::Pacman | InstallSource::Flatpak => {
             linux::remove_package(app, installed, stop, phase)
         }
+        #[cfg(target_os = "freebsd")]
+        InstallSource::FreeBsdPkg => freebsd::remove_package(app),
         #[cfg(target_os = "freebsd")]
         InstallSource::Launcher => match record {
             Some(r) => freebsd::remove_files(app.id, &r.files, r.needs_root),
@@ -1179,7 +1223,7 @@ pub(crate) fn launch_with_notice(app: &CraftApp, installed: &Installed, paths: &
             cmd.arg(installed.package.clone().unwrap_or_else(|| app.bundle_id()));
             // After the app's id: flags before it would go to `flatpak run` itself.
             cmd.args(args);
-            process::spawn_detached(cmd)
+            process::spawn_app(cmd, None)
         }
         // `open` starts the app through Launch Services, which gives it the user's real home, so
         // it finds the file at its default path; not every macOS `open` takes an environment.
@@ -1203,7 +1247,7 @@ pub(crate) fn launch_with_notice(app: &CraftApp, installed: &Installed, paths: &
             if let Some(dir) = path.parent() {
                 cmd.current_dir(dir);
             }
-            process::spawn_detached(cmd)
+            process::spawn_app(cmd, Some(process::LibraryProbe::Local(path)))
         }
         _ if cfg!(target_os = "macos") && path.extension().is_some_and(|e| e == "app") => process::open_app(path, args),
         _ => {
@@ -1378,9 +1422,14 @@ fn pkexec() -> Option<PathBuf> {
 /// Runs a command as root through polkit (`pkexec`), which shows the desktop's password prompt.
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 fn run_as_root(args: &[&std::ffi::OsStr]) -> Result<(), String> {
+    run_as_root_with_input(args, std::process::Stdio::inherit())
+}
+
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn run_as_root_with_input(args: &[&std::ffi::OsStr], input: std::process::Stdio) -> Result<(), String> {
     let args = with_absolute_program(&SYSTEM_BIN_DIRS, args)?;
     let pkexec = pkexec().ok_or("installing system-wide needs polkit (pkexec), which isn't installed")?;
-    let status = process::command(pkexec).args(&args).status().map_err(|e| format!("couldn't ask for permission ({e})"))?;
+    let status = process::command(pkexec).args(&args).stdin(input).status().map_err(|e| format!("couldn't ask for permission ({e})"))?;
     root_outcome(status.code())
 }
 
@@ -1492,6 +1541,89 @@ pub(crate) mod linux {
         })
     }
 
+    /// Runs `command target` as root in its own queue turn (not batched with other waiting jobs).
+    /// Used for `dnf reinstall`: DNF 4 exits 0 when one RPM in a multi-package reinstall succeeds
+    /// and another has no match, which would report false success for the skipped package.
+    pub(super) fn as_root_alone(
+        root: &Root<'_>,
+        command: &[&str],
+        target: &OsStr,
+        batch: Option<crate::queue::Gather>,
+        stop: &Stop,
+        phase: &mut dyn FnMut(JobPhase),
+        working: JobPhase,
+    ) -> Result<(), String> {
+        if let Some(gather) = batch {
+            gather.leave();
+        }
+        let args: Vec<&OsStr> = command.iter().map(OsStr::new).chain(std::iter::once(target)).collect();
+        root.queue.alone(&cancelled(stop), &mut turn(phase, working), || (root.run)(&args)).unwrap_or_else(|| Err(CANCELLED.into()))
+    }
+
+    /// Parses one `rpm --queryformat "%{NAME}\t%{EPOCH}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\n"` line
+    /// into `(name, full_line)`.
+    pub(super) fn parse_rpm_identity(output: &str) -> Option<(&str, &str)> {
+        let line = output.lines().map(str::trim).find(|l| !l.is_empty())?;
+        let mut parts = line.split('\t');
+        let name = parts.next().filter(|s| !s.is_empty())?;
+        if parts.count() != 4 {
+            return None;
+        }
+        Some((name, line))
+    }
+
+    /// Whether the downloaded RPM's full `(name, epoch, version, release, arch)` matches one of
+    /// the installed RPM database lines for that package.
+    pub(super) fn rpm_identity_matches(file_output: &str, installed_output: &str) -> bool {
+        let Some((_, expected)) = parse_rpm_identity(file_output) else { return false };
+        installed_output.lines().any(|line| line.trim() == expected)
+    }
+
+    /// Whether the downloaded `.rpm` has the exact same `(name, epoch, version, release, arch)` as
+    /// an installed RPM. DNF 4's `reinstall` rejects an RPM whose release or architecture differs
+    /// (e.g. `1.0.0-2` over `1.0.0-1`), whereas `dnf install` upgrades it cleanly.
+    fn rpm_file_matches_installed(file: &Path) -> Result<bool, String> {
+        const FMT: &str = "%{NAME}\t%{EPOCH}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\n";
+        let mut query = process::command("rpm");
+        query.env("LC_ALL", "C").args(["-qp", "--nosignature", "--queryformat", FMT, "--"]).arg(file);
+        let file_out = process::run_command(query, "rpm", std::time::Duration::from_secs(5))?;
+        let (name, _) = parse_rpm_identity(&file_out).ok_or("RPM returned an invalid downloaded package identity")?;
+        let mut query = process::command("rpm");
+        query.env("LC_ALL", "C").args(["-q", "--queryformat", FMT, "--", name]);
+        let installed = process::run_command_with_output(query, "rpm", std::time::Duration::from_secs(5))?;
+        rpm_query_matches(&file_out, name, installed)
+    }
+
+    fn rpm_query_matches(file_out: &str, name: &str, installed: process::RunOutput) -> Result<bool, String> {
+        if installed.success && installed.stdout.lines().any(|line| !line.trim().is_empty()) {
+            if installed.stdout.lines().filter(|line| !line.trim().is_empty()).all(|line| parse_rpm_identity(line).is_some()) {
+                return Ok(rpm_identity_matches(file_out, &installed.stdout));
+            }
+        } else if installed.code == Some(1) {
+            let missing = format!("package {name} is not installed");
+            let stdout = installed.stdout.trim();
+            let stderr = installed.stderr.trim();
+            if (stdout == missing && stderr.is_empty()) || (stderr == missing && stdout.is_empty()) {
+                return Ok(false);
+            }
+        }
+        Err(format!("couldn't inspect installed RPM {name} ({})", installed.status))
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn rpm_query_failure_is_not_treated_as_an_absent_package() {
+        let identity = "photocraft\t0\t1.0.0\t1\tx86_64";
+        assert_eq!(rpm_query_matches(identity, "photocraft", process::RunOutput::success(identity)), Ok(true));
+        assert_eq!(rpm_query_matches(identity, "photocraft", process::RunOutput::success(identity.replace("1.0.0", "0.9.0"))), Ok(false));
+        assert_eq!(rpm_query_matches(identity, "photocraft", process::RunOutput::exit(1, "package photocraft is not installed", "")), Ok(false));
+        assert!(
+            rpm_query_matches(identity, "photocraft", process::RunOutput::exit(1, "package photocraft is not installed", "cannot read rpmdb"))
+                .is_err()
+        );
+        assert!(rpm_query_matches(identity, "photocraft", process::RunOutput::success("")).is_err());
+    }
+
     /// What one call's result means for each of the `count` apps it handled: a failure can't be
     /// pinned on one of them, and trying each again by itself would ask for the password each time.
     pub fn shared_outcome(result: Result<(), String>, count: usize) -> Result<(), String> {
@@ -1501,13 +1633,19 @@ pub(crate) mod linux {
         }
     }
 
-    /// The command that installs (or upgrades) a downloaded system package.
-    pub fn install_command(kind: PackageKind) -> Option<&'static [&'static str]> {
+    /// The command that installs, upgrades, or reinstalls a downloaded system package.
+    pub fn install_command(kind: PackageKind, reinstall: bool) -> Option<&'static [&'static str]> {
+        install_command_with(kind, reinstall, |tool| system_tool(tool).is_some())
+    }
+
+    pub(super) fn install_command_with(kind: PackageKind, reinstall: bool, has_tool: impl Fn(&str) -> bool) -> Option<&'static [&'static str]> {
         match kind {
-            // apt resolves dependencies and records the package like any other.
-            PackageKind::Deb => Some(&["apt-get", "-o", APT_WAITS, "install", "-y", "--allow-downgrades"]),
-            PackageKind::Rpm if system_tool("dnf").is_some() => Some(&["dnf", "install", "-y"]),
-            PackageKind::Rpm if system_tool("zypper").is_some() => Some(&["zypper", "--non-interactive", "install", "--allow-unsigned-rpm"]),
+            // apt resolves dependencies and records the package like any other; `--reinstall`
+            // installs when absent, upgrades/downgrades when versions differ, and restores files
+            // when reinstalling the same version.
+            PackageKind::Deb => Some(&["apt-get", "-o", APT_WAITS, "install", "-y", "--allow-downgrades", "--reinstall"]),
+            PackageKind::Rpm if has_tool("dnf") => Some(if reinstall { &["dnf", "reinstall", "-y"] } else { &["dnf", "install", "-y"] }),
+            PackageKind::Rpm if has_tool("zypper") => Some(&["zypper", "--non-interactive", "install", "--allow-unsigned-rpm", "--force"]),
             PackageKind::Rpm => Some(&["rpm", "-U", "--replacepkgs"]),
             PackageKind::ArchPkg => Some(&["pacman", "-U", "--noconfirm"]),
             _ => None,
@@ -1591,11 +1729,12 @@ pub(crate) mod linux {
         kinds
     }
 
-    /// Installs (or upgrades) a downloaded package with the system's own tools.
+    /// Installs (or upgrades/reinstalls) a downloaded package with the system's own tools.
     pub fn install_package(
         kind: PackageKind,
         file: &Path,
         installation: Option<&str>,
+        reinstall: bool,
         batch: Option<crate::queue::Gather>,
         stop: &Stop,
         phase: &mut dyn FnMut(JobPhase),
@@ -1615,9 +1754,17 @@ pub(crate) mod linux {
             }
             return Err(error.into());
         }
-        install_package_via(&SYSTEM, kind, file, installation, batch, stop, phase)
+        install_package_mode_via(&SYSTEM, PackageInstall { kind, file, installation, reinstall }, batch, stop, phase)
     }
 
+    struct PackageInstall<'a> {
+        kind: PackageKind,
+        file: &'a Path,
+        installation: Option<&'a str>,
+        reinstall: bool,
+    }
+
+    #[cfg(test)]
     pub fn install_package_via(
         root: &Root<'_>,
         kind: PackageKind,
@@ -1627,8 +1774,35 @@ pub(crate) mod linux {
         stop: &Stop,
         phase: &mut dyn FnMut(JobPhase),
     ) -> Result<(), String> {
+        install_package_mode_via(root, PackageInstall { kind, file, installation, reinstall: false }, batch, stop, phase)
+    }
+
+    fn install_package_mode_via(
+        root: &Root<'_>,
+        req: PackageInstall<'_>,
+        batch: Option<crate::queue::Gather>,
+        stop: &Stop,
+        phase: &mut dyn FnMut(JobPhase),
+    ) -> Result<(), String> {
+        let PackageInstall { kind, file, installation, reinstall } = req;
         let f = file.as_os_str();
-        if let Some(command) = install_command(kind) {
+        let effective_reinstall = if kind == PackageKind::Rpm && reinstall && system_tool("dnf").is_some() {
+            match rpm_file_matches_installed(file) {
+                Ok(matches) => matches,
+                Err(error) => {
+                    if let Some(gather) = batch {
+                        gather.leave();
+                    }
+                    return Err(format!("Couldn't check the RPM for reinstall: {error}"));
+                }
+            }
+        } else {
+            reinstall
+        };
+        if let Some(command) = install_command(kind, effective_reinstall) {
+            if command.starts_with(&["dnf", "reinstall"]) {
+                return as_root_alone(root, command, f, batch, stop, phase, JobPhase::Installing);
+            }
             return as_root(root, command, f, batch, stop, phase, JobPhase::Installing);
         }
         // This kind runs without the batch's shared prompt (Flatpak asks for itself, or not at
@@ -1842,10 +2016,58 @@ pub(crate) mod linux {
     /// sandbox instead of on the host. `bin` and `share` are swapped in one at a time, so an
     /// update leaves the app's own `home/` beside them untouched.
     pub fn install_tree(app: &CraftApp, file: &Path, paths: &Paths) -> Result<PathBuf, String> {
-        let staged = paths.cache.join(format!("{}.new", app.id));
-        let result = unpack_tree(app, file, &staged, paths);
-        let _ = std::fs::remove_dir_all(&staged);
+        let apps = paths.apps();
+        std::fs::create_dir_all(&apps).map_err(|e| format!("couldn't create {} ({e})", apps.display()))?;
+        let prefix = format!(".{}.new-", app.id);
+        cleanup_stale_staging_dirs(&apps, &prefix);
+        // Stage beside the target tree on the same filesystem so `swap_into_place` never fails
+        // with EXDEV when XDG_CACHE_HOME and XDG_DATA_HOME are on different mounts.
+        let staged = tempfile::Builder::new()
+            .prefix(&prefix)
+            .tempdir_in(&apps)
+            .map_err(|e| format!("couldn't create staging folder in {} ({e})", apps.display()))?;
+        let result = unpack_tree(app, file, staged.path(), paths);
+        let staged_path = staged.keep();
+        if let Err(e) = remove_staging_dir(&staged_path) {
+            log::warn!("couldn't remove staging folder {} ({e})", staged_path.display());
+        }
         result
+    }
+
+    fn cleanup_stale_staging_dirs(apps: &Path, prefix: &str) {
+        let Ok(entries) = std::fs::read_dir(apps) else { return };
+        for entry in entries.flatten() {
+            if !entry.file_name().to_string_lossy().starts_with(prefix) {
+                continue;
+            }
+            let path = entry.path();
+            if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_dir()) {
+                let _ = remove_staging_dir(&path);
+            }
+        }
+    }
+
+    /// Removes a staging directory, restoring owner `rwx` permissions on non-symlink
+    /// subdirectories if an archive left restrictive modes (such as `000`) that block deletion.
+    fn remove_staging_dir(dir: &Path) -> std::io::Result<()> {
+        if std::fs::remove_dir_all(dir).is_ok() {
+            return Ok(());
+        }
+        make_dirs_removable(dir);
+        std::fs::remove_dir_all(dir)
+    }
+
+    fn make_dirs_removable(dir: &Path) {
+        let Ok(meta) = std::fs::symlink_metadata(dir) else { return };
+        if !meta.file_type().is_dir() {
+            return;
+        }
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                make_dirs_removable(&entry.path());
+            }
+        }
     }
 
     fn unpack_tree(app: &CraftApp, file: &Path, staged: &Path, paths: &Paths) -> Result<PathBuf, String> {
@@ -1988,7 +2210,7 @@ pub(crate) mod linux {
             Ok(old) => {
                 crate::desktop_entry::is_ours(&old)
                     || crate::desktop_entry::exec_program(&old)
-                        .is_some_and(|p| Path::new(&p) == appimage || replaced.iter().any(|r| r == Path::new(&p)))
+                        .is_some_and(|p| same_program_path(Path::new(&p), appimage) || replaced.iter().any(|r| same_program_path(r, Path::new(&p))))
             }
             Err(_) => !desktop.exists(),
         };
@@ -2003,6 +2225,28 @@ pub(crate) mod linux {
         written
     }
 
+    /// Whether `a` and `b` name the same AppImage file, resolving OS-owned symlinked ancestors
+    /// such as Fedora Atomic's `/home -> /var/home` even after the file itself has been removed.
+    pub(super) fn same_program_path(a: &Path, b: &Path) -> bool {
+        if a == b {
+            return true;
+        }
+        // A relative `Exec=` (e.g. `Exec=wordcraft.AppImage`) resolves via `PATH`, not this
+        // process's working directory; only canonicalize absolute paths.
+        if !a.is_absolute() || !b.is_absolute() {
+            return false;
+        }
+        if let (Ok(ca), Ok(cb)) = (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+            return ca == cb;
+        }
+        match (a.parent(), a.file_name(), b.parent(), b.file_name()) {
+            (Some(pa), Some(fa), Some(pb), Some(fb)) if fa == fb => {
+                matches!((std::fs::canonicalize(pa), std::fs::canonicalize(pb)), (Ok(ca), Ok(cb)) if ca == cb)
+            }
+            _ => false,
+        }
+    }
+
     /// Whether the app's menu entry runs `program`. After [`integrate`], an entry that still
     /// runs the copy it was to replace was not written. No entry, or one that runs something
     /// else, is `Ok(false)`; an entry that is there and cannot be read is an error, because
@@ -2015,7 +2259,7 @@ pub(crate) mod linux {
     pub(crate) fn entry_runs_in(data: &Path, app: &CraftApp, program: &Path) -> std::io::Result<bool> {
         let _entry = crate::desktop_entry::writing();
         match std::fs::read_to_string(desktop_path(data, app)) {
-            Ok(text) => Ok(crate::desktop_entry::exec_program(&text).is_some_and(|runs| Path::new(&runs) == program)),
+            Ok(text) => Ok(crate::desktop_entry::exec_program(&text).is_some_and(|runs| same_program_path(Path::new(&runs), program))),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
             Err(e) => Err(e),
         }
@@ -2036,7 +2280,7 @@ pub(crate) mod linux {
         let entry = crate::desktop_entry::writing();
         if let Ok(text) = std::fs::read_to_string(&desktop) {
             let program = crate::desktop_entry::exec_program(&text).map(PathBuf::from);
-            let runs_removed = program.as_deref() == Some(appimage);
+            let runs_removed = program.as_deref().is_some_and(|p| same_program_path(p, appimage));
             let ours_and_dangling = crate::desktop_entry::is_ours(&text) && program.is_none_or(|p| !p.exists());
             if runs_removed || ours_and_dangling {
                 let _ = std::fs::remove_file(&desktop);
@@ -2271,13 +2515,11 @@ pub mod macos {
 
     /// Moves an app to the user's Trash (so it can be put back).
     pub fn move_to_trash(path: &Path) -> Result<(), String> {
-        let trash = dirs::home_dir().ok_or("no home folder")?.join(".Trash");
-        let name = path.file_name().ok_or("not an app")?;
-        let mut dest = trash.join(name);
-        if dest.exists() {
-            dest = trash.join(format!("{} {}", name.to_string_lossy(), crate::now()));
-        }
-        std::fs::rename(path, &dest).map_err(|e| format!("couldn't move {} to Trash ({e}). Remove it in Finder instead.", path.display()))
+        use objc2_foundation::{NSFileManager, NSURL};
+        let url = NSURL::from_directory_path(path).ok_or_else(|| format!("invalid app path: {}", path.display()))?;
+        NSFileManager::defaultManager()
+            .trashItemAtURL_resultingItemURL_error(&url, None)
+            .map_err(|error| format!("couldn't move {} to Trash ({error}). Remove it in Finder instead.", path.display()))
     }
 }
 
@@ -2443,10 +2685,61 @@ mod tree {
 }
 
 #[cfg(target_os = "freebsd")]
-mod freebsd {
+pub(crate) mod freebsd {
     use std::ffi::OsStr;
 
     use super::{CraftApp, Path, PathBuf, Paths, pkexec, process, root_record, run_as_root, tree};
+
+    pub(crate) const PKG: &str = "/usr/local/sbin/pkg";
+
+    // pkg can execute install scripts as root. Read the download as the desktop user and
+    // verify the copy in a root-owned temporary directory before handing it to pkg.
+    const INSTALL_PACKAGE: &str = r#"set -eu
+dir=$(/usr/bin/mktemp -d /var/tmp/artcraft-pkg.XXXXXXXX)
+trap '/bin/rm -rf "$dir"' EXIT
+file="$dir/app.pkg"
+/bin/cat > "$file"
+[ "$(/sbin/sha256 -q "$file")" = "$1" ] || { echo 'Package checksum mismatch' >&2; exit 1; }
+pkg="$4"
+identity="$2 local/$2 $3"
+[ "$("$pkg" query -F "$file" '%n %o %v')" = "$identity" ] || { echo 'Unexpected package identity' >&2; exit 1; }
+"$pkg" install -fy "$file"
+[ "$("$pkg" query '%n %o %v' "$2")" = "$identity" ]
+shift 4
+if [ "$#" -gt 0 ]; then
+    "$pkg" query -a '%Fp' > "$dir/owned"
+    for old do
+        if /usr/bin/grep -Fqx -e "$old" "$dir/owned"; then continue; else status=$?; fi
+        [ "$status" -eq 1 ] || exit "$status"
+        [ -e "$old" ] || [ -L "$old" ] || continue
+        parent=${old%/*}
+        [ "$(/bin/realpath "$parent")" = "$parent" ] || exit 1
+        /bin/rm -f -- "$old"
+    done
+fi
+"#;
+
+    pub fn install_package(app: &CraftApp, file: &Path, sha256: &str, version: &str, previous: Option<&super::Record>) -> Result<(), String> {
+        let input = std::fs::File::open(file).map_err(|e| e.to_string())?;
+        let old_tree = previous.filter(|r| r.kind == super::PackageKind::TarGz);
+        let prefix = Path::new(ROOT_PREFIX);
+        let old_paths = if old_tree.is_some_and(|r| r.needs_root) {
+            root_record::migration_paths(prefix, app.id, 0, || crate::detect::freebsd::release_package(app).is_some())?
+        } else {
+            Vec::new()
+        };
+        let mut args = ["/bin/sh", "-c", INSTALL_PACKAGE, "sh", sha256, app.id, version, PKG].map(OsStr::new).to_vec();
+        args.extend(old_paths.iter().map(|p| p.as_os_str()));
+        super::run_as_root_with_input(&args, input.into())?;
+        if let Some(old) = old_tree.filter(|r| !r.needs_root) {
+            remove_files(app.id, &old.files, false)?;
+        }
+        Ok(())
+    }
+
+    pub fn remove_package(app: &CraftApp) -> Result<(), String> {
+        run_as_root(&[PKG, "delete", "-y", app.id].map(OsStr::new))
+    }
 
     /// Where system-wide tree installs go.
     const ROOT_PREFIX: &str = "/usr/local";
@@ -2553,7 +2846,7 @@ mod freebsd {
 }
 
 /// What a Windows Installer exit code means for the job that ran it.
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 fn explain(code: Option<i32>) -> Result<(), String> {
     match code {
         Some(0 | 3010 | 1641) => Ok(()),
@@ -2569,6 +2862,35 @@ fn explain(code: Option<i32>) -> Result<(), String> {
 #[cfg(any(windows, test))]
 mod msi_downgrade;
 
+/// All-users Windows Installer work run by the launcher's installer helper, under one prompt.
+#[cfg(any(windows, test))]
+pub mod elevated;
+
+/// Which packages the elevated helper may install: signed through the pinned root, and the app it replaces.
+#[cfg(any(windows, test))]
+pub mod identity;
+
+/// A downloaded package held unchanged from its last check until `msiexec` is done with it.
+#[cfg(any(windows, test))]
+mod held;
+
+/// Package revocation: online before the prompt, cache-only in the elevated helper.
+#[cfg(any(windows, test))]
+pub mod revocation;
+
+/// Which program the launcher may elevate as its helper: our helper, of this build.
+#[cfg(any(windows, test))]
+mod helper_build;
+
+/// `path` as text that can sit inside quotes on a Windows command line.
+#[cfg(any(windows, test))]
+fn windows_text(path: &Path) -> Result<&str, String> {
+    let text = path.to_str().ok_or("unusual characters in a path")?;
+    if text.chars().any(|c| c == '"' || c.is_control()) {
+        return Err(format!("couldn't use {text}: the path contains invalid characters"));
+    }
+    Ok(text)
+}
 /// Moving a per-user Windows Installer copy to another folder.
 #[cfg(any(windows, test))]
 pub(crate) mod msi_move;
@@ -2577,7 +2899,7 @@ pub(crate) mod msi_move;
 #[cfg(any(target_os = "freebsd", all(unix, test)))]
 mod root_record;
 
-/// Helpers for Windows Installer PowerShell scripts running under elevation.
+/// File checks and arguments for batch installations.
 #[cfg(any(windows, test))]
 mod msi_batch;
 /// One permission prompt for a batch of per-machine packages: the launcher's own exe, elevated
@@ -2600,7 +2922,8 @@ const LOG_AFTER_A_FAILURE: &str = "/l*v+";
 #[cfg_attr(not(windows), allow(dead_code))]
 fn msi_command_logging(program: &Path, msi: &Path, log: &str) -> Result<std::process::Command, String> {
     let msi = msi_path(msi)?;
-    let mut command = process::command(program);
+    // Not `process::command`: `msiexec` shows its own window, and nothing here hides one.
+    let mut command = std::process::Command::new(program);
     // A verbose log beside the package: Windows Installer's own errors (1603 above all) say
     // nothing without it.
     command.arg("/i").arg(&msi).args(["/passive", "/norestart", log]).arg(msi_log(&msi));
@@ -2630,12 +2953,15 @@ pub mod windows {
     use artcraft_launcher_core::protocol::CANCELLED;
 
     use super::{
-        CraftApp, INSTALLER, JobPhase, MsiScope, Path, PathBuf, Stop, cancelled, explain, msi_batch, msi_command, msi_downgrade, msi_folder_argument,
-        msi_log, msi_move, msi_scope_arguments, msi_session, process, turn,
+        CraftApp, INSTALLER, JobPhase, MsiScope, Path, PathBuf, Stop, cancelled, elevated, explain, held, msi_command, msi_downgrade,
+        msi_folder_argument, msi_log, msi_move, msi_path, msi_scope_arguments, msi_session, process, turn,
     };
 
+    /// `msiexec` in the system folder, asked of Windows. Never from `SystemRoot`: the elevated
+    /// helper runs this, and an elevated program's environment takes the person's own variables,
+    /// which any program of theirs can set.
     pub(super) fn msiexec() -> PathBuf {
-        std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from).join(r"System32\msiexec.exe")
+        winsafe::GetSystemDirectory().map_or_else(|_| PathBuf::from(r"C:\Windows\System32"), PathBuf::from).join("msiexec.exe")
     }
 
     /// Runs an MSI with a progress window and no restart. Windows asks for permission itself.
@@ -2660,7 +2986,14 @@ pub mod windows {
             // once, so the per-machine members don't wait for it.
             gather.leave();
         }
-        in_turn(stop, phase, JobPhase::Installing, || run_direct(package.file, destination, scope))
+        in_turn(stop, phase, JobPhase::Installing, || checked_install(app, &package, destination, scope))
+    }
+
+    fn checked_install(app: &CraftApp, package: &Package<'_>, destination: Option<&Path>, scope: Option<MsiScope>) -> Result<(), String> {
+        let resolved = msi_path(package.file)?;
+        let _held = held::hold(&resolved, package.sha256)?;
+        held::check_publisher(app, &resolved, scope == Some(MsiScope::PerMachine))?;
+        run_direct(&resolved, destination, scope)
     }
 
     /// One app's install, as the batch session runs it.
@@ -2683,7 +3016,7 @@ pub mod windows {
             Err(e) => {
                 log::warn!("{}: {e}; installing it by itself", app.name);
                 gather.leave();
-                return in_turn(stop, phase, JobPhase::Installing, || run_direct(package.file, destination, scope));
+                return in_turn(stop, phase, JobPhase::Installing, || checked_install(app, &package, destination, scope));
             }
         };
         let outcome = INSTALLER.batched_when(
@@ -2696,14 +3029,14 @@ pub mod windows {
         );
         if outcome.as_ref().err().is_some_and(|e| e == msi_session::NO_SESSION) {
             log::warn!("{}: the batch session could not start; installing it by itself", app.name);
-            return in_turn(stop, phase, JobPhase::Installing, || run_direct(package.file, destination, scope));
+            return in_turn(stop, phase, JobPhase::Installing, || checked_install(app, &package, destination, scope));
         }
         outcome
     }
 
     /// Runs one MSI by itself: `msiexec` asks for permission itself, and the prompt names the package's
     /// publisher.
-    fn run_direct(msi: &Path, destination: Option<&Path>, scope: Option<MsiScope>) -> Result<(), String> {
+    pub(super) fn run_direct(msi: &Path, destination: Option<&Path>, scope: Option<MsiScope>) -> Result<(), String> {
         run_logging(msi, destination, scope, "/l*v")
     }
 
@@ -2747,64 +3080,110 @@ pub mod windows {
         pub version: &'a str,
     }
 
+    /// What a downgrade puts back if the chosen version doesn't go in.
+    pub(super) enum Restore<'a> {
+        /// The installed version's package (or the pre-release the person agreed to).
+        Package(Package<'a>),
+        /// Nothing: the `installed` version isn't published any more, and the person agreed to go
+        /// back without a way back.
+        Nothing { installed: &'a str },
+    }
+
+    impl Restore<'_> {
+        /// The version the messages name as the one installed before.
+        fn version(&self) -> &str {
+            match self {
+                Self::Package(package) => package.version,
+                Self::Nothing { installed } => installed,
+            }
+        }
+
+        fn package(&self) -> Option<&Package<'_>> {
+            match self {
+                Self::Package(package) => Some(package),
+                Self::Nothing { .. } => None,
+            }
+        }
+    }
+
     /// Goes back to `chosen` from a newer installed copy, which the app packages won't install
     /// over: removes it, installs `chosen` in the same folder and context, and puts `previous`
-    /// back if that does not finish (see [`msi_downgrade`]). An all-users copy does all three
-    /// under one permission prompt, or not at all; a per-user copy needs none, and runs them one
-    /// by one in a single turn of the installer queue.
+    /// back if that does not finish and there is a package for it (see [`msi_downgrade`]). An
+    /// all-users copy does all three under one permission prompt, or not at all; a per-user copy
+    /// needs none, and runs them one by one in a single turn of the installer queue.
     pub(super) fn downgrade_msi(
         app: &CraftApp,
         chosen: Package<'_>,
-        previous: Package<'_>,
+        previous: Restore<'_>,
         destination: Option<&Path>,
         scope: Option<MsiScope>,
         stop: &Stop,
         phase: &mut dyn FnMut(JobPhase),
     ) -> Result<(), super::Failure> {
-        // The registrations the downgrade works on, listed once: that same listing is what the
-        // removal step removes, so a registration that appears afterwards is never removed behind
-        // the listing's back.
-        let installs = crate::detect::windows::msi_installs(app);
-        let previous_numbers = super::version::parse(previous.version);
-        if scope == Some(MsiScope::PerMachine) {
-            let mut elevated = None;
-            let started = in_turn(stop, phase, JobPhase::Installing, || {
-                elevated = downgrade_elevated(app, &chosen, &previous, destination, scope, &installs)?;
-                Ok(())
-            });
-            if let Err(error) = started {
-                return Err(super::Failure { error, put_back: None });
+        // Resolved once, before anything is checked or held, as in [`run_msi`].
+        let resolve = |path: &Path| msi_path(path).map_err(|error| super::Failure { error, put_back: None });
+        let chosen_file = resolve(chosen.file)?;
+        let previous_file = previous.package().map(|previous| resolve(previous.file)).transpose()?;
+        let chosen = Package { file: &chosen_file, ..chosen };
+        let previous_package = previous.package().zip(previous_file.as_deref()).map(|(previous, file)| Package {
+            file,
+            sha256: previous.sha256,
+            version: previous.version,
+        });
+        let previous_numbers = super::version::parse(previous.version());
+        let selected_scope = scope.unwrap_or(MsiScope::PerUser);
+        let installs = removable(crate::detect::windows::msi_installs(app), Some(selected_scope));
+        let outcome = INSTALLER.alone(&cancelled(stop), &mut turn(phase, JobPhase::Installing), || -> Result<(), msi_downgrade::Failed> {
+            if selected_scope == MsiScope::PerMachine {
+                // Asked before the prompt, so nobody gives permission for a downgrade that can't start.
+                if installs.is_empty() {
+                    return Err(format!("{} isn't registered with the Windows Installer", app.name).into());
+                }
+                if let Some(refused) = elevated::refusal(app) {
+                    return Err(refused.into());
+                }
+                // The helper refuses this too; asking first spares a prompt for nothing.
+                if destination.is_none() {
+                    return Err(elevated::no_folder(app.name).into());
+                }
+                // The helper checks these again itself; this only spares a prompt for packages it would refuse.
+                held::check_publisher(app, chosen.file, true)?;
+                if let Some(previous) = &previous_package {
+                    held::check_publisher(app, previous.file, true)?;
+                }
+                let package =
+                    |p: &Package<'_>| elevated::Package { file: p.file.to_path_buf(), sha256: p.sha256.to_string(), version: p.version.to_string() };
+                let job = elevated::Job {
+                    app: app.id.to_string(),
+                    chosen: package(&chosen),
+                    previous: match &previous_package {
+                        Some(previous) => elevated::Previous::Package(package(previous)),
+                        None => elevated::Previous::Withdrawn { version: previous.version().to_string() },
+                    },
+                    folder: destination.map(Path::to_path_buf),
+                };
+                // One prompt for all three steps: separate prompts are no route, since refusing a
+                // later one would leave no app at all.
+                return elevated::run(&job, app.name);
             }
-            // Separate prompts are no fallback: refusing a later one would leave no app at all.
-            return match elevated {
-                Some(ended) => msi_downgrade::report(ended, app.name, chosen.version, previous.version)
-                    .map_err(|failed| reported(app, failed, previous_numbers.as_ref())),
-                None => Err(super::Failure { error: msi_downgrade::no_session(app.name, chosen.version), put_back: None }),
-            };
-        }
-        // One turn for all three steps: once the copy is removed, nothing waiting in the queue
-        // (another install, or a cancel while waiting) can stop the put-back. The queue's turn
-        // carries a message out, so what the installer reported is kept beside it.
-        let mut failed = None;
-        let started = in_turn(stop, phase, JobPhase::Installing, || {
+            // One turn for all three steps: once the copy is removed, nothing waiting in the queue
+            let _held = (
+                held::hold(chosen.file, chosen.sha256)?,
+                previous_package.as_ref().map(|previous| held::hold(previous.file, previous.sha256)).transpose()?,
+            );
+            let mut reinstall = previous_package.as_ref().map(|previous| move || run_direct(previous.file, destination, scope));
             msi_downgrade::run(msi_downgrade::Steps {
                 app: app.name,
                 chosen: chosen.version,
-                previous: previous.version,
+                previous: previous.version(),
                 remove: &mut || remove_listed(app, &installs),
                 install_chosen: &mut || run_direct(chosen.file, destination, scope),
-                reinstall_previous: &mut || run_direct(previous.file, destination, scope),
-            })
-            .map_err(|stopped| {
-                let message = stopped.error.clone();
-                failed = Some(stopped);
-                message
+                reinstall_previous: reinstall.as_mut().map(|r| r as &mut dyn FnMut() -> Result<(), String>),
             })
         });
-        if let Some(failed) = failed {
-            return Err(reported(app, failed, previous_numbers.as_ref()));
-        }
-        started.map_err(|error| super::Failure { error, put_back: None })
+        outcome
+            .unwrap_or_else(|| Err(CANCELLED.to_string().into()))
+            .map_err(|failed| reported(app, failed, previous_numbers.as_ref(), selected_scope))
     }
 
     /// What a failed downgrade reports: its message, and — only when the installer says it removed
@@ -2814,53 +3193,14 @@ pub mod windows {
     /// `previous`'s numbers, even when Windows Installer reused a code the machine already had (the
     /// same package installs under the same code); several such registrations or none record
     /// nothing, and so does a put-back after a removal that stopped partway.
-    fn reported(app: &CraftApp, failed: msi_downgrade::Failed, previous: Option<&super::version::Version>) -> super::Failure {
+    fn reported(app: &CraftApp, failed: msi_downgrade::Failed, previous: Option<&super::version::Version>, scope: MsiScope) -> super::Failure {
         let mut put_back = None;
         if failed.put_back == msi_downgrade::PutBack::AfterRemoval {
-            let after: Vec<_> = crate::detect::windows::msi_installs(app).into_iter().map(|m| (m.product_code, m.version)).collect();
+            let after: Vec<_> =
+                crate::detect::windows::msi_installs(app).into_iter().filter(|m| m.scope == scope).map(|m| (m.product_code, m.version)).collect();
             put_back = msi_downgrade::put_back_registration(failed.put_back, &after, previous).map(|product_code| super::PutBack { product_code });
         }
         super::Failure { error: failed.error, put_back }
-    }
-
-    /// The one-prompt route: both packages held unchanged and checked again, then one elevated
-    /// session removes, installs and if needed puts back. `installs` is the downgrade's one listing,
-    /// which is what the session removes. `None` when that session can't start.
-    fn downgrade_elevated(
-        app: &CraftApp,
-        chosen: &Package<'_>,
-        previous: &Package<'_>,
-        destination: Option<&Path>,
-        scope: Option<MsiScope>,
-        installs: &[crate::detect::windows::MsiInstall],
-    ) -> Result<Option<msi_downgrade::Ended>, String> {
-        let _held = (msi_batch::hold(chosen.file, chosen.sha256)?, msi_batch::hold(previous.file, previous.sha256)?);
-        if installs.is_empty() {
-            return Err(format!("{} isn't registered with the Windows Installer", app.name));
-        }
-        let removals = msi_downgrade::elevated_removals(app.name, installs.iter().map(|m| (m.product_code.as_str(), m.scope)))?;
-        let script = msi_downgrade::script(
-            msi_batch::text(&msiexec())?,
-            &removals,
-            &msi_batch::line(chosen.file, destination, scope)?,
-            &msi_batch::line(previous.file, destination, scope)?,
-        );
-        let root =
-            std::env::var_os("SystemRoot").map(PathBuf::from).filter(|root| root.is_absolute()).ok_or("SystemRoot is not set to an absolute path")?;
-        let powershell = root.join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
-        let mut command = process::command(&powershell);
-        command
-            .args(["-NoProfile", "-NonInteractive", "-Command"])
-            .arg(msi_batch::outer_script(msi_batch::text(&powershell)?, &msi_batch::encoded(&script)));
-        log::info!("{}: going back to {} under one permission prompt", app.name, chosen.version);
-        let ended = match command.status() {
-            Ok(status) => msi_downgrade::ended(status.code()),
-            Err(e) => {
-                log::warn!("couldn't start PowerShell ({e})");
-                msi_downgrade::Ended::LaunchFailed
-            }
-        };
-        Ok((ended != msi_downgrade::Ended::LaunchFailed).then_some(ended))
     }
 
     /// Moves the per-user copy `install` of `app` from the folder `from` into the new folder `to`:
@@ -2930,26 +3270,27 @@ pub mod windows {
     }
 
     pub fn uninstall_msi(app: &CraftApp, stop: &Stop, phase: &mut dyn FnMut(JobPhase)) -> Result<(), String> {
-        in_turn(stop, phase, JobPhase::Removing, || remove_registrations(app).map_err(|removal| removal.error))
+        in_turn(stop, phase, JobPhase::Removing, || remove_listed(app, &crate::detect::windows::msi_installs(app)).map_err(|removal| removal.error))
     }
 
-    /// Removes every Windows Installer registration of `app` in turn, within the caller's queue
-    /// turn: an uninstall, where no put-back follows that a later listing could misjudge.
-    fn remove_registrations(app: &CraftApp) -> Result<(), msi_downgrade::Removal> {
-        let installs = crate::detect::windows::msi_installs(app);
-        remove_listed(app, &installs)
+    /// The registrations to remove: all of them, or only those in the `only` context. The elevated
+    /// helper passes the machine's: a per-user uninstall record lives in HKCU, which any program of
+    /// the person's can write, so its product code could name any product on the machine.
+    pub(super) fn removable(installs: Vec<crate::detect::windows::MsiInstall>, only: Option<MsiScope>) -> Vec<crate::detect::windows::MsiInstall> {
+        installs.into_iter().filter(|m| only.is_none_or(|scope| m.scope == scope)).collect()
     }
 
     /// Removes exactly the registrations in `installs`, in turn, within the caller's queue turn. A
     /// downgrade passes the one listing it works from, so what the step removes is exactly what was
     /// listed — never a registration that appeared afterwards. A failure says whether an earlier
     /// registration was already removed, so a downgrade knows the app is partly gone.
-    fn remove_listed(app: &CraftApp, installs: &[crate::detect::windows::MsiInstall]) -> Result<(), msi_downgrade::Removal> {
+    pub(super) fn remove_listed(app: &CraftApp, installs: &[crate::detect::windows::MsiInstall]) -> Result<(), msi_downgrade::Removal> {
         if installs.is_empty() {
             return Err(msi_downgrade::Removal { error: format!("{} isn't registered with the Windows Installer", app.name), partly: false });
         }
         for (removed, m) in installs.iter().enumerate() {
-            let status = process::command(msiexec())
+            // `msiexec` shows its own window; nothing here hides one.
+            let status = std::process::Command::new(msiexec())
                 .args(["/x", &m.product_code, "/passive", "/norestart"])
                 .status()
                 .map_err(|e| format!("couldn't start the Windows Installer ({e})"))
@@ -3037,6 +3378,29 @@ fn complete_nightly_install(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The elevated helper removes only the machine's registrations: a per-user record (HKCU) can
+    /// carry any product code, and must never reach an elevated `msiexec /x`.
+    #[cfg(windows)]
+    #[test]
+    fn the_elevated_removal_never_takes_a_per_user_record() {
+        let install =
+            |code: &str, scope| crate::detect::windows::MsiInstall { product_code: code.into(), version: None, exe: None, scope, confirmed: true };
+        let all = || vec![install("{machine}", MsiScope::PerMachine), install("{planted}", MsiScope::PerUser)];
+        let codes = |list: Vec<crate::detect::windows::MsiInstall>| list.into_iter().map(|m| m.product_code).collect::<Vec<_>>();
+        assert_eq!(codes(windows::removable(all(), Some(MsiScope::PerMachine))), ["{machine}"]);
+        assert_eq!(codes(windows::removable(all(), Some(MsiScope::PerUser))), ["{planted}"]);
+        assert_eq!(codes(windows::removable(all(), None)), ["{machine}", "{planted}"]);
+    }
+
+    /// The elevated helper's `msiexec` is the real one in the system folder Windows names.
+    #[cfg(windows)]
+    #[test]
+    fn msiexec_is_the_one_in_the_system_folder() {
+        let system = PathBuf::from(winsafe::GetSystemDirectory().unwrap());
+        assert_eq!(windows::msiexec(), system.join("msiexec.exe"));
+        assert!(windows::msiexec().is_file());
+    }
 
     /// A bare app name is never a launchable location, even when the working folder holds a
     /// folder of that name (an app folder beside the launcher in a custom install folder).
@@ -3927,7 +4291,10 @@ mod tests {
         assert_eq!(bin, root.join("bin").join("wordcraft"));
         assert!(bin.is_file(), "the app's binary wasn't unpacked");
         assert!(root.join("share/applications/ai.storyteller.wordcraft.desktop").is_file(), "share/ wasn't unpacked");
-        assert!(!paths.cache.join("wordcraft.new").exists(), "the staging folder was left behind");
+        assert!(
+            !std::fs::read_dir(paths.apps()).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(".wordcraft.new-")),
+            "the staging folder was left behind"
+        );
 
         // The app's own home sits beside the tree, and an update keeps it.
         let home = paths.app_home(app.id);
@@ -3941,6 +4308,71 @@ mod tests {
         assert!(!bin.exists() && !root.join("share").exists());
         assert!(home.join(".config/wordcraft/settings.toml").is_file(), "the app's settings were removed with it");
         assert!(linux::remove_tree(app, &paths).is_err(), "a second removal says there is nothing there");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_tarball_install_stages_inside_apps_dir_rather_than_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut paths = Paths::under(dir.path());
+        // Block `paths.cache` with a regular file: staging in cache would fail, proving staging
+        // happens on the destination filesystem under `paths.apps()`.
+        let blocked_cache = dir.path().join("blocked-cache");
+        std::fs::write(&blocked_cache, b"not a directory").unwrap();
+        paths.cache = blocked_cache;
+
+        let app = CraftApp::by_id("wordcraft").unwrap();
+        let file = dir.path().join("wordcraft-0.3.0-linux-x86_64.tar.gz");
+        tarball(&file, &["wordcraft-0.3.0-linux-x86_64/bin/wordcraft"]);
+
+        let bin = linux::install_tree(app, &file, &paths).unwrap();
+        assert!(bin.is_file());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_tarball_install_cleans_up_restrictive_and_stale_staging_dirs() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::under(dir.path());
+        let app = CraftApp::by_id("wordcraft").unwrap();
+
+        // Simulate a crashed prior install leaving behind a restrictive staging folder.
+        let stale = paths.apps().join(".wordcraft.new-crashed");
+        let stale_locked = stale.join("locked");
+        std::fs::create_dir_all(&stale_locked).unwrap();
+        std::fs::write(stale_locked.join("leftover"), b"x").unwrap();
+        std::fs::set_permissions(&stale_locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+        // Build a tarball with an unused mode-000 directory alongside bin/wordcraft.
+        let file = dir.path().join("wordcraft-0.3.0-linux-x86_64.tar.gz");
+        let gz = flate2::write::GzEncoder::new(std::fs::File::create(&file).unwrap(), flate2::Compression::fast());
+        let mut tar = tar::Builder::new(gz);
+        let mut bin_hdr = tar::Header::new_gnu();
+        bin_hdr.set_size(4);
+        bin_hdr.set_mode(0o755);
+        bin_hdr.set_cksum();
+        tar.append_data(&mut bin_hdr, "wordcraft-0.3.0-linux-x86_64/bin/wordcraft", &b"bin\n"[..]).unwrap();
+        let mut file_hdr = tar::Header::new_gnu();
+        file_hdr.set_size(2);
+        file_hdr.set_mode(0o644);
+        file_hdr.set_cksum();
+        tar.append_data(&mut file_hdr, "wordcraft-0.3.0-linux-x86_64/unused/item", &b"ok"[..]).unwrap();
+        let mut dir_hdr = tar::Header::new_gnu();
+        dir_hdr.set_entry_type(tar::EntryType::Directory);
+        dir_hdr.set_size(0);
+        dir_hdr.set_mode(0o000);
+        dir_hdr.set_cksum();
+        tar.append_data(&mut dir_hdr, "wordcraft-0.3.0-linux-x86_64/unused", std::io::empty()).unwrap();
+        tar.into_inner().unwrap().finish().unwrap();
+
+        let bin = linux::install_tree(app, &file, &paths).unwrap();
+        assert!(bin.is_file());
+        assert!(
+            !std::fs::read_dir(paths.apps()).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(".wordcraft.new-")),
+            "no staging folders should remain after install"
+        );
     }
 
     #[cfg(target_os = "linux")]
@@ -4054,10 +4486,17 @@ mod tests {
     fn several_debs_fit_one_apt_call_and_share_its_result() {
         // The files are appended to this, so it must end where apt expects packages.
         assert_eq!(
-            linux::install_command(PackageKind::Deb),
-            Some(&["apt-get", "-o", "DPkg::Lock::Timeout=60", "install", "-y", "--allow-downgrades"][..])
+            linux::install_command(PackageKind::Deb, false),
+            Some(&["apt-get", "-o", "DPkg::Lock::Timeout=60", "install", "-y", "--allow-downgrades", "--reinstall"][..])
         );
-        assert_eq!(linux::install_command(PackageKind::Flatpak), None);
+        assert_eq!(linux::install_command(PackageKind::Flatpak, false), None);
+        assert_eq!(linux::install_command_with(PackageKind::Rpm, false, |t| t == "dnf"), Some(&["dnf", "install", "-y"][..]));
+        assert_eq!(linux::install_command_with(PackageKind::Rpm, true, |t| t == "dnf"), Some(&["dnf", "reinstall", "-y"][..]));
+        assert_eq!(
+            linux::install_command_with(PackageKind::Rpm, true, |t| t == "zypper"),
+            Some(&["zypper", "--non-interactive", "install", "--allow-unsigned-rpm", "--force"][..])
+        );
+        assert_eq!(linux::install_command_with(PackageKind::Rpm, true, |_| false), Some(&["rpm", "-U", "--replacepkgs"][..]));
         let failed = || Err("the system installer stopped with error 100".to_string());
         assert_eq!(linux::shared_outcome(Ok(()), 3), Ok(()));
         assert_eq!(linux::shared_outcome(failed(), 1), failed());
@@ -4118,8 +4557,8 @@ mod tests {
     fn two_debs_reach_root_as_one_apt_call() {
         let (ran, results) = two_debs_through_pkexec(0);
         assert_eq!(ran.len(), 1, "{ran:?}");
-        let (command, files) = ran[0].split_at(6);
-        assert_eq!(command, ["apt-get", "-o", "DPkg::Lock::Timeout=60", "install", "-y", "--allow-downgrades"]);
+        let (command, files) = ran[0].split_at(7);
+        assert_eq!(command, ["apt-get", "-o", "DPkg::Lock::Timeout=60", "install", "-y", "--allow-downgrades", "--reinstall"]);
         let mut files = files.to_vec();
         files.sort();
         assert_eq!(files, ["/downloads/a.deb", "/downloads/b.deb"]);
@@ -4176,10 +4615,94 @@ mod tests {
         });
         let calls = ran.into_inner().unwrap();
         assert_eq!(calls.len(), 1, "one call for the whole batch: {calls:?}");
-        let mut files = calls[0].split_at(6).1.to_vec();
+        let (command, files) = calls[0].split_at(7);
+        assert_eq!(command, ["apt-get", "-o", "DPkg::Lock::Timeout=60", "install", "-y", "--allow-downgrades", "--reinstall"]);
+        let mut files = files.to_vec();
         files.sort();
         assert_eq!(files, ["/downloads/a.deb", "/downloads/b.deb"]);
         assert_eq!(results, vec![Ok(()), Ok(())]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn rpm_identity_requires_exact_epoch_version_release_and_arch_for_reinstall() {
+        let installed = "photocraft\t(none)\t1.0.0\t1.fc43\tx86_64\n";
+        assert!(linux::rpm_identity_matches("photocraft\t(none)\t1.0.0\t1.fc43\tx86_64\n", installed));
+        // A newer RPM release (`1.0.0-2` over `1.0.0-1`) must not select `dnf reinstall`.
+        assert!(!linux::rpm_identity_matches("photocraft\t(none)\t1.0.0\t2.fc43\tx86_64\n", installed));
+        assert!(!linux::rpm_identity_matches("photocraft\t(none)\t1.0.0\t1.fc43\taarch64\n", installed));
+        assert!(!linux::rpm_identity_matches("photocraft\t1\t1.0.0\t1.fc43\tx86_64\n", installed));
+        // Multilib installed list still matches when any installed entry matches.
+        let multilib = "photocraft\t(none)\t1.0.0\t1.fc43\ti686\nphotocraft\t(none)\t1.0.0\t1.fc43\tx86_64\n";
+        assert!(linux::rpm_identity_matches("photocraft\t(none)\t1.0.0\t1.fc43\tx86_64\n", multilib));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn dnf_reinstall_jobs_run_separately_with_independent_outcomes() {
+        use std::sync::{Barrier, Mutex};
+
+        let queue = crate::queue::Queue::new();
+        let ran = Mutex::new(Vec::new());
+        let run = |args: &[&std::ffi::OsStr]| {
+            let line: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+            let fail = line.iter().any(|a| a == "/downloads/b.rpm");
+            ran.lock().unwrap().push(line);
+            if fail { Err("reinstall failed".into()) } else { Ok(()) }
+        };
+        let root = linux::Root { queue: &queue, run: &run };
+        let entered = Barrier::new(2);
+        let release = Barrier::new(2);
+        let (waiting, arrivals) = std::sync::mpsc::channel();
+        let results = std::thread::scope(|scope| {
+            // Hold the queue busy so both reinstall jobs queue up behind it.
+            let holder = scope.spawn(|| {
+                queue.alone(&|| false, &mut |_| (), || {
+                    entered.wait();
+                    release.wait();
+                });
+            });
+            entered.wait();
+            let a = scope.spawn(|| {
+                linux::as_root_alone(
+                    &root,
+                    &["dnf", "reinstall", "-y"],
+                    std::ffi::OsStr::new("/downloads/a.rpm"),
+                    None,
+                    &Stop::default(),
+                    &mut |phase| {
+                        if matches!(phase, JobPhase::Waiting) {
+                            let _ = waiting.send(());
+                        }
+                    },
+                    JobPhase::Installing,
+                )
+            });
+            let b = scope.spawn(|| {
+                linux::as_root_alone(
+                    &root,
+                    &["dnf", "reinstall", "-y"],
+                    std::ffi::OsStr::new("/downloads/b.rpm"),
+                    None,
+                    &Stop::default(),
+                    &mut |phase| {
+                        if matches!(phase, JobPhase::Waiting) {
+                            let _ = waiting.send(());
+                        }
+                    },
+                    JobPhase::Installing,
+                )
+            });
+            let both_waited = (0..2).all(|_| arrivals.recv_timeout(std::time::Duration::from_secs(5)).is_ok());
+            release.wait();
+            holder.join().unwrap();
+            assert!(both_waited, "both jobs must observe the occupied queue before it is released");
+            (a.join().unwrap(), b.join().unwrap())
+        });
+        let calls = ran.into_inner().unwrap();
+        assert_eq!(calls.len(), 2, "each dnf reinstall must run on its own: {calls:?}");
+        assert!(calls.iter().all(|c| c.len() == 4 && c[..3] == ["dnf", "reinstall", "-y"]));
+        assert_eq!(results, (Ok(()), Err("reinstall failed".into())));
     }
 
     #[cfg(target_os = "linux")]
@@ -4278,6 +4801,54 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
+    #[test]
+    fn menu_entry_matching_handles_symlinked_home_like_fedora_atomic() {
+        let app = CraftApp::by_id("wordcraft").unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let real_home = root.path().join("var/home/user");
+        let real_apps = real_home.join("Applications");
+        std::fs::create_dir_all(&real_apps).unwrap();
+        let sym_home = root.path().join("home_link");
+        std::os::unix::fs::symlink(&real_home, &sym_home).unwrap();
+
+        let old_via_real = real_apps.join("wordcraft-0.3.0-linux-x86_64.AppImage");
+        let old_via_sym = sym_home.join("Applications/wordcraft-0.3.0-linux-x86_64.AppImage");
+        let new_via_sym = sym_home.join("Applications/wordcraft-0.4.0-linux-x86_64.AppImage");
+        std::fs::write(&old_via_real, b"").unwrap();
+        std::fs::write(&new_via_sym, b"").unwrap();
+
+        let data = root.path().join("share");
+        let desktop = data.join("applications/ai.storyteller.wordcraft.desktop");
+        std::fs::create_dir_all(desktop.parent().unwrap()).unwrap();
+        // Unmarked desktop entry written by AppRun using canonical `/var/home/...` path.
+        let app_run_entry = format!("[Desktop Entry]\nType=Application\nName=WordCraft\nExec=\"{}\" %F\n", old_via_real.display());
+        std::fs::write(&desktop, &app_run_entry).unwrap();
+
+        // `entry_runs_in` recognizes the symlinked path as the same AppImage.
+        assert!(matches!(linux::entry_runs_in(&data, app, &old_via_sym), Ok(true)));
+
+        // Updating replaces the unmarked entry when `replaced` carries the symlinked path.
+        linux::integrate_into(&data, app, &new_via_sym, std::slice::from_ref(&old_via_sym), None);
+        assert!(desktop_entry_is_ours(&desktop), "update must replace AppRun's canonical-path entry");
+        assert!(matches!(linux::entry_runs_in(&data, app, &new_via_sym), Ok(true)));
+
+        // Uninstalling removes the entry even if the AppImage file was already deleted and the
+        // entry held the canonical path while uninstall receives the symlinked path.
+        std::fs::write(&desktop, &app_run_entry).unwrap();
+        std::fs::remove_file(&old_via_real).unwrap();
+        linux::unintegrate_from(&data, app, &old_via_sym, None);
+        assert!(!desktop.exists(), "uninstall must remove unmarked entry whose canonical Exec matches removed symlinked AppImage");
+
+        // Relative paths (e.g. bare `Exec=wordcraft.AppImage` resolved via PATH) must not match
+        // an absolute path through the current working directory.
+        let cwd_file = std::env::current_dir().unwrap().join("Cargo.toml");
+        if cwd_file.is_file() {
+            assert!(!linux::same_program_path(Path::new("Cargo.toml"), &cwd_file));
+            assert!(!linux::same_program_path(&cwd_file, Path::new("./Cargo.toml")));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
     fn desktop_entry_is_ours(path: &Path) -> bool {
         crate::desktop_entry::is_ours(&std::fs::read_to_string(path).unwrap())
     }
@@ -4317,6 +4888,26 @@ mod tests {
         #[cfg(target_os = "linux")]
         assert_eq!(choose_kinds(app, Some(&inst(InstallSource::AppImage)), None, &[]), [PackageKind::AppImage]);
         let _ = inst;
+    }
+
+    #[test]
+    fn freebsd_tarball_updates_prefer_pkg_and_pkg_updates_never_overlay_a_tarball() {
+        let app = CraftApp::by_id("photocraft").unwrap();
+        let old = record("1.0.0", PackageKind::TarGz, "/usr/local/bin/photocraft".into(), vec![], true);
+        let mut installed = Installed {
+            version: None,
+            source: InstallSource::Launcher,
+            location: old.path.display().to_string(),
+            package: None,
+            externally_managed: false,
+            origin: None,
+            installation: None,
+        };
+        let both = [PackageKind::FreeBsdPkg, PackageKind::TarGz];
+        assert_eq!(choose_kinds_with(app, Some(&installed), Some(&old), &[PackageKind::TarGz], &both, false), both);
+        installed.source = InstallSource::FreeBsdPkg;
+        assert_eq!(choose_kinds_with(app, Some(&installed), None, &[], &both, false), [PackageKind::FreeBsdPkg]);
+        assert!(choose_kinds_with(app, Some(&installed), None, &[], &[PackageKind::TarGz], false).is_empty());
     }
 
     #[test]

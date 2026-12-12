@@ -54,12 +54,12 @@ pub enum Command {
     /// older than the installed copy, the install goes back to it the way it goes back to a pinned
     /// version, also when `tag` is the latest release, whose track then goes on following new
     /// releases. Nothing is installed when the release to install is no longer `tag`. `fallback` is
-    /// the release the person agreed may be put back if going back fails
-    /// ([`Event::GoBackFallback`]). A backend that can't go back refuses it.
+    /// what the person agreed may be put back if going back fails ([`Event::GoBackFallback`]). A
+    /// backend that can't go back refuses it.
     InstallChosen {
         app: String,
         tag: String,
-        fallback: Option<String>,
+        fallback: Option<WayBack>,
     },
     Uninstall {
         app: String,
@@ -323,6 +323,17 @@ impl Source {
     }
 }
 
+/// What going back to an older version puts back if it fails, when the installed version has no
+/// release of its own ([`Event::GoBackFallback`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WayBack {
+    /// This published pre-release, with the installed copy's numbers.
+    Release(String),
+    /// Nothing: the installed release isn't published any more, so if going back fails the app
+    /// is left uninstalled.
+    Nothing,
+}
+
 /// Something the backend wants the UI to know.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -393,14 +404,14 @@ pub enum Event {
         path: String,
     },
     /// Going back from the installed `installed` (a version with no release of its own) to
-    /// `chosen` stopped before changing anything: if it fails, only `fallback`, a published
-    /// pre-release with the installed numbers, can be put back. `Command::InstallChosen` with
-    /// `fallback` goes ahead once the person agrees.
+    /// `chosen` stopped before changing anything: if it fails, only `fallback` can be put back, a
+    /// published pre-release with the installed numbers, or nothing at all (a release since
+    /// withdrawn). `Command::InstallChosen` with `fallback` goes ahead once the person agrees.
     GoBackFallback {
         app: String,
         installed: String,
         chosen: String,
-        fallback: String,
+        fallback: WayBack,
     },
     /// A job ended: `Ok` carries a short success message, `Err` what went wrong.
     /// Clears the app's in-progress job phase in the UI.
@@ -511,10 +522,10 @@ pub struct McpAccess {
 
 /// AI agents and the Craft apps: the `craft-ai-mcp` gateway (found beside the launcher?), the
 /// switch, and the MCP clients.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct McpAgents {
-    /// Whether AI agents are enabled for this build (`AI-MCP` defaults on in the launcher unless
-    /// explicitly disabled in `ArtCraft/flags.toml` or `CRAFT_FLAGS`).
+    /// Whether AI agents are enabled for this build: the `AI-MCP` flag is on in
+    /// `ArtCraft/flags.toml` or `CRAFT_FLAGS`. It is off by default.
     pub flag_on: bool,
     pub gateway_found: bool,
     pub enabled: bool,
@@ -525,12 +536,6 @@ pub struct McpAgents {
     pub clients: Vec<McpClientState>,
     /// The gateway clients start, while agents are on: what Copy puts in a configuration.
     pub gateway: Option<String>,
-}
-
-impl Default for McpAgents {
-    fn default() -> Self {
-        Self { flag_on: true, gateway_found: false, enabled: false, apps: 0, clients: Vec::new(), gateway: None, access: McpAccess::default() }
-    }
 }
 
 /// Optional launcher surfaces gated by `craft-flags` (`ArtCraft/flags.toml` or `CRAFT_FLAGS`).
@@ -578,6 +583,19 @@ pub trait Backend {
     /// Keeps a whole catalog, read from the first page on, for the next launch. Must not block.
     fn save_extension_catalog(&self, _catalog: &crate::extensions::CatalogPage) {}
 
+    /// Starts fetching craft.ing's featured list, which names the cover of each featured listing
+    /// ([`crate::extensions::CatalogPage::apply_featured`]). `None` when this backend has none.
+    /// Must not block.
+    fn extension_featured(&self) -> Option<crate::extensions::FeaturedReply> {
+        None
+    }
+
+    /// Starts fetching listing thumbnails from `urls` ([`crate::extensions::Listing::thumbnail_url`]);
+    /// each is answered once on the reply. `None` when this backend fetches no pictures. Must not block.
+    fn extension_thumbnails(&self, _urls: Vec<String>) -> Option<crate::extensions::ThumbnailReply> {
+        None
+    }
+
     /// Admitted mutation/Open jobs, including the gap before their first progress event.
     /// Must be a cheap in-memory query; metadata discovery is not an active job.
     fn has_active_jobs(&self) -> bool {
@@ -612,6 +630,10 @@ pub trait Backend {
     }
     /// The machine apps would be installed on (on the web: the visitor's, best guess).
     fn platform(&self) -> Option<Platform>;
+    /// A release page where a visitor can choose a download when the browser conceals their CPU.
+    fn manual_download_page(&self, _release: &Release) -> Option<String> {
+        None
+    }
     /// The cached package format and published bytes the next install would download.
     /// Unknown until the backend has planned it; this must never perform installer discovery.
     fn download_size(&self, _app: &str) -> Option<(PackageKind, u64)> {

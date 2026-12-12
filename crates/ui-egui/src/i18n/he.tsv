@@ -171,6 +171,7 @@
 	RPM package (.rpm)	חבילת RPM (.rpm)
 	Arch package (.pkg.tar.zst)	חבילת Arch (.pkg.tar.zst)
 	Flatpak bundle	חבילת Flatpak
+	FreeBSD package (.pkg)	חבילת FreeBSD (.pkg)
 	Tarball (.tar.gz)	ארכיון (.tar.gz)
 artcraft	AI image and video creation	יצירת תמונות ווידאו באמצעות AI
 photocraft	Image editing	עריכת תמונות
@@ -506,7 +507,7 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Go back to {version}?	לחזור אל {version}?
 	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.	{app} {installed} אינה מפורסמת, ולכן אם החזרה אל {chosen} תיכשל, המשגר יתקין מחדש את {fallback} במקום זאת. זו כנראה הגרסה המותקנת.
 	Go back	חזרה
-	{app} {version} isn't published any more, so it couldn't be put back if going back fails.	{app} {version} אינה מפורסמת עוד, ולכן לא ניתן יהיה לשחזר אותה אם החזרה תיכשל.
+	{app} {installed} isn't published any more, so if going back to {chosen} fails, the launcher can't put it back and {app} won't be installed. You can then install it again from the launcher.	{app} {installed} אינה מפורסמת עוד, ולכן אם החזרה אל {chosen} תיכשל, המשגר לא יוכל לשחזר אותה ו-{app} לא יישאר מותקן. לאחר מכן ניתן יהיה להתקין אותו מחדש מתוך המשגר.
 	Going back to an older version of {app} isn't available for this kind of install yet.	חזרה לגרסה ישנה יותר של {app} עדיין אינה זמינה לסוג התקנה זה.
 @msg	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.	אימות גרסת פיתוח זו ממתין למועד הניסיון החוזר של השרת. רענון הקטלוג אינו עוקף המתנה זו.
 	Available · {date}	זמינה · {date}
@@ -564,6 +565,14 @@ stencilcraft	Vinyl, stencil and laser cut studio	סטודיו לחיתוך וי�
 	Installation	התקנה
 	Large	גדול
 	Launcher color palette.	ערכת הצבעים של המשגר.
+	Logo	לוגו
+	The ArtCraft logo in the header.	הלוגו של ArtCraft בסרגל העליון.
+	Wordmark	לוגו מילולי
+	Wordmark, accent A	לוגו מילולי, A בהדגשה
+	Accent wordmark	לוגו מילולי בהדגשה
+	A mark	סימן A
+	Accent A mark	סימן A בהדגשה
+	A mark on accent	סימן A על רקע מודגש
 	Manage	ניהול
 	Mark all read	סימון הכול כנקרא
 	Medium	בינוני
@@ -884,3 +893,20 @@ notecraft	Notes, notebooks and canvas pages	הערות, מחברות ודפי ק
 	Shared AI models	מודלי AI משותפים
 	Model files the Craft apps share. Change the folder in an app's AI settings.	קובצי מודלים שיישומי Craft משתפים. ניתן לשנות את התיקייה בהגדרות ה-AI של יישום.
 	Open models	פתיחת מודלים
+	Browse by type	עיון לפי סוג
+	Type	סוג
+	Not rated yet	טרם דורג
+	Rating	דירוג
+	Sort by	מיון לפי
+	Listed	פורסם
+	Tags	תגיות
+	Links	קישורים
+	License	רישיון
+	Wiki	ויקי
+	Partner	שותף
+	Games	משחקים
+	Plugins	תוספים
+	Mods	מודים
+	Themes	ערכות נושא
+	Show	הצגה
+	Hide	הסתרה

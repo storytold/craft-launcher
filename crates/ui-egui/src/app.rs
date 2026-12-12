@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use artcraft_launcher_core::protocol::{
     Backend, BackendOptions, CANCELLED, Capabilities, Command, Event, FeatureFlags, INSTALL_CANCELLED, JobPhase, LatestRelease, McpAgents, PAUSED,
-    Source, is_paused,
+    Source, WayBack, is_paused,
 };
 use artcraft_launcher_core::release::Release;
 use artcraft_launcher_core::status::AppStatus;
@@ -116,9 +116,9 @@ pub trait Host {
     fn ai_connections(&mut self) -> Option<artcraft_launcher_core::ai_connections::AiConnections> {
         None
     }
-    /// What Settings > Storage shows, for the installed `apps` (id and location) and the folder
+    /// What Settings > Storage shows, for the installed `apps` and the folder
     /// new apps go in. `None` where the shell cannot measure (the web build).
-    fn storage(&mut self, _apps: &[(String, String)], _apps_folder: Option<&str>) -> Option<crate::Storage> {
+    fn storage(&mut self, _apps: &[crate::StorageApp], _apps_folder: Option<&str>) -> Option<crate::Storage> {
         None
     }
     /// Removes the downloads the launcher is not using.
@@ -218,13 +218,13 @@ pub(crate) enum Dialog {
         app: String,
         path: String,
     },
-    /// Going back to `chosen` can only put `fallback` back if it fails (see
+    /// Going back to `chosen` can only put `fallback` back if it fails, or nothing (see
     /// [`Event::GoBackFallback`](artcraft_launcher_core::protocol::Event::GoBackFallback)).
     GoBackFallback {
         app: String,
         installed: String,
         chosen: String,
-        fallback: String,
+        fallback: WayBack,
     },
     Settings,
     LauncherUpdate(artcraft_launcher_core::Release),
@@ -294,6 +294,9 @@ pub struct LauncherUi {
     pub(crate) announcements: Vec<artcraft_launcher_core::notices::Notice>,
     /// The bell's panel is open.
     pub(crate) bell_open: bool,
+    /// A popup (dropdown, menu, or the bell panel) was open when this frame began, so Escape in
+    /// this frame belongs to that popup rather than closing Settings or App Details beneath it.
+    pub(crate) popup_open_before: bool,
     /// Announcements that were unread when the panel opened: they keep a dot while it is open.
     pub(crate) bell_unread_only: bool,
     pub(crate) notice_pages: std::collections::BTreeMap<String, Page>,
@@ -322,6 +325,10 @@ pub struct LauncherUi {
     pub(crate) settings_category: crate::settings_dialog::Category,
     /// The screenshot is enlarged over the whole window.
     pub(crate) detail_zoom: bool,
+    /// The gallery tile that enlarged the screenshot: focus goes back to it when the picture closes.
+    pub(crate) detail_zoom_from: Option<egui::Id>,
+    /// Focus moves into the enlarged screenshot on the frame it opens.
+    pub(crate) detail_zoom_focus: bool,
     pub(crate) detail_tab: crate::details::DetailTab,
     /// The details pictures the backend has sent (or been asked for), by app and picture key.
     pub(crate) pictures: std::collections::HashMap<(String, String), crate::details::Picture>,
@@ -426,8 +433,9 @@ pub(crate) struct PagePlace {
 }
 
 impl LauncherUi {
-    /// Builds the UI shell around `backend`: installs the bundled fonts and an available system
-    /// CJK face when the effective language needs it, plus image loaders; snapshots capabilities and
+    /// Builds the UI shell around `backend`: installs the bundled fonts, an available system
+    /// CJK face when the effective language needs it, and (on desktop) a loader for the system font
+    /// of any other script that text needs, plus image loaders; snapshots capabilities and
     /// platform, and migrates the settings in memory. It does not save the migrated settings or
     /// send `Configure`; [`Self::logic`] sends the configuration and the shell owns persistence.
     /// `fonts_ready` starts false, so the first `ui` pass is a gate that draws nothing and flushes
@@ -473,6 +481,7 @@ impl LauncherUi {
             restart_requested: false,
             announcements: Vec::new(),
             bell_open: false,
+            popup_open_before: false,
             bell_unread_only: true,
             notice_pages: Default::default(),
             bell_new: std::collections::BTreeSet::new(),
@@ -492,6 +501,8 @@ impl LauncherUi {
             detail_shot: 0,
             settings_category: Default::default(),
             detail_zoom: false,
+            detail_zoom_from: None,
+            detail_zoom_focus: false,
             detail_tab: Default::default(),
             pictures: std::collections::HashMap::new(),
             started: false,
@@ -621,9 +632,11 @@ impl LauncherUi {
         self.applied_theme = None;
         self.applied_motion = None;
         self.motion_recheck = 0.0;
+        self.extensions.attach();
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.framework.zoom = None;
+            self.fonts.attach();
         }
         self.toasts.clear();
         // Actions belong to the old context's frame; messages waiting to be shown do not.
@@ -883,7 +896,7 @@ impl LauncherUi {
 
     /// Installs the release `tag` the person picked by name ([`Command::InstallChosen`]), and keeps
     /// the request so Resume repeats it.
-    pub(crate) fn install_chosen(&mut self, id: &str, tag: String, fallback: Option<String>) {
+    pub(crate) fn install_chosen(&mut self, id: &str, tag: String, fallback: Option<WayBack>) {
         self.keep_version_choice(id);
         let command = Command::InstallChosen { app: id.to_string(), tag, fallback };
         self.chosen_installs.insert(id.to_string(), command.clone());
@@ -1379,6 +1392,8 @@ impl LauncherUi {
             ctx.request_repaint_after(Duration::from_millis(50));
         }
 
+        self.popup_open_before = self.bell_open || egui::Popup::is_any_open(&ctx);
+
         // The bars' separator lines are the hairlines under the header and over the footer.
         let header_has_search = egui::Panel::top("header")
             .frame(egui::Frame::new().fill(tokens.top_bar))
@@ -1447,7 +1462,12 @@ impl LauncherUi {
                 if settings_page {
                     ui.add_space(20.0);
                     let dismiss = self.settings_categories(ui, host);
-                    if dismiss || (!self.nightly.consent_open && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))) {
+                    if dismiss
+                        || (!self.nightly.consent_open
+                            && !self.popup_open_before
+                            && !egui::Popup::is_any_open(&ctx)
+                            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)))
+                    {
                         self.dialog = None;
                     }
                     return;
@@ -1513,7 +1533,10 @@ impl LauncherUi {
     }
 
     pub(crate) fn extensions_toolbar(&mut self, ui: &mut egui::Ui) {
+        // Hiding the featured stage is a saved setting: the page holds it only while it draws.
+        self.extensions.featured_hidden = self.settings.hide_featured_extensions;
         self.extensions.toolbar(ui);
+        self.settings.hide_featured_extensions = self.extensions.featured_hidden;
     }
 
     pub(crate) fn extensions_body(&mut self, ui: &mut egui::Ui) {
@@ -2277,6 +2300,24 @@ mod tests {
         launcher.toast("PhotoCraft updated", false);
         launcher.attach(&ctx);
         assert_eq!(launcher.pending_toasts.len(), 1, "a message from logic is not tied to the old window");
+    }
+
+    #[test]
+    /// Moving to a new window (reopening from tray on Wayland) drops per-context font previews,
+    /// watches, clocks, and extension thumbnail textures so the new context reloads them cleanly.
+    fn attaching_a_window_resets_fonts_and_extensions_context_state() {
+        let (mut launcher, _sent, ctx1) = launcher();
+        launcher.flags.extensions = true;
+        launcher.extensions.seed_context_state_for_test(&ctx1);
+        #[cfg(not(target_arch = "wasm32"))]
+        launcher.fonts.seed_context_state_for_test(&ctx1);
+
+        let ctx2 = egui::Context::default();
+        launcher.attach(&ctx2);
+
+        assert!(!launcher.extensions.has_context_state_for_test(), "extension textures and stage timer must reset for the new context");
+        #[cfg(not(target_arch = "wasm32"))]
+        assert!(!launcher.fonts.has_context_state_for_test(), "font previews, watch, and clock must reset for the new context");
     }
 
     /// A UI driven through the real toolbar → Settings → language picker path, with the test-only
