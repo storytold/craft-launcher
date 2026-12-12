@@ -6023,7 +6023,10 @@ prerelease = true
         };
         let dir = tempfile::tempdir().unwrap();
         let mut backend = backend(dir.path(), platform, None);
-        let ids: Vec<&str> = artcraft_launcher_core::SUITE.iter().filter(|app| app.runs_on(platform.os)).map(|app| app.id).take(3).collect();
+        // The download line is shared by every test in this binary, and the others queue `APP`:
+        // an id they may hold a place for would make the last check below read their place.
+        let ids: Vec<&str> =
+            artcraft_launcher_core::SUITE.iter().filter(|app| app.runs_on(platform.os) && app.id != APP).map(|app| app.id).take(3).collect();
         assert_eq!(ids.len(), 3);
         type Held = Vec<Box<dyn FnOnce() + Send>>;
         let held: Arc<Mutex<Held>> = Arc::default();
