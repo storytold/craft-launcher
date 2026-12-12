@@ -2170,6 +2170,20 @@ pub(crate) mod linux {
         data.join("icons/hicolor/128x128/apps").join(format!("{}.png", app.bundle_id()))
     }
 
+    /// Makes desktops that read `icon-theme.cache` look at the icon folder again. GTK uses that
+    /// cache only while it is newer than the theme folder, and writing an icon deeper down does
+    /// not touch the theme folder, so a cache built earlier (the launcher's own AppImage builds
+    /// one) would hide the new icon. Best effort, and only when a cache exists.
+    fn mark_icon_cache_stale(theme: &Path) {
+        if !theme.join("icon-theme.cache").exists() {
+            return;
+        }
+        let touched = std::fs::File::open(theme).and_then(|dir| dir.set_modified(std::time::SystemTime::now()));
+        if let Err(e) = touched {
+            log::warn!("couldn't tell the desktop to reread {}: {e}", theme.display());
+        }
+    }
+
     /// Adds `appimage` to the desktop's menu. Best effort: a failure here never fails the
     /// install. Returns the files written, for the record.
     pub fn integrate(app: &CraftApp, appimage: &Path, replaced: &[PathBuf], previous: Option<&Record>) -> Vec<PathBuf> {
@@ -2190,6 +2204,7 @@ pub(crate) mod linux {
             Some(png) if !icon.exists() || ours_before(&icon) => match crate::paths::write_atomic(&icon, png) {
                 Ok(()) => {
                     written.push(icon.clone());
+                    mark_icon_cache_stale(&data.join("icons/hicolor"));
                     true
                 }
                 Err(e) => {
@@ -4725,6 +4740,31 @@ mod tests {
         assert!(result.is_err());
         let err = result.unwrap_err();
         assert!(err.starts_with("Flatpak couldn't install the bundle: "), "unexpected error: {err}");
+    }
+
+    /// A desktop trusts `icon-theme.cache` while it is newer than the theme folder, so a new icon
+    /// must leave the folder newer than a cache that was built before it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_new_menu_icon_makes_an_older_icon_cache_stale() {
+        let app = CraftApp::by_id("wordcraft").unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("share");
+        let theme = data.join("icons/hicolor");
+        std::fs::create_dir_all(&theme).unwrap();
+        let cache = theme.join("icon-theme.cache");
+        std::fs::write(&cache, b"").unwrap();
+        let appimage = root.path().join("wordcraft.AppImage");
+        std::fs::write(&appimage, b"").unwrap();
+        // The cache was built a while ago, after the folder was last changed.
+        let built = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        std::fs::File::open(&theme).unwrap().set_modified(built - std::time::Duration::from_secs(60)).unwrap();
+        std::fs::File::options().write(true).open(&cache).unwrap().set_modified(built).unwrap();
+        let modified = |p: &Path| std::fs::metadata(p).unwrap().modified().unwrap();
+        assert!(modified(&theme) < modified(&cache));
+
+        linux::integrate_into(&data, app, &appimage, &[], None);
+        assert!(modified(&theme) > modified(&cache), "the icon cache still looks current");
     }
 
     #[cfg(target_os = "linux")]
