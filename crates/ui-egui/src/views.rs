@@ -1325,9 +1325,7 @@ impl LauncherUi {
                 let quit_w = if entry.can_quit() { action_h + actions.spacing().item_spacing.x } else { 0.0 };
                 let width = actions.available_width() - quit_w;
                 self.primary_button(&mut actions, &entry, id, &status, width, Place::Card);
-                if entry.can_quit() {
-                    self.quit_button(&mut actions, &entry, action_h);
-                }
+                self.quit_button(&mut actions, &entry, action_h);
             } else {
                 // The lifetime total helps someone choose an app, so it sits with the download
                 // size on cards not yet installed, and stands alone when no size is known.
@@ -1623,9 +1621,8 @@ impl LauncherUi {
                                                     self.launch_app(id);
                                                 }
                                             }
-                                            if entry.can_quit() {
-                                                self.quit_button(ui, &entry, crate::density::table_control_h(ui));
-                                            } else if quit_slot > 0.0 {
+                                            self.quit_button(ui, &entry, crate::density::table_control_h(ui));
+                                            if !entry.can_quit() && quit_slot > 0.0 {
                                                 ui.add_space(quit_slot);
                                             }
                                             if self.settings.hidden.contains(id) {
@@ -1798,17 +1795,22 @@ impl LauncherUi {
             return;
         }
         self.primary_button(ui, entry, &id, status, main_w, place);
-        if entry.can_quit() {
-            self.quit_button(ui, entry, crate::density::control_h(ui));
-        }
+        self.quit_button(ui, entry, crate::density::control_h(ui));
         if show_pin {
             self.pin_toggle_button(ui, entry);
         }
         self.menu(ui, entry, status, place.links_in_menu(), place.allows_reorder());
     }
 
-    /// A square stop button, `side` points wide. Its label names the app, as the pin's does.
+    /// A square stop button, `side` points wide, while the app runs. Its label names the app, as
+    /// the pin's does.
     fn quit_button(&mut self, ui: &mut Ui, entry: &AppEntry, side: f32) {
+        if !entry.can_quit() {
+            // Keeps the ids of the controls after it, so a focused Pin doesn't turn into Quit when
+            // the app starts.
+            ui.skip_ahead_auto_ids(1);
+            return;
+        }
         let tip = fmt(tl!("Quit {name}"), &[("name", entry.app.name)]);
         if widgets::glyph_button_sized(ui, widgets::Glyph::Stop, &tip, side).clicked() {
             self.act_command(Command::Quit { app: entry.app.id.to_string(), force: false });

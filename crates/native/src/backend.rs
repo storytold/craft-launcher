@@ -425,7 +425,7 @@ impl Shared {
     fn set_running(&self, app: &str, running: bool) {
         let mut known = self.running.lock().unwrap_or_else(PoisonError::into_inner);
         let changed = if running { known.insert(app.to_string()) } else { known.remove(app) };
-        drop(known);
+        // Sent before the lock is released, so the last event always matches `known`.
         if changed {
             self.emit(Event::Running { app: app.to_string(), running });
         }
@@ -3928,11 +3928,8 @@ impl Backend for NativeBackend {
                 }
             }
             Command::Quit { app, force } => {
-                let Some(def) = CraftApp::by_id(&app) else {
-                    return;
-                };
                 let Some(inst) = self.installed(&app) else {
-                    self.shared.emit(Event::Notice { app, result: Err(format!("{} isn't installed", def.name)) });
+                    self.shared.emit(Event::QuitFinished { app, forced: force, result: Err("it isn't installed".into()) });
                     return;
                 };
                 let shared = self.shared.clone();

@@ -260,7 +260,11 @@ fn install_at_with_profile(
         && inst.source.launcher_can_update()
         && process::is_running(Path::new(&inst.location))
     {
-        return Err(artcraft_launcher_core::protocol::running_error(app.name));
+        // Only the Stable page offers to quit the app.
+        if profile.is_none() && process::can_quit(Path::new(&inst.location)) {
+            return Err(artcraft_launcher_core::protocol::APP_RUNNING.into());
+        }
+        return Err(format!("{} is running. Quit it, then try again.", app.name));
     }
     if kind == PackageKind::Flatpak
         && let Some(installed) = existing.filter(|installed| installed.source == InstallSource::Flatpak && installed.externally_managed)

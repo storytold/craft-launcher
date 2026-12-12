@@ -277,16 +277,9 @@ pub const PAUSED_BY_CONNECTION: &str = "The download paused because the connecti
 /// The `JobFinished` error a cancelled job ends with (not a failure).
 pub const CANCELLED: &str = "cancelled";
 
-/// The `JobFinished` error of an install or update that stopped because `name` is running. The UI
-/// recognises it ([`is_running_error`]) and offers to quit the app and try again.
-pub fn running_error(name: &str) -> String {
-    format!("{name} is running. Quit it, then try again.")
-}
-
-/// Whether `error` is [`running_error`] for `name`.
-pub fn is_running_error(error: &str, name: &str) -> bool {
-    error == running_error(name)
-}
+/// The `JobFinished` error of an update that stopped because the app is running and
+/// [`Command::Quit`] can end it. The UI offers that, and then the same update again.
+pub const APP_RUNNING: &str = "app running";
 /// The `JobFinished` error of an install whose system prompt (password, Windows Installer) the
 /// user dismissed after the download finished (not a failure).
 pub const INSTALL_CANCELLED: &str = "install cancelled";

@@ -532,6 +532,7 @@ struct Machine {
     more: Vec<Event>,
     /// What the backend says the running launcher was installed as.
     launcher_kind: Option<artcraft_launcher_core::PackageKind>,
+    view: ViewMode,
 }
 
 impl Default for Machine {
@@ -542,6 +543,7 @@ impl Default for Machine {
             preferred: Settings::default().preferred_kinds,
             more: vec![],
             launcher_kind: None,
+            view: Settings::default().view,
         }
     }
 }
@@ -551,7 +553,7 @@ impl Default for Machine {
 fn versions_harness(machine: Machine, latest: Option<Release>, answer: Vec<Release>) -> VersionsHarness {
     struct DummyHost;
     impl Host for DummyHost {}
-    let Machine { platform, theme, preferred, more, launcher_kind } = machine;
+    let Machine { platform, theme, preferred, more, launcher_kind, view } = machine;
     let mut ev = events();
     ev.extend(more);
     if let Some(latest) = latest {
@@ -563,7 +565,7 @@ fn versions_harness(machine: Machine, latest: Option<Release>, answer: Vec<Relea
     let mut h = test_harness_builder(theme).with_size(egui::vec2(1180.0, 1200.0)).build_ui_state(
         move |ui, state: &mut Option<LauncherUi>| {
             if let Some(backend) = backend.take() {
-                let settings = Settings { notify: false, preferred_kinds: preferred.clone(), ..Default::default() };
+                let settings = Settings { notify: false, preferred_kinds: preferred.clone(), view, ..Default::default() };
                 *state = Some(LauncherUi::new(ui.ctx(), Box::new(backend), settings));
             }
             if let Some(launcher) = state {
@@ -8333,8 +8335,8 @@ fn nightly_settings_button_opens_advanced_settings_category() {
     h.get_by_label("Turn off Nightly builds");
 }
 
-#[test]
 /// The stop button shows on an installed app's card only while it runs, and sends Quit.
+#[test]
 fn quit_button_shows_only_while_the_app_runs() {
     for view in [ViewMode::Grid, ViewMode::Table] {
         let (mut idle, _) = harness(view, egui::Theme::Dark, true);
@@ -8350,4 +8352,19 @@ fn quit_button_shows_only_while_the_app_runs() {
         h.run_steps(3);
         assert!(sent.borrow().iter().any(|c| matches!(c, Command::Quit { app, force: false } if app == "photocraft")), "{view:?}");
     }
+}
+
+/// Quit appears before Pin in the row. Pin must stay the focused control, or Enter would quit the app.
+#[test]
+fn a_focused_pin_stays_focused_when_the_app_starts() {
+    let (mut h, sent, events) = versions_harness(Machine { view: ViewMode::Table, ..Default::default() }, None, vec![]);
+    h.get_by_label("Pin PhotoCraft to top").focus();
+    h.run_steps(2);
+    events.borrow_mut().push(Event::Running { app: "photocraft".into(), running: true });
+    h.run_steps(3);
+    assert!(h.query_by_label("Quit PhotoCraft").is_some());
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert!(!sent.borrow().iter().any(|c| matches!(c, Command::Quit { .. })));
+    assert!(h.query_by_label("Unpin PhotoCraft").is_some());
 }
