@@ -1369,6 +1369,7 @@ impl eframe::App for Shell<'_> {
         frame_log::frame(ui.ctx(), frame);
         artcraft_launcher_ui_egui::framework::before_ui(ui.ctx(), frame);
         artcraft_launcher_ui_egui::perf::span("ui", || self.launcher.ui.ui(ui, &mut self.launcher.host));
+        self.launcher.ui.warm_up_fonts(ui.input(|i| i.time));
         frame_log::drew(self.launcher.ui.drawn());
         ui.ctx().output_mut(|o| {
             o.commands.retain(|cmd| {

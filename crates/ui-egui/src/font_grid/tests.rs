@@ -141,3 +141,57 @@ fn script_and_language_chips_use_display_names_from_the_index() {
     assert_eq!(grid.script_label(), script_name);
     assert_eq!(grid.language_label(), lang_name);
 }
+
+/// The page is drawn on the UI thread, where a catalog lookup waits for the whole first scan of
+/// the installed fonts. The page leaves that scan to its thread and takes the result in after.
+#[test]
+fn the_page_takes_in_the_installed_fonts_only_once_their_first_scan_has_ended() {
+    use craft_font_manager::store::NoStore;
+    let root = std::env::temp_dir().join(format!("font-grid-first-scan-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let env = craft_font_manager::FontEnv { os: craft_font_manager::craft_font_catalog::Os::Unix, root: root.clone(), ..Default::default() };
+    let catalog = Arc::new(Catalog::new(env));
+    let store: Arc<dyn Installer> = Arc::new(NoStore);
+    let mut grid = FontGrid { initialized: true, ..FontGrid::default() };
+
+    grid.refresh(&catalog, &store);
+    assert!(grid.installed_generation.is_none(), "the page waited for the first scan");
+    assert!(grid.scanning(&catalog) || catalog.is_ready(), "the scan was not started");
+
+    while !catalog.is_ready() {
+        std::thread::yield_now();
+    }
+    grid.refresh(&catalog, &store);
+    assert!(grid.installed_generation.is_some(), "the page never took in the finished scan");
+    assert!(!grid.scanning(&catalog));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Reading the indexes takes long enough to freeze a frame, so the page leaves it to a thread:
+/// a frame drawn while the read runs shows no fonts yet, and the frame after it ends takes them in.
+#[test]
+fn the_page_takes_in_the_indexes_once_their_read_has_ended() {
+    use craft_font_manager::store::NoStore;
+    let root = std::env::temp_dir().join(format!("font-grid-index-read-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let env = craft_font_manager::FontEnv { os: craft_font_manager::craft_font_catalog::Os::Unix, root: root.clone(), ..Default::default() };
+    let catalog = Arc::new(Catalog::new(env));
+    let store: Arc<dyn Installer> = Arc::new(NoStore);
+    // A read that is still running: the test holds the end its thread would send on.
+    let (read, job) = mpsc::channel();
+    let mut grid = FontGrid { initialized: true, index_job: Some(job), ..FontGrid::default() };
+
+    grid.refresh(&catalog, &store);
+    assert!(grid.index.is_none() && grid.index_job.is_some(), "the page did not wait for the running read");
+    assert!(!grid.warm());
+
+    read.send(Ok(craft_font_manager::index::bundled().unwrap())).unwrap();
+    while !grid.warm() {
+        std::thread::yield_now();
+        grid.warm_up(&catalog, &store);
+    }
+    assert!(grid.index.is_some() && !grid.families.is_empty(), "the page never took in the indexes");
+    let _ = std::fs::remove_dir_all(&root);
+}
