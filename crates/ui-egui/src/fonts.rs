@@ -301,10 +301,17 @@ impl FontsTab {
 
     /// Reads the font indexes and scans the installed fonts in the background, so the Fonts page
     /// opens with both. `now` is the seconds since launch. Does nothing once the page has them.
-    pub(crate) fn warm_up(&mut self, now: f64) {
-        if now >= WARM_UP_AFTER_SECS && !self.grid.warm() {
-            self.grid.warm_up(&self.catalog, &self.installer);
+    /// Before the warm-up is due it returns the seconds left, for the caller to ask for a frame
+    /// then: an idle window draws none by itself.
+    pub(crate) fn warm_up(&mut self, now: f64) -> Option<f64> {
+        if self.grid.warm() {
+            return None;
         }
+        if now < WARM_UP_AFTER_SECS {
+            return Some(WARM_UP_AFTER_SECS - now);
+        }
+        self.grid.warm_up(&self.catalog, &self.installer);
+        None
     }
 
     /// Stops the catalog watch while another page is drawn; the next [`FontsTab::toolbar`] restarts it.
