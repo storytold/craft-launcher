@@ -75,6 +75,19 @@
 	Discard download	ダウンロードを破棄
 	Release notes	リリースノート
 	Show in Finder	Finder で表示
+	Quit {name}	{name} を終了
+	Quit {name}?	{name} を終了しますか？
+	Unsaved work in {name} may be lost.	{name} の保存されていない作業は失われる可能性があります。
+	Quit	終了
+	{name} has quit	{name} を終了しました
+	{name} isn't running	{name} は実行されていません
+	Couldn't quit {name}: {error}	{name} を終了できませんでした: {error}
+	{name} is running	{name} は実行中です
+	{name} can't be updated while it is running. Quit it and update now? Unsaved work in {name} may be lost.	{name} は実行中のため更新できません。終了して今すぐ更新しますか？{name} の保存されていない作業は失われる可能性があります。
+	{name} is still running	{name} はまだ実行中です
+	{name} was asked to quit but is still running. It may be waiting for you to save your work, or a background process of {name} can't be asked. Quit it anyway? Unsaved work in {name} is lost.	{name} に終了を依頼しましたが、まだ実行中です。作業の保存を待っているか、{name} のバックグラウンドプロセスに依頼できない可能性があります。それでも終了しますか？{name} の保存されていない作業は失われます。
+	Quit anyway	それでも終了
+	Quit and update	終了して更新
 	Show in Explorer	エクスプローラーで表示
 	Show in Files	ファイルマネージャーで表示
 	Reinstall	再インストール

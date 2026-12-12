@@ -171,6 +171,8 @@ struct Shared {
     /// Set while a check the user pressed reuses the last forced check's answers: it still looks
     /// past a feed that is behind GitHub, so it can't swap GitHub's newer answer for the feed's.
     reusing_forced: AtomicBool,
+    /// The apps last reported as running ([`Shared::set_running`]).
+    running: Mutex<std::collections::HashSet<String>>,
     /// The newer ArtCraft Launcher release, once a check has found one, with the repo that check
     /// read it from (the feed's rename, if any): its download links must be that repo's.
     launcher_release: Mutex<Option<(Release, String)>>,
@@ -418,6 +420,32 @@ impl Shared {
         self.events.lock().unwrap_or_else(PoisonError::into_inner).extend(events);
         (self.waker)();
     }
+
+    /// Sends [`Event::Running`] when this changes what was last sent for `app`.
+    fn set_running(&self, app: &str, running: bool) {
+        let mut known = self.running.lock().unwrap_or_else(PoisonError::into_inner);
+        let changed = if running { known.insert(app.to_string()) } else { known.remove(app) };
+        if changed {
+            // Queued before the lock is released, so the last event always matches `known`.
+            self.events.lock().unwrap_or_else(PoisonError::into_inner).push(Event::Running { app: app.to_string(), running });
+            drop(known);
+            (self.waker)();
+        }
+    }
+}
+
+/// Looks every few seconds at which installed apps are running. Ends with the backend.
+fn watch_running(shared: std::sync::Weak<Shared>) {
+    std::thread::spawn(move || {
+        while let Some(shared) = shared.upgrade() {
+            let installed = shared.installed.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            for (app, inst) in installed {
+                shared.set_running(&app, crate::process::can_quit(std::path::Path::new(&inst.location)));
+            }
+            drop(shared);
+            std::thread::sleep(Duration::from_secs(3));
+        }
+    });
 }
 
 pub struct NativeBackend {
@@ -526,7 +554,9 @@ impl NativeBackend {
             log::error!("{e}; keeping files in the temporary folder");
             Paths::under(&std::env::temp_dir().join("artcraft-launcher"))
         });
-        Self::with_paths(artcraft_launcher_core::nightly::InstallChannel::Stable, waker, paths)
+        let backend = Self::with_paths(artcraft_launcher_core::nightly::InstallChannel::Stable, waker, paths);
+        watch_running(Arc::downgrade(&backend.shared));
+        backend
     }
 
     fn with_paths(channel: artcraft_launcher_core::nightly::InstallChannel, waker: impl Fn() + Send + Sync + 'static, paths: Paths) -> Self {
@@ -602,6 +632,7 @@ impl NativeBackend {
             last_check: Mutex::new(None),
             last_forced: Mutex::new(None),
             reusing_forced: AtomicBool::new(false),
+            running: Mutex::default(),
         });
         let pins = if channel == artcraft_launcher_core::nightly::InstallChannel::Stable {
             craft_update::pins::Pins::default_path()
@@ -3929,6 +3960,21 @@ impl Backend for NativeBackend {
                     }));
                 }
             }
+            Command::Quit { app, force } => {
+                let Some(inst) = self.installed(&app) else {
+                    self.shared.emit(Event::QuitFinished { app, forced: force, result: Err("it isn't installed".into()) });
+                    return;
+                };
+                let shared = self.shared.clone();
+                // Waiting for the app to end takes seconds: not on the UI thread.
+                std::thread::spawn(move || {
+                    let result = crate::process::quit(std::path::Path::new(&inst.location), force);
+                    if result.is_ok() {
+                        shared.set_running(&app, false);
+                    }
+                    shared.emit(Event::QuitFinished { app, forced: force, result });
+                });
+            }
             Command::CreateDesktopShortcut { app } => {
                 let Some(def) = CraftApp::by_id(&app) else {
                     return;
@@ -4628,6 +4674,7 @@ mod tests {
             last_check: Mutex::new(None),
             last_forced: Mutex::new(None),
             reusing_forced: AtomicBool::new(false),
+            running: Mutex::default(),
             launcher_release: Mutex::new(None),
             self_install: OnceLock::new(),
             self_updating: OnceLock::new(),

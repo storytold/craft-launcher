@@ -202,7 +202,7 @@ pub(crate) enum UiAction {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Dialog {
     Notes(String),
     ConfirmUninstall(String),
@@ -233,6 +233,19 @@ pub(crate) enum Dialog {
         app: String,
         flags: String,
     },
+    /// The stop button was clicked: ask before quitting the app.
+    ConfirmQuit(String),
+    /// `install` stopped because the app is running: offer to quit it and go on.
+    AppRunning {
+        app: String,
+        install: Command,
+    },
+    /// The app was asked to quit and is still running: offer to end it anyway, then go on with
+    /// `install`.
+    NotResponding {
+        app: String,
+        install: Option<Command>,
+    },
 }
 
 impl Dialog {
@@ -250,6 +263,9 @@ impl Dialog {
             Dialog::LauncherUpdate(r) => ("launcher-update", &r.tag),
             Dialog::Versions(id) => ("versions", id),
             Dialog::LaunchFlags { app, .. } => ("launch-flags", app),
+            Dialog::ConfirmQuit(id) => ("quit", id),
+            Dialog::AppRunning { app, .. } => ("app-running", app),
+            Dialog::NotResponding { app, .. } => ("not-responding", app),
         }
     }
 }
@@ -313,6 +329,12 @@ pub struct LauncherUi {
     pub(crate) dialog: Option<Dialog>,
     /// Release-note text scale for this session, independent of the main UI zoom.
     pub(crate) notes_zoom: f32,
+    /// By app: the install that goes on once its Quit has ended it.
+    pub(crate) install_after_quit: std::collections::HashMap<String, Command>,
+    /// Apps asked to quit whose [`Event::QuitFinished`] hasn't come yet.
+    pub(crate) quitting: std::collections::HashSet<String>,
+    /// Questions about running apps, shown one at a time when no other dialog is open.
+    pub(crate) quit_prompts: std::collections::VecDeque<Dialog>,
     /// The app whose details drawer is open (or closing: see `detail_shown`).
     pub(crate) detail: Option<String>,
     /// The drawer was opened from search on an app the page's filters leave out, so its
@@ -495,6 +517,9 @@ impl LauncherUi {
             toasts: Vec::new(),
             dialog: None,
             notes_zoom: 1.0,
+            install_after_quit: Default::default(),
+            quitting: Default::default(),
+            quit_prompts: Default::default(),
             detail: None,
             detail_catalog_navigation: false,
             detail_shown: None,
@@ -719,8 +744,12 @@ impl LauncherUi {
 
     /// Queues a backend command at this pass's action boundary. [`Self::flush_actions`] delivers it
     /// once per visible frame; equal commands queued by distinct controls in one pass are separate
-    /// intents and are both kept.
+    /// intents and are both kept. Discarding a download or uninstalling also drops an install that
+    /// waits for the app to quit.
     pub(crate) fn act_command(&mut self, command: Command) {
+        if let Command::Cancel { app } | Command::Uninstall { app } = &command {
+            self.install_after_quit.remove(app);
+        }
         self.act(UiAction::Command(command));
     }
 
@@ -1088,6 +1117,16 @@ impl LauncherUi {
                 self.on_notice(result);
                 true
             }
+            Event::Running { app, running } => {
+                if let Some(e) = self.entry_mut(&app) {
+                    e.running = running;
+                }
+                true
+            }
+            Event::QuitFinished { app, forced, result } => {
+                self.on_quit_finished(app, forced, result);
+                true
+            }
             // Nightly never changes Stable scheduling or presentation.
             Event::NightlyStatus { .. }
             | Event::NightlyRevealFailed { .. }
@@ -1154,13 +1193,15 @@ impl LauncherUi {
         let kept = self.entry(&app).is_some_and(|e| e.ready);
         // A paused job is resumed by the same request, so the request is kept: every pause
         // outcome, the connection-caused one included (is_paused), not just the plain PAUSED.
-        if !matches!(&result, Err(e) if is_paused(e)) {
-            self.chosen_installs.remove(&app);
-        }
+        let chosen = if matches!(&result, Err(e) if is_paused(e)) { None } else { self.chosen_installs.remove(&app) };
         match result {
             Ok(msg) => self.toast(msg, false),
             // The paused card says it all.
             Err(e) if e == PAUSED => {}
+            Err(e) if e == artcraft_launcher_core::protocol::APP_RUNNING => {
+                let install = chosen.unwrap_or_else(|| Command::Install { app: app.clone() });
+                self.ask_about_running(Dialog::AppRunning { app, install });
+            }
             Err(e) if e == CANCELLED && launcher => self.toast(tl!("Update cancelled"), false),
             // An install's own cancellations end as INSTALL_CANCELLED, so past the
             // download this is a removal called off while it waited for the installer.
@@ -1175,6 +1216,39 @@ impl LauncherUi {
             // The Replace dialog, or the question about going back, says it all.
             Err(_) if matches!(&self.dialog, Some(Dialog::Replace { app: a, .. } | Dialog::GoBackFallback { app: a, .. }) if *a == app) => {}
             Err(e) => self.toast(e, true),
+        }
+    }
+
+    /// Queues a question about a running app. Each app has one at most: a blocked install replaces an
+    /// earlier question, and an app that didn't quit doesn't interrupt the offer to quit and update.
+    fn ask_about_running(&mut self, question: Dialog) {
+        let (Dialog::AppRunning { app, .. } | Dialog::NotResponding { app, .. }) = &question else { return };
+        let same_app = |d: &Dialog| matches!(d, Dialog::AppRunning { app: a, .. } | Dialog::NotResponding { app: a, .. } if a == app);
+        let offered = |d: &Dialog| same_app(d) && matches!(d, Dialog::AppRunning { .. });
+        if matches!(question, Dialog::NotResponding { .. }) && self.dialog.iter().chain(&self.quit_prompts).any(offered) {
+            return;
+        }
+        self.quit_prompts.retain(|d| !same_app(d));
+        if self.dialog.as_ref().is_some_and(same_app) {
+            self.dialog = Some(question);
+        } else {
+            self.quit_prompts.push_back(question);
+        }
+    }
+
+    /// Says how a Quit went, or goes on with the install that waited for it.
+    fn on_quit_finished(&mut self, app: String, forced: bool, result: Result<bool, String>) {
+        self.quitting.remove(&app);
+        let install = self.install_after_quit.remove(&app);
+        let Some(entry) = self.entry(&app) else { return };
+        let (name, installed) = (entry.app.name, entry.installed.is_some());
+        match (result, install) {
+            (Err(_), install) if !forced && installed => self.ask_about_running(Dialog::NotResponding { app, install }),
+            (Err(e), _) => self.toast(crate::i18n::fmt(tl!("Couldn't quit {name}: {error}"), &[("name", name), ("error", &e)]), true),
+            (Ok(_), Some(Command::InstallChosen { tag, fallback, .. })) => self.install_chosen(&app, tag, fallback),
+            (Ok(_), Some(_)) => self.install_app(&app),
+            (Ok(true), None) => self.toast(crate::i18n::fmt(tl!("{name} has quit"), &[("name", name)]), false),
+            (Ok(false), None) => self.toast(crate::i18n::fmt(tl!("{name} isn't running"), &[("name", name)]), false),
         }
     }
 
@@ -2049,6 +2123,140 @@ mod tests {
         launcher.handle(Event::JobFinished { app: app(), result: Ok(String::new()) });
         assert_eq!(state(&launcher), Ready);
         assert_eq!(launcher.entry(id).unwrap().transfer_progress(), None);
+    }
+
+    /// A running app in the launcher, with an install that stopped because of it.
+    fn blocked(launcher: &mut LauncherUi, id: &str) {
+        launcher.handle(Event::Detected {
+            app: id.to_owned(),
+            installed: Some(artcraft_launcher_core::Installed {
+                version: None,
+                source: artcraft_launcher_core::InstallSource::Launcher,
+                location: format!("/apps/{id}"),
+                package: None,
+                externally_managed: false,
+                origin: None,
+                installation: None,
+            }),
+        });
+        launcher.handle(Event::JobFinished { app: id.to_owned(), result: Err(artcraft_launcher_core::protocol::APP_RUNNING.into()) });
+    }
+
+    fn quit_finished(id: &str, forced: bool, ended: bool) -> Event {
+        Event::QuitFinished { app: id.to_owned(), forced, result: if ended { Ok(true) } else { Err("it is still running".into()) } }
+    }
+
+    #[test]
+    fn an_app_that_stays_open_is_only_forced_and_updated_when_asked() {
+        let id = "photocraft";
+        let (mut launcher, sent, ctx) = launcher();
+        // The first frame only loads the fonts.
+        frame(&mut launcher, &ctx, 0.0);
+        blocked(&mut launcher, id);
+        frame(&mut launcher, &ctx, 1.0);
+        let Some(Dialog::AppRunning { install, .. }) = launcher.dialog.take() else { panic!("offers to quit the app") };
+
+        // It stays open while Settings is on screen: the question waits for Settings to close.
+        launcher.install_after_quit.insert(id.to_owned(), install.clone());
+        launcher.dialog = Some(Dialog::Settings);
+        launcher.handle(quit_finished(id, false, false));
+        frame(&mut launcher, &ctx, 2.0);
+        assert!(matches!(launcher.dialog, Some(Dialog::Settings)));
+        launcher.dialog = None;
+        frame(&mut launcher, &ctx, 3.0);
+        assert!(matches!(&launcher.dialog, Some(Dialog::NotResponding { install: Some(waiting), .. }) if *waiting == install));
+
+        // Dismissed there, the update is dropped: a later plain Quit doesn't start it.
+        launcher.dialog = None;
+        launcher.handle(quit_finished(id, false, true));
+        frame(&mut launcher, &ctx, 4.0);
+        assert_eq!(installs(&sent), 0);
+    }
+
+    #[test]
+    fn discarding_or_uninstalling_drops_the_install_that_waits_for_quit() {
+        let app = || "photocraft".to_owned();
+        for (command, expected) in [(None, 1), (Some(Command::Cancel { app: app() }), 0), (Some(Command::Uninstall { app: app() }), 0)] {
+            let (mut launcher, sent, ctx) = launcher();
+            blocked(&mut launcher, &app());
+            launcher.install_after_quit.insert(app(), Command::Install { app: app() });
+            let case = format!("{command:?}");
+            if let Some(command) = command {
+                launcher.act_command(command);
+            }
+            launcher.handle(quit_finished(&app(), false, true));
+            frame(&mut launcher, &ctx, 1.0);
+            assert_eq!(installs(&sent), expected, "{case}");
+        }
+    }
+
+    /// Accepting the offer asks the app again, so "Quit anyway" never follows while that is under way.
+    #[test]
+    fn each_app_has_one_question_at_most() {
+        let id = "photocraft";
+        let (mut launcher, _, ctx) = launcher();
+        // The first frame only loads the fonts.
+        frame(&mut launcher, &ctx, 0.0);
+        blocked(&mut launcher, id);
+        frame(&mut launcher, &ctx, 1.0);
+        blocked(&mut launcher, id);
+        blocked(&mut launcher, "lightcraft");
+        launcher.handle(quit_finished(id, false, false));
+        assert!(matches!(&launcher.dialog, Some(Dialog::AppRunning { app, .. }) if app == id));
+        assert!(matches!(launcher.quit_prompts.make_contiguous(), [Dialog::AppRunning { app, .. }] if app == "lightcraft"));
+    }
+
+    /// The quit can be refused just before the launcher hears that the app is gone.
+    #[test]
+    fn a_quit_question_closes_when_the_app_is_gone() {
+        let id = "photocraft";
+        let (mut launcher, _, ctx) = launcher();
+        // The first frame only loads the fonts.
+        frame(&mut launcher, &ctx, 0.0);
+        blocked(&mut launcher, id);
+        let Some(Dialog::AppRunning { install, .. }) = launcher.quit_prompts.pop_front() else { panic!("offers to quit the app") };
+        launcher.install_after_quit.insert(id.to_owned(), install);
+        launcher.handle(quit_finished(id, false, false));
+        frame(&mut launcher, &ctx, 1.0);
+        assert!(matches!(launcher.dialog, Some(Dialog::NotResponding { .. })));
+        launcher.handle(Event::Detected { app: id.to_owned(), installed: None });
+        frame(&mut launcher, &ctx, 2.0);
+        assert!(launcher.dialog.is_none());
+    }
+
+    /// Two apps wait at once, and each goes on with what was asked for it: here an update, and a
+    /// version picked by name.
+    #[test]
+    fn each_app_goes_on_with_its_own_install_after_quit() {
+        let (mut launcher, sent, ctx) = launcher();
+        launcher.install_chosen("lightcraft", "v0.1.0".into(), None);
+        for id in ["photocraft", "lightcraft"] {
+            blocked(&mut launcher, id);
+        }
+        frame(&mut launcher, &ctx, 1.0);
+        sent.borrow_mut().clear();
+        let prompts = launcher.dialog.take().into_iter().chain(std::mem::take(&mut launcher.quit_prompts));
+        for prompt in prompts {
+            let Dialog::AppRunning { app, install } = prompt else { panic!("offers to quit the app") };
+            launcher.install_after_quit.insert(app, install);
+        }
+        for id in ["photocraft", "lightcraft"] {
+            launcher.handle(quit_finished(id, false, true));
+        }
+        frame(&mut launcher, &ctx, 2.0);
+        assert!(sent.borrow().iter().any(|c| matches!(c, Command::Install { app } if app == "photocraft")));
+        assert!(sent.borrow().iter().any(|c| matches!(c, Command::InstallChosen { app, tag, .. } if app == "lightcraft" && tag == "v0.1.0")));
+    }
+
+    /// Uninstall and Move are refused for a running app too; neither may lead to an update.
+    #[test]
+    fn a_refused_uninstall_does_not_offer_an_update() {
+        let (mut launcher, _, ctx) = launcher();
+        // The first frame only loads the fonts.
+        frame(&mut launcher, &ctx, 0.0);
+        launcher.handle(Event::JobFinished { app: "photocraft".into(), result: Err("PhotoCraft is running. Quit it, then try again.".into()) });
+        frame(&mut launcher, &ctx, 1.0);
+        assert!(launcher.dialog.is_none());
     }
 
     /// One `run_ui` pass at a chosen input time, exactly like the native shell's callback order.

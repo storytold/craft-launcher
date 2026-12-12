@@ -247,6 +247,19 @@ filter	Installed	已安裝
 	Maximize	最大化
 	Restore	還原
 	Show in Finder	在 Finder 中顯示
+	Quit {name}	結束 {name}
+	Quit {name}?	要結束 {name} 嗎？
+	Unsaved work in {name} may be lost.	{name} 中未儲存的工作可能會遺失。
+	Quit	結束
+	{name} has quit	{name} 已結束
+	{name} isn't running	{name} 未在執行
+	Couldn't quit {name}: {error}	無法結束 {name}：{error}
+	{name} is running	{name} 正在執行
+	{name} can't be updated while it is running. Quit it and update now? Unsaved work in {name} may be lost.	{name} 正在執行，無法更新。要結束並立即更新嗎？{name} 中未儲存的工作可能會遺失。
+	{name} is still running	{name} 仍在執行
+	{name} was asked to quit but is still running. It may be waiting for you to save your work, or a background process of {name} can't be asked. Quit it anyway? Unsaved work in {name} is lost.	已請求 {name} 結束，但它仍在執行。它可能在等你儲存工作，或 {name} 的背景程序無法接收請求。仍要結束嗎？{name} 中未儲存的工作將會遺失。
+	Quit anyway	仍要結束
+	Quit and update	結束並更新
 	Show in Explorer	在檔案總管中顯示
 	Show ArtCraft Launcher	顯示 ArtCraft Launcher
 	Check for Updates	檢查更新
