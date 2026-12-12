@@ -578,7 +578,9 @@ impl FontGrid {
             });
         }
         if shown.is_empty() {
-            if self.index_job.is_some() || (self.section == Section::Installed && !self.warm()) {
+            // Nothing found is not yet "no fonts" while the indexes are read or the installed fonts
+            // are unmarked: a font that is installed and in no index joins the list with the marks.
+            if !self.warm() {
                 crate::page_parts::loading(ui);
             } else {
                 crate::page_parts::empty(ui, tl!("No fonts found"));
