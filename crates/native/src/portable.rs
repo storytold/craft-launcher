@@ -243,7 +243,7 @@ fn windows_nightly_adapter(app: &CraftApp) -> Result<crate::nightly_profile::Ada
     crate::nightly_profile::for_app(app, Platform { os: Os::Windows, arch: Arch::X64 })
 }
 
-type Authenticate = dyn Fn(&Path, &[PathBuf]) -> Result<std::fs::File, String>;
+type Authenticate = dyn Fn(&Path, &[PathBuf]) -> Result<Vec<std::fs::File>, String>;
 
 fn install_with_authentication(
     package: Package<'_>,

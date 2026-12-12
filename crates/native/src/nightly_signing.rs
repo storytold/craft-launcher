@@ -426,17 +426,16 @@ fn textual_notice(bytes: &[u8]) -> bool {
         && !bytes.iter().any(|byte| byte.is_ascii_control() && !matches!(*byte, b'\n' | b'\r' | b'\t'))
 }
 
-/// The staged payload split as the row names it: the one file the publisher must have signed,
-/// and everything else, which must be textual notices. Another app's or the stable program is a
-/// notice here, and is refused as a binary.
+/// Authenticate both program files. Everything else must pass the textual notice check.
 #[cfg(any(windows, test))]
-fn windows_payload(
-    adapter: crate::nightly_profile::Adapter,
-    files: &[std::path::PathBuf],
-) -> (std::path::PathBuf, impl Iterator<Item = &std::path::PathBuf>) {
-    let executable = adapter.executable();
-    let other = executable.clone();
-    (executable, files.iter().filter(move |relative| relative.as_path() != other.as_path()))
+fn windows_payload(adapter: crate::nightly_profile::Adapter, files: &[std::path::PathBuf]) -> (Vec<std::path::PathBuf>, Vec<&std::path::PathBuf>) {
+    let gui = adapter.executable();
+    let cli = adapter.cli();
+    let mut programs = vec![gui.clone()];
+    if files.contains(&cli) {
+        programs.push(cli.clone());
+    }
+    (programs, files.iter().filter(|path| **path != gui && **path != cli).collect())
 }
 
 #[cfg(windows)]
@@ -444,7 +443,7 @@ pub(crate) fn authenticate_windows(
     adapter: crate::nightly_profile::Adapter,
     root: &std::path::Path,
     files: &[std::path::PathBuf],
-) -> Result<std::fs::File, String> {
+) -> Result<Vec<std::fs::File>, String> {
     let publisher = configured(crate::nightly_trust::WINDOWS_PUBLISHER.as_ref())
         .ok_or("No independently trusted Windows Nightly publisher is configured; the installed copy and data were left unchanged.")?;
     authenticate_windows_as(adapter, root, files, publisher)
@@ -458,14 +457,10 @@ fn authenticate_windows_as(
     root: &std::path::Path,
     files: &[std::path::PathBuf],
     publisher: &WindowsPublisher<'_>,
-) -> Result<std::fs::File, String> {
+) -> Result<Vec<std::fs::File>, String> {
     use std::io::Read;
     use std::os::windows::fs::OpenOptionsExt;
-    let (executable, notices) = windows_payload(adapter, files);
-    let executable = dunce::canonicalize(root.join(executable)).map_err(|error| error.to_string())?;
-    // FILE_SHARE_READ only: deny mutation, deletion or rename from before either check through
-    // the installer copying these same bytes and committing the ownership record.
-    let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(&executable).map_err(|error| error.to_string())?;
+    let (programs, notices) = windows_payload(adapter, files);
     for relative in notices {
         let mut bytes = Vec::new();
         std::fs::File::open(root.join(relative))
@@ -477,9 +472,15 @@ fn authenticate_windows_as(
     }
     let policy = verifysign::VerifyPolicy::new().revocation(verifysign::Revocation::Chain).allow_network(true);
     let verifier = verifysign::CodeSignVerifier::new(policy).map_err(|error| error.to_string())?;
-    let signature = verifier.verify_file(&executable).map_err(|error| format!("Nightly Authenticode verification failed ({error})."))?;
-    let native_thumbprint = signature.sha256_thumbprint();
-    windows_metadata_with(&executable, Some(publisher), &native_thumbprint, read_windows_metadata)?;
+    let mut held = Vec::new();
+    for relative in programs {
+        let executable = dunce::canonicalize(root.join(relative)).map_err(|error| error.to_string())?;
+        // Deny writes and replacement through verification and commit for both programs.
+        held.push(std::fs::OpenOptions::new().read(true).share_mode(1).open(&executable).map_err(|error| error.to_string())?);
+        let signature = verifier.verify_file(&executable).map_err(|error| format!("Nightly Authenticode verification failed ({error})."))?;
+        let native_thumbprint = signature.sha256_thumbprint();
+        windows_metadata_with(&executable, Some(publisher), &native_thumbprint, read_windows_metadata)?;
+    }
     Ok(held)
 }
 
@@ -643,8 +644,7 @@ mod tests {
         }
     }
 
-    /// The one file Authenticode must vouch for is the row's own entrypoint (`<app>.exe`), so
-    /// another app's or the stable program in the same ZIP is a notice, and is refused as binary.
+    /// Both allowed program names require Authenticode; a foreign executable cannot pass as a notice.
     #[test]
     fn windows_payload_authenticates_the_rows_own_entrypoint() {
         let mut rows = 0;
@@ -655,14 +655,14 @@ mod tests {
             assert_eq!(adapter.executable(), std::path::Path::new(&format!("{}.exe", app.id)), "the Windows row names the app's own exe");
             let signed = adapter.executable();
             let other_program = std::path::PathBuf::from(if adapter.app() == "photocraft" { "cadcraft.exe" } else { "photocraft.exe" });
-            let files = vec![signed.clone(), std::path::PathBuf::from("LICENSE-MIT"), other_program.clone()];
+            let files = vec![signed.clone(), adapter.cli(), std::path::PathBuf::from("LICENSE-MIT"), other_program.clone()];
             let (executable, notices) = windows_payload(adapter, &files);
-            assert_eq!(executable, adapter.executable(), "{adapter:?}");
-            let notices: Vec<_> = notices.cloned().collect();
+            assert_eq!(executable, [signed, adapter.cli()], "{adapter:?}");
+            let notices: Vec<_> = notices.into_iter().cloned().collect();
             assert_eq!(
                 notices,
                 [std::path::PathBuf::from("LICENSE-MIT"), other_program],
-                "only the row's entrypoint is the signed file: {adapter:?}"
+                "only this app's two executable names are signed: {adapter:?}"
             );
             assert!(!textual_notice(b"MZ\0binary"), "the other program is refused where notices are read");
         }
@@ -862,8 +862,14 @@ mod tests {
         std::fs::copy(&reference, &executable).unwrap();
         std::fs::OpenOptions::new().write(true).open(&executable).expect("fixture must be writable before authentication");
         let before = crate::http::sha256_file(&executable).unwrap();
-        let held = authenticate_windows_as(adapter, directory.path(), &[adapter.executable()], &publisher)
+        let cli = directory.path().join(adapter.cli());
+        std::fs::write(&cli, b"unsigned CLI").unwrap();
+        let files = [adapter.executable(), adapter.cli()];
+        assert!(authenticate_windows_as(adapter, directory.path(), &files, &publisher).is_err());
+        std::fs::copy(&reference, &cli).unwrap();
+        let held = authenticate_windows_as(adapter, directory.path(), &files, &publisher)
             .expect("real native trust, fixed full-subject/timestamp query and same-leaf binding");
+        assert!(std::fs::OpenOptions::new().write(true).open(&cli).is_err(), "held CLI admitted a writer");
         let renamed = directory.path().join("renamed.exe");
         assert!(std::fs::OpenOptions::new().write(true).open(&executable).is_err(), "held executable admitted a writer");
         assert!(std::fs::remove_file(&executable).is_err(), "held executable admitted deletion");
