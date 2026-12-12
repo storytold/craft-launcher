@@ -374,8 +374,8 @@ impl LauncherUi {
                         self.install_after_quit.insert(id.to_string(), install.clone());
                     }
                     // A quit still under way goes on with `install` too: a second one could finish
-                    // after the first had already taken it.
-                    if self.quitting.insert(id.to_string()) {
+                    // after the first had already taken it. A forced one always goes out.
+                    if self.quitting.insert(id.to_string()) || force {
                         self.act_command(Command::Quit { app: id.to_string(), force });
                     }
                     close = true;

@@ -8370,6 +8370,7 @@ fn quit_and_update_joins_a_quit_under_way() {
     h.run_steps(3);
     h.get_by_label("Quit").click();
     h.run_steps(3);
+    assert!(h.get_by_label("Quit PhotoCraft").accesskit_node().is_disabled());
     events.borrow_mut().push(Event::JobFinished { app: app(), result: Err(artcraft_launcher_core::protocol::APP_RUNNING.into()) });
     h.run_steps(3);
     h.get_by_label("Quit and update").click();

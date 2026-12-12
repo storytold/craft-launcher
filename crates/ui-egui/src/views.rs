@@ -1785,7 +1785,7 @@ impl LauncherUi {
             self.order_mark_slot(ui, entry.app.id, entry.app.name);
             width -= crate::card_order::MARK_SLOT_W + gap;
         }
-        let squares = 1.0 + if show_pin { 1.0 } else { 0.0 } + if entry.can_quit() { 1.0 } else { 0.0 };
+        let squares = 1.0 + if show_pin { 1.0 } else { 0.0 } + if entry.can_quit() && entry.job.is_none() { 1.0 } else { 0.0 };
         let main_w = (width - squares * (crate::density::control_h(ui) + gap)).max(120.0);
         if entry.job.is_some() {
             self.job_actions(ui, entry, &id, main_w, width);
@@ -1802,8 +1802,8 @@ impl LauncherUi {
         self.menu(ui, entry, status, place.links_in_menu(), place.allows_reorder());
     }
 
-    /// A square stop button, `side` points wide, while the app runs. Its label names the app, as
-    /// the pin's does.
+    /// A square stop button, `side` points wide, while the app runs; off once it was asked to quit.
+    /// Its label names the app, as the pin's does.
     fn quit_button(&mut self, ui: &mut Ui, entry: &AppEntry, side: f32) {
         if !entry.can_quit() {
             // Keeps the ids of the controls after it, so a focused Pin doesn't turn into Quit when
@@ -1812,7 +1812,8 @@ impl LauncherUi {
             return;
         }
         let tip = fmt(tl!("Quit {name}"), &[("name", entry.app.name)]);
-        if widgets::glyph_button_sized(ui, widgets::Glyph::Stop, &tip, side).clicked() {
+        let asked = self.quitting.contains(entry.app.id);
+        if ui.add_enabled_ui(!asked, |ui| widgets::glyph_button_sized(ui, widgets::Glyph::Stop, &tip, side)).inner.clicked() {
             self.dialog = Some(Dialog::ConfirmQuit(entry.app.id.to_string()));
         }
     }
