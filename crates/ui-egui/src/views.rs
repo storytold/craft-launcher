@@ -635,6 +635,11 @@ impl LauncherUi {
         }
         let mut open = self.search_open;
         let hits: Vec<_> = groups.iter().flat_map(|(_, items)| items.iter()).collect();
+        // While the fonts are still being read, nothing found is not yet "no match".
+        #[cfg(not(target_arch = "wasm32"))]
+        let pending = self.loading_fonts();
+        #[cfg(target_arch = "wasm32")]
+        let pending = false;
         if field.changed() {
             self.search_index = 0;
         }
@@ -669,7 +674,11 @@ impl LauncherUi {
                 ui.label(fmt(tl!("Close matches for “{query}”"), &[("query", self.search.trim())]));
                 ui.separator();
                 if hits.is_empty() {
-                    ui.label(tl!("No apps match"));
+                    if pending {
+                        ui.spinner();
+                    } else {
+                        ui.label(tl!("No apps match"));
+                    }
                 }
                 let mut results = egui::ScrollArea::vertical()
                     .id_salt("apps-search-results")

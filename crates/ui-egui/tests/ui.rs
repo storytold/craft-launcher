@@ -7160,6 +7160,15 @@ fn feature_flags_default_off_hide_their_pages_on_stable() {
     h.get_by_label("Search apps").click();
     h.event(egui::Event::Text("Grainroom".into()));
     h.run_steps(4);
+    // The search reads the fonts in the background and says "no match" only once that has ended.
+    for _ in 0..2000 {
+        if h.state().as_ref().is_none_or(|l| !l.loading_fonts()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        h.run_steps(2);
+    }
+    assert!(h.state().as_ref().is_some_and(|l| !l.loading_fonts()), "the fonts never finished loading");
     h.get_by_label("No apps match");
     assert!(h.query_by_label("Grainroom").is_none(), "Extensions search hits must stay hidden when flag is off");
     h.key_press(egui::Key::Escape);
