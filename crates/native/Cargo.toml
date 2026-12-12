@@ -57,6 +57,8 @@ plist = "1"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError", "NSFileManager", "NSString", "NSURL"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+# Identify the SolidCraft MCP workers behind a blocked update and their client processes.
+sysinfo = { version = "0.39.6", default-features = false, features = ["system"] }
 winreg = "0.55"
 # Resolves junctions/symlinks without forcing short MSI paths into the verbatim namespace.
 dunce = "1"
