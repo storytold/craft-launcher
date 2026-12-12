@@ -61,6 +61,9 @@
 	Release notes	Poznámky k vydání
 	Show in Finder	Zobrazit ve Finderu
 	Quit {name}	Ukončit {name}
+	Quit {name}?	Ukončit {name}?
+	Unsaved work in {name} may be lost.	Neuložená práce v {name} může být ztracena.
+	Quit	Ukončit
 	{name} has quit	{name} byl ukončen
 	{name} isn't running	{name} neběží
 	Couldn't quit {name}: {error}	{name} se nepodařilo ukončit: {error}

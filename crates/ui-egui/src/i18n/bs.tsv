@@ -57,6 +57,9 @@
 	Release notes	Bilješke o izdanju
 	Show in Finder	Prikaži u Finderu
 	Quit {name}	Zatvori {name}
+	Quit {name}?	Zatvoriti {name}?
+	Unsaved work in {name} may be lost.	Nesačuvani rad u {name} može biti izgubljen.
+	Quit	Zatvori
 	{name} has quit	{name} je zatvoren
 	{name} isn't running	{name} nije pokrenut
 	Couldn't quit {name}: {error}	Nije moguće zatvoriti {name}: {error}

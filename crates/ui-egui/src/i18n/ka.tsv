@@ -77,6 +77,9 @@
 	Release notes	გამოშვების შენიშვნები
 	Show in Finder	Finder-ში ჩვენება
 	Quit {name}	{name}-ის დახურვა
+	Quit {name}?	დაიხუროს {name}?
+	Unsaved work in {name} may be lost.	{name}-ში შეუნახავი სამუშაო შეიძლება დაიკარგოს.
+	Quit	დახურვა
 	{name} has quit	{name} დაიხურა
 	{name} isn't running	{name} არ არის გაშვებული
 	Couldn't quit {name}: {error}	{name}-ის დახურვა ვერ მოხერხდა: {error}

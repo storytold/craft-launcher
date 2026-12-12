@@ -233,6 +233,8 @@ pub(crate) enum Dialog {
         app: String,
         flags: String,
     },
+    /// The stop button was clicked: ask before quitting the app.
+    ConfirmQuit(String),
     /// `install` stopped because the app is running: offer to quit it and go on.
     AppRunning {
         app: String,
@@ -261,6 +263,7 @@ impl Dialog {
             Dialog::LauncherUpdate(r) => ("launcher-update", &r.tag),
             Dialog::Versions(id) => ("versions", id),
             Dialog::LaunchFlags { app, .. } => ("launch-flags", app),
+            Dialog::ConfirmQuit(id) => ("quit", id),
             Dialog::AppRunning { app, .. } => ("app-running", app),
             Dialog::NotResponding { app, .. } => ("not-responding", app),
         }
@@ -2143,6 +2146,24 @@ mod tests {
         launcher.handle(quit_finished(id, false, true));
         frame(&mut launcher, &ctx, 4.0);
         assert_eq!(installs(&sent), 0);
+    }
+
+    /// The quit can be refused just before the launcher hears that the app is gone.
+    #[test]
+    fn a_quit_question_closes_when_the_app_is_gone() {
+        let id = "photocraft";
+        let (mut launcher, _, ctx) = launcher();
+        // The first frame only loads the fonts.
+        frame(&mut launcher, &ctx, 0.0);
+        blocked(&mut launcher, id);
+        let Some(Dialog::AppRunning { install, .. }) = launcher.quit_prompts.pop_front() else { panic!("offers to quit the app") };
+        launcher.install_after_quit.insert(id.to_owned(), install);
+        launcher.handle(quit_finished(id, false, false));
+        frame(&mut launcher, &ctx, 1.0);
+        assert!(matches!(launcher.dialog, Some(Dialog::NotResponding { .. })));
+        launcher.handle(Event::Detected { app: id.to_owned(), installed: None });
+        frame(&mut launcher, &ctx, 2.0);
+        assert!(launcher.dialog.is_none());
     }
 
     /// Two apps wait at once, and each goes on with what was asked for it: here an update, and a

@@ -425,9 +425,11 @@ impl Shared {
     fn set_running(&self, app: &str, running: bool) {
         let mut known = self.running.lock().unwrap_or_else(PoisonError::into_inner);
         let changed = if running { known.insert(app.to_string()) } else { known.remove(app) };
-        // Sent before the lock is released, so the last event always matches `known`.
         if changed {
-            self.emit(Event::Running { app: app.to_string(), running });
+            // Queued before the lock is released, so the last event always matches `known`.
+            self.events.lock().unwrap_or_else(PoisonError::into_inner).push(Event::Running { app: app.to_string(), running });
+            drop(known);
+            (self.waker)();
         }
     }
 }

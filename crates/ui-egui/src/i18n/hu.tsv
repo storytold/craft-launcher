@@ -74,6 +74,9 @@
 	Release notes	Kiadási információk
 	Show in Finder	Megjelenítés a Finderben
 	Quit {name}	{name} bezárása
+	Quit {name}?	Bezárod ezt: {name}?
+	Unsaved work in {name} may be lost.	A(z) {name} mentetlen munkája elveszhet.
+	Quit	Bezárás
 	{name} has quit	{name} bezárult
 	{name} isn't running	{name} nem fut
 	Couldn't quit {name}: {error}	{name} bezárása nem sikerült: {error}

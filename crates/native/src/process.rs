@@ -1098,11 +1098,11 @@ pub fn is_running(path: &Path) -> bool {
 ///
 /// Always `false` for an AppImage: the app runs from a temporary mount, and the process that
 /// carries the AppImage's path only serves its files. Also `false` for a Flatpak, whose location
-/// is an app ID. Windows can only be asked by exe name, as `is_running` does.
+/// is an app ID.
 pub fn can_quit(path: &Path) -> bool {
-    if cfg!(windows) {
-        return is_running(path);
-    }
+    #[cfg(windows)]
+    return !windows_processes(path).is_empty();
+    #[cfg(not(windows))]
     program_pattern(path).is_some_and(|pattern| on_host("pgrep", &["-f", "--", &pattern]).is_some())
 }
 
@@ -1120,15 +1120,20 @@ fn quit_within(path: &Path, force: bool, patience: Duration) -> Result<bool, Str
         return Ok(false);
     }
     // Neither tool's exit code says whether everything ended; can_quit does.
-    if cfg!(windows) {
-        let name = path.file_name().and_then(OsStr::to_str).ok_or("the app's file name isn't valid text")?;
+    #[cfg(windows)]
+    {
+        let processes = windows_processes(path);
         let mut cmd = command(windows_system_program(r"System32\taskkill.exe")?);
-        cmd.args(["/T", "/FI", &format!("IMAGENAME eq {name}")]);
+        for (id, _) in &processes {
+            cmd.args(["/PID", &id.to_string()]);
+        }
         if force {
             cmd.arg("/F");
         }
         let _ = run_command(cmd, "taskkill", Duration::from_secs(10));
-    } else if let Some(pattern) = program_pattern(path) {
+    }
+    #[cfg(not(windows))]
+    if let Some(pattern) = program_pattern(path) {
         let _ = on_host("pkill", &[if force { "-KILL" } else { "-TERM" }, "-f", "--", &pattern]);
     }
     let deadline = Instant::now() + patience;
@@ -1141,7 +1146,31 @@ fn quit_within(path: &Path, force: bool, patience: Duration) -> Result<bool, Str
     Ok(true)
 }
 
+/// The running processes whose program is the file at `path`, not another copy with the same name.
+/// Holding a handle keeps its process id from being reused before the process is stopped.
+#[cfg(windows)]
+fn windows_processes(path: &Path) -> Vec<(u32, winsafe::guard::CloseHandleGuard<winsafe::HPROCESS>)> {
+    use winsafe::{HPROCESS, HPROCESSLIST, co};
+
+    let (Some(name), Ok(program)) = (path.file_name().and_then(OsStr::to_str), path.canonicalize()) else { return Vec::new() };
+    let Ok(mut list) = HPROCESSLIST::CreateToolhelp32Snapshot(co::TH32CS::SNAPPROCESS, None) else { return Vec::new() };
+    let mut found = Vec::new();
+    for entry in list.iter_processes().flatten() {
+        if !entry.szExeFile().eq_ignore_ascii_case(name) {
+            continue;
+        }
+        // Another account's process, or one that has just exited, can't be opened: not ours to stop.
+        let Ok(process) = HPROCESS::OpenProcess(co::PROCESS::QUERY_LIMITED_INFORMATION, false, entry.th32ProcessID) else { continue };
+        let Ok(image) = process.QueryFullProcessImageName(co::PROCESS_NAME::WIN32) else { continue };
+        if Path::new(&image).canonicalize().is_ok_and(|image| image == program) {
+            found.push((entry.th32ProcessID, process));
+        }
+    }
+    found
+}
+
 /// The pgrep pattern for command lines that start with `path` (see [`can_quit`]).
+#[cfg(not(windows))]
 fn program_pattern(path: &Path) -> Option<String> {
     let extension = path.extension().unwrap_or_default();
     if !path.is_absolute() || extension.eq_ignore_ascii_case("AppImage") {
@@ -1152,6 +1181,7 @@ fn program_pattern(path: &Path) -> Option<String> {
 }
 
 /// Runs a process tool where the apps run: on the host, also from inside the Flatpak sandbox.
+#[cfg(not(windows))]
 fn on_host(tool: &str, args: &[&str]) -> Option<String> {
     if in_sandbox() {
         capture("flatpak-spawn", &[&["--host", tool], args].concat(), Duration::from_secs(5))
@@ -1189,6 +1219,41 @@ fn pgrep_pattern(path: &str) -> String {
         pattern.push(c);
     }
     pattern
+}
+
+#[cfg(all(test, windows))]
+mod windows_quit_tests {
+    use std::process::Child;
+
+    use super::*;
+
+    struct Copy(Child);
+
+    impl Drop for Copy {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    /// Another copy with the same exe name in a different folder keeps running.
+    #[test]
+    fn quit_leaves_another_copy_with_the_same_name_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let start = |folder: &str| {
+            let exe = dir.path().join(folder).join("photocraft.exe");
+            std::fs::create_dir(exe.parent().unwrap()).unwrap();
+            std::fs::copy(windows_system_program(r"System32\cmd.exe").unwrap(), &exe).unwrap();
+            // Waits for input that never comes.
+            let child = command(&exe).args(["/D", "/Q", "/K"]).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+            (exe, Copy(child))
+        };
+        let (installed, _installed) = start("installed");
+        let (portable, _portable) = start("portable");
+        assert_eq!(quit(&installed, true), Ok(true));
+        assert!(!can_quit(&installed));
+        assert!(can_quit(&portable));
+    }
 }
 
 #[cfg(test)]

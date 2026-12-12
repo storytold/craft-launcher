@@ -61,6 +61,7 @@ impl LauncherUi {
             Dialog::LauncherUpdate(r) => modal.show(ctx, |ui| close = self.launcher_update_dialog(ui, r)),
             Dialog::Versions(id) => modal.show(ctx, |ui| close = self.version_dialog(ui, id)),
             Dialog::LaunchFlags { app, flags } => modal.show(ctx, |ui| close = self.launch_flags_dialog(ui, app, flags)),
+            Dialog::ConfirmQuit(id) => modal.show(ctx, |ui| close = self.confirm_quit_dialog(ui, id)),
             Dialog::AppRunning { app, install } => modal.show(ctx, |ui| close = self.app_running_dialog(ui, app, install)),
             Dialog::NotResponding { app, install } => modal.show(ctx, |ui| close = self.not_responding_dialog(ui, app, install.as_ref())),
         };
@@ -322,6 +323,13 @@ impl LauncherUi {
         close
     }
 
+    /// Asks before the stop button quits an app, which may not offer to save first. Returns `true`
+    /// when the dialog should close.
+    fn confirm_quit_dialog(&mut self, ui: &mut egui::Ui, id: &str) -> bool {
+        let text = tl!("Unsaved work in {name} may be lost.");
+        self.quit_dialog(ui, id, (tl!("Quit {name}?"), text), (tl!("Quit"), Kind::Primary), false, None)
+    }
+
     /// An update stopped because the app is running: offers to quit it and update then. Returns
     /// `true` when the dialog should close.
     fn app_running_dialog(&mut self, ui: &mut egui::Ui, id: &str, install: &Command) -> bool {
@@ -340,7 +348,8 @@ impl LauncherUi {
         self.quit_dialog(ui, id, (title, text), (tl!("Quit anyway"), Kind::Danger), true, install)
     }
 
-    /// Asks before quitting an app; `install` goes on once it has ended.
+    /// Asks before quitting an app; `install` goes on once it has ended. Closes when the app is no
+    /// longer installed.
     fn quit_dialog(
         &mut self,
         ui: &mut egui::Ui,
@@ -350,7 +359,7 @@ impl LauncherUi {
         force: bool,
         install: Option<&Command>,
     ) -> bool {
-        let Some(app) = self.entry(id).map(|e| e.app) else { return true };
+        let Some(app) = self.entry(id).filter(|e| e.installed.is_some()).map(|e| e.app) else { return true };
         let name = [("name", app.name)];
         let t = Tokens::get(ui.ctx());
         ui.set_width(440.0f32.min(ui.ctx().content_rect().width() - 80.0));

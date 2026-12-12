@@ -62,6 +62,9 @@
 	Release notes	Notas de lançamento
 	Show in Finder	Mostrar no Finder
 	Quit {name}	Fechar {name}
+	Quit {name}?	Fechar {name}?
+	Unsaved work in {name} may be lost.	O trabalho não salvo em {name} pode ser perdido.
+	Quit	Fechar
 	{name} has quit	{name} foi fechado
 	{name} isn't running	{name} não está em execução
 	Couldn't quit {name}: {error}	Não foi possível fechar {name}: {error}

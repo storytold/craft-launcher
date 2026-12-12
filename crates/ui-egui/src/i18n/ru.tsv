@@ -72,6 +72,9 @@
 	Release notes	Заметки к релизу
 	Show in Finder	Показать в Finder
 	Quit {name}	Закрыть {name}
+	Quit {name}?	Закрыть {name}?
+	Unsaved work in {name} may be lost.	Несохранённая работа в {name} может быть потеряна.
+	Quit	Закрыть
 	{name} has quit	{name} закрыт
 	{name} isn't running	{name} не запущен
 	Couldn't quit {name}: {error}	Не удалось закрыть {name}: {error}

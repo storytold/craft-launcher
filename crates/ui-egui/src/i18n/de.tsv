@@ -74,6 +74,9 @@
 	Release notes	Versionshinweise
 	Show in Finder	Im Finder zeigen
 	Quit {name}	{name} beenden
+	Quit {name}?	{name} beenden?
+	Unsaved work in {name} may be lost.	Nicht gespeicherte Arbeit in {name} kann verloren gehen.
+	Quit	Beenden
 	{name} has quit	{name} wurde beendet
 	{name} isn't running	{name} läuft nicht
 	Couldn't quit {name}: {error}	{name} konnte nicht beendet werden: {error}

@@ -1813,7 +1813,7 @@ impl LauncherUi {
         }
         let tip = fmt(tl!("Quit {name}"), &[("name", entry.app.name)]);
         if widgets::glyph_button_sized(ui, widgets::Glyph::Stop, &tip, side).clicked() {
-            self.act_command(Command::Quit { app: entry.app.id.to_string(), force: false });
+            self.dialog = Some(Dialog::ConfirmQuit(entry.app.id.to_string()));
         }
     }
 

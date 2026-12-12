@@ -73,6 +73,9 @@
 	Release notes	Примітки до випуску
 	Show in Finder	Показати в Finder
 	Quit {name}	Закрити {name}
+	Quit {name}?	Закрити {name}?
+	Unsaved work in {name} may be lost.	Незбережену роботу в {name} може бути втрачено.
+	Quit	Закрити
 	{name} has quit	{name} закрито
 	{name} isn't running	{name} не запущено
 	Couldn't quit {name}: {error}	Не вдалося закрити {name}: {error}

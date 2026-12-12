@@ -247,6 +247,9 @@ filter	Installed	已安装
 	Restore	还原
 	Show in Finder	在访达中显示
 	Quit {name}	退出 {name}
+	Quit {name}?	退出 {name}？
+	Unsaved work in {name} may be lost.	{name} 中未保存的工作可能会丢失。
+	Quit	退出
 	{name} has quit	{name} 已退出
 	{name} isn't running	{name} 未在运行
 	Couldn't quit {name}: {error}	无法退出 {name}：{error}

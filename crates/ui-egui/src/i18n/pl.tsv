@@ -75,6 +75,9 @@
 	Release notes	Informacje o wydaniu
 	Show in Finder	Pokaż w Finderze
 	Quit {name}	Zamknij {name}
+	Quit {name}?	Zamknąć {name}?
+	Unsaved work in {name} may be lost.	Niezapisana praca w {name} może zostać utracona.
+	Quit	Zamknij
 	{name} has quit	{name} został zamknięty
 	{name} isn't running	{name} nie jest uruchomiony
 	Couldn't quit {name}: {error}	Nie udało się zamknąć {name}: {error}

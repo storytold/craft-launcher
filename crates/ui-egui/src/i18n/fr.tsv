@@ -72,6 +72,9 @@
 	Release notes	Notes de version
 	Show in Finder	Afficher dans le Finder
 	Quit {name}	Quitter {name}
+	Quit {name}?	Quitter {name} ?
+	Unsaved work in {name} may be lost.	Le travail non enregistré dans {name} peut être perdu.
+	Quit	Quitter
 	{name} has quit	{name} a été quitté
 	{name} isn't running	{name} n'est pas en cours d'exécution
 	Couldn't quit {name}: {error}	Impossible de quitter {name} : {error}

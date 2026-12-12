@@ -248,6 +248,9 @@ filter	Installed	已安裝
 	Restore	還原
 	Show in Finder	在 Finder 中顯示
 	Quit {name}	結束 {name}
+	Quit {name}?	要結束 {name} 嗎？
+	Unsaved work in {name} may be lost.	{name} 中未儲存的工作可能會遺失。
+	Quit	結束
 	{name} has quit	{name} 已結束
 	{name} isn't running	{name} 未在執行
 	Couldn't quit {name}: {error}	無法結束 {name}：{error}

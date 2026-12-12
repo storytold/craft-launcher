@@ -8335,7 +8335,7 @@ fn nightly_settings_button_opens_advanced_settings_category() {
     h.get_by_label("Turn off Nightly builds");
 }
 
-/// The stop button shows on an installed app's card only while it runs, and sends Quit.
+/// The stop button shows on an installed app's card only while it runs, and asks before it sends Quit.
 #[test]
 fn quit_button_shows_only_while_the_app_runs() {
     for view in [ViewMode::Grid, ViewMode::Table] {
@@ -8350,6 +8350,9 @@ fn quit_button_shows_only_while_the_app_runs() {
         assert!(h.query_by_label("Quit LightCraft").is_none(), "{view:?}: only the running app offers Quit");
         h.get_by_label("Quit PhotoCraft").click();
         h.run_steps(3);
+        assert!(!sent.borrow().iter().any(|c| matches!(c, Command::Quit { .. })), "{view:?}: asks first");
+        h.get_by_label("Quit").click();
+        h.run_steps(3);
         assert!(sent.borrow().iter().any(|c| matches!(c, Command::Quit { app, force: false } if app == "photocraft")), "{view:?}");
     }
 }
@@ -8357,7 +8360,7 @@ fn quit_button_shows_only_while_the_app_runs() {
 /// Quit appears before Pin in the row. Pin must stay the focused control, or Enter would quit the app.
 #[test]
 fn a_focused_pin_stays_focused_when_the_app_starts() {
-    let (mut h, sent, events) = versions_harness(Machine { view: ViewMode::Table, ..Default::default() }, None, vec![]);
+    let (mut h, _, events) = versions_harness(Machine { view: ViewMode::Table, ..Default::default() }, None, vec![]);
     h.get_by_label("Pin PhotoCraft to top").focus();
     h.run_steps(2);
     events.borrow_mut().push(Event::Running { app: "photocraft".into(), running: true });
@@ -8365,6 +8368,6 @@ fn a_focused_pin_stays_focused_when_the_app_starts() {
     assert!(h.query_by_label("Quit PhotoCraft").is_some());
     h.key_press(egui::Key::Enter);
     h.run_steps(3);
-    assert!(!sent.borrow().iter().any(|c| matches!(c, Command::Quit { .. })));
+    assert!(h.query_by_label("Quit PhotoCraft?").is_none());
     assert!(h.query_by_label("Unpin PhotoCraft").is_some());
 }
