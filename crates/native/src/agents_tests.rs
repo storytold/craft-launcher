@@ -449,3 +449,93 @@ fn ai_agents_are_off_by_default_and_respect_the_flag() {
     let env_re_enables = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = false\n"), Some("AI-MCP"));
     assert!(flag_on_in(&env_re_enables), "CRAFT_FLAGS=AI-MCP overrides file opt-out");
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn launcher_managed_appimages_use_the_embedded_cli() {
+    let dir = tempfile::tempdir().unwrap();
+    let installed_image = Installed {
+        version: artcraft_launcher_core::version::parse("0.21.0"),
+        source: InstallSource::Launcher,
+        location: dir.path().join("soundcraft-0.21.0-linux-x86_64.AppImage").display().to_string(),
+        package: None,
+        externally_managed: false,
+        origin: None,
+        installation: None,
+    };
+    assert!(is_appimage_install(&installed_image));
+
+    let installed_binary = Installed { location: dir.path().join("soundcraft").display().to_string(), ..installed_image.clone() };
+    assert!(!is_appimage_install(&installed_binary));
+
+    let external_image = Installed { source: InstallSource::AppImage, ..installed_binary };
+    assert!(is_appimage_install(&external_image));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_appimage_contributes_the_cli_we_extract_from_its_image() {
+    let dir = tempfile::tempdir().unwrap();
+    let image = dir.path().join("photocraft-0.1.0-linux-x86_64.AppImage");
+    std::fs::write(&image, b"image").unwrap();
+    let installed = Installed {
+        version: artcraft_launcher_core::version::parse("0.1.0"),
+        source: InstallSource::Launcher,
+        location: image.display().to_string(),
+        package: None,
+        externally_managed: false,
+        origin: None,
+        installation: None,
+    };
+    let extract = |app: &CraftApp, found_image: &Path, slot: &Path| {
+        assert_eq!(app.id, "photocraft");
+        assert_eq!(found_image, image);
+        Some(slot.join("photocraft-cli"))
+    };
+    let cache = dir.path().join("cache");
+    let entry = appimage_entry(app("photocraft"), &installed, &cache, extract).unwrap();
+    assert_eq!(entry.id, "photocraft");
+    assert_eq!(entry.name, "PhotoCraft");
+    assert!(entry.command.is_absolute(), "the gateway must get a host path it can spawn: {entry:?}");
+    assert!(entry.command.ends_with("photocraft-cli"));
+    assert_eq!(entry.args, ["mcp"]);
+
+    let external = Installed { source: InstallSource::AppImage, ..installed.clone() };
+    assert!(appimage_entry(app("photocraft"), &external, &cache, |_, _, _| panic!("external image must not be executed")).is_none());
+
+    let upgraded = Installed { version: artcraft_launcher_core::version::parse("0.2.0"), ..installed };
+    let next = appimage_entry(app("photocraft"), &upgraded, &cache, |_, _, slot| Some(slot.join("photocraft-cli"))).unwrap();
+    assert_eq!(next.command, entry.command, "an app update should replace its cached CLI in place");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_appimage_cli_is_unpacked_once_and_replaced_when_the_image_changes() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let image = dir.path().join("photocraft.AppImage");
+    let runs = dir.path().join("runs");
+    let script = format!(
+        "#!/bin/sh\nprintf x >> '{}'\n[ \"$1\" = --appimage-extract ] || exit 1\n[ \"$2\" = usr/bin/photocraft-cli ] || exit 1\nmkdir -p squashfs-root/usr/bin\nprintf '#!/bin/sh\\n' > squashfs-root/usr/bin/photocraft-cli\nchmod +x squashfs-root/usr/bin/photocraft-cli\n",
+        runs.display()
+    );
+    std::fs::write(&image, &script).unwrap();
+    std::fs::set_permissions(&image, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let slot = dir.path().join("slot");
+
+    let cli = extract_appimage_cli(app("photocraft"), &image, &slot).unwrap();
+    assert!(cli.ends_with("photocraft-cli"));
+    assert_eq!(std::fs::metadata(&cli).unwrap().permissions().mode() & 0o111, 0o111, "the gateway must be able to run it");
+    assert_eq!(std::fs::read(&runs).unwrap(), b"x");
+    // The image is unchanged: no second unpack, even though the registry is refreshed again.
+    assert_eq!(extract_appimage_cli(app("photocraft"), &image, &slot).unwrap(), cli);
+    assert_eq!(std::fs::read(&runs).unwrap(), b"x");
+
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(10);
+    let file = std::fs::File::options().write(true).open(&image).unwrap();
+    file.set_modified(later).unwrap();
+    drop(file);
+    assert_eq!(extract_appimage_cli(app("photocraft"), &image, &slot).unwrap(), cli);
+    assert_eq!(std::fs::read(&runs).unwrap(), b"xx", "a new image must replace the cached CLI");
+}

@@ -670,12 +670,7 @@ pub mod linux {
     /// app's binary ([`owned_install`]), else a binary found on disk.
     pub fn detect(app: &CraftApp, snapshot: &Snapshot) -> Option<Installed> {
         if let Some((path, version)) = appimages(app).into_iter().next() {
-            return Some(appimage_install(app, path, version, |bin, app| {
-                let (program, args) = appimage_probe_command(bin, crate::process::in_sandbox())?;
-                let args: Vec<&str> = args.iter().map(String::as_str).collect();
-                let out = crate::process::capture(&program, &args, Duration::from_secs(5))?;
-                parse_cli_version(out.trim(), app)
-            }));
+            return Some(appimage_install(path, version));
         }
         let order = [InstallSource::Deb, InstallSource::Rpm, InstallSource::Pacman, InstallSource::Flatpak];
         if let Some(p) = packages::find(app, &snapshot.packages, &order) {
@@ -709,16 +704,8 @@ pub mod linux {
     }
 
     /// Bare AppImage names (for example Gear Lever's rename) carry no version (#471).
-    /// Probe only the selected unknown-version app; release filenames need no execution. No
-    /// package database owns an AppImage, so unlike [`owned_install`] (#1298) there is nothing
-    /// to ask instead: this is the same last resort as [`detect_system_install`].
-    pub(crate) fn appimage_install(
-        app: &CraftApp,
-        path: PathBuf,
-        version: Option<version::Version>,
-        probe: impl FnOnce(&Path, &CraftApp) -> Option<version::Version>,
-    ) -> Installed {
-        let version = version.or_else(|| probe(&path, app));
+    /// Do not execute an external AppImage to discover its version.
+    pub(crate) fn appimage_install(path: PathBuf, version: Option<version::Version>) -> Installed {
         Installed {
             version,
             source: InstallSource::AppImage,
@@ -728,13 +715,6 @@ pub mod linux {
             origin: None,
             installation: None,
         }
-    }
-
-    /// A host AppImage must be queried on the host when the launcher runs inside Flatpak,
-    /// just as launching it is. Paths remain individual arguments, never shell commands.
-    pub(crate) fn appimage_probe_command(bin: &Path, sandbox: bool) -> Option<(String, Vec<String>)> {
-        let path = bin.to_str()?.to_string();
-        Some(if sandbox { ("flatpak-spawn".into(), vec!["--host".into(), path, "--version".into()]) } else { (path, vec!["--version".into()]) })
     }
 
     /// A package the launcher knows no name for may still own the app's binary: a release may
@@ -865,37 +845,16 @@ mod linux_tests {
     use super::*;
 
     #[test]
-    fn renamed_appimage_reports_its_cli_version_and_offers_the_update() {
-        use artcraft_launcher_core::status::{AppStatus, Latest, status};
-        let app = CraftApp::by_id("photocraft").unwrap();
-        let installed = linux::appimage_install(app, PathBuf::from("/tmp/My Apps/photocraft.appimage"), None, |_, app| {
-            parse_cli_version("photocraft 0.7.0 (792616159, 2026-10-11)", app)
-        });
-        let latest = version::parse("0.9.0").unwrap();
-        assert_eq!(installed.version.as_ref().unwrap().to_string(), "0.7.0");
-        assert_eq!(status(Some(&installed), Latest::Found { version: Some(&latest), has_asset: true }), AppStatus::UpdateAvailable);
+    fn renamed_appimage_keeps_unknown_version_without_running_it() {
+        let installed = linux::appimage_install(PathBuf::from("/tmp/My Apps/photocraft.appimage"), None);
+        assert!(installed.version.is_none());
     }
 
     #[test]
-    fn known_appimage_versions_skip_the_probe_and_failed_probes_stay_unknown() {
-        let app = CraftApp::by_id("photocraft").unwrap();
-        let known = linux::appimage_install(app, PathBuf::from("photocraft-0.7.0-linux-x86_64.AppImage"), version::parse("0.7.0"), |_, _| {
-            panic!("release filename already gives the version")
-        });
+    fn appimage_versions_from_release_filenames_are_kept() {
+        let known = linux::appimage_install(PathBuf::from("photocraft-0.7.0-linux-x86_64.AppImage"), version::parse("0.7.0"));
         assert_eq!(known.version.unwrap().to_string(), "0.7.0");
-        let unknown = linux::appimage_install(app, PathBuf::from("photocraft.appimage"), None, |_, _| None);
-        assert!(unknown.version.is_none());
-        assert_eq!(unknown.source, InstallSource::AppImage);
-    }
-
-    #[test]
-    fn appimage_version_probe_uses_host_arguments_in_flatpak() {
-        let path = Path::new("/home/user/My Apps/photo;craft.appimage");
-        assert_eq!(linux::appimage_probe_command(path, false), Some((path.display().to_string(), vec!["--version".into()])));
-        assert_eq!(
-            linux::appimage_probe_command(path, true),
-            Some(("flatpak-spawn".into(), vec!["--host".into(), path.display().to_string(), "--version".into()]))
-        );
+        assert_eq!(known.source, InstallSource::AppImage);
     }
 
     #[test]
