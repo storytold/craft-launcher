@@ -301,8 +301,9 @@ impl FontsTab {
 
     /// Reads the font indexes and scans the installed fonts in the background, so the Fonts page
     /// opens with both. `now` is the seconds since launch. Does nothing once the page has them.
-    /// Before the warm-up is due it returns the seconds left, for the caller to ask for a frame
-    /// then: an idle window draws none by itself.
+    /// Until the page has them it returns the seconds to the next call that has work to do, for
+    /// the caller to ask for a frame then: an idle window draws none by itself, and neither
+    /// background thread can wake it.
     pub(crate) fn warm_up(&mut self, now: f64) -> Option<f64> {
         if self.grid.warm() {
             return None;
@@ -311,7 +312,7 @@ impl FontsTab {
             return Some(WARM_UP_AFTER_SECS - now);
         }
         self.grid.warm_up(&self.catalog, &self.installer);
-        None
+        (!self.grid.warm()).then(|| crate::font_grid::SCAN_POLL.as_secs_f64())
     }
 
     /// Stops the catalog watch while another page is drawn; the next [`FontsTab::toolbar`] restarts it.
@@ -398,5 +399,45 @@ mod tests {
         let Some(again) = store_in(&dir) else { return };
         assert!(!again.downloads_allowed(), "an explicit off is kept");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The warm-up runs while another page is shown, in a window that may be idle. Neither of its
+    /// threads can wake the window, so the warm-up asks for another frame for as long as the page
+    /// has not taken their results in. Without that the results wait for the user's next input.
+    #[test]
+    fn the_warm_up_asks_for_another_frame_until_the_page_has_its_fonts() {
+        let root = std::env::temp_dir().join(format!("launcher-fonts-warm-up-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(std::fs::create_dir_all(&root).is_ok());
+        let env = FontEnv { os: craft_font_manager::craft_font_catalog::Os::Unix, root: root.clone(), ..FontEnv::default() };
+        let mut tab = FontsTab {
+            grid: Default::default(),
+            catalog: Arc::new(Catalog::new(env)),
+            installer: Arc::new(NoStore),
+            consent: None,
+            preview: None,
+            watch: None,
+            sources: Default::default(),
+            craft_only: None,
+            summary: None,
+        };
+        assert!(tab.warm_up(0.0).is_some_and(|wait| wait > 0.0), "before it is due, the warm-up says when to call again");
+        assert!(!tab.grid.loading(), "the warm-up started before it was due");
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let mut waited = false;
+        loop {
+            let wait = tab.warm_up(WARM_UP_AFTER_SECS);
+            let warm = tab.grid.warm();
+            assert_eq!(wait.is_some(), !warm, "the warm-up asks for another frame exactly while the page lacks its fonts");
+            if warm {
+                break;
+            }
+            waited = true;
+            assert!(std::time::Instant::now() < deadline, "the warm-up never ended");
+            std::thread::yield_now();
+        }
+        assert!(waited, "the warm-up ended in its first call, so nothing was waited for");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
