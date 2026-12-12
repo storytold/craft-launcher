@@ -68,6 +68,12 @@ pub fn hud(ui: &mut Ui, text: &str, color: Color32) -> Response {
     resp
 }
 
+/// A fact's value, wrapped when long. Its own layout is not justified: in a justified one, such as
+/// `ui.columns`, egui spreads a wrapped line's letters across the full width.
+pub fn fact_value(ui: &mut Ui, text: &str, color: Color32) -> Response {
+    ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| ui.add(egui::Label::new(RichText::new(text).size(14.0).color(color)).wrap())).inner
+}
+
 /// A mono label cut to one line with "…" where it is wider than `max_width`; the full text shows
 /// on hover and is what screen readers read.
 pub fn hud_elided(ui: &mut Ui, text: &str, color: Color32, max_width: f32) -> Response {
@@ -1303,6 +1309,43 @@ pub fn heading(text: &str, size: f32, color: Color32) -> RichText {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A fact's value that wraps in a column (a justified layout) keeps its letters where an
+    /// unjustified line puts them, instead of spreading them across the column.
+    #[test]
+    fn a_wrapped_fact_value_in_a_column_keeps_its_letter_spacing() {
+        const TEXT: &str = "Windows, Linux, macOS, Android, web";
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx, None);
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(400.0, 300.0));
+        let mut drawn = None;
+        for _ in 0..2 {
+            let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+            let out = ctx.run_ui(input, |ui| {
+                ui.columns(2, |cols| {
+                    fact_value(&mut cols[0], TEXT, Color32::WHITE);
+                });
+            });
+            drawn = out.shapes.iter().find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.job.text == TEXT => Some(Arc::clone(&text.galley)),
+                _ => None,
+            });
+            out.drop_without_applying_deltas();
+        }
+        let drawn = drawn.expect("the value is drawn");
+        let mut job = (*drawn.job).clone();
+        job.justify = false;
+        let natural = ctx.fonts_mut(|fonts| fonts.layout_job(job));
+        let first_end =
+            |galley: &Galley| galley.rows.first().and_then(|row| row.glyphs.last()).map_or(0.0, |glyph| glyph.pos.x + glyph.advance_width);
+        assert!(drawn.rows.len() > 1, "the value does not wrap at {}", drawn.job.wrap.max_width);
+        assert!(
+            (first_end(&drawn) - first_end(&natural)).abs() < 0.5,
+            "the first line ends at {} instead of {}: its letters are spread",
+            first_end(&drawn),
+            first_end(&natural)
+        );
+    }
 
     /// The release that ends a window move is never delivered on Linux and the BSDs (#1358), so
     /// both drags below are left unreleased on purpose: each must still start its own move.

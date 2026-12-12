@@ -64,7 +64,7 @@ pub(super) fn fact_pair(ui: &mut Ui, item: &Listing, t: &Tokens, pair: &[(&'stat
             widgets::hud(ui, label, t.table_heading());
             match value {
                 Value::Text(text) => {
-                    ui.add(egui::Label::new(egui::RichText::new(text).size(14.0).color(t.ink_strong)).wrap());
+                    widgets::fact_value(ui, text, t.ink_strong);
                 }
                 Value::Hosts => {
                     ui.horizontal_wrapped(|ui| {
