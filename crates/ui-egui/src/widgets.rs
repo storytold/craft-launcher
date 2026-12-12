@@ -482,6 +482,8 @@ pub fn hud_link(ui: &mut Ui, text: &str, url: &str) -> Response {
 
 /// The room a [`badge`] gives its text, left and right together.
 const BADGE_PAD_X: f32 = 12.0;
+/// The height of a [`badge`].
+pub(crate) const BADGE_H: f32 = 20.0;
 
 /// How wide [`badge`] draws `text`, for a row that must leave it room.
 pub fn badge_width(ui: &Ui, text: &str) -> f32 {
@@ -492,7 +494,7 @@ pub fn badge_width(ui: &Ui, text: &str) -> f32 {
 pub fn badge(ui: &mut Ui, text: &str, color: Color32) -> Response {
     let t = Tokens::get(ui.ctx());
     let galley = caps(ui, text, 10.0, theme::mono(), 1.0, color);
-    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + BADGE_PAD_X, 20.0), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + BADGE_PAD_X, BADGE_H), Sense::hover());
     ui.painter().rect(rect, CornerRadius::ZERO, t.sunken, t.hairline(), egui::StrokeKind::Inside);
     paint_centred(ui, rect, galley, color);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
