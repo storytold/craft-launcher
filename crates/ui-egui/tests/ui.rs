@@ -141,7 +141,7 @@ fn test_harness_builder<State>(theme: egui::Theme) -> egui_kittest::HarnessBuild
     } else {
         artcraft_launcher_ui_egui::theme::ThemeChoice::Light
     };
-    egui_kittest::HarnessBuilder::default()
+    let builder = egui_kittest::HarnessBuilder::default()
         // 0.37 defaults: strict accessible names and a panic on a missing glyph. Neither is
         // relaxed here; fixed controls are painter-drawn and dynamic notes/feed text uses the
         // attributed monochrome emoji fonts.
@@ -152,7 +152,50 @@ fn test_harness_builder<State>(theme: egui::Theme) -> egui_kittest::HarnessBuild
             artcraft_launcher_ui_egui::theme::install_fonts(ctx, None);
             egui_extras::install_image_loaders(ctx);
             artcraft_launcher_ui_egui::theme::apply(ctx, choice);
-        })
+        });
+    #[cfg(windows)]
+    let builder = builder.renderer(egui_kittest::LazyRenderer::new(screenshot_renderer));
+    builder
+}
+
+#[cfg(windows)]
+fn screenshot_renderer() -> egui_kittest::wgpu::WgpuTestRenderer {
+    let mut setup = egui_kittest::wgpu::default_wgpu_setup();
+    if let egui_wgpu::WgpuSetup::CreateNew(setup) = &mut setup {
+        // kittest prefers a CPU adapter (WARP on Windows) even when a GPU is available, and
+        // WARP's DX12 readback can lose the device, so screenshots prefer hardware. A runner
+        // with only a CPU adapter still gets it. Within one device type, kittest's backend
+        // order is kept. If the chosen adapter fails to create a device, no other adapter
+        // is tried.
+        setup.native_adapter_selector = Some(std::sync::Arc::new(|adapters, _| {
+            use egui_wgpu::wgpu::{Backend, DeviceType};
+            adapters
+                .iter()
+                .min_by_key(|adapter| {
+                    let info = adapter.get_info();
+                    let device_rank = match info.device_type {
+                        DeviceType::DiscreteGpu => 0,
+                        DeviceType::IntegratedGpu => 1,
+                        DeviceType::VirtualGpu => 2,
+                        DeviceType::Other => 3,
+                        DeviceType::Cpu => 4,
+                    };
+                    // The same order as `egui_kittest::wgpu::default_wgpu_setup`.
+                    let backend_rank = match info.backend {
+                        Backend::Metal => 0,
+                        Backend::Vulkan => 1,
+                        Backend::Dx12 => 2,
+                        Backend::Gl => 4,
+                        Backend::BrowserWebGpu => 6,
+                        Backend::Noop => 7,
+                    };
+                    (device_rank, backend_rank)
+                })
+                .cloned()
+                .ok_or_else(|| "No screenshot adapter found".to_owned())
+        }));
+    }
+    egui_kittest::wgpu::WgpuTestRenderer::from_setup(setup)
 }
 
 fn release(id: &str, v: &str, at: i64) -> Release {
