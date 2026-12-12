@@ -140,25 +140,32 @@ pub(crate) fn switch_row(ui: &mut Ui, on: &mut bool, title: &str, helper: &str) 
         ui.ctx().accesskit_node_builder(response.id, |node| node.set_description(helper));
     }
     if ui.is_rect_visible(rect) {
+        let rtl = crate::i18n::current().rtl();
         let top = rect.center().y - text_height / 2.0;
         let helper_top = top + title_galley.size().y + 3.0;
-        ui.painter().galley(egui::pos2(rect.left(), top), title_galley, t.ink);
+        let title_x = if rtl { rect.right() - title_galley.size().x } else { rect.left() };
+        ui.painter().galley(egui::pos2(title_x, top), title_galley, t.ink);
         if let Some(galley) = helper_galley {
-            ui.painter().galley(egui::pos2(rect.left(), helper_top), galley, t.muted);
+            let helper_x = if rtl { rect.right() - galley.size().x } else { rect.left() };
+            ui.painter().galley(egui::pos2(helper_x, helper_top), galley, t.muted);
         }
-        let track = egui::Rect::from_min_size(egui::pos2(rect.right() - toggle::TRACK.x, rect.center().y - toggle::TRACK.y / 2.0), toggle::TRACK);
+        let track_x = if rtl { rect.left() } else { rect.right() - toggle::TRACK.x };
+        let track = egui::Rect::from_min_size(egui::pos2(track_x, rect.center().y - toggle::TRACK.y / 2.0), toggle::TRACK);
         toggle::paint_track(ui, &response, track, state, &t);
         row_divider(ui, rect.x_range(), rect.top(), rect.bottom());
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// One line of the runtime card: what it is at the left, its value at the right.
+/// One line of the runtime card: what it is at the start, its value at the opposite edge.
 pub(crate) fn fact(ui: &mut Ui, key: &str, value: &str) {
     let t = Tokens::get(ui.ctx());
-    ui.horizontal(|ui| {
+    let rtl = crate::i18n::current().rtl();
+    let row_layout = if rtl { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) };
+    let val_layout = if rtl { egui::Layout::left_to_right(egui::Align::Center) } else { egui::Layout::right_to_left(egui::Align::Center) };
+    ui.with_layout(row_layout, |ui| {
         ui.label(RichText::new(key).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.with_layout(val_layout, |ui| {
             // Wrapped: a long value takes more lines in the room beside the key, and never runs over it.
             ui.add(egui::Label::new(RichText::new(value).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.ink)).wrap());
         });
@@ -258,8 +265,15 @@ impl LauncherUi {
         let pref = crate::i18n::Lang::from_pref(&self.settings.language);
         if pref.needs_cjk_font() && !theme::cjk_font_available(pref) {
             // In English on purpose: the language asked for can't be drawn.
-            let text = "No font for this language was found on this system, so the interface stays in English. \
-                        Installing one (for example Noto Sans CJK or Noto Sans Georgian) and restarting fixes it.";
+            let font_example = match pref.script() {
+                Some(crate::i18n::Script::Hebrew) => "Noto Sans Hebrew",
+                Some(crate::i18n::Script::Georgian) => "Noto Sans Georgian",
+                _ => "Noto Sans CJK",
+            };
+            let text = format!(
+                "No font for this language was found on this system, so the interface stays in English. \
+                 Installing one (for example {font_example}) and restarting fixes it."
+            );
             ui.add_space(8.0);
             ui.add(egui::Label::new(RichText::new(text).size(crate::settings_dialog::scaled(ui, 12.0)).color(Tokens::get(ui.ctx()).warn)).wrap());
         }
@@ -286,7 +300,12 @@ impl LauncherUi {
             ui.add_space(6.0);
             folder(ui, tl!("Config & logs"), &runtime.logs_folder);
             ui.separator();
-            ui.horizontal(|ui| {
+            let row_layout = if crate::i18n::current().rtl() {
+                egui::Layout::right_to_left(egui::Align::Center)
+            } else {
+                egui::Layout::left_to_right(egui::Align::Center)
+            };
+            ui.with_layout(row_layout, |ui| {
                 let width = ((ui.available_width() - ui.spacing().item_spacing.x) / 2.0).floor();
                 for (label, which) in [(tl!("Open config"), RuntimeFolder::Config), (tl!("Open logs"), RuntimeFolder::Logs)] {
                     if widgets::button(ui, label, Kind::Secondary, width).clicked()

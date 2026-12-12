@@ -421,11 +421,14 @@ impl LauncherUi {
     /// The Apps toolbar's main row: origin tabs, optional hidden-apps toggle, update-all/refresh
     /// pair, and the view switcher. Returns whether Update all moves to a compact second row.
     fn toolbar_row(&mut self, ui: &mut Ui, updates: usize) -> bool {
+        if self.page != Page::Apps {
+            return false;
+        }
         let mut compact = false;
-        ui.horizontal(|ui| {
-            if self.page != Page::Apps {
-                return;
-            }
+        let rtl = current().rtl();
+        let outer = if rtl { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) };
+        let inner = if rtl { egui::Layout::left_to_right(egui::Align::Center) } else { egui::Layout::right_to_left(egui::Align::Center) };
+        ui.allocate_ui_with_layout(vec2(ui.available_width(), crate::density::control_h(ui)), outer, |ui| {
             self.origin_tabs(ui);
             if self.settings.view == ViewMode::Grid && ui.ctx().content_rect().width() >= 1200.0 {
                 ui.add_space(12.0);
@@ -448,7 +451,7 @@ impl LauncherUi {
             // caption and an allowance for the layout spacing.
             let update_width = widgets::button_width(ui, tl!("Update all"), 104.0);
             compact = show_update && ui.available_width() < 92.0 + update_width;
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.with_layout(inner, |ui| {
                 self.view_menu(ui);
                 ui.add_space((12.0 - ui.spacing().item_spacing.x).max(0.0));
                 ui.scope(|ui| {
@@ -860,15 +863,23 @@ impl LauncherUi {
 
     /// The second row places Sort on narrow windows, or Update all when crowded.
     fn toolbar_compact_row(&mut self, ui: &mut Ui, updates: usize, compact: bool) {
+        let show_sort = self.settings.view == ViewMode::Grid && ui.ctx().content_rect().width() < 1200.0;
+        let show_update = compact && self.caps.manage_apps && updates > 0;
+        if self.page != Page::Apps || (!show_sort && !show_update) {
+            return;
+        }
+        let rtl = current().rtl();
+        let outer = if rtl { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) };
+        let inner = if rtl { egui::Layout::left_to_right(egui::Align::Center) } else { egui::Layout::right_to_left(egui::Align::Center) };
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
+        ui.allocate_ui_with_layout(vec2(ui.available_width(), crate::density::control_h(ui)), outer, |ui| {
             // Grid only, as on the main row: Table view sorts by its column headers at every
             // width, and this picker has no caption for the Description or Publisher column.
-            if self.settings.view == ViewMode::Grid && ui.ctx().content_rect().width() < 1200.0 {
+            if show_sort {
                 self.sort_picker(ui);
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if compact && self.caps.manage_apps && updates > 0 {
+            ui.with_layout(inner, |ui| {
+                if show_update {
                     self.update_all_button(ui, updates);
                 }
             });
@@ -1077,12 +1088,15 @@ impl LauncherUi {
             let short = fmt(tl!("Next check at {time}"), &[("time", &time)]);
             (format!("· {full}"), format!("· {short}"))
         });
-        // The icons on the right keep their size; the status on the left gets what is left and
+        let rtl = current().rtl();
+        let outer = if rtl { egui::Layout::left_to_right(egui::Align::Center) } else { egui::Layout::right_to_left(egui::Align::Center) };
+        let inner = if rtl { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) };
+        // The icons on the opposite edge keep their size; the status gets what is left and
         // is cut short with "…", never drawn under them.
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.allocate_ui_with_layout(vec2(ui.available_width(), ui.spacing().interact_size.y), outer, |ui| {
             widgets::icon_links(ui, icon, &links);
             ui.add_space(8.0);
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.with_layout(inner, |ui| {
                 // While GitHub is rate limited, saying so matters more than when we last checked.
                 let avail = ui.available_width();
                 let text = |s: &str| RichText::new(s).size(12.0).color(t.warn);
@@ -1130,10 +1144,12 @@ impl LauncherUi {
         ui.add_space(24.0);
     }
 
+    /// Lays out one block of app cards in a grid, ordering columns right-to-left when the UI locale is RTL.
     fn grid_block(&mut self, ui: &mut Ui, ids: &[&'static str], bridge: bool) {
         if ids.is_empty() && !bridge {
             return;
         }
+        let rtl = current().rtl();
         let width = ui.available_width();
         let layout = crate::catalog_layout::CatalogLayout::new(ui.ctx().content_rect().width(), self.settings.icon_size);
         let (cols, card_w) = layout.columns(width);
@@ -1142,7 +1158,8 @@ impl LauncherUi {
             let height = crate::card_parts::card_row_height(ui, self.settings.icon_size);
             let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
             for (column, id) in row.iter().enumerate() {
-                let min = area.min + vec2(column as f32 * (card_w + layout.gap), 0.0);
+                let visual_col = if rtl { cols - 1 - column } else { column };
+                let min = area.min + vec2(visual_col as f32 * (card_w + layout.gap), 0.0);
                 let slot = Rect::from_min_size(min, vec2(card_w, height));
                 // The slot takes the drop; the card itself may be sliding or lifted (`card_order`).
                 let viewport = ui.clip_rect();
@@ -1155,7 +1172,8 @@ impl LauncherUi {
                 self.card(&mut own, id, place.rect, layout.icon);
             }
             if rows.peek().is_none() && bridge && row.len() < cols {
-                let min = area.min + vec2(row.len() as f32 * (card_w + layout.gap), 0.0);
+                let visual_col = if rtl { cols - 1 - row.len() } else { row.len() };
+                let min = area.min + vec2(visual_col as f32 * (card_w + layout.gap), 0.0);
                 self.community_bridge(ui, Rect::from_min_size(min, vec2(card_w, height)));
             }
             if rows.peek().is_some() {
@@ -1168,7 +1186,9 @@ impl LauncherUi {
             }
             let height = crate::card_parts::card_row_height(ui, self.settings.icon_size);
             let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-            self.community_bridge(ui, Rect::from_min_size(area.min, vec2(card_w, height)));
+            let visual_col = if rtl { cols - 1 } else { 0 };
+            let min = area.min + vec2(visual_col as f32 * (card_w + layout.gap), 0.0);
+            self.community_bridge(ui, Rect::from_min_size(min, vec2(card_w, height)));
         }
     }
 

@@ -45,21 +45,24 @@ impl Category {
 /// accessibility (0.37's kittest fails unnamed input widgets).
 fn row(ui: &mut Ui, label: &str, control_width: f32, add: &mut dyn FnMut(&mut Ui, egui::Id)) {
     let t = Tokens::get(ui.ctx());
+    let rtl = crate::i18n::current().rtl();
     let font = egui::TextStyle::Body.resolve(ui.style());
     let label_width = ui.painter().layout_no_wrap(label.to_string(), font, t.ink).size().x;
     if label_width + control_width + ui.spacing().item_spacing.x > ui.available_width() {
         let label = ui.label(label);
         add(ui, label.id);
     } else {
-        ui.horizontal(|ui| {
+        let outer = if rtl { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) };
+        let inner = if rtl { egui::Layout::left_to_right(egui::Align::Center) } else { egui::Layout::right_to_left(egui::Align::Center) };
+        ui.allocate_ui_with_layout(vec2(ui.available_width(), crate::density::control_h(ui)), outer, |ui| {
             let label = ui.label(label);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.with_layout(inner, |ui| {
                 // A ComboBox grows to the width its layout offers, so leaving it loose made it
                 // start at the label's last glyph and paint over the words at a narrow dialog
-                // width. A fixed-width allocation at the right keeps it clear of the label and
-                // still leaves the dialog itself as narrow as before.
+                // width. A fixed-width allocation at the opposite edge keeps it clear of the label
+                // and still leaves the dialog itself as narrow as before.
                 let width = control_width.min(ui.available_width());
-                ui.allocate_ui_with_layout(vec2(width, crate::density::control_h(ui)), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.allocate_ui_with_layout(vec2(width, crate::density::control_h(ui)), outer, |ui| {
                     add(ui, label.id);
                 });
             });
@@ -125,13 +128,16 @@ pub(crate) fn setting_row(ui: &mut Ui, label: &str, helper: &str, control: impl 
         stacked_row(ui, label, helper, 10.0, control);
         return;
     }
+    let rtl = crate::i18n::current().rtl();
+    let outer = if rtl { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) };
+    let inner = if rtl { egui::Layout::left_to_right(egui::Align::Center) } else { egui::Layout::right_to_left(egui::Align::Center) };
     // The row is its fixed height at least, and taller when the name and help need it (a help
     // line that wraps, a larger text size), so the text never crosses the divider of the next row.
     let text_height = SETTING_ROW_LEAD + text_block_height(ui, label, helper, text_width);
     let height = (text_height + 4.0).max(row_scaled(ui, 62.0));
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
-    let mut line = ui.new_child(egui::UiBuilder::new().id_salt(label).max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
-    let text = line.vertical(|ui| {
+    let mut line = ui.new_child(egui::UiBuilder::new().id_salt(label).max_rect(rect).layout(outer));
+    let text = line.with_layout(egui::Layout::top_down(if rtl { egui::Align::Max } else { egui::Align::Min }), |ui| {
         ui.set_max_width(text_width);
         ui.add_space(SETTING_ROW_LEAD);
         let label = ui.strong(label);
@@ -139,8 +145,9 @@ pub(crate) fn setting_row(ui: &mut Ui, label: &str, helper: &str, control: impl 
         label.id
     });
     let id = text.inner;
-    let drawn = line.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.horizontal(|ui| control(ui, id)).response.rect).inner;
-    if drawn.left() < text.response.rect.right() {
+    let drawn = line.with_layout(inner, |ui| ui.with_layout(outer, |ui| control(ui, id)).response.rect).inner;
+    let overlaps = if rtl { drawn.right() > text.response.rect.left() } else { drawn.left() < text.response.rect.right() };
+    if overlaps {
         ui.data_mut(|d| d.insert_temp(too_wide_id, drawn.width()));
         ui.ctx().request_discard("a Settings control is wider than the room beside its text");
     }
@@ -180,7 +187,6 @@ pub(crate) fn picker<R>(
     })
     .inner
 }
-
 pub(crate) fn note(ui: &mut Ui, text: &str) {
     let t = Tokens::get(ui.ctx());
     ui.label(RichText::new(text).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted));
