@@ -13,7 +13,7 @@ use artcraft_launcher_core::protocol::{
     PAUSED_BY_CONNECTION, PausedDownload, Source, VersionTrack, WayBack, is_paused,
 };
 use artcraft_launcher_core::release::{Asset, Priority, Release, ReleaseQuery};
-use artcraft_launcher_core::{CraftApp, Installed, PackageKind, version};
+use artcraft_launcher_core::{CraftApp, InstallSource, Installed, PackageKind, version};
 
 use crate::feed_throttle::{self, FeedThrottle, Outcome};
 use crate::http::{self, FeedError, Http, Stop};
@@ -1325,13 +1325,17 @@ impl NativeBackend {
                 "install/update"
             }
         );
-        // Held from here until the job ends: the job downloads into the downloads folder and
-        // installs from it, so the folder must not be moved or cleared under it (Settings >
-        // Storage, Reset). Refused, not queued, while such a change runs: see `cache_gate`.
+        // Classify the same uninstall target the worker will use, even if detection publishes a
+        // different source before the worker starts. MSI removal's session files live in downloads.
+        let uninstall_target =
+            if uninstall && self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable { self.installed(app.id) } else { None };
+        // Jobs that use downloads hold it from admission to completion. A move or clear in
+        // progress refuses those jobs (see `cache_gate`).
         // A move holds it too: moving a Windows Installer copy downloads its package first, and
         // the app's folder and the downloads folder are checked against each other, so neither
         // may change place under that check.
-        let cache = if uninstall || launching {
+        let uses_downloads = !launching && (!uninstall || uninstall_target.as_ref().is_some_and(|installed| installed.source == InstallSource::Msi));
+        let cache = if !uses_downloads {
             None
         } else {
             match crate::cache_gate::enter(&self.paths) {
@@ -1381,7 +1385,8 @@ impl NativeBackend {
             spawn(Box::new(move || {
                 let job = job;
                 let _cache = cache;
-                let existing = shared.installed.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
+                let existing =
+                    if uninstall { uninstall_target } else { shared.installed.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned() };
                 let record = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).apps.get(app.id).cloned();
                 let result = if let Work::Launch(args) = &work {
                     run_nightly_launch(app, &shared, &paths, platform, &stop, args)
@@ -5472,6 +5477,41 @@ prerelease = true
         assert!(crate::cache_gate::change(&backend.paths).is_err(), "no move or clear under an admitted job");
         drop(job);
         assert!(crate::cache_gate::change(&backend.paths).is_ok());
+    }
+
+    #[test]
+    fn msi_removal_and_a_change_to_the_downloads_folder_never_overlap() {
+        let root = tempfile::tempdir().unwrap();
+        let mut backend = backend(root.path(), Platform { os: Os::Windows, arch: Arch::X64 }, None);
+        let worker = Arc::new(Mutex::new(None));
+        let held = worker.clone();
+        backend.spawn = Arc::new(move |work| *held.lock().unwrap() = Some(work));
+        let app = CraftApp::by_id(APP).unwrap();
+        let msi = copy_of("0.4.0", InstallSource::Msi, r"C:\Apps\PhotoCraft\photocraft.exe");
+        backend.shared.store_detected(app.id, Some(&msi));
+
+        let change = crate::cache_gate::change(&backend.paths).unwrap();
+        assert!(!backend.start_job(app.id, Work::Uninstall));
+        assert!(worker.lock().unwrap().is_none());
+        assert!(backend.shared.jobs.lock().unwrap().is_empty());
+        assert!(backend.poll().iter().any(|event| matches!(
+            event,
+            Event::JobFinished { app, result: Err(error) } if app == APP && error.contains("moved or cleared")
+        )));
+        drop(change);
+
+        let start = backend.prepare_job(app.id, Work::Uninstall).expect("the folder is free again");
+        assert!(crate::cache_gate::change(&backend.paths).is_err(), "the prepared removal holds the folder");
+        start();
+        assert!(crate::cache_gate::change(&backend.paths).is_err(), "the worker owns the lease");
+        drop(worker.lock().unwrap().take().unwrap());
+
+        let change = crate::cache_gate::change(&backend.paths).unwrap();
+        let portable = Installed { source: InstallSource::Launcher, ..msi };
+        backend.shared.store_detected(app.id, Some(&portable));
+        assert!(backend.start_job(app.id, Work::Uninstall), "portable removal can run during a move");
+        drop(worker.lock().unwrap().take().unwrap());
+        drop(change);
     }
 
     #[test]

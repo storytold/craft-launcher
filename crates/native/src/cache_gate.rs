@@ -1,8 +1,8 @@
 //! Who may use the downloads folder right now.
 //!
 //! Two kinds of work touch the folder (`Paths::downloads`):
-//! - A job that downloads into it and installs from it. It holds a [`CacheUse`] from the moment
-//!   it is admitted until it ends. Any number may hold one at once.
+//! - A job that uses it for downloads, packages or installer session files. It holds a
+//!   [`CacheUse`] from the moment it is admitted until it ends. Any number may hold one at once.
 //! - A change to the folder as a whole: moving it, clearing it, Reset. It holds the one
 //!   [`CacheChange`] for as long as it runs.
 //!
@@ -83,7 +83,7 @@ pub fn change(paths: &Paths) -> Result<CacheChange, String> {
         return Err("The downloads folder is already being moved or cleared.".into());
     }
     if state.users > 0 {
-        return Err("An install or update is using the downloads folder. Finish or cancel it first.".into());
+        return Err("An app operation is using the downloads folder. Finish or cancel it first.".into());
     }
     state.changing = true;
     Ok(CacheChange(paths.data.clone()))

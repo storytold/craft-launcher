@@ -563,7 +563,7 @@ fn downgrade(dir: &Path, job: &Job, facts: &dyn super::identity::PackageFacts) -
         previous: job.previous.version(),
         // Only the machine's registrations: an elevated `msiexec /x` must never take a product
         // code from HKCU, which the person's own programs can write.
-        remove: &mut || windows::remove_listed(app, &installs),
+        remove: &mut || windows::remove_listed(app, &installs, None),
         install_chosen: &mut || windows::run_direct(&chosen, folder, scope),
         reinstall_previous: reinstall.as_mut().map(|r| r as &mut dyn FnMut() -> Result<(), String>),
     });

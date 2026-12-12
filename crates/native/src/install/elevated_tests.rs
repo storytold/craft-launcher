@@ -381,7 +381,7 @@ fn an_unsigned_helper_is_never_started() {
 fn a_held_program_can_still_be_started_but_not_replaced() {
     let dir = tempfile::tempdir().unwrap();
     let program = dir.path().join(HELPER);
-    std::fs::copy(super::super::windows::msiexec().with_file_name("hostname.exe"), &program).unwrap();
+    std::fs::copy(super::super::windows::msiexec().unwrap().with_file_name("hostname.exe"), &program).unwrap();
     let held = open_unchangeable(&program).unwrap();
     assert!(std::fs::OpenOptions::new().write(true).open(&program).is_err(), "changed while held");
     assert!(std::fs::rename(&program, dir.path().join("moved.exe")).is_err(), "moved while held");

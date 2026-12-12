@@ -113,10 +113,10 @@ the route.
   it. Tracked separately, not in #1080.
 - **The one-prompt batch route returns, differently (#1083):** "Update all" again asks once for a
   batch of all-users apps, but by elevating the launcher's own signed exe with `ShellExecuteEx`
-  (`runas` verb) — no PowerShell, nothing encoded, nothing hidden — and every package is still held
-  and re-hashed before `msiexec` runs it with its own visible progress window
-  (`crates/native/src/install/msi_session.rs`). It owes the same behavioural-antivirus confirmation
-  test below before it ships in a release.
+  (`runas` verb), without PowerShell or encoded scripts. The launcher shows the install status.
+  The helper holds and re-hashes each package before running Windows Installer without a separate
+  progress window (`crates/native/src/install/msi_session.rs`). Run the behavioural-antivirus
+  confirmation below before shipping this route in a release.
 - **Confirmation:** test on a Windows VM with Kaspersky and behaviour detection on. Run Update all
   with two or more outdated all-users apps on an affected build, then on a build with #1077. The
   test only counts if the affected build reproduces the flag.

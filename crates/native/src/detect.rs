@@ -138,7 +138,12 @@ const PUBLISHER: &str = "Learning Machines LLC";
 /// installers have registered.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn is_installer_entry(app: &CraftApp, display_name: &str, publisher: &str) -> bool {
-    publisher == app.msi_publisher.unwrap_or(PUBLISHER) && app.names().any(|n| n == display_name)
+    matches_msi_registration(app.msi_registration(), display_name, publisher)
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn matches_msi_registration(identity: artcraft_launcher_core::catalog::MsiRegistration<'_>, display_name: &str, publisher: &str) -> bool {
+    publisher == identity.publisher.unwrap_or(PUBLISHER) && (display_name == identity.name || identity.former_names.contains(&display_name))
 }
 
 /// Where a Windows install of `app` may keep its exe, in the order to try: the entry's
@@ -273,7 +278,10 @@ pub mod windows {
     use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY};
     use winreg::{HKEY, RegKey};
 
-    use super::{CraftApp, InstallSource, Installed, exe_candidates, install_dir_keys, is_installer_entry, suite_folders, version};
+    use super::{
+        CraftApp, InstallSource, Installed, exe_candidates, install_dir_keys, is_installer_entry, matches_msi_registration, suite_folders, version,
+    };
+    use artcraft_launcher_core::catalog::MsiRegistration;
 
     const UNINSTALL: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
 
@@ -346,12 +354,16 @@ pub mod windows {
     /// asked. All records are read, not the deduplicated list, so a copy registered both per-user and
     /// per-machine gives no answer and the update stops.
     pub fn record_scope(app: &CraftApp, product_code: &str) -> Option<crate::install::MsiScope> {
+        registration_scope(app.msi_registration(), product_code)
+    }
+
+    pub(crate) fn registration_scope(identity: MsiRegistration<'_>, product_code: &str) -> Option<crate::install::MsiScope> {
         let scopes = UNINSTALL_ROOTS.into_iter().filter_map(|(hive, flags)| {
             let root = RegKey::predef(hive).open_subkey_with_flags(UNINSTALL, KEY_READ | flags).ok()?;
             let key = root.open_subkey_with_flags(product_code, KEY_READ | flags).ok()?;
             let name: String = key.get_value("DisplayName").unwrap_or_default();
             let publisher: String = key.get_value("Publisher").unwrap_or_default();
-            is_installer_entry(app, &name, &publisher).then(|| record_context(hive))
+            matches_msi_registration(identity, &name, &publisher).then(|| record_context(hive))
         });
         crate::msi_context::single_scope(scopes)
     }
