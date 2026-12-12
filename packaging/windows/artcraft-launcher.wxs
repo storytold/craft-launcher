@@ -133,6 +133,9 @@
         <Control Id="DesktopShortcut" Type="CheckBox" X="20" Y="186" Width="330" Height="17" Property="INSTALLDESKTOPSHORTCUT" CheckBoxValue="1" Text="!(loc.ArtCraftDesktopShortcut)" />
       </Dialog>
     </UI>
+    <!-- The folder check (WixUIValidatePath) sets this to 1 or 0. It starts at 1 so setup goes on
+         when Windows Installer fails to start the check (#364). -->
+    <Property Id="WIXUI_INSTALLDIR_VALID" Value="1" />
     <!-- Our own art, drawn by package.ps1 from the ArtCraft mark and the Craft apps' icons. -->
     <WixVariable Id="WixUIBannerBmp" Value="$(var.BannerBmp)" />
     <WixVariable Id="WixUIDialogBmp" Value="$(var.DialogBmp)" />
