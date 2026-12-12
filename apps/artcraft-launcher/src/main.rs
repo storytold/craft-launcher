@@ -937,7 +937,7 @@ impl Host for DesktopHost {
         runtime_info::export_settings(&settings)
     }
 
-    fn storage(&mut self, apps: &[(String, String)], apps_folder: Option<&str>) -> Option<artcraft_launcher_ui_egui::Storage> {
+    fn storage(&mut self, apps: &[artcraft_launcher_ui_egui::StorageApp], apps_folder: Option<&str>) -> Option<artcraft_launcher_ui_egui::Storage> {
         self.storage.snapshot(apps, apps_folder)
     }
 
