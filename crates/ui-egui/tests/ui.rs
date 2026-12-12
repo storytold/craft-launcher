@@ -8357,6 +8357,36 @@ fn quit_button_shows_only_while_the_app_runs() {
     }
 }
 
+/// An update accepted while the app is still quitting waits for that quit instead of sending another.
+#[test]
+fn quit_and_update_joins_a_quit_under_way() {
+    let (mut h, sent, events) = versions_harness(Machine { view: ViewMode::Table, ..Default::default() }, None, vec![]);
+    let app = || "photocraft".to_string();
+    let quits = || sent.borrow().iter().filter(|c| matches!(c, Command::Quit { .. })).count();
+    let installs = || sent.borrow().iter().filter(|c| matches!(c, Command::Install { .. })).count();
+    events.borrow_mut().push(Event::Running { app: app(), running: true });
+    h.run_steps(3);
+    h.get_by_label("Quit PhotoCraft").click();
+    h.run_steps(3);
+    h.get_by_label("Quit").click();
+    h.run_steps(3);
+    events.borrow_mut().push(Event::JobFinished { app: app(), result: Err(artcraft_launcher_core::protocol::APP_RUNNING.into()) });
+    h.run_steps(3);
+    h.get_by_label("Quit and update").click();
+    h.run_steps(3);
+    assert_eq!((quits(), installs()), (1, 0));
+    events.borrow_mut().push(Event::QuitFinished { app: app(), forced: false, result: Ok(true) });
+    h.run_steps(3);
+    assert_eq!((quits(), installs()), (1, 1));
+
+    // Once it has finished, the app can be asked again.
+    h.get_by_label("Quit PhotoCraft").click();
+    h.run_steps(3);
+    h.get_by_label("Quit").click();
+    h.run_steps(3);
+    assert_eq!(quits(), 2);
+}
+
 /// Quit appears before Pin in the row. Pin must stay the focused control, or Enter would quit the app.
 #[test]
 fn a_focused_pin_stays_focused_when_the_app_starts() {

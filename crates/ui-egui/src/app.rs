@@ -331,6 +331,8 @@ pub struct LauncherUi {
     pub(crate) notes_zoom: f32,
     /// By app: the install that goes on once its Quit has ended it.
     pub(crate) install_after_quit: std::collections::HashMap<String, Command>,
+    /// Apps asked to quit whose [`Event::QuitFinished`] hasn't come yet.
+    pub(crate) quitting: std::collections::HashSet<String>,
     /// Questions about running apps, shown one at a time when no other dialog is open.
     pub(crate) quit_prompts: std::collections::VecDeque<Dialog>,
     /// The app whose details drawer is open (or closing: see `detail_shown`).
@@ -516,6 +518,7 @@ impl LauncherUi {
             dialog: None,
             notes_zoom: 1.0,
             install_after_quit: Default::default(),
+            quitting: Default::default(),
             quit_prompts: Default::default(),
             detail: None,
             detail_catalog_navigation: false,
@@ -1214,6 +1217,7 @@ impl LauncherUi {
 
     /// Says how a Quit went, or goes on with the install that waited for it.
     fn on_quit_finished(&mut self, app: String, forced: bool, result: Result<bool, String>) {
+        self.quitting.remove(&app);
         let install = self.install_after_quit.remove(&app);
         let Some(entry) = self.entry(&app) else { return };
         let (name, installed) = (entry.app.name, entry.installed.is_some());

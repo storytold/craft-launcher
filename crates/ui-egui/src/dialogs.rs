@@ -373,7 +373,11 @@ impl LauncherUi {
                     if let Some(install) = install {
                         self.install_after_quit.insert(id.to_string(), install.clone());
                     }
-                    self.act_command(Command::Quit { app: id.to_string(), force });
+                    // A quit still under way goes on with `install` too: a second one could finish
+                    // after the first had already taken it.
+                    if self.quitting.insert(id.to_string()) {
+                        self.act_command(Command::Quit { app: id.to_string(), force });
+                    }
                     close = true;
                 }
                 close |= widgets::button(ui, tl!("Cancel"), Kind::Secondary, 90.0).clicked();
