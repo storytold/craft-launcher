@@ -578,7 +578,7 @@ fn run(path: &Path, route: Option<String>, capture: Option<PathBuf>) -> Result<(
             .collect(),
     };
     let scratch = tempfile::tempdir().map_err(|error| error.to_string())?;
-    let mut options = super::native_options(false, None);
+    let mut options = super::native_options(false, super::Attempt::FIRST);
     options.persist_window = false;
     options.persistence_path = Some(scratch.path().join("preview.ron"));
     options.viewport = options.viewport.with_inner_size([1440.0, 900.0]).with_min_inner_size([320.0, 400.0]).with_app_id("artcraft-launcher-preview");
