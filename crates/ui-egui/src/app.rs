@@ -744,8 +744,12 @@ impl LauncherUi {
 
     /// Queues a backend command at this pass's action boundary. [`Self::flush_actions`] delivers it
     /// once per visible frame; equal commands queued by distinct controls in one pass are separate
-    /// intents and are both kept.
+    /// intents and are both kept. Discarding a download or uninstalling also drops an install that
+    /// waits for the app to quit.
     pub(crate) fn act_command(&mut self, command: Command) {
+        if let Command::Cancel { app } | Command::Uninstall { app } = &command {
+            self.install_after_quit.remove(app);
+        }
         self.act(UiAction::Command(command));
     }
 
@@ -2167,6 +2171,23 @@ mod tests {
         launcher.handle(quit_finished(id, false, true));
         frame(&mut launcher, &ctx, 4.0);
         assert_eq!(installs(&sent), 0);
+    }
+
+    #[test]
+    fn discarding_or_uninstalling_drops_the_install_that_waits_for_quit() {
+        let app = || "photocraft".to_owned();
+        for (command, expected) in [(None, 1), (Some(Command::Cancel { app: app() }), 0), (Some(Command::Uninstall { app: app() }), 0)] {
+            let (mut launcher, sent, ctx) = launcher();
+            blocked(&mut launcher, &app());
+            launcher.install_after_quit.insert(app(), Command::Install { app: app() });
+            let case = format!("{command:?}");
+            if let Some(command) = command {
+                launcher.act_command(command);
+            }
+            launcher.handle(quit_finished(&app(), false, true));
+            frame(&mut launcher, &ctx, 1.0);
+            assert_eq!(installs(&sent), expected, "{case}");
+        }
     }
 
     /// Accepting the offer asks the app again, so "Quit anyway" never follows while that is under way.
