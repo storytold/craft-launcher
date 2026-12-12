@@ -170,9 +170,10 @@ fn the_page_takes_in_the_installed_fonts_only_once_their_first_scan_has_ended() 
 
     // Nothing but that refresh started a scan, so the catalog gets ready only if it did.
     wait_until("the refresh did not start the scan, or the scan never ended", || catalog.is_ready());
+    assert!(!grid.warm(), "a scan that ended since the last refresh is not taken in yet: the page still has it to mark");
     grid.refresh(&catalog, &store);
     assert!(grid.installed_generation.is_some(), "the page never took in the finished scan");
-    assert!(!grid.scanning(&catalog));
+    assert!(grid.warm());
     let _ = std::fs::remove_dir_all(&root);
 }
 

@@ -255,12 +255,6 @@ impl FontGrid {
         self.refresh(catalog, store);
     }
 
-    /// Whether the installed fonts are still being scanned for the first time: the page does not
-    /// yet know which fonts are installed.
-    fn scanning(&self, catalog: &Catalog) -> bool {
-        !self.fixture && !catalog.is_ready()
-    }
-
     pub(crate) fn search(&mut self, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>, query: &str) -> Vec<(String, String)> {
         self.refresh(catalog, store);
         let mut hits: Vec<_> = self
@@ -452,9 +446,12 @@ impl FontGrid {
     /// and a finished install, and works out which families the body shows.
     pub fn toolbar(&mut self, ui: &mut Ui, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>, settings: &mut FontSettings) {
         crate::perf::span("fonts.refresh", || self.refresh(catalog, store));
-        let scanning = self.scanning(catalog);
-        if scanning || self.index_job.is_some() {
-            // Neither the scan's thread nor the index read's can wake the window: look again shortly.
+        // Pending until the indexes are read and the installed fonts are marked on them. Asking the
+        // catalog instead would miss a scan that ended after `refresh` looked: the marks would be
+        // missing and nothing would ask for the frame that makes them. Neither the scan's thread
+        // nor the index read's can wake the window, so look again shortly.
+        let pending = !self.warm();
+        if pending {
             ui.ctx().request_repaint_after(SCAN_POLL);
         }
         crate::perf::span("fonts.poll_previews", || self.poll_previews(ui, store));
@@ -499,14 +496,10 @@ impl FontGrid {
                 &mut self.section,
                 &[
                     (Section::All, crate::widgets::Cell { label: tl!("All fonts"), count: None, tip: tl!("All fonts") }),
-                    // No count while the first scan runs or the indexes are read: zero would be wrong.
+                    // No count until the installed fonts are marked: zero would be wrong.
                     (
                         Section::Installed,
-                        crate::widgets::Cell {
-                            label: tl!("Installed"),
-                            count: (!scanning && self.index_job.is_none()).then_some((count, None)),
-                            tip: tl!("Installed"),
-                        },
+                        crate::widgets::Cell { label: tl!("Installed"), count: (!pending).then_some((count, None)), tip: tl!("Installed") },
                     ),
                     (Section::Favourites, crate::widgets::Cell { label: tl!("Favourites"), count: None, tip: tl!("Favourites") }),
                 ],
@@ -585,7 +578,7 @@ impl FontGrid {
             });
         }
         if shown.is_empty() {
-            if self.index_job.is_some() || (self.section == Section::Installed && self.scanning(catalog)) {
+            if self.index_job.is_some() || (self.section == Section::Installed && !self.warm()) {
                 crate::page_parts::loading(ui);
             } else {
                 crate::page_parts::empty(ui, tl!("No fonts found"));
