@@ -7073,6 +7073,108 @@ fn global_search_keeps_the_keyboard_focus_on_its_result_when_another_joins_above
     );
 }
 
+/// A font store whose indexes are read only once the test lets them be, so the header search
+/// stays in its loading state until then. Nothing else is asked of it.
+struct HeldFontStore(std::sync::Mutex<std::sync::mpsc::Receiver<()>>);
+
+impl craft_font_manager::store::PreviewStore for HeldFontStore {}
+
+impl craft_font_manager::store::Installer for HeldFontStore {
+    fn downloads_allowed(&self) -> bool {
+        false
+    }
+    fn allow_downloads(&self, allowed: bool) -> Result<(), craft_font_manager::store::StoreError> {
+        craft_font_manager::store::NoStore.allow_downloads(allowed)
+    }
+    fn install(
+        &self,
+        index: &craft_font_manager::index::Index,
+        family: &craft_font_manager::index::Family,
+        progress: &mut dyn FnMut(craft_font_manager::store::Progress),
+    ) -> Result<(), craft_font_manager::store::StoreError> {
+        craft_font_manager::store::NoStore.install(index, family, progress)
+    }
+    fn install_file(
+        &self,
+        index: &craft_font_manager::index::Index,
+        family: &craft_font_manager::index::Family,
+        path: &str,
+        progress: &mut dyn FnMut(craft_font_manager::store::Progress),
+    ) -> Result<(), craft_font_manager::store::StoreError> {
+        craft_font_manager::store::NoStore.install_file(index, family, path, progress)
+    }
+    fn remove(&self, request: &craft_font_manager::store::RemoveRequest) -> Result<(), craft_font_manager::store::StoreError> {
+        craft_font_manager::store::NoStore.remove(request)
+    }
+    fn download(
+        &self,
+        index: &craft_font_manager::index::Index,
+        family: &craft_font_manager::index::Family,
+        progress: &mut dyn FnMut(craft_font_manager::store::Progress),
+    ) -> Result<Vec<craft_font_manager::store::Downloaded>, craft_font_manager::store::StoreError> {
+        craft_font_manager::store::NoStore.download(index, family, progress)
+    }
+    fn indexes(&self) -> Result<craft_font_manager::index::Index, craft_font_manager::store::StoreError> {
+        // A test that ended early dropped its end: the read goes on, so its thread ends too.
+        if let Ok(held) = self.0.lock() {
+            let _ = held.recv();
+        }
+        craft_font_manager::index::bundled().map_err(|e| craft_font_manager::store::StoreError::new(e.to_string()))
+    }
+}
+
+/// The Fonts scope opened while the font indexes are still being read shows that it is loading,
+/// not "No fonts found". Once the read ends the fonts are listed, the keyboard is still in the
+/// field, and Down moves it to a font.
+#[test]
+fn search_scoped_to_fonts_waits_for_the_fonts_and_keeps_the_keyboard_in_the_field() {
+    use craft_font_manager::craft_font_catalog::Os as FontOs;
+    use craft_font_manager::store::Installer;
+    use craft_font_manager::{Catalog, FontEnv, Options};
+    use std::sync::Arc;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    let (release, held) = std::sync::mpsc::channel();
+    let store: Arc<dyn Installer> = Arc::new(HeldFontStore(std::sync::Mutex::new(held)));
+    let catalog = Catalog::new(FontEnv { os: FontOs::None, ..Default::default() }).with_font_service(false);
+    let index = craft_font_manager::index::bundled().map_err(|e| e.to_string());
+    h.state_mut().as_mut().expect("launcher").use_font_options(Options::new(Arc::new(catalog), store, index));
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    let field_rect = field.rect();
+    field.type_text("fonts:");
+    h.run_steps(4);
+    // Result rows are the toggle buttons under the field that are not scope buttons.
+    let rows = |h: &Harness<'static, Option<LauncherUi>>| {
+        h.query_all_by_role(egui::accesskit::Role::Button)
+            .filter(|n| n.accesskit_node().toggled().is_some() && n.rect().top() >= field_rect.bottom() && n.rect().left() >= field_rect.left() - 1.0)
+            .filter(|n| !["All", "Apps", "Fonts", "Extensions"].contains(&n.accesskit_node().label().unwrap_or_default().as_str()))
+            .map(|n| (n.accesskit_node().label().unwrap_or_default(), n.accesskit_node().is_focused()))
+            .collect::<Vec<_>>()
+    };
+    let field_focused = |h: &Harness<'static, Option<LauncherUi>>| {
+        h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").accesskit_node().is_focused()
+    };
+
+    assert!(h.state().as_ref().is_some_and(LauncherUi::loading_fonts), "the search must have started reading the fonts");
+    assert!(h.query_by_label("No fonts found").is_none(), "fonts that are still being read are not yet \"none found\"");
+    assert!(rows(&h).is_empty(), "no font can be listed before the indexes are read: {:?}", rows(&h));
+    assert!(field_focused(&h), "the field must keep the keyboard while the fonts load");
+
+    release.send(()).expect("the index read is waiting");
+    wait_for_fonts(&mut h);
+    h.run_steps(4);
+    let listed = rows(&h);
+    assert!(!listed.is_empty(), "the fonts must be listed once they are read");
+    assert!(h.query_by_label("No fonts found").is_none());
+    assert!(field_focused(&h), "fonts that arrive must not take the keyboard from the field");
+    assert!(listed.iter().all(|row| !row.1), "no result takes the keyboard by itself: {listed:?}");
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(3);
+    assert!(rows(&h).iter().any(|row| row.1), "Down must move the keyboard to a font: {:?}", rows(&h));
+}
+
 /// Up and Enter in one frame open the visible result Up selected when the focused result was
 /// scrolled out of view.
 #[test]
