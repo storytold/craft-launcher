@@ -62,14 +62,16 @@ impl LauncherUi {
                 tl!("Notify me when an update is ready"),
                 tl!("Shows a notification when an installed app has an update."),
             );
-            // Linux always batches (`Settings::updates_batched`), so there is nothing to choose.
-            if self.caps.manage_apps && !cfg!(target_os = "linux") {
-                switch_row(
-                    ui,
-                    &mut self.settings.batch_updates,
-                    tl!("Ask for permission once"),
-                    tl!("One prompt covers every app when you update them all."),
-                );
+            if self.caps.manage_apps {
+                // Linux always batches (`Settings::updates_batched`), so there is nothing to choose.
+                if !cfg!(target_os = "linux") {
+                    switch_row(
+                        ui,
+                        &mut self.settings.batch_updates,
+                        tl!("Ask for permission once"),
+                        tl!("One prompt covers every app when you update them all."),
+                    );
+                }
                 let mut at_once = self.settings.simultaneous_downloads.min(4);
                 let no_limit = tl!("No limit").to_string();
                 setting_row(
