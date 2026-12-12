@@ -617,6 +617,11 @@ impl LauncherUi {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let fonts = self.fonts.search(&query);
+            // The search starts the Fonts page's background load when nothing has yet. Its threads
+            // cannot wake the window, so look again shortly: the font hits arrive with the indexes.
+            if self.loading_fonts() {
+                ui.ctx().request_repaint_after(crate::font_grid::SCAN_POLL);
+            }
             groups.push((tl!("Fonts"), fonts.into_iter().map(|(name, description)| (name.clone(), description, Hit::Font(name))).collect()));
         }
         if self.flags.extensions {
@@ -630,6 +635,11 @@ impl LauncherUi {
         }
         let mut open = self.search_open;
         let hits: Vec<_> = groups.iter().flat_map(|(_, items)| items.iter()).collect();
+        // While the fonts are still being read, nothing found is not yet "no match".
+        #[cfg(not(target_arch = "wasm32"))]
+        let pending = self.loading_fonts();
+        #[cfg(target_arch = "wasm32")]
+        let pending = false;
         if field.changed() {
             self.search_index = 0;
         }
@@ -664,7 +674,11 @@ impl LauncherUi {
                 ui.label(fmt(tl!("Close matches for “{query}”"), &[("query", self.search.trim())]));
                 ui.separator();
                 if hits.is_empty() {
-                    ui.label(tl!("No apps match"));
+                    if pending {
+                        ui.spinner();
+                    } else {
+                        ui.label(tl!("No apps match"));
+                    }
                 }
                 let mut results = egui::ScrollArea::vertical()
                     .id_salt("apps-search-results")
@@ -687,7 +701,16 @@ impl LauncherUi {
                         for (name, description, hit) in items {
                             let t = Tokens::get(ui.ctx());
                             let active = ordinal == self.search_index;
-                            let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
+                            // A row is known by its hit, not its place: font hits arrive after the
+                            // others, and the keyboard focus must stay on the hit it was on.
+                            let kind = match hit {
+                                Hit::App(_) => 0_u8,
+                                #[cfg(not(target_arch = "wasm32"))]
+                                Hit::Font(_) => 1,
+                                Hit::Extension(_) => 2,
+                            };
+                            let (_, rect) = ui.allocate_space(vec2(ui.available_width(), 52.0));
+                            let r = ui.interact(rect, ui.scope_id().with(("search-hit", kind, name, description)), Sense::click());
                             r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, name));
                             if active || r.hovered() {
                                 ui.painter().rect_filled(rect, 0.0, if t.dark { t.action_menu } else { t.hover });
