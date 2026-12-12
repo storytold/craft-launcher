@@ -92,4 +92,4 @@ pub use i18n::{
 pub use settings::{FontSettings, Settings};
 pub use settings_appearance::ShortcutIcon;
 pub use settings_general::{Runtime, RuntimeFolder};
-pub use settings_storage::{Disk, MoveSupport, Storage, StorageFolder};
+pub use settings_storage::{Disk, MoveSupport, Storage, StorageApp, StorageFolder};

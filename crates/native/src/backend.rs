@@ -1008,7 +1008,7 @@ impl NativeBackend {
             };
             // One signed catalog fetch (document + detached signature) for the entire roster.
             let (catalog, held, retry) = match http.as_ref() {
-                Some(http) if enabled() => nightly_catalog(http, &paths, &shared, &enabled),
+                Some(http) if enabled() => nightly_catalog(http, &paths, &shared, generation, &enabled),
                 _ => (None, false, None),
             };
             {
@@ -1021,7 +1021,7 @@ impl NativeBackend {
                     state.clear_catalog_hold();
                 }
                 if !held && catalog.is_some() {
-                    state.catalog_started();
+                    state.catalog_started(generation);
                 }
             }
             let mut used_catalog = false;
@@ -3037,7 +3037,10 @@ fn launcher_update(paths: &Paths, latest: Option<LatestRelease>, repo: &str, sha
     };
     if version::is_newer(newest, &current) && !crate::self_update::just_updated_to(paths, &r) {
         shared.self_install.get_or_init(crate::self_update::current);
-        shared.self_updating.get_or_init(crate::self_update::is_self_updating);
+        // An inconclusive Rosetta probe leaves eligibility open for the next update check.
+        if !cfg!(all(target_os = "macos", target_arch = "x86_64")) || craft_update::Platform::current().is_some() {
+            shared.self_updating.get_or_init(crate::self_update::is_self_updating);
+        }
         *shared.launcher_release.lock().unwrap_or_else(PoisonError::into_inner) = Some((r.clone(), repo.to_string()));
         shared.emit(Event::LauncherUpdate(r));
     }
@@ -3416,7 +3419,7 @@ fn fetch_feed_with_catalog(
 /// Nightly uses the pinned signed endpoint only. A failed/bad/stale catalog never proves absence.
 /// Cached bytes are reverified; legacy JSON is not a Nightly source. The second value is set when
 /// the ArtCraft throttle held the request: nothing was asked; the third is its retry deadline.
-fn nightly_catalog(http: &Http, paths: &Paths, shared: &Shared, enabled: &impl Fn() -> bool) -> (Option<Feed>, bool, Option<i64>) {
+fn nightly_catalog(http: &Http, paths: &Paths, shared: &Shared, generation: u64, enabled: &impl Fn() -> bool) -> (Option<Feed>, bool, Option<i64>) {
     // Existing backend fixtures and the opt-in local mirror must stay deterministic.
     if !enabled() || local_mirror().is_some() {
         return (None, false, None);
@@ -3426,7 +3429,7 @@ fn nightly_catalog(http: &Http, paths: &Paths, shared: &Shared, enabled: &impl F
         return (shared.nightly_catalog_fixture.lock().unwrap_or_else(PoisonError::into_inner).clone(), false, None);
     }
     nightly_catalog_fetch(http, paths, &shared.feed_throttle, enabled, |url, max| {
-        shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner).catalog_started();
+        shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner).catalog_started(generation);
         http.get_catalog_feed_bytes(url, max)
     })
 }
@@ -3648,6 +3651,36 @@ impl NativeBackend {
     }
 }
 
+/// Opens the installed app's location in the file manager. On Linux, Flatpak apps record their
+/// bare application ID rather than a path, so their deployment folder is resolved via `flatpak info`.
+fn reveal_installed(inst: &Installed) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        reveal_installed_with(inst, crate::packages::flatpak_location, |path| crate::process::open_checked(path.as_os_str()), crate::process::reveal)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let path = std::path::PathBuf::from(&inst.location);
+        if path.exists() { crate::process::reveal(&path) } else { Err("it isn't a file on this computer".into()) }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn reveal_installed_with(
+    inst: &Installed,
+    flatpak_location: impl FnOnce(&str, Option<&str>) -> Option<std::path::PathBuf>,
+    open_folder: impl FnOnce(&std::path::Path) -> Result<(), String>,
+    reveal_path: impl FnOnce(&std::path::Path) -> Result<(), String>,
+) -> Result<(), String> {
+    if inst.source == artcraft_launcher_core::InstallSource::Flatpak {
+        let location = flatpak_location(&inst.location, inst.installation.as_deref())
+            .ok_or_else(|| "the Flatpak deployment folder is unavailable".to_owned())?;
+        return open_folder(&location);
+    }
+    let path = std::path::PathBuf::from(&inst.location);
+    if path.exists() { reveal_path(&path) } else { Err("it isn't a file on this computer".into()) }
+}
+
 impl Backend for NativeBackend {
     fn extension_catalog(&self, offset: u32) -> Result<artcraft_launcher_core::extensions::CatalogReply, String> {
         let http = self.http.clone().ok_or("Secure connections are unavailable.")?;
@@ -3729,6 +3762,10 @@ impl Backend for NativeBackend {
     /// Carries out a command from the UI. Long work (checks, installs, removals) runs on its own
     /// thread.
     fn send(&mut self, command: Command) {
+        #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+        if self.platform.is_none() {
+            self.platform = native_platform();
+        }
         if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
             match &command {
                 Command::UpdateLauncher
@@ -3884,11 +3921,12 @@ impl Backend for NativeBackend {
             }
             Command::Reveal { app } => {
                 if let Some(inst) = self.installed(&app) {
-                    let path = std::path::PathBuf::from(&inst.location);
-                    let result = if path.exists() { crate::process::reveal(&path) } else { Err("it isn't a file on this computer".into()) };
-                    if let Err(e) = result {
-                        self.shared.emit(Event::JobFinished { app, result: Err(format!("Couldn't show it: {e}")) });
-                    }
+                    let shared = self.shared.clone();
+                    (self.spawn)(Box::new(move || {
+                        if let Err(e) = reveal_installed(&inst) {
+                            shared.emit(Event::Notice { app, result: Err(format!("Couldn't show it: {e}")) });
+                        }
+                    }));
                 }
             }
             Command::CreateDesktopShortcut { app } => {
@@ -5629,6 +5667,49 @@ prerelease = true
     /// so an answer doesn't depend on the computer the test runs on.
     fn system_installs(backend: &NativeBackend, available: Vec<PackageKind>) {
         *backend.shared.system.lock().unwrap() = Some((Instant::now(), install::SystemKinds { available, can_pacman: false }));
+    }
+
+    #[test]
+    fn reveal_failure_emits_notice_without_clearing_job_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), Platform { os: Os::Linux, arch: Arch::X64 }, None);
+        backend.spawn = Arc::new(|work| work());
+        backend.shared.installed.lock().unwrap().insert(APP.into(), copy_of("0.5.0", InstallSource::Launcher, "/nonexistent/photocraft.AppImage"));
+
+        backend.send(Command::Reveal { app: APP.into() });
+        let events = backend.poll();
+        assert!(
+            events.iter().any(|e| matches!(e, Event::Notice { app, result: Err(msg) } if app == APP && msg.starts_with("Couldn't show it:"))),
+            "expected Event::Notice error, got {events:?}"
+        );
+        assert!(
+            !events.iter().any(|e| matches!(e, Event::JobFinished { .. })),
+            "reveal errors must not emit Event::JobFinished and clear active jobs: {events:?}"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn reveal_installed_resolves_flatpak_deployment_folder_with_scope() {
+        let mut inst = copy_of("0.5.0", InstallSource::Flatpak, "ai.storyteller.photocraft");
+        inst.installation = Some("extra".into());
+        let mut looked_up = None;
+        let mut opened = None;
+        let result = reveal_installed_with(
+            &inst,
+            |id, installation| {
+                looked_up = Some((id.to_owned(), installation.map(str::to_owned)));
+                Some(std::path::PathBuf::from("/mnt/games/flatpak/app/ai.storyteller.photocraft/current/active"))
+            },
+            |path| {
+                opened = Some(path.to_path_buf());
+                Ok(())
+            },
+            |_| Err("Flatpak deployment folders open directly instead of calling reveal()".into()),
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(looked_up, Some(("ai.storyteller.photocraft".into(), Some("extra".into()))));
+        assert_eq!(opened, Some(std::path::PathBuf::from("/mnt/games/flatpak/app/ai.storyteller.photocraft/current/active")));
     }
 
     /// Each answer tells the UI whether an install would go ahead before it says the release is

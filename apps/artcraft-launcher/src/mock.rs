@@ -399,7 +399,6 @@ impl eframe::App for Preview {
                 ui.ctx().request_repaint_after(Duration::from_millis(50));
             } else if let Some(path) = self.capture.take() {
                 self.waiting = Some(Instant::now());
-                ui.ctx().request_repaint_after(Duration::from_secs(10));
                 let ctx = ui.ctx().clone();
                 let result = self.result.clone();
                 ui.ctx().request_screenshot(move |image| {
@@ -408,6 +407,10 @@ impl eframe::App for Preview {
                     ctx.request_repaint();
                 });
             }
+        }
+        // Keep submitting frames while the GPU readback is pending, even on idle routes.
+        if self.waiting.is_some() {
+            ui.ctx().request_repaint_after(Duration::from_millis(50));
         }
         if self.waiting.is_some_and(|start| start.elapsed() >= Duration::from_secs(10)) {
             let _ = self.result.send(Err("Renderer timed out capturing this window".into()));

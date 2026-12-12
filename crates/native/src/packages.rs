@@ -125,6 +125,37 @@ pub fn parse_flatpak_info(text: &str) -> Option<String> {
     text.lines().find_map(|l| l.trim().strip_prefix("Version:").map(|v| v.trim().to_string())).filter(|v| !v.is_empty())
 }
 
+/// The deployment folder printed by `flatpak info --show-location <id>`.
+pub fn parse_flatpak_location(output: &str) -> Option<std::path::PathBuf> {
+    let trimmed = output.trim();
+    // Flatpak reports Linux paths. Windows' host Path::is_absolute requires a drive or UNC
+    // prefix, even for the valid Linux paths exercised by this parser's cross-platform tests.
+    (trimmed.starts_with('/') && !trimmed.contains(['\n', '\r', '\0'])).then(|| trimmed.into())
+}
+
+/// Resolves the deployment folder of a Flatpak app via `flatpak info --show-location`.
+#[cfg(target_os = "linux")]
+pub fn flatpak_location(id: &str, installation: Option<&str>) -> Option<std::path::PathBuf> {
+    let scope = flatpak_scope(installation);
+    let output = crate::process::capture_flatpak(&["info", &scope, "--show-location", id], std::time::Duration::from_secs(5))?;
+    parse_flatpak_location(&output)
+}
+
+/// The installed size in bytes printed by `flatpak info --show-size <id>`.
+pub fn parse_flatpak_size(output: &str) -> Option<u64> {
+    output.trim().parse::<u64>().ok()
+}
+
+/// Resolves the installed size in bytes of a Flatpak app via `flatpak info --show-size`. Runs on
+/// the host when the launcher is inside its own Flatpak sandbox, so system-wide deployments under
+/// `/var/lib/flatpak` can still be measured without granting sandbox access to them.
+#[cfg(target_os = "linux")]
+pub fn flatpak_size(id: &str, installation: Option<&str>) -> Option<u64> {
+    let scope = flatpak_scope(installation);
+    let output = crate::process::capture_flatpak(&["info", &scope, "--show-size", id], std::time::Duration::from_secs(5))?;
+    parse_flatpak_size(&output)
+}
+
 /// The package names a Craft App may be installed under with `manager`. On Arch the AUR carries
 /// each app three ways: built from source (`photocraft`), the release binary (`photocraft-bin`)
 /// and the latest commit (`photocraft-git`). Debian and RPM packages may use either the short stem
@@ -389,5 +420,20 @@ mod remote_ownership_tests {
         assert!(!remote_manages_flatpak("app-origin", "app-origin\toci+https://getartcraft.com\n"));
         assert!(remote_manages_flatpak("missing", "other\t\n"));
         assert!(!remote_manages_flatpak("app-origin", "app-origin"));
+    }
+
+    #[test]
+    fn flatpak_location_and_size_parsers_reject_relative_and_invalid_output() {
+        assert_eq!(
+            parse_flatpak_location("/var/lib/flatpak/app/ai.storyteller.photocraft/x86_64/stable/abc\n"),
+            Some(std::path::PathBuf::from("/var/lib/flatpak/app/ai.storyteller.photocraft/x86_64/stable/abc"))
+        );
+        assert_eq!(parse_flatpak_location(r"C:\not-a-flatpak-path"), None);
+        assert_eq!(parse_flatpak_location("/first\n/second"), None);
+        assert_eq!(parse_flatpak_location("relative/path\n"), None);
+        assert_eq!(parse_flatpak_location("   \n"), None);
+        assert_eq!(parse_flatpak_size("74058752\n"), Some(74_058_752));
+        assert_eq!(parse_flatpak_size("not-a-number\n"), None);
+        assert_eq!(parse_flatpak_size(""), None);
     }
 }

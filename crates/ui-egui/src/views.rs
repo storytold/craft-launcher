@@ -524,7 +524,14 @@ impl LauncherUi {
     pub(crate) fn apps_search(&mut self, ui: &mut Ui, width: f32) {
         // The field moves between header and page body as the window narrows.
         let field_id = egui::Id::unique("apps-search");
-        let can_search = self.detail.is_none() && self.dialog.is_none() && !self.nightly.consent_open && !self.bell_open;
+        // Any modal in front (a dialog, the details drawer, a Nightly prompt, Extension Details)
+        // keeps the shortcut and the results away from the page behind it.
+        let can_search = self.detail.is_none()
+            && self.dialog.is_none()
+            && !self.nightly.consent_open
+            && !self.nightly.uninstall_open()
+            && !(self.page == Page::Extensions && self.extensions.detail_open())
+            && !self.bell_open;
         if can_search && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::K)) {
             ui.memory_mut(|m| m.request_focus(field_id));
             self.search_open = true;
@@ -1329,6 +1336,9 @@ impl LauncherUi {
                     (Some(total), Some((size, tip))) => (format!("{total} · {size}"), Some(tip)),
                     (None, Some((size, tip))) => (size, Some(tip)),
                     (Some(total), None) => (total, None),
+                    (None, None) if status == AppStatus::Unavailable && matches!(self.primary_action(&entry, &status), Primary::Download(_)) => {
+                        (String::new(), None)
+                    }
                     (None, None) if status != AppStatus::Available => (model::entry_status_text(&entry, &status, self.caps.manage_apps).0, None),
                     (None, None) => (String::new(), None),
                 };
@@ -1424,8 +1434,8 @@ impl LauncherUi {
                     let open_w = widgets::button_width(ui, tl!("Open"), 76.0).max(widgets::button_width(ui, tl!("Install"), 76.0));
                     let update_w = widgets::button_width(ui, tl!("Update"), 132.0);
                     let pin_slot = crate::density::control_h(ui) + 8.0;
-                    // A pinned row leads its actions with the drag mark, unless the order is locked.
-                    let marks = !self.settings.order_locked() && ids.iter().any(|id| self.settings.is_pinned(id));
+                    // A pinned row leads its actions with the drag mark, unless the lock holds the order (`order_held`).
+                    let marks = !self.order_held() && ids.iter().any(|id| self.settings.is_pinned(id));
                     let grip_slot = if marks { crate::card_order::MARK_SLOT_W + 8.0 } else { 0.0 };
                     // Whole points, so no column edge falls between pixels (button widths follow the text).
                     let controls_w = (update_w + open_w + 16.0 + crate::density::table_control_h(ui) + pin_slot + grip_slot).ceil();
@@ -1717,8 +1727,8 @@ impl LauncherUi {
             return Primary::Unavailable(tl!("Nightly only"));
         }
         if !self.caps.manage_apps {
-            let platform = self.platform;
-            let url = entry.release().zip(platform).and_then(|(r, p)| {
+            let url = entry.release().and_then(|r| {
+                let Some(p) = self.platform else { return self.backend.manual_download_page(r) };
                 let stems: Vec<&str> = entry.app.stems().collect();
                 pick_asset(r, &stems, p, p.download_kinds()).map(|(a, _)| a.url.clone())
             });
@@ -1762,7 +1772,7 @@ impl LauncherUi {
         let gap = ui.spacing().item_spacing.x;
         let show_pin = !self.settings.hidden.contains(entry.app.id);
         // A table row leads with the drag mark; a card has its own on its left edge.
-        let show_grip = place == Place::Row && !self.settings.order_locked() && self.settings.is_pinned(entry.app.id);
+        let show_grip = place == Place::Row && !self.order_held() && self.settings.is_pinned(entry.app.id);
         if show_grip {
             self.order_mark_slot(ui, entry.app.id, entry.app.name);
             width -= crate::card_order::MARK_SLOT_W + gap;
@@ -2215,7 +2225,7 @@ impl LauncherUi {
                 self.settings.unpin_app(id);
                 ui.close();
             }
-            if allow_reorder && !self.settings.order_locked() {
+            if allow_reorder && !self.order_held() {
                 // Neighbors must be on screen under the current search/filter — catalog presence alone
                 // would let Move skip over a filtered pin with no visible change.
                 let visible: std::collections::HashSet<&str> = self.visible_ids().into_iter().collect();
