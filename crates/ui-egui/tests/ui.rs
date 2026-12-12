@@ -6912,6 +6912,64 @@ fn global_search_results_scroll_inside_a_short_window() {
     assert!(h.query_by_label("↑ ↓ Move   Enter Open   Esc Close").is_none(), "Enter on a visible target must open it and close the results");
 }
 
+/// Waits until the fonts the header search started reading are in: their hits join the results then.
+fn wait_for_fonts(h: &mut Harness<'static, Option<LauncherUi>>) {
+    for _ in 0..2000 {
+        if h.state().as_ref().is_none_or(|l| !l.loading_fonts()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        h.run_steps(2);
+    }
+    assert!(h.state().as_ref().is_some_and(|l| !l.loading_fonts()), "the fonts never finished loading");
+}
+
+/// Font hits arrive after the other results. A result that joins the list above the focused one
+/// must not move the keyboard focus to another result.
+#[test]
+fn global_search_keeps_the_keyboard_focus_on_its_result_when_another_joins_above_it() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1200.0, 700.0));
+    h.run_steps(4);
+    let item = |name: &str| {
+        serde_json::json!({"name":name,"summary":"Example","path_slug":name,
+        "namespace":{"handle":"example","display_name":"Example"},"compatibility":[{"host":"photocraft"}]})
+    };
+    let catalog = |names: &[&str]| -> Vec<serde_json::Value> { names.iter().map(|name| item(name)).collect() };
+    let launcher = h.state_mut().as_mut().expect("launcher");
+    launcher.set_feature_flags(artcraft_launcher_core::protocol::FeatureFlags { extensions: true, ..Default::default() });
+    launcher.preview_extensions(
+        serde_json::from_value(serde_json::json!({"items": catalog(&["Craft Ext One", "Craft Ext Two"])})).expect("catalog"),
+        vec![],
+    );
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text("craft");
+    h.run_steps(4);
+    wait_for_fonts(&mut h);
+    for _ in 0..40 {
+        h.key_press(egui::Key::ArrowDown);
+        h.run_steps(3);
+    }
+    assert!(
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Craft Ext Two").accesskit_node().is_focused(),
+        "the last result must have keyboard focus"
+    );
+
+    // Equal ranks sort by name, so this one joins the list above the focused result.
+    let launcher = h.state_mut().as_mut().expect("launcher");
+    launcher.preview_extensions(
+        serde_json::from_value(serde_json::json!({"items": catalog(&["Craft Ext Alpha", "Craft Ext One", "Craft Ext Two"])})).expect("catalog"),
+        vec![],
+    );
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Craft Ext Alpha");
+    assert!(
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Craft Ext Two").accesskit_node().is_focused(),
+        "the focus moved to another result"
+    );
+}
+
 /// Up and Enter in one frame open the visible result Up selected when the focused result was
 /// scrolled out of view.
 #[test]
@@ -6937,6 +6995,8 @@ fn global_search_up_and_enter_open_a_visible_result_from_a_hidden_focused_one() 
     let field_bottom = field.rect().bottom();
     field.type_text("craft");
     h.run_steps(4);
+    // The font hits join the results once their read ends: wait, so the list no longer changes.
+    wait_for_fonts(&mut h);
     let hints = h.get_by_label("↑ ↓ Move   Enter Open   Esc Close").rect();
     let in_view = |rect: egui::Rect| rect.top() >= field_bottom && rect.bottom() <= hints.top() + 1.0;
     for _ in 0..40 {
@@ -7161,14 +7221,7 @@ fn feature_flags_default_off_hide_their_pages_on_stable() {
     h.event(egui::Event::Text("Grainroom".into()));
     h.run_steps(4);
     // The search reads the fonts in the background and says "no match" only once that has ended.
-    for _ in 0..2000 {
-        if h.state().as_ref().is_none_or(|l| !l.loading_fonts()) {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-        h.run_steps(2);
-    }
-    assert!(h.state().as_ref().is_some_and(|l| !l.loading_fonts()), "the fonts never finished loading");
+    wait_for_fonts(&mut h);
     h.get_by_label("No apps match");
     assert!(h.query_by_label("Grainroom").is_none(), "Extensions search hits must stay hidden when flag is off");
     h.key_press(egui::Key::Escape);

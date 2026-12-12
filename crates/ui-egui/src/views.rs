@@ -701,7 +701,16 @@ impl LauncherUi {
                         for (name, description, hit) in items {
                             let t = Tokens::get(ui.ctx());
                             let active = ordinal == self.search_index;
-                            let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
+                            // A row is known by its hit, not its place: font hits arrive after the
+                            // others, and the keyboard focus must stay on the hit it was on.
+                            let kind = match hit {
+                                Hit::App(_) => 0_u8,
+                                #[cfg(not(target_arch = "wasm32"))]
+                                Hit::Font(_) => 1,
+                                Hit::Extension(_) => 2,
+                            };
+                            let (_, rect) = ui.allocate_space(vec2(ui.available_width(), 52.0));
+                            let r = ui.interact(rect, ui.scope_id().with(("search-hit", kind, name, description)), Sense::click());
                             r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, name));
                             if active || r.hovered() {
                                 ui.painter().rect_filled(rect, 0.0, if t.dark { t.action_menu } else { t.hover });
