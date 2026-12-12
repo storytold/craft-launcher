@@ -160,6 +160,9 @@ impl FontGrid {
         if !self.fixture {
             self.initialized = false;
             self.installed_generation = None;
+            // The rows stay until the new read ends, but nothing installs from the old index: it
+            // may list a source the user has just removed.
+            self.index = None;
         }
     }
 
