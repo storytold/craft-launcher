@@ -125,6 +125,24 @@ pub fn parse_flatpak_info(text: &str) -> Option<String> {
     text.lines().find_map(|l| l.trim().strip_prefix("Version:").map(|v| v.trim().to_string())).filter(|v| !v.is_empty())
 }
 
+/// The deployment folder printed by `flatpak info --show-location <id>`.
+pub fn parse_flatpak_location(output: &str) -> Option<std::path::PathBuf> {
+    let trimmed = output.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let path = std::path::PathBuf::from(trimmed);
+    path.is_absolute().then_some(path)
+}
+
+/// Resolves the deployment folder of a Flatpak app via `flatpak info --show-location`.
+#[cfg(target_os = "linux")]
+pub fn flatpak_location(id: &str, installation: Option<&str>) -> Option<std::path::PathBuf> {
+    let scope = flatpak_scope(installation);
+    let output = crate::process::capture_flatpak(&["info", &scope, "--show-location", id], std::time::Duration::from_secs(5))?;
+    parse_flatpak_location(&output)
+}
+
 /// The package names a Craft App may be installed under with `manager`. On Arch the AUR carries
 /// each app three ways: built from source (`photocraft`), the release binary (`photocraft-bin`)
 /// and the latest commit (`photocraft-git`). Debian and RPM packages may use either the short stem
