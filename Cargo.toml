@@ -71,12 +71,15 @@ debug = "line-tables-only"
 
 [profile.release]
 lto = "thin"
-codegen-units = 1
+# Give LLVM room to compile in parallel without dropping ThinLTO.
+codegen-units = 4
 
 [profile.wasm-release]
 inherits = "release"
 opt-level = "s"
 lto = "fat"
+# Keep the existing web codegen setting independent of native release builds.
+codegen-units = 1
 strip = "debuginfo"
 
 # Keep the complete egui family and native event bridge on reviewed fork commits.
