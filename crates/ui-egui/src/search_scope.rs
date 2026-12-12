@@ -58,6 +58,29 @@ impl Scope {
     }
 }
 
+/// The sections this build offers: no Fonts on the web build, Extensions only with its flag.
+/// A keyword for a section that is not offered is plain query text.
+pub(crate) fn available(extensions: bool) -> Vec<Scope> {
+    Scope::ALL
+        .into_iter()
+        .filter(|scope| match scope {
+            Scope::Apps => true,
+            Scope::Fonts => cfg!(not(target_arch = "wasm32")),
+            Scope::Extensions => extensions,
+        })
+        .collect()
+}
+
+/// What the results say when nothing matches: the scoped section's own text, so a fonts or
+/// extensions search does not name apps.
+pub(crate) fn none_found(scope: Option<Scope>) -> &'static str {
+    match scope {
+        None | Some(Scope::Apps) => tl!("No apps match"),
+        Some(Scope::Fonts) => tl!("No fonts found"),
+        Some(Scope::Extensions) => tl!("No matching extensions"),
+    }
+}
+
 /// The scope `text` starts with, when it is one of `available`, and the query after it. Without
 /// such a scope the whole text is the query. The query is trimmed either way.
 pub(crate) fn split<'a>(text: &'a str, available: &[Scope]) -> (Option<Scope>, &'a str) {

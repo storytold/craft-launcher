@@ -601,14 +601,7 @@ impl LauncherUi {
             return;
         }
         let shown_before = ui.data(|d| d.get_temp::<bool>(shown_id).unwrap_or(false));
-        let available: Vec<Scope> = Scope::ALL
-            .into_iter()
-            .filter(|scope| match scope {
-                Scope::Apps => true,
-                Scope::Fonts => cfg!(not(target_arch = "wasm32")),
-                Scope::Extensions => self.flags.extensions,
-            })
-            .collect();
+        let available = search_scope::available(self.flags.extensions);
         let (scope, query) = search_scope::split(&self.search, &available);
         let query = query.to_lowercase();
         // An empty field opens the popup for its scope buttons and lists nothing until there is a
@@ -729,7 +722,7 @@ impl LauncherUi {
                 }
                 ui.separator();
                 if listing && hits.is_empty() {
-                    ui.label(tl!("No apps match"));
+                    ui.label(search_scope::none_found(scope));
                 }
                 let mut results = egui::ScrollArea::vertical()
                     .id_salt("apps-search-results")

@@ -6776,6 +6776,21 @@ fn search_scope_button_scopes_the_query_and_keeps_the_field_focused() {
     assert_eq!(field.accesskit_node().value().as_deref(), Some("txtur"));
 }
 
+/// A scope keyword this build does not offer is plain query text for the app cards too, as it is
+/// in the results.
+#[test]
+fn search_scope_the_build_does_not_offer_still_filters_the_app_cards() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    let ui = h.state_mut().as_mut().unwrap();
+    ui.set_feature_flags(artcraft_launcher_core::protocol::FeatureFlags { extensions: true, ..Default::default() });
+    ui.set_search_for_test("plugins: no-such-app");
+    let offered = ui.visible_ids_for_test().len();
+    ui.set_feature_flags(artcraft_launcher_core::protocol::FeatureFlags::default());
+    let not_offered = ui.visible_ids_for_test().len();
+    assert!(not_offered < offered, "without Extensions the text is a query ({not_offered} cards), with it a scope ({offered})");
+}
+
 /// Enter on a search result that Tab focused opens that result, not the highlighted first match.
 #[test]
 fn search_enter_opens_the_result_focused_with_tab() {
