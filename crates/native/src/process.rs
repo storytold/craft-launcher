@@ -697,6 +697,21 @@ pub fn open(target: &std::ffi::OsStr) -> Result<(), String> {
     spawn_detached(opener(target)?)
 }
 
+/// Opens `target` and checks for a launch failure during a bounded grace period. Call from a
+/// worker: some handlers need time to report an error; others stay open until the window closes.
+#[cfg(target_os = "linux")]
+pub(crate) fn open_checked(target: &std::ffi::OsStr) -> Result<(), String> {
+    open_checked_cmd(opener(target)?, Duration::from_secs(10))
+}
+
+#[cfg(target_os = "linux")]
+fn open_checked_cmd(cmd: Command, startup: Duration) -> Result<(), String> {
+    match observe_startup(cmd, startup)? {
+        Some(status) => Err(format!("the file manager exited with {status}")),
+        None => Ok(()),
+    }
+}
+
 /// macOS: opens an `.app` bundle with `open`, handing `args` to the app (`open … --args`).
 pub fn open_app(bundle: &Path, args: &[String]) -> Result<(), String> {
     let mut cmd = opener(bundle.as_os_str())?;
@@ -1082,7 +1097,8 @@ pub fn is_running(path: &Path) -> bool {
     } else {
         let Some(p) = path.to_str() else { return false };
         let pattern = pgrep_pattern(p);
-        // pgrep exits 0 when something matches; it never matches itself.
+        // pgrep exits 0 when something matches. It never matches itself, and the pattern
+        // doesn't match the command line that carries it (flatpak-spawn's).
         if in_sandbox() {
             capture("flatpak-spawn", &["--host", "pgrep", "-f", "--", &pattern], Duration::from_secs(5)).is_some()
         } else {
@@ -1102,10 +1118,18 @@ fn windows_system_program(relative: &str) -> Result<PathBuf, String> {
     Ok(root.join(relative))
 }
 
-/// Quote the path's metacharacters for pgrep's extended regular expression.
+/// Quote the path's metacharacters for pgrep's extended regular expression. One character
+/// goes in a bracket class, so the pattern never matches its own text: in the Flatpak sandbox
+/// the host's pgrep also sees `flatpak-spawn`, whose command line carries the pattern.
 fn pgrep_pattern(path: &str) -> String {
-    let mut pattern = String::with_capacity(path.len());
+    let mut pattern = String::with_capacity(path.len() + 2);
+    let mut bracketed = false;
     for c in path.chars() {
+        if !bracketed && !matches!(c, '^' | '[' | ']' | '\\') {
+            pattern.extend(['[', c, ']']);
+            bracketed = true;
+            continue;
+        }
         if matches!(c, '.' | '^' | '$' | '*' | '+' | '?' | '(' | ')' | '[' | ']' | '{' | '}' | '|' | '\\') {
             pattern.push('\\');
         }
@@ -1194,11 +1218,24 @@ mod tests {
             ("Apps [work]/PhotoCraft.app", "Apps [work]/PhotoCraft.app", true),
             ("other/PhotoCraftXapp", "other/PhotoCraft.app", false),
             ("symbols/应用.^$*+?()[]{}|\\.app", "symbols/应用.^$*+?()[]{}|\\.app", true),
+            ("dotless/WordCraft", "dotless/WordCraft", true),
         ] {
             let actual = format!("{root}/{actual}");
             let requested = format!("{root}/{requested}");
             let _probe = RunningProbe::start(&actual);
             assert_eq!(is_running(Path::new(&requested)), expected, "{requested}");
+        }
+    }
+
+    /// In the Flatpak sandbox the pattern sits on `flatpak-spawn`'s own command line while
+    /// the host's pgrep runs, so a process carrying the pattern must not count as the app.
+    #[test]
+    fn a_process_carrying_the_pattern_is_not_the_app() {
+        let root = format!("/tmp/artcraft-launcher-process-self-match-{}", std::process::id());
+        for path in ["dotless/WordCraft", "dotted/WordCraft.AppImage"] {
+            let path = format!("{root}/{path}");
+            let _spawner = RunningProbe::start(&pgrep_pattern(&path));
+            assert!(!is_running(Path::new(&path)), "{path}");
         }
     }
 }
@@ -1533,5 +1570,24 @@ mod update_cancel_tests {
     fn capture_c_locale_forces_c_locale() {
         let out = capture_c_locale("sh", &["-c", "printf '%s' \"$LC_ALL\""], Duration::from_secs(5));
         assert_eq!(out.as_deref(), Some("C"));
+    }
+
+    #[test]
+    fn open_checked_reports_late_nonzero_exit() {
+        let mut ok = command("sh");
+        ok.args(["-c", "exit 0"]);
+        assert_eq!(open_checked_cmd(ok, Duration::from_secs(3)), Ok(()));
+
+        let mut fail = command("sh");
+        fail.args(["-c", "sleep 1.1; exit 4"]);
+        let err = open_checked_cmd(fail, Duration::from_secs(3)).unwrap_err();
+        assert!(err.contains("exited"), "expected exit failure message, got {err}");
+    }
+
+    #[test]
+    fn open_checked_stops_observing_a_long_running_handler() {
+        let mut foreground = command("sh");
+        foreground.args(["-c", "sleep 2; exit 4"]);
+        assert_eq!(open_checked_cmd(foreground, Duration::from_millis(50)), Ok(()));
     }
 }
