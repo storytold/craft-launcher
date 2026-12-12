@@ -22,6 +22,10 @@ const CONSENT_RECHECK_SECS: f64 = 3.0;
 /// shows them without input.
 const CATALOG_WATCH: Duration = Duration::from_secs(2);
 
+/// How long after launch the Fonts page starts warming up: the launcher's own first frames
+/// come first.
+const WARM_UP_AFTER_SECS: f64 = 2.0;
+
 /// The suite's font preview server, used while neither `CRAFT_FONT_PREVIEW_URL` nor the user sets
 /// one. The store keeps it as the host's default and never saves it as the user's choice.
 const DEFAULT_PREVIEW_SERVICE: &str = "https://fonts.artcraft.build";
@@ -292,6 +296,14 @@ impl FontsTab {
         if self.watch.is_none() {
             let ctx = ctx.clone();
             self.watch = Some(self.catalog.watch(CATALOG_WATCH, move |_| ctx.request_repaint()));
+        }
+    }
+
+    /// Reads the font indexes and scans the installed fonts in the background, so the Fonts page
+    /// opens with both. `now` is the seconds since launch. Does nothing once the page has them.
+    pub(crate) fn warm_up(&mut self, now: f64) {
+        if now >= WARM_UP_AFTER_SECS && !self.grid.warm() {
+            self.grid.warm_up(&self.catalog, &self.installer);
         }
     }
 
