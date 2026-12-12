@@ -132,8 +132,9 @@ pub(crate) struct FontGrid {
     shown: Vec<usize>,
 }
 
-/// How soon the page looks again while the installed fonts are first scanned.
-const SCAN_POLL: std::time::Duration = std::time::Duration::from_millis(100);
+/// How soon the page, or the header's search, looks again while the indexes are read or the
+/// installed fonts are first scanned.
+pub(crate) const SCAN_POLL: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// The grid keeps its own sentence, but the table's explicit alphabet and numeral presets
 /// apply here too whenever the user has not supplied a custom sample.
@@ -178,6 +179,12 @@ impl FontGrid {
         // start or did not finish, and does nothing while one runs.
         if !catalog.is_ready() {
             catalog.scan_in_background();
+            return;
+        }
+        // The installed fonts are marked on the index's families. While the indexes are still
+        // being read the page keeps what it shows; taking the installed fonts in now would show
+        // them alone, as if they were every font.
+        if self.index_job.is_some() {
             return;
         }
         let generation = crate::perf::span("fonts.generation", || catalog.generation());
@@ -492,10 +499,14 @@ impl FontGrid {
                 &mut self.section,
                 &[
                     (Section::All, crate::widgets::Cell { label: tl!("All fonts"), count: None, tip: tl!("All fonts") }),
-                    // No count while the first scan runs: zero would be wrong.
+                    // No count while the first scan runs or the indexes are read: zero would be wrong.
                     (
                         Section::Installed,
-                        crate::widgets::Cell { label: tl!("Installed"), count: (!scanning).then_some((count, None)), tip: tl!("Installed") },
+                        crate::widgets::Cell {
+                            label: tl!("Installed"),
+                            count: (!scanning && self.index_job.is_none()).then_some((count, None)),
+                            tip: tl!("Installed"),
+                        },
                     ),
                     (Section::Favourites, crate::widgets::Cell { label: tl!("Favourites"), count: None, tip: tl!("Favourites") }),
                 ],

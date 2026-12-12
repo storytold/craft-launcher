@@ -142,6 +142,16 @@ fn script_and_language_chips_use_display_names_from_the_index() {
     assert_eq!(grid.language_label(), lang_name);
 }
 
+/// Waits for `done`. A wait with no end would hang the run, so this fails with `what` when `done`
+/// has not happened after a long while.
+fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !done() {
+        assert!(std::time::Instant::now() < deadline, "{what}");
+        std::thread::yield_now();
+    }
+}
+
 /// The page is drawn on the UI thread, where a catalog lookup waits for the whole first scan of
 /// the installed fonts. The page leaves that scan to its thread and takes the result in after.
 #[test]
@@ -157,11 +167,9 @@ fn the_page_takes_in_the_installed_fonts_only_once_their_first_scan_has_ended() 
 
     grid.refresh(&catalog, &store);
     assert!(grid.installed_generation.is_none(), "the page waited for the first scan");
-    assert!(grid.scanning(&catalog) || catalog.is_ready(), "the scan was not started");
 
-    while !catalog.is_ready() {
-        std::thread::yield_now();
-    }
+    // Nothing but that refresh started a scan, so the catalog gets ready only if it did.
+    wait_until("the refresh did not start the scan, or the scan never ended", || catalog.is_ready());
     grid.refresh(&catalog, &store);
     assert!(grid.installed_generation.is_some(), "the page never took in the finished scan");
     assert!(!grid.scanning(&catalog));
@@ -170,6 +178,8 @@ fn the_page_takes_in_the_installed_fonts_only_once_their_first_scan_has_ended() 
 
 /// Reading the indexes takes long enough to freeze a frame, so the page leaves it to a thread:
 /// a frame drawn while the read runs shows no fonts yet, and the frame after it ends takes them in.
+/// That holds when the scan of the installed fonts ends first: the installed fonts alone would
+/// look like the whole library.
 #[test]
 fn the_page_takes_in_the_indexes_once_their_read_has_ended() {
     use craft_font_manager::store::NoStore;
@@ -187,11 +197,16 @@ fn the_page_takes_in_the_indexes_once_their_read_has_ended() {
     assert!(grid.index.is_none() && grid.index_job.is_some(), "the page did not wait for the running read");
     assert!(!grid.warm());
 
+    catalog.scan_in_background();
+    wait_until("the scan of the installed fonts never ended", || catalog.is_ready());
+    grid.refresh(&catalog, &store);
+    assert!(grid.installed_generation.is_none() && !grid.warm(), "the page took the installed fonts in before the indexes");
+
     read.send(Ok(craft_font_manager::index::bundled().unwrap())).unwrap();
-    while !grid.warm() {
-        std::thread::yield_now();
+    wait_until("the page never took in the indexes", || {
         grid.warm_up(&catalog, &store);
-    }
+        grid.warm()
+    });
     assert!(grid.index.is_some() && !grid.families.is_empty(), "the page never took in the indexes");
     let _ = std::fs::remove_dir_all(&root);
 }
