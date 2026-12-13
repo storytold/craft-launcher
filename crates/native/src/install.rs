@@ -2173,12 +2173,14 @@ pub(crate) mod linux {
     /// Makes desktops that read `icon-theme.cache` look at the icon folder again. GTK uses that
     /// cache only while it is newer than the theme folder, and writing an icon deeper down does
     /// not touch the theme folder, so a cache built earlier (the launcher's own AppImage builds
-    /// one) would hide the new icon. Best effort, and only when a cache exists.
+    /// one) would hide the new icon. GTK compares whole seconds, so the folder is set a second
+    /// past the cache when "now" would not be later. Best effort, and only when a cache exists.
     fn mark_icon_cache_stale(theme: &Path) {
-        if !theme.join("icon-theme.cache").exists() {
+        let Ok(built) = std::fs::metadata(theme.join("icon-theme.cache")).and_then(|m| m.modified()) else {
             return;
-        }
-        let touched = std::fs::File::open(theme).and_then(|dir| dir.set_modified(std::time::SystemTime::now()));
+        };
+        let later = built + std::time::Duration::from_secs(1);
+        let touched = std::fs::File::open(theme).and_then(|dir| dir.set_modified(std::time::SystemTime::now().max(later)));
         if let Err(e) = touched {
             log::warn!("couldn't tell the desktop to reread {}: {e}", theme.display());
         }
@@ -4751,20 +4753,22 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let data = root.path().join("share");
         let theme = data.join("icons/hicolor");
-        std::fs::create_dir_all(&theme).unwrap();
+        // The icon folders exist first, so writing the icon does not itself change `hicolor`.
+        std::fs::create_dir_all(theme.join("128x128/apps")).unwrap();
         let cache = theme.join("icon-theme.cache");
         std::fs::write(&cache, b"").unwrap();
         let appimage = root.path().join("wordcraft.AppImage");
         std::fs::write(&appimage, b"").unwrap();
-        // The cache was built a while ago, after the folder was last changed.
-        let built = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
-        std::fs::File::open(&theme).unwrap().set_modified(built - std::time::Duration::from_secs(60)).unwrap();
-        std::fs::File::options().write(true).open(&cache).unwrap().set_modified(built).unwrap();
-        let modified = |p: &Path| std::fs::metadata(p).unwrap().modified().unwrap();
-        assert!(modified(&theme) < modified(&cache));
+        // The cache was built just now, after the folder was last changed: the same second the
+        // install runs in, which a bare "now" on the folder would not get past.
+        let now = std::time::SystemTime::now();
+        std::fs::File::open(&theme).unwrap().set_modified(now - std::time::Duration::from_secs(60)).unwrap();
+        std::fs::File::options().write(true).open(&cache).unwrap().set_modified(now).unwrap();
+        let seconds = |p: &Path| std::fs::metadata(p).unwrap().modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        assert!(seconds(&theme) < seconds(&cache));
 
         linux::integrate_into(&data, app, &appimage, &[], None);
-        assert!(modified(&theme) > modified(&cache), "the icon cache still looks current");
+        assert!(seconds(&theme) > seconds(&cache), "the icon cache still looks current");
     }
 
     #[cfg(target_os = "linux")]
