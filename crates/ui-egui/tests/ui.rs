@@ -106,6 +106,9 @@ impl Backend for Fake {
     fn download_size(&self, app: &str) -> Option<(artcraft_launcher_core::PackageKind, u64)> {
         self.downloads.get(app).copied()
     }
+    fn extension_catalog(&self, _offset: u32) -> Result<artcraft_launcher_core::extensions::CatalogReply, String> {
+        CATALOG_REPLY.take().ok_or_else(|| "offline".to_owned())
+    }
 }
 
 struct PlatformFake {
@@ -279,6 +282,9 @@ thread_local! {
     /// How often this test's host was asked to clear the downloads cache. Each test has its own
     /// thread, so its own count.
     static CACHE_CLEARS: Cell<u32> = const { Cell::new(0) };
+    /// What this test's backend answers the next extension catalogue request with. Without one
+    /// the request is refused, as it is offline.
+    static CATALOG_REPLY: RefCell<Option<artcraft_launcher_core::extensions::CatalogReply>> = const { RefCell::new(None) };
 }
 
 #[allow(clippy::too_many_arguments)] // Test fixture inputs vary independently across existing cases.
@@ -6687,7 +6693,311 @@ fn search_shortcut_stays_off_behind_extension_details() {
     h.run_steps(3);
     let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
     assert!(!field.accesskit_node().is_focused(), "Cmd+K must not move focus behind the dialog");
-    assert!(h.query_by_label("↑ ↓ Move   Enter Open   Esc Close").is_none(), "Cmd+K must not open the results behind the dialog");
+    assert!(search_results(&h).is_none(), "Cmd+K must not open the results behind the dialog");
+}
+
+/// Where the search results popup is, when it is open: the node named like the field that is not
+/// the field.
+fn search_results(h: &Harness<'static, Option<LauncherUi>>) -> Option<egui::Rect> {
+    h.query_all_by_label("Search apps").find(|n| n.accesskit_node().role() != egui::accesskit::Role::TextInput).map(|n| n.rect())
+}
+
+/// The search popup's toggle buttons under the field, as (label, on, height): the scope buttons
+/// in its heading row and the result rows.
+fn search_popup_toggles(h: &Harness<'static, Option<LauncherUi>>, field_rect: egui::Rect) -> Vec<(String, bool, f32)> {
+    h.query_all_by_role(egui::accesskit::Role::Button)
+        .filter(|n| n.accesskit_node().toggled().is_some() && n.rect().top() >= field_rect.bottom() && n.rect().left() >= field_rect.left() - 1.0)
+        .map(|n| {
+            let node = n.accesskit_node();
+            (node.label().unwrap_or_default(), node.toggled() == Some(egui::accesskit::Toggled::True), n.rect().height())
+        })
+        .collect()
+}
+
+/// `apps:` before the query searches only apps and lists more of them than the mixed list does.
+#[test]
+fn search_scope_prefix_lists_more_results_from_one_section() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    let field_rect = field.rect();
+    field.type_text("craft");
+    h.run_steps(4);
+    // A result row is taller than a scope button.
+    let rows = |h: &Harness<'static, Option<LauncherUi>>| {
+        let toggles = search_popup_toggles(h, field_rect);
+        let tallest = toggles.iter().map(|t| t.2).fold(0.0, f32::max);
+        toggles.into_iter().filter(|t| t.2 >= tallest - 1.0).count()
+    };
+    let mixed = rows(&h);
+    h.state_mut().as_mut().unwrap().set_search_for_test("apps: craft");
+    h.run_steps(4);
+    let scoped = rows(&h);
+    assert!(scoped > mixed, "the scoped list ({scoped}) must be longer than the mixed one ({mixed})");
+    let on: Vec<_> = search_popup_toggles(&h, field_rect).into_iter().filter(|t| t.1 && t.0 == "Apps").collect();
+    assert_eq!(on.len(), 1, "the Apps scope button must show as on");
+}
+
+/// The search shortcut on an empty field already shows the scope buttons, with no results yet.
+#[test]
+fn search_shortcut_shows_the_scope_buttons_before_any_text() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(4);
+    let field_rect = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").rect();
+    let toggles = search_popup_toggles(&h, field_rect);
+    assert!(toggles.iter().any(|t| t.0 == "Apps"), "the scope buttons must show: {toggles:?}");
+    assert!(toggles.iter().all(|t| ["All", "Apps", "Fonts", "Extensions"].contains(&t.0.as_str())), "no result is listed yet: {toggles:?}");
+}
+
+/// A scope button writes its scope into the field and leaves the keyboard there; All removes
+/// the scope. A query scoped to another section does not filter the app cards.
+#[test]
+fn search_scope_button_scopes_the_query_and_keeps_the_field_focused() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    let all_apps = h.state().as_ref().unwrap().visible_ids_for_test().len();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    let field_rect = field.rect();
+    field.type_text("txtur");
+    h.run_steps(4);
+    let press = |h: &mut Harness<'static, Option<LauncherUi>>, scope: &str| {
+        h.query_all_by_role_and_label(egui::accesskit::Role::Button, scope)
+            .find(|n| n.accesskit_node().toggled().is_some() && n.rect().top() >= field_rect.bottom())
+            .expect("the scope button in the results")
+            .click();
+        h.run_steps(4);
+    };
+    press(&mut h, "Fonts");
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    assert!(field.accesskit_node().is_focused(), "the field keeps the keyboard after a scope button");
+    assert_eq!(field.accesskit_node().value().as_deref(), Some("fonts: txtur"));
+    assert!(search_popup_toggles(&h, field_rect).iter().all(|t| t.0 != "TextureCraft"), "a fonts search lists no app");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert_eq!(h.state().as_ref().unwrap().visible_ids_for_test().len(), all_apps, "a fonts query must not hide app cards");
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(3);
+    press(&mut h, "All");
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    assert_eq!(field.accesskit_node().value().as_deref(), Some("txtur"));
+}
+
+/// A scope keyword this build does not offer is plain query text for the app cards too, as it is
+/// in the results.
+#[test]
+fn search_scope_the_build_does_not_offer_still_filters_the_app_cards() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    let ui = h.state_mut().as_mut().unwrap();
+    ui.set_feature_flags(artcraft_launcher_core::protocol::FeatureFlags { extensions: true, ..Default::default() });
+    ui.set_search_for_test("plugins: no-such-app");
+    let offered = ui.visible_ids_for_test().len();
+    ui.set_feature_flags(artcraft_launcher_core::protocol::FeatureFlags::default());
+    let not_offered = ui.visible_ids_for_test().len();
+    assert!(not_offered < offered, "without Extensions the text is a query ({not_offered} cards), with it a scope ({offered})");
+}
+
+/// Opens the search with Extensions on and types `plugins: dark`, with no catalogue held yet.
+fn search_plugins_for_dark(h: &mut Harness<'static, Option<LauncherUi>>) {
+    h.run_steps(4);
+    let launcher = h.state_mut().as_mut().expect("launcher");
+    launcher.set_feature_flags(artcraft_launcher_core::protocol::FeatureFlags { extensions: true, ..Default::default() });
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text("plugins: dark");
+    h.run_steps(4);
+}
+
+/// A catalogue page with the one listing "Dark Ink".
+fn dark_ink_catalog() -> artcraft_launcher_core::extensions::CatalogPage {
+    serde_json::from_value(serde_json::json!({"items":[{"name":"Dark Ink","summary":"Example","path_slug":"dark-ink",
+        "namespace":{"handle":"example","display_name":"Example"},"compatibility":[{"host":"photocraft"}]}]}))
+    .expect("catalog")
+}
+
+/// The Extensions scope opened before the catalogue's first page has arrived is still loading,
+/// not "No matching extensions". The listings are searched once the page lands.
+#[test]
+fn search_scoped_to_extensions_waits_for_the_catalogue() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    let (reply, held) = std::sync::mpsc::channel();
+    CATALOG_REPLY.set(Some(held));
+    search_plugins_for_dark(&mut h);
+    assert!(h.query_by_label("No matching extensions").is_none(), "a catalogue that is still loading is not yet \"no match\"");
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, "Retry").is_none(), "loading is not a failure");
+
+    reply.send(Ok(dark_ink_catalog())).expect("the catalogue request is waiting");
+    h.run_steps(6);
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, "Dark Ink").is_some(), "the listing must show once the page lands");
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    assert!(field.accesskit_node().is_focused(), "a catalogue that arrives must not take the keyboard from the field");
+}
+
+/// A catalogue that could not be read is not "no matching extensions": the Extensions scope says
+/// why. Retry asks again, lists what then arrives and leaves the keyboard in the field.
+#[test]
+fn search_scoped_to_extensions_shows_a_failed_catalogue_with_retry() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    search_plugins_for_dark(&mut h);
+    assert!(h.query_by_label("No matching extensions").is_none(), "a catalogue that failed to load is not \"no match\"");
+    assert!(h.query_by_label("offline").is_some(), "the results must say why the catalogue is missing");
+
+    let (reply, held) = std::sync::mpsc::channel();
+    reply.send(Ok(dark_ink_catalog())).expect("the reply is held");
+    CATALOG_REPLY.set(Some(held));
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Retry").click();
+    h.run_steps(6);
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, "Dark Ink").is_some(), "Retry must load and list the catalogue");
+    assert!(h.query_by_label("offline").is_none(), "the failure must clear once the catalogue is read");
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    assert!(field.accesskit_node().is_focused(), "Retry must leave the keyboard in the field");
+}
+
+/// A catalogue that could not be read shows with Retry in the mixed list too, above the results
+/// the other sections found.
+#[test]
+fn search_mixed_list_shows_a_failed_catalogue_above_other_results() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    let launcher = h.state_mut().as_mut().expect("launcher");
+    launcher.set_feature_flags(artcraft_launcher_core::protocol::FeatureFlags { extensions: true, ..Default::default() });
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    let field_rect = field.rect();
+    field.type_text("craft");
+    h.run_steps(6);
+    let scopes = ["All", "Apps", "Fonts", "Extensions"];
+    assert!(search_popup_toggles(&h, field_rect).iter().any(|t| !scopes.contains(&t.0.as_str())), "the apps that match must still list");
+    assert!(h.query_by_label("offline").is_some(), "the list must say why Extensions is missing");
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, "Retry").is_some(), "Retry must be offered beside other results");
+}
+
+/// A first catalogue page with the one listing "Light Ink" and more to come after it.
+fn light_ink_first_page() -> artcraft_launcher_core::extensions::CatalogPage {
+    serde_json::from_value(serde_json::json!({"items":[{"name":"Light Ink","summary":"Example","path_slug":"light-ink",
+        "namespace":{"handle":"example","display_name":"Example"},"compatibility":[{"host":"photocraft"}]}],"next_offset":1}))
+    .expect("catalog")
+}
+
+/// The search status a screen reader is told without the focus moving: the text of the live node
+/// that holds `text`. A label on screen keeps its text as the node's value.
+fn search_said(h: &Harness<'static, Option<LauncherUi>>, text: &str) -> Option<String> {
+    h.query_all_by_label_contains(text)
+        .find(|n| n.accesskit_node().live() == egui::accesskit::Live::Polite)
+        .and_then(|n| n.accesskit_node().label().or_else(|| n.accesskit_node().value()))
+}
+
+/// A listing on a later catalogue page is not "No matching extensions" while that page is still
+/// on its way: the results keep loading, and list it once the page lands.
+#[test]
+fn search_scoped_to_extensions_waits_for_later_catalogue_pages() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    let (first, held) = std::sync::mpsc::channel();
+    CATALOG_REPLY.set(Some(held));
+    search_plugins_for_dark(&mut h);
+    let (second, held) = std::sync::mpsc::channel();
+    CATALOG_REPLY.set(Some(held));
+    first.send(Ok(light_ink_first_page())).expect("the first request is waiting");
+    h.run_steps(6);
+    assert!(h.query_by_label("No matching extensions").is_none(), "a catalogue with pages still to come is not yet \"no match\"");
+    assert!(search_said(&h, "Loading").is_some(), "the wait must be said to a screen reader");
+
+    second.send(Ok(dark_ink_catalog())).expect("the second request is waiting");
+    h.run_steps(6);
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, "Dark Ink").is_some(), "the listing must show once its page lands");
+}
+
+/// A catalogue that stopped loading part way was not searched whole, so nothing found is not
+/// "No matching extensions": the results say why, with Retry.
+#[test]
+fn search_scoped_to_extensions_says_when_only_part_of_the_catalogue_loaded() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    let (first, held) = std::sync::mpsc::channel();
+    first.send(Ok(light_ink_first_page())).expect("the reply is held");
+    CATALOG_REPLY.set(Some(held));
+    search_plugins_for_dark(&mut h);
+    h.run_steps(4);
+    assert!(h.query_by_label("No matching extensions").is_none(), "a catalogue read in part is not \"no match\"");
+    assert!(search_said(&h, "offline").is_some(), "the results must say why the rest is missing, to a screen reader too");
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, "Retry").is_some(), "Retry must be offered");
+}
+
+/// The keyboard stays in the field while the results change, so a screen reader is told the
+/// outcome through a live region: how many results there are, and when there are none.
+#[test]
+fn search_results_are_said_to_a_screen_reader_as_they_change() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    assert!(search_said(&h, "Results").is_none(), "an empty field lists nothing, so there is nothing to say");
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text("craft");
+    h.run_steps(4);
+    let mixed = search_said(&h, "Results").expect("the count of results must be a live region");
+    h.state_mut().as_mut().unwrap().set_search_for_test("apps: craft");
+    h.run_steps(4);
+    let scoped = search_said(&h, "Results").expect("the count of results must be a live region");
+    assert_ne!(mixed, scoped, "a longer list must be said with its own count");
+    h.state_mut().as_mut().unwrap().set_search_for_test("apps: no-such-app");
+    h.run_steps(4);
+    assert!(search_said(&h, "Results").is_none(), "no result is not a count");
+    assert!(search_said(&h, "No apps match").is_some(), "no match must be a live region");
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    assert!(field.accesskit_node().is_focused(), "the keyboard stays in the field throughout");
+}
+
+/// Enter on the scope button that is already on changes nothing, and the keyboard goes back to
+/// the field so typing goes on.
+#[test]
+fn search_scope_button_already_on_returns_the_keyboard_after_enter() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    let field_rect = field.rect();
+    field.type_text("apps: craft");
+    h.run_steps(4);
+    h.query_all_by_role_and_label(egui::accesskit::Role::Button, "Apps")
+        .find(|n| n.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True) && n.rect().top() >= field_rect.bottom())
+        .expect("the Apps scope button, on")
+        .focus();
+    h.run_steps(2);
+    assert!(!h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").accesskit_node().is_focused(), "the button has the keyboard");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    assert!(field.accesskit_node().is_focused(), "Enter on the scope already on gives the keyboard back to the field");
+    assert_eq!(field.accesskit_node().value().as_deref(), Some("apps: craft"));
+}
+
+/// A press on the scope button that is already on changes nothing, and the keyboard stays in the
+/// field so typing goes on.
+#[test]
+fn search_scope_button_already_on_keeps_the_keyboard_in_the_field() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    let field_rect = field.rect();
+    field.type_text("apps: craft");
+    h.run_steps(4);
+    h.query_all_by_role_and_label(egui::accesskit::Role::Button, "Apps")
+        .find(|n| n.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True) && n.rect().top() >= field_rect.bottom())
+        .expect("the Apps scope button, on")
+        .click();
+    h.run_steps(4);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    assert!(field.accesskit_node().is_focused(), "the field keeps the keyboard after a press on the scope already on");
+    assert_eq!(field.accesskit_node().value().as_deref(), Some("apps: craft"));
 }
 
 /// Enter on a search result that Tab focused opens that result, not the highlighted first match.
@@ -6701,10 +7011,12 @@ fn search_enter_opens_the_result_focused_with_tab() {
     let field_rect = field.rect();
     field.type_text("craft");
     h.run_steps(4);
-    // Result rows are the toggle buttons under the field; the highlighted one is toggled on.
+    // Result rows are the toggle buttons under the field, after the scope buttons in the popup's
+    // heading; the highlighted one is toggled on.
     let rows = |h: &Harness<'static, Option<LauncherUi>>| {
         h.query_all_by_role(egui::accesskit::Role::Button)
             .filter(|n| n.accesskit_node().toggled().is_some() && n.rect().top() >= field_rect.bottom() && n.rect().left() >= field_rect.left() - 1.0)
+            .filter(|n| !["All", "Apps", "Fonts", "Extensions"].contains(&n.accesskit_node().label().unwrap_or_default().as_str()))
             .map(|n| {
                 let node = n.accesskit_node();
                 (node.label().unwrap_or_default(), node.toggled() == Some(egui::accesskit::Toggled::True), node.is_focused())
@@ -6812,19 +7124,19 @@ fn search_results_close_when_tab_leaves_the_last_result() {
     h.run_steps(2);
     h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text("craft");
     h.run_steps(4);
-    assert!(h.query_by_label("↑ ↓ Move   Enter Open   Esc Close").is_some(), "the results must be open");
+    assert!(search_results(&h).is_some(), "the results must be open");
     for _ in 0..40 {
         h.key_press(egui::Key::ArrowDown);
         h.run_steps(3);
     }
-    assert!(h.query_by_label("↑ ↓ Move   Enter Open   Esc Close").is_some(), "the results must be open on the last row");
+    assert!(search_results(&h).is_some(), "the results must be open on the last row");
     h.key_press(egui::Key::Tab);
     h.run_steps(4);
-    assert!(h.query_by_label("↑ ↓ Move   Enter Open   Esc Close").is_none(), "Tab past the last result must close the results");
+    assert!(search_results(&h).is_none(), "Tab past the last result must close the results");
 }
 
 /// In the shortest window the global search keeps every result group below the field and the
-/// key hints inside the window: the results scroll, and arrow keys bring the active row into view.
+/// results inside the window: the results scroll, and arrow keys bring the active row into view.
 #[test]
 fn global_search_results_scroll_inside_a_short_window() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
@@ -6856,18 +7168,18 @@ fn global_search_results_scroll_inside_a_short_window() {
     let field_bottom = field.rect().bottom();
     field.type_text("Craft Serif One");
     h.run_steps(4);
-    let narrow_hints = h.get_by_label("↑ ↓ Move   Enter Open   Esc Close").rect();
+    let narrow = search_results(&h).expect("the results are open");
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
     h.run_steps(2);
     h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text("craft");
     h.run_steps(4);
-    let hints = h.get_by_label("↑ ↓ Move   Enter Open   Esc Close").rect();
-    assert!(hints.bottom() <= 500.0, "key hints run off the window: {hints:?}");
-    assert!(hints.top() > narrow_hints.bottom() + 52.0, "broader results must grow the viewport: {narrow_hints:?} -> {hints:?}");
-    assert!(hints.bottom() >= 500.0 - 32.0, "results must use the room below the field: {hints:?}");
+    let results = search_results(&h).expect("the results are open");
+    assert!(results.bottom() <= 500.0, "the results run off the window: {results:?}");
+    assert!(results.bottom() > narrow.bottom() + 52.0, "broader results must grow the viewport: {narrow:?} -> {results:?}");
+    assert!(results.bottom() >= 500.0 - 32.0, "results must use the room below the field: {results:?}");
     let first = h.get_by_role_and_label(egui::accesskit::Role::Button, "Craft Serif One").rect();
     assert!(first.top() >= field_bottom, "results cover the search field: {first:?}");
-    let in_view = |rect: egui::Rect| rect.top() >= field_bottom && rect.bottom() <= hints.top() + 1.0;
+    let in_view = |rect: egui::Rect| rect.top() >= field_bottom && rect.bottom() <= results.bottom();
     // The first press focuses the first row; the rest move down and stop at the last one.
     for _ in 0..12 {
         h.key_press(egui::Key::ArrowDown);
@@ -6876,7 +7188,7 @@ fn global_search_results_scroll_inside_a_short_window() {
     // Equal ranks sort by name, so "Craft Ext Two" is the last result.
     let last = h.get_by_role_and_label(egui::accesskit::Role::Button, "Craft Ext Two");
     assert!(last.accesskit_node().is_focused(), "the last result must have keyboard focus");
-    assert!(in_view(last.rect()), "the active last row is out of view: {:?}, hints {hints:?}", last.rect());
+    assert!(in_view(last.rect()), "the active last row is out of view: {:?}, results {results:?}", last.rect());
     // Reopening the search starts at the top again, with the first result in view.
     h.key_press(egui::Key::Escape);
     h.run_steps(3);
@@ -6909,7 +7221,7 @@ fn global_search_results_scroll_inside_a_short_window() {
     assert!(in_view(last.rect()), "Enter must reveal the keyboard target before opening it: {:?}", last.rect());
     h.key_press(egui::Key::Enter);
     h.run_steps(4);
-    assert!(h.query_by_label("↑ ↓ Move   Enter Open   Esc Close").is_none(), "Enter on a visible target must open it and close the results");
+    assert!(search_results(&h).is_none(), "Enter on a visible target must open it and close the results");
 }
 
 /// Waits until the fonts the header search started reading are in: their hits join the results then.
@@ -6970,6 +7282,108 @@ fn global_search_keeps_the_keyboard_focus_on_its_result_when_another_joins_above
     );
 }
 
+/// A font store whose indexes are read only once the test lets them be, so the header search
+/// stays in its loading state until then. Nothing else is asked of it.
+struct HeldFontStore(std::sync::Mutex<std::sync::mpsc::Receiver<()>>);
+
+impl craft_font_manager::store::PreviewStore for HeldFontStore {}
+
+impl craft_font_manager::store::Installer for HeldFontStore {
+    fn downloads_allowed(&self) -> bool {
+        false
+    }
+    fn allow_downloads(&self, allowed: bool) -> Result<(), craft_font_manager::store::StoreError> {
+        craft_font_manager::store::NoStore.allow_downloads(allowed)
+    }
+    fn install(
+        &self,
+        index: &craft_font_manager::index::Index,
+        family: &craft_font_manager::index::Family,
+        progress: &mut dyn FnMut(craft_font_manager::store::Progress),
+    ) -> Result<(), craft_font_manager::store::StoreError> {
+        craft_font_manager::store::NoStore.install(index, family, progress)
+    }
+    fn install_file(
+        &self,
+        index: &craft_font_manager::index::Index,
+        family: &craft_font_manager::index::Family,
+        path: &str,
+        progress: &mut dyn FnMut(craft_font_manager::store::Progress),
+    ) -> Result<(), craft_font_manager::store::StoreError> {
+        craft_font_manager::store::NoStore.install_file(index, family, path, progress)
+    }
+    fn remove(&self, request: &craft_font_manager::store::RemoveRequest) -> Result<(), craft_font_manager::store::StoreError> {
+        craft_font_manager::store::NoStore.remove(request)
+    }
+    fn download(
+        &self,
+        index: &craft_font_manager::index::Index,
+        family: &craft_font_manager::index::Family,
+        progress: &mut dyn FnMut(craft_font_manager::store::Progress),
+    ) -> Result<Vec<craft_font_manager::store::Downloaded>, craft_font_manager::store::StoreError> {
+        craft_font_manager::store::NoStore.download(index, family, progress)
+    }
+    fn indexes(&self) -> Result<craft_font_manager::index::Index, craft_font_manager::store::StoreError> {
+        // A test that ended early dropped its end: the read goes on, so its thread ends too.
+        if let Ok(held) = self.0.lock() {
+            let _ = held.recv();
+        }
+        craft_font_manager::index::bundled().map_err(|e| craft_font_manager::store::StoreError::new(e.to_string()))
+    }
+}
+
+/// The Fonts scope opened while the font indexes are still being read shows that it is loading,
+/// not "No fonts found". Once the read ends the fonts are listed, the keyboard is still in the
+/// field, and Down moves it to a font.
+#[test]
+fn search_scoped_to_fonts_waits_for_the_fonts_and_keeps_the_keyboard_in_the_field() {
+    use craft_font_manager::craft_font_catalog::Os as FontOs;
+    use craft_font_manager::store::Installer;
+    use craft_font_manager::{Catalog, FontEnv, Options};
+    use std::sync::Arc;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    let (release, held) = std::sync::mpsc::channel();
+    let store: Arc<dyn Installer> = Arc::new(HeldFontStore(std::sync::Mutex::new(held)));
+    let catalog = Catalog::new(FontEnv { os: FontOs::None, ..Default::default() }).with_font_service(false);
+    let index = craft_font_manager::index::bundled().map_err(|e| e.to_string());
+    h.state_mut().as_mut().expect("launcher").use_font_options(Options::new(Arc::new(catalog), store, index));
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    let field_rect = field.rect();
+    field.type_text("fonts:");
+    h.run_steps(4);
+    // Result rows are the toggle buttons under the field that are not scope buttons.
+    let rows = |h: &Harness<'static, Option<LauncherUi>>| {
+        h.query_all_by_role(egui::accesskit::Role::Button)
+            .filter(|n| n.accesskit_node().toggled().is_some() && n.rect().top() >= field_rect.bottom() && n.rect().left() >= field_rect.left() - 1.0)
+            .filter(|n| !["All", "Apps", "Fonts", "Extensions"].contains(&n.accesskit_node().label().unwrap_or_default().as_str()))
+            .map(|n| (n.accesskit_node().label().unwrap_or_default(), n.accesskit_node().is_focused()))
+            .collect::<Vec<_>>()
+    };
+    let field_focused = |h: &Harness<'static, Option<LauncherUi>>| {
+        h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").accesskit_node().is_focused()
+    };
+
+    assert!(h.state().as_ref().is_some_and(LauncherUi::loading_fonts), "the search must have started reading the fonts");
+    assert!(h.query_by_label("No fonts found").is_none(), "fonts that are still being read are not yet \"none found\"");
+    assert!(rows(&h).is_empty(), "no font can be listed before the indexes are read: {:?}", rows(&h));
+    assert!(field_focused(&h), "the field must keep the keyboard while the fonts load");
+
+    release.send(()).expect("the index read is waiting");
+    wait_for_fonts(&mut h);
+    h.run_steps(4);
+    let listed = rows(&h);
+    assert!(!listed.is_empty(), "the fonts must be listed once they are read");
+    assert!(h.query_by_label("No fonts found").is_none());
+    assert!(field_focused(&h), "fonts that arrive must not take the keyboard from the field");
+    assert!(listed.iter().all(|row| !row.1), "no result takes the keyboard by itself: {listed:?}");
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(3);
+    assert!(rows(&h).iter().any(|row| row.1), "Down must move the keyboard to a font: {:?}", rows(&h));
+}
+
 /// Up and Enter in one frame open the visible result Up selected when the focused result was
 /// scrolled out of view.
 #[test]
@@ -6997,8 +7411,8 @@ fn global_search_up_and_enter_open_a_visible_result_from_a_hidden_focused_one() 
     h.run_steps(4);
     // The font hits join the results once their read ends: wait, so the list no longer changes.
     wait_for_fonts(&mut h);
-    let hints = h.get_by_label("↑ ↓ Move   Enter Open   Esc Close").rect();
-    let in_view = |rect: egui::Rect| rect.top() >= field_bottom && rect.bottom() <= hints.top() + 1.0;
+    let results = search_results(&h).expect("the results are open");
+    let in_view = |rect: egui::Rect| rect.top() >= field_bottom && rect.bottom() <= results.bottom();
     for _ in 0..40 {
         h.key_press(egui::Key::ArrowDown);
         h.run_steps(3);
@@ -7026,7 +7440,7 @@ fn global_search_up_and_enter_open_a_visible_result_from_a_hidden_focused_one() 
     }
     h.step();
     h.run_steps(4);
-    assert!(h.query_by_label("↑ ↓ Move   Enter Open   Esc Close").is_none(), "Up and Enter must open the visible result and close the results");
+    assert!(search_results(&h).is_none(), "Up and Enter must open the visible result and close the results");
     assert_eq!(h.state().as_ref().expect("launcher").page(), artcraft_launcher_ui_egui::Page::Extensions, "the opened result must be an extension");
     assert_eq!(
         h.state().as_ref().expect("launcher").drawn(),

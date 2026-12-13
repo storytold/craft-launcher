@@ -639,6 +639,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Vinil-, sablon- és lézervág�
 	Publisher	Kiadó
 	Actions	Műveletek
 	Search apps, fonts, extensions	Alkalmazások, betűtípusok és bővítmények keresése
+	Loading…	Betöltés…
+	Results: {count}	Találatok: {count}
 	About this app	Az alkalmazásról
 	Installation	Telepítés
 	Top rated	Legjobbra értékelt
@@ -662,7 +664,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	Vinil-, sablon- és lézervág�
 	{count} downloads · {size}	{count} letöltés · {size}
 	All categories	Minden kategória
 	Close matches for “{query}”	Hasonló találatok erre: „{query}”
-	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Mozgás   Enter Megnyitás   Esc Bezárás
 	Works with	Works with
 	Mode	Mode
 	Themes and presets	Themes and presets

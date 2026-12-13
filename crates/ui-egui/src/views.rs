@@ -12,9 +12,13 @@ use egui::{Color32, CornerRadius, Rect, RichText, Sense, Stroke, Ui, vec2};
 use crate::app::{Dialog, LauncherUi, Page, TitleBar};
 use crate::i18n::{current, fmt, t, tn, tr_ctx};
 use crate::model::{self, AppEntry};
+use crate::search_scope::{self, Scope};
 use crate::settings::{Filter, SortKey, ViewMode};
 use crate::theme::{self, Tokens, rgb, tint};
 use crate::widgets::{self, Kind};
+
+/// The height of one result row in the search popup.
+const SEARCH_ROW_H: f32 = 52.0;
 
 /// Prefix, word boundary, substring, then ordered subsequence. The query is normalized once by the caller.
 pub(crate) fn search_rank(name: &str, query: &str) -> Option<u8> {
@@ -584,17 +588,32 @@ impl LauncherUi {
         let rows_id = field_id.with("results-rows");
         // Keyboard focus that moves past the field and its results (Tab from the last row) hides the
         // results until focus returns to the field, so they stop handling Enter and the arrow keys.
+        let layer_id = field_id.with("results-layer");
         let focus_left = {
             let rows = ui.data(|d| d.get_temp::<Vec<egui::Id>>(rows_id).unwrap_or_default());
-            ui.memory(|m| m.focused()).is_some_and(|id| id != field_id && !rows.contains(&id))
+            let popup = ui.data(|d| d.get_temp::<egui::LayerId>(layer_id));
+            // A scope cell is in the popup too: focus on anything drawn in the popup's layer stays.
+            let in_popup = |id: egui::Id| popup.is_some() && ui.ctx().read_response(id).map(|r| r.layer_id) == popup;
+            ui.memory(|m| m.focused()).is_some_and(|id| id != field_id && !rows.contains(&id) && !in_popup(id))
         };
-        if !self.search_open || focus_left || self.search.trim().is_empty() {
+        if !self.search_open || focus_left {
             ui.data_mut(|d| d.insert_temp(shown_id, false));
             return;
         }
         let shown_before = ui.data(|d| d.get_temp::<bool>(shown_id).unwrap_or(false));
-        let query = self.search.trim().to_lowercase();
-        let matches = self.search_app_matches(&query);
+        let available = search_scope::available(self.flags.extensions);
+        let (scope, query) = search_scope::split(&self.search, &available);
+        let query = query.to_lowercase();
+        // An empty field opens the popup for its scope buttons and lists nothing until there is a
+        // query or a scope.
+        let listing = scope.is_some() || !query.is_empty();
+        let wanted = |section: Scope| listing && scope.is_none_or(|scope| scope == section);
+        let heading = if query.is_empty() {
+            scope.map_or_else(String::new, |scope| scope.label().to_owned())
+        } else {
+            fmt(tl!("Close matches for “{query}”"), &[("query", search_scope::split(&self.search, &available).1)])
+        };
+        let matches = if wanted(Scope::Apps) { self.search_app_matches(&query) } else { Vec::new() };
         #[derive(Clone)]
         enum Hit {
             App(&'static str),
@@ -606,7 +625,7 @@ impl LauncherUi {
             tl!("Apps"),
             matches
                 .into_iter()
-                .take(4)
+                .take(Scope::Apps.limit(scope, 4))
                 .filter_map(|id| {
                     let entry = self.entry(id)?;
                     let description = tr_ctx(current(), id, entry.app.tagline).to_string();
@@ -616,30 +635,52 @@ impl LauncherUi {
         )];
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let fonts = self.fonts.search(&query);
-            // The search starts the Fonts page's background load when nothing has yet. Its threads
-            // cannot wake the window, so look again shortly: the font hits arrive with the indexes.
-            if self.loading_fonts() {
-                ui.ctx().request_repaint_after(crate::font_grid::SCAN_POLL);
+            if wanted(Scope::Fonts) {
+                let fonts = self.fonts.search(&query, Scope::Fonts.limit(scope, 3));
+                // The search starts the Fonts page's background load when nothing has yet. Its threads
+                // cannot wake the window, so look again shortly: the font hits arrive with the indexes.
+                if self.loading_fonts() {
+                    ui.ctx().request_repaint_after(crate::font_grid::SCAN_POLL);
+                }
+                groups.push((tl!("Fonts"), fonts.into_iter().map(|(name, description)| (name.clone(), description, Hit::Font(name))).collect()));
             }
-            groups.push((tl!("Fonts"), fonts.into_iter().map(|(name, description)| (name.clone(), description, Hit::Font(name))).collect()));
         }
-        if self.flags.extensions {
+        if self.flags.extensions && wanted(Scope::Extensions) {
             if !cfg!(target_arch = "wasm32") {
                 self.extensions.load(ui.ctx(), self.backend.as_ref());
             }
             groups.push((
                 tl!("Extensions"),
-                self.extensions.search(&query).into_iter().map(|(name, description)| (name.clone(), description, Hit::Extension(name))).collect(),
+                self.extensions
+                    .search(&query, Scope::Extensions.limit(scope, 3))
+                    .into_iter()
+                    .map(|(name, description)| (name.clone(), description, Hit::Extension(name)))
+                    .collect(),
             ));
         }
+        // A scope button pressed this frame: the scope it leaves the query with.
+        let mut scope_pressed = None;
+        // The pointer pressed a scope button, which took the keyboard from the field even when
+        // the scope was already on.
+        let mut scope_clicked = false;
+        let mut retry_catalog = false;
+        let mut popup_layer = None;
+        // The popup's own node in the accessibility tree: the outermost `Ui` of its layer.
+        let mut popup_node = None;
         let mut open = self.search_open;
         let hits: Vec<_> = groups.iter().flat_map(|(_, items)| items.iter()).collect();
-        // While the fonts are still being read, nothing found is not yet "no match".
+        // While the fonts are still being read, nothing found is not yet "no match". A scope that
+        // leaves the fonts out does not wait for them.
         #[cfg(not(target_arch = "wasm32"))]
-        let pending = self.loading_fonts();
+        let pending = wanted(Scope::Fonts) && self.loading_fonts();
         #[cfg(target_arch = "wasm32")]
         let pending = false;
+        // The same goes for the extension catalogue while its pages arrive, the first and the
+        // later ones. A catalogue that could not be read, or was read only in part, is not "no
+        // match" either: the results say why, with Retry.
+        let catalog_wanted = self.flags.extensions && wanted(Scope::Extensions);
+        let pending = pending || (catalog_wanted && self.extensions.more_pending());
+        let catalog_error = self.extensions.load_error().or_else(|| self.extensions.part_failure()).filter(|_| catalog_wanted).map(str::to_owned);
         if field.changed() {
             self.search_index = 0;
         }
@@ -658,10 +699,22 @@ impl LauncherUi {
         let mut ordinal = 0;
         let mut row_ids = Vec::new();
         // The rows scroll inside the room between the field and the window's bottom edge, less the
-        // popup's gap, frame margins and (on the wide header) its heading and key hints.
-        let chrome = 4.0 + 16.0 + 8.0 + 64.0;
-        let rows_height = (ui.ctx().content_rect().bottom() - field.rect.bottom() - chrome).max(60.0);
-        egui::Popup::from_response(&field)
+        // popup's gap, frame margins and (on the wide header) its heading.
+        // That height is the popup's own, measured on the frame before; the sum stands in on the
+        // first frame.
+        let chrome_id = field_id.with("results-chrome");
+        let chrome = ui.data(|d| d.get_temp::<f32>(chrome_id)).unwrap_or(4.0 + 16.0 + 8.0 + 64.0 + crate::density::control_h(ui));
+        let mut rows_shown = 0.0;
+        // At most six rows show at once, with the section headings that sit above them; the rest
+        // scroll.
+        let gap = ui.spacing().item_spacing.y;
+        let (headings, _) = groups
+            .iter()
+            .filter(|(_, items)| !items.is_empty())
+            .fold((0.0, 0), |(headings, rows), (_, items)| if rows < 6 { (headings + 1.0, rows + items.len()) } else { (headings, rows) });
+        let six_rows = 6.0 * (SEARCH_ROW_H + gap) + headings * (ui.text_style_height(&egui::TextStyle::Small) + gap) - gap;
+        let rows_height = (ui.ctx().content_rect().bottom() - field.rect.bottom() - chrome).max(60.0).min(six_rows);
+        let popup = egui::Popup::from_response(&field)
             .open_bool(&mut open)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .align(egui::RectAlign::BOTTOM_START)
@@ -671,14 +724,72 @@ impl LauncherUi {
             .accessible_name(tl!("Search apps"))
             .show(|ui| {
                 ui.set_min_width((field.rect.width() - 16.0).max(80.0));
-                ui.label(fmt(tl!("Close matches for “{query}”"), &[("query", self.search.trim())]));
-                ui.separator();
-                if hits.is_empty() {
-                    if pending {
-                        ui.spinner();
-                    } else {
-                        ui.label(tl!("No apps match"));
+                // The scope bar: the house joined cells, All first. Choosing a cell scopes the query
+                // to that section; All searches every section again.
+                popup_layer = Some(ui.layer_id());
+                popup_node = ui.stack().iter().last().map(|outermost| outermost.unique_id);
+                let mut choice = scope;
+                let tips: Vec<String> = available.iter().map(|section| format!("{}:", section.keyword())).collect();
+                let mut cells = vec![(None, widgets::Cell { label: tl!("All"), tip: tl!("All"), count: None })];
+                cells.extend(
+                    available.iter().zip(&tips).map(|(section, tip)| (Some(*section), widgets::Cell { label: section.label(), tip, count: None })),
+                );
+                let sizes = vec![vec2(0.0, crate::density::control_h(ui)); cells.len()];
+                let bar = ui.horizontal(|ui| {
+                    if widgets::cells_with_focus(ui, &mut choice, &cells, 0.0, false, &sizes) {
+                        scope_pressed = Some(choice);
                     }
+                });
+                // A press on the cell that is already on changes no scope, so the cells do not report
+                // it: by pointer it is a click inside the bar, by keyboard Enter or Space on a cell.
+                let on_cell = ui
+                    .memory(|m| m.focused())
+                    .and_then(|id| ui.ctx().read_response(id))
+                    .is_some_and(|focused| Some(focused.layer_id) == popup_layer && bar.response.rect.contains_rect(focused.rect));
+                scope_clicked = ui.input(|i| {
+                    (i.pointer.primary_clicked() && i.pointer.interact_pos().is_some_and(|pos| bar.response.rect.contains(pos)))
+                        || (on_cell && (i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Space)))
+                });
+                if listing {
+                    ui.add_space(6.0);
+                    ui.add(egui::Label::new(RichText::new(heading.as_str()).color(Tokens::get(ui.ctx()).muted)).truncate());
+                }
+                ui.separator();
+                let waiting = pending && hits.is_empty();
+                // The keyboard stays in the field while the results change under it, so each
+                // outcome is a live region: a screen reader says it without the focus moving.
+                let live = |ui: &Ui, said: &egui::Response| {
+                    ui.ctx().accesskit_node_builder(said.id, |node| node.set_live(egui::accesskit::Live::Polite));
+                };
+                if listing && waiting {
+                    ui.spinner();
+                } else if listing && hits.is_empty() && (scope != Some(Scope::Extensions) || catalog_error.is_none()) {
+                    // The mixed list did search the apps, so it still says none of them match.
+                    let said = ui.label(search_scope::none_found(scope));
+                    live(ui, &said);
+                }
+                // A catalogue that could not be read shows above the other sections' results too,
+                // so a list without Extensions says why.
+                if let Some(message) = catalog_error.as_ref().filter(|_| listing && !waiting) {
+                    let said = ui.label(RichText::new(message).color(Tokens::get(ui.ctx()).muted));
+                    live(ui, &said);
+                    retry_catalog = widgets::button(ui, tl!("Retry"), widgets::Kind::Secondary, 0.0).clicked();
+                }
+                // Loading and the count of results have no text on screen: a node with no size
+                // says them. It takes no room, so the rows stay where they were.
+                let status = if !listing {
+                    None
+                } else if waiting {
+                    Some(tl!("Loading…").to_owned())
+                } else if hits.is_empty() {
+                    None
+                } else {
+                    Some(fmt(tl!("Results: {count}"), &[("count", &hits.len().to_string())]))
+                };
+                if let Some(status) = status {
+                    let said = ui.interact(Rect::from_min_size(ui.cursor().min, egui::Vec2::ZERO), field_id.with("results-status"), Sense::hover());
+                    said.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Status, true, &status));
+                    live(ui, &said);
                 }
                 let mut results = egui::ScrollArea::vertical()
                     .id_salt("apps-search-results")
@@ -688,7 +799,7 @@ impl LauncherUi {
                 if restart {
                     results = results.vertical_scroll_offset(0.0);
                 }
-                results.show(ui, |ui| {
+                let rows_out = results.show(ui, |ui| {
                     let mut rows = Vec::with_capacity(hits.len());
                     let mut in_view = Vec::with_capacity(hits.len());
                     // The highlighted hit when Enter in the field would open it, with whether it is in view.
@@ -709,7 +820,7 @@ impl LauncherUi {
                                 Hit::Font(_) => 1,
                                 Hit::Extension(_) => 2,
                             };
-                            let (_, rect) = ui.allocate_space(vec2(ui.available_width(), 52.0));
+                            let (_, rect) = ui.allocate_space(vec2(ui.available_width(), SEARCH_ROW_H));
                             let r = ui.interact(rect, ui.scope_id().with(("search-hit", kind, name, description)), Sense::click());
                             r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, name));
                             if active || r.hovered() {
@@ -842,13 +953,59 @@ impl LauncherUi {
                         ui.ctx().request_repaint();
                     }
                 });
-                ui.separator();
-                ui.small(tl!("↑ ↓ Move   Enter Open   Esc Close"));
+                // `inner_rect` is the viewport before it shrinks to a short list, so the content's own
+                // height bounds it.
+                rows_shown = rows_out.content_size.y.min(rows_out.inner_rect.height());
             });
+        if let Some(popup) = popup {
+            // egui names the popup's node and leaves it without a place: say where it is.
+            if let Some(node) = popup_node {
+                let rect = popup.response.rect;
+                ui.ctx().accesskit_node_builder(node, |node| {
+                    node.set_bounds(egui::accesskit::Rect {
+                        x0: rect.min.x.into(),
+                        y0: rect.min.y.into(),
+                        x1: rect.max.x.into(),
+                        y1: rect.max.y.into(),
+                    });
+                });
+            }
+            // Everything in the popup but the rows, and its gap under the field.
+            let measured = 4.0 + popup.response.rect.height() - rows_shown;
+            if (measured - chrome).abs() > 0.5 {
+                ui.data_mut(|d| d.insert_temp(chrome_id, measured));
+                ui.ctx().request_repaint();
+            }
+        }
         self.search_open = open && selected.is_none();
+        if let Some(scope) = scope_pressed {
+            // The button writes the scope into the field, where typing continues after it.
+            self.search = search_scope::with_scope(&self.search, scope, &available);
+            self.search_index = 0;
+            self.search_focused = false;
+            ui.memory_mut(|m| m.request_focus(field_id));
+            if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), field_id) {
+                let end = egui::text::CCursor::new(self.search.chars().count());
+                state.cursor.set_char_range(Some(egui::text::CCursorRange::one(end)));
+                state.store(ui.ctx(), field_id);
+            }
+            ui.ctx().request_repaint();
+        } else if scope_clicked || retry_catalog {
+            // Typing goes on in the field after a press that changed no scope, and after Retry.
+            ui.memory_mut(|m| m.request_focus(field_id));
+        }
+        if retry_catalog {
+            // The next frame's search asks for the first page again.
+            self.extensions.retry();
+            ui.ctx().request_repaint();
+        }
         ui.data_mut(|d| {
-            d.insert_temp(shown_id, self.search_open);
+            // A new scope is a new query: the results start at the top again.
+            d.insert_temp(shown_id, self.search_open && scope_pressed.is_none());
             d.insert_temp(rows_id, row_ids);
+            if let Some(layer) = popup_layer {
+                d.insert_temp(layer_id, layer);
+            }
         });
         if !self.search_open {
             self.search_focused = false;

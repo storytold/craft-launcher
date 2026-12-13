@@ -634,6 +634,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студия винила, тр
 	Publisher	Издатель
 	Actions	Действия
 	Search apps, fonts, extensions	Поиск приложений, шрифтов и расширений
+	Loading…	Загрузка…
+	Results: {count}	Результаты: {count}
 	About this app	О приложении
 	Installation	Установка
 	Top rated	С высоким рейтингом
@@ -657,7 +659,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студия винила, тр
 	{count} downloads · {size}	Загрузок: {count} · {size}
 	All categories	Все категории
 	Close matches for “{query}”	Похожие результаты для «{query}»
-	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Выбор   Enter Открыть   Esc Закрыть
 	Works with	Works with
 	Mode	Mode
 	Themes and presets	Themes and presets
