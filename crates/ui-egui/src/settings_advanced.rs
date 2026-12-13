@@ -5,7 +5,8 @@
 //! - Nightly consent goes through `open_nightly_consent` and `UiAction::NightlyConsent` only. The
 //!   consent dialog returns keyboard focus to the button that opened it.
 //! - "Allow MCP connections for Nightly apps" is drawn off and disabled: Nightly apps take no
-//!   agent connections, so nothing may suggest the switch does something.
+//!   agent connections, so nothing may suggest the switch does something. It is drawn only where
+//!   agents can be used (`McpAgents::flag_on`), like the MCP connections page it belongs with.
 //! - The proxy list has one choice, System: the launcher has no proxy setting of its own
 //!   (`native::proxy`).
 //! - Reset needs a second click, changes settings only through [`reset_settings`], and never
@@ -102,18 +103,21 @@ impl LauncherUi {
             }
             ui.add_space(14.0);
         });
-        ui.add_space(10.0);
-        rows_card(ui, |ui| {
-            // Nightly apps take no agent connections yet, so the switch stays off and can't be
-            // turned on: it shows where the choice will be, and says so once Nightly is on.
-            let help = if enabled {
-                tl!("Nightly apps don't take MCP connections yet.")
-            } else {
-                tl!("Enable Nightly builds first. Stays off by default even when Nightly builds are enabled.")
-            };
-            let mut off = false;
-            ui.add_enabled_ui(false, |ui| switch_row(ui, &mut off, tl!("Allow MCP connections for Nightly apps"), help));
-        });
+        // Without the `AI-MCP` flag nothing about MCP connections is shown, this row included.
+        if self.mcp_agents.flag_on {
+            ui.add_space(10.0);
+            rows_card(ui, |ui| {
+                // Nightly apps take no agent connections yet, so the switch stays off and can't be
+                // turned on: it shows where the choice will be, and says so once Nightly is on.
+                let help = if enabled {
+                    tl!("Nightly apps don't take MCP connections yet.")
+                } else {
+                    tl!("Enable Nightly builds first. Stays off by default even when Nightly builds are enabled.")
+                };
+                let mut off = false;
+                ui.add_enabled_ui(false, |ui| switch_row(ui, &mut off, tl!("Allow MCP connections for Nightly apps"), help));
+            });
+        }
         if let Some(id) = clicked {
             if enabled {
                 self.act(UiAction::NightlyConsent(false));
@@ -223,20 +227,32 @@ impl LauncherUi {
                 return;
             }
             ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                let width = ((ui.available_width() - ui.spacing().item_spacing.x) / 2.0).floor();
-                if widgets::button(ui, tl!("Export settings…"), Kind::Secondary, width).clicked() {
+            // A button grows to fit its label, so two halves can be wider than the card. The pair
+            // shares a line only when both labels fit; the second then takes what the first leaves,
+            // so the pair ends on the edge of the button above. Otherwise each takes a line.
+            let (export, logs) = (tl!("Export settings…"), tl!("Open logs"));
+            let (full, gap) = (ui.available_width(), ui.spacing().item_spacing.x);
+            let half = ((full - gap) / 2.0).floor();
+            let one_line = widgets::button_width(ui, export, half) + gap + widgets::button_width(ui, logs, 0.0) <= full;
+            let mut pair = |ui: &mut Ui| {
+                let first = if one_line { half } else { full };
+                if widgets::button(ui, export, Kind::Secondary, first).clicked() {
                     match host.export_settings() {
                         Ok(saved) => exported = saved,
                         Err(e) => export_failure = Some(e),
                     }
                 }
-                if widgets::button(ui, tl!("Open logs"), Kind::Secondary, width).clicked()
+                if widgets::button(ui, logs, Kind::Secondary, ui.available_width()).clicked()
                     && let Err(e) = host.open_runtime_folder(RuntimeFolder::Logs)
                 {
                     failure = Some(e);
                 }
-            });
+            };
+            if one_line {
+                ui.horizontal(pair);
+            } else {
+                pair(ui);
+            }
         });
         if copied {
             self.toast_from_ui(tl!("Diagnostics copied."), false);
@@ -255,6 +271,8 @@ impl LauncherUi {
 
 #[cfg(test)]
 mod tests {
+    use egui_kittest::kittest::Queryable;
+
     use super::*;
 
     /// The diagnostics must name the egui version the launcher is built with.
@@ -282,5 +300,73 @@ mod tests {
         assert_eq!(after.nightly_enabled, changed.nightly_enabled);
         assert_eq!(after.update_app_shortcuts, changed.update_app_shortcuts);
         assert_eq!(after.hide_community_apps, defaults.hide_community_apps);
+    }
+
+    /// A backend with nothing to report: the card under test asks it for the platform only.
+    struct Quiet;
+    impl artcraft_launcher_core::protocol::Backend for Quiet {
+        fn send(&mut self, _command: artcraft_launcher_core::protocol::Command) {}
+        fn poll(&mut self) -> Vec<artcraft_launcher_core::protocol::Event> {
+            Vec::new()
+        }
+        fn capabilities(&self) -> artcraft_launcher_core::protocol::Capabilities {
+            artcraft_launcher_core::protocol::Capabilities { manage_apps: false, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+        }
+        fn platform(&self) -> Option<artcraft_launcher_core::Platform> {
+            None
+        }
+        fn now(&self) -> i64 {
+            0
+        }
+    }
+
+    /// A shell that has folders, so the card shows "Export settings…" and "Open logs".
+    struct Desktop;
+    impl Host for Desktop {
+        fn runtime(&self) -> Option<crate::Runtime> {
+            Some(crate::Runtime::default())
+        }
+    }
+
+    /// "Copy diagnostics", "Export settings…" and "Open logs", in a card drawn `width` wide.
+    fn buttons(width: f32) -> [egui::Rect; 3] {
+        let mut backend = Some(Quiet);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_context_setup(crate::framework::install_headless)
+            .with_size(egui::vec2(width, 600.0))
+            .allow_missing_glyphs()
+            .build_ui_state(
+                move |ui, state: &mut Option<LauncherUi>| {
+                    if let Some(backend) = backend.take() {
+                        let settings = Settings { language: "en".into(), ..Settings::default() };
+                        *state = Some(LauncherUi::new(ui.ctx(), Box::new(backend), settings));
+                    }
+                    if let Some(launcher) = state.as_mut() {
+                        launcher.settings_advanced_card(ui, &mut Desktop);
+                    }
+                },
+                None,
+            );
+        harness.run_steps(3);
+        ["Copy diagnostics", "Export settings…", "Open logs"].map(|label| harness.get_by_label(label).rect())
+    }
+
+    #[test]
+    fn the_two_buttons_under_copy_diagnostics_stay_between_its_edges() {
+        // "Export settings…" is wider than half of the card. "Open logs" took a full half all the
+        // same, and the pair ran past the right edge of the button above.
+        let [copy, export, open] = buttons(360.0);
+        assert!(
+            (export.top() - open.top()).abs() <= 1.0 && export.right() <= open.left(),
+            "a wide card keeps the pair on one line: {export:?} {open:?}"
+        );
+        assert!((export.left() - copy.left()).abs() <= 1.0, "the pair starts under Copy diagnostics: {export:?} {copy:?}");
+        assert!((open.right() - copy.right()).abs() <= 1.0, "the pair ends under Copy diagnostics: {open:?} {copy:?}");
+        // Too narrow for both labels on one line: each takes a line of its own.
+        let [copy, export, open] = buttons(250.0);
+        assert!(open.top() >= export.bottom(), "a narrow card stacks the pair: {export:?} {open:?}");
+        for button in [export, open] {
+            assert!((button.left() - copy.left()).abs() <= 1.0 && (button.right() - copy.right()).abs() <= 1.0, "{button:?} is as wide as {copy:?}");
+        }
     }
 }

@@ -140,6 +140,14 @@ fn settle(h: &mut Harness<'_, Option<LauncherUi>>) {
         l.raw_input(&ctx, &mut egui::RawInput::default());
     }
     h.run_steps(6);
+    // The Fonts page reads the indexes and scans the installed fonts on threads of their own.
+    for _ in 0..400 {
+        if h.state().as_ref().is_none_or(|l| !l.loading_fonts()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        h.run_steps(6);
+    }
 }
 
 fn click(h: &mut Harness<'_, Option<LauncherUi>>, label: &str) {

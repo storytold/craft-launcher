@@ -105,9 +105,35 @@ impl Extensions {
         hits.into_iter().take(3).map(|(_, name, summary)| (name, summary)).collect()
     }
 
+    /// A listing's details dialog is open (or asked for, until the page draws it).
+    pub(crate) fn detail_open(&self) -> bool {
+        self.detail.is_some()
+    }
+
     pub fn fixture(&mut self, catalog: CatalogPage, installed: Vec<String>) {
         self.page = Some(Ok(catalog));
         self.installed = Some(installed);
+    }
+
+    /// Drops textures and timers tied to a destroyed `egui::Context` when moving to a new window.
+    pub(crate) fn attach(&mut self) {
+        self.thumbs.detach_context();
+        self.stage.started = false;
+        self.stage.turned = 0.0;
+        self.stage.held = None;
+        self.stage.attended = false;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn seed_context_state_for_test(&mut self, ctx: &egui::Context) {
+        self.thumbs.seed_context_state_for_test(ctx);
+        self.stage.started = true;
+        self.stage.turned = 42.0;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_context_state_for_test(&self) -> bool {
+        self.thumbs.has_context_state_for_test() || self.stage.started || self.stage.turned > 0.0
     }
 
     /// Clears the search text and every filter: Reset in the Filters popover and Clear all after
@@ -192,7 +218,9 @@ impl Extensions {
             if crate::bar::text_button(ui, "craft.ing ↗").clicked() {
                 widgets::open_external_link(ui.ctx(), MARKETPLACE);
             }
-            if !cfg!(target_arch = "wasm32") {
+            // A tab the launcher does not track shows only its notice (`body`): the catalog's
+            // controls and count would change nothing on it.
+            if !cfg!(target_arch = "wasm32") && !self.untracked() {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     // One click moves to the next view, in the order the Apps page uses.
                     use crate::settings::{IconSize, ViewMode, next_view};
@@ -223,9 +251,7 @@ impl Extensions {
                         .collect();
                     let kinds: Vec<String> = kinds.into_iter().map(str::to_owned).collect();
                     crate::bar::dropdown(ui, "extension-kind", tl!("All types"), tl!("All"), &mut self.kind, kinds.iter().map(String::as_str));
-                    if let Some(Ok(page)) = &self.page
-                        && !self.untracked()
-                    {
+                    if let Some(Ok(page)) = &self.page {
                         let count = if self.tab == Tab::Installed { self.installed.as_ref().map(Vec::len) } else { page.total };
                         if let Some(count) = count {
                             crate::bar::count(ui, &fmt(tl!("{count} extensions"), &[("count", &count.to_string())]));

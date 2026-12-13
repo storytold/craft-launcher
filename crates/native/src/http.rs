@@ -8,6 +8,10 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
+/// The environment variable that holds the launcher's own GitHub API token. Child processes
+/// must not inherit it (see `process::command`).
+pub const GITHUB_TOKEN_ENV: &str = "ARTCRAFT_LAUNCHER_GITHUB_TOKEN";
+
 const USER_AGENT: &str = concat!("ArtCraftLauncher/", env!("CARGO_PKG_VERSION"));
 /// Largest JSON or text answer we read.
 const MAX_SMALL: u64 = 4 << 20;
@@ -226,7 +230,7 @@ impl Http {
             .new_agent();
         // An optional token raises GitHub's limit from 60 to 5000 requests an hour. Only ever sent
         // to api.github.com.
-        let token = std::env::var("ARTCRAFT_LAUNCHER_GITHUB_TOKEN").ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+        let token = std::env::var(GITHUB_TOKEN_ENV).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
         let budget = std::sync::Arc::new(crate::github_budget::GitHubBudget::in_memory(crate::github_budget::STABLE));
         Ok(Self {
             small,

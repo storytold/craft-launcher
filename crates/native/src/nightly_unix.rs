@@ -416,8 +416,9 @@ fn verify_mac(adapter: Adapter, root: &Path, version: &str) -> Result<(), String
     let executable = root.join(adapter.executable());
     let path = executable.to_str().ok_or("The nightly executable path cannot be checked losslessly.")?;
     let architecture = crate::process::run_with_output("/usr/bin/lipo", &["-archs", path], std::time::Duration::from_secs(60))?;
-    if !architecture.success || architecture.stdout.trim() != "arm64" {
-        return Err("The nightly bundle is not the source-owned aarch64 target.".into());
+    let expected = if adapter.arch_str() == "aarch64" { "arm64" } else { adapter.arch_str() };
+    if !architecture.success || architecture.stdout.trim() != expected {
+        return Err(format!("The nightly bundle must contain exactly the {expected} target."));
     }
     verify_mac_signature(adapter, &bundle, crate::process::run_with_output)
 }
