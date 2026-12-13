@@ -606,6 +606,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	贴纸、镂空模板与激光�
 	Publisher	发布者
 	Actions	操作
 	Search apps, fonts, extensions	搜索应用、字体和扩展
+	Loading…	正在加载…
+	Results: {count}	结果：{count}
 	About this app	关于此应用
 	Installation	安装
 	Top rated	评分最高
@@ -629,7 +631,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	贴纸、镂空模板与激光�
 	{count} downloads · {size}	{count} 次下载 · {size}
 	All categories	所有类别
 	Close matches for “{query}”	与“{query}”相近的结果
-	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ 移动   Enter 打开   Esc 关闭
 	Works with	Works with
 	Mode	Mode
 	Themes and presets	Themes and presets

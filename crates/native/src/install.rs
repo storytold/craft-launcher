@@ -365,7 +365,17 @@ fn install_at_with_profile(
                         &version,
                         previous,
                         job.paths,
-                        &mut || linux::install_package(kind, verified_file, installation, None, job.stop, &mut *job.phase),
+                        &mut || {
+                            linux::install_package(
+                                kind,
+                                verified_file,
+                                installation,
+                                previous.is_some_and(|p| p.version == version),
+                                None,
+                                job.stop,
+                                &mut *job.phase,
+                            )
+                        },
                         &mut |record| match commit.as_deref_mut() {
                             Some(commit) => commit(record),
                             None => Ok(()),
@@ -505,6 +515,7 @@ fn install_at_with_profile(
             kind,
             &file,
             existing.and_then(|installed| installed.installation.as_deref()),
+            existing.is_some_and(|installed| installed.version.is_some() && installed.version == release.version),
             batch.take(),
             job.stop,
             &mut *job.phase,
@@ -1530,6 +1541,89 @@ pub(crate) mod linux {
         })
     }
 
+    /// Runs `command target` as root in its own queue turn (not batched with other waiting jobs).
+    /// Used for `dnf reinstall`: DNF 4 exits 0 when one RPM in a multi-package reinstall succeeds
+    /// and another has no match, which would report false success for the skipped package.
+    pub(super) fn as_root_alone(
+        root: &Root<'_>,
+        command: &[&str],
+        target: &OsStr,
+        batch: Option<crate::queue::Gather>,
+        stop: &Stop,
+        phase: &mut dyn FnMut(JobPhase),
+        working: JobPhase,
+    ) -> Result<(), String> {
+        if let Some(gather) = batch {
+            gather.leave();
+        }
+        let args: Vec<&OsStr> = command.iter().map(OsStr::new).chain(std::iter::once(target)).collect();
+        root.queue.alone(&cancelled(stop), &mut turn(phase, working), || (root.run)(&args)).unwrap_or_else(|| Err(CANCELLED.into()))
+    }
+
+    /// Parses one `rpm --queryformat "%{NAME}\t%{EPOCH}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\n"` line
+    /// into `(name, full_line)`.
+    pub(super) fn parse_rpm_identity(output: &str) -> Option<(&str, &str)> {
+        let line = output.lines().map(str::trim).find(|l| !l.is_empty())?;
+        let mut parts = line.split('\t');
+        let name = parts.next().filter(|s| !s.is_empty())?;
+        if parts.count() != 4 {
+            return None;
+        }
+        Some((name, line))
+    }
+
+    /// Whether the downloaded RPM's full `(name, epoch, version, release, arch)` matches one of
+    /// the installed RPM database lines for that package.
+    pub(super) fn rpm_identity_matches(file_output: &str, installed_output: &str) -> bool {
+        let Some((_, expected)) = parse_rpm_identity(file_output) else { return false };
+        installed_output.lines().any(|line| line.trim() == expected)
+    }
+
+    /// Whether the downloaded `.rpm` has the exact same `(name, epoch, version, release, arch)` as
+    /// an installed RPM. DNF 4's `reinstall` rejects an RPM whose release or architecture differs
+    /// (e.g. `1.0.0-2` over `1.0.0-1`), whereas `dnf install` upgrades it cleanly.
+    fn rpm_file_matches_installed(file: &Path) -> Result<bool, String> {
+        const FMT: &str = "%{NAME}\t%{EPOCH}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\n";
+        let mut query = process::command("rpm");
+        query.env("LC_ALL", "C").args(["-qp", "--nosignature", "--queryformat", FMT, "--"]).arg(file);
+        let file_out = process::run_command(query, "rpm", std::time::Duration::from_secs(5))?;
+        let (name, _) = parse_rpm_identity(&file_out).ok_or("RPM returned an invalid downloaded package identity")?;
+        let mut query = process::command("rpm");
+        query.env("LC_ALL", "C").args(["-q", "--queryformat", FMT, "--", name]);
+        let installed = process::run_command_with_output(query, "rpm", std::time::Duration::from_secs(5))?;
+        rpm_query_matches(&file_out, name, installed)
+    }
+
+    fn rpm_query_matches(file_out: &str, name: &str, installed: process::RunOutput) -> Result<bool, String> {
+        if installed.success && installed.stdout.lines().any(|line| !line.trim().is_empty()) {
+            if installed.stdout.lines().filter(|line| !line.trim().is_empty()).all(|line| parse_rpm_identity(line).is_some()) {
+                return Ok(rpm_identity_matches(file_out, &installed.stdout));
+            }
+        } else if installed.code == Some(1) {
+            let missing = format!("package {name} is not installed");
+            let stdout = installed.stdout.trim();
+            let stderr = installed.stderr.trim();
+            if (stdout == missing && stderr.is_empty()) || (stderr == missing && stdout.is_empty()) {
+                return Ok(false);
+            }
+        }
+        Err(format!("couldn't inspect installed RPM {name} ({})", installed.status))
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn rpm_query_failure_is_not_treated_as_an_absent_package() {
+        let identity = "photocraft\t0\t1.0.0\t1\tx86_64";
+        assert_eq!(rpm_query_matches(identity, "photocraft", process::RunOutput::success(identity)), Ok(true));
+        assert_eq!(rpm_query_matches(identity, "photocraft", process::RunOutput::success(identity.replace("1.0.0", "0.9.0"))), Ok(false));
+        assert_eq!(rpm_query_matches(identity, "photocraft", process::RunOutput::exit(1, "package photocraft is not installed", "")), Ok(false));
+        assert!(
+            rpm_query_matches(identity, "photocraft", process::RunOutput::exit(1, "package photocraft is not installed", "cannot read rpmdb"))
+                .is_err()
+        );
+        assert!(rpm_query_matches(identity, "photocraft", process::RunOutput::success("")).is_err());
+    }
+
     /// What one call's result means for each of the `count` apps it handled: a failure can't be
     /// pinned on one of them, and trying each again by itself would ask for the password each time.
     pub fn shared_outcome(result: Result<(), String>, count: usize) -> Result<(), String> {
@@ -1539,13 +1633,19 @@ pub(crate) mod linux {
         }
     }
 
-    /// The command that installs (or upgrades) a downloaded system package.
-    pub fn install_command(kind: PackageKind) -> Option<&'static [&'static str]> {
+    /// The command that installs, upgrades, or reinstalls a downloaded system package.
+    pub fn install_command(kind: PackageKind, reinstall: bool) -> Option<&'static [&'static str]> {
+        install_command_with(kind, reinstall, |tool| system_tool(tool).is_some())
+    }
+
+    pub(super) fn install_command_with(kind: PackageKind, reinstall: bool, has_tool: impl Fn(&str) -> bool) -> Option<&'static [&'static str]> {
         match kind {
-            // apt resolves dependencies and records the package like any other.
-            PackageKind::Deb => Some(&["apt-get", "-o", APT_WAITS, "install", "-y", "--allow-downgrades"]),
-            PackageKind::Rpm if system_tool("dnf").is_some() => Some(&["dnf", "install", "-y"]),
-            PackageKind::Rpm if system_tool("zypper").is_some() => Some(&["zypper", "--non-interactive", "install", "--allow-unsigned-rpm"]),
+            // apt resolves dependencies and records the package like any other; `--reinstall`
+            // installs when absent, upgrades/downgrades when versions differ, and restores files
+            // when reinstalling the same version.
+            PackageKind::Deb => Some(&["apt-get", "-o", APT_WAITS, "install", "-y", "--allow-downgrades", "--reinstall"]),
+            PackageKind::Rpm if has_tool("dnf") => Some(if reinstall { &["dnf", "reinstall", "-y"] } else { &["dnf", "install", "-y"] }),
+            PackageKind::Rpm if has_tool("zypper") => Some(&["zypper", "--non-interactive", "install", "--allow-unsigned-rpm", "--force"]),
             PackageKind::Rpm => Some(&["rpm", "-U", "--replacepkgs"]),
             PackageKind::ArchPkg => Some(&["pacman", "-U", "--noconfirm"]),
             _ => None,
@@ -1629,11 +1729,12 @@ pub(crate) mod linux {
         kinds
     }
 
-    /// Installs (or upgrades) a downloaded package with the system's own tools.
+    /// Installs (or upgrades/reinstalls) a downloaded package with the system's own tools.
     pub fn install_package(
         kind: PackageKind,
         file: &Path,
         installation: Option<&str>,
+        reinstall: bool,
         batch: Option<crate::queue::Gather>,
         stop: &Stop,
         phase: &mut dyn FnMut(JobPhase),
@@ -1653,9 +1754,17 @@ pub(crate) mod linux {
             }
             return Err(error.into());
         }
-        install_package_via(&SYSTEM, kind, file, installation, batch, stop, phase)
+        install_package_mode_via(&SYSTEM, PackageInstall { kind, file, installation, reinstall }, batch, stop, phase)
     }
 
+    struct PackageInstall<'a> {
+        kind: PackageKind,
+        file: &'a Path,
+        installation: Option<&'a str>,
+        reinstall: bool,
+    }
+
+    #[cfg(test)]
     pub fn install_package_via(
         root: &Root<'_>,
         kind: PackageKind,
@@ -1665,8 +1774,35 @@ pub(crate) mod linux {
         stop: &Stop,
         phase: &mut dyn FnMut(JobPhase),
     ) -> Result<(), String> {
+        install_package_mode_via(root, PackageInstall { kind, file, installation, reinstall: false }, batch, stop, phase)
+    }
+
+    fn install_package_mode_via(
+        root: &Root<'_>,
+        req: PackageInstall<'_>,
+        batch: Option<crate::queue::Gather>,
+        stop: &Stop,
+        phase: &mut dyn FnMut(JobPhase),
+    ) -> Result<(), String> {
+        let PackageInstall { kind, file, installation, reinstall } = req;
         let f = file.as_os_str();
-        if let Some(command) = install_command(kind) {
+        let effective_reinstall = if kind == PackageKind::Rpm && reinstall && system_tool("dnf").is_some() {
+            match rpm_file_matches_installed(file) {
+                Ok(matches) => matches,
+                Err(error) => {
+                    if let Some(gather) = batch {
+                        gather.leave();
+                    }
+                    return Err(format!("Couldn't check the RPM for reinstall: {error}"));
+                }
+            }
+        } else {
+            reinstall
+        };
+        if let Some(command) = install_command(kind, effective_reinstall) {
+            if command.starts_with(&["dnf", "reinstall"]) {
+                return as_root_alone(root, command, f, batch, stop, phase, JobPhase::Installing);
+            }
             return as_root(root, command, f, batch, stop, phase, JobPhase::Installing);
         }
         // This kind runs without the batch's shared prompt (Flatpak asks for itself, or not at
@@ -4350,10 +4486,17 @@ mod tests {
     fn several_debs_fit_one_apt_call_and_share_its_result() {
         // The files are appended to this, so it must end where apt expects packages.
         assert_eq!(
-            linux::install_command(PackageKind::Deb),
-            Some(&["apt-get", "-o", "DPkg::Lock::Timeout=60", "install", "-y", "--allow-downgrades"][..])
+            linux::install_command(PackageKind::Deb, false),
+            Some(&["apt-get", "-o", "DPkg::Lock::Timeout=60", "install", "-y", "--allow-downgrades", "--reinstall"][..])
         );
-        assert_eq!(linux::install_command(PackageKind::Flatpak), None);
+        assert_eq!(linux::install_command(PackageKind::Flatpak, false), None);
+        assert_eq!(linux::install_command_with(PackageKind::Rpm, false, |t| t == "dnf"), Some(&["dnf", "install", "-y"][..]));
+        assert_eq!(linux::install_command_with(PackageKind::Rpm, true, |t| t == "dnf"), Some(&["dnf", "reinstall", "-y"][..]));
+        assert_eq!(
+            linux::install_command_with(PackageKind::Rpm, true, |t| t == "zypper"),
+            Some(&["zypper", "--non-interactive", "install", "--allow-unsigned-rpm", "--force"][..])
+        );
+        assert_eq!(linux::install_command_with(PackageKind::Rpm, true, |_| false), Some(&["rpm", "-U", "--replacepkgs"][..]));
         let failed = || Err("the system installer stopped with error 100".to_string());
         assert_eq!(linux::shared_outcome(Ok(()), 3), Ok(()));
         assert_eq!(linux::shared_outcome(failed(), 1), failed());
@@ -4414,8 +4557,8 @@ mod tests {
     fn two_debs_reach_root_as_one_apt_call() {
         let (ran, results) = two_debs_through_pkexec(0);
         assert_eq!(ran.len(), 1, "{ran:?}");
-        let (command, files) = ran[0].split_at(6);
-        assert_eq!(command, ["apt-get", "-o", "DPkg::Lock::Timeout=60", "install", "-y", "--allow-downgrades"]);
+        let (command, files) = ran[0].split_at(7);
+        assert_eq!(command, ["apt-get", "-o", "DPkg::Lock::Timeout=60", "install", "-y", "--allow-downgrades", "--reinstall"]);
         let mut files = files.to_vec();
         files.sort();
         assert_eq!(files, ["/downloads/a.deb", "/downloads/b.deb"]);
@@ -4472,10 +4615,94 @@ mod tests {
         });
         let calls = ran.into_inner().unwrap();
         assert_eq!(calls.len(), 1, "one call for the whole batch: {calls:?}");
-        let mut files = calls[0].split_at(6).1.to_vec();
+        let (command, files) = calls[0].split_at(7);
+        assert_eq!(command, ["apt-get", "-o", "DPkg::Lock::Timeout=60", "install", "-y", "--allow-downgrades", "--reinstall"]);
+        let mut files = files.to_vec();
         files.sort();
         assert_eq!(files, ["/downloads/a.deb", "/downloads/b.deb"]);
         assert_eq!(results, vec![Ok(()), Ok(())]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn rpm_identity_requires_exact_epoch_version_release_and_arch_for_reinstall() {
+        let installed = "photocraft\t(none)\t1.0.0\t1.fc43\tx86_64\n";
+        assert!(linux::rpm_identity_matches("photocraft\t(none)\t1.0.0\t1.fc43\tx86_64\n", installed));
+        // A newer RPM release (`1.0.0-2` over `1.0.0-1`) must not select `dnf reinstall`.
+        assert!(!linux::rpm_identity_matches("photocraft\t(none)\t1.0.0\t2.fc43\tx86_64\n", installed));
+        assert!(!linux::rpm_identity_matches("photocraft\t(none)\t1.0.0\t1.fc43\taarch64\n", installed));
+        assert!(!linux::rpm_identity_matches("photocraft\t1\t1.0.0\t1.fc43\tx86_64\n", installed));
+        // Multilib installed list still matches when any installed entry matches.
+        let multilib = "photocraft\t(none)\t1.0.0\t1.fc43\ti686\nphotocraft\t(none)\t1.0.0\t1.fc43\tx86_64\n";
+        assert!(linux::rpm_identity_matches("photocraft\t(none)\t1.0.0\t1.fc43\tx86_64\n", multilib));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn dnf_reinstall_jobs_run_separately_with_independent_outcomes() {
+        use std::sync::{Barrier, Mutex};
+
+        let queue = crate::queue::Queue::new();
+        let ran = Mutex::new(Vec::new());
+        let run = |args: &[&std::ffi::OsStr]| {
+            let line: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+            let fail = line.iter().any(|a| a == "/downloads/b.rpm");
+            ran.lock().unwrap().push(line);
+            if fail { Err("reinstall failed".into()) } else { Ok(()) }
+        };
+        let root = linux::Root { queue: &queue, run: &run };
+        let entered = Barrier::new(2);
+        let release = Barrier::new(2);
+        let (waiting, arrivals) = std::sync::mpsc::channel();
+        let results = std::thread::scope(|scope| {
+            // Hold the queue busy so both reinstall jobs queue up behind it.
+            let holder = scope.spawn(|| {
+                queue.alone(&|| false, &mut |_| (), || {
+                    entered.wait();
+                    release.wait();
+                });
+            });
+            entered.wait();
+            let a = scope.spawn(|| {
+                linux::as_root_alone(
+                    &root,
+                    &["dnf", "reinstall", "-y"],
+                    std::ffi::OsStr::new("/downloads/a.rpm"),
+                    None,
+                    &Stop::default(),
+                    &mut |phase| {
+                        if matches!(phase, JobPhase::Waiting) {
+                            let _ = waiting.send(());
+                        }
+                    },
+                    JobPhase::Installing,
+                )
+            });
+            let b = scope.spawn(|| {
+                linux::as_root_alone(
+                    &root,
+                    &["dnf", "reinstall", "-y"],
+                    std::ffi::OsStr::new("/downloads/b.rpm"),
+                    None,
+                    &Stop::default(),
+                    &mut |phase| {
+                        if matches!(phase, JobPhase::Waiting) {
+                            let _ = waiting.send(());
+                        }
+                    },
+                    JobPhase::Installing,
+                )
+            });
+            let both_waited = (0..2).all(|_| arrivals.recv_timeout(std::time::Duration::from_secs(5)).is_ok());
+            release.wait();
+            holder.join().unwrap();
+            assert!(both_waited, "both jobs must observe the occupied queue before it is released");
+            (a.join().unwrap(), b.join().unwrap())
+        });
+        let calls = ran.into_inner().unwrap();
+        assert_eq!(calls.len(), 2, "each dnf reinstall must run on its own: {calls:?}");
+        assert!(calls.iter().all(|c| c.len() == 4 && c[..3] == ["dnf", "reinstall", "-y"]));
+        assert_eq!(results, (Ok(()), Err("reinstall failed".into())));
     }
 
     #[cfg(target_os = "linux")]

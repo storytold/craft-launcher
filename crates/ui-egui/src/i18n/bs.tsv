@@ -612,6 +612,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio za vinil, šablone i las
 	Publisher	Izdavač
 	Actions	Radnje
 	Search apps, fonts, extensions	Pretraži aplikacije, fontove i proširenja
+	Loading…	Učitavanje…
+	Results: {count}	Rezultati: {count}
 	About this app	O ovoj aplikaciji
 	Installation	Instalacija
 	Top rated	Najbolje ocijenjeno
@@ -635,7 +637,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio za vinil, šablone i las
 	{count} downloads · {size}	{count} preuzimanja · {size}
 	All categories	Sve kategorije
 	Close matches for “{query}”	Slični rezultati za „{query}“
-	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Kretanje   Enter Otvori   Esc Zatvori
 	Works with	Works with
 	Mode	Mode
 	Themes and presets	Themes and presets

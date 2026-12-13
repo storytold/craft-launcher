@@ -116,9 +116,9 @@ pub trait Host {
     fn ai_connections(&mut self) -> Option<artcraft_launcher_core::ai_connections::AiConnections> {
         None
     }
-    /// What Settings > Storage shows, for the installed `apps` (id and location) and the folder
+    /// What Settings > Storage shows, for the installed `apps` and the folder
     /// new apps go in. `None` where the shell cannot measure (the web build).
-    fn storage(&mut self, _apps: &[(String, String)], _apps_folder: Option<&str>) -> Option<crate::Storage> {
+    fn storage(&mut self, _apps: &[crate::StorageApp], _apps_folder: Option<&str>) -> Option<crate::Storage> {
         None
     }
     /// Removes the downloads the launcher is not using.
@@ -1670,6 +1670,23 @@ impl LauncherUi {
         self.fonts = crate::fonts::FontsTab::with_options(options);
     }
 
+    /// Reads the font indexes and scans the installed fonts in the background, so the Fonts page
+    /// has both when it opens. The desktop shell calls this every frame with the seconds since
+    /// launch; it does nothing in the first moments after launch and once the page has them.
+    /// Until the page has them it returns how long until the next call has work to do: the shell
+    /// asks for a frame then, because an idle window draws none.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn warm_up_fonts(&mut self, now: f64) -> Option<std::time::Duration> {
+        self.fonts.warm_up(now).map(std::time::Duration::from_secs_f64)
+    }
+
+    /// Whether the Fonts page is still reading the font indexes or scanning the installed fonts
+    /// in the background (tests wait for it).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn loading_fonts(&self) -> bool {
+        self.fonts.grid.loading()
+    }
+
     /// Whether Settings is downloading the font sources' indexes again (tests wait for it).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn fetching_font_sources(&self) -> bool {
@@ -1731,7 +1748,13 @@ impl LauncherUi {
     /// The ids to show, filtered and sorted. Pinned apps stay first in the user's pin order;
     /// the active sort applies only to the rest, installed or not, in one list (Jeremy, 03/12).
     pub(crate) fn visible_ids(&self) -> Vec<&'static str> {
-        let needle = if self.search_open { String::new() } else { self.search.trim().to_lowercase() };
+        // A query scoped to another section this build offers (`fonts: …`) does not filter the
+        // app cards.
+        let needle = match crate::search_scope::split(&self.search, &crate::search_scope::available(self.flags.extensions)) {
+            _ if self.search_open => String::new(),
+            (None | Some(crate::search_scope::Scope::Apps), query) => query.to_lowercase(),
+            _ => String::new(),
+        };
         let mut list: Vec<(usize, &AppEntry)> = self
             .entries
             .iter()

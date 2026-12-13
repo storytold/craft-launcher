@@ -59,6 +59,7 @@ mod notes;
 mod notes_inline;
 mod page_parts;
 pub mod perf;
+mod search_scope;
 pub mod settings;
 mod settings_advanced;
 mod settings_agents;
@@ -92,4 +93,4 @@ pub use i18n::{
 pub use settings::{FontSettings, Settings};
 pub use settings_appearance::ShortcutIcon;
 pub use settings_general::{Runtime, RuntimeFolder};
-pub use settings_storage::{Disk, MoveSupport, Storage, StorageFolder};
+pub use settings_storage::{Disk, MoveSupport, Storage, StorageApp, StorageFolder};

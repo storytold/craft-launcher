@@ -640,6 +640,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio winylu, szablonów i ci�
 	Publisher	Wydawca
 	Actions	Działania
 	Search apps, fonts, extensions	Szukaj aplikacji, czcionek i rozszerzeń
+	Loading…	Ładowanie…
+	Results: {count}	Wyniki: {count}
 	About this app	O tej aplikacji
 	Installation	Instalacja
 	Top rated	Najwyżej oceniane
@@ -663,7 +665,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio winylu, szablonów i ci�
 	{count} downloads · {size}	Pobrania: {count} · {size}
 	All categories	Wszystkie kategorie
 	Close matches for “{query}”	Wyniki podobne do „{query}”
-	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Przejdź   Enter Otwórz   Esc Zamknij
 	Works with	Works with
 	Mode	Mode
 	Themes and presets	Themes and presets

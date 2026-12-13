@@ -619,6 +619,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Estudio de vinilo, plantillas y
 	Publisher	Editor
 	Actions	Acciones
 	Search apps, fonts, extensions	Buscar aplicaciones, fuentes y extensiones
+	Loading…	Cargando…
+	Results: {count}	Resultados: {count}
 	About this app	Acerca de esta aplicación
 	Installation	Instalación
 	Top rated	Mejor valoradas
@@ -642,7 +644,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	Estudio de vinilo, plantillas y
 	{count} downloads · {size}	{count} descargas · {size}
 	All categories	Todas las categorías
 	Close matches for “{query}”	Coincidencias cercanas a «{query}»
-	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Mover   Intro Abrir   Esc Cerrar
 	Works with	Works with
 	Mode	Mode
 	Themes and presets	Themes and presets

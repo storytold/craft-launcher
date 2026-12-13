@@ -641,6 +641,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	ビニール・ステンシル�
 	Publisher	公開元
 	Actions	操作
 	Search apps, fonts, extensions	アプリ、フォント、拡張機能を検索
+	Loading…	読み込み中…
+	Results: {count}	結果: {count}
 	About this app	このアプリについて
 	Installation	インストール
 	Top rated	評価の高い順
@@ -664,7 +666,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	ビニール・ステンシル�
 	{count} downloads · {size}	{count} ダウンロード · {size}
 	All categories	すべてのカテゴリ
 	Close matches for “{query}”	「{query}」に近い検索結果
-	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ 移動   Enter 開く   Esc 閉じる
 	Works with	Works with
 	Mode	Mode
 	Themes and presets	Themes and presets
