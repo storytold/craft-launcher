@@ -935,3 +935,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio pro vinyl, šablony a la
 	Themes	Themes
 	Show	Show
 	Hide	Hide
+
+# App sort directions (explicit English fallback; translations are maintained in craft-i18n).
+	Installed first	Installed first
+	Not installed first	Not installed first
