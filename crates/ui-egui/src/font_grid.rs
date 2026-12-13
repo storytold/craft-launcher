@@ -504,7 +504,7 @@ impl FontGrid {
                         Section::Installed,
                         crate::widgets::Cell { label: tl!("Installed"), count: (!pending).then_some((count, None)), tip: tl!("Installed") },
                     ),
-                    (Section::Favourites, crate::widgets::Cell { label: tl!("Favourites"), count: None, tip: tl!("Favourites") }),
+                    (Section::Favourites, crate::widgets::Cell { label: tl!("Favorites"), count: None, tip: tl!("Favorites") }),
                 ],
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
