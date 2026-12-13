@@ -398,20 +398,22 @@ mod portable {
         assert_eq!(std::fs::read(&moved.record.path).unwrap(), b"program");
     }
 
+    /// A real program, so Windows loads it the way it loads the app. It only waits.
+    fn start_waiting(at: &Path) -> std::process::Child {
+        let quiet = std::process::Stdio::null;
+        std::fs::copy(PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32").join("ping.exe"), at).unwrap();
+        std::process::Command::new(at).args(["-n", "60", "127.0.0.1"]).stdout(quiet()).stderr(quiet()).spawn().unwrap()
+    }
+
     #[test]
     fn an_old_copy_started_once_it_was_seen_not_running_stays_whole() {
         let (f, app) = fixture();
         let old_root = f.paths.apps().join("photocraft");
-        // A real program, so Windows loads it the way it loads the app. It only waits.
-        let ping = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32").join("ping.exe");
-        std::fs::copy(ping, &f.record.path).unwrap();
-        let before = whole(&old_root);
-        // Started from a shortcut right after the list of processes was read, from another
-        // folder: it holds nothing open, and Windows would let its folder be renamed.
-        let mut started = None;
+        // Started from a shortcut right after the list of processes was read.
+        let (mut started, mut before) = (None, None);
         let mut not_running_yet = || {
-            let quiet = std::process::Stdio::null;
-            started = std::process::Command::new(&f.record.path).args(["-n", "60", "127.0.0.1"]).stdout(quiet()).stderr(quiet()).spawn().ok();
+            started = Some(start_waiting(&f.record.path));
+            before = Some(whole(&old_root));
             Some(false)
         };
         let moved = move_portable(app, &f.record, &f.picked, &Stop::default(), &mut not_running_yet, &mut |_| Ok(()));
@@ -420,7 +422,21 @@ mod portable {
         started.kill().unwrap();
         started.wait().unwrap();
         assert!(moved.unwrap().old_copy == OldCopy::InUse, "the person is told the old copy stayed");
-        assert!(after == before, "no file of the running copy is gone or renamed");
+        assert!(Some(after) == before, "no file of the running copy is gone or renamed");
+    }
+
+    #[test]
+    fn a_file_a_program_runs_from_is_not_idle_until_the_program_quits() {
+        // A helper beside the app's program: the list of processes is never asked about it, it
+        // holds no file open, and Windows lets its folder be renamed. Only the file can tell.
+        let root = tempfile::tempdir().unwrap();
+        let helper = root.path().join("runtime.dll");
+        let mut started = start_waiting(&helper);
+        let while_running = idle(&helper);
+        started.kill().unwrap();
+        started.wait().unwrap();
+        assert!(!while_running, "a loaded file must keep the old copy whole");
+        assert!(idle(&helper), "and one that no program has loaded must not");
     }
 
     #[test]

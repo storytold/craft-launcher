@@ -113,16 +113,18 @@ pub(super) fn retire(root: &Path, program: &Path, folders: &[PathBuf], files: &[
 
 /// Whether no program has `file` loaded. Windows refuses to open for writing a file that runs as
 /// a program or is loaded as a library, whatever name its folder has; nothing is written here.
+/// It must be the right to write data that is asked for: Windows grants the right to append
+/// alone on a loaded file.
 /// A read-only file is refused for that mark alone, so it is asked without the mark and then
 /// gets it back. A file that gives no answer counts as loaded.
-fn idle(file: &Path) -> bool {
+pub(super) fn idle(file: &Path) -> bool {
     use std::os::windows::fs::OpenOptionsExt;
     use winsafe::co::FILE_ATTRIBUTE as Attribute;
     /// Others may read, write and remove the file meanwhile: this asks, it does not hold.
     const SHARE_ALL: u32 = 0x1 | 0x2 | 0x4;
     /// Opens a link itself instead of the file it points at.
     const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-    let opens = || std::fs::File::options().append(true).share_mode(SHARE_ALL).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(file).is_ok();
+    let opens = || std::fs::File::options().write(true).share_mode(SHARE_ALL).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(file).is_ok();
     if opens() {
         return true;
     }
