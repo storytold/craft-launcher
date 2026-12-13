@@ -1095,9 +1095,9 @@ pub fn is_running_checked(path: &Path) -> Option<bool> {
     asked_running(path, true)
 }
 
-/// Asks the system whether a process started from inside `path` is running. `sure` spends one
-/// more call inside a Flatpak sandbox to tell "none found" from a host that was not reached;
-/// [`is_running`] reads both as "not running" and does not pay for it.
+/// Asks the system whether a process started from inside `path` is running. Inside a Flatpak
+/// sandbox `sure` asks the host's `pgrep` for a count, which tells "none found" from a host that
+/// was not reached; [`is_running`] reads both as "not running" and asks as it always did.
 fn asked_running(path: &Path, sure: bool) -> Option<bool> {
     if cfg!(windows) {
         let name = path.file_name().and_then(OsStr::to_str)?;
@@ -1112,14 +1112,14 @@ fn asked_running(path: &Path, sure: bool) -> Option<bool> {
         // pgrep exits 0 when something matches. It never matches itself, and the pattern
         // doesn't match the command line that carries it (flatpak-spawn's).
         if in_sandbox() {
-            let host = |args: &[&str]| run_with_output("flatpak-spawn", args, Duration::from_secs(5)).ok().map(|out| out.code);
-            let answer = pgrep_answer(host(&["--host", "pgrep", "-f", "--", &pattern])?);
-            // `flatpak-spawn` that cannot reach the host exits 1 too. "None found" counts only
-            // when the host then runs a command that always succeeds.
-            if sure && answer == Some(false) && host(&["--host", "true"])? != Some(0) {
-                return None;
+            let host = |args: &[&str]| run_with_output("flatpak-spawn", args, Duration::from_secs(5)).ok();
+            if sure {
+                // `flatpak-spawn` that cannot reach the host exits 1, as `pgrep` does for "none
+                // found". The count is in the same call's output, and only `pgrep` writes one.
+                pgrep_count(&host(&["--host", "pgrep", "-c", "-f", "--", &pattern])?.stdout)
+            } else {
+                pgrep_answer(host(&["--host", "pgrep", "-f", "--", &pattern])?.code)
             }
-            answer
         } else {
             pgrep_answer(run_with_output("pgrep", &["-f", "--", &pattern], Duration::from_secs(5)).ok()?.code)
         }
@@ -1133,6 +1133,29 @@ fn pgrep_answer(code: Option<i32>) -> Option<bool> {
         Some(0) => Some(true),
         Some(1) => Some(false),
         _ => None,
+    }
+}
+
+/// What `pgrep -c` wrote: the number of processes that matched, `0` when none did. Anything
+/// else, or nothing, is no answer: `pgrep` did not run, or it does not know `-c`.
+fn pgrep_count(stdout: &str) -> Option<bool> {
+    stdout.trim().parse::<u64>().ok().map(|matched| matched > 0)
+}
+
+#[cfg(test)]
+mod pgrep_tests {
+    use super::*;
+
+    /// A host that was not reached and "none found" both end with exit code 1. Only the count
+    /// tells them apart, so a caller about to remove a program's files is not told "not running"
+    /// by a query that never ran.
+    #[test]
+    fn a_count_that_was_not_written_is_no_answer() {
+        assert_eq!(pgrep_answer(Some(1)), Some(false), "the exit code alone cannot tell");
+        assert_eq!(pgrep_count(""), None, "the host was not reached");
+        assert_eq!(pgrep_count("pgrep: invalid option -- 'c'\n"), None);
+        assert_eq!(pgrep_count("0\n"), Some(false));
+        assert_eq!(pgrep_count("2\n"), Some(true));
     }
 }
 
