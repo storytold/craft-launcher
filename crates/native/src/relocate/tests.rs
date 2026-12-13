@@ -90,7 +90,7 @@ fn a_folder_a_running_move_is_making_an_apps_own_is_taken_in_either_order() {
 
     // Over, and so free again. A record that holds the folder is asked under the same lock.
     assert!(reserve(&picked.join("filmcraft"), None, nobody).is_ok());
-    assert_eq!(reserve(&picked, None, || Some("filmcraft".to_string())).unwrap_err(), Taken::Held("filmcraft".into()));
+    assert_eq!(reserve(&picked, None, || Some(Taken::Held("filmcraft".into()))).unwrap_err(), Taken::Held("filmcraft".into()));
 }
 
 #[test]
@@ -296,9 +296,14 @@ mod portable {
             asked_after_the_switch.set(switched.get());
             Some(true)
         };
-        let moved = move_portable(app, &f.record, &f.picked, &Stop::default(), &mut running, &mut |_| {
+        // The switch saves the old folder with the new record, in one write, as the backend's does.
+        let saved = f.picked.join("installed.json");
+        let moved = move_portable(app, &f.record, &f.picked, &Stop::default(), &mut running, &mut |record| {
             switched.set(true);
-            Ok(())
+            let mut manifest = Manifest::default();
+            manifest.apps.insert(app.id.to_string(), record.clone());
+            keep(&mut manifest, &old_root);
+            manifest.save(&saved)
         })
         .unwrap();
         assert!(asked_after_the_switch.get(), "the running copy is looked for once the record names the new one");
@@ -310,12 +315,16 @@ mod portable {
         assert_eq!(std::fs::read(old_root.join("data").join("deep").join("settings.json")).unwrap(), b"personal");
         assert_eq!(std::fs::read_dir(&old_root).unwrap().count(), std::fs::read_dir(f.picked.join("photocraft")).unwrap().count());
         // The person is told to remove the old folder, so no other app may be moved into it.
-        // Once it is gone, a folder of that name is free again.
+        // That holds once the launcher has started again: it reads what the switch saved.
+        // Once the folder is gone, a folder of that name is free again.
+        let restarted = Manifest::load(&saved);
+        let live = |_: &str, record: &Record| record.path.is_file();
         let inside = old_root.join("data");
-        assert_eq!(reserve(&inside, Some(inside.join("filmcraft")), || None).unwrap_err(), Taken::Kept);
-        assert!(reserve(&f.picked, None, || None).is_ok(), "a folder beside it is free");
+        let refused = reserve(&inside, Some(inside.join("filmcraft")), || taken(&restarted, "filmcraft", &inside, live));
+        assert_eq!(refused.unwrap_err(), Taken::Kept);
+        assert!(reserve(&f.picked, None, || taken(&restarted, "filmcraft", &f.picked, live)).is_ok(), "a folder beside it is free");
         std::fs::remove_dir_all(&old_root).unwrap();
-        assert!(reserve(&inside, None, || None).is_ok());
+        assert!(reserve(&inside, None, || taken(&restarted, "filmcraft", &inside, live)).is_ok());
     }
 
     #[test]

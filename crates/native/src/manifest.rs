@@ -42,6 +42,11 @@ pub struct Manifest {
     /// For copies the system's installer keeps the record of (`apps` has none for them).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub releases: BTreeMap<String, InstalledRelease>,
+    /// Folders that hold an app's files and that no record stands for: the old copy a move left
+    /// whole, and the folder of a copy whose update took its program away and could not put it
+    /// back. No other app is moved inside one while it is there (see `relocate::keep`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept: Vec<PathBuf>,
 }
 
 impl Manifest {

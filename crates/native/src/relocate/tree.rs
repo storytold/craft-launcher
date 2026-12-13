@@ -195,20 +195,18 @@ pub(crate) fn move_portable(
     let program_came =
         |()| if moved.path.is_file() { Ok(()) } else { Err(format!("{} is missing its program, so it was left where it is.", app.name)) };
     // From the switch on no record names the old folder, and it may be left whole with a notice
-    // to remove it: no other move may land inside it then.
-    super::keep(root);
+    // to remove it: no other move may land inside it then. `commit` marks it (`super::keep`) in
+    // the write that switches the record.
     let switched = copy_tree(root, &to, &folders, &files, stop, &mut written, &mut copied)
         .and_then(program_came)
         .and_then(|()| stop.check().map_err(|_| STOPPED.to_string()))
         .and_then(|()| commit(&moved));
     if let Err(error) = switched {
-        super::release(root);
         written.undo();
         return Err(error);
     }
     let old_copy = match running() {
         Some(false) => {
-            super::release(root);
             return Ok(Moved { record: moved, left_behind: remove_listed(root, &folders, &files, &copied), old_copy: OldCopy::Removed });
         }
         Some(true) => OldCopy::Running,

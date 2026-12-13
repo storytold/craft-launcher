@@ -8,7 +8,8 @@
 //! - A folder inside another portable app's own folder is refused: that app's next move would
 //!   carry this one off. That holds for a folder a running move is still making too ([`reserve`]).
 //!   A folder inside an old copy that a move left whole is refused as well: the person is told
-//!   to remove that copy.
+//!   to remove that copy. That list is saved with the records ([`keep`]), in the same write
+//!   that switches the record, so it holds after the launcher starts again.
 //! - Only a copy the launcher itself owns is moved here: a portable ZIP it unpacked, or an
 //!   AppImage it recorded. A package belongs to the system's package manager.
 //! - Nothing follows a link. The destination is always a folder (or file) this move creates,
@@ -24,7 +25,7 @@ use std::path::{Path, PathBuf};
 use artcraft_launcher_core::{CraftApp, PackageKind};
 
 use crate::http::Stop;
-use crate::manifest::Record;
+use crate::manifest::{Manifest, Record};
 
 #[cfg(windows)]
 mod old_copy;
@@ -240,31 +241,33 @@ fn coming() -> std::sync::MutexGuard<'static, Vec<PathBuf>> {
     COMING.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// The old folders that moves left whole since the launcher started. The person is told to
-/// remove each one, and an app put inside it would go with it. No record names such a folder,
-/// so [`holder`] cannot see it.
-// shortcut: kept in memory, so a folder left whole before the launcher last started is not
-// known; save them with the records if a move into one is ever reported.
-static KEPT: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
-
-fn kept() -> std::sync::MutexGuard<'static, Vec<PathBuf>> {
-    KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+/// Marks `old` in `manifest` as a folder that holds an app's files with no record to stand for
+/// it: the old copy a move may leave whole, where the person is told to remove it and an app put
+/// inside would go with it, or the folder of a copy an update left without its program.
+/// [`holder`] cannot see such a folder.
+///
+/// A move calls this on the manifest it is about to save with the switched record, so the folder
+/// is held by the record or by this list at every moment, on the disk too. A folder the person
+/// has removed since is dropped here.
+pub fn keep(manifest: &mut Manifest, old: &Path) {
+    manifest.kept.retain(|folder| folder.is_dir() && folder != old);
+    manifest.kept.push(old.to_path_buf());
 }
 
-/// Marks `old` as a folder a move may leave whole. Called before the record switches, so the
-/// folder is held by the record or by this at every moment.
-#[cfg(windows)]
-pub(crate) fn keep(old: &Path) {
-    kept().push(old.to_path_buf());
+/// Takes back [`keep`]: the move removed the old copy. Says whether the list changed.
+pub fn release(manifest: &mut Manifest, old: &Path) -> bool {
+    let before = manifest.kept.len();
+    manifest.kept.retain(|folder| folder != old);
+    manifest.kept.len() != before
 }
 
-/// Takes back [`keep`]: the move did not switch the record, or it removed the old copy.
-#[cfg(windows)]
-pub(crate) fn release(old: &Path) {
-    let mut kept = kept();
-    if let Some(at) = kept.iter().position(|folder| folder == old) {
-        kept.swap_remove(at);
-    }
+/// Why a move into `folder` is refused by what `manifest` holds, for the app with id `moving`:
+/// another app's own folder ([`holder`], with its `live`), or a folder [`keep`] marked that is
+/// still there. One the person has removed holds nothing.
+pub fn taken(manifest: &Manifest, moving: &str, folder: &Path, live: impl Fn(&str, &Record) -> bool) -> Option<Taken> {
+    holder(&manifest.apps, moving, folder, live)
+        .map(|id| Taken::Held(id.to_string()))
+        .or_else(|| manifest.kept.iter().any(|old| old.is_dir() && within(folder, old)).then_some(Taken::Kept))
 }
 
 /// Why [`reserve`] refused a folder.
@@ -274,7 +277,8 @@ pub enum Taken {
     Held(String),
     /// Another move that is running makes a folder there an app's own, or goes inside this one's.
     Coming,
-    /// It is inside an old copy that a move left whole and told the person to remove.
+    /// It is inside a folder [`keep`] marked: an old copy that a move left whole and told the
+    /// person to remove, or a copy an update left without its program.
     Kept,
 }
 
@@ -296,24 +300,18 @@ impl Drop for Reserved {
 /// Checks that a move into `folder` lands in no other app's own folder, and holds its place
 /// until the returned value is dropped, which must be after the move has committed.
 ///
-/// `held` asks the records ([`holder`]) and `own` is the folder this move will make its app's own
+/// `held` asks the records ([`taken`]) and `own` is the folder this move will make its app's own
 /// (a portable app's `<folder>/<app id>`; `None` for an app that carries no folder). The records
 /// and the running moves are read, and this move is added, under one lock: of two moves started
 /// together one sees the other here, and one that has just committed is seen in the records,
 /// since it leaves here only after that. So the rule holds whichever move starts first.
-pub fn reserve(folder: &Path, own: Option<PathBuf>, held: impl FnOnce() -> Option<String>) -> Result<Reserved, Taken> {
+pub fn reserve(folder: &Path, own: Option<PathBuf>, held: impl FnOnce() -> Option<Taken>) -> Result<Reserved, Taken> {
     let mut coming = coming();
-    if let Some(id) = held() {
-        return Err(Taken::Held(id));
+    if let Some(taken) = held() {
+        return Err(taken);
     }
     if coming.iter().any(|theirs| within(folder, theirs) || own.as_deref().is_some_and(|own| within(theirs, own))) {
         return Err(Taken::Coming);
-    }
-    // One the person has removed since holds nothing.
-    let mut kept = kept();
-    kept.retain(|old| old.is_dir());
-    if kept.iter().any(|old| within(folder, old)) {
-        return Err(Taken::Kept);
     }
     coming.extend(own.clone());
     Ok(Reserved(own))

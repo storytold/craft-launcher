@@ -2370,9 +2370,11 @@ fn run_install(
         put_back: None,
     };
     let mut commit_record = |record: &crate::manifest::Record| commit_record(app, shared, paths, record);
+    let had_program = record.is_some_and(|record| record.path.is_file());
     let new_record = match install::install_at(app, &release, &asset, kind, existing, record, &mut job, Some(&mut commit_record)) {
         Ok(new_record) => new_record,
         Err(e) => {
+            hold_broken_folder(shared, paths, record, had_program);
             // A failed Windows Installer downgrade that put `previous` back reports which
             // registration that package is in now; only then is a release recorded for it.
             if let Some(put_back) = job.put_back.take()
@@ -2390,6 +2392,11 @@ fn run_install(
         let mut m = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner);
         let changed = match new_record {
             Some(r) => {
+                // A copy an earlier update left without its program has one again: the record
+                // holds its folder from here (see `hold_broken_folder`).
+                if let Some(root) = r.path.parent() {
+                    crate::relocate::release(&mut m, root);
+                }
                 m.apps.insert(app.id.to_string(), r);
                 true
             }
@@ -2421,12 +2428,36 @@ fn overtaken(shared: &Shared, app: &str, revision: u64, record: Option<&crate::m
 /// Saves `record` as the launcher's record of `app`. The copy in memory changes only once the
 /// file is written, so a failed save leaves both saying what is on disk.
 fn commit_record(app: &CraftApp, shared: &Shared, paths: &Paths, record: &crate::manifest::Record) -> Result<(), String> {
+    update_manifest(shared, paths, |manifest| {
+        manifest.apps.insert(app.id.to_string(), record.clone());
+    })
+}
+
+/// Saves the launcher's records with `change` made, in one write. The copy in memory changes
+/// only once the file is written.
+fn update_manifest(shared: &Shared, paths: &Paths, change: impl FnOnce(&mut Manifest)) -> Result<(), String> {
     let mut manifest = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner);
     let mut updated = manifest.clone();
-    updated.apps.insert(app.id.to_string(), record.clone());
+    change(&mut updated);
     updated.save(&paths.manifest())?;
     *manifest = updated;
     Ok(())
+}
+
+/// After an update of a portable copy failed: when the program was there before and is gone
+/// now, the update took it away and could not put it back. The record then names no program, so
+/// it holds nothing ([`crate::relocate::holder`]), yet the folder still has the app's other
+/// files and a repair writes the program there again. The folder is marked, and saved, so no
+/// other app is moved inside it meanwhile.
+fn hold_broken_folder(shared: &Shared, paths: &Paths, record: Option<&crate::manifest::Record>, had_program: bool) {
+    let Some(root) =
+        record.filter(|record| had_program && record.kind == PackageKind::PortableZip && !record.path.is_file()).and_then(|r| r.path.parent())
+    else {
+        return;
+    };
+    if let Err(e) = update_manifest(shared, paths, |manifest| crate::relocate::keep(manifest, root)) {
+        log::warn!("couldn't save that {} still holds an app's files: {e}", root.display());
+    }
 }
 
 /// One move: the folder the person picked and the job's stop. The rest is what a Windows
@@ -2470,7 +2501,7 @@ fn run_move(
     let held = || {
         let ask = |busy: &std::collections::HashSet<String>| {
             let manifest = shared.manifest.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            crate::relocate::holder(&manifest.apps, app.id, picked, |id, record| record.path.is_file() || busy.contains(id)).map(str::to_string)
+            crate::relocate::taken(&manifest, app.id, picked, |id, record| record.path.is_file() || busy.contains(id))
         };
         // An update takes the old program away before it writes the new one, so a program that
         // is missing is asked about twice, with the running jobs read in between: an update at
@@ -2488,16 +2519,39 @@ fn run_move(
         }
         crate::relocate::Taken::Coming => "Another app is being moved there right now. Try again when that move has finished.".to_string(),
         // Not "remove it first": what that copy saved since its move is in that folder only, and
-        // the move's own notice says how to keep it.
-        crate::relocate::Taken::Kept => "That folder is inside the old copy of an app that was moved. Choose another folder.".to_string(),
+        // the move's own notice says how to keep it. A copy an update left without its program
+        // is repaired in that folder.
+        crate::relocate::Taken::Kept => {
+            "That folder is inside one that still holds an app's files after a move or an update. Choose another folder.".to_string()
+        }
     })?;
     #[cfg(windows)]
     if crate::relocate::support(app, &installed.location, record) == crate::relocate::Support::PerUser {
         return move_msi::run(app, shared, paths, installed, record, job);
     }
     let MoveJob { folder, stop, .. } = *job;
-    let mut commit = |record: &crate::manifest::Record| commit_record(app, shared, paths, record);
+    // A portable copy's old folder may be left whole, with no record to name it. It is marked in
+    // the write that switches the record, so it is held across that switch and after the
+    // launcher starts again.
+    let old = record.filter(|record| record.kind == PackageKind::PortableZip).and_then(|record| record.path.parent());
+    let mut commit = |moved: &crate::manifest::Record| {
+        update_manifest(shared, paths, |manifest| {
+            manifest.apps.insert(app.id.to_string(), moved.clone());
+            if let Some(old) = old {
+                crate::relocate::keep(manifest, old);
+            }
+        })
+    };
     let moved = crate::relocate::move_install(app, &installed.location, record, std::path::Path::new(folder), &paths.cache, stop, &mut commit)?;
+    // An old copy that was removed is no longer held. Files that could not be removed are no
+    // app: the folder is free. A save that fails leaves it held, which refuses more, not less.
+    if let Some(old) = old.filter(|_| moved.old_copy == crate::relocate::OldCopy::Removed)
+        && let Err(e) = update_manifest(shared, paths, |manifest| {
+            crate::relocate::release(manifest, old);
+        })
+    {
+        log::warn!("couldn't save that {} is free again: {e}", old.display());
+    }
     let place = moved.record.path.parent().map_or_else(|| folder.to_string(), crate::relocate::shown);
     // What the old copy saves from now on, when it quits for one, is in the old folder only.
     let recover = "copy anything it saved since into the new folder before you remove the old one";
@@ -5411,6 +5465,38 @@ prerelease = true
         };
         commit_record(app, &backend.shared, &backend.paths, &moved).unwrap();
         assert!(overtaken(&backend.shared, APP, revision, read.as_ref()), "the old copy's answer must not follow the move's");
+    }
+
+    /// An update that took a portable copy's program away and could not put it back leaves a
+    /// record that holds nothing. The folder still has the app's files, so it stays refused,
+    /// after the launcher starts again too. A copy whose program was already gone before the
+    /// update was removed by the person, and holds nothing.
+    #[test]
+    fn a_folder_an_update_left_without_its_program_still_takes_no_other_app() {
+        let root = tempfile::tempdir().unwrap();
+        let backend = backend(root.path(), Platform { os: Os::Windows, arch: Arch::X64 }, None);
+        let own = root.path().join("apps").join("photocraft");
+        std::fs::create_dir_all(own.join("data")).unwrap();
+        let record = crate::manifest::Record {
+            version: "0.4.0".into(),
+            kind: PackageKind::PortableZip,
+            path: own.join("photocraft.exe"),
+            installed_at: 1,
+            files: vec![],
+            needs_root: false,
+        };
+        let inside = own.join("data");
+        let taken = || {
+            let restarted = Manifest::load(&backend.paths.manifest());
+            crate::relocate::taken(&restarted, "filmcraft", &inside, |_, record| record.path.is_file())
+        };
+        hold_broken_folder(&backend.shared, &backend.paths, Some(&record), false);
+        assert_eq!(taken(), None, "the program was gone before the update");
+        hold_broken_folder(&backend.shared, &backend.paths, Some(&record), true);
+        assert_eq!(taken(), Some(crate::relocate::Taken::Kept));
+        assert_eq!(backend.shared.manifest.lock().unwrap().kept, std::slice::from_ref(&own));
+        std::fs::remove_dir_all(&own).unwrap();
+        assert_eq!(taken(), None, "a folder the person removed is free again");
     }
 
     #[test]
