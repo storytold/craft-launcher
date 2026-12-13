@@ -195,6 +195,9 @@ struct Shared {
     feed_throttle: Mutex<FeedThrottle>,
     /// Apps whose details pictures are on their way (a second request meanwhile does nothing).
     pictures_busy: Mutex<std::collections::HashSet<&'static str>>,
+    /// MCP refreshes asked for after jobs ([`request_mcp_refresh`]).
+    #[cfg(target_os = "linux")]
+    mcp_refresh: Mutex<McpRefresh>,
 }
 
 #[derive(Clone, Copy)]
@@ -599,6 +602,8 @@ impl NativeBackend {
             feed_ok_at: Mutex::new(None),
             feed_throttle: Mutex::new(FeedThrottle::load(&paths.feed_throttle(), crate::now())),
             pictures_busy: Mutex::new(std::collections::HashSet::new()),
+            #[cfg(target_os = "linux")]
+            mcp_refresh: Mutex::new(McpRefresh::default()),
             last_check: Mutex::new(None),
             last_forced: Mutex::new(None),
             reusing_forced: AtomicBool::new(false),
@@ -1390,6 +1395,11 @@ impl NativeBackend {
                     let mut phase = |phase| shared.emit(Event::Progress { app: app.id.to_string(), phase });
                     match &existing {
                         Some(inst) => install::uninstall(app, inst, record.as_ref(), &paths, &stop, &mut phase).map(|()| {
+                            // The CLI unpacked from the image goes with it.
+                            #[cfg(target_os = "linux")]
+                            if launcher_appimage(Some(inst), record.as_ref()) {
+                                crate::agents::forget_appimage_cli(app);
+                            }
                             let mut m = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner);
                             let released = m.releases.remove(app.id).is_some();
                             if m.apps.remove(app.id).is_some() || released {
@@ -1458,28 +1468,28 @@ impl NativeBackend {
                     }
                     (result, _) => result,
                 };
+                // Before the job's own record is gone: an uninstall removes it, and an install can
+                // replace the AppImage with another package format.
                 #[cfg(target_os = "linux")]
-                let refresh_appimage_mcp = shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable
-                    && result.is_ok()
-                    && matches!(&work, Work::Install(_) | Work::Replace(_) | Work::Chosen(_))
-                    && manifest.apps.get(app.id).is_some_and(|record| record.kind == PackageKind::AppImage)
-                    && found.as_ref().is_some_and(|installed| installed.source == artcraft_launcher_core::InstallSource::Launcher);
+                let refresh_appimage_mcp =
+                    job_changes_appimage_mcp(shared.channel, &work, existing.as_ref(), record.as_ref(), found.as_ref(), manifest.apps.get(app.id));
                 // The manifest may change the package plan even when detection finds the same copy.
                 shared.invalidate_download_size(app.id);
                 // Counted before the job's own report: a detection that read the app earlier in
                 // this job must not publish after it, and a job need not change a record.
                 shared.advance_revision(&shared.job_key(app.id));
                 publish_detected(app, found, &shared, platform);
-                #[cfg(target_os = "linux")]
-                if refresh_appimage_mcp {
-                    refresh_mcp_state(&shared);
-                }
                 report_partial(app, &shared, &paths, platform);
                 if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
                     job.finish_nightly(work.nightly_operation(), result);
                 } else {
                     drop(job);
                     shared.emit(Event::JobFinished { app: app.id.to_string(), result });
+                }
+                // After the job's own answer: unpacking the new image's CLI can take a minute.
+                #[cfg(target_os = "linux")]
+                if refresh_appimage_mcp {
+                    request_mcp_refresh(&shared);
                 }
             }));
         }))
@@ -4038,12 +4048,14 @@ impl Backend for NativeBackend {
 
 /// The AI agents state, from a fresh detection of the installed apps.
 fn mcp_state(shared: &Shared) -> Event {
-    mcp_state_for(&detected_apps(shared))
+    let extract = crate::agents::agents_on();
+    mcp_state_for(&detected_apps(shared, extract), extract)
 }
 
-/// [`mcp_state`] for apps already detected.
-fn mcp_state_for(detected: &[crate::agents::AppEntry]) -> Event {
-    Event::Mcp { agents: crate::agents::state(detected) }
+/// [`mcp_state`] for apps already detected; `unpacked` says whether they were detected with every
+/// AppImage CLI unpacked, which writing the app list needs ([`crate::agents::state`]).
+fn mcp_state_for(detected: &[crate::agents::AppEntry], unpacked: bool) -> Event {
+    Event::Mcp { agents: crate::agents::state(detected, unpacked) }
 }
 
 /// Serialises MCP commands and every publication of the MCP state, so a state read before a
@@ -4051,16 +4063,106 @@ fn mcp_state_for(detected: &[crate::agents::AppEntry]) -> Event {
 static MCP_WORK: Mutex<()> = Mutex::new(());
 
 /// Refreshes installed MCP commands while keeping publications ordered with MCP commands.
+/// Detection runs while [`MCP_WORK`] is held, so whichever publication comes last read the newest
+/// installs and commands.
 fn refresh_mcp_state(shared: &Shared) {
     let _mcp = MCP_WORK.lock().unwrap_or_else(PoisonError::into_inner);
     shared.emit(mcp_state(shared));
+}
+
+/// Whether a refresh is waiting, and whether a worker is already carrying them out.
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+struct McpRefresh {
+    pending: bool,
+    running: bool,
+}
+
+/// Refreshes the MCP state on its own thread, so a job's answer never waits for it. Requests that
+/// arrive while a refresh runs become one more refresh after it: a burst of jobs costs at most two
+/// detections, and the last one starts after the last request.
+#[cfg(target_os = "linux")]
+fn request_mcp_refresh(shared: &Arc<Shared>) {
+    coalesce_mcp_refresh(shared, refresh_mcp_state);
+}
+
+/// [`request_mcp_refresh`] with the refresh to carry out, which tests replace so they never write
+/// the person's real app list.
+#[cfg(target_os = "linux")]
+fn coalesce_mcp_refresh(shared: &Arc<Shared>, refresh: fn(&Shared)) {
+    {
+        let mut state = shared.mcp_refresh.lock().unwrap_or_else(PoisonError::into_inner);
+        state.pending = true;
+        if state.running {
+            return;
+        }
+        state.running = true;
+    }
+    let worker = McpRefreshWorker(shared.clone());
+    std::thread::spawn(move || {
+        loop {
+            {
+                let mut state = worker.0.mcp_refresh.lock().unwrap_or_else(PoisonError::into_inner);
+                // Stopped under the same lock a request checks, so no request can find a worker
+                // that is already on its way out.
+                if !state.pending {
+                    state.running = false;
+                    return;
+                }
+                // Cleared before detecting: a request made during this refresh asks for another.
+                state.pending = false;
+            }
+            refresh(&worker.0);
+        }
+    });
+}
+
+/// The thread carrying out MCP refreshes. If a refresh panics, the next request starts a new
+/// worker instead of finding this one still marked as running.
+#[cfg(target_os = "linux")]
+struct McpRefreshWorker(Arc<Shared>);
+
+#[cfg(target_os = "linux")]
+impl Drop for McpRefreshWorker {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.mcp_refresh.lock().unwrap_or_else(PoisonError::into_inner).running = false;
+        }
+    }
+}
+
+/// Whether a finished job can have changed the MCP command of its app: the launcher's own AppImage
+/// before or after it. That command is a CLI unpacked from the image, so an install, update, move
+/// or removal changes it, and so does a switch to or from another package format. Nightly never
+/// publishes MCP state.
+#[cfg(target_os = "linux")]
+fn job_changes_appimage_mcp(
+    channel: artcraft_launcher_core::nightly::InstallChannel,
+    work: &Work,
+    before: Option<&Installed>,
+    record_before: Option<&crate::manifest::Record>,
+    after: Option<&Installed>,
+    record_after: Option<&crate::manifest::Record>,
+) -> bool {
+    channel == artcraft_launcher_core::nightly::InstallChannel::Stable
+        && !matches!(work, Work::Launch(_))
+        && (launcher_appimage(before, record_before) || launcher_appimage(after, record_after))
+}
+
+/// A copy the launcher installed from an AppImage.
+#[cfg(target_os = "linux")]
+fn launcher_appimage(installed: Option<&Installed>, record: Option<&crate::manifest::Record>) -> bool {
+    installed.is_some_and(|installed| installed.source == artcraft_launcher_core::InstallSource::Launcher)
+        && record.is_some_and(|record| record.kind == PackageKind::AppImage)
 }
 
 /// One AI agents command, on a worker thread: detection can run package-manager queries for
 /// seconds (flatpak on Linux). Commands run one at a time; the new state is sent when done.
 fn run_mcp(shared: &Shared, cmd: Command) {
     let _guard = MCP_WORK.lock().unwrap_or_else(PoisonError::into_inner);
-    let apps = detected_apps(shared);
+    // Turning agents on writes the app list, which needs every CLI unpacked.
+    let extract = crate::agents::agents_on() || matches!(cmd, Command::McpSetAgents { enabled: true });
+    let apps = detected_apps(shared, extract);
     let result = match cmd {
         Command::McpSetAgents { enabled } => crate::agents::set_enabled(enabled, &apps),
         // Refused here too, so no other sender of the command can change what the page cannot.
@@ -4073,14 +4175,16 @@ fn run_mcp(shared: &Shared, cmd: Command) {
     if let Err(message) = result {
         shared.emit(Event::McpError { message });
     }
-    shared.emit(mcp_state_for(&apps));
+    shared.emit(mcp_state_for(&apps, extract));
 }
 
-/// The installed apps with their MCP commands, from a fresh detection snapshot.
-fn detected_apps(shared: &Shared) -> Vec<crate::agents::AppEntry> {
+/// The installed apps with their MCP commands, from a fresh detection snapshot. `extract` allows
+/// unpacking an AppImage's CLI ([`crate::agents::installed_apps`]); callers decide it while holding
+/// [`MCP_WORK`], so agents can't be turned on between the decision and the write.
+fn detected_apps(shared: &Shared, extract: bool) -> Vec<crate::agents::AppEntry> {
     let manifest = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).clone();
     let snapshot = shared.host.snapshot();
-    crate::agents::installed_apps(|app| shared.host.detect(app, &manifest, &snapshot))
+    crate::agents::installed_apps(|app| shared.host.detect(app, &manifest, &snapshot), extract)
 }
 
 /// Moving a per-user Windows Installer copy to another folder.
@@ -4189,6 +4293,105 @@ mod tests {
         let seen = seen.lock().unwrap();
         assert!(!seen.is_empty(), "the Flatpak update reports its progress");
         assert!(seen.iter().all(|&open| open), "the batch was already free when the Flatpak update began");
+    }
+
+    /// The launcher's AppImage before or after a Stable job: its MCP command is a CLI unpacked from
+    /// that image. An uninstall leaves no record or copy behind, so only what was there before
+    /// shows the command is gone; a switch to another package format likewise.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_appimage_job_refreshes_mcp_even_when_the_appimage_is_gone_after_it() {
+        use artcraft_launcher_core::nightly::InstallChannel;
+        let copy = |source| Installed {
+            version: version::parse("0.5.0"),
+            source,
+            location: "/home/user/Applications/photocraft-0.5.0-linux-x86_64.AppImage".into(),
+            package: None,
+            externally_managed: false,
+            origin: None,
+            installation: None,
+        };
+        let record = |kind| crate::manifest::Record {
+            version: "0.5.0".into(),
+            kind,
+            path: "/home/user/Applications/photocraft-0.5.0-linux-x86_64.AppImage".into(),
+            installed_at: 0,
+            files: Vec::new(),
+            needs_root: false,
+        };
+        let (launcher, image) = (copy(InstallSource::Launcher), record(PackageKind::AppImage));
+        let (deb, deb_record) = (copy(InstallSource::Deb), record(PackageKind::Deb));
+
+        let uninstalled = job_changes_appimage_mcp(InstallChannel::Stable, &Work::Uninstall, Some(&launcher), Some(&image), None, None);
+        assert!(uninstalled, "a removed AppImage must leave the MCP app list");
+        let switched = job_changes_appimage_mcp(InstallChannel::Stable, &Work::Install(None), Some(&launcher), Some(&image), Some(&deb), None);
+        assert!(switched, "a switch away from the AppImage must drop its unpacked CLI");
+        let installed = job_changes_appimage_mcp(InstallChannel::Stable, &Work::Install(None), None, None, Some(&launcher), Some(&image));
+        assert!(installed, "a new AppImage must reach the MCP app list");
+
+        let nightly = job_changes_appimage_mcp(InstallChannel::Nightly, &Work::Uninstall, Some(&launcher), Some(&image), None, None);
+        assert!(!nightly, "Nightly never publishes the shared MCP state");
+        let other = job_changes_appimage_mcp(InstallChannel::Stable, &Work::Uninstall, Some(&deb), Some(&deb_record), None, None);
+        assert!(!other, "only an AppImage's command lives outside the installed copy");
+    }
+
+    /// Waits until no MCP refresh worker runs for `shared`.
+    #[cfg(target_os = "linux")]
+    fn mcp_refresh_idle(shared: &Shared) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while shared.mcp_refresh.lock().unwrap().running {
+            assert!(Instant::now() < deadline, "the refresh worker never finished");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// A refresh that panics must not leave its worker marked as running, or no MCP refresh would
+    /// ever run again after a job.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_panicking_mcp_refresh_lets_the_next_request_start_a_worker() {
+        fn panicking(_: &Shared) {
+            panic!("injected refresh panic")
+        }
+        fn refresh(shared: &Shared) {
+            shared.emit(Event::McpError { message: "refreshed".into() });
+        }
+        let shared = Arc::new(shared());
+        coalesce_mcp_refresh(&shared, panicking);
+        mcp_refresh_idle(&shared);
+
+        coalesce_mcp_refresh(&shared, refresh);
+        mcp_refresh_idle(&shared);
+        let refreshed = shared.events.lock().unwrap().iter().any(|event| matches!(event, Event::McpError { .. }));
+        assert!(refreshed, "a request after a panicked refresh must refresh again");
+    }
+
+    /// Refreshes asked for while one runs fold into one more, and none is lost.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn mcp_refreshes_after_jobs_run_on_their_own_thread_and_coalesce() {
+        // Stands in for detection, ordered by the same lock, and never touches the real app list.
+        fn refresh(shared: &Shared) {
+            let _mcp = MCP_WORK.lock().unwrap_or_else(PoisonError::into_inner);
+            shared.emit(Event::McpError { message: "refreshed".into() });
+        }
+        let shared = Arc::new(shared());
+        let refreshes = |shared: &Arc<Shared>| shared.events.lock().unwrap().iter().filter(|event| matches!(event, Event::McpError { .. })).count();
+        {
+            // Held as an MCP command would: every request below waits behind it, on another thread.
+            let _command = MCP_WORK.lock().unwrap_or_else(PoisonError::into_inner);
+            for _ in 0..3 {
+                coalesce_mcp_refresh(&shared, refresh);
+            }
+            assert_eq!(refreshes(&shared), 0, "the caller never waits for detection");
+        }
+        mcp_refresh_idle(&shared);
+        let burst = refreshes(&shared);
+        assert!((1..3).contains(&burst), "three requests made during one refresh cost at most two: {burst}");
+
+        coalesce_mcp_refresh(&shared, refresh);
+        mcp_refresh_idle(&shared);
+        assert!(refreshes(&shared) > burst, "a request after the worker stopped starts a new one");
     }
 
     fn tagged(v: &str) -> Release {
@@ -4613,6 +4816,8 @@ mod tests {
             feed_ok_at: Mutex::new(None),
             feed_throttle: Mutex::new(FeedThrottle::new()),
             pictures_busy: Mutex::new(std::collections::HashSet::new()),
+            #[cfg(target_os = "linux")]
+            mcp_refresh: Mutex::new(McpRefresh::default()),
         }
     }
 

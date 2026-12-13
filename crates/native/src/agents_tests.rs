@@ -539,3 +539,38 @@ fn the_appimage_cli_is_unpacked_once_and_replaced_when_the_image_changes() {
     assert_eq!(extract_appimage_cli(app("photocraft"), &image, &slot).unwrap(), cli);
     assert_eq!(std::fs::read(&runs).unwrap(), b"xx", "a new image must replace the cached CLI");
 }
+
+/// While agents are off, a refresh never runs the image: it lists a CLI already unpacked from the
+/// same image, else the path one will be unpacked to, so the app stays in App access.
+#[cfg(target_os = "linux")]
+#[test]
+fn without_extraction_the_app_is_listed_without_running_its_image() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let image = dir.path().join("photocraft.AppImage");
+    let runs = dir.path().join("runs");
+    let script = format!(
+        "#!/bin/sh\nprintf x >> '{}'\nmkdir -p squashfs-root/usr/bin\nprintf '#!/bin/sh\\n' > squashfs-root/usr/bin/photocraft-cli\nchmod +x squashfs-root/usr/bin/photocraft-cli\n",
+        runs.display()
+    );
+    std::fs::write(&image, &script).unwrap();
+    std::fs::set_permissions(&image, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let slot = dir.path().join("slot");
+
+    assert!(cached_appimage_cli(app("photocraft"), &image, &slot).is_none(), "nothing has been unpacked yet");
+    let listed = listed_appimage_cli(app("photocraft"), &image, &slot).unwrap();
+    assert!(listed.starts_with(&slot) && !listed.exists(), "an app not yet unpacked is still listed: {listed:?}");
+    assert!(!runs.exists(), "listing the app must not run the image");
+
+    let cli = extract_appimage_cli(app("photocraft"), &image, &slot).unwrap();
+    assert_eq!(cached_appimage_cli(app("photocraft"), &image, &slot), Some(cli.clone()));
+    assert_eq!(listed_appimage_cli(app("photocraft"), &image, &slot), Some(cli));
+
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(10);
+    let file = std::fs::File::options().write(true).open(&image).unwrap();
+    file.set_modified(later).unwrap();
+    drop(file);
+    assert!(cached_appimage_cli(app("photocraft"), &image, &slot).is_none(), "a CLI from an older image is not reused");
+    assert_eq!(std::fs::read(&runs).unwrap(), b"x", "only the explicit extraction ran the image");
+}
