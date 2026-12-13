@@ -6693,7 +6693,13 @@ fn search_shortcut_stays_off_behind_extension_details() {
     h.run_steps(3);
     let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
     assert!(!field.accesskit_node().is_focused(), "Cmd+K must not move focus behind the dialog");
-    assert!(h.query_by_label("↑ ↓ Move   Enter Open   Esc Close").is_none(), "Cmd+K must not open the results behind the dialog");
+    assert!(search_results(&h).is_none(), "Cmd+K must not open the results behind the dialog");
+}
+
+/// Where the search results popup is, when it is open: the node named like the field that is not
+/// the field.
+fn search_results(h: &Harness<'static, Option<LauncherUi>>) -> Option<egui::Rect> {
+    h.query_all_by_label("Search apps").find(|n| n.accesskit_node().role() != egui::accesskit::Role::TextInput).map(|n| n.rect())
 }
 
 /// The search popup's toggle buttons under the field, as (label, on, height): the scope buttons
@@ -7044,19 +7050,19 @@ fn search_results_close_when_tab_leaves_the_last_result() {
     h.run_steps(2);
     h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text("craft");
     h.run_steps(4);
-    assert!(h.query_by_label("↑ ↓ Move   Enter Open   Esc Close").is_some(), "the results must be open");
+    assert!(search_results(&h).is_some(), "the results must be open");
     for _ in 0..40 {
         h.key_press(egui::Key::ArrowDown);
         h.run_steps(3);
     }
-    assert!(h.query_by_label("↑ ↓ Move   Enter Open   Esc Close").is_some(), "the results must be open on the last row");
+    assert!(search_results(&h).is_some(), "the results must be open on the last row");
     h.key_press(egui::Key::Tab);
     h.run_steps(4);
-    assert!(h.query_by_label("↑ ↓ Move   Enter Open   Esc Close").is_none(), "Tab past the last result must close the results");
+    assert!(search_results(&h).is_none(), "Tab past the last result must close the results");
 }
 
 /// In the shortest window the global search keeps every result group below the field and the
-/// key hints inside the window: the results scroll, and arrow keys bring the active row into view.
+/// results inside the window: the results scroll, and arrow keys bring the active row into view.
 #[test]
 fn global_search_results_scroll_inside_a_short_window() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
@@ -7088,18 +7094,18 @@ fn global_search_results_scroll_inside_a_short_window() {
     let field_bottom = field.rect().bottom();
     field.type_text("Craft Serif One");
     h.run_steps(4);
-    let narrow_hints = h.get_by_label("↑ ↓ Move   Enter Open   Esc Close").rect();
+    let narrow = search_results(&h).expect("the results are open");
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
     h.run_steps(2);
     h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text("craft");
     h.run_steps(4);
-    let hints = h.get_by_label("↑ ↓ Move   Enter Open   Esc Close").rect();
-    assert!(hints.bottom() <= 500.0, "key hints run off the window: {hints:?}");
-    assert!(hints.top() > narrow_hints.bottom() + 52.0, "broader results must grow the viewport: {narrow_hints:?} -> {hints:?}");
-    assert!(hints.bottom() >= 500.0 - 32.0, "results must use the room below the field: {hints:?}");
+    let results = search_results(&h).expect("the results are open");
+    assert!(results.bottom() <= 500.0, "the results run off the window: {results:?}");
+    assert!(results.bottom() > narrow.bottom() + 52.0, "broader results must grow the viewport: {narrow:?} -> {results:?}");
+    assert!(results.bottom() >= 500.0 - 32.0, "results must use the room below the field: {results:?}");
     let first = h.get_by_role_and_label(egui::accesskit::Role::Button, "Craft Serif One").rect();
     assert!(first.top() >= field_bottom, "results cover the search field: {first:?}");
-    let in_view = |rect: egui::Rect| rect.top() >= field_bottom && rect.bottom() <= hints.top() + 1.0;
+    let in_view = |rect: egui::Rect| rect.top() >= field_bottom && rect.bottom() <= results.bottom();
     // The first press focuses the first row; the rest move down and stop at the last one.
     for _ in 0..12 {
         h.key_press(egui::Key::ArrowDown);
@@ -7108,7 +7114,7 @@ fn global_search_results_scroll_inside_a_short_window() {
     // Equal ranks sort by name, so "Craft Ext Two" is the last result.
     let last = h.get_by_role_and_label(egui::accesskit::Role::Button, "Craft Ext Two");
     assert!(last.accesskit_node().is_focused(), "the last result must have keyboard focus");
-    assert!(in_view(last.rect()), "the active last row is out of view: {:?}, hints {hints:?}", last.rect());
+    assert!(in_view(last.rect()), "the active last row is out of view: {:?}, results {results:?}", last.rect());
     // Reopening the search starts at the top again, with the first result in view.
     h.key_press(egui::Key::Escape);
     h.run_steps(3);
@@ -7141,7 +7147,7 @@ fn global_search_results_scroll_inside_a_short_window() {
     assert!(in_view(last.rect()), "Enter must reveal the keyboard target before opening it: {:?}", last.rect());
     h.key_press(egui::Key::Enter);
     h.run_steps(4);
-    assert!(h.query_by_label("↑ ↓ Move   Enter Open   Esc Close").is_none(), "Enter on a visible target must open it and close the results");
+    assert!(search_results(&h).is_none(), "Enter on a visible target must open it and close the results");
 }
 
 /// Waits until the fonts the header search started reading are in: their hits join the results then.
@@ -7331,8 +7337,8 @@ fn global_search_up_and_enter_open_a_visible_result_from_a_hidden_focused_one() 
     h.run_steps(4);
     // The font hits join the results once their read ends: wait, so the list no longer changes.
     wait_for_fonts(&mut h);
-    let hints = h.get_by_label("↑ ↓ Move   Enter Open   Esc Close").rect();
-    let in_view = |rect: egui::Rect| rect.top() >= field_bottom && rect.bottom() <= hints.top() + 1.0;
+    let results = search_results(&h).expect("the results are open");
+    let in_view = |rect: egui::Rect| rect.top() >= field_bottom && rect.bottom() <= results.bottom();
     for _ in 0..40 {
         h.key_press(egui::Key::ArrowDown);
         h.run_steps(3);
@@ -7360,7 +7366,7 @@ fn global_search_up_and_enter_open_a_visible_result_from_a_hidden_focused_one() 
     }
     h.step();
     h.run_steps(4);
-    assert!(h.query_by_label("↑ ↓ Move   Enter Open   Esc Close").is_none(), "Up and Enter must open the visible result and close the results");
+    assert!(search_results(&h).is_none(), "Up and Enter must open the visible result and close the results");
     assert_eq!(h.state().as_ref().expect("launcher").page(), artcraft_launcher_ui_egui::Page::Extensions, "the opened result must be an extension");
     assert_eq!(
         h.state().as_ref().expect("launcher").drawn(),

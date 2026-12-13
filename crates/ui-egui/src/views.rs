@@ -665,6 +665,8 @@ impl LauncherUi {
         let mut scope_clicked = false;
         let mut retry_catalog = false;
         let mut popup_layer = None;
+        // The popup's own node in the accessibility tree: the outermost `Ui` of its layer.
+        let mut popup_node = None;
         let mut open = self.search_open;
         let hits: Vec<_> = groups.iter().flat_map(|(_, items)| items.iter()).collect();
         // While the fonts are still being read, nothing found is not yet "no match". A scope that
@@ -696,7 +698,7 @@ impl LauncherUi {
         let mut ordinal = 0;
         let mut row_ids = Vec::new();
         // The rows scroll inside the room between the field and the window's bottom edge, less the
-        // popup's gap, frame margins and (on the wide header) its heading and key hints.
+        // popup's gap, frame margins and (on the wide header) its heading.
         // That height is the popup's own, measured on the frame before; the sum stands in on the
         // first frame.
         let chrome_id = field_id.with("results-chrome");
@@ -724,6 +726,7 @@ impl LauncherUi {
                 // The scope bar: the house joined cells, All first. Choosing a cell scopes the query
                 // to that section; All searches every section again.
                 popup_layer = Some(ui.layer_id());
+                popup_node = ui.stack().iter().last().map(|outermost| outermost.unique_id);
                 let mut choice = scope;
                 let tips: Vec<String> = available.iter().map(|section| format!("{}:", section.keyword())).collect();
                 let mut cells = vec![(None, widgets::Cell { label: tl!("All"), tip: tl!("All"), count: None })];
@@ -929,10 +932,20 @@ impl LauncherUi {
                 // `inner_rect` is the viewport before it shrinks to a short list, so the content's own
                 // height bounds it.
                 rows_shown = rows_out.content_size.y.min(rows_out.inner_rect.height());
-                ui.separator();
-                ui.small(tl!("↑ ↓ Move   Enter Open   Esc Close"));
             });
         if let Some(popup) = popup {
+            // egui names the popup's node and leaves it without a place: say where it is.
+            if let Some(node) = popup_node {
+                let rect = popup.response.rect;
+                ui.ctx().accesskit_node_builder(node, |node| {
+                    node.set_bounds(egui::accesskit::Rect {
+                        x0: rect.min.x.into(),
+                        y0: rect.min.y.into(),
+                        x1: rect.max.x.into(),
+                        y1: rect.max.y.into(),
+                    });
+                });
+            }
             // Everything in the popup but the rows, and its gap under the field.
             let measured = 4.0 + popup.response.rect.height() - rows_shown;
             if (measured - chrome).abs() > 0.5 {
