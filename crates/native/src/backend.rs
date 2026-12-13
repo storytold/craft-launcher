@@ -2370,11 +2370,13 @@ fn run_install(
         put_back: None,
     };
     let mut commit_record = |record: &crate::manifest::Record| commit_record(app, shared, paths, record);
-    let had_program = record.is_some_and(|record| record.path.is_file());
+    let guard = guard_folder(shared, paths, record)?;
     let new_record = match install::install_at(app, &release, &asset, kind, existing, record, &mut job, Some(&mut commit_record)) {
         Ok(new_record) => new_record,
         Err(e) => {
-            hold_broken_folder(shared, paths, record, had_program);
+            if let Some((record, root)) = record.zip(guard) {
+                settle_guard(shared, paths, &record.path, root);
+            }
             // A failed Windows Installer downgrade that put `previous` back reports which
             // registration that package is in now; only then is a release recorded for it.
             if let Some(put_back) = job.put_back.take()
@@ -2390,19 +2392,21 @@ fn run_install(
         if new_record.is_none() && kind == PackageKind::Msi { installed_release(&release, shared.host.registered(app).as_ref()) } else { None };
     {
         let mut m = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner);
-        let changed = match new_record {
-            Some(r) => {
-                // A copy an earlier update left without its program has one again: the record
-                // holds its folder from here (see `hold_broken_folder`).
-                if let Some(root) = r.path.parent() {
-                    crate::relocate::release(&mut m, root);
+        // The update is over: the new record, or none, stands for the folder from here.
+        let unmarked = guard.is_some_and(|root| crate::relocate::release(&mut m, root));
+        let changed = unmarked
+            | match new_record {
+                Some(r) => {
+                    // A copy an earlier update left without its program has one again.
+                    if let Some(root) = r.path.parent() {
+                        crate::relocate::release(&mut m, root);
+                    }
+                    m.apps.insert(app.id.to_string(), r);
+                    true
                 }
-                m.apps.insert(app.id.to_string(), r);
-                true
-            }
-            // Installed the platform's own way: any old launcher record is stale.
-            None => m.apps.remove(app.id).is_some(),
-        };
+                // Installed the platform's own way: any old launcher record is stale.
+                None => m.apps.remove(app.id).is_some(),
+            };
         let release_changed = match released {
             Some(r) => m.releases.insert(app.id.to_string(), r.clone()).as_ref() != Some(&r),
             None => m.releases.remove(app.id).is_some(),
@@ -2444,19 +2448,34 @@ fn update_manifest(shared: &Shared, paths: &Paths, change: impl FnOnce(&mut Mani
     Ok(())
 }
 
-/// After an update of a portable copy failed: when the program was there before and is gone
-/// now, the update took it away and could not put it back. The record then names no program, so
-/// it holds nothing ([`crate::relocate::holder`]), yet the folder still has the app's other
-/// files and a repair writes the program there again. The folder is marked, and saved, so no
-/// other app is moved inside it meanwhile.
-fn hold_broken_folder(shared: &Shared, paths: &Paths, record: Option<&crate::manifest::Record>, had_program: bool) {
-    let Some(root) =
-        record.filter(|record| had_program && record.kind == PackageKind::PortableZip && !record.path.is_file()).and_then(|r| r.path.parent())
-    else {
-        return;
+/// Before an update of a portable copy whose program is there: marks the copy's folder, and
+/// saves that. An update that takes the program away and cannot put it back leaves a record that
+/// names no program, so the record holds nothing ([`crate::relocate::holder`]), yet the folder
+/// still has the app's other files and a repair writes the program there again. With the mark no
+/// other app is moved inside it, after the launcher starts again too.
+///
+/// It is saved first, while the copy is whole: an update that cannot save it does not start, so
+/// no failure of the save leaves such a folder free. A copy whose program is already gone was
+/// removed outside the launcher and is not marked. [`settle_guard`] takes the mark off.
+fn guard_folder<'a>(shared: &Shared, paths: &Paths, record: Option<&'a crate::manifest::Record>) -> Result<Option<&'a std::path::Path>, String> {
+    let Some(root) = record.filter(|record| record.kind == PackageKind::PortableZip && record.path.is_file()).and_then(|r| r.path.parent()) else {
+        return Ok(None);
     };
-    if let Err(e) = update_manifest(shared, paths, |manifest| crate::relocate::keep(manifest, root)) {
-        log::warn!("couldn't save that {} still holds an app's files: {e}", root.display());
+    update_manifest(shared, paths, |manifest| crate::relocate::keep(manifest, root))
+        .map_err(|e| format!("The launcher couldn't save its install record ({e}), so nothing was changed."))?;
+    Ok(Some(root))
+}
+
+/// After the update [`guard_folder`] marked `root` for failed: when `program` is still there
+/// the old copy was put back, its record holds the folder, and the mark goes. A save that fails
+/// leaves the mark, which refuses more, not less. With the program gone the mark stays.
+fn settle_guard(shared: &Shared, paths: &Paths, program: &std::path::Path, root: &std::path::Path) {
+    if program.is_file()
+        && let Err(e) = update_manifest(shared, paths, |manifest| {
+            crate::relocate::release(manifest, root);
+        })
+    {
+        log::warn!("couldn't save that {} is its app's own again: {e}", root.display());
     }
 }
 
@@ -5469,12 +5488,14 @@ prerelease = true
 
     /// An update that took a portable copy's program away and could not put it back leaves a
     /// record that holds nothing. The folder still has the app's files, so it stays refused,
-    /// after the launcher starts again too. A copy whose program was already gone before the
-    /// update was removed by the person, and holds nothing.
+    /// after the launcher starts again too. The mark is saved before the update starts, and an
+    /// update that cannot save it does not start. A copy whose program was already gone was
+    /// removed by the person, and holds nothing.
     #[test]
     fn a_folder_an_update_left_without_its_program_still_takes_no_other_app() {
         let root = tempfile::tempdir().unwrap();
         let backend = backend(root.path(), Platform { os: Os::Windows, arch: Arch::X64 }, None);
+        let (shared, paths) = (&backend.shared, &backend.paths);
         let own = root.path().join("apps").join("photocraft");
         std::fs::create_dir_all(own.join("data")).unwrap();
         let record = crate::manifest::Record {
@@ -5487,16 +5508,29 @@ prerelease = true
         };
         let inside = own.join("data");
         let taken = || {
-            let restarted = Manifest::load(&backend.paths.manifest());
+            let restarted = Manifest::load(&paths.manifest());
             crate::relocate::taken(&restarted, "filmcraft", &inside, |_, record| record.path.is_file())
         };
-        hold_broken_folder(&backend.shared, &backend.paths, Some(&record), false);
-        assert_eq!(taken(), None, "the program was gone before the update");
-        hold_broken_folder(&backend.shared, &backend.paths, Some(&record), true);
+        assert_eq!(guard_folder(shared, paths, Some(&record)), Ok(None), "the program was gone before the update");
+        assert_eq!(taken(), None);
+
+        // The update takes the program away and cannot put it back.
+        std::fs::write(&record.path, b"program").unwrap();
+        let guard = guard_folder(shared, paths, Some(&record)).unwrap().unwrap();
+        std::fs::remove_file(&record.path).unwrap();
+        settle_guard(shared, paths, &record.path, guard);
         assert_eq!(taken(), Some(crate::relocate::Taken::Kept));
-        assert_eq!(backend.shared.manifest.lock().unwrap().kept, std::slice::from_ref(&own));
-        std::fs::remove_dir_all(&own).unwrap();
-        assert_eq!(taken(), None, "a folder the person removed is free again");
+
+        // An update that put the old program back leaves the folder to its record.
+        std::fs::write(&record.path, b"program").unwrap();
+        settle_guard(shared, paths, &record.path, guard);
+        assert!(Manifest::load(&paths.manifest()).kept.is_empty() && shared.manifest.lock().unwrap().kept.is_empty());
+
+        // The record cannot be saved: the update is refused while the copy is whole.
+        std::fs::remove_file(paths.manifest()).unwrap();
+        std::fs::create_dir(paths.manifest()).unwrap();
+        assert!(guard_folder(shared, paths, Some(&record)).is_err());
+        assert!(record.path.is_file());
     }
 
     #[test]
