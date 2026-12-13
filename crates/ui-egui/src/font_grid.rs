@@ -139,6 +139,11 @@ fn preset_sample(preset: &str) -> &'static str {
     }
 }
 
+/// Why Install is disabled while font downloads are off: on the page, and on the button itself.
+fn downloads_off_reason() -> &'static str {
+    tl!("Font downloads are off. Turn on Allow font downloads in Settings > Fonts.")
+}
+
 impl FontGrid {
     pub fn fixture(&mut self, families: Vec<LibraryFamily>) {
         self.families = families;
@@ -451,6 +456,10 @@ impl FontGrid {
         if let Some(message) = &self.message {
             let response = ui.label(message);
             ui.ctx().accesskit_node_builder(response.id, |node| node.set_live(egui::accesskit::Live::Polite));
+        }
+        // A disabled Install can't take keyboard focus, so its tooltip is not enough: say it on the page.
+        if !self.downloads_allowed {
+            ui.add(egui::Label::new(downloads_off_reason()).wrap());
         }
         let filtered = self.variable_only || [&self.source, &self.category, &self.script, &self.language, &self.query].iter().any(|s| !s.is_empty());
         if filtered {

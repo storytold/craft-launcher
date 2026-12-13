@@ -122,7 +122,7 @@ impl FontGrid {
             let install = if self.downloads_allowed {
                 install
             } else {
-                let why = tl!("Font downloads are off. Turn on Allow font downloads in Settings > Fonts.");
+                let why = super::downloads_off_reason();
                 ui.ctx().accesskit_node_builder(install.id, |node| node.set_description(why));
                 install.on_disabled_hover_text(why)
             };

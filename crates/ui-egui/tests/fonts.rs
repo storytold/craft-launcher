@@ -366,6 +366,7 @@ fn a_click_the_store_refuses_turns_install_off_at_once() {
     let described =
         h.get_all_by_label("Install").next().is_some_and(|n| n.accesskit_node().description().is_some_and(|d| d.contains("downloads are off")));
     assert!(described, "a disabled Install does not say why to a screen reader");
+    assert!(h.query_by_label_contains("Font downloads are off").is_some(), "the page does not say why Install is disabled");
 }
 
 fn open_card(h: &mut Harness<'_, Option<LauncherUi>>, family: &str) {
