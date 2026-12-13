@@ -166,10 +166,10 @@
 	Cancel update	Anuluj aktualizację
 	Stop waiting; the update can be started again later	Przerwij oczekiwanie; aktualizację można uruchomić ponownie później
 	Download again	Pobierz ponownie
-	Install cancelled	Anulowano instalację
-	Install cancelled. The download is kept for the next try.	Anulowano instalację. Pobrany plik zostanie zachowany na następną próbę.
-	Update cancelled	Anulowano aktualizację
-	Uninstall cancelled	Anulowano odinstalowanie
+	Install canceled	Anulowano instalację
+	Install canceled. The download is kept for the next try.	Anulowano instalację. Pobrany plik zostanie zachowany na następną próbę.
+	Update canceled	Anulowano aktualizację
+	Uninstall canceled	Anulowano odinstalowanie
 	Retry install	Ponów instalację
 	Retry update	Ponów aktualizację
 	Retry update to {version}	Ponów aktualizację do {version}
@@ -235,7 +235,7 @@ month	Dec	gru
 	Join the ArtCraft community on Discord	Dołącz do społeczności ArtCraft na Discordzie
 	ArtCraft on {name}	ArtCraft w serwisie {name}
 	Couldn't open {name}: {e}	Nie udało się otworzyć {name}: {e}
-	Download cancelled	Anulowano pobieranie
+	Download canceled	Anulowano pobieranie
 	Available to install	Dostępna do instalacji
 	Available	Dostępna
 	Installed · up to date	Zainstalowana · aktualna
@@ -629,7 +629,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio winylu, szablonów i ci�
 	Discover	Odkrywaj
 	View	Widok
 	All fonts	Wszystkie czcionki
-	Favourites	Ulubione
+	Favorites	Ulubione
 	Filters	Filtry
 	Search fonts	Szukaj czcionek
 	Preview	Podgląd

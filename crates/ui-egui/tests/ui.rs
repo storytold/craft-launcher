@@ -2460,7 +2460,7 @@ fn a_dismissed_install_prompt_is_not_called_a_cancelled_download() {
     let (mut h, _) = harness_with(ev, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
     h.run_steps(6);
     snapshot(&mut h, "grid-install-cancelled-dark");
-    for toast in ["Install cancelled. The download is kept for the next try.", "Install cancelled", "Download cancelled"] {
+    for toast in ["Install canceled. The download is kept for the next try.", "Install canceled", "Download canceled"] {
         assert_eq!(h.query_all_by_label(toast).count(), 1, "{toast}");
     }
 }
@@ -2592,7 +2592,7 @@ fn each_cancellation_says_what_it_called_off() {
     ev.push(finished("filmcraft", CANCELLED));
     let (mut h, _) = harness_with(ev, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
     h.run_steps(6);
-    for toast in ["Uninstall cancelled", "Update cancelled", "Download cancelled"] {
+    for toast in ["Uninstall canceled", "Update canceled", "Download canceled"] {
         assert_eq!(h.query_all_by_label(toast).count(), 1, "{toast}");
     }
 }
@@ -7518,13 +7518,13 @@ fn font_grid_filter_survives_closing_the_popover_and_can_be_cleared() {
     h.run_steps(3);
     h.get_by_label("Done").click();
     h.run_steps(3);
-    assert!(h.query_by_label("Favourites · Example Fixed").is_none());
-    h.get_by_label("Favourites · Example Variable");
+    assert!(h.query_by_label("Favorites · Example Fixed").is_none());
+    h.get_by_label("Favorites · Example Variable");
     h.get_by_label("Filters · 1");
     h.get_by_label("1 of 2 fonts");
     h.get_by_label("Clear all").click();
     h.run_steps(3);
-    h.get_by_label("Favourites · Example Fixed");
+    h.get_by_label("Favorites · Example Fixed");
     h.get_by_label("Filters").click();
     h.run_steps(3);
     h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search fonts").focus();
@@ -7533,11 +7533,11 @@ fn font_grid_filter_survives_closing_the_popover_and_can_be_cleared() {
     h.run_steps(3);
     h.get_by_label("Done").click();
     h.run_steps(3);
-    assert!(h.query_by_label("Favourites · Example Variable").is_none());
-    h.get_by_label("Favourites · Example Fixed");
+    assert!(h.query_by_label("Favorites · Example Variable").is_none());
+    h.get_by_label("Favorites · Example Fixed");
     h.get_by_label("Fixed ×").click();
     h.run_steps(3);
-    h.get_by_label("Favourites · Example Variable");
+    h.get_by_label("Favorites · Example Variable");
 }
 
 #[test]
@@ -7893,8 +7893,8 @@ fn font_filter_dropdown_picks_a_source_inside_the_filters_popover() {
     assert!(has_frame(&h.output().shapes, filtered_source, tokens.accent), "an applied filter keeps its fill and gains an accent outline");
     h.get_by_label("Done").click();
     h.run_steps(3);
-    assert!(h.query_by_label("Favourites · Example Local").is_none());
-    h.get_by_label("Favourites · Example Remote");
+    assert!(h.query_by_label("Favorites · Example Local").is_none());
+    h.get_by_label("Favorites · Example Remote");
 }
 
 /// The toolbar is the first thing in the catalog's scroll area (item 8). At scroll 0 the
