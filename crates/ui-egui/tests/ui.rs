@@ -6879,6 +6879,80 @@ fn search_mixed_list_shows_a_failed_catalogue_above_other_results() {
     assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, "Retry").is_some(), "Retry must be offered beside other results");
 }
 
+/// A first catalogue page with the one listing "Light Ink" and more to come after it.
+fn light_ink_first_page() -> artcraft_launcher_core::extensions::CatalogPage {
+    serde_json::from_value(serde_json::json!({"items":[{"name":"Light Ink","summary":"Example","path_slug":"light-ink",
+        "namespace":{"handle":"example","display_name":"Example"},"compatibility":[{"host":"photocraft"}]}],"next_offset":1}))
+    .expect("catalog")
+}
+
+/// The search status a screen reader is told without the focus moving: the text of the live node
+/// that holds `text`. A label on screen keeps its text as the node's value.
+fn search_said(h: &Harness<'static, Option<LauncherUi>>, text: &str) -> Option<String> {
+    h.query_all_by_label_contains(text)
+        .find(|n| n.accesskit_node().live() == egui::accesskit::Live::Polite)
+        .and_then(|n| n.accesskit_node().label().or_else(|| n.accesskit_node().value()))
+}
+
+/// A listing on a later catalogue page is not "No matching extensions" while that page is still
+/// on its way: the results keep loading, and list it once the page lands.
+#[test]
+fn search_scoped_to_extensions_waits_for_later_catalogue_pages() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    let (first, held) = std::sync::mpsc::channel();
+    CATALOG_REPLY.set(Some(held));
+    search_plugins_for_dark(&mut h);
+    let (second, held) = std::sync::mpsc::channel();
+    CATALOG_REPLY.set(Some(held));
+    first.send(Ok(light_ink_first_page())).expect("the first request is waiting");
+    h.run_steps(6);
+    assert!(h.query_by_label("No matching extensions").is_none(), "a catalogue with pages still to come is not yet \"no match\"");
+    assert!(search_said(&h, "Loading").is_some(), "the wait must be said to a screen reader");
+
+    second.send(Ok(dark_ink_catalog())).expect("the second request is waiting");
+    h.run_steps(6);
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, "Dark Ink").is_some(), "the listing must show once its page lands");
+}
+
+/// A catalogue that stopped loading part way was not searched whole, so nothing found is not
+/// "No matching extensions": the results say why, with Retry.
+#[test]
+fn search_scoped_to_extensions_says_when_only_part_of_the_catalogue_loaded() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    let (first, held) = std::sync::mpsc::channel();
+    first.send(Ok(light_ink_first_page())).expect("the reply is held");
+    CATALOG_REPLY.set(Some(held));
+    search_plugins_for_dark(&mut h);
+    h.run_steps(4);
+    assert!(h.query_by_label("No matching extensions").is_none(), "a catalogue read in part is not \"no match\"");
+    assert!(search_said(&h, "offline").is_some(), "the results must say why the rest is missing, to a screen reader too");
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, "Retry").is_some(), "Retry must be offered");
+}
+
+/// The keyboard stays in the field while the results change, so a screen reader is told the
+/// outcome through a live region: how many results there are, and when there are none.
+#[test]
+fn search_results_are_said_to_a_screen_reader_as_they_change() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    assert!(search_said(&h, "Results").is_none(), "an empty field lists nothing, so there is nothing to say");
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text("craft");
+    h.run_steps(4);
+    let mixed = search_said(&h, "Results").expect("the count of results must be a live region");
+    h.state_mut().as_mut().unwrap().set_search_for_test("apps: craft");
+    h.run_steps(4);
+    let scoped = search_said(&h, "Results").expect("the count of results must be a live region");
+    assert_ne!(mixed, scoped, "a longer list must be said with its own count");
+    h.state_mut().as_mut().unwrap().set_search_for_test("apps: no-such-app");
+    h.run_steps(4);
+    assert!(search_said(&h, "Results").is_none(), "no result is not a count");
+    assert!(search_said(&h, "No apps match").is_some(), "no match must be a live region");
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    assert!(field.accesskit_node().is_focused(), "the keyboard stays in the field throughout");
+}
+
 /// Enter on the scope button that is already on changes nothing, and the keyboard goes back to
 /// the field so typing goes on.
 #[test]

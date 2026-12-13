@@ -675,11 +675,12 @@ impl LauncherUi {
         let pending = wanted(Scope::Fonts) && self.loading_fonts();
         #[cfg(target_arch = "wasm32")]
         let pending = false;
-        // The same goes for the extension catalogue's first page. A catalogue that could not be
-        // read is not "no match" either: the results say why, with Retry.
+        // The same goes for the extension catalogue while its pages arrive, the first and the
+        // later ones. A catalogue that could not be read, or was read only in part, is not "no
+        // match" either: the results say why, with Retry.
         let catalog_wanted = self.flags.extensions && wanted(Scope::Extensions);
-        let pending = pending || (catalog_wanted && self.extensions.first_page_pending());
-        let catalog_error = self.extensions.load_error().filter(|_| catalog_wanted).map(str::to_owned);
+        let pending = pending || (catalog_wanted && self.extensions.more_pending());
+        let catalog_error = self.extensions.load_error().or_else(|| self.extensions.part_failure()).filter(|_| catalog_wanted).map(str::to_owned);
         if field.changed() {
             self.search_index = 0;
         }
@@ -755,17 +756,40 @@ impl LauncherUi {
                 }
                 ui.separator();
                 let waiting = pending && hits.is_empty();
+                // The keyboard stays in the field while the results change under it, so each
+                // outcome is a live region: a screen reader says it without the focus moving.
+                let live = |ui: &Ui, said: &egui::Response| {
+                    ui.ctx().accesskit_node_builder(said.id, |node| node.set_live(egui::accesskit::Live::Polite));
+                };
                 if listing && waiting {
                     ui.spinner();
                 } else if listing && hits.is_empty() && (scope != Some(Scope::Extensions) || catalog_error.is_none()) {
                     // The mixed list did search the apps, so it still says none of them match.
-                    ui.label(search_scope::none_found(scope));
+                    let said = ui.label(search_scope::none_found(scope));
+                    live(ui, &said);
                 }
                 // A catalogue that could not be read shows above the other sections' results too,
                 // so a list without Extensions says why.
                 if let Some(message) = catalog_error.as_ref().filter(|_| listing && !waiting) {
-                    ui.label(RichText::new(message).color(Tokens::get(ui.ctx()).muted));
+                    let said = ui.label(RichText::new(message).color(Tokens::get(ui.ctx()).muted));
+                    live(ui, &said);
                     retry_catalog = widgets::button(ui, tl!("Retry"), widgets::Kind::Secondary, 0.0).clicked();
+                }
+                // Loading and the count of results have no text on screen: a node with no size
+                // says them. It takes no room, so the rows stay where they were.
+                let status = if !listing {
+                    None
+                } else if waiting {
+                    Some(tl!("Loading…").to_owned())
+                } else if hits.is_empty() {
+                    None
+                } else {
+                    Some(fmt(tl!("Results: {count}"), &[("count", &hits.len().to_string())]))
+                };
+                if let Some(status) = status {
+                    let said = ui.interact(Rect::from_min_size(ui.cursor().min, egui::Vec2::ZERO), field_id.with("results-status"), Sense::hover());
+                    said.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Status, true, &status));
+                    live(ui, &said);
                 }
                 let mut results = egui::ScrollArea::vertical()
                     .id_salt("apps-search-results")

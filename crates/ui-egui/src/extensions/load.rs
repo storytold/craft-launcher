@@ -179,6 +179,19 @@ impl Extensions {
         }
     }
 
+    /// More of the window on show is on its way: a request is out, or the next one is due. What
+    /// is held so far is not yet all there is to list or search. A refresh behind the saved
+    /// catalog does not count: the saved listings are a whole catalog.
+    pub(crate) fn more_pending(&self) -> bool {
+        !self.refreshing && (self.pending.is_some() || (self.page.is_some() && self.wanted().is_some()))
+    }
+
+    /// Why loading stopped with only part of the window held, until Retry. A refresh that failed
+    /// is not one: the saved catalog it leaves in place is whole.
+    pub(crate) fn part_failure(&self) -> Option<&str> {
+        self.failure.as_deref().filter(|_| !self.refreshing)
+    }
+
     /// Retry: asks again from where loading stopped. Listings already held stay; a window that
     /// failed before any arrived starts over.
     pub(crate) fn retry(&mut self) {
