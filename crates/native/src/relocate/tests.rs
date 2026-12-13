@@ -372,17 +372,72 @@ mod portable {
         std::fs::remove_file(&new_library).unwrap();
     }
 
+    /// The old copy's files, each read whole, with the names inside its top folder.
+    fn whole(old_root: &Path) -> (Vec<Vec<u8>>, usize) {
+        let files = ["photocraft.exe", "lib/runtime.dll", "data/deep/settings.json"];
+        (files.iter().map(|file| std::fs::read(old_root.join(file)).unwrap_or_default()).collect(), std::fs::read_dir(old_root).unwrap().count())
+    }
+
     #[test]
-    fn a_file_the_old_copy_has_open_for_writing_is_not_removed() {
+    fn an_old_copy_with_a_file_open_once_it_was_seen_not_running_stays_whole() {
+        use std::os::windows::fs::OpenOptionsExt;
         let (f, app) = fixture();
-        let old_settings = f.paths.apps().join("photocraft").join("data").join("deep").join("settings.json");
-        // The old copy has its settings open and has not written yet: the stamp is unchanged.
-        let open = std::fs::File::options().write(true).open(&old_settings).unwrap();
-        let moved = move_portable(app, &f.record, &f.picked, &Stop::default(), &mut || Some(false), &mut |_| Ok(())).unwrap();
-        assert_eq!(moved.left_behind, 1);
-        drop(open);
-        assert!(old_settings.exists(), "the file a program could still write is there");
-        assert!(!f.record.path.exists(), "the other files are gone");
+        let old_root = f.paths.apps().join("photocraft");
+        let before = whole(&old_root);
+        // The old copy starts right after the list of processes was read. It holds one file, and
+        // lets every other program read, write and remove it: only the folder can tell.
+        let mut held = None;
+        let mut not_running_yet = || {
+            held = std::fs::File::options().read(true).share_mode(7).open(old_root.join("lib").join("runtime.dll")).ok();
+            Some(false)
+        };
+        let moved = move_portable(app, &f.record, &f.picked, &Stop::default(), &mut not_running_yet, &mut |_| Ok(())).unwrap();
+        assert!(held.is_some());
+        assert!(moved.old_copy == OldCopy::InUse && moved.left_behind > 0, "the person is told the old copy stayed");
+        assert_eq!(whole(&old_root), before, "no file of the started copy is gone or renamed");
+        assert_eq!(std::fs::read(&moved.record.path).unwrap(), b"program");
+    }
+
+    #[test]
+    fn an_old_copy_started_once_it_was_seen_not_running_stays_whole() {
+        let (f, app) = fixture();
+        let old_root = f.paths.apps().join("photocraft");
+        // A real program, so Windows loads it the way it loads the app. It only waits.
+        let ping = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32").join("ping.exe");
+        std::fs::copy(ping, &f.record.path).unwrap();
+        let before = whole(&old_root);
+        // Started from a shortcut right after the list of processes was read, from another
+        // folder: it holds nothing open, and Windows would let its folder be renamed.
+        let mut started = None;
+        let mut not_running_yet = || {
+            let quiet = std::process::Stdio::null;
+            started = std::process::Command::new(&f.record.path).args(["-n", "60", "127.0.0.1"]).stdout(quiet()).stderr(quiet()).spawn().ok();
+            Some(false)
+        };
+        let moved = move_portable(app, &f.record, &f.picked, &Stop::default(), &mut not_running_yet, &mut |_| Ok(()));
+        let after = whole(&old_root);
+        let mut started = started.unwrap();
+        started.kill().unwrap();
+        started.wait().unwrap();
+        assert!(moved.unwrap().old_copy == OldCopy::InUse, "the person is told the old copy stayed");
+        assert!(after == before, "no file of the running copy is gone or renamed");
+    }
+
+    #[test]
+    fn a_program_that_cannot_be_removed_keeps_the_rest_of_its_old_copy() {
+        let (f, app) = fixture();
+        let old_root = f.paths.apps().join("photocraft");
+        let before = whole(&old_root);
+        // The program changed after its copy, so it is not the file that was moved: it stays,
+        // and an old copy that still has its program keeps everything the program needs.
+        let moved = move_portable(app, &f.record, &f.picked, &Stop::default(), &mut || Some(false), &mut |_| {
+            std::fs::write(&f.record.path, b"program, patched").map_err(|e| e.to_string())
+        })
+        .unwrap();
+        assert!(moved.old_copy == OldCopy::InUse);
+        assert_eq!(std::fs::read(&f.record.path).unwrap(), b"program, patched");
+        assert_eq!(whole(&old_root).1, before.1);
+        assert_eq!(whole(&old_root).0[1..], before.0[1..], "its library and its settings are there");
     }
 
     #[test]

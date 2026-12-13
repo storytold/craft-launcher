@@ -4,6 +4,8 @@
 //! - A file is set aside under a name of this move's own before it is checked, so a file another
 //!   program puts at its path afterwards is never the one removed.
 //! - Folders are removed only when empty, never as a tree.
+//! - Nothing is removed until the whole folder took another name and no file in it is loaded
+//!   by a program ([`retire`]). Otherwise the folder keeps its name and every file.
 
 use std::path::{Path, PathBuf};
 
@@ -80,7 +82,70 @@ pub(super) fn remove_unchanged_with(
     false
 }
 
-/// Gives the file at `aside` the name `path` again, never over a file that is there. It is one
+/// Retires the old copy as one unit. Returns how many of its files stayed, or `None` when it was
+/// left whole, under its own names.
+///
+/// A look at the list of processes cannot say the copy stays stopped: one can start right after
+/// it. So the folder itself is asked, in two steps. It first gets a name of this move's own
+/// beside it: Windows refuses that while a file or folder inside is open, and from then on no
+/// shortcut finds the app at its path. A program that already runs does not hold its file open,
+/// so each file is then asked whether it is loaded ([`idle`]). Only when none is are the files
+/// removed, the program first: when it cannot go, nothing else has gone. A folder that stays
+/// whole, or keeps files, gets its name back.
+pub(super) fn retire(root: &Path, program: &Path, folders: &[PathBuf], files: &[PathBuf], copied: &[Option<Stamp>]) -> Option<usize> {
+    let aside = set_aside(root)?;
+    let back = |what: &str| {
+        if !put_back(&aside, root) {
+            log::warn!("{what} of {} stays as {}: its own name is taken", root.display(), aside.display());
+        }
+    };
+    let at_copy = files.iter().zip(copied).find(|(file, _)| file.as_path() == program).and_then(|(_, at_copy)| *at_copy);
+    if !files.iter().all(|file| idle(&aside.join(file))) || !remove_unchanged(&aside.join(program), at_copy) {
+        back("the old copy");
+        return None;
+    }
+    let left = remove_listed(&aside, folders, files, copied);
+    if left > 0 {
+        back("what stayed");
+    }
+    Some(left)
+}
+
+/// Whether no program has `file` loaded. Windows refuses to open for writing a file that runs as
+/// a program or is loaded as a library, whatever name its folder has; nothing is written here.
+/// A read-only file is refused for that mark alone, so it is asked without the mark and then
+/// gets it back. A file that gives no answer counts as loaded.
+fn idle(file: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    use winsafe::co::FILE_ATTRIBUTE as Attribute;
+    /// Others may read, write and remove the file meanwhile: this asks, it does not hold.
+    const SHARE_ALL: u32 = 0x1 | 0x2 | 0x4;
+    /// Opens a link itself instead of the file it points at.
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    let opens = || std::fs::File::options().append(true).share_mode(SHARE_ALL).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(file).is_ok();
+    if opens() {
+        return true;
+    }
+    let Some(name) = file.to_str() else { return false };
+    let Ok(marks) = winsafe::GetFileAttributes(name) else { return false };
+    if !marks.has(Attribute::READONLY) || winsafe::SetFileAttributes(name, Attribute::NORMAL).is_err() {
+        return false;
+    }
+    let idle = opens();
+    let _ = winsafe::SetFileAttributes(name, marks);
+    idle
+}
+
+/// Gives the folder `root` a free name beside it, and returns that name. `None` when it kept its
+/// own: something inside it is open, or the folder around it cannot be written.
+fn set_aside(root: &Path) -> Option<PathBuf> {
+    let free = tempfile::Builder::new().prefix(".moved-").tempdir_in(root.parent()?).ok()?;
+    let aside = free.path().to_path_buf();
+    free.close().ok()?;
+    put_back(root, &aside).then_some(aside)
+}
+
+/// Gives the file or folder at `aside` the name `path`, never over one that is there. It is one
 /// rename that does not replace, so `path` never holds half a file and `aside` is gone after it.
 fn put_back(aside: &Path, path: &Path) -> bool {
     match (aside.to_str(), path.to_str()) {

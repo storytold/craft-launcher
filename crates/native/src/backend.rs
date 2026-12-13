@@ -2584,6 +2584,11 @@ fn run_move(
             "{} was moved to {place}. Windows didn't say whether it was still running from the old folder, so the old copy was left there whole. Quit it if it is open, then {recover}.",
             app.name
         )
+    } else if moved.old_copy == crate::relocate::OldCopy::InUse {
+        format!(
+            "{} was moved to {place}. Something in the old folder was in use, so the old copy was left there whole. Quit it if it is open, then {recover}.",
+            app.name
+        )
     } else if moved.left_behind == 0 {
         return Ok(format!("{} was moved to {place}", app.name));
     } else {

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use artcraft_launcher_core::CraftApp;
 
-use super::old_copy::{Stamp, remove_listed, stamp};
+use super::old_copy::{Stamp, retire, stamp};
 use super::{Moved, OldCopy, STOPPED};
 use crate::http::Stop;
 use crate::manifest::Record;
@@ -158,7 +158,8 @@ fn carry_attributes(from: &Path, to: &Path) {
 /// `running` says whether the old copy is running, or `None` when the system gave no answer. It
 /// is asked once the record has switched and before anything of the old copy is removed: the
 /// copy took a while, and the app can have been started from a shortcut meanwhile. Only an old
-/// copy that is known not to run is removed; any other stays whole, under its own names.
+/// copy that is known not to run, and whose folder then has nothing open or loaded in it
+/// ([`super::old_copy::retire`]), is removed; any other stays whole, under its own names.
 pub(crate) fn move_portable(
     app: &CraftApp,
     record: &Record,
@@ -206,9 +207,11 @@ pub(crate) fn move_portable(
         return Err(error);
     }
     let old_copy = match running() {
-        Some(false) => {
-            return Ok(Moved { record: moved, left_behind: remove_listed(root, &folders, &files, &copied), old_copy: OldCopy::Removed });
-        }
+        // "Not running" is true of one moment only, so the folder itself is asked next.
+        Some(false) => match retire(root, record.path.strip_prefix(root).unwrap_or(&record.path), &folders, &files, &copied) {
+            Some(left_behind) => return Ok(Moved { record: moved, left_behind, old_copy: OldCopy::Removed }),
+            None => OldCopy::InUse,
+        },
         Some(true) => OldCopy::Running,
         None => OldCopy::Unconfirmed,
     };

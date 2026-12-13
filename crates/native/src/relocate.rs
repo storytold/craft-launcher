@@ -5,6 +5,9 @@
 //!   any point leaves one complete copy that the record names, so the app still opens.
 //! - The new copy is flushed to the disk before the record names it. An old copy that is running
 //!   once the record has switched stays whole: its files are never removed or renamed under it.
+//!   The old folder is retired as one unit: it takes another name first, so nothing starts it
+//!   from then on, and its files are removed only when none of them is open or loaded by a
+//!   program. A copy that starts during the cleanup finds either its whole folder or none.
 //! - A folder inside another portable app's own folder is refused: that app's next move would
 //!   carry this one off. That holds for a folder a running move is still making too ([`reserve`]).
 //!   A folder inside an old copy that a move left whole is refused as well: the person is told
@@ -134,6 +137,9 @@ pub enum OldCopy {
     Running,
     /// The system did not say whether it was running, so none of it was removed.
     Unconfirmed,
+    /// A file in its folder was open or loaded by a program after the record had switched, or
+    /// its program was not the one copied, so none of it was removed.
+    InUse,
 }
 
 /// Moves the launcher's own copy of `app` into `folder`: a portable app into `<folder>/<app id>`,
