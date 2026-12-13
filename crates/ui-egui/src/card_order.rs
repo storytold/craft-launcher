@@ -179,6 +179,13 @@ impl LauncherUi {
         !self.nightly.active && self.settings.is_pinned(id)
     }
 
+    /// Whether the lock beside Sort holds the order still. The lock is drawn with the cards only
+    /// (`views::sort_picker`), so it does not hold a table's pinned rows, which a user in Table
+    /// view could not otherwise unlock (#1969).
+    pub(crate) fn order_held(&self) -> bool {
+        self.settings.order_locked() && self.settings.view == crate::settings::ViewMode::Grid
+    }
+
     /// The card being dragged, pinned or not.
     fn dragged_card(&self) -> Option<&str> {
         self.order_dragging.as_ref().map(|drag| drag.id).or(self.pin_dragging.as_ref().map(|(id, _)| id.as_str()))
@@ -245,7 +252,7 @@ impl LauncherUi {
     /// Moves `id` one place earlier (`delta = -1`) or later (`delta = 1`): what the arrow keys on
     /// its mark and the Move rows of its menu do.
     pub(crate) fn step_card(&mut self, id: &str, delta: isize) {
-        if self.settings.order_locked() {
+        if self.order_held() {
             return;
         }
         // The cards slide to their new places: `card_place` reads this as "moved just now".
@@ -264,7 +271,7 @@ impl LauncherUi {
 
     /// The Move up and Move down rows for a card that is not pinned. Returns whether it drew any.
     pub(crate) fn menu_order(&mut self, ui: &mut Ui, id: &str) -> bool {
-        if self.settings.order_locked() || self.moves_as_pinned(id) {
+        if self.order_held() || self.moves_as_pinned(id) {
             return false;
         }
         let mut drew = false;
@@ -283,7 +290,7 @@ impl LauncherUi {
     /// The drag mark: a short rule in `zone`. Dragging it moves the card; with keyboard focus the
     /// arrow keys move it one place. `name` is the app's name, for the mark's accessible name.
     pub(crate) fn order_mark(&mut self, ui: &Ui, zone: Rect, id: &'static str, name: &str) {
-        if self.settings.order_locked() {
+        if self.order_held() {
             return;
         }
         let t = Tokens::get(ui.ctx());

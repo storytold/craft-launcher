@@ -638,6 +638,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	ვინილის, ტრ�
 	Publisher	გამომცემელი
 	Actions	მოქმედებები
 	Search apps, fonts, extensions	აპების, შრიფტებისა და გაფართოებების ძიება
+	Loading…	იტვირთება…
+	Results: {count}	შედეგები: {count}
 	About this app	ამ აპის შესახებ
 	Installation	ინსტალაცია
 	Top rated	მაღალი შეფასებით
@@ -661,7 +663,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	ვინილის, ტრ�
 	{count} downloads · {size}	{count} ჩამოტვირთვა · {size}
 	All categories	ყველა კატეგორია
 	Close matches for “{query}”	„{query}“ — მსგავსი შედეგები
-	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ გადატანა   Enter გახსნა   Esc დახურვა
 	Works with	Works with
 	Mode	Mode
 	Themes and presets	Themes and presets
@@ -673,6 +674,14 @@ stencilcraft	Vinyl, stencil and laser cut studio	ვინილის, ტრ�
 	Featured	Featured
 	Follow the system or choose a mode.	Follow the system or choose a mode.
 	Launcher color palette.	Launcher color palette.
+	Logo	Logo
+	The ArtCraft logo in the header.	The ArtCraft logo in the header.
+	Wordmark	Wordmark
+	Wordmark, accent A	Wordmark, accent A
+	Accent wordmark	Accent wordmark
+	A mark	A mark
+	Accent A mark	Accent A mark
+	A mark on accent	A mark on accent
 	Comfortable gives controls more room.	Comfortable gives controls more room.
 	Scales interface text.	Scales interface text.
 	Sets the app icon size on catalog cards.	Sets the app icon size on catalog cards.

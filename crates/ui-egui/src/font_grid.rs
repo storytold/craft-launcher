@@ -15,6 +15,7 @@ use crate::settings::FontSettings;
 mod cards;
 mod controls;
 mod list;
+mod load;
 mod scroll;
 use controls::font_preview_bar;
 
@@ -105,6 +106,8 @@ pub(crate) struct FontGrid {
     pending_previews: HashMap<PreviewKey, String>,
     preview_available: bool,
     check_preview_after: f64,
+    /// The indexes being read on their thread ([`load`]); `None` once they are taken in.
+    index_job: Option<load::IndexJob>,
     /// The download consent as the Fonts tab last read it (it rereads every few seconds). The
     /// Install buttons ask this, not the store, whose answer is a file read; a click asks the store.
     pub(crate) downloads_allowed: bool,
@@ -129,6 +132,10 @@ pub(crate) struct FontGrid {
     shown: Vec<usize>,
 }
 
+/// How soon the page, or the header's search, looks again while the indexes are read or the
+/// installed fonts are first scanned.
+pub(crate) const SCAN_POLL: std::time::Duration = std::time::Duration::from_millis(100);
+
 /// The grid keeps its own sentence, but the table's explicit alphabet and numeral presets
 /// apply here too whenever the user has not supplied a custom sample.
 fn preset_sample(preset: &str) -> &'static str {
@@ -144,6 +151,8 @@ impl FontGrid {
         self.families = families;
         self.initialized = true;
         self.fixture = true;
+        // A warm-up may have started reading the real indexes: the fixture stands in for them.
+        self.index_job = None;
     }
 
     /// Reads the font indexes again on the next frame the page shows: the user's sources changed.
@@ -151,6 +160,9 @@ impl FontGrid {
         if !self.fixture {
             self.initialized = false;
             self.installed_generation = None;
+            // The rows stay until the new read ends, but nothing installs from the old index: it
+            // may list a source the user has just removed.
+            self.index = None;
         }
     }
 
@@ -161,27 +173,22 @@ impl FontGrid {
         if !self.initialized {
             self.initialized = true;
             crate::perf::span("fonts.scan", || catalog.scan_in_background());
-            match crate::perf::span("fonts.indexes", || store.indexes()) {
-                Ok(index) => {
-                    self.families = index
-                        .families()
-                        .iter()
-                        .map(|f| LibraryFamily {
-                            family: f.family.clone(),
-                            source_id: f.source.clone(),
-                            script: String::new(),
-                            category: f.categories.first().map(|s| s.replace('_', " ").to_lowercase()).unwrap_or_default(),
-                            styles_count: f.files.len(),
-                            variable: f.files.iter().any(|file| !file.axes.is_empty()),
-                            source: craft_font_manager::index::source_label(&index, f).0.to_owned(),
-                            installed: false,
-                            favourite: false,
-                        })
-                        .collect();
-                    self.index = Some(Arc::new(index));
-                }
-                Err(error) => self.message = Some(error.to_string()),
-            }
+            self.index_job = Some(load::start(store));
+        }
+        self.take_index(store);
+        // A catalog lookup waits for the whole first scan of the installed fonts, and this runs on
+        // the UI thread. Until the scan ends the page shows the index alone; `toolbar` asks for
+        // the frame that takes the installed fonts in. Asking again starts a scan that could not
+        // start or did not finish, and does nothing while one runs.
+        if !catalog.is_ready() {
+            catalog.scan_in_background();
+            return;
+        }
+        // The installed fonts are marked on the index's families. While the indexes are still
+        // being read the page keeps what it shows; taking the installed fonts in now would show
+        // them alone, as if they were every font.
+        if self.index_job.is_some() {
+            return;
         }
         let generation = crate::perf::span("fonts.generation", || catalog.generation());
         if self.installed_generation == Some(generation) {
@@ -214,7 +221,44 @@ impl FontGrid {
         }
     }
 
-    pub(crate) fn search(&mut self, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>, query: &str) -> Vec<(String, String)> {
+    /// Takes in the indexes once their read has ended. The installed marks are worked out again
+    /// for the new families.
+    fn take_index(&mut self, store: &Arc<dyn Installer>) {
+        let Some(job) = &self.index_job else { return };
+        let result = match job.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return,
+            // The thread ended without a result: read here, as the page did before it had one.
+            Err(mpsc::TryRecvError::Disconnected) => load::read(store),
+        };
+        self.index_job = None;
+        match result {
+            Ok(index) => {
+                self.families = load::families(&index);
+                self.index = Some(Arc::new(index));
+                self.installed_generation = None;
+            }
+            Err(error) => self.message = Some(error),
+        }
+    }
+
+    /// Whether the page has all it shows: the indexes are read and the installed fonts are marked.
+    pub(crate) fn warm(&self) -> bool {
+        self.fixture || (self.initialized && self.index_job.is_none() && self.installed_generation.is_some())
+    }
+
+    /// Whether the page has started reading what it shows and does not have it all yet.
+    pub(crate) fn loading(&self) -> bool {
+        self.initialized && !self.warm()
+    }
+
+    /// Starts, or takes in, the index read and the scan of the installed fonts while another page
+    /// is shown, so the Fonts page has them when it opens.
+    pub(crate) fn warm_up(&mut self, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>) {
+        self.refresh(catalog, store);
+    }
+
+    pub(crate) fn search(&mut self, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>, query: &str, limit: usize) -> Vec<(String, String)> {
         self.refresh(catalog, store);
         let mut hits: Vec<_> = self
             .families
@@ -225,8 +269,36 @@ impl FontGrid {
             })
             .collect();
         hits.sort_unstable();
-        hits.truncate(3);
+        hits.truncate(limit);
         hits.into_iter().map(|(_, family, category)| (family, category)).collect()
+    }
+
+    /// Drops resources and clocks tied to a destroyed `egui::Context` (e.g. reopening from tray on Wayland).
+    pub(crate) fn detach_context(&mut self) {
+        self.registered_bytes = 0;
+        self.requested.clear();
+        self.previews = None;
+        self.pending_previews.clear();
+        self.preview_available = false;
+        self.check_preview_after = 0.0;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn seed_context_state_for_test(&mut self) {
+        self.registered_bytes = 4096;
+        self.requested.insert("library-preview/Abel".into());
+        self.preview_available = true;
+        self.check_preview_after = 42.0;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_context_state_for_test(&self) -> bool {
+        self.registered_bytes > 0
+            || !self.requested.is_empty()
+            || self.previews.is_some()
+            || !self.pending_previews.is_empty()
+            || self.preview_available
+            || self.check_preview_after > 0.0
     }
 
     fn typeface(&mut self, ui: &Ui, catalog: &Arc<Catalog>, item: &LibraryFamily) -> FontFamily {
@@ -377,6 +449,14 @@ impl FontGrid {
     /// and a finished install, and works out which families the body shows.
     pub fn toolbar(&mut self, ui: &mut Ui, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>, settings: &mut FontSettings) {
         crate::perf::span("fonts.refresh", || self.refresh(catalog, store));
+        // Pending until the indexes are read and the installed fonts are marked on them. Asking the
+        // catalog instead would miss a scan that ended after `refresh` looked: the marks would be
+        // missing and nothing would ask for the frame that makes them. Neither the scan's thread
+        // nor the index read's can wake the window, so look again shortly.
+        let pending = !self.warm();
+        if pending {
+            ui.ctx().request_repaint_after(SCAN_POLL);
+        }
         crate::perf::span("fonts.poll_previews", || self.poll_previews(ui, store));
         if let Some((_, rx)) = &self.job {
             match rx.try_recv() {
@@ -419,7 +499,11 @@ impl FontGrid {
                 &mut self.section,
                 &[
                     (Section::All, crate::widgets::Cell { label: tl!("All fonts"), count: None, tip: tl!("All fonts") }),
-                    (Section::Installed, crate::widgets::Cell { label: tl!("Installed"), count: Some((count, None)), tip: tl!("Installed") }),
+                    // No count until the installed fonts are marked: zero would be wrong.
+                    (
+                        Section::Installed,
+                        crate::widgets::Cell { label: tl!("Installed"), count: (!pending).then_some((count, None)), tip: tl!("Installed") },
+                    ),
                     (Section::Favourites, crate::widgets::Cell { label: tl!("Favourites"), count: None, tip: tl!("Favourites") }),
                 ],
             );
@@ -437,10 +521,27 @@ impl FontGrid {
                     let (matched, total) = (shown.len().to_string(), self.families.len().to_string());
                     crate::i18n::fmt(tl!("{matched} of {total} fonts"), &[("matched", &matched), ("total", &total)])
                 };
-                crate::bar::count(ui, &count);
+                // No count until the installed fonts are marked: the list is not whole before that.
+                if !pending {
+                    crate::bar::count(ui, &count);
+                }
             });
         });
         self.shown = shown;
+    }
+
+    fn script_label(&self) -> String {
+        self.index
+            .as_ref()
+            .and_then(|idx| idx.scripts().iter().find(|script| script.id == self.script).map(|script| script.name.clone()))
+            .unwrap_or_else(|| self.script.clone())
+    }
+
+    fn language_label(&self) -> String {
+        self.index
+            .as_ref()
+            .and_then(|idx| idx.languages().iter().find(|lang| lang.id == self.language).map(|lang| lang.name.clone()))
+            .unwrap_or_else(|| self.language.clone())
     }
 
     /// The page under its toolbar: the preview bar, the filter chips, then the cards or the list.
@@ -456,10 +557,20 @@ impl FontGrid {
         if filtered {
             ui.horizontal_wrapped(|ui| {
                 use crate::page_parts::chip;
-                for value in [&mut self.category, &mut self.script, &mut self.language, &mut self.source, &mut self.query] {
-                    if !value.is_empty() && chip(ui, value) {
-                        value.clear();
-                    }
+                if !self.category.is_empty() && chip(ui, &self.category) {
+                    self.category.clear();
+                }
+                if !self.script.is_empty() && chip(ui, &self.script_label()) {
+                    self.script.clear();
+                }
+                if !self.language.is_empty() && chip(ui, &self.language_label()) {
+                    self.language.clear();
+                }
+                if !self.source.is_empty() && chip(ui, &self.source) {
+                    self.source.clear();
+                }
+                if !self.query.is_empty() && chip(ui, &self.query) {
+                    self.query.clear();
                 }
                 if self.variable_only && chip(ui, tl!("Variable fonts")) {
                     self.variable_only = false;
@@ -470,7 +581,13 @@ impl FontGrid {
             });
         }
         if shown.is_empty() {
-            crate::page_parts::empty(ui, tl!("No fonts found"));
+            // Nothing found is not yet "no fonts" while the indexes are read or the installed fonts
+            // are unmarked: a font that is installed and in no index joins the list with the marks.
+            if !self.warm() {
+                crate::page_parts::loading(ui);
+            } else {
+                crate::page_parts::empty(ui, tl!("No fonts found"));
+            }
             return;
         }
         // Owned: the views below also change `settings` (the favourites).

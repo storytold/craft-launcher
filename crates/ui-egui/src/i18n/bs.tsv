@@ -612,6 +612,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio za vinil, šablone i las
 	Publisher	Izdavač
 	Actions	Radnje
 	Search apps, fonts, extensions	Pretraži aplikacije, fontove i proširenja
+	Loading…	Učitavanje…
+	Results: {count}	Rezultati: {count}
 	About this app	O ovoj aplikaciji
 	Installation	Instalacija
 	Top rated	Najbolje ocijenjeno
@@ -635,7 +637,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio za vinil, šablone i las
 	{count} downloads · {size}	{count} preuzimanja · {size}
 	All categories	Sve kategorije
 	Close matches for “{query}”	Slični rezultati za „{query}“
-	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Kretanje   Enter Otvori   Esc Zatvori
 	Works with	Works with
 	Mode	Mode
 	Themes and presets	Themes and presets
@@ -647,6 +648,14 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio za vinil, šablone i las
 	Featured	Featured
 	Follow the system or choose a mode.	Follow the system or choose a mode.
 	Launcher color palette.	Launcher color palette.
+	Logo	Logo
+	The ArtCraft logo in the header.	The ArtCraft logo in the header.
+	Wordmark	Wordmark
+	Wordmark, accent A	Wordmark, accent A
+	Accent wordmark	Accent wordmark
+	A mark	A mark
+	Accent A mark	Accent A mark
+	A mark on accent	A mark on accent
 	Comfortable gives controls more room.	Comfortable gives controls more room.
 	Scales interface text.	Scales interface text.
 	Sets the app icon size on catalog cards.	Sets the app icon size on catalog cards.

@@ -598,6 +598,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	卡典西德、模板與雷射�
 	Publisher	發行者
 	Actions	動作
 	Search apps, fonts, extensions	搜尋應用程式、字型與擴充功能
+	Loading…	正在載入…
+	Results: {count}	結果：{count}
 	About this app	關於此應用程式
 	Installation	安裝
 	Top rated	評分最高
@@ -621,7 +623,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	卡典西德、模板與雷射�
 	{count} downloads · {size}	下載 {count} 次 · {size}
 	All categories	所有類別
 	Close matches for “{query}”	與「{query}」相近的結果
-	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ 移動   Enter 開啟   Esc 關閉
 	Works with	Works with
 	Mode	Mode
 	Themes and presets	Themes and presets
@@ -633,6 +634,14 @@ stencilcraft	Vinyl, stencil and laser cut studio	卡典西德、模板與雷射�
 	Featured	Featured
 	Follow the system or choose a mode.	Follow the system or choose a mode.
 	Launcher color palette.	Launcher color palette.
+	Logo	Logo
+	The ArtCraft logo in the header.	The ArtCraft logo in the header.
+	Wordmark	Wordmark
+	Wordmark, accent A	Wordmark, accent A
+	Accent wordmark	Accent wordmark
+	A mark	A mark
+	Accent A mark	Accent A mark
+	A mark on accent	A mark on accent
 	Comfortable gives controls more room.	Comfortable gives controls more room.
 	Scales interface text.	Scales interface text.
 	Sets the app icon size on catalog cards.	Sets the app icon size on catalog cards.

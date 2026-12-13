@@ -624,6 +624,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студія вінілу, тр
 	Publisher	Видавець
 	Actions	Дії
 	Search apps, fonts, extensions	Пошук програм, шрифтів і розширень
+	Loading…	Завантаження…
+	Results: {count}	Результати: {count}
 	About this app	Про цю програму
 	Installation	Встановлення
 	Top rated	Найвищі оцінки
@@ -647,7 +649,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студія вінілу, тр
 	{count} downloads · {size}	Завантажень: {count} · {size}
 	All categories	Усі категорії
 	Close matches for “{query}”	Схожі результати для «{query}»
-	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Вибір   Enter Відкрити   Esc Закрити
 	Works with	Works with
 	Mode	Mode
 	Themes and presets	Themes and presets
@@ -659,6 +660,14 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студія вінілу, тр
 	Featured	Featured
 	Follow the system or choose a mode.	Follow the system or choose a mode.
 	Launcher color palette.	Launcher color palette.
+	Logo	Logo
+	The ArtCraft logo in the header.	The ArtCraft logo in the header.
+	Wordmark	Wordmark
+	Wordmark, accent A	Wordmark, accent A
+	Accent wordmark	Accent wordmark
+	A mark	A mark
+	Accent A mark	Accent A mark
+	A mark on accent	A mark on accent
 	Comfortable gives controls more room.	Comfortable gives controls more room.
 	Scales interface text.	Scales interface text.
 	Sets the app icon size on catalog cards.	Sets the app icon size on catalog cards.

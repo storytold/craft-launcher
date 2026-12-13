@@ -26,6 +26,15 @@ const LOCATION_ROW_H: f32 = 60.0;
 const LOCATION_LEAD: f32 = 8.0;
 const LOCATION_GAP: f32 = 5.0;
 
+/// An installed app passed to the host for storage measurement.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StorageApp {
+    pub id: String,
+    pub location: String,
+    pub source: artcraft_launcher_core::InstallSource,
+    pub installation: Option<String>,
+}
+
 /// The disk new apps are installed on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Disk {
@@ -178,8 +187,19 @@ impl LauncherUi {
         let default_folder = self.suite_default_folder(host);
         let custom = self.settings.install_locations.root.clone();
         let apps_folder = custom.clone().or(default_folder);
-        let installed: Vec<(String, String)> =
-            self.entries.iter().filter_map(|entry| Some((entry.app.id.to_owned(), entry.installed.as_ref()?.location.clone()))).collect();
+        let installed: Vec<StorageApp> = self
+            .entries
+            .iter()
+            .filter_map(|entry| {
+                let inst = entry.installed.as_ref()?;
+                Some(StorageApp {
+                    id: entry.app.id.to_owned(),
+                    location: inst.location.clone(),
+                    source: inst.source,
+                    installation: inst.installation.clone(),
+                })
+            })
+            .collect();
         let storage = host.storage(&installed, apps_folder.as_deref());
         ui.ctx().data_mut(|data| match &storage {
             Some(storage) => {

@@ -606,6 +606,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio pro vinyl, šablony a la
 	Publisher	Vydavatel
 	Actions	Akce
 	Search apps, fonts, extensions	Hledat aplikace, písma a rozšíření
+	Loading…	Načítání…
+	Results: {count}	Výsledky: {count}
 	About this app	O této aplikaci
 	Installation	Instalace
 	Top rated	Nejlépe hodnocené
@@ -629,7 +631,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio pro vinyl, šablony a la
 	{count} downloads · {size}	Počet stažení: {count} · {size}
 	All categories	Všechny kategorie
 	Close matches for “{query}”	Podobné výsledky pro „{query}“
-	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Pohyb   Enter Otevřít   Esc Zavřít
 	Works with	Works with
 	Mode	Mode
 	Themes and presets	Themes and presets
@@ -641,6 +642,14 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio pro vinyl, šablony a la
 	Featured	Featured
 	Follow the system or choose a mode.	Follow the system or choose a mode.
 	Launcher color palette.	Launcher color palette.
+	Logo	Logo
+	The ArtCraft logo in the header.	The ArtCraft logo in the header.
+	Wordmark	Wordmark
+	Wordmark, accent A	Wordmark, accent A
+	Accent wordmark	Accent wordmark
+	A mark	A mark
+	Accent A mark	Accent A mark
+	A mark on accent	A mark on accent
 	Comfortable gives controls more room.	Comfortable gives controls more room.
 	Scales interface text.	Scales interface text.
 	Sets the app icon size on catalog cards.	Sets the app icon size on catalog cards.

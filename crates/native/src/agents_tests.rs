@@ -436,15 +436,15 @@ fn a_gateway_of_the_same_size_but_other_bytes_replaces_the_copy() {
 }
 
 #[test]
-fn ai_agents_are_on_by_default_and_respect_explicit_opt_out() {
+fn ai_agents_are_off_by_default_and_respect_the_flag() {
     let default_flags = craft_flags::Flags::from_parts(None, None);
-    assert!(flag_on_in(&default_flags), "AI agents stay visible on Stable without flags.toml (#1654)");
+    assert!(!flag_on_in(&default_flags), "AI agents stay hidden without flags.toml");
 
-    let file_off = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = false\n"), None);
-    assert!(!flag_on_in(&file_off), "explicit AI-MCP = false hides AI agents");
+    let file_on = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = true\n"), None);
+    assert!(flag_on_in(&file_on), "AI-MCP = true shows AI agents");
 
-    let env_off = craft_flags::Flags::from_parts(None, Some("-AI-MCP"));
-    assert!(!flag_on_in(&env_off), "CRAFT_FLAGS=-AI-MCP hides AI agents");
+    let env_off = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = true\n"), Some("-AI-MCP"));
+    assert!(!flag_on_in(&env_off), "CRAFT_FLAGS=-AI-MCP overrides the file");
 
     let env_re_enables = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = false\n"), Some("AI-MCP"));
     assert!(flag_on_in(&env_re_enables), "CRAFT_FLAGS=AI-MCP overrides file opt-out");

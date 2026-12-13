@@ -636,6 +636,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio de vinyle, pochoirs et d
 	Publisher	Éditeur
 	Actions	Actions
 	Search apps, fonts, extensions	Rechercher des applications, polices et extensions
+	Loading…	Chargement…
+	Results: {count}	Résultats : {count}
 	About this app	À propos de cette application
 	Installation	Installation
 	Top rated	Les mieux notées
@@ -659,7 +661,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio de vinyle, pochoirs et d
 	{count} downloads · {size}	{count} téléchargements · {size}
 	All categories	Toutes les catégories
 	Close matches for “{query}”	Résultats proches de « {query} »
-	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Parcourir   Entrée Ouvrir   Échap Fermer
 	Works with	Works with
 	Mode	Mode
 	Themes and presets	Themes and presets
@@ -671,6 +672,14 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio de vinyle, pochoirs et d
 	Featured	Featured
 	Follow the system or choose a mode.	Follow the system or choose a mode.
 	Launcher color palette.	Launcher color palette.
+	Logo	Logo
+	The ArtCraft logo in the header.	The ArtCraft logo in the header.
+	Wordmark	Wordmark
+	Wordmark, accent A	Wordmark, accent A
+	Accent wordmark	Accent wordmark
+	A mark	A mark
+	Accent A mark	Accent A mark
+	A mark on accent	A mark on accent
 	Comfortable gives controls more room.	Comfortable gives controls more room.
 	Scales interface text.	Scales interface text.
 	Sets the app icon size on catalog cards.	Sets the app icon size on catalog cards.
