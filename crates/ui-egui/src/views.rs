@@ -901,7 +901,9 @@ impl LauncherUi {
                         ui.ctx().request_repaint();
                     }
                 });
-                rows_shown = rows_out.inner_rect.height();
+                // `inner_rect` is the viewport before it shrinks to a short list, so the content's own
+                // height bounds it.
+                rows_shown = rows_out.content_size.y.min(rows_out.inner_rect.height());
                 ui.separator();
                 ui.small(tl!("↑ ↓ Move   Enter Open   Esc Close"));
             });
