@@ -736,26 +736,33 @@ impl LauncherUi {
                         scope_pressed = Some(choice);
                     }
                 });
-                scope_clicked =
-                    ui.input(|i| i.pointer.primary_clicked() && i.pointer.interact_pos().is_some_and(|pos| bar.response.rect.contains(pos)));
+                // A press on the cell that is already on changes no scope, so the cells do not report
+                // it: by pointer it is a click inside the bar, by keyboard Enter or Space on a cell.
+                let on_cell = ui
+                    .memory(|m| m.focused())
+                    .and_then(|id| ui.ctx().read_response(id))
+                    .is_some_and(|focused| Some(focused.layer_id) == popup_layer && bar.response.rect.contains_rect(focused.rect));
+                scope_clicked = ui.input(|i| {
+                    (i.pointer.primary_clicked() && i.pointer.interact_pos().is_some_and(|pos| bar.response.rect.contains(pos)))
+                        || (on_cell && (i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Space)))
+                });
                 if listing {
                     ui.add_space(6.0);
                     ui.add(egui::Label::new(RichText::new(heading.as_str()).color(Tokens::get(ui.ctx()).muted)).truncate());
                 }
                 ui.separator();
-                if listing && hits.is_empty() {
-                    if pending {
-                        ui.spinner();
-                    } else {
-                        // The mixed list did search the apps, so it still says none of them match.
-                        if scope != Some(Scope::Extensions) || catalog_error.is_none() {
-                            ui.label(search_scope::none_found(scope));
-                        }
-                        if let Some(message) = &catalog_error {
-                            ui.label(RichText::new(message).color(Tokens::get(ui.ctx()).muted));
-                            retry_catalog = widgets::button(ui, tl!("Retry"), widgets::Kind::Secondary, 0.0).clicked();
-                        }
-                    }
+                let waiting = pending && hits.is_empty();
+                if listing && waiting {
+                    ui.spinner();
+                } else if listing && hits.is_empty() && (scope != Some(Scope::Extensions) || catalog_error.is_none()) {
+                    // The mixed list did search the apps, so it still says none of them match.
+                    ui.label(search_scope::none_found(scope));
+                }
+                // A catalogue that could not be read shows above the other sections' results too,
+                // so a list without Extensions says why.
+                if let Some(message) = catalog_error.as_ref().filter(|_| listing && !waiting) {
+                    ui.label(RichText::new(message).color(Tokens::get(ui.ctx()).muted));
+                    retry_catalog = widgets::button(ui, tl!("Retry"), widgets::Kind::Secondary, 0.0).clicked();
                 }
                 let mut results = egui::ScrollArea::vertical()
                     .id_salt("apps-search-results")

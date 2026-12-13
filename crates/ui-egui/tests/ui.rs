@@ -6853,6 +6853,51 @@ fn search_scoped_to_extensions_shows_a_failed_catalogue_with_retry() {
     assert!(field.accesskit_node().is_focused(), "Retry must leave the keyboard in the field");
 }
 
+/// A catalogue that could not be read shows with Retry in the mixed list too, above the results
+/// the other sections found.
+#[test]
+fn search_mixed_list_shows_a_failed_catalogue_above_other_results() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    let launcher = h.state_mut().as_mut().expect("launcher");
+    launcher.set_feature_flags(artcraft_launcher_core::protocol::FeatureFlags { extensions: true, ..Default::default() });
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    let field_rect = field.rect();
+    field.type_text("craft");
+    h.run_steps(6);
+    let scopes = ["All", "Apps", "Fonts", "Extensions"];
+    assert!(search_popup_toggles(&h, field_rect).iter().any(|t| !scopes.contains(&t.0.as_str())), "the apps that match must still list");
+    assert!(h.query_by_label("offline").is_some(), "the list must say why Extensions is missing");
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, "Retry").is_some(), "Retry must be offered beside other results");
+}
+
+/// Enter on the scope button that is already on changes nothing, and the keyboard goes back to
+/// the field so typing goes on.
+#[test]
+fn search_scope_button_already_on_returns_the_keyboard_after_enter() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    let field_rect = field.rect();
+    field.type_text("apps: craft");
+    h.run_steps(4);
+    h.query_all_by_role_and_label(egui::accesskit::Role::Button, "Apps")
+        .find(|n| n.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True) && n.rect().top() >= field_rect.bottom())
+        .expect("the Apps scope button, on")
+        .focus();
+    h.run_steps(2);
+    assert!(!h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").accesskit_node().is_focused(), "the button has the keyboard");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    assert!(field.accesskit_node().is_focused(), "Enter on the scope already on gives the keyboard back to the field");
+    assert_eq!(field.accesskit_node().value().as_deref(), Some("apps: craft"));
+}
+
 /// A press on the scope button that is already on changes nothing, and the keyboard stays in the
 /// field so typing goes on.
 #[test]
