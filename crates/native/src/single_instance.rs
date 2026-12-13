@@ -817,13 +817,21 @@ mod tests {
 
     /// A failed accept is followed by a wait before the next one, so a listener that keeps
     /// failing does not spin, and the connections around the failures still come through.
+    /// The test records the order of accepts and waits, so waits that all come after the
+    /// accepts fail it as well as no waits at all.
     #[test]
     fn a_failed_accept_waits_before_the_next() {
+        let events = std::cell::RefCell::new(Vec::new());
         let failed = || Err(std::io::Error::other("no file descriptors left"));
-        let incoming = vec![failed(), Ok(1), failed(), failed(), Ok(2)];
-        let mut waits = 0;
-        let connections: Vec<i32> = accepted(incoming.into_iter(), || waits += 1).collect();
+        let incoming = vec![failed(), Ok(1), failed(), failed(), Ok(2)]
+            .into_iter()
+            .inspect(|accept| events.borrow_mut().push(if accept.is_ok() { "accept" } else { "failed accept" }));
+        let connections: Vec<i32> = accepted(incoming, || events.borrow_mut().push("wait")).collect();
         assert_eq!(connections, [1, 2]);
-        assert_eq!(waits, 3, "one wait per failed accept");
+        assert_eq!(
+            events.into_inner(),
+            ["failed accept", "wait", "accept", "failed accept", "wait", "failed accept", "wait", "accept"],
+            "each failed accept is followed by a wait before the next accept"
+        );
     }
 }
