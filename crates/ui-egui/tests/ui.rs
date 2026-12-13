@@ -106,6 +106,9 @@ impl Backend for Fake {
     fn download_size(&self, app: &str) -> Option<(artcraft_launcher_core::PackageKind, u64)> {
         self.downloads.get(app).copied()
     }
+    fn extension_catalog(&self, _offset: u32) -> Result<artcraft_launcher_core::extensions::CatalogReply, String> {
+        CATALOG_REPLY.take().ok_or_else(|| "offline".to_owned())
+    }
 }
 
 struct PlatformFake {
@@ -279,6 +282,9 @@ thread_local! {
     /// How often this test's host was asked to clear the downloads cache. Each test has its own
     /// thread, so its own count.
     static CACHE_CLEARS: Cell<u32> = const { Cell::new(0) };
+    /// What this test's backend answers the next extension catalogue request with. Without one
+    /// the request is refused, as it is offline.
+    static CATALOG_REPLY: RefCell<Option<artcraft_launcher_core::extensions::CatalogReply>> = const { RefCell::new(None) };
 }
 
 #[allow(clippy::too_many_arguments)] // Test fixture inputs vary independently across existing cases.
@@ -6789,6 +6795,84 @@ fn search_scope_the_build_does_not_offer_still_filters_the_app_cards() {
     ui.set_feature_flags(artcraft_launcher_core::protocol::FeatureFlags::default());
     let not_offered = ui.visible_ids_for_test().len();
     assert!(not_offered < offered, "without Extensions the text is a query ({not_offered} cards), with it a scope ({offered})");
+}
+
+/// Opens the search with Extensions on and types `plugins: dark`, with no catalogue held yet.
+fn search_plugins_for_dark(h: &mut Harness<'static, Option<LauncherUi>>) {
+    h.run_steps(4);
+    let launcher = h.state_mut().as_mut().expect("launcher");
+    launcher.set_feature_flags(artcraft_launcher_core::protocol::FeatureFlags { extensions: true, ..Default::default() });
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text("plugins: dark");
+    h.run_steps(4);
+}
+
+/// A catalogue page with the one listing "Dark Ink".
+fn dark_ink_catalog() -> artcraft_launcher_core::extensions::CatalogPage {
+    serde_json::from_value(serde_json::json!({"items":[{"name":"Dark Ink","summary":"Example","path_slug":"dark-ink",
+        "namespace":{"handle":"example","display_name":"Example"},"compatibility":[{"host":"photocraft"}]}]}))
+    .expect("catalog")
+}
+
+/// The Extensions scope opened before the catalogue's first page has arrived is still loading,
+/// not "No matching extensions". The listings are searched once the page lands.
+#[test]
+fn search_scoped_to_extensions_waits_for_the_catalogue() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    let (reply, held) = std::sync::mpsc::channel();
+    CATALOG_REPLY.set(Some(held));
+    search_plugins_for_dark(&mut h);
+    assert!(h.query_by_label("No matching extensions").is_none(), "a catalogue that is still loading is not yet \"no match\"");
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, "Retry").is_none(), "loading is not a failure");
+
+    reply.send(Ok(dark_ink_catalog())).expect("the catalogue request is waiting");
+    h.run_steps(6);
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, "Dark Ink").is_some(), "the listing must show once the page lands");
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    assert!(field.accesskit_node().is_focused(), "a catalogue that arrives must not take the keyboard from the field");
+}
+
+/// A catalogue that could not be read is not "no matching extensions": the Extensions scope says
+/// why. Retry asks again, lists what then arrives and leaves the keyboard in the field.
+#[test]
+fn search_scoped_to_extensions_shows_a_failed_catalogue_with_retry() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    search_plugins_for_dark(&mut h);
+    assert!(h.query_by_label("No matching extensions").is_none(), "a catalogue that failed to load is not \"no match\"");
+    assert!(h.query_by_label("offline").is_some(), "the results must say why the catalogue is missing");
+
+    let (reply, held) = std::sync::mpsc::channel();
+    reply.send(Ok(dark_ink_catalog())).expect("the reply is held");
+    CATALOG_REPLY.set(Some(held));
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Retry").click();
+    h.run_steps(6);
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, "Dark Ink").is_some(), "Retry must load and list the catalogue");
+    assert!(h.query_by_label("offline").is_none(), "the failure must clear once the catalogue is read");
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    assert!(field.accesskit_node().is_focused(), "Retry must leave the keyboard in the field");
+}
+
+/// A press on the scope button that is already on changes nothing, and the keyboard stays in the
+/// field so typing goes on.
+#[test]
+fn search_scope_button_already_on_keeps_the_keyboard_in_the_field() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    let field_rect = field.rect();
+    field.type_text("apps: craft");
+    h.run_steps(4);
+    h.query_all_by_role_and_label(egui::accesskit::Role::Button, "Apps")
+        .find(|n| n.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True) && n.rect().top() >= field_rect.bottom())
+        .expect("the Apps scope button, on")
+        .click();
+    h.run_steps(4);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    assert!(field.accesskit_node().is_focused(), "the field keeps the keyboard after a press on the scope already on");
+    assert_eq!(field.accesskit_node().value().as_deref(), Some("apps: craft"));
 }
 
 /// Enter on a search result that Tab focused opens that result, not the highlighted first match.

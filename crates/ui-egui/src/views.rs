@@ -660,6 +660,10 @@ impl LauncherUi {
         }
         // A scope button pressed this frame: the scope it leaves the query with.
         let mut scope_pressed = None;
+        // The pointer pressed a scope button, which took the keyboard from the field even when
+        // the scope was already on.
+        let mut scope_clicked = false;
+        let mut retry_catalog = false;
         let mut popup_layer = None;
         let mut open = self.search_open;
         let hits: Vec<_> = groups.iter().flat_map(|(_, items)| items.iter()).collect();
@@ -669,6 +673,11 @@ impl LauncherUi {
         let pending = wanted(Scope::Fonts) && self.loading_fonts();
         #[cfg(target_arch = "wasm32")]
         let pending = false;
+        // The same goes for the extension catalogue's first page. A catalogue that could not be
+        // read is not "no match" either: the results say why, with Retry.
+        let catalog_wanted = self.flags.extensions && wanted(Scope::Extensions);
+        let pending = pending || (catalog_wanted && self.extensions.first_page_pending());
+        let catalog_error = self.extensions.load_error().filter(|_| catalog_wanted).map(str::to_owned);
         if field.changed() {
             self.search_index = 0;
         }
@@ -722,11 +731,13 @@ impl LauncherUi {
                     available.iter().zip(&tips).map(|(section, tip)| (Some(*section), widgets::Cell { label: section.label(), tip, count: None })),
                 );
                 let sizes = vec![vec2(0.0, crate::density::control_h(ui)); cells.len()];
-                ui.horizontal(|ui| {
+                let bar = ui.horizontal(|ui| {
                     if widgets::cells_with_focus(ui, &mut choice, &cells, 0.0, false, &sizes) {
                         scope_pressed = Some(choice);
                     }
                 });
+                scope_clicked =
+                    ui.input(|i| i.pointer.primary_clicked() && i.pointer.interact_pos().is_some_and(|pos| bar.response.rect.contains(pos)));
                 if listing {
                     ui.add_space(6.0);
                     ui.add(egui::Label::new(RichText::new(heading.as_str()).color(Tokens::get(ui.ctx()).muted)).truncate());
@@ -736,7 +747,14 @@ impl LauncherUi {
                     if pending {
                         ui.spinner();
                     } else {
-                        ui.label(search_scope::none_found(scope));
+                        // The mixed list did search the apps, so it still says none of them match.
+                        if scope != Some(Scope::Extensions) || catalog_error.is_none() {
+                            ui.label(search_scope::none_found(scope));
+                        }
+                        if let Some(message) = &catalog_error {
+                            ui.label(RichText::new(message).color(Tokens::get(ui.ctx()).muted));
+                            retry_catalog = widgets::button(ui, tl!("Retry"), widgets::Kind::Secondary, 0.0).clicked();
+                        }
                     }
                 }
                 let mut results = egui::ScrollArea::vertical()
@@ -927,6 +945,14 @@ impl LauncherUi {
                 state.cursor.set_char_range(Some(egui::text::CCursorRange::one(end)));
                 state.store(ui.ctx(), field_id);
             }
+            ui.ctx().request_repaint();
+        } else if scope_clicked || retry_catalog {
+            // Typing goes on in the field after a press that changed no scope, and after Retry.
+            ui.memory_mut(|m| m.request_focus(field_id));
+        }
+        if retry_catalog {
+            // The next frame's search asks for the first page again.
+            self.extensions.retry();
             ui.ctx().request_repaint();
         }
         ui.data_mut(|d| {

@@ -181,7 +181,7 @@ impl Extensions {
 
     /// Retry: asks again from where loading stopped. Listings already held stay; a window that
     /// failed before any arrived starts over.
-    pub(super) fn retry(&mut self) {
+    pub(crate) fn retry(&mut self) {
         if matches!(self.page, Some(Err(_))) {
             self.page = None;
         }
