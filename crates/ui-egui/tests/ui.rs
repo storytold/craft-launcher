@@ -7142,6 +7142,13 @@ fn search_results_close_when_tab_leaves_the_last_result() {
     // The bundled fonts have no "↵" for the active row's Open badge; the app draws tofu for it.
     h.ctx.set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
     h.run_steps(4);
+    // Keep the last hit stable even if the system font scan would finish during navigation.
+    h.state_mut().as_mut().expect("launcher").preview_font_library(
+        serde_json::from_value(serde_json::json!([
+            {"family":"Craft Serif","category":"Serif","stylesCount":1,"variable":false,"source":"Local","script":"Latin"}
+        ]))
+        .expect("font fixture"),
+    );
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
     h.run_steps(2);
     h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text("craft");
@@ -7152,9 +7159,14 @@ fn search_results_close_when_tab_leaves_the_last_result() {
         h.run_steps(3);
     }
     assert!(search_results(&h).is_some(), "the results must be open on the last row");
+    let last = h.get_by_role_and_label(egui::accesskit::Role::Button, "Craft Serif");
+    assert!(last.accesskit_node().is_focused(), "Tab must start on the final result");
     h.key_press(egui::Key::Tab);
     h.run_steps(4);
     assert!(search_results(&h).is_none(), "Tab past the last result must close the results");
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(4);
+    assert!(search_results(&h).is_some(), "returning to the field must reopen the results");
 }
 
 /// In the shortest window the global search keeps every result group below the field and the
