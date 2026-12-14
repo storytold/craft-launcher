@@ -511,7 +511,7 @@ impl FontGrid {
                 self.view_switch(ui);
                 let active = usize::from(self.variable_only)
                     + [&self.source, &self.script, &self.language, &self.query].iter().filter(|v| !v.is_empty()).count();
-                crate::filter_panel::button(ui, active, |ui| self.filter_panel(ui, settings));
+                crate::filter_panel::button(ui, "fonts", active, |ui| self.filter_panel(ui, settings));
                 let kinds: BTreeSet<_> = self.families.iter().map(|f| f.category.clone()).filter(|s| !s.is_empty()).collect();
                 let all = tl!("All categories");
                 crate::bar::dropdown(ui, "font-category", all, all, &mut self.category, kinds.iter().map(String::as_str));
