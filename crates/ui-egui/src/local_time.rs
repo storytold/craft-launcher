@@ -58,9 +58,11 @@ fn offset(secs: i64) -> i64 {
     i64::from(fixed.local_minus_utc())
 }
 
-/// The system zone: `TZ` when it names an IANA zone, otherwise the zone name the OS is set to as
-/// `iana-time-zone` reads it (the `/etc/localtime` link, the registry, `CFTimeZone`; it never
-/// reads `TZ` itself), and [`Zone::Local`] when neither gives a name `chrono-tz` knows. Looked up
+/// The system zone: `TZ` first — [`Zone::Named`] when it names an IANA zone, [`Zone::Local`]
+/// when it is a POSIX rule or a zonefile path (chrono's `Local` reads those itself) — and, with
+/// `TZ` unset or empty, the zone name the OS is set to as `iana-time-zone` reads it (the
+/// `/etc/localtime` link, the registry, `CFTimeZone`; it never reads `TZ` itself), and
+/// [`Zone::Local`] when that gives no name `chrono-tz` knows. Looked up
 /// again once [`RECHECK`] has passed, so a laptop that travels keeps up and a failed lookup is not
 /// repeated on every date of every frame.
 #[cfg(not(target_arch = "wasm32"))]
@@ -81,11 +83,16 @@ fn system_zone() -> Zone {
 }
 
 /// One uncached choice of zone from a `TZ` value and the OS zone name (asked for only when `TZ`
-/// names no zone).
+/// is unset or empty: a `TZ` that is set decides the zone itself).
 #[cfg(not(target_arch = "wasm32"))]
 fn pick_zone(tz: Option<&str>, os_zone_name: impl FnOnce() -> Result<String, String>) -> Zone {
     if let Some(zone) = zone_from_tz(tz) {
         return Zone::Named(zone);
+    }
+    // A set `TZ` that names no zone is a POSIX rule string or a zonefile path: an explicit
+    // override, so chrono's `Local` reads it rather than the OS zone winning by default.
+    if tz.is_some_and(|value| !value.strip_prefix(':').unwrap_or(value).is_empty()) {
+        return Zone::Local;
     }
     match os_zone_name().and_then(|name| name.parse::<chrono_tz::Tz>().map_err(|e| format!("`{name}`: {e}"))) {
         Ok(zone) => Zone::Named(zone),
@@ -98,7 +105,7 @@ fn pick_zone(tz: Option<&str>, os_zone_name: impl FnOnce() -> Result<String, Str
 
 /// The zone a `TZ` value names, when it is an IANA zone name (`Asia/Tokyo`, or `:Asia/Tokyo` in
 /// the POSIX spelling). `None` when `TZ` is unset or empty, a POSIX rule string
-/// (`EST5EDT,M3.2.0,M11.1.0`) or a file path, so the zone the OS is set to is used instead.
+/// (`EST5EDT,M3.2.0,M11.1.0`) or a file path; [`pick_zone`] decides what those mean.
 #[cfg(not(target_arch = "wasm32"))]
 fn zone_from_tz(tz: Option<&str>) -> Option<chrono_tz::Tz> {
     let tz = tz?;
@@ -171,5 +178,22 @@ mod tests {
         // A named zone stays named, and a `TZ` that names one still wins.
         assert_eq!(pick_zone(None, || Ok("Asia/Tokyo".into())), Zone::Named(Tz::Asia__Tokyo));
         assert_eq!(pick_zone(Some("America/Chicago"), || Ok("Asia/Tokyo".into())), Zone::Named(Tz::America__Chicago));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_tz_rule_or_path_wins_over_the_zone_the_os_is_set_to() {
+        use super::{Zone, pick_zone};
+        use chrono_tz::Tz;
+        // A POSIX rule string is an explicit override: chrono's `Local` reads it, so the zone
+        // the OS is set to (Tokyo here) must not win over it.
+        assert_eq!(pick_zone(Some("EST5EDT,M3.2.0,M11.1.0"), || Ok("Asia/Tokyo".into())), Zone::Local);
+        // The same rule with the POSIX leading colon.
+        assert_eq!(pick_zone(Some(":EST5EDT,M3.2.0,M11.1.0"), || Ok("Asia/Tokyo".into())), Zone::Local);
+        // A zonefile path is an explicit override too.
+        assert_eq!(pick_zone(Some("/usr/share/zoneinfo/Asia/Tokyo"), || Ok("America/Chicago".into())), Zone::Local);
+        // Only an unset or empty `TZ` leaves the choice to the OS zone.
+        assert_eq!(pick_zone(None, || Ok("Asia/Tokyo".into())), Zone::Named(Tz::Asia__Tokyo));
+        assert_eq!(pick_zone(Some(""), || Ok("Asia/Tokyo".into())), Zone::Named(Tz::Asia__Tokyo));
     }
 }
