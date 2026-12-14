@@ -1161,17 +1161,17 @@ impl LauncherUi {
             Ok(msg) => self.toast(msg, false),
             // The paused card says it all.
             Err(e) if e == PAUSED => {}
-            Err(e) if e == CANCELLED && launcher => self.toast(tl!("Update cancelled"), false),
+            Err(e) if e == CANCELLED && launcher => self.toast(tl!("Update canceled"), false),
             // An install's own cancellations end as INSTALL_CANCELLED, so past the
             // download this is a removal called off while it waited for the installer.
             Err(e) if e == CANCELLED && matches!(last, Some(JobPhase::Waiting | JobPhase::Removing)) => {
-                self.toast(tl!("Uninstall cancelled"), false);
+                self.toast(tl!("Uninstall canceled"), false);
             }
-            Err(e) if e == CANCELLED => self.toast(tl!("Download cancelled"), false),
+            Err(e) if e == CANCELLED => self.toast(tl!("Download canceled"), false),
             Err(e) if e == INSTALL_CANCELLED && kept => {
-                self.toast(tl!("Install cancelled. The download is kept for the next try."), false);
+                self.toast(tl!("Install canceled. The download is kept for the next try."), false);
             }
-            Err(e) if e == INSTALL_CANCELLED => self.toast(tl!("Install cancelled"), false),
+            Err(e) if e == INSTALL_CANCELLED => self.toast(tl!("Install canceled"), false),
             // The Replace dialog, or the question about going back, says it all.
             Err(_) if matches!(&self.dialog, Some(Dialog::Replace { app: a, .. } | Dialog::GoBackFallback { app: a, .. }) if *a == app) => {}
             Err(e) => self.toast(e, true),
@@ -1748,7 +1748,13 @@ impl LauncherUi {
     /// The ids to show, filtered and sorted. Pinned apps stay first in the user's pin order;
     /// the active sort applies only to the rest, installed or not, in one list (Jeremy, 03/12).
     pub(crate) fn visible_ids(&self) -> Vec<&'static str> {
-        let needle = if self.search_open { String::new() } else { self.search.trim().to_lowercase() };
+        // A query scoped to another section this build offers (`fonts: …`) does not filter the
+        // app cards.
+        let needle = match crate::search_scope::split(&self.search, &crate::search_scope::available(self.flags.extensions)) {
+            _ if self.search_open => String::new(),
+            (None | Some(crate::search_scope::Scope::Apps), query) => query.to_lowercase(),
+            _ => String::new(),
+        };
         let mut list: Vec<(usize, &AppEntry)> = self
             .entries
             .iter()

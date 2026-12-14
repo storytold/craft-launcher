@@ -258,7 +258,7 @@ impl FontGrid {
         self.refresh(catalog, store);
     }
 
-    pub(crate) fn search(&mut self, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>, query: &str) -> Vec<(String, String)> {
+    pub(crate) fn search(&mut self, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>, query: &str, limit: usize) -> Vec<(String, String)> {
         self.refresh(catalog, store);
         let mut hits: Vec<_> = self
             .families
@@ -269,7 +269,7 @@ impl FontGrid {
             })
             .collect();
         hits.sort_unstable();
-        hits.truncate(3);
+        hits.truncate(limit);
         hits.into_iter().map(|(_, family, category)| (family, category)).collect()
     }
 
@@ -504,7 +504,7 @@ impl FontGrid {
                         Section::Installed,
                         crate::widgets::Cell { label: tl!("Installed"), count: (!pending).then_some((count, None)), tip: tl!("Installed") },
                     ),
-                    (Section::Favourites, crate::widgets::Cell { label: tl!("Favourites"), count: None, tip: tl!("Favourites") }),
+                    (Section::Favourites, crate::widgets::Cell { label: tl!("Favorites"), count: None, tip: tl!("Favorites") }),
                 ],
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
