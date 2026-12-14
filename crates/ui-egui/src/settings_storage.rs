@@ -84,13 +84,9 @@ pub enum MoveSupport {
 }
 
 impl MoveSupport {
-    /// Why the Move button is off, for its hover text.
-    fn reason(self) -> Option<&'static str> {
-        match self {
-            Self::Yes | Self::PerUser => None,
-            Self::AllUsers => Some(tl!("Installed for all users. Moving it needs the launcher's signed helper, which is not available yet.")),
-            Self::No => Some(tl!("The system's installer keeps this copy, so the launcher can't move it.")),
-        }
+    /// Whether the row gets a Move button. A copy the launcher can't move shows only its size.
+    fn movable(self) -> bool {
+        matches!(self, Self::Yes | Self::PerUser)
     }
 
     /// What Move does when it is not a plain move of files, for the hover text of the button.
@@ -329,8 +325,8 @@ impl LauncherUi {
         }
     }
 
-    /// "Space used by apps": the total, then each measured app, largest first, each with its
-    /// Move button. Move asks for a folder and hands the work to the backend ([`Command::Move`]).
+    /// "Space used by apps": the total, then each measured app, largest first. A copy the
+    /// launcher can move also gets a Move button. Move asks for a folder and hands the work to the backend ([`Command::Move`]).
     fn app_sizes(&mut self, ui: &mut Ui, storage: &Storage, host: &mut dyn Host) {
         let t = Tokens::get(ui.ctx());
         ui.label(widgets::heading(tl!("Space used by apps"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
@@ -369,24 +365,25 @@ impl LauncherUi {
                     line.label(app.name);
                     let job = self.entry(app.id).and_then(|entry| entry.job);
                     let support = storage.app_moves.iter().find(|(id, _)| id == app.id).map_or(MoveSupport::No, |(_, support)| *support);
-                    let reason = if job.is_some() { Some(tl!("Wait until this app's current job has finished.")) } else { support.reason() };
                     line.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add_space(8.0);
-                        ui.add_enabled_ui(reason.is_none(), |ui| {
-                            let name = fmt(tl!("Move {name}"), &[("name", app.name)]);
-                            let button = widgets::labelled_button(ui, tl!("Move"), &name, Kind::Secondary, 76.0);
-                            if let Some(reason) = reason {
-                                button.clone().on_disabled_hover_text(reason);
-                            } else if let Some(hint) = support.hint() {
-                                button.clone().on_hover_text(hint);
-                            }
-                            if button.clicked()
-                                && let Some(folder) = host.pick_folder(None)
-                            {
-                                moves.push(Command::Move { app: app.id.to_owned(), folder });
-                            }
-                        });
-                        ui.add_space(8.0);
+                        if support.movable() {
+                            ui.add_enabled_ui(job.is_none(), |ui| {
+                                let name = fmt(tl!("Move {name}"), &[("name", app.name)]);
+                                let button = widgets::labelled_button(ui, tl!("Move"), &name, Kind::Secondary, 76.0);
+                                if job.is_some() {
+                                    button.clone().on_disabled_hover_text(tl!("Wait until this app's current job has finished."));
+                                } else if let Some(hint) = support.hint() {
+                                    button.clone().on_hover_text(hint);
+                                }
+                                if button.clicked()
+                                    && let Some(folder) = host.pick_folder(None)
+                                {
+                                    moves.push(Command::Move { app: app.id.to_owned(), folder });
+                                }
+                            });
+                            ui.add_space(8.0);
+                        }
                         let size = if job == Some(JobPhase::Moving) { tl!("Moving…").to_owned() } else { human_bytes(*bytes) };
                         ui.label(RichText::new(size).monospace().size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted));
                     });
