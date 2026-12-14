@@ -109,6 +109,23 @@ fn plural_forms_count_matches_language() {
 }
 
 #[test]
+fn solidcraft_worker_messages_translate_without_changing_client_names() {
+    use artcraft_launcher_core::protocol::solidcraft_mcp_blocker;
+
+    for lang in Lang::all().filter(|l| l.complete_menus()) {
+        for clients in ["", "Studio (Beta).exe, {name}.exe"] {
+            let source = solidcraft_mcp_blocker(clients);
+            let translated = message(lang, &source);
+            assert_ne!(translated, source, "{}", lang.code());
+            assert!(translated.contains("SolidCraft") && translated.contains("MCP"));
+            if !clients.is_empty() {
+                assert!(translated.contains(clients), "{translated}");
+            }
+        }
+    }
+}
+
+#[test]
 fn every_msg_row_translates_its_own_text() {
     for lang in catalogs() {
         let cat = Catalog::parse(lang.source);

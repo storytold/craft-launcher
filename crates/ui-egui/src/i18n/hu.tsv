@@ -335,6 +335,8 @@ filter	Installed	Telepítve
 @msg	{name} updated to {version} (this release publishes no checksum, so only its size was checked)	{name} frissítve. Verzió: {version} (ehhez a kiadáshoz nem adtak meg ellenőrzőösszeget, ezért csak a fájl méretét ellenőriztük)
 @msg	{name} installed: {version} (this release publishes no checksum, so only its size was checked)	{name} telepítve: {version} (ehhez a kiadáshoz nem adtak meg ellenőrzőösszeget, ezért csak a fájl méretét ellenőriztük)
 @msg	{name} was removed	{name} eltávolítva
+@msg	Disconnect SolidCraft MCP in your AI clients. Save your work, quit SolidCraft and retry the update.	Válassza le a SolidCraft MCP-t az AI-kliensekben. Mentse a munkáját, lépjen ki a SolidCraft alkalmazásból, majd próbálja újra a frissítést.
+@msg	Disconnect SolidCraft MCP in your AI clients ({clients}). Save your work, quit SolidCraft and retry the update.	Válassza le a SolidCraft MCP-t az AI-kliensekben ({clients}). Mentse a munkáját, lépjen ki a SolidCraft alkalmazásból, majd próbálja újra a frissítést.
 @msg	{name} is running. Quit it, then try again.	{name} fut. Zárd be, majd próbáld újra.
 @msg	{name} was installed from the {repo} repository or the AUR ({pkg}). Update it with {cmd} or sudo pacman -Syu	{name} a(z) {repo} tárolóból vagy az AUR-ból lett telepítve ({pkg}). Frissítsd ezzel: {cmd} vagy sudo pacman -Syu
 @msg	{name} was installed from the {repo} repository or the AUR ({pkg}). Update it with your AUR helper (for example: yay -S {pkg}) or sudo pacman -Syu	{name} a(z) {repo} tárolóból vagy az AUR-ból lett telepítve ({pkg}). Frissítsd az AUR-segédeddel (például: yay -S {pkg}) vagy ezzel: sudo pacman -Syu

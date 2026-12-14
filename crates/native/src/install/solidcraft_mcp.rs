@@ -7,7 +7,7 @@ use std::path::Path;
 use sysinfo::{Process, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 /// A failed or inconclusive lookup leaves the existing running-app guard in charge.
-pub(super) fn update_message(installed: &Path) -> Option<String> {
+pub(super) fn worker_clients(installed: &Path) -> Option<Vec<String>> {
     let mut system = System::new();
     system.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
     let name = installed.file_name()?;
@@ -32,17 +32,7 @@ pub(super) fn update_message(installed: &Path) -> Option<String> {
             clients.insert(host.name().to_string_lossy().into_owned());
         }
     }
-    if !found_worker {
-        return None;
-    }
-    let mut message = String::from(
-        "A SolidCraft MCP session is running in the background. Disconnect SolidCraft in each AI client using it, or quit those clients.",
-    );
-    if !clients.is_empty() {
-        message.push_str(&format!(" The CLI was started by {}.", clients.into_iter().collect::<Vec<_>>().join(", ")));
-    }
-    message.push_str(" If SolidCraft is also open, save your work and quit it. Then retry the update.");
-    Some(message)
+    found_worker.then(|| clients.into_iter().collect())
 }
 
 fn parent<'a>(system: &'a System, child: &Process) -> Option<&'a Process> {

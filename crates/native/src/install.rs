@@ -42,9 +42,9 @@ fn running_update_blocker(app: &CraftApp, installed: &Path) -> Option<String> {
     }
     #[cfg(windows)]
     if app.id == "solidcraft"
-        && let Some(message) = solidcraft_mcp::update_message(installed)
+        && let Some(clients) = solidcraft_mcp::worker_clients(installed)
     {
-        return Some(message);
+        return Some(artcraft_launcher_core::protocol::solidcraft_mcp_blocker(&clients.join(", ")));
     }
     Some(format!("{} is running. Quit it, then try again.", app.name))
 }

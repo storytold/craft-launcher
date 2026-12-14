@@ -283,6 +283,8 @@ filter	Installed	Instalirano
 @msg	{name} updated to {version} (this release publishes no checksum, so only its size was checked)	{name} je ažuriran na {version} (ovo izdanje ne objavljuje kontrolni zbir, pa je provjerena samo veličina)
 @msg	{name} installed: {version} (this release publishes no checksum, so only its size was checked)	{name} je instaliran: {version} (ovo izdanje ne objavljuje kontrolni zbir, pa je provjerena samo veličina)
 @msg	{name} was removed	{name} je uklonjen
+@msg	Disconnect SolidCraft MCP in your AI clients. Save your work, quit SolidCraft and retry the update.	Prekinite vezu sa SolidCraft MCP u svojim AI klijentima. Sačuvajte rad, zatvorite SolidCraft i ponovo pokušajte ažuriranje.
+@msg	Disconnect SolidCraft MCP in your AI clients ({clients}). Save your work, quit SolidCraft and retry the update.	Prekinite vezu sa SolidCraft MCP u svojim AI klijentima ({clients}). Sačuvajte rad, zatvorite SolidCraft i ponovo pokušajte ažuriranje.
 @msg	{name} is running. Quit it, then try again.	{name} je pokrenut. Zatvorite ga i pokušajte ponovo.
 @msg	{name} was installed from the {repo} repository or the AUR ({pkg}). Update it with {cmd} or sudo pacman -Syu	{name} je instaliran iz repozitorija {repo} ili AUR-a ({pkg}). Ažurirajte ga pomoću {cmd} ili sudo pacman -Syu
 @msg	{name} was installed from the {repo} repository or the AUR ({pkg}). Update it with your AUR helper (for example: yay -S {pkg}) or sudo pacman -Syu	{name} je instaliran iz repozitorija {repo} ili AUR-a ({pkg}). Ažurirajte ga svojim AUR pomoćnikom (na primjer: yay -S {pkg}) ili sudo pacman -Syu
