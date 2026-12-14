@@ -164,10 +164,10 @@
 	Cancel update	Zrušit aktualizaci
 	Stop waiting; the update can be started again later	Přestat čekat; aktualizaci lze spustit znovu později
 	Download again	Stáhnout znovu
-	Install cancelled	Instalace zrušena
-	Install cancelled. The download is kept for the next try.	Instalace zrušena. Stažený soubor zůstane připravený pro další pokus.
-	Update cancelled	Aktualizace zrušena
-	Uninstall cancelled	Odinstalace zrušena
+	Install canceled	Instalace zrušena
+	Install canceled. The download is kept for the next try.	Instalace zrušena. Stažený soubor zůstane připravený pro další pokus.
+	Update canceled	Aktualizace zrušena
+	Uninstall canceled	Odinstalace zrušena
 	Retry install	Zkusit instalaci znovu
 	Retry update	Zkusit aktualizaci znovu
 	Retry update to {version}	Zkusit aktualizaci na {version} znovu
@@ -227,7 +227,7 @@ month	Dec	12.
 	Join the ArtCraft community on Discord	Připojit se ke komunitě ArtCraft na Discordu
 	ArtCraft on {name}	ArtCraft na {name}
 	Couldn't open {name}: {e}	{name} nelze otevřít: {e}
-	Download cancelled	Stahování zrušeno
+	Download canceled	Stahování zrušeno
 	Available to install	K dispozici k instalaci
 	Available	K dispozici
 	Installed · up to date	Nainstalováno · aktuální
@@ -608,7 +608,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio pro vinyl, šablony a la
 	Discover	Objevovat
 	View	Zobrazení
 	All fonts	Všechna písma
-	Favourites	Oblíbené
+	Favorites	Oblíbené
 	Filters	Filtry
 	Search fonts	Hledat písma
 	Preview	Náhled
@@ -619,6 +619,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio pro vinyl, šablony a la
 	Publisher	Vydavatel
 	Actions	Akce
 	Search apps, fonts, extensions	Hledat aplikace, písma a rozšíření
+	Loading…	Načítání…
+	Results: {count}	Výsledky: {count}
 	About this app	O této aplikaci
 	Installation	Instalace
 	Top rated	Nejlépe hodnocené
@@ -642,7 +644,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio pro vinyl, šablony a la
 	{count} downloads · {size}	Počet stažení: {count} · {size}
 	All categories	Všechny kategorie
 	Close matches for “{query}”	Podobné výsledky pro „{query}“
-	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Pohyb   Enter Otevřít   Esc Zavřít
 	Works with	Works with
 	Mode	Mode
 	Themes and presets	Themes and presets

@@ -148,10 +148,10 @@
 	Cancel update	Otkaži ažuriranje
 	Stop waiting; the update can be started again later	Prestani čekati; ažuriranje se može ponovo pokrenuti kasnije
 	Download again	Preuzmi ponovo
-	Install cancelled	Instalacija otkazana
-	Install cancelled. The download is kept for the next try.	Instalacija otkazana. Preuzimanje je sačuvano za sljedeći pokušaj.
-	Update cancelled	Ažuriranje otkazano
-	Uninstall cancelled	Deinstalacija otkazana
+	Install canceled	Instalacija otkazana
+	Install canceled. The download is kept for the next try.	Instalacija otkazana. Preuzimanje je sačuvano za sljedeći pokušaj.
+	Update canceled	Ažuriranje otkazano
+	Uninstall canceled	Deinstalacija otkazana
 	Retry install	Ponovi instalaciju
 	Retry update	Ponovo pokušaj ažuriranje
 	Retry update to {version}	Ponovi ažuriranje na {version}
@@ -204,7 +204,7 @@ month	Dec	dec
 	Join the ArtCraft community on Discord	Pridružite se ArtCraft zajednici na Discordu
 	ArtCraft on {name}	ArtCraft na {name}
 	Couldn't open {name}: {e}	Nije moguće otvoriti {name}: {e}
-	Download cancelled	Preuzimanje otkazano
+	Download canceled	Preuzimanje otkazano
 	Available to install	Dostupno za instalaciju
 	Available	Dostupno
 	Installed · up to date	Instalirano · ažurno
@@ -614,7 +614,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio za vinil, šablone i las
 	Discover	Istraži
 	View	Prikaz
 	All fonts	Svi fontovi
-	Favourites	Omiljeni
+	Favorites	Omiljeni
 	Filters	Filteri
 	Search fonts	Pretraži fontove
 	Preview	Pregled
@@ -625,6 +625,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio za vinil, šablone i las
 	Publisher	Izdavač
 	Actions	Radnje
 	Search apps, fonts, extensions	Pretraži aplikacije, fontove i proširenja
+	Loading…	Učitavanje…
+	Results: {count}	Rezultati: {count}
 	About this app	O ovoj aplikaciji
 	Installation	Instalacija
 	Top rated	Najbolje ocijenjeno
@@ -648,7 +650,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio za vinil, šablone i las
 	{count} downloads · {size}	{count} preuzimanja · {size}
 	All categories	Sve kategorije
 	Close matches for “{query}”	Slični rezultati za „{query}“
-	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Kretanje   Enter Otvori   Esc Zatvori
 	Works with	Works with
 	Mode	Mode
 	Themes and presets	Themes and presets

@@ -176,10 +176,10 @@
 	Cancel update	Annuler la mise à jour
 	Stop waiting; the update can be started again later	Ne plus attendre ; la mise à jour pourra être relancée plus tard
 	Download again	Télécharger à nouveau
-	Install cancelled	Installation annulée
-	Install cancelled. The download is kept for the next try.	Installation annulée. Le téléchargement est conservé pour la prochaine tentative.
-	Update cancelled	Mise à jour annulée
-	Uninstall cancelled	Désinstallation annulée
+	Install canceled	Installation annulée
+	Install canceled. The download is kept for the next try.	Installation annulée. Le téléchargement est conservé pour la prochaine tentative.
+	Update canceled	Mise à jour annulée
+	Uninstall canceled	Désinstallation annulée
 	Retry install	Réessayer l'installation
 	Retry update	Réessayer la mise à jour
 	Retry update to {version}	Réessayer la mise à jour vers {version}
@@ -245,7 +245,7 @@ month	Dec	déc.
 	Join the ArtCraft community on Discord	Rejoindre la communauté ArtCraft sur Discord
 	ArtCraft on {name}	ArtCraft sur {name}
 	Couldn't open {name}: {e}	Impossible d'ouvrir {name} : {e}
-	Download cancelled	Téléchargement annulé
+	Download canceled	Téléchargement annulé
 	Available to install	Disponible à l'installation
 	Available	Disponible
 	Installed · up to date	Installé · à jour
@@ -638,7 +638,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio de vinyle, pochoirs et d
 	Discover	Découvrir
 	View	Affichage
 	All fonts	Toutes les polices
-	Favourites	Favoris
+	Favorites	Favoris
 	Filters	Filtres
 	Search fonts	Rechercher des polices
 	Preview	Aperçu
@@ -649,6 +649,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio de vinyle, pochoirs et d
 	Publisher	Éditeur
 	Actions	Actions
 	Search apps, fonts, extensions	Rechercher des applications, polices et extensions
+	Loading…	Chargement…
+	Results: {count}	Résultats : {count}
 	About this app	À propos de cette application
 	Installation	Installation
 	Top rated	Les mieux notées
@@ -672,7 +674,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio de vinyle, pochoirs et d
 	{count} downloads · {size}	{count} téléchargements · {size}
 	All categories	Toutes les catégories
 	Close matches for “{query}”	Résultats proches de « {query} »
-	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Parcourir   Entrée Ouvrir   Échap Fermer
 	Works with	Works with
 	Mode	Mode
 	Themes and presets	Themes and presets
