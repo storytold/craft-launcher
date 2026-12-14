@@ -278,6 +278,18 @@ fn czech_plural_rule_works() {
 }
 
 #[test]
+fn slovak_locale_and_app_counts() {
+    let sk = Lang::from_code("sk").expect("registered Slovak");
+    assert_eq!(sk.name(), "Slovenčina");
+    for tag in ["sk-SK", "sk_SK.UTF-8"] {
+        assert_eq!(lang_from_tag(tag), Some(sk));
+    }
+    for (n, expected) in [(1, "1 aplikácia"), (2, "2 aplikácie"), (5, "5 aplikácií"), (21, "21 aplikácií")] {
+        assert_eq!(trn(sk, n, "{n} app", "{n} apps"), expected);
+    }
+}
+
+#[test]
 fn polish_plural_rule_works() {
     // Polish says "one" only for 1 itself: 21, 31 and 101 take "many", unlike Russian.
     assert_eq!(plural_polish(1), 0);
