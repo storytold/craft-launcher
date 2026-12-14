@@ -124,9 +124,9 @@ fn pins(t: &Tokens) -> Pins {
     let on_bg = |color| over(t.bg, color);
     [
         (ColorToken::SurfaceBackground, on_bg(t.bg)),
-        (ColorToken::SurfacePanel, on_bg(t.bg)),
-        (ColorToken::SurfaceChrome, on_bg(t.bg)),
-        (ColorToken::SurfaceRaised, on_bg(t.bg)),
+        (ColorToken::SurfacePanel, on_bg(t.surface)),
+        (ColorToken::SurfaceChrome, on_bg(t.top_bar)),
+        (ColorToken::SurfaceRaised, on_bg(t.control)),
         (ColorToken::SurfaceSunken, on_bg(t.sunken)),
         (ColorToken::TextNormal, on_bg(t.ink)),
         (ColorToken::TextMuted, on_bg(t.muted)),

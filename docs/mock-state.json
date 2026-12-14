@@ -1,0 +1,77 @@
+{
+  "meta": {
+    "purpose": "Design System v1.0 visual regression fixture"
+  },
+  "launcher": {
+    "version": "0.6.0",
+    "platform": "Windows 11",
+    "uiEngine": "egui 0.37",
+    "configFile": "settings.toml",
+    "mcpBridgeAddress": "127.0.0.1:47530"
+  },
+  "apps": [
+    { "id": "effectcraft",    "name": "EffectCraft",    "tagline": "Motion graphics and visual effects", "origin": "ArtCraft",  "publisher": "ArtCraft",      "installed": true,  "installedVersion": "0.5.0",  "availableVersion": "0.6.0", "pinnedVersion": null, "downloadsLabel": null,    "sizeMb": 268, "channel": "Beta",   "transfer": { "kind": "Ready", "pinned": false } },
+    { "id": "lightcraft",     "name": "LightCraft",     "tagline": "Photo library and raw development",  "origin": "ArtCraft",  "publisher": "ArtCraft",      "installed": true,  "installedVersion": "0.4.0",  "availableVersion": null,    "pinnedVersion": null, "downloadsLabel": null,    "sizeMb": 190, "channel": "Beta",   "transfer": { "kind": "Ready", "pinned": false } },
+    { "id": "photocraft",     "name": "PhotoCraft",     "tagline": "Image editing",                      "origin": "ArtCraft",  "publisher": "ArtCraft",      "installed": true,  "installedVersion": "0.4.1",  "availableVersion": "0.5.0", "pinnedVersion": null, "downloadsLabel": null,    "sizeMb": 312, "channel": "Beta",   "transfer": { "kind": "Ready", "pinned": false } },
+    { "id": "wordcraft",      "name": "WordCraft",      "tagline": "Writing and document design",        "origin": "ArtCraft",  "publisher": "ArtCraft",      "installed": true,  "installedVersion": "0.3.0",  "availableVersion": null,    "pinnedVersion": null, "downloadsLabel": null,    "sizeMb": 88,  "channel": "Stable", "transfer": { "kind": "Ready", "pinned": false } },
+    { "id": "figcraft",       "name": "FigCraft",       "tagline": "Interface design and prototyping",   "origin": "ArtCraft",  "publisher": "ArtCraft",      "installed": true,  "installedVersion": "0.18.1", "availableVersion": null,    "pinnedVersion": null, "downloadsLabel": null,    "sizeMb": 124, "channel": "Stable", "transfer": { "kind": "Ready", "pinned": false } },
+    { "id": "gridcraft",      "name": "GridCraft",      "tagline": "Spreadsheets and data",              "origin": "ArtCraft",  "publisher": "ArtCraft",      "installed": true,  "installedVersion": "0.3.0",  "availableVersion": null,    "pinnedVersion": null, "downloadsLabel": null,    "sizeMb": 76,  "channel": "Stable", "transfer": { "kind": "Ready", "pinned": false } },
+    { "id": "anicraft",       "name": "AniCraft",       "tagline": "2D vector animation",                "origin": "ArtCraft",  "publisher": "ArtCraft",      "installed": false, "installedVersion": null,     "availableVersion": "0.3.0", "pinnedVersion": null, "downloadsLabel": "17.8k", "sizeMb": 68,  "channel": "Stable", "transfer": { "kind": "Available" } },
+    { "id": "cadcraft",       "name": "CADCraft",       "tagline": "Computer-aided design and drafting", "origin": "ArtCraft",  "publisher": "ArtCraft",      "installed": false, "installedVersion": null,     "availableVersion": "0.4.0", "pinnedVersion": null, "downloadsLabel": "22.4k", "sizeMb": 148, "channel": "Stable", "transfer": { "kind": "Available" } },
+    { "id": "craft-anything", "name": "Craft Anything", "tagline": "Find out how any software works, then craft your own", "origin": "ArtCraft", "publisher": "ArtCraft", "installed": false, "installedVersion": null, "availableVersion": "0.2.0", "pinnedVersion": null, "downloadsLabel": "15.2k", "sizeMb": 92, "channel": "Beta", "transfer": { "kind": "Available" } },
+    { "id": "deckcraft",      "name": "DeckCraft",      "tagline": "Presentations and slide shows",      "origin": "ArtCraft",  "publisher": "ArtCraft",      "installed": false, "installedVersion": null,     "availableVersion": "0.4.0", "pinnedVersion": null, "downloadsLabel": "39.6k", "sizeMb": 90,  "channel": "Stable", "transfer": { "kind": "Paused", "percent": 25, "remainingLabel": "90 MB" } },
+    { "id": "designcraft",    "name": "DesignCraft",    "tagline": "Page layout and publishing",         "origin": "ArtCraft",  "publisher": "ArtCraft",      "installed": false, "installedVersion": null,     "availableVersion": "0.5.0", "pinnedVersion": null, "downloadsLabel": "32.1k", "sizeMb": 124, "channel": "Stable", "transfer": { "kind": "Available" } },
+    { "id": "filmcraft",      "name": "FilmCraft",      "tagline": "Video editing, color and sound",     "origin": "ArtCraft",  "publisher": "ArtCraft",      "installed": false, "installedVersion": null,     "availableVersion": "0.7.0", "pinnedVersion": null, "downloadsLabel": "98.2k", "sizeMb": 286, "channel": "Stable", "transfer": { "kind": "Available" } },
+    { "id": "mailcraft",      "name": "MailCraft",      "tagline": "Mail, calendar and contacts",        "origin": "Community", "publisher": "UCS Labs",      "installed": false, "installedVersion": null,     "availableVersion": "0.4.0", "pinnedVersion": null, "downloadsLabel": "21.3k", "sizeMb": 84,  "channel": "Stable", "transfer": { "kind": "Available" } },
+    { "id": "materialcraft",  "name": "MaterialCraft",  "tagline": "Procedural material design",         "origin": "ArtCraft",  "publisher": "ArtCraft",      "installed": false, "installedVersion": null,     "availableVersion": "0.3.0", "pinnedVersion": null, "downloadsLabel": "9.8k",  "sizeMb": 96,  "channel": "Stable", "transfer": { "kind": "Available" } },
+    { "id": "pdfcraft",       "name": "PdfCraft",       "tagline": "Reading, organizing and protecting PDFs", "origin": "ArtCraft", "publisher": "ArtCraft", "installed": false, "installedVersion": null, "availableVersion": "0.6.0", "pinnedVersion": null, "downloadsLabel": "45.2k", "sizeMb": 74, "channel": "Stable", "transfer": { "kind": "Available" } },
+    { "id": "solidcraft",     "name": "SolidCraft",     "tagline": "Parametric 3D CAD",                  "origin": "Community", "publisher": "Tangency Labs", "installed": false, "installedVersion": null,     "availableVersion": "0.5.0", "pinnedVersion": null, "downloadsLabel": "34.7k", "sizeMb": 132, "channel": "Stable", "transfer": { "kind": "Available" } },
+    { "id": "soundcraft",     "name": "SoundCraft",     "tagline": "Recording, editing and mixing audio","origin": "ArtCraft",  "publisher": "ArtCraft",      "installed": false, "installedVersion": null,     "availableVersion": "0.4.0", "pinnedVersion": null, "downloadsLabel": "28.7k", "sizeMb": 168, "channel": "Stable", "transfer": { "kind": "Available" } },
+    { "id": "texturecraft",   "name": "TextureCraft",   "tagline": "3D texture painting",                "origin": "ArtCraft",  "publisher": "ArtCraft",      "installed": false, "installedVersion": null,     "availableVersion": "0.3.0", "pinnedVersion": null, "downloadsLabel": "12.6k", "sizeMb": 182, "channel": "Stable", "transfer": { "kind": "Available" } },
+    { "id": "vectorcraft",    "name": "VectorCraft",    "tagline": "Vector illustration",                "origin": "ArtCraft",  "publisher": "ArtCraft",      "installed": false, "installedVersion": null,     "availableVersion": "0.8.0", "pinnedVersion": null, "downloadsLabel": "86.4k", "sizeMb": 112, "channel": "Stable", "transfer": { "kind": "Available" } }
+  ],
+  "nightlyApps": [
+    { "id": "anicraft-nightly", "name": "AniCraft", "buildHash": "e75761a", "buildDate": "29 Nov 2026", "sizeMb": 68, "installed": false, "mcpAllowed": false, "transfer": { "kind": "Available" } },
+    { "id": "photocraft-nightly", "name": "PhotoCraft", "buildHash": "e0b1d8f", "buildDate": "29 Nov 2026", "sizeMb": 312, "installed": true, "mcpAllowed": false, "transfer": { "kind": "Ready", "pinned": false } },
+    { "id": "figcraft-nightly", "name": "FigCraft", "buildHash": "1a7c79e", "buildDate": "29 Nov 2026", "sizeMb": 124, "installed": true, "mcpAllowed": false, "transfer": { "kind": "Ready", "pinned": false } }
+  ],
+  "fonts": [
+    { "family": "Inter",            "category": "Sans serif", "stylesCount": 18, "variable": true,  "source": "Google Fonts", "script": "Latin", "installed": true,  "favourite": true },
+    { "family": "Montserrat",       "category": "Sans serif", "stylesCount": 18, "variable": true,  "source": "Google Fonts", "script": "Latin", "installed": true,  "favourite": false },
+    { "family": "Merriweather",     "category": "Serif",      "stylesCount": 8,  "variable": false, "source": "Google Fonts", "script": "Latin", "installed": false, "favourite": false },
+    { "family": "JetBrains Mono",   "category": "Monospace",  "stylesCount": 8,  "variable": true,  "source": "Google Fonts", "script": "Latin", "installed": false, "favourite": false },
+    { "family": "DM Sans",          "category": "Sans serif", "stylesCount": 12, "variable": true,  "source": "Google Fonts", "script": "Latin", "installed": false, "favourite": false },
+    { "family": "Figtree",          "category": "Sans serif", "stylesCount": 14, "variable": true,  "source": "Google Fonts", "script": "Latin", "installed": false, "favourite": true },
+    { "family": "Playfair Display", "category": "Serif",      "stylesCount": 12, "variable": true,  "source": "Google Fonts", "script": "Latin", "installed": false, "favourite": false },
+    { "family": "Lato",             "category": "Sans serif", "stylesCount": 10, "variable": false, "source": "Google Fonts", "script": "Latin", "installed": true,  "favourite": false },
+    { "family": "Source Serif 4",   "category": "Serif",      "stylesCount": 16, "variable": true,  "source": "Google Fonts", "script": "Latin", "installed": false, "favourite": false },
+    { "family": "Nunito Sans",      "category": "Sans serif", "stylesCount": 14, "variable": true,  "source": "Google Fonts", "script": "Latin", "installed": false, "favourite": false },
+    { "family": "Poppins",          "category": "Sans serif", "stylesCount": 18, "variable": true,  "source": "Google Fonts", "script": "Latin", "installed": true,  "favourite": false },
+    { "family": "Liberation Mono",  "category": "Monospace",  "stylesCount": 4,  "variable": false, "source": "Google Fonts", "script": "Latin", "installed": false, "favourite": false }
+  ],
+  "extensions": [
+    { "id": "grainroom",    "name": "Grainroom",    "kind": "Plugin",  "tagline": "Analogue film grain and halation shader", "author": "Alex Chen", "official": false, "rating": 4.5, "reviewCount": 18, "downloadsLabel": "12.4k", "sizeLabel": "8.6 MB",  "version": "0.4.2", "updateVersion": null,    "worksWith": ["PhotoCraft", "LightCraft"], "sandboxed": true, "installed": true,  "featured": true },
+    { "id": "nord-night",   "name": "Nord Night",   "kind": "Theme",   "tagline": "Low-contrast arctic slate palette",       "author": "ThemeCraft", "official": true, "rating": 4.9, "reviewCount": 42, "downloadsLabel": "28.4k", "sizeLabel": "190 KB",  "version": "2.0.1", "updateVersion": null,    "worksWith": ["All Craft apps"],           "sandboxed": true, "installed": true,  "featured": false },
+    { "id": "film-grain",   "name": "Film Grain",   "kind": "Plugin",  "tagline": "35mm & 16mm photographic grain overlays", "author": "ArtCraft",   "official": true, "rating": 4.8, "reviewCount": 35, "downloadsLabel": "24.1k", "sizeLabel": "6.4 MB",  "version": "1.2.0", "updateVersion": null,    "worksWith": ["PhotoCraft", "LightCraft"], "sandboxed": true, "installed": true,  "featured": false },
+    { "id": "ink-brushes",  "name": "Ink Brushes",  "kind": "Brushes", "tagline": "Pressure-sensitive technical and sumi ink set", "author": "ArtCraft", "official": true, "rating": 4.7, "reviewCount": 29, "downloadsLabel": "19.2k", "sizeLabel": "14.8 MB", "version": "0.9.0", "updateVersion": "1.0.0", "worksWith": ["PhotoCraft", "DesignCraft"], "sandboxed": true, "installed": true, "featured": false },
+    { "id": "vectorkit",    "name": "Vectorkit",    "kind": "Plugin",  "tagline": "Boolean path helpers and grid snapping tools", "author": "Riley Studio", "official": false, "rating": 4.3, "reviewCount": 14, "downloadsLabel": "6.4k", "sizeLabel": "4.2 MB", "version": "1.1.0", "updateVersion": null, "worksWith": ["VectorCraft", "FigCraft"], "sandboxed": true, "installed": false, "featured": false },
+    { "id": "batchcraft",   "name": "Batchcraft",   "kind": "Plugin",  "tagline": "Rule-based export queues and watermark presets", "author": "Tangency Labs", "official": false, "rating": 4.4, "reviewCount": 11, "downloadsLabel": "4.8k", "sizeLabel": "3.1 MB", "version": "0.8.0", "updateVersion": null, "worksWith": ["PhotoCraft"], "sandboxed": true, "installed": false, "featured": false },
+    { "id": "paper-ink",    "name": "Paper & Ink",  "kind": "Theme",   "tagline": "Warm editorial light palette via ThemeCraft", "author": "ArtCraft", "official": true, "rating": 4.6, "reviewCount": 21, "downloadsLabel": "11.6k", "sizeLabel": "180 KB", "version": "1.0.0", "updateVersion": null, "worksWith": ["All Craft apps"], "sandboxed": true, "installed": false, "featured": false },
+    { "id": "analogue-luts","name": "Analogue LUTs","kind": "Presets", "tagline": "24 cinema print film color grading transforms", "author": "ArtCraft", "official": true, "rating": 4.8, "reviewCount": 31, "downloadsLabel": "22.1k", "sizeLabel": "18.4 MB", "version": "1.3.0", "updateVersion": null, "worksWith": ["FilmCraft", "PhotoCraft"], "sandboxed": true, "installed": false, "featured": false }
+  ],
+  "announcements": [
+    { "id": "ann-themes", "title": "A new way to personalise ArtCraft", "body": "Apply one theme across your Craft apps. Explore themes in Extensions.", "unread": true, "targetRoute": "/extensions/discover" },
+    { "id": "ann-fonts",  "title": "Find the right font",               "body": "Preview families with your own text and install the fonts you need.",    "unread": true, "targetRoute": "/fonts" }
+  ],
+  "settings": {
+    "general": { "language": "Automatic", "keepInTray": true, "openOnCurrentDesktop": true, "hideCommunityApps": false, "startWithWindows": false },
+    "updates": { "checkFrequency": "Daily", "autoInstall": true, "notifyWhenReady": true, "defaultChannel": "Stable" },
+    "appearance": { "mode": "Dark", "theme": "ArtCraft", "density": "Comfortable", "textScalePct": 100, "iconSize": "Medium", "updateAppShortcuts": true },
+    "storage": { "cacheGb": 1.2, "keepOldVersions": true, "appsDir": "C:\\Program Files\\ArtCraft", "cacheDir": "%LOCALAPPDATA%\\ArtCraft\\cache", "modelsDir": "%LOCALAPPDATA%\\ArtCraft\\models" },
+    "aiAgents": { "enabled": true, "appAccessMode": "All installed apps", "addedClients": ["Claude", "Antigravity", "Hermes"] },
+    "aiConnections": { "featureFlagEnabled": false, "defaultProvider": "ArtCraft API" },
+    "fonts": { "allowDownloads": true, "showPreviews": true, "previewServer": "Default", "craftAppsOnly": false },
+    "extensions": { "autoUpdate": true, "sandboxAlwaysOn": true, "extraPluginFolder": null },
+    "advanced": { "nightlyEnabled": false, "nightlyMcpAllowed": false, "proxy": "System" }
+  }
+}
