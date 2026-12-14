@@ -254,10 +254,22 @@ fn coming() -> std::sync::MutexGuard<'static, Vec<PathBuf>> {
 ///
 /// A move calls this on the manifest it is about to save with the switched record, so the folder
 /// is held by the record or by this list at every moment, on the disk too. A folder the person
-/// has removed since is dropped here.
+/// has removed since is dropped here; one on a disk that is not there now stays marked.
 pub fn keep(manifest: &mut Manifest, old: &Path) {
-    manifest.kept.retain(|folder| folder.is_dir() && folder != old);
+    manifest.kept.retain(|folder| !removed(folder) && folder != old);
     manifest.kept.push(old.to_path_buf());
+}
+
+/// Whether `folder` is known to be gone: it is not there, while the folder that held it is. One
+/// whose disk is unplugged, or that cannot be looked at, is not known to be gone.
+fn removed(folder: &Path) -> bool {
+    std::fs::symlink_metadata(folder).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) && folder.parent().is_some_and(Path::is_dir)
+}
+
+/// Whether `folder` and a folder [`keep`] marked that is still there overlap: one is inside the
+/// other. The person was told to remove such a folder, and what is in it would go with it.
+pub fn overlaps_kept(manifest: &Manifest, folder: &Path) -> bool {
+    manifest.kept.iter().any(|old| old.is_dir() && (within(folder, old) || within(old, folder)))
 }
 
 /// Takes back [`keep`]: the move removed the old copy. Says whether the list changed.
@@ -378,7 +390,14 @@ pub(crate) fn move_file(
     // the name may not outlast a power cut, and by then the old file is gone.
     #[cfg(unix)]
     {
-        if let Err(e) = std::fs::File::open(&dir).and_then(|folder| folder.sync_all()) {
+        // A disk that does not flush folders at all (some network and FUSE disks) says so; the
+        // file itself is on the disk, so that answer does not stop the move.
+        let unsupported = |e: &std::io::Error| {
+            use rustix::io::Errno;
+            e.kind() == std::io::ErrorKind::Unsupported
+                || Errno::from_io_error(e).is_some_and(|n| n == Errno::INVAL || n == Errno::NOTSUP || n == Errno::OPNOTSUPP)
+        };
+        if let Err(e) = std::fs::File::open(&dir).and_then(|folder| folder.sync_all()).or_else(|e| if unsupported(&e) { Ok(()) } else { Err(e) }) {
             // A new file that cannot be taken away again is in the way of the next try, so the
             // person is told where it is.
             return Err(match std::fs::remove_file(&to) {

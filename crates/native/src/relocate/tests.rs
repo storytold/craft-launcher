@@ -5,6 +5,17 @@ fn record(kind: PackageKind, path: PathBuf, files: Vec<PathBuf>) -> Record {
 }
 
 #[test]
+fn a_kept_folder_stays_marked_while_its_disk_is_away() {
+    let root = tempfile::tempdir().unwrap();
+    let away = root.path().join("unplugged disk").join("photocraft");
+    let removed = root.path().join("photocraft");
+    let mut manifest = Manifest { kept: vec![away.clone(), removed.clone()], ..Manifest::default() };
+    keep(&mut manifest, &root.path().join("filmcraft"));
+    assert!(manifest.kept.contains(&away), "a folder whose disk is away is not known to be gone");
+    assert!(!manifest.kept.contains(&removed), "one removed from a disk that is there is dropped");
+}
+
+#[test]
 fn a_folder_inside_the_downloads_folder_is_told_from_one_beside_it() {
     let root = tempfile::tempdir().unwrap();
     let downloads = root.path().join("downloads");
@@ -366,10 +377,19 @@ mod portable {
         assert_eq!(meta.modified().unwrap(), long_ago, "the date the file was last written, not the date of the move");
         assert!(meta.permissions().readonly());
         assert!(!std::fs::metadata(&moved.record.path).unwrap().permissions().readonly(), "a mark the old file did not have is not added");
-        assert_eq!(moved.left_behind, 0, "a read-only file of the old copy is removed like any other");
+
+        // Whether a read-only file is loaded can't be asked without taking its mark off, so the
+        // old copy is kept whole, and the file in it exactly as it was.
+        let old_root = f.paths.apps().join("photocraft");
+        assert!(moved.old_copy == OldCopy::InUse && moved.left_behind > 0, "the person is told the old copy stayed");
+        let kept = std::fs::metadata(&old_library).unwrap();
+        assert!(kept.permissions().readonly(), "the kept file still has its read-only mark");
+        assert_eq!(kept.modified().unwrap(), long_ago, "and was not written");
+        assert_eq!(std::fs::read(old_root.join("photocraft.exe")).unwrap(), b"program");
 
         // So the test's own folder can be cleared.
         std::fs::remove_file(&new_library).unwrap();
+        std::fs::remove_file(&old_library).unwrap();
     }
 
     /// The old copy's files, each read whole, with the names inside its top folder.

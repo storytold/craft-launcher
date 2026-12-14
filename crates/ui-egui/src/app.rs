@@ -1470,6 +1470,8 @@ impl LauncherUi {
                     if dismiss
                         || (!self.nightly.consent_open
                             && !self.popup_open_before
+                            // A job's message is drawn over Settings; Escape leaves both.
+                            && self.to_acknowledge.is_empty()
                             && !egui::Popup::is_any_open(&ctx)
                             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)))
                     {

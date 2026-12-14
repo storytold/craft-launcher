@@ -200,12 +200,22 @@ pub(crate) fn linked(meta: &std::fs::Metadata) -> bool {
 }
 
 /// Writes `bytes` to `path` via a temporary file and a rename, so a crash never leaves half a file.
+/// The file is flushed to the disk before the rename, so a power cut after it returns finds the
+/// new file whole, not an empty one: a move removes the old copy of an app only once the record
+/// naming the new one is written. On Unix the folder is flushed too, so the rename itself lasts.
 pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
     let dir = path.parent().ok_or("no parent folder")?;
     std::fs::create_dir_all(dir).map_err(|e| format!("couldn't create {} ({e})", dir.display()))?;
     let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| format!("couldn't create a temporary file in {} ({e})", dir.display()))?;
     tmp.write_all(bytes).map_err(|e| format!("couldn't write {} ({e})", tmp.path().display()))?;
+    tmp.as_file().sync_all().map_err(|e| format!("couldn't write {} ({e})", tmp.path().display()))?;
     tmp.persist(path).map_err(|e| format!("couldn't replace {} ({e})", path.display()))?;
+    // The file is already whole; a folder that cannot be flushed (some network and FUSE disks
+    // refuse it) costs only the rename's durability, so it is not an error.
+    #[cfg(unix)]
+    if let Err(e) = std::fs::File::open(dir).and_then(|folder| folder.sync_all()) {
+        log::debug!("couldn't flush {} ({e})", dir.display());
+    }
     Ok(())
 }
 

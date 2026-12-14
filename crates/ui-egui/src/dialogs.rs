@@ -32,6 +32,7 @@ impl LauncherUi {
                 self.act_command(Command::McpState);
                 self.mcp_requested = true;
             }
+            self.job_message_popup(ctx);
             return;
         }
         let t = Tokens::get(ctx);
@@ -81,12 +82,7 @@ impl LauncherUi {
     /// The first message a job left to be acknowledged, as a popup. With none, the first current
     /// feed alert the user hasn't acknowledged.
     fn alert_popup(&mut self, ctx: &egui::Context) {
-        if let Some((app, message)) = self.to_acknowledge.first().cloned() {
-            let title = self.entry(&app).map_or(app.as_str(), |e| e.app.name);
-            // The text is part of the id: two messages about one app are two popups.
-            if Self::acknowledged(ctx, egui::Id::unique("job_message").with(&message), title, &crate::i18n::msg(&message), None) {
-                self.to_acknowledge.remove(0);
-            }
+        if self.job_message_popup(ctx) {
             return;
         }
         let now = self.backend.now();
@@ -94,6 +90,19 @@ impl LauncherUi {
         if Self::acknowledged(ctx, egui::Id::unique("feed_alert").with(&alert.id), &alert.title, &alert.body, alert.link.as_deref()) {
             self.settings.dismissed_notices.insert(alert.id);
         }
+    }
+
+    /// The first message a job left to be acknowledged, as a popup, and whether there was one.
+    /// It shows over Settings too: a move starts there, and its message must not wait until
+    /// Settings closes (Settings leaves Escape alone while one waits).
+    fn job_message_popup(&mut self, ctx: &egui::Context) -> bool {
+        let Some((app, message)) = self.to_acknowledge.first().cloned() else { return false };
+        let title = self.entry(&app).map_or(app.as_str(), |e| e.app.name);
+        // The text is part of the id: two messages about one app are two popups.
+        if Self::acknowledged(ctx, egui::Id::unique("job_message").with(&message), title, &crate::i18n::msg(&message), None) {
+            self.to_acknowledge.remove(0);
+        }
+        true
     }
 
     /// A popup with a title, a text and OK, and whether OK was pressed. Only OK acknowledges it:

@@ -3718,6 +3718,83 @@ fn a_message_to_acknowledge_stays_until_ok() {
     assert!(h.query_by_label(kept).is_none());
 }
 
+/// A backend whose events in `later` arrive at the next poll after the test puts them there.
+struct Later {
+    inner: Fake,
+    later: Rc<RefCell<Vec<Event>>>,
+}
+impl Backend for Later {
+    fn send(&mut self, command: Command) {
+        self.inner.send(command);
+    }
+    fn poll(&mut self) -> Vec<Event> {
+        let mut out = self.inner.poll();
+        out.append(&mut self.later.borrow_mut());
+        out
+    }
+    fn capabilities(&self) -> Capabilities {
+        self.inner.capabilities()
+    }
+    fn platform(&self) -> Option<Platform> {
+        self.inner.platform()
+    }
+    fn now(&self) -> i64 {
+        self.inner.now()
+    }
+}
+
+#[test]
+/// Settings > Storage is where a move starts, so a message that waits to be acknowledged shows
+/// over Settings, and Escape closes neither of them.
+fn a_message_to_acknowledge_shows_over_settings() {
+    let kept = "PhotoCraft was moved to D:\\Apps. The old copy was left there whole.";
+    let later = Rc::new(RefCell::new(Vec::new()));
+    let mut backend = Some(Later {
+        inner: Fake {
+            events: events(),
+            sent: Rc::new(RefCell::new(Vec::new())),
+            manage: true,
+            pictures: Rc::default(),
+            asked: Vec::new(),
+            downloads: Default::default(),
+            clock: Rc::new(Cell::new(NOW)),
+        },
+        later: later.clone(),
+    });
+    let mut h = test_harness_builder(egui::Theme::Dark).with_size(egui::vec2(1180.0, 1200.0)).build_ui_state(
+        move |ui, state: &mut Option<LauncherUi>| {
+            if state.is_none()
+                && let Some(b) = backend.take()
+            {
+                *state = Some(LauncherUi::new(ui.ctx(), Box::new(b), Settings { notify: false, ..Settings::default() }));
+            }
+            if let Some(l) = state.as_mut() {
+                l.logic(&ui.ctx().clone(), &mut NoHost);
+                l.ui(ui, &mut NoHost);
+            }
+        },
+        None,
+    );
+    h.run_steps(6);
+    open_settings_category(&mut h, "Storage");
+    let in_settings = |h: &Harness<'_, Option<LauncherUi>>| {
+        h.get_all_by_role_and_label(egui::accesskit::Role::Button, "Storage").any(|node| node.rect().top() > 62.0)
+    };
+    assert!(in_settings(&h));
+    later.borrow_mut().push(Event::Acknowledge { app: "photocraft".into(), message: kept.into() });
+    later.borrow_mut().push(Event::JobFinished { app: "photocraft".into(), result: Ok(kept.into()) });
+    h.run_steps(6);
+    assert_eq!(h.query_all_by_label(kept).count(), 1, "the popup shows over Settings, and no toast repeats it");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert_eq!(h.query_all_by_label(kept).count(), 1, "Escape does not acknowledge it");
+    assert!(in_settings(&h), "and does not close Settings beneath it");
+    h.get_by_label("OK").click();
+    h.run_steps(4);
+    assert!(h.query_by_label(kept).is_none());
+    assert!(in_settings(&h), "OK closes only the popup");
+}
+
 #[test]
 /// A feed alert is acknowledged only by OK (persisted). An announcement waits in the header's bell,
 /// counted as unread until the bell is opened, and stays listed until its own Dismiss is clicked.
