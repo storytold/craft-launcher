@@ -663,7 +663,15 @@ impl LauncherUi {
         let percent = self.settings.text_scale_pct.unwrap_or(100).clamp(90, 125);
         ctx.data_mut(|data| data.insert_temp(egui::Id::unique("launcher-text-size"), percent));
         theme::set_palette(ctx, self.settings.palette);
-        theme::install_fonts(ctx, self.cjk_font);
+        self.install_fonts(ctx, self.cjk_font);
+    }
+
+    /// Installs the font stack and lets the Fonts page register its preview faces again, as a new
+    /// stack replaces every family it added.
+    fn install_fonts(&mut self, ctx: &egui::Context, cjk: Option<crate::i18n::Lang>) {
+        theme::install_fonts(ctx, cjk);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.fonts.fonts_replaced();
     }
 
     pub(crate) fn zoom(&self, ctx: &egui::Context) -> f32 {
@@ -1355,7 +1363,7 @@ impl LauncherUi {
         // that face now, and draw nothing until the context has switched to it.
         let lang = effective_lang(&self.settings.language);
         if lang.needs_cjk_font() && self.cjk_font != Some(lang) {
-            theme::install_fonts(&ctx, Some(lang));
+            self.install_fonts(&ctx, Some(lang));
             self.cjk_font = Some(lang);
             self.fonts_ready = false;
         }
@@ -1363,7 +1371,7 @@ impl LauncherUi {
         // context has switched to them.
         if theme::palette(&ctx) != self.settings.palette {
             theme::set_palette(&ctx, self.settings.palette);
-            theme::install_fonts(&ctx, self.cjk_font);
+            self.install_fonts(&ctx, self.cjk_font);
             self.fonts_ready = false;
         }
         if !self.fonts_ready {
@@ -2348,6 +2356,19 @@ mod tests {
         assert!(!launcher.extensions.has_context_state_for_test(), "extension textures and stage timer must reset for the new context");
         #[cfg(not(target_arch = "wasm32"))]
         assert!(!launcher.fonts.has_context_state_for_test(), "font previews, watch, and clock must reset for the new context");
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    /// A new Theme installs a new font stack, which drops the Fonts page's preview faces: the page
+    /// must register them again rather than draw its specimens in the interface face.
+    fn a_theme_change_lets_font_previews_register_again() {
+        let (mut launcher, _sent, ctx) = launcher();
+        launcher.fonts.seed_context_state_for_test(&ctx);
+        assert!(launcher.fonts.has_preview_registrations_for_test());
+        launcher.settings.palette = theme::Palette::Legacy;
+        frame(&mut launcher, &ctx, 0.0);
+        assert!(!launcher.fonts.has_preview_registrations_for_test(), "previews stay marked as registered after the font stack changed");
     }
 
     /// A UI driven through the real toolbar → Settings → language picker path, with the test-only

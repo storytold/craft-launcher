@@ -305,7 +305,8 @@ fn visuals(t: &Tokens) -> Visuals {
     v.popup_shadow = shadow(t);
     v.override_text_color = Some(t.ink);
     v.hyperlink_color = t.accent_ink;
-    v.selection.bg_fill = t.accent;
+    // Selected text is white: the consent blue is the accent deep enough to carry it at AA.
+    v.selection.bg_fill = t.consent_action;
     v.selection.stroke = Stroke::new(1.0, Color32::WHITE);
     v.warn_fg_color = t.warn;
     v.error_fg_color = t.bad;
@@ -454,6 +455,34 @@ mod tests {
                     }
                 })
                 .drop_without_applying_deltas();
+        }
+    }
+
+    /// Selected text draws white on the selection fill.
+    #[test]
+    fn selected_text_reads_at_aa_contrast() {
+        for choice in [ThemeChoice::Dark, ThemeChoice::Light] {
+            for palette in Palette::ALL {
+                let ctx = egui::Context::default();
+                apply_palette(&ctx, choice, palette);
+                let ratio = contrast(
+                    Color32::WHITE,
+                    ctx.style_of(if choice == ThemeChoice::Dark { egui::Theme::Dark } else { egui::Theme::Light }).visuals.selection.bg_fill,
+                );
+                assert!(ratio >= 4.5, "{palette:?} {choice:?}: selected text is {ratio:.2}:1");
+            }
+        }
+    }
+
+    /// Legacy's faint text (version labels, the footer) reads at WCAG AA on the page and in wells.
+    #[test]
+    fn legacy_faint_text_reads_at_aa_contrast() {
+        for dark in [true, false] {
+            let t = Tokens::of(Palette::Legacy, dark);
+            for (name, surface) in [("bg", t.bg), ("surface", t.surface), ("sunken", t.sunken)] {
+                let ratio = contrast(t.faint, surface);
+                assert!(ratio >= 4.5, "faint on {name} is {ratio:.2}:1 (dark: {dark})");
+            }
         }
     }
 

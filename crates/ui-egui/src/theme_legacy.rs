@@ -32,7 +32,9 @@ pub(crate) const fn tokens(dark: bool) -> Tokens {
     let (page, well, ink) = if dark { (0x12_1316, 0x06_0607, 0xf2_f1ee) } else { (0xf2_f1ee, 0xe9_e8e4, 0x10_1014) };
     let (bg, sunken) = (hex(page), hex(well));
     let muted = over(ink, if dark { 153 } else { 158 }, page);
-    let faint = over(ink, if dark { 97 } else { 107 }, page);
+    // Faint text (version labels, the footer) is denser than the old site's ink so it reads at
+    // WCAG AA (4.5:1) on the page and in wells.
+    let faint = over(ink, if dark { 122 } else { 155 }, page);
     let line = over(ink, if dark { 38 } else { 41 }, page);
     let line_strong = over(ink, 102, page);
     let accent = hex(0x2d_81ff);
