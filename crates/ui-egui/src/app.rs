@@ -333,7 +333,7 @@ pub struct LauncherUi {
     /// The details pictures the backend has sent (or been asked for), by app and picture key.
     pub(crate) pictures: std::collections::HashMap<(String, String), crate::details::Picture>,
     started: bool,
-    applied_theme: Option<theme::ThemeChoice>,
+    applied_theme: Option<(theme::ThemeChoice, theme::Palette)>,
     /// The OS asks for fewer animations: what the host last said, and the context's time to ask
     /// it again at.
     pub(crate) reduce_motion: bool,
@@ -444,6 +444,8 @@ impl LauncherUi {
         let lang = effective_lang(&settings.language);
         let cjk_font = lang.needs_cjk_font().then_some(lang);
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("launcher-text-size"), settings.text_scale_pct.unwrap_or(100).clamp(90, 125)));
+        // The palette picks the faces, so it is stored before they are installed.
+        theme::set_palette(ctx, settings.palette);
         theme::install_fonts(ctx, cjk_font);
         egui_extras::install_image_loaders(ctx);
         let caps = backend.capabilities();
@@ -660,6 +662,7 @@ impl LauncherUi {
     pub(crate) fn apply_text_scale(&mut self, ctx: &egui::Context) {
         let percent = self.settings.text_scale_pct.unwrap_or(100).clamp(90, 125);
         ctx.data_mut(|data| data.insert_temp(egui::Id::unique("launcher-text-size"), percent));
+        theme::set_palette(ctx, self.settings.palette);
         theme::install_fonts(ctx, self.cjk_font);
     }
 
@@ -1356,6 +1359,13 @@ impl LauncherUi {
             self.cjk_font = Some(lang);
             self.fonts_ready = false;
         }
+        // Each palette has its own faces: a new Theme installs them, and draws nothing until the
+        // context has switched to them.
+        if theme::palette(&ctx) != self.settings.palette {
+            theme::set_palette(&ctx, self.settings.palette);
+            theme::install_fonts(&ctx, self.cjk_font);
+            self.fonts_ready = false;
+        }
         if !self.fonts_ready {
             self.fonts_ready = true;
             ctx.request_repaint();
@@ -1368,9 +1378,10 @@ impl LauncherUi {
         // becomes active next pass, so drawing with it in the pass that installed it would panic.
         set_current(drawable_lang(&self.settings.language, self.cjk_font));
         self.zoom_input(&ctx);
-        if self.applied_theme != Some(self.settings.theme) {
-            theme::apply(&ctx, self.settings.theme);
-            self.applied_theme = Some(self.settings.theme);
+        let look = (self.settings.theme, self.settings.palette);
+        if self.applied_theme != Some(look) {
+            theme::apply_palette(&ctx, look.0, look.1);
+            self.applied_theme = Some(look);
         }
         crate::density::apply(ui, self.settings.compact_density);
         let now = ctx.input(|i| i.time);
