@@ -1395,15 +1395,16 @@ impl NativeBackend {
                     let mut phase = |phase| shared.emit(Event::Progress { app: app.id.to_string(), phase });
                     match &existing {
                         Some(inst) => install::uninstall(app, inst, record.as_ref(), &paths, &stop, &mut phase).map(|()| {
-                            // The CLI unpacked from the image goes with it.
-                            #[cfg(target_os = "linux")]
-                            if launcher_appimage(Some(inst), record.as_ref()) {
-                                crate::agents::forget_appimage_cli(app);
-                            }
                             let mut m = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner);
                             let released = m.releases.remove(app.id).is_some();
                             if m.apps.remove(app.id).is_some() || released {
                                 let _ = m.save(&paths.manifest());
+                            }
+                            drop(m);
+                            // The CLI unpacked from the image goes with it, once the record is gone.
+                            #[cfg(target_os = "linux")]
+                            if launcher_appimage(Some(inst), record.as_ref()) {
+                                forget_appimage_cli_later(app, &shared);
                             }
                             format!("{} was removed", app.name)
                         }),
@@ -4149,6 +4150,24 @@ fn job_changes_appimage_mcp(
         && (launcher_appimage(before, record_before) || launcher_appimage(after, record_after))
 }
 
+/// Removes the CLI unpacked from `app`'s AppImage after its uninstall, on its own thread so the job's
+/// answer never waits. It first takes [`MCP_WORK`], which every extraction holds, so one already
+/// under way cannot put the CLI back afterwards. It keeps the CLI if the app has been installed
+/// again as an AppImage meanwhile: that install's refresh unpacks into the same folder.
+#[cfg(target_os = "linux")]
+fn forget_appimage_cli_later(app: &'static CraftApp, shared: &Arc<Shared>) {
+    let shared = shared.clone();
+    std::thread::spawn(move || {
+        let _mcp = MCP_WORK.lock().unwrap_or_else(PoisonError::into_inner);
+        let manifest = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner);
+        let reinstalled = manifest.apps.get(app.id).is_some_and(|record| record.kind == PackageKind::AppImage);
+        drop(manifest);
+        if !reinstalled {
+            crate::agents::forget_appimage_cli(app);
+        }
+    });
+}
+
 /// A copy the launcher installed from an AppImage.
 #[cfg(target_os = "linux")]
 fn launcher_appimage(installed: Option<&Installed>, record: Option<&crate::manifest::Record>) -> bool {
@@ -4160,8 +4179,12 @@ fn launcher_appimage(installed: Option<&Installed>, record: Option<&crate::manif
 /// seconds (flatpak on Linux). Commands run one at a time; the new state is sent when done.
 fn run_mcp(shared: &Shared, cmd: Command) {
     let _guard = MCP_WORK.lock().unwrap_or_else(PoisonError::into_inner);
-    // Turning agents on writes the app list, which needs every CLI unpacked.
-    let extract = crate::agents::agents_on() || matches!(cmd, Command::McpSetAgents { enabled: true });
+    // Turning agents on writes the app list, which needs every CLI unpacked; turning them off needs
+    // none, so it never waits for an image to be unpacked.
+    let extract = match &cmd {
+        Command::McpSetAgents { enabled } => *enabled,
+        _ => crate::agents::agents_on(),
+    };
     let apps = detected_apps(shared, extract);
     let result = match cmd {
         Command::McpSetAgents { enabled } => crate::agents::set_enabled(enabled, &apps),
