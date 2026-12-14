@@ -20,12 +20,14 @@ const GAP: f32 = 8.0;
 
 /// The toolbar's Filters button, which opens the panel drawn by `add_contents`. With `active`
 /// filters set, the button shows their number and takes the accent outline.
-pub(crate) fn button(ui: &mut Ui, active: usize, add_contents: impl FnOnce(&mut Ui)) {
+pub(crate) fn button(ui: &mut Ui, id_salt: &'static str, active: usize, add_contents: impl FnOnce(&mut Ui)) {
     let t = Tokens::get(ui.ctx());
     let label = if active == 0 { tl!("Filters").to_owned() } else { format!("{} · {active}", tl!("Filters")) };
     let filters = widgets::button(ui, &label, Kind::Secondary, widgets::button_width(ui, &label, 90.0));
     let frame = egui::Frame::new().fill(t.sunken).stroke(egui::Stroke::new(1.0, t.line_strong)).corner_radius(2.0);
-    widgets::filter_popover(&filters, Some((frame, GAP)), add_contents);
+    // The anchor can move when filtering removes content above the toolbar.
+    let id = ui.make_persistent_id(("filter-popover", id_salt));
+    widgets::filter_popover(&filters, id, Some((frame, GAP)), add_contents);
     if active > 0 {
         ui.painter().rect_stroke(filters.rect, 0.0, egui::Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
     }

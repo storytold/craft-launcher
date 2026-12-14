@@ -7743,6 +7743,49 @@ fn feature_flags_enable_extensions_ai_connections_and_themecraft_sync() {
 }
 
 #[test]
+fn extension_search_keeps_focus_when_featured_disappears() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(4);
+    let ctx = h.ctx.clone();
+    let launcher = h.state_mut().as_mut().expect("launcher");
+    launcher.preview_extensions(
+        serde_json::from_value(serde_json::json!({"items":[
+            {"name":"Proof","summary":"Example","path_slug":"proof","featured":true,
+                "namespace":{"handle":"example","display_name":"Example"}},
+            {"name":"Layout","summary":"Example","path_slug":"layout",
+                "namespace":{"handle":"example","display_name":"Example"}}
+        ]}))
+        .expect("catalog"),
+        vec![],
+    );
+    launcher.preview_route(&ctx, "/extensions/discover").expect("discovery");
+    h.run_steps(4);
+    h.get_by_label("Hide · Featured");
+    h.get_by_label("Filters").click();
+    h.run_steps(3);
+
+    let editor = egui::accesskit::Role::TextInput;
+    h.get_by_role_and_label(editor, "Filter extensions").focus();
+    h.run_steps(2);
+    h.event(egui::Event::Text("P".into()));
+    h.run_steps(3);
+    assert!(h.query_by_label("Hide · Featured").is_none());
+    assert!(h.get_by_role_and_label(editor, "Filter extensions").is_focused());
+
+    h.event(egui::Event::Text("roof".into()));
+    h.run_steps(3);
+    h.get_by_label("Proof ×");
+    h.get_by_label("Done").click();
+    h.run_steps(3);
+    h.get_by_label("Proof");
+    assert!(h.query_by_label("Layout").is_none());
+    h.get_by_label("Clear all").click();
+    h.run_steps(3);
+    h.get_by_label("Hide · Featured");
+}
+
+#[test]
 fn extension_filter_dropdown_picks_a_host_inside_the_filters_popover() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1440.0, 900.0));

@@ -1152,9 +1152,8 @@ fn styled_menu<R>(popup: egui::Popup<'_>, ctx: &egui::Context, add_contents: imp
 /// [`filter_dropdown`]. Opening the popover closes any other open popup. A click outside the
 /// popover and its open dropdown closes both, and the
 /// popover is closed when it comes back after a pass in which its button was not drawn.
-pub(crate) fn filter_popover(button: &Response, frame: Option<(egui::Frame, f32)>, add_contents: impl FnOnce(&mut Ui)) {
+pub(crate) fn filter_popover(button: &Response, id: egui::Id, frame: Option<(egui::Frame, f32)>, add_contents: impl FnOnce(&mut Ui)) {
     let ctx = &button.ctx;
-    let id = button.id.with("filter-popover");
     let pass = ctx.cumulative_pass_nr();
     let (mut open, drawn) = ctx.data(|d| d.get_temp::<(bool, u64)>(id)).unwrap_or((false, 0));
     if drawn + 1 < pass {

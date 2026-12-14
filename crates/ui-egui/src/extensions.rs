@@ -250,7 +250,7 @@ impl Extensions {
                     }
                     let active =
                         usize::from(self.publisher.is_some()) + [&self.host, &self.category, &self.filter].iter().filter(|v| !v.is_empty()).count();
-                    crate::filter_panel::button(ui, active, |ui| self.filters(ui));
+                    crate::filter_panel::button(ui, "extensions", active, |ui| self.filters(ui));
                     let kinds: std::collections::BTreeSet<_> = self
                         .page
                         .as_ref()
