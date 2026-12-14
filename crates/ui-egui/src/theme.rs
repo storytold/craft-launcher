@@ -396,7 +396,9 @@ pub fn install_fonts(ctx: &egui::Context, cjk: Option<Lang>) {
 }
 
 /// The pass the launcher's fonts were last installed on. A new set only reaches the context on
-/// the next pass, so whoever edits the fonts on that same pass would undo it (`font_grid`).
+/// the next pass, so whoever edits the fonts on that same pass would undo it (`font_grid`, which
+/// only the desktop build has).
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn fonts_installed_on(ctx: &egui::Context) -> Option<u64> {
     ctx.data(|d| d.get_temp(fonts_installed_id()))
 }
