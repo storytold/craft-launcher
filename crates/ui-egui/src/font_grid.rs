@@ -352,7 +352,12 @@ impl FontGrid {
         let pass = ui.ctx().cumulative_pass_nr();
         let len = bytes.len();
         let Some(dropped) = self.preview_fonts.make_room(key, len, pass) else { return };
-        self.to_drop.extend(dropped);
+        if !dropped.is_empty() {
+            // The drop happens on a later pass (`drop_previews`): ask for one, so the dropped fonts
+            // do not stay in memory until something else repaints.
+            self.to_drop.extend(dropped);
+            ui.ctx().request_repaint();
+        }
         self.preview_fonts.hold(key, len, pass);
         let mut data = egui::FontData::from_owned(bytes);
         data.index = index;
@@ -369,7 +374,11 @@ impl FontGrid {
     fn drop_previews(&mut self, ctx: &egui::Context) {
         let pass = ctx.cumulative_pass_nr();
         self.preview_fonts.tick(pass);
-        if self.to_drop.is_empty() || crate::theme::fonts_installed_on(ctx) == Some(pass) {
+        if self.to_drop.is_empty() {
+            return;
+        }
+        if crate::theme::fonts_installed_on(ctx) == Some(pass) {
+            ctx.request_repaint();
             return;
         }
         let mut definitions = ctx.fonts(|fonts| fonts.definitions().clone());
@@ -378,6 +387,8 @@ impl FontGrid {
             definitions.font_data.remove(&key);
         }
         ctx.set_fonts(definitions);
+        // The new set only applies at the start of the next pass.
+        ctx.request_repaint();
     }
     fn poll_previews(&mut self, ui: &Ui, store: &Arc<dyn Installer>) {
         if self.fixture {
