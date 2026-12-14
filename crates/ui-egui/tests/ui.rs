@@ -7121,18 +7121,29 @@ fn search_results_close_when_tab_leaves_the_last_result() {
     // The bundled fonts have no "↵" for the active row's Open badge; the app draws tofu for it.
     h.ctx.set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
     h.run_steps(4);
+    // Make the final hit deterministic: the real font index can change the list while navigating.
+    h.state_mut().as_mut().expect("launcher").preview_font_library(
+        serde_json::from_value(serde_json::json!([
+            {"family":"Craft Tab Fixture","category":"Serif","stylesCount":1,"variable":false,"source":"Local","script":"Latin"}
+        ]))
+        .expect("font fixture"),
+    );
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
     h.run_steps(2);
     h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text("craft");
     h.run_steps(4);
     assert!(search_results(&h).is_some(), "the results must be open");
-    for _ in 0..40 {
+    for _ in 0..8 {
         h.key_press(egui::Key::ArrowDown);
         h.run_steps(3);
     }
     assert!(search_results(&h).is_some(), "the results must be open on the last row");
+    let last = h.get_by_role_and_label(egui::accesskit::Role::Button, "Craft Tab Fixture");
+    assert!(last.accesskit_node().is_focused(), "the last result must have focus before Tab");
+    let focused = h.ctx.memory(|m| m.focused()).expect("the last result has keyboard focus");
     h.key_press(egui::Key::Tab);
     h.run_steps(4);
+    assert_ne!(h.ctx.memory(|m| m.focused()), Some(focused), "Tab must leave the last result");
     assert!(search_results(&h).is_none(), "Tab past the last result must close the results");
 }
 
