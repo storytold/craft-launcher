@@ -6575,8 +6575,14 @@ fn header_fits_the_gear_the_bell_and_the_pre_release_switch() {
             }
             for (i, (a, ra)) in controls.iter().enumerate() {
                 for (b, rb) in &controls[i + 1..] {
-                    assert!(!ra.shrink(0.5).intersects(rb.shrink(0.5)), "{a} overlaps {b} at {width}: {ra:?} {rb:?}");
+                    // The bell and gear are a joined pair: they share their 1-point edge.
+                    assert!(!ra.shrink(1.0).intersects(rb.shrink(1.0)), "{a} overlaps {b} at {width}: {ra:?} {rb:?}");
                 }
+            }
+            let bell = controls[1].1;
+            // An inline search field stops short of the bell instead of running into it.
+            if let Some(search) = h.query_all_by_label("Search apps").map(|n| n.rect()).find(|r| r.center().y < bell.bottom()) {
+                assert!(search.right() + 8.0 <= bell.left(), "search runs into the bell at {width}: {search:?} {bell:?}");
             }
             let name = format!("header-{}-{}", if theme == egui::Theme::Dark { "dark" } else { "light" }, width as u32);
             snapshot(&mut h, &name);
@@ -8134,7 +8140,8 @@ fn compact_header_menu_keeps_all_pages_and_window_controls_reachable() {
     for (i, rect) in rects.iter().enumerate() {
         assert!(rect.left() >= 0.0 && rect.right() <= 360.5, "{} {rect:?}", controls[i]);
         for other in rects.iter().skip(i + 1) {
-            assert!(!rect.shrink(0.5).intersects(other.shrink(0.5)), "{rect:?} {other:?}");
+            // The bell and gear are a joined pair: they share their 1-point edge.
+            assert!(!rect.shrink(1.0).intersects(other.shrink(1.0)), "{rect:?} {other:?}");
         }
     }
     h.get_by_label("Browse…").click();

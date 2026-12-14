@@ -190,12 +190,20 @@ fn header_page_choices(nightly_visible: bool, extensions: bool) -> Vec<(Option<P
     choices
 }
 
-fn header_page_sizes(choices: &[(Option<Page>, widgets::Cell<'static>)], nightly_visible: bool, wide_tabs: bool) -> Vec<egui::Vec2> {
+/// How far the header is into its wide layout: 0 at 1024 points and below, 1 from 1200, linear
+/// between, so the brand column and tab widths ease in instead of jumping at one width.
+fn header_wide_ramp(width: f32) -> f32 {
+    ((width - 1024.0) / (1200.0 - 1024.0)).clamp(0.0, 1.0)
+}
+
+/// Each tab's size; `ramp` ([`header_wide_ramp`]) scales the wide layout's minimum widths, which
+/// never go below the label's own width plus padding ([`header_pages_width`]).
+fn header_page_sizes(choices: &[(Option<Page>, widgets::Cell<'static>)], nightly_visible: bool, ramp: f32) -> Vec<egui::Vec2> {
     choices
         .iter()
         .map(|(page, _)| {
-            let min_w = if wide_tabs {
-                match (page, nightly_visible) {
+            let min_w = ramp
+                * match (page, nightly_visible) {
                     (Some(Page::Apps), true) => 78.0,
                     (None, true) => 85.0,
                     (Some(Page::Fonts), true) => 76.0,
@@ -204,10 +212,7 @@ fn header_page_sizes(choices: &[(Option<Page>, widgets::Cell<'static>)], nightly
                     (Some(Page::Fonts), false) => 89.0,
                     (Some(Page::Extensions), false) => 154.0,
                     (None, false) => 85.0,
-                }
-            } else {
-                0.0
-            };
+                };
             vec2(min_w, 38.0)
         })
         .collect()
@@ -235,11 +240,12 @@ impl LauncherUi {
         let wide_desktop = width >= 1200.0;
         let nightly_visible = self.nightly_tab_visible();
         let choices = header_page_choices(nightly_visible, self.flags.extensions);
-        let tab_sizes = header_page_sizes(&choices, nightly_visible, wide_desktop);
+        let ramp = header_wide_ramp(width);
+        let tab_sizes = header_page_sizes(&choices, nightly_visible, ramp);
         let tabs_w = header_pages_width(ui, &choices, &tab_sizes);
         let logo_style = self.settings.logo;
         let logo = crate::brand::size(logo_style, false);
-        let side_pad = if bar == TitleBar::MacOs {
+        let side_pad: f32 = if bar == TitleBar::MacOs {
             8.0
         } else if width >= 1024.0 {
             40.0
@@ -254,11 +260,14 @@ impl LauncherUi {
             (width - crate::catalog_layout::CatalogLayout::new(width, self.settings.icon_size).rail) / 2.0
         };
         let utility = 40.0;
-        let win_gap = if wide_desktop { 16.0 } else { 8.0 };
-        let utility_w = if wide_desktop { 36.0 * 2.0 - widgets::JOINED_OVERLAP } else { utility * 2.0 };
+        let win_gap = 8.0 + 8.0 * ramp;
+        let utility_w = 36.0 * 2.0 - widgets::JOINED_OVERLAP;
         let right_w = right_inset + utility_w + if bar == TitleBar::Custom { widgets::window_buttons_width() + win_gap } else { 0.0 };
         let mac_w = if bar == TitleBar::MacOs { TRAFFIC_LIGHTS_W } else { 0.0 };
-        let full_brand_w = if wide_desktop { 258.0 } else { side_pad + logo.x + 16.0 };
+        // The logo's inset and the brand column grow with `ramp` to the wide layout's 40 and 258.
+        let logo_pad = side_pad + (40.0 - side_pad).max(0.0) * ramp;
+        let narrow_brand_w = side_pad + logo.x + 16.0;
+        let full_brand_w = narrow_brand_w + (258.0 - narrow_brand_w).max(0.0) * ramp;
         let compact_brand = !wide_desktop && mac_w + full_brand_w + tabs_w + 12.0 + right_w > width;
         let brand_w = if compact_brand { 48.0 } else { full_brand_w };
         if bar != TitleBar::Native {
@@ -275,11 +284,7 @@ impl LauncherUi {
             let logo_rect = if compact_brand {
                 Rect::from_center_size(cell.center(), crate::brand::size(logo_style, true))
             } else {
-                let logo_center = if wide_desktop {
-                    egui::pos2(cell.left() + 40.0 + logo.x / 2.0, cell.center().y)
-                } else {
-                    egui::pos2(cell.left() + side_pad + logo.x / 2.0, cell.center().y)
-                };
+                let logo_center = egui::pos2(cell.left() + logo_pad + logo.x / 2.0, cell.center().y);
                 Rect::from_center_size(logo_center, logo)
             };
             crate::brand::paint(ui, logo_style, compact_brand, logo_rect, &t);
@@ -313,7 +318,8 @@ impl LauncherUi {
                     }
                     let remaining = ui.available_width();
                     let gap = ((remaining - 480.0) * 0.5).max(12.0);
-                    let field_width = (remaining - gap).min(480.0);
+                    // The same gap on its right, so the field never runs up against the bell.
+                    let field_width = (remaining - 2.0 * gap).min(480.0);
                     if field_width >= MIN_HEADER_SEARCH_W {
                         ui.add_space(gap);
                         self.apps_search(ui, field_width);
@@ -1720,6 +1726,8 @@ impl LauncherUi {
                                     });
                                     if show_description {
                                         row.col(|ui| {
+                                            // Stop short of the Publisher column, so a cut line reads apart from it.
+                                            ui.set_max_width((ui.available_width() - 32.0).max(0.0));
                                             ui.add(
                                                 egui::Label::new(RichText::new(tr_ctx(current(), id, entry.app.tagline)).color(t.muted)).truncate(),
                                             );
