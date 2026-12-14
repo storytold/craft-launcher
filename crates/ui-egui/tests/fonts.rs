@@ -210,6 +210,38 @@ fn the_page_toggle_switches_between_apps_and_fonts() {
 }
 
 #[test]
+fn pointer_motion_through_font_card_padding_updates_hover_at_the_gap() {
+    let (mut h, store) = launcher("font-card-padding-hover", "en");
+    craft_font_manager::store::Installer::allow_downloads(&*store, true).unwrap();
+    fonts_page(&mut h);
+    let install = h.query_all_by_label("Install").next().expect("a visible font card").rect();
+    // Install is inset 18 points from the card's right edge. Stay clear of the button.
+    let padding = egui::pos2(install.right() + 6.0, install.center().y);
+    let gap = egui::pos2(install.right() + 21.0, install.center().y);
+    h.hover_at(padding);
+    h.run();
+    assert!(!h.ctx.pointer_move_needs_pass(egui::ViewportId::ROOT, Some(padding), padding + egui::vec2(2.0, 0.0)));
+    assert!(h.ctx.pointer_move_needs_pass(egui::ViewportId::ROOT, Some(padding), gap));
+}
+
+#[test]
+fn pointer_motion_between_blank_font_list_rows_updates_hover() {
+    let (mut h, store) = launcher("font-list-padding-hover", "en");
+    craft_font_manager::store::Installer::allow_downloads(&*store, true).unwrap();
+    fonts_page(&mut h);
+    click(&mut h, "View");
+    let install: Vec<_> = h.query_all_by_label("Install").take(2).map(|node| node.rect()).collect();
+    assert_eq!(install.len(), 2, "two visible font rows");
+    // The right inset provides empty row space beyond the status buttons.
+    let a = egui::pos2(install[0].right() + 20.0, install[0].center().y);
+    let b = egui::pos2(a.x, install[1].center().y);
+    h.hover_at(a);
+    h.run();
+    assert!(!h.ctx.pointer_move_needs_pass(egui::ViewportId::ROOT, Some(a), a + egui::vec2(2.0, 0.0)));
+    assert!(h.ctx.pointer_move_needs_pass(egui::ViewportId::ROOT, Some(a), b));
+}
+
+#[test]
 fn preview_settings_are_shared_between_grid_and_list() {
     let (mut h, _) = launcher("preview-size-switch", "en");
     h.set_size(egui::vec2(1348.0, 844.0));
