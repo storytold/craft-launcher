@@ -391,6 +391,18 @@ pub fn install_fonts(ctx: &egui::Context, cjk: Option<Lang>) {
         }
         ctx.set_fonts(definitions);
     }
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(fonts_installed_id(), pass));
+}
+
+/// The pass the launcher's fonts were last installed on. A new set only reaches the context on
+/// the next pass, so whoever edits the fonts on that same pass would undo it (`font_grid`).
+pub(crate) fn fonts_installed_on(ctx: &egui::Context) -> Option<u64> {
+    ctx.data(|d| d.get_temp(fonts_installed_id()))
+}
+
+fn fonts_installed_id() -> egui::Id {
+    egui::Id::unique("launcher-fonts-installed-pass")
 }
 
 /// The size of body text. Settings reads its scale back from this (`settings_dialog::scaled`).
