@@ -28,6 +28,14 @@ pub(crate) enum Line<'a> {
     Blank,
 }
 
+/// Classifies a single Markdown line into a `Line` variant.
+///
+/// Handles headings (`#`), bullets (`*`/`-` with optional PR link), table rows (`|…|`),
+/// quotes (`>`), fenced code blocks, rules (`---`), and plain text. Interior empty
+/// table cells are preserved so column positions stay correct: `| A | | C |` yields
+/// `["A", "", "C"]`. Separator rows (`|---|`, `|:---|---:|`) are returned as
+/// `Line::Table` with dash-only cells; they are recognized by [`is_separator`] and
+/// skipped during rendering.
 pub(crate) fn classify(line: &str) -> Line<'_> {
     let l = line.trim();
     if l.is_empty() {
@@ -261,15 +269,20 @@ fn full_changelog<'a>(line: &Line<'a>) -> Option<&'a str> {
     text.strip_prefix("**Full Changelog**: ").map(str::trim).filter(|url| artcraft_launcher_core::release::safe_web_link(url))
 }
 
+/// Draws `lines` in order, grouping every run of consecutive `Line::Table` rows so each
+/// run renders as one shared `Grid`. Each group gets its own grid ID, so separate tables
+/// do not share egui state (column widths, striping).
 fn draw_lines(ui: &mut Ui, lines: &[Line<'_>], t: &Tokens, scale: f32) {
     let mut i = 0;
+    let mut group = 0;
     while i < lines.len() {
         if matches!(lines[i], Line::Table(_)) {
             let mut end = i;
             while end < lines.len() && matches!(lines[end], Line::Table(_)) {
                 end += 1;
             }
-            draw_table(ui, &lines[i..end], t, scale);
+            draw_table(ui, &lines[i..end], t, scale, group);
+            group += 1;
             i = end;
         } else {
             draw(ui, &lines[i], t, scale);
@@ -281,12 +294,12 @@ fn draw_lines(ui: &mut Ui, lines: &[Line<'_>], t: &Tokens, scale: f32) {
 /// One table: every row in `rows` shares a single `Grid`, so `striped(true)` alternates across
 /// rows and the columns of one row line up with the ones of the next. A separator row
 /// (`|---|---|`) is not a row at all.
-fn draw_table(ui: &mut Ui, rows: &[Line<'_>], t: &Tokens, scale: f32) {
+fn draw_table(ui: &mut Ui, rows: &[Line<'_>], t: &Tokens, scale: f32, group: usize) {
     if rows.iter().all(|line| matches!(line, Line::Table(cells) if is_separator(cells))) {
         return;
     }
     ui.add_space(4.0);
-    egui::Grid::new(ui.scope_id().with("notes-table")).striped(true).spacing([8.0 * scale, 2.0 * scale]).show(ui, |ui| {
+    egui::Grid::new(ui.scope_id().with(("notes-table", group))).striped(true).spacing([8.0 * scale, 2.0 * scale]).show(ui, |ui| {
         for line in rows {
             let Line::Table(cells) = line else { continue };
             if is_separator(cells) {
@@ -519,9 +532,17 @@ mod tests {
     }
 
     #[test]
-    fn table_parsing_preserves_empty_cells() {
+    fn table_parsing_preserves_empty_cells_and_skips_alignment_separators() {
+        // Interior empty cells are kept so column positions stay correct.
         assert_eq!(classify("| A | | C |"), Line::Table(vec!["A", "", "C"]));
         assert_eq!(classify("|---|---|---|"), Line::Table(vec!["---", "---", "---"]));
         assert_eq!(classify("| a | 1 |"), Line::Table(vec!["a", "1"]));
+        // A separator row with alignment colons is still classified as a table row, and
+        // `is_separator` (the helper `draw_table` uses to skip it) recognizes the colons.
+        assert_eq!(classify("| :--- | ---: |"), Line::Table(vec![":---", "---:"]));
+        assert!(is_separator(&[":---", "---:"]));
+        assert!(is_separator(&["---", "---"]));
+        assert!(is_separator(&["", ""]));
+        assert!(!is_separator(&["A", "1"]));
     }
 }

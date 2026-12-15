@@ -128,8 +128,11 @@ pub(crate) fn show(ui: &mut Ui, line: &str, color: Color32, size: f32, t: &Token
             Kind::Link(url) if safe_web_link(url) => {
                 ui.hyperlink_to(text.color(t.accent_ink), url);
             }
-            Kind::Link(_) => {
+            Kind::Link(url) => {
+                // The link is not safe to open (safe_web_link rejected it), so it is not clickable.
+                // Show the address next to the label so it is not silently lost.
                 ui.label(text);
+                ui.label(RichText::new(format!(" ({url})")).size(size).color(t.muted));
             }
         }
     }
@@ -169,6 +172,21 @@ mod tests {
     #[test]
     fn a_bold_mark_whose_only_partner_is_inside_code_stays_as_text() {
         assert_eq!(spans("**a `b**` c"), vec![plain("**a "), Span { text: "b**", bold: false, kind: Kind::Code }, plain(" c")]);
+    }
+
+    #[test]
+    fn a_parsed_link_with_parens_or_percent_encoding_keeps_its_url() {
+        // `link` closes on the first `)`, so a URL that carries a `(` mid-address is parsed as
+        // the link up to it (the trailing `)` stays plain text). Percent-encoded bytes are
+        // kept whole. Both are parsed as links but are not clickable, because safe_web_link
+        // rejects `(` and `%`; `show` displays the address next to the label instead of
+        // silently dropping it.
+        let got = spans("[wiki](https://example.org/a(b))");
+        assert_eq!(got, vec![Span { text: "wiki", bold: false, kind: Kind::Link("https://example.org/a(b") }, plain(")")]);
+        assert!(!safe_web_link("https://example.org/a(b"));
+        let pct = spans("[café](https://example.org/caf%C3%A9)");
+        assert_eq!(pct, vec![Span { text: "café", bold: false, kind: Kind::Link("https://example.org/caf%C3%A9") }]);
+        assert!(!safe_web_link("https://example.org/caf%C3%A9"));
     }
 
     #[test]
