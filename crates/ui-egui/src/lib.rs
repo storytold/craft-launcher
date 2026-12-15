@@ -56,6 +56,7 @@ mod motion;
 mod nightly;
 mod nightly_sort;
 mod notes;
+mod notes_inline;
 mod page_parts;
 pub mod perf;
 mod search_scope;
