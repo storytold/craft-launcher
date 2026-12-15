@@ -285,11 +285,11 @@ impl FontGrid {
 
     /// Forgets the preview faces registered in the context's fonts, after the launcher installed a
     /// new font stack (Theme, Text size or a CJK face) that no longer holds them, so they register
-    /// again and their bytes count afresh. The preview pool and its clock stay.
+    /// again and their bytes count afresh. The preview pool and its clock stay, and so do the
+    /// previews it is still fetching: they register when they arrive, and are not asked for twice.
     pub(crate) fn fonts_replaced(&mut self) {
         self.registered_bytes = 0;
-        self.requested.clear();
-        self.pending_previews.clear();
+        self.requested = self.pending_previews.values().cloned().collect();
     }
 
     #[cfg(test)]
