@@ -1,6 +1,6 @@
 //! Release notes: GitHub's generated Markdown, shown readably without a Markdown engine.
-//! This file reads the notes line by line (headings, bullets, quotes, code blocks, rules);
-//! `notes_inline.rs` reads the marks inside a line (bold, code, links).
+//! This file reads the notes line by line (headings, bullets, quotes, code blocks, rules, tables)
+//! and the marks inside a line (bold, code, links).
 
 use std::borrow::Cow;
 
@@ -466,7 +466,7 @@ fn draw(ui: &mut Ui, line: &Line<'_>, t: &Tokens, scale: f32) {
             // The author's handle is noise in a list of what changed.
             let text = text.rsplit_once(" by @").map_or(*text, |(change, _)| change);
             ui.horizontal_wrapped(|ui| {
-                // The runs carry their own spaces (notes_inline.rs), so none is added between them.
+                // The runs carry their own spaces (spans), so none is added between them.
                 ui.spacing_mut().item_spacing.x = 0.0;
                 ui.label(RichText::new("•").color(t.faint));
                 ui.add_space(4.0);
