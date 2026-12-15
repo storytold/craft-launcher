@@ -175,10 +175,12 @@ fn edge(t: &crate::theme::Tokens, hover: f32, focused: bool) -> egui::Stroke {
     if focused { egui::Stroke::new(2.0, t.accent_ink) } else { egui::Stroke::new(1.0, t.hairline().color.lerp_to_gamma(t.card_hover_border, hover)) }
 }
 
-/// The surface of a catalogue card at `rect`: the square surface fill inside its [`edge`].
+/// The surface of a catalogue card at `rect`: the surface fill inside its [`edge`], with the
+/// theme's panel corners and bevel.
 pub(crate) fn surface(ui: &Ui, rect: egui::Rect, hover: f32, focused: bool) {
     let t = crate::theme::Tokens::get(ui.ctx());
-    ui.painter().rect(rect, egui::CornerRadius::ZERO, t.surface, edge(&t, hover, focused), egui::StrokeKind::Inside);
+    ui.painter().rect(rect, crate::theme_shape::corner(t.shape.panel, rect), t.surface, edge(&t, hover, focused), egui::StrokeKind::Inside);
+    crate::theme_shape::paint_bevel(ui.painter(), rect, t.shape.panel, &t);
 }
 
 /// A card as tall as its content, for a page that lays its cards out in columns: the same
@@ -192,7 +194,8 @@ pub(crate) fn framed<R>(
     let t = crate::theme::Tokens::get(ui.ctx());
     let card = crate::boxes::surface(&t).inner_margin(margin).show(ui, add_contents);
     let rect = card.response.rect;
-    ui.painter().rect_stroke(rect, egui::CornerRadius::ZERO, edge(&t, hover(ui, rect, salt), false), egui::StrokeKind::Inside);
+    ui.painter().rect_stroke(rect, crate::theme_shape::corner(t.shape.panel, rect), edge(&t, hover(ui, rect, salt), false), egui::StrokeKind::Inside);
+    crate::theme_shape::paint_bevel(ui.painter(), rect, t.shape.panel, &t);
     card
 }
 

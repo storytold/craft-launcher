@@ -10,7 +10,7 @@
 //! takes no clicks; [`square`] sets no accessible name, so every caller must give the response
 //! its `widget_info`.
 
-use egui::{CornerRadius, Rect, Response, Sense, Ui, vec2};
+use egui::{Rect, Response, Sense, Ui, vec2};
 
 use crate::theme::Tokens;
 
@@ -58,10 +58,12 @@ pub(crate) fn square(ui: &mut Ui, mark: Mark<'_>, tone: Tone, busy: bool) -> Res
     };
     let p = ui.painter();
     // Fill first, then the edge, so the hover fill never hides a hairline shared with a neighbour.
-    p.rect_filled(rect, CornerRadius::ZERO, fill);
-    p.rect_stroke(rect, CornerRadius::ZERO, t.hairline(), egui::StrokeKind::Inside);
+    let round = crate::theme_shape::corner(t.shape.control, rect);
+    p.rect_filled(rect, round, fill);
+    p.rect_stroke(rect, round, t.hairline(), egui::StrokeKind::Inside);
+    crate::theme_shape::paint_bevel(p, rect, t.shape.control, &t);
     if tone == Tone::Selected {
-        p.rect_filled(rect.with_min_y(rect.bottom() - 2.0).shrink2(vec2(1.0, 0.0)), CornerRadius::ZERO, t.accent);
+        crate::theme_shape::paint_underline(p, rect, round, t.accent);
     }
     let middle = Rect::from_center_size(rect.center(), vec2(MARK, MARK));
     if busy {

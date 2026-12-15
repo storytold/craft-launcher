@@ -8,8 +8,13 @@
 //!   With nothing chosen in the suite, the launcher shows its own ArtCraft theme.
 //! - Mode, Density and Text size stay the launcher's settings: Density resolves as the suite Size and
 //!   Text size as the suite text size.
+//! - The Theme page's editor ([`crate::theme_draft`]) previews a draft here before it is saved.
+//! - The Theme page lists the user's library themes, to rename or delete ([`library`]).
 //!
-//! Invariant: the suite folder is only read here, never written.
+//! Invariant: the suite folder is written only through [`SuiteTheme::save`], [`SuiteTheme::rename`]
+//! and [`SuiteTheme::delete`], at the user's word (Use in launcher, Use in all apps, Rename,
+//! Delete after its confirm): a new library theme, a save over a library theme the user owns, the
+//! suite's theme choice, and a library theme removed. A built-in theme is never written.
 
 use std::sync::{Arc, LazyLock};
 
@@ -17,7 +22,7 @@ use craft_theme::{
     AppDefaults, AppId, AppOverrides, ComponentSet, Contrast, Mode, ModeChoice, Size, SuiteChoice, SystemAppearance, TextSize, ThemeDef, ThemeId,
     ThemePair, format, resolve_selection,
 };
-use craft_theme_store::SuiteWatch;
+use craft_theme_store::{FileStamp, SuiteClient, SuiteWatch};
 use serde::{Deserialize, Serialize};
 
 use crate::theme::{Palette, Tokens};
@@ -35,6 +40,9 @@ pub enum ThemeSource {
     ArtCraft,
     /// The launcher's colours before the design system ([`crate::theme_legacy`]).
     Legacy,
+    /// A library theme saved from the Theme page's editor for the launcher only
+    /// (`Settings::own_theme`).
+    Mine,
     /// The suite theme chosen in ThemeCraft or any Craft app. Default, including for a source a
     /// newer launcher saved, so an unknown one does not cost the other settings.
     #[default]
@@ -51,6 +59,7 @@ impl ThemeSource {
             Self::Suite => crate::i18n::t("Match suite"),
             Self::ArtCraft => "ArtCraft",
             Self::Legacy => crate::i18n::t("Legacy"),
+            Self::Mine => crate::i18n::t("My theme"),
         }
     }
 }
@@ -161,21 +170,34 @@ fn text_size(percent: u16) -> TextSize {
 }
 
 /// The launcher's settings a look depends on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Wanted {
     pub source: ThemeSource,
+    /// The library theme [`ThemeSource::Mine`] shows.
+    pub own: Option<ThemeId>,
     pub compact: bool,
     pub text_percent: u16,
 }
 
 impl Wanted {
     pub fn of(settings: &crate::settings::Settings) -> Self {
-        Self { source: settings.theme_source, compact: settings.compact_density, text_percent: settings.text_scale_pct.unwrap_or(100) }
+        Self {
+            source: settings.theme_source,
+            own: settings.own_theme.as_deref().and_then(|id| ThemeId::parse_user(id).ok()),
+            compact: settings.compact_density,
+            text_percent: settings.text_scale_pct.unwrap_or(100),
+        }
+    }
+
+    /// The library theme the launcher shows on its own, if it does.
+    fn own_theme(&self) -> Option<&ThemeId> {
+        self.own.as_ref().filter(|_| self.source == ThemeSource::Mine)
     }
 }
 
-/// Resolves `wanted` against the suite's choice. `suite` finds the suite's themes. Pure.
-pub fn resolve(wanted: Wanted, chosen: &SuiteChoice, suite: &dyn Fn(&ThemeId) -> Option<ThemeDef>) -> Look {
+/// Resolves `wanted` against the suite's choice. A `draft` shows in place of both. `suite` finds the
+/// suite's themes. Pure.
+pub fn resolve(wanted: &Wanted, chosen: &SuiteChoice, draft: Option<&ThemeDef>, suite: &dyn Fn(&ThemeId) -> Option<ThemeDef>) -> Look {
     let defaults = AppDefaults {
         theme: ThemePair::same(own_id(Palette::ArtCraft)),
         mode: ModeChoice::System,
@@ -190,9 +212,20 @@ pub fn resolve(wanted: Wanted, chosen: &SuiteChoice, suite: &dyn Fn(&ThemeId) ->
         ThemeSource::Suite => {}
         ThemeSource::ArtCraft => selection.theme = ThemePair::same(own_id(Palette::ArtCraft)),
         ThemeSource::Legacy => selection.theme = ThemePair::same(own_id(Palette::Legacy)),
+        ThemeSource::Mine => {
+            if let Some(id) = wanted.own_theme() {
+                selection.theme = ThemePair::same(id.clone());
+            }
+        }
+    }
+    if let Some(draft) = draft {
+        selection.theme = ThemePair::same(draft.id.clone());
     }
     let app = app_id();
-    let mut lookup = |id: &ThemeId| find(id, suite);
+    let mut lookup = |id: &ThemeId| match draft {
+        Some(draft) if draft.id == *id => Some(draft.clone()),
+        _ => find(id, suite),
+    };
     let shown = [Mode::Light, Mode::Dark].map(|mode| {
         selection.mode = if mode == Mode::Dark { ModeChoice::Dark } else { ModeChoice::Light };
         resolve_selection(&selection, SystemAppearance::default(), mode, &defaults, app.as_ref(), &mut lookup)
@@ -207,29 +240,78 @@ pub fn resolve(wanted: Wanted, chosen: &SuiteChoice, suite: &dyn Fn(&ThemeId) ->
         // The launcher's own themes keep their tuned colours where the suite has no token; high
         // contrast moves pinned colours, so it derives them all.
         let tuned = own_palette(&s.theme).filter(|_| s.appearance.contrast == Contrast::Standard).map(|p| Tokens::of(p, is_dark));
-        crate::theme_map::tokens(&s.resolved.tokens.color, is_dark, tuned.as_ref(), skin)
+        crate::theme_map::tokens(&s.resolved.tokens.color, is_dark, tuned.as_ref(), skin, crate::theme_shape::Shape::of(&s.resolved.tokens.shape))
     });
     let themes = shown.map(|s| lookup(&s.theme).map(Arc::new));
     Look { dark, light, palette: skin, themes }
 }
 
-/// The suite theme as the launcher follows it: the suite folder's watch and the look last
-/// resolved from it.
+/// Where a theme saved from the editor goes: the launcher's own choice, or the suite's, which every
+/// Craft app follows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    Launcher,
+    AllApps,
+}
+
+/// A save that finished: the theme's id in the library (a new one when the library gave the
+/// copy a free id) and where it goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Saved {
+    pub id: ThemeId,
+    pub scope: Scope,
+}
+
+/// The suite theme as the launcher follows it: the suite folder's client, the look last resolved
+/// from it, and the editor's draft.
 pub struct SuiteTheme {
-    watch: SuiteWatch,
-    resolved: Option<(Wanted, u64)>,
+    client: SuiteClient,
+    /// What the look was resolved from: the settings, the suite's generation and the draft's
+    /// revision.
+    resolved: Option<(Wanted, u64, u64)>,
     look: Look,
     /// Goes up by one each time [`Self::look`] changes.
     revision: u64,
+    draft: Option<ThemeDef>,
+    draft_revision: u64,
+    /// The library theme the draft is an edit of, with its file's stamp when the edit started: what
+    /// a save replaces. `None` for a draft new to the library.
+    replaces: Option<(ThemeId, FileStamp)>,
+    /// A saved draft stays shown until the library theme it became is loaded, so the look does
+    /// not fall back in between.
+    held: Option<ThemeId>,
+    saving: Option<library::Saving>,
+    /// The last save's outcome, for the editor's notice.
+    notice: Option<Result<Saved, String>>,
+    /// A finished save the settings have not taken yet ([`Self::take_saved`]).
+    unapplied: Option<Saved>,
+    /// A rename or delete on its way to the suite folder, and the last one's outcome.
+    library: library::LibraryState,
 }
 
 impl SuiteTheme {
+    fn with_client(client: SuiteClient, look: Look) -> Self {
+        Self {
+            client,
+            resolved: None,
+            look,
+            revision: 0,
+            draft: None,
+            draft_revision: 0,
+            replaces: None,
+            held: None,
+            saving: None,
+            notice: None,
+            unapplied: None,
+            library: library::LibraryState::default(),
+        }
+    }
+
     /// An in-memory suite, as tests, mocks and the web build use: nothing chosen, so the launcher's
     /// own theme shows until [`Self::open`].
-    pub fn memory(wanted: Wanted) -> Self {
-        let watch = SuiteWatch::memory();
-        let look = resolve(wanted, &SuiteChoice::default(), &|id| craft_theme::builtins().iter().find(|t| t.id == *id).cloned());
-        Self { watch, resolved: None, look, revision: 0 }
+    pub fn memory(wanted: &Wanted) -> Self {
+        let look = resolve(wanted, &SuiteChoice::default(), None, &|id| craft_theme::builtins().iter().find(|t| t.id == *id).cloned());
+        Self::with_client(SuiteClient::memory(), look)
     }
 
     /// Follows the suite folder this machine shares with the other Craft apps
@@ -239,20 +321,35 @@ impl SuiteTheme {
     pub fn open(&mut self, wake: impl Fn() + Send + Sync + 'static) {
         use craft_theme_store::{StoreOptions, SuiteDir};
         let options = StoreOptions::new(concat!("artcraft-launcher ", env!("CARGO_PKG_VERSION")));
-        self.watch = SuiteWatch::open(&SuiteDir::resolve(false), options, wake);
+        self.client = SuiteClient::new(SuiteWatch::open(&SuiteDir::resolve(false), options, wake));
         self.resolved = None;
+        self.saving = None;
     }
 
-    /// Resolves again when the suite or `wanted` changed since the last call. Returns whether
-    /// [`Self::look`] changed.
-    pub fn refresh(&mut self, wanted: Wanted) -> bool {
-        let generation = self.watch.generation();
-        if self.resolved == Some((wanted, generation)) {
+    /// Takes the suite's news, then resolves again when the suite, `wanted` or the draft changed
+    /// since the last call. Returns whether [`Self::look`] changed.
+    pub fn refresh(&mut self, wanted: &Wanted) -> bool {
+        self.client.sync();
+        self.settle_save();
+        self.settle_library();
+        self.client.set_app_theme(wanted.own_theme().cloned().map(ThemePair::same));
+        if self.held.as_ref().is_some_and(|id| self.client.has_theme(id)) {
+            self.held = None;
+            self.draft = None;
+            self.replaces = None;
+            self.draft_revision += 1;
+        }
+        // The launcher's own library theme, just picked, keeps the current look until it loads.
+        if self.draft.is_none() && wanted.own_theme().is_some_and(|id| self.client.is_loading(id)) {
             return false;
         }
-        self.resolved = Some((wanted, generation));
-        let snapshot = self.watch.snapshot();
-        let look = resolve(wanted, &snapshot.accepted.suite, &|id| snapshot.theme(id));
+        let key = (wanted.clone(), self.client.watch().generation(), self.draft_revision);
+        if self.resolved.as_ref() == Some(&key) {
+            return false;
+        }
+        self.resolved = Some(key);
+        let client = &self.client;
+        let look = resolve(wanted, &client.shown(), self.draft.as_ref(), &|id| client.theme(id));
         // The themes too: the craft-ui pages read suite tokens the launcher has none for.
         let changed =
             look.dark != self.look.dark || look.light != self.look.light || look.palette != self.look.palette || look.themes != self.look.themes;
@@ -271,12 +368,61 @@ impl SuiteTheme {
         self.revision
     }
 
+    /// Any theme the suite knows, for a name or a preview.
+    pub fn theme(&self, id: &ThemeId) -> Option<ThemeDef> {
+        self.client.preview(id)
+    }
+
+    /// Whether `id` is a theme in the suite library, which a save may replace.
+    pub fn in_library(&self, id: &ThemeId) -> bool {
+        self.client.in_library(id)
+    }
+
+    /// The editor's draft, shown in place of the chosen theme until it is saved and loaded, or
+    /// dropped.
+    pub fn draft(&self) -> Option<&ThemeDef> {
+        self.draft.as_ref()
+    }
+
+    /// Shows `draft` in place of the chosen theme, or with `None` drops it.
+    ///
+    /// The first draft of a theme decides what a save does: a theme in the library is replaced, if
+    /// its file is still the one the draft started from; any other goes in as a new theme.
+    pub fn set_draft(&mut self, draft: Option<ThemeDef>) {
+        let same = matches!((&self.draft, &draft), (Some(old), Some(new)) if old.id == new.id);
+        if !same {
+            self.replaces = draft.as_ref().and_then(|draft| self.stamp(&draft.id).map(|stamp| (draft.id.clone(), stamp)));
+        }
+        self.draft = draft;
+        self.held = None;
+        self.notice = None;
+        self.draft_revision += 1;
+    }
+
+    /// True from [`Self::save`] until its answer arrives.
+    pub fn is_saving(&self) -> bool {
+        self.saving.is_some()
+    }
+
+    /// The last save's outcome: where the theme went, or why it was not saved.
+    pub fn notice(&self) -> Option<&Result<Saved, String>> {
+        self.notice.as_ref()
+    }
+
+    /// A finished save, once: the settings then show the theme where `scope` says.
+    pub fn take_saved(&mut self) -> Option<Saved> {
+        self.unapplied.take()
+    }
+
     /// The watch, to change the suite in tests.
     #[cfg(test)]
     pub(crate) fn watch(&self) -> &SuiteWatch {
-        &self.watch
+        self.client.watch()
     }
 }
+
+#[path = "theme_suite_library.rs"]
+pub mod library;
 
 #[cfg(test)]
 #[path = "theme_suite_tests.rs"]

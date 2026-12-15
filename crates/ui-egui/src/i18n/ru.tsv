@@ -970,3 +970,72 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студия винила, тр
 	Hide	Hide
 	Legacy	Legacy
 	Match suite	Match suite
+	{name} copy	{name} copy
+	The copy could not be given an id.	The copy could not be given an id.
+	That change would make the theme invalid: {error}	That change would make the theme invalid: {error}
+	The theme shown has no file to edit. Choose another theme above.	The theme shown has no file to edit. Choose another theme above.
+	Colors	Colors
+	Header	Header
+	Buttons	Buttons
+	Corners	Corners
+	Buttons, fields, menus and cards follow them.	Buttons, fields, menus and cards follow them.
+	Edges	Edges
+	Flat, or a fine bevel on controls and cards.	Flat, or a fine bevel on controls and cards.
+	Unsaved changes	Unsaved changes
+	Change a color, the corners or the edges to start. A theme that is not yours is copied first.	Change a color, the corners or the edges to start. A theme that is not yours is copied first.
+	Saved to your themes and shown in the launcher. Open it in ThemeCraft to edit the rest.	Saved to your themes and shown in the launcher. Open it in ThemeCraft to edit the rest.
+	Saved to your themes and shown in every Craft app.	Saved to your themes and shown in every Craft app.
+	Use in launcher	Use in launcher
+	Use in all apps	Use in all apps
+	Discard	Discard
+	Saving…	Saving…
+	Accent	Accent
+	Base	Base
+	Success	Success
+	Warning	Warning
+	Error	Error
+	Info	Info
+	Square	Square
+	Rounded	Rounded
+	Flat	Flat
+	Bevel	Bevel
+	My theme	My theme
+	There is nothing to save.	There is nothing to save.
+	A save is still on its way.	A save is still on its way.
+	The theme was not saved: {error}	The theme was not saved: {error}
+	The suite folder did not answer the save. Try again.	The suite folder did not answer the save. Try again.
+	Exact colors	Exact colors
+	Use each color exactly as picked. Off, the theme tunes them into its pages and text.	Use each color exactly as picked. Off, the theme tunes them into its pages and text.
+	Your themes	Your themes
+	Themes you save from the editor. Every Craft app lists them.	Themes you save from the editor. Every Craft app lists them.
+	None yet. Use in launcher or Use in all apps saves a theme here.	None yet. Use in launcher or Use in all apps saves a theme here.
+	Deleted from your themes in every Craft app.	Deleted from your themes in every Craft app.
+	Renamed in every Craft app.	Renamed in every Craft app.
+	New name for {name}	New name for {name}
+	Delete {name} from every Craft app? This cannot be undone.	Delete {name} from every Craft app? This cannot be undone.
+	Delete	Delete
+	Shown in every Craft app	Shown in every Craft app
+	Shown in the launcher	Shown in the launcher
+	Saved	Saved
+	Every Craft app shows this theme. Choose another in ThemeCraft first.	Every Craft app shows this theme. Choose another in ThemeCraft first.
+	Rename	Rename
+	Save or discard your theme changes below to pick another theme.	Save or discard your theme changes below to pick another theme.
+	A sample of this button style. It does nothing.	A sample of this button style. It does nothing.
+	Primary	Primary
+	Secondary	Secondary
+	Danger	Danger
+	Field	Field
+	Switch	Switch
+	A change is still on its way.	A change is still on its way.
+	A theme needs a name.	A theme needs a name.
+	That theme is no longer in your themes.	That theme is no longer in your themes.
+	The theme was not renamed: {error}	The theme was not renamed: {error}
+	The suite folder did not answer. Try again.	The suite folder did not answer. Try again.
+	Accent and Base shape the whole theme. Header, Buttons and Cards show as picked, until a new Base resets them. Success, Warning, Error and Info mark messages.	Accent and Base shape the whole theme. Header, Buttons and Cards show as picked, until a new Base resets them. Success, Warning, Error and Info mark messages.
+	How round	How round
+	From slight rounding to pills. Every button, field, menu and card follows it.	From slight rounding to pills. Every button, field, menu and card follows it.
+	{size} pt	{size} pt
+	Spacing	Spacing
+	Room between buttons, cells and sections. The launcher keeps it: themes do not carry spacing yet.	Room between buttons, cells and sections. The launcher keeps it: themes do not carry spacing yet.
+	Cards	Cards
+	The theme was not deleted: {error}	The theme was not deleted: {error}

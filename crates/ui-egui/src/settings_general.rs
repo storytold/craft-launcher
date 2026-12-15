@@ -13,15 +13,10 @@ use egui::{RichText, Ui, vec2};
 use crate::app::{Host, LauncherUi};
 use crate::i18n::fmt;
 use crate::settings::Settings;
-use crate::settings_dialog::{context_card, setting_row};
+use crate::settings_dialog::{CONTROL_W, NAME_HELP_GAP, ROW_MIN_H, ROW_PAD, TEXT_CONTROL_GAP, context_card, section_heading, setting_row};
 use crate::theme::{self, Tokens};
 use crate::toggle;
 use crate::widgets::{self, Kind};
-
-/// The shortest a row is, so a switch row and a row with a dropdown line up.
-const ROW_MIN_H: f32 = 62.0;
-/// The space kept between a row's text and its switch.
-const SWITCH_GAP: f32 = 24.0;
 
 /// Where the launcher runs from and keeps its files, as the shell reports them. Paths are already
 /// in the form to show (the shell may shorten a known root, such as `%LOCALAPPDATA%`).
@@ -83,7 +78,7 @@ pub(crate) fn card_scroll(ui: &mut Ui, id: &str, max_height: f32, rows: impl FnO
 /// The box a group of [`setting_row`]s and [`switch_row`]s sits in.
 pub(crate) fn rows_card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
     let t = Tokens::get(ui.ctx());
-    crate::boxes::surface(&t).inner_margin(egui::Margin::symmetric(ROWS_CARD_SIDE, 4)).show(ui, |ui| {
+    let card = crate::boxes::surface(&t).inner_margin(egui::Margin::symmetric(ROWS_CARD_SIDE, 4)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 0.0;
         let key = egui::Id::unique("rows-card-top");
@@ -102,6 +97,7 @@ pub(crate) fn rows_card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
             None => d.remove::<f32>(key),
         });
     });
+    crate::boxes::bevel(ui, card.response.rect);
 }
 
 /// The hairline that separates a row from its neighbour. Inside a [`rows_card`] it is drawn above
@@ -118,18 +114,18 @@ pub(crate) fn row_divider(ui: &Ui, x: egui::Rangef, top: f32, bottom: f32) {
 }
 
 /// A row that is one switch: title and helper at the left, the track at the right, and the
-/// [`row_divider`]. `helper` may be empty.
+/// [`row_divider`]. `helper` may be empty. Its text sits as a [`setting_row`]'s does.
 pub(crate) fn switch_row(ui: &mut Ui, on: &mut bool, title: &str, helper: &str) -> egui::Response {
     let t = Tokens::get(ui.ctx());
     let width = ui.available_width();
-    let text_width = (width - toggle::TRACK.x - SWITCH_GAP).max(0.0);
+    let text_width = (width - toggle::TRACK.x - TEXT_CONTROL_GAP).max(0.0);
     let title_font = egui::TextStyle::Body.resolve(ui.style());
     let title_galley = ui.painter().layout(title.to_owned(), title_font, ui.visuals().strong_text_color(), text_width);
     let helper_galley = (!helper.is_empty())
         .then(|| ui.painter().layout(helper.to_owned(), egui::FontId::proportional(crate::settings_dialog::scaled(ui, 12.0)), t.muted, text_width));
-    let text_height = title_galley.size().y + helper_galley.as_ref().map_or(0.0, |galley| 3.0 + galley.size().y);
-    let (rect, mut response) =
-        ui.allocate_exact_size(vec2(width, (text_height + 24.0).max(crate::settings_dialog::row_scaled(ui, ROW_MIN_H))), egui::Sense::click());
+    let text_height = title_galley.size().y + helper_galley.as_ref().map_or(0.0, |galley| NAME_HELP_GAP + galley.size().y);
+    let (rect, mut response) = ui
+        .allocate_exact_size(vec2(width, (text_height + 2.0 * ROW_PAD).max(crate::settings_dialog::row_scaled(ui, ROW_MIN_H))), egui::Sense::click());
     if response.clicked() {
         *on = !*on;
         response.mark_changed();
@@ -141,7 +137,7 @@ pub(crate) fn switch_row(ui: &mut Ui, on: &mut bool, title: &str, helper: &str) 
     }
     if ui.is_rect_visible(rect) {
         let top = rect.center().y - text_height / 2.0;
-        let helper_top = top + title_galley.size().y + 3.0;
+        let helper_top = top + title_galley.size().y + NAME_HELP_GAP;
         ui.painter().galley(egui::pos2(rect.left(), top), title_galley, t.ink);
         if let Some(galley) = helper_galley {
             ui.painter().galley(egui::pos2(rect.left(), helper_top), galley, t.muted);
@@ -215,10 +211,7 @@ impl LauncherUi {
             self.toast_from_ui(fmt(tl!("Couldn't change the login item: {e}"), &[("e", &e)]), true);
         }
         self.language_font_warning(ui);
-        ui.add_space(24.0);
-        let t = Tokens::get(ui.ctx());
-        ui.label(widgets::heading(tl!("Community"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
-        ui.add_space(10.0);
+        section_heading(ui, tl!("Community"), "");
         rows_card(ui, |ui| {
             setting_row(ui, tl!("Join the ArtCraft Discord"), tl!("Questions, ideas and news from the ArtCraft team"), |ui, _| {
                 if widgets::button(ui, tl!("Open Discord"), Kind::Secondary, 0.0).on_hover_text(self.discord_url).clicked() {
@@ -226,7 +219,6 @@ impl LauncherUi {
                 }
             });
         });
-        ui.add_space(14.0);
     }
 
     /// The language picker. It changes the preference immediately but keeps this pass on a language
@@ -236,7 +228,7 @@ impl LauncherUi {
         let installed = self.cjk_font;
         setting_row(ui, tl!("Language"), tl!("The launcher follows your system language unless you pick one."), |ui, label| {
             let shown = Settings::language_label(&lang_code, installed);
-            crate::settings_dialog::picker(ui, "language", shown, 172.0, label, |ui| {
+            crate::settings_dialog::picker(ui, "language", shown, CONTROL_W, label, |ui| {
                 ui.selectable_value(&mut lang_code, Settings::LANGUAGE_AUTO.to_string(), tl!("Automatic"));
                 for lang in crate::i18n::Lang::for_picker() {
                     ui.selectable_value(&mut lang_code, lang.code().to_string(), Settings::language_label(lang.code(), installed));
@@ -260,7 +252,7 @@ impl LauncherUi {
             // In English on purpose: the language asked for can't be drawn.
             let text = "No font for this language was found on this system, so the interface stays in English. \
                         Installing one (for example Noto Sans CJK or Noto Sans Georgian) and restarting fixes it.";
-            ui.add_space(8.0);
+            ui.add_space(crate::density::block_gap(ui));
             ui.add(egui::Label::new(RichText::new(text).size(crate::settings_dialog::scaled(ui, 12.0)).color(Tokens::get(ui.ctx()).warn)).wrap());
         }
     }

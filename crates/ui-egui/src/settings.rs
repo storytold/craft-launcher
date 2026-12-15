@@ -116,6 +116,9 @@ pub struct Settings {
     pub view: ViewMode,
     pub icon_size: IconSize,
     pub compact_density: bool,
+    /// The gaps between buttons, cells and blocks, in percent of the density's own
+    /// (`density::SPACING`). The launcher's own: suite themes carry no spacing yet.
+    pub spacing_pct: u16,
     /// How the ArtCraft logo is drawn in the header.
     pub logo: crate::brand::LogoStyle,
     pub text_scale_pct: Option<u16>,
@@ -128,6 +131,9 @@ pub struct Settings {
     pub theme: ThemeChoice,
     /// Where the colours come from: the suite theme (ThemeCraft), or one of the launcher's own.
     pub theme_source: crate::theme_suite::ThemeSource,
+    /// The library theme the launcher shows on its own (`ThemeSource::Mine`): one saved from the
+    /// Theme page's editor with Use in launcher. Its id in the suite library.
+    pub own_theme: Option<String>,
     /// Interface language: `auto` (follow the system) or a language code from the registry
     /// (`en`, `ru`, `zh-CN`, `de`, `fr`, `pt-BR`, `pl`).
     pub language: String,
@@ -375,6 +381,7 @@ impl Default for Settings {
             view: ViewMode::Grid,
             icon_size: IconSize::Medium,
             compact_density: false,
+            spacing_pct: 100,
             logo: crate::brand::LogoStyle::AccentA,
             text_scale_pct: None,
             update_app_shortcuts: false,
@@ -383,6 +390,7 @@ impl Default for Settings {
             sort_descending: false,
             theme: ThemeChoice::System,
             theme_source: crate::theme_suite::ThemeSource::Suite,
+            own_theme: None,
             language: "auto".to_string(),
             close_to_tray: true,
             show_on_current_desktop: true,

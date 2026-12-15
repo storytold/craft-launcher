@@ -80,15 +80,6 @@ pub(crate) struct Extensions {
 }
 
 impl Extensions {
-    pub fn browse_themes(&mut self) {
-        self.tab = Tab::Discover;
-        self.filter.clear();
-        self.publisher = None;
-        self.host.clear();
-        self.category.clear();
-        self.kind = "theme".to_owned();
-    }
-
     /// The `limit` best matches for `query` on the loaded catalogue page, as (name, summary).
     pub fn search(&self, query: &str, limit: usize) -> Vec<(String, String)> {
         let Some(Ok(page)) = &self.page else {

@@ -1,0 +1,240 @@
+//! Settings > Appearance > Theme: the user's own themes in the suite library, one row each, to
+//! rename or delete ([`crate::theme_suite::library`]). Every Craft app shares the library, so a
+//! delete asks first, in the row, and a theme every app shows cannot be deleted from here.
+//!
+//! Invariants: nothing is written before a rename's Save or a delete's second Delete. Opening a
+//! rename or a confirm moves the keyboard into it, and closing it moves the keyboard back to the
+//! button that opened it, so the keyboard never loses its place.
+
+use craft_theme::ThemeId;
+use egui::{RichText, Ui, vec2};
+
+use crate::app::LauncherUi;
+use crate::settings_dialog::{note, row_scaled, scaled, section_heading};
+use crate::settings_general::{row_divider, rows_card};
+use crate::theme::Tokens;
+use crate::theme_suite::ThemeSource;
+use crate::theme_suite::library::{LibraryDone, OwnTheme};
+use crate::widgets::{self, Kind};
+
+/// The height of one theme's row.
+const ROW_H: f32 = 56.0;
+/// The row buttons' widths.
+const BUTTON_W: f32 = 84.0;
+
+/// What one row is doing, kept between frames: renaming (with the name typed so far) or asking
+/// whether to delete.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Open {
+    Rename { id: String, name: String },
+    Delete { id: String },
+}
+
+fn open_id() -> egui::Id {
+    egui::Id::unique("theme-library-open")
+}
+
+impl LauncherUi {
+    /// Follows a finished delete: a launcher that showed the deleted theme on its own follows the
+    /// suite again.
+    pub(crate) fn apply_deleted_theme(&mut self) {
+        let Some(id) = self.suite.take_deleted() else { return };
+        if self.settings.own_theme.as_deref() == Some(id.as_str()) {
+            self.settings.own_theme = None;
+            if self.settings.theme_source == ThemeSource::Mine {
+                self.settings.theme_source = ThemeSource::Suite;
+            }
+        }
+    }
+
+    /// The heading, then a row per theme of the user's own, or a line saying where they come from.
+    pub(crate) fn settings_theme_library(&mut self, ui: &mut Ui) {
+        let t = Tokens::get(ui.ctx());
+        section_heading(ui, tl!("Your themes"), tl!("Themes you save from the editor. Every Craft app lists them."));
+        let themes = self.suite.own_themes();
+        let mut open = ui.data(|d| d.get_temp::<Open>(open_id()));
+        // A row whose theme has gone (deleted in another app) closes.
+        if open.as_ref().is_some_and(|o| !themes.iter().any(|theme| theme.id.as_str() == open_target(o))) {
+            open = None;
+        }
+        let busy = self.suite.library_busy() || self.suite.is_saving();
+        let mut action = None;
+        rows_card(ui, |ui| {
+            if themes.is_empty() {
+                ui.add_space(12.0);
+                note(ui, tl!("None yet. Use in launcher or Use in all apps saves a theme here."));
+                ui.add_space(12.0);
+            }
+            for theme in &themes {
+                if let Some(next) = self.library_row(ui, theme, &mut open, busy, &t) {
+                    action = Some(next);
+                }
+            }
+        });
+        if let Some((id, done)) = action {
+            // A refusal shows in the notice line under the rows.
+            let _shown_below = match done {
+                Done::Rename(name) => self.suite.rename(&id, &name),
+                Done::Delete => self.suite.delete(&id),
+            };
+        }
+        // Announced as it changes: the keyboard is on the row, not on this line.
+        let (text, ink) = match self.suite.library_notice() {
+            Some(Err(error)) => (error.clone(), t.bad),
+            Some(Ok(LibraryDone::Deleted(_))) => (tl!("Deleted from your themes in every Craft app.").to_owned(), t.muted),
+            Some(Ok(LibraryDone::Renamed(_))) => (tl!("Renamed in every Craft app.").to_owned(), t.muted),
+            None if busy => (tl!("Saving…").to_owned(), t.muted),
+            None => (String::new(), t.muted),
+        };
+        if !text.is_empty() {
+            ui.add_space(crate::density::block_gap(ui));
+            let notice = ui.add(egui::Label::new(RichText::new(text).size(scaled(ui, 12.0)).color(ink)).wrap());
+            ui.ctx().accesskit_node_builder(notice.id, |node| node.set_live(egui::accesskit::Live::Polite));
+        }
+        ui.data_mut(|d| match open {
+            Some(open) => {
+                d.insert_temp(open_id(), open);
+            }
+            None => d.remove::<Open>(open_id()),
+        });
+    }
+
+    /// One theme: its name and where it shows, and Rename and Delete, or the rename field or the
+    /// delete confirm when one is open. Returns what the person chose to do.
+    fn library_row(&self, ui: &mut Ui, theme: &OwnTheme, open: &mut Option<Open>, busy: bool, t: &Tokens) -> Option<(ThemeId, Done)> {
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_scaled(ui, ROW_H)), egui::Sense::hover());
+        let mut line =
+            ui.new_child(egui::UiBuilder::new().id_salt(theme.id.as_str()).max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        let id = theme.id.as_str();
+        let mut done = None;
+        match open.clone().filter(|o| open_target(o) == id) {
+            Some(Open::Rename { mut name, .. }) => {
+                let width = (rect.width() - 2.0 * BUTTON_W - 24.0).max(80.0);
+                let field = line.add(egui::TextEdit::singleline(&mut name).desired_width(width));
+                let field = field.accessible_name(crate::i18n::fmt(tl!("New name for {name}"), &[("name", &theme.name)]));
+                take_focus(&line, id, Target::Field, &field);
+                let enter = field.lost_focus() && line.input(|i| i.key_pressed(egui::Key::Enter));
+                // Escape closes the rename, not Settings behind it.
+                let mut close = line.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+                line.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    close |= widgets::button(ui, tl!("Cancel"), Kind::Secondary, BUTTON_W).clicked();
+                    let ready = !busy && !name.trim().is_empty() && name.trim() != theme.name;
+                    let save = ui.add_enabled_ui(ready, |ui| widgets::button(ui, tl!("Save"), Kind::Primary, BUTTON_W)).inner.clicked();
+                    if ready && (save || enter) {
+                        done = Some((theme.id.clone(), Done::Rename(name.trim().to_owned())));
+                        close = true;
+                    }
+                });
+                *open = if close {
+                    give_focus(&line, id, Target::Rename);
+                    None
+                } else {
+                    Some(Open::Rename { id: id.to_owned(), name })
+                };
+            }
+            Some(Open::Delete { .. }) => {
+                let ask = crate::i18n::fmt(tl!("Delete {name} from every Craft app? This cannot be undone."), &[("name", &theme.name)]);
+                let mut close = line.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+                let room = vec2((rect.width() - 2.0 * BUTTON_W - 24.0).max(80.0), rect.height());
+                line.allocate_ui(room, |ui| ui.add(egui::Label::new(RichText::new(ask).color(t.ink)).wrap()));
+                line.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let cancel = widgets::button(ui, tl!("Cancel"), Kind::Secondary, BUTTON_W);
+                    take_focus(ui, id, Target::Cancel, &cancel);
+                    close |= cancel.clicked();
+                    let label = format!("{} · {}", tl!("Delete"), theme.name);
+                    let delete = ui.add_enabled_ui(!busy, |ui| widgets::labelled_button(ui, tl!("Delete"), &label, Kind::Danger, BUTTON_W)).inner;
+                    if delete.clicked() {
+                        done = Some((theme.id.clone(), Done::Delete));
+                        close = true;
+                    }
+                });
+                if close {
+                    *open = None;
+                    give_focus(&line, id, Target::Delete);
+                }
+            }
+            None => self.library_names(&mut line, theme, open, busy, t),
+        }
+        row_divider(ui, rect.x_range(), rect.top(), rect.bottom());
+        done
+    }
+
+    /// A row at rest: the theme's name and where it shows, Rename and Delete. Delete is off for a
+    /// theme every app shows, and says why.
+    fn library_names(&self, line: &mut Ui, theme: &OwnTheme, open: &mut Option<Open>, busy: bool, t: &Tokens) {
+        let id = theme.id.as_str();
+        let everywhere = self.suite.suite_shows(&theme.id);
+        let here = self.settings.theme_source == ThemeSource::Mine && self.settings.own_theme.as_deref() == Some(id);
+        line.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.add_space(10.0);
+            // The name is the author's, not translated.
+            ui.strong(&theme.name);
+            let state = match (everywhere, here) {
+                (true, _) => tl!("Shown in every Craft app"),
+                (false, true) => tl!("Shown in the launcher"),
+                (false, false) => tl!("Saved"),
+            };
+            ui.label(RichText::new(state).size(scaled(ui, 12.0)).color(if everywhere || here { t.accent_ink } else { t.muted }));
+        });
+        line.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let label = format!("{} · {}", tl!("Delete"), theme.name);
+            let delete =
+                ui.add_enabled_ui(!busy && !everywhere, |ui| widgets::labelled_button(ui, tl!("Delete"), &label, Kind::Danger, BUTTON_W)).inner;
+            take_focus(ui, id, Target::Delete, &delete);
+            let delete = delete.on_disabled_hover_text(tl!("Every Craft app shows this theme. Choose another in ThemeCraft first."));
+            if delete.clicked() {
+                *open = Some(Open::Delete { id: id.to_owned() });
+                give_focus(ui, id, Target::Cancel);
+            }
+            let label = format!("{} · {}", tl!("Rename"), theme.name);
+            let rename = ui.add_enabled_ui(!busy, |ui| widgets::labelled_button(ui, tl!("Rename"), &label, Kind::Secondary, BUTTON_W)).inner;
+            take_focus(ui, id, Target::Rename, &rename);
+            if rename.clicked() {
+                *open = Some(Open::Rename { id: id.to_owned(), name: theme.name.clone() });
+                give_focus(ui, id, Target::Field);
+            }
+        });
+    }
+}
+
+/// Where the keyboard goes next in a row: into a rename or confirm as it opens, back to its
+/// button as it closes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Target {
+    Field,
+    Cancel,
+    Rename,
+    Delete,
+}
+
+fn focus_id() -> egui::Id {
+    egui::Id::unique("theme-library-focus")
+}
+
+/// Asks for the keyboard to move to `target` in theme `id`'s row when it is next drawn.
+fn give_focus(ui: &Ui, id: &str, target: Target) {
+    ui.data_mut(|d| d.insert_temp(focus_id(), (id.to_owned(), target)));
+}
+
+/// Gives `response` the keyboard if it is the `target` asked for in theme `id`'s row.
+fn take_focus(ui: &Ui, id: &str, target: Target, response: &egui::Response) {
+    let wanted = ui.data(|d| d.get_temp::<(String, Target)>(focus_id())).is_some_and(|(row, part)| row == id && part == target);
+    if wanted {
+        response.request_focus();
+        ui.data_mut(|d| d.remove::<(String, Target)>(focus_id()));
+    }
+}
+
+/// What a row asked for.
+enum Done {
+    Rename(String),
+    Delete,
+}
+
+/// The theme an open rename or confirm belongs to.
+fn open_target(open: &Open) -> &str {
+    match open {
+        Open::Rename { id, .. } | Open::Delete { id } => id,
+    }
+}

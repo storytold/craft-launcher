@@ -31,7 +31,12 @@ pub(crate) fn size(ctx: &Context, max: Vec2) -> Vec2 {
 
 /// The modal's frame: no inner margin, so the header can run to the edges.
 pub(crate) fn frame(t: &Tokens) -> Frame {
-    Frame::new().fill(t.bg).stroke(egui::Stroke::new(1.0, t.line_strong)).shadow(crate::theme::shadow(t)).inner_margin(0)
+    Frame::new()
+        .fill(t.bg)
+        .stroke(egui::Stroke::new(1.0, t.line_strong))
+        .corner_radius(crate::theme_shape::radius(t.shape.window))
+        .shadow(crate::theme::shadow(t))
+        .inner_margin(0)
 }
 
 /// The header: an icon, the title and a small caption, with whatever `right` puts at the right
@@ -102,14 +107,9 @@ pub(crate) fn quiet_scroll(ui: &mut Ui, t: &Tokens) -> egui::Visuals {
     page
 }
 
-/// A titled box: a hairline frame with a small caps heading, for one group of settings.
-pub(crate) fn panel(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
-    let t = Tokens::get(ui.ctx());
-    crate::boxes::surface(&t).inner_margin(crate::density::box_margin(ui)).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        widgets::hud(ui, title, t.faint);
-        ui.add_space(8.0);
-        body(ui);
-    });
-    ui.add_space(14.0);
+/// The width a scrolled column's content takes: the column less the scroll bar's gutter, whether
+/// the bar shows or not. Content laid out in the room the bar leaves would reflow taller when the
+/// bar appears (fewer tiles or colours to a line), and keep the bar showing when nothing needs it.
+pub(crate) fn scrolled_width(ui: &Ui, column: f32) -> f32 {
+    (column - ui.spacing().scroll.allocated_width()).max(0.0)
 }
