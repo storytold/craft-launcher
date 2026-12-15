@@ -35,16 +35,19 @@ impl SubPage {
 
 /// A tile at least this wide puts its text at the left; a narrower one centres it.
 const WIDE_TILE: f32 = 160.0;
-/// How far a page's name sits in from its category's.
+/// How far in from the menu's edge a category's name starts on a wide tile. Its pages' guide
+/// runs down from there.
+const TEXT_INSET: f32 = 18.0;
+/// How far a page's name sits in from the guide.
 const PAGE_INDENT: f32 = 14.0;
+/// How far the guide, and the open page's stretch of it, stop short of the rows around them.
+const GUIDE_INSET: f32 = 6.0;
 
-/// One button of the side menu. A category tile is filled while it is open; a page tile is marked
-/// by an accent rule on its left edge instead, so an open category and its open page don't read
-/// as two selections.
-fn nav_tile(ui: &mut Ui, label: &str, size: egui::Vec2, active: bool, page: bool) -> egui::Response {
+/// A category's tile: framed, and filled while it is open or hovered.
+fn category_tile(ui: &mut Ui, label: &str, size: egui::Vec2, active: bool) -> egui::Response {
     let t = Tokens::get(ui.ctx());
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    let fill = if active && !page {
+    let fill = if active {
         t.segment_selected
     } else if response.hovered() {
         t.hover
@@ -52,21 +55,54 @@ fn nav_tile(ui: &mut Ui, label: &str, size: egui::Vec2, active: bool, page: bool
         t.sunken
     };
     ui.painter().rect(rect, 0.0, fill, t.hairline(), egui::StrokeKind::Inside);
-    let wide = size.x >= WIDE_TILE;
-    let indent = if page { PAGE_INDENT } else { 0.0 };
-    let (text_pos, align) =
-        if wide { (rect.left_center() + vec2(18.0 + indent, 0.0), egui::Align2::LEFT_CENTER) } else { (rect.center(), egui::Align2::CENTER_CENTER) };
-    let font = egui::FontId::new(crate::settings_dialog::scaled(ui, if page { 13.0 } else { 14.0 }), theme::medium());
+    let (text_pos, align) = if size.x >= WIDE_TILE {
+        (rect.left_center() + vec2(TEXT_INSET, 0.0), egui::Align2::LEFT_CENTER)
+    } else {
+        (rect.center(), egui::Align2::CENTER_CENTER)
+    };
+    let font = egui::FontId::new(crate::settings_dialog::scaled(ui, 14.0), theme::medium());
     ui.painter().text(text_pos, align, label, font, if active { t.ink } else { t.muted });
+    nav_info(ui, &response, label, active, &t);
+    response
+}
+
+/// A page under its open category, quieter than the category: smaller text and no frame of its
+/// own (Jeremy, 15/12). In the side menu it stays inside the menu's block, on the menu's fill
+/// between its two edges with no rule between pages, so the pages read as one group under their
+/// category; `settings_page_buttons` draws the guide they hang on. In the narrow dialog's second
+/// row it is plain text, and the open page takes the house mark for a choice, an accent rule
+/// along its bottom. Hovering lifts its text to full ink.
+fn page_row(ui: &mut Ui, label: &str, size: egui::Vec2, active: bool, in_menu: bool) -> egui::Response {
+    let t = Tokens::get(ui.ctx());
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let painter = ui.painter();
+    if in_menu {
+        let edge = t.hairline();
+        painter.rect_filled(rect, 0.0, t.sunken);
+        painter.vline(rect.left() + edge.width / 2.0, rect.y_range(), edge);
+        painter.vline(rect.right() - edge.width / 2.0, rect.y_range(), edge);
+    } else if active {
+        painter.rect_filled(rect.with_min_y(rect.bottom() - 2.0), 0.0, t.accent);
+    }
+    let (text_pos, align) = if in_menu {
+        (rect.left_center() + vec2(TEXT_INSET + PAGE_INDENT, 0.0), egui::Align2::LEFT_CENTER)
+    } else {
+        (rect.center(), egui::Align2::CENTER_CENTER)
+    };
+    let font = egui::FontId::new(crate::settings_dialog::scaled(ui, 13.0), theme::medium());
+    painter.text(text_pos, align, label, font, if active || response.hovered() { t.ink } else { t.muted });
+    nav_info(ui, &response, label, active, &t);
+    response
+}
+
+/// What every button of the menu shares: its role and whether it is the open one, scrolling into
+/// view when it takes focus, and the focus ring.
+fn nav_info(ui: &Ui, response: &egui::Response, label: &str, active: bool, t: &Tokens) {
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, label));
     if response.gained_focus() {
         response.scroll_to_me(None);
     }
-    crate::widgets::paint_focus(ui, &response, &t);
-    if active && page {
-        ui.painter().vline(rect.left() + 1.0, rect.y_range(), egui::Stroke::new(2.0, t.accent));
-    }
-    response
+    crate::widgets::paint_focus(ui, response, t);
 }
 
 impl LauncherUi {
@@ -102,7 +138,7 @@ impl LauncherUi {
     /// while the category is open, and reports whether its pages show.
     pub(crate) fn settings_nav_button(&mut self, ui: &mut Ui, section: Category, size: egui::Vec2) {
         let active = self.settings_category == section;
-        let response = nav_tile(ui, section.label(), size, active, false);
+        let response = category_tile(ui, section.label(), size, active);
         if !self.settings_pages(section).is_empty() {
             ui.ctx().accesskit_node_builder(response.id, |node| node.set_expanded(active));
             if size.x >= WIDE_TILE
@@ -123,9 +159,12 @@ impl LauncherUi {
         }
     }
 
-    /// The open category's pages, as tiles of `size`; `fit` sizes each tile to its text instead
-    /// (the narrow dialog's row). Nothing for a category of one page.
+    /// The open category's pages. In the side menu they are rows of `size` that hang on a
+    /// hairline guide running down from the category's name, with the open page's stretch of it
+    /// in the accent colour, and the group ends on the menu's rule. `fit` is the narrow dialog's
+    /// second row instead, each page as wide as its text. Nothing for a category of one page.
     pub(crate) fn settings_page_buttons(&mut self, ui: &mut Ui, size: egui::Vec2, fit: bool) {
+        let mut rows = Vec::new();
         for page in self.settings_pages(self.settings_category) {
             let size = if fit {
                 let font = egui::FontId::new(crate::settings_dialog::scaled(ui, 13.0), theme::medium());
@@ -133,9 +172,25 @@ impl LauncherUi {
             } else {
                 size
             };
-            if nav_tile(ui, page.label(), size, self.settings_page == page, true).clicked() {
+            let open = self.settings_page == page;
+            let response = page_row(ui, page.label(), size, open, !fit);
+            if response.clicked() {
                 self.settings_page = page;
             }
+            rows.push((response.rect, open));
         }
+        let (Some((first, _)), Some((last, _))) = (rows.first(), rows.last()) else { return };
+        if fit {
+            return;
+        }
+        let t = Tokens::get(ui.ctx());
+        let painter = ui.painter();
+        let x = first.left() + TEXT_INSET;
+        painter.vline(x + 0.5, first.top() + GUIDE_INSET..=last.bottom() - GUIDE_INSET, t.hairline());
+        if let Some((open, _)) = rows.iter().find(|(_, open)| *open) {
+            let mark = egui::Rect::from_x_y_ranges(x..=x + 2.0, open.top() + GUIDE_INSET..=open.bottom() - GUIDE_INSET);
+            painter.rect_filled(mark, 0.0, t.accent);
+        }
+        painter.hline(first.x_range(), last.bottom() - t.hairline().width / 2.0, t.hairline());
     }
 }
