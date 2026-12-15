@@ -113,3 +113,39 @@ fn a_choice_made_in_another_app_is_followed_live() {
     let [_, dark] = &suite.look().themes;
     assert_eq!(dark.as_ref().map(|theme| theme.id.clone()), Some(graphite.id));
 }
+
+/// High contrast chosen in the suite reaches the Fonts page's runtime, not only the launcher's own
+/// colours, and Standard stays Standard.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn the_suites_contrast_reaches_the_fonts_page() {
+    let mut framework = crate::framework::Framework::new();
+    for (choice, shown) in [(ContrastChoice::High, Contrast::High), (ContrastChoice::Standard, Contrast::Standard)] {
+        let suite = SuiteChoice { contrast: Some(choice), ..chosen("craft.graphite") };
+        framework.set_look(&resolve(wanted(ThemeSource::Suite), &suite, &builtin));
+        assert_eq!(framework.root(Mode::Dark).contrast, ContrastChoice::from(shown));
+    }
+}
+
+/// A theme can pin page surfaces no one text colour reads on. The panel keeps its colour and the
+/// others come nearer it, so text still reads on all of them.
+#[test]
+fn text_reads_on_surfaces_pinned_far_apart() {
+    let Some(theme) = builtin(&ThemeId::suite_default()) else { panic!("no suite default") };
+    for mode in [Mode::Light, Mode::Dark] {
+        let appearance =
+            Appearance { mode, contrast: Contrast::Standard, size: Size::Comfortable, text_size: TextSize::Small, reduced_motion: false };
+        let mut color = craft_theme::resolve(&theme, appearance, None).tokens.color;
+        color.surface.sunken = craft_theme::Rgba([0xff, 0xff, 0xff, 0xff]);
+        color.surface.panel = craft_theme::Rgba([0x00, 0x00, 0x00, 0xff]);
+        color.surface.background = craft_theme::Rgba([0x95, 0x95, 0x95, 0xff]);
+        let t = crate::theme_map::tokens(&color, mode == Mode::Dark, None, Palette::ArtCraft);
+        assert_eq!(t.surface, egui::Color32::BLACK, "the panel keeps its colour");
+        for (name, text) in [("ink", t.ink), ("ink_strong", t.ink_strong), ("muted", t.muted)] {
+            for on in [t.table_header, t.sunken, t.context_surface, t.bg, t.surface] {
+                let ratio = craft_theme::contrast_ratio(text.into(), on.into());
+                assert!(ratio >= 4.5, "{mode:?} {name} {text:?} on {on:?}: {ratio:.2}");
+            }
+        }
+    }
+}

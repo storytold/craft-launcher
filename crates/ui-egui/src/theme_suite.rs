@@ -136,6 +136,8 @@ pub struct Look {
     pub palette: Palette,
     /// The themes shown in the light and the dark mode, for the craft-ui pages.
     pub themes: [Option<Arc<ThemeDef>>; 2],
+    /// The contrast both modes are drawn in, for the craft-ui pages.
+    pub contrast: Contrast,
 }
 
 impl Look {
@@ -209,8 +211,10 @@ pub fn resolve(wanted: Wanted, chosen: &SuiteChoice, suite: &dyn Fn(&ThemeId) ->
         let tuned = own_palette(&s.theme).filter(|_| s.appearance.contrast == Contrast::Standard).map(|p| Tokens::of(p, is_dark));
         crate::theme_map::tokens(&s.resolved.tokens.color, is_dark, tuned.as_ref(), skin)
     });
+    // The suite has one contrast for both modes.
+    let [contrast, _] = shown.each_ref().map(|s| s.appearance.contrast);
     let themes = shown.map(|s| lookup(&s.theme).map(Arc::new));
-    Look { dark, light, palette: skin, themes }
+    Look { dark, light, palette: skin, themes, contrast }
 }
 
 /// The suite theme as the launcher follows it: the suite folder's watch and the look last
@@ -254,8 +258,11 @@ impl SuiteTheme {
         let snapshot = self.watch.snapshot();
         let look = resolve(wanted, &snapshot.accepted.suite, &|id| snapshot.theme(id));
         // The themes too: the craft-ui pages read suite tokens the launcher has none for.
-        let changed =
-            look.dark != self.look.dark || look.light != self.look.light || look.palette != self.look.palette || look.themes != self.look.themes;
+        let changed = look.dark != self.look.dark
+            || look.light != self.look.light
+            || look.palette != self.look.palette
+            || look.themes != self.look.themes
+            || look.contrast != self.look.contrast;
         self.look = look;
         if changed {
             self.revision += 1;

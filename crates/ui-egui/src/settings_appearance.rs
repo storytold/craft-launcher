@@ -416,9 +416,10 @@ impl LauncherUi {
         });
         context_card(ui, "ThemeCraft", 0.0, |ui| {
             let t = Tokens::get(ui.ctx());
-            // The theme shown in this mode: its name is the author's, not translated.
+            // The theme shown in this mode (not `t.dark`: a light-only theme shows its light colours
+            // in the dark mode). Its name is the author's, not translated.
             let [light, dark] = &self.suite.look().themes;
-            let shown = if t.dark { dark } else { light };
+            let shown = if ui.ctx().theme() == egui::Theme::Dark { dark } else { light };
             ui.label(shown.as_ref().map_or_else(|| self.settings.theme_source.label().to_owned(), |theme| theme.name.clone()));
             ui.horizontal(|ui| {
                 for fill in [t.bg, t.surface, t.control, t.line, t.accent, t.ink] {

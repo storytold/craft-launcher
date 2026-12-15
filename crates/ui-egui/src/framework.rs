@@ -64,6 +64,8 @@ pub(crate) struct Framework {
     i18n: Arc<I18n>,
     /// The themes the launcher shows in the light and the dark mode ([`crate::theme_suite`]).
     themes: [Option<Arc<ThemeDef>>; 2],
+    /// The contrast the launcher shows them in.
+    contrast: craft_theme::Contrast,
     /// The interface zoom, which the runtime writes to the context each frame; the context's own (egui saves it with
     /// the window) until the first frame.
     pub(crate) zoom: Option<f32>,
@@ -77,7 +79,7 @@ impl Framework {
         let i18n = Arc::new(i18n);
         let host = Host::builder(app).settings(Arc::new(MemorySections::default())).i18n(Arc::clone(&i18n)).lang(Lang::EN).build();
         let own = crate::theme_suite::own_theme(Palette::ArtCraft).cloned().map(Arc::new);
-        Framework { host: Arc::new(host), i18n, themes: [own.clone(), own], zoom: None }
+        Framework { host: Arc::new(host), i18n, themes: [own.clone(), own], contrast: craft_theme::Contrast::Standard, zoom: None }
     }
 
     /// The root values of this frame: the launcher's appearance, zoom and language. `lang_code` is the code of the
@@ -89,11 +91,7 @@ impl Framework {
         }
         let zoom = *self.zoom.get_or_insert_with(|| ctx.zoom_factor());
         let mode = if ctx.theme() == egui::Theme::Dark { Mode::Dark } else { Mode::Light };
-        let mut root = RootEnv::new().mode(mode).scale(Scale::new(zoom));
-        let [light, dark] = &self.themes;
-        if let Some(theme) = if mode == Mode::Dark { dark } else { light } {
-            root = root.library_theme(Arc::clone(theme));
-        }
+        let mut root = self.root(mode).scale(Scale::new(zoom));
         if reduce_motion {
             root.motion = craft_theme::MotionChoice::Reduced;
         }
@@ -103,9 +101,20 @@ impl Framework {
 }
 
 impl Framework {
-    /// The themes the launcher shows, light first: the Fonts page draws in them from the next frame.
-    pub(crate) fn set_themes(&mut self, themes: &[Option<Arc<ThemeDef>>; 2]) {
-        for (mine, theirs) in self.themes.iter_mut().zip(themes) {
+    /// The root values that come from the launcher's look: the mode, its theme and the contrast.
+    pub(crate) fn root(&self, mode: Mode) -> RootEnv {
+        let root = RootEnv::new().mode(mode).contrast(self.contrast);
+        let [light, dark] = &self.themes;
+        match if mode == Mode::Dark { dark } else { light } {
+            Some(theme) => root.library_theme(Arc::clone(theme)),
+            None => root,
+        }
+    }
+
+    /// The look the launcher shows: the Fonts page draws in its themes and contrast from the next frame.
+    pub(crate) fn set_look(&mut self, look: &crate::theme_suite::Look) {
+        self.contrast = look.contrast;
+        for (mine, theirs) in self.themes.iter_mut().zip(&look.themes) {
             if theirs.is_some() {
                 mine.clone_from(theirs);
             }
