@@ -6109,6 +6109,114 @@ fn the_sort_puts_either_group_first_in_one_list() {
 }
 
 #[test]
+fn grouping_the_apps_grid_keeps_pins_and_the_custom_order() {
+    use artcraft_launcher_ui_egui::settings::SortKey;
+    use egui::accesskit::{Role, Toggled};
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1540.0, 1200.0));
+    let settings = &mut h.state_mut().as_mut().unwrap().settings;
+    settings.sort = SortKey::Custom;
+    settings.card_order = ["vectorcraft", "photocraft", "filmcraft", "lightcraft"].map(String::from).into();
+    settings.pin_app("pdfcraft");
+    h.run_steps(6);
+    let before = h.state().as_ref().unwrap().visible_ids_for_test();
+    assert_eq!(&before[..3], ["pdfcraft", "vectorcraft", "photocraft"]);
+    snapshot(&mut h, "apps-mixed");
+    for state in [Toggled::False, Toggled::True] {
+        h.get_by_role_and_label(Role::ComboBox, "Custom, Sort").click();
+        h.run_steps(4);
+        let toggle = h.get_by_role_and_label(Role::CheckBox, "Group by install status");
+        assert_eq!(toggle.accesskit_node().toggled(), Some(state));
+        toggle.focus();
+        h.run_steps(2);
+        if state == Toggled::True {
+            snapshot(&mut h, "apps-sort");
+        }
+        h.key_press(egui::Key::Space);
+        h.run_steps(4);
+        h.key_press(egui::Key::Escape);
+        h.run_steps(4);
+        if state == Toggled::False {
+            let ui = h.state().as_ref().unwrap();
+            let ids = ui.visible_ids_for_test();
+            assert_eq!(&ids[..3], ["pdfcraft", "photocraft", "lightcraft"]);
+            assert!(h.get_by_label("Pinned").rect().top() < h.get_by_label("Installed").rect().top());
+            assert!(h.get_by_label("Installed").rect().top() < h.get_by_label("Not installed").rect().top());
+            snapshot(&mut h, "apps-grouped");
+        }
+    }
+    assert_eq!(h.state().as_ref().unwrap().visible_ids_for_test(), before);
+    let settings = &mut h.state_mut().as_mut().unwrap().settings;
+    settings.group_by_installation = true;
+    settings.view = ViewMode::Table;
+    h.run_steps(4);
+    assert_eq!(h.state().as_ref().unwrap().visible_ids_for_test(), before);
+    assert!(h.query_by_label("Group by install status").is_none());
+}
+
+#[test]
+fn grouped_cards_move_only_within_their_section() {
+    use artcraft_launcher_ui_egui::settings::SortKey;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    unlock_card_order(&mut h);
+    let settings = &mut h.state_mut().as_mut().unwrap().settings;
+    settings.group_by_installation = true;
+    settings.sort = SortKey::Custom;
+    settings.card_order = ["vectorcraft", "photocraft", "filmcraft", "lightcraft", "effectcraft", "wordcraft"].map(String::from).into();
+    h.run_steps(6);
+    let before = h.state().as_ref().unwrap().settings.card_order.clone();
+    h.get_by_label("Reorder VectorCraft").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowLeft);
+    h.run_steps(4);
+    assert_eq!(h.state().as_ref().unwrap().settings.card_order, before, "the first uninstalled card cannot move up");
+    let from = h.get_by_label("Reorder PhotoCraft").rect().center();
+    let to = h.get_by_label("Reorder VectorCraft").rect().center();
+    h.hover_at(from);
+    h.run_steps(2);
+    h.drag_at(from);
+    h.run_steps(2);
+    h.hover_at(to);
+    h.run_steps(4);
+    h.drop_at(to);
+    h.run_steps(4);
+    let ui = h.state().as_ref().unwrap();
+    assert_eq!(ui.settings.card_order, before, "dropping across sections cannot reorder the mixed grid");
+    h.get_by_label("Reorder PhotoCraft").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(4);
+    let after = h.state().as_ref().unwrap().visible_ids_for_test();
+    assert_eq!(&after[..2], ["lightcraft", "photocraft"]);
+    assert_eq!(&after[4..6], ["vectorcraft", "filmcraft"]);
+}
+
+#[test]
+fn a_grouped_move_keeps_the_not_installed_section_first() {
+    use artcraft_launcher_ui_egui::settings::SortKey;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    unlock_card_order(&mut h);
+    let settings = &mut h.state_mut().as_mut().unwrap().settings;
+    settings.group_by_installation = true;
+    settings.sort = SortKey::Installation;
+    settings.sort_descending = true;
+    h.run_steps(6);
+    let mut expected = h.state().as_ref().unwrap().visible_ids_for_test();
+    let first = drag_marks(&h)[0];
+    h.query_all_by_label_contains("Reorder ").find(|n| n.rect() == first).unwrap().focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(4);
+    expected.swap(0, 1);
+    assert_eq!(h.state().as_ref().unwrap().visible_ids_for_test(), expected);
+    h.get_by_label("Custom, Sort").click();
+    h.run_steps(4);
+    h.get_by_label("Custom").click();
+    h.run_steps(4);
+    assert_eq!(h.state().as_ref().unwrap().visible_ids_for_test(), expected);
+}
+
+#[test]
 fn resizing_the_table_preserves_its_saved_sort_order() {
     use artcraft_launcher_ui_egui::settings::SortKey;
     let (mut h, _) = harness(ViewMode::Table, egui::Theme::Dark, true);

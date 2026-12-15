@@ -180,6 +180,8 @@ pub struct Settings {
     pub launches: BTreeMap<String, u32>,
     /// Catalog ids pinned to the top of the grid/table, in the order the user chose.
     pub pinned: Vec<String>,
+    /// Split unpinned Apps cards into installed and not installed sections.
+    pub group_by_installation: bool,
     /// Catalog ids in the order the user dragged the cards into, for [`SortKey::Custom`]. The Apps
     /// and Nightly pages share it. An id not listed goes after the listed ones.
     pub card_order: Vec<String>,
@@ -402,6 +404,7 @@ impl Default for Settings {
             tray_hint_shown: false,
             launches: BTreeMap::new(),
             pinned: Vec::new(),
+            group_by_installation: false,
             card_order: Vec::new(),
             card_order_unlocked: false,
             launch_flags: BTreeMap::new(),

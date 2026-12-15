@@ -1134,16 +1134,28 @@ impl LauncherUi {
                         .x
                 })
                 .fold(0.0, f32::max);
+            let can_group = !self.nightly.active && self.caps.manage_apps && self.settings.view == ViewMode::Grid;
             let response = egui::ComboBox::from_id_salt("sort")
                 .selected_text(RichText::new(order.as_str()).size(13.0))
                 .width((longest + 36.0).max(SORT_W))
+                .height(if can_group { ui.ctx().content_rect().height() } else { ui.spacing().combo_height })
                 .show_ui(ui, |ui| {
                     // The list is wider than the button: its rows keep to one line.
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                     for &choice in choices {
-                        if ui.selectable_label(current == choice, grid_sort_label(choice)).clicked() {
+                        // Re-selecting Custom keeps the section order inherited from the previous sort.
+                        if ui.selectable_label(current == choice, grid_sort_label(choice)).clicked()
+                            && (choice != current || choice.0 != SortKey::Custom)
+                        {
                             self.settings.sort = choice.0;
                             self.settings.sort_descending = choice.1;
+                        }
+                    }
+                    if can_group {
+                        ui.separator();
+                        if ui.checkbox(&mut self.settings.group_by_installation, tl!("Group by install status")).changed() {
+                            // The toolbar follows the calculation of this frame's visible ids.
+                            ui.ctx().request_discard("the Apps sections changed");
                         }
                     }
                 })
@@ -1290,8 +1302,7 @@ impl LauncherUi {
 
     // ---- grid ----------------------------------------------------------------------------
 
-    /// Pinned apps first (user order), then every other app in one block in the chosen order,
-    /// installed or not (Jeremy, 03/12: no separate "Not installed" section).
+    /// Pins stay together above the other cards, even when grouped by installation.
     pub(crate) fn grid(&mut self, ui: &mut Ui, ids: &[&'static str]) {
         let pinned_n = ids.iter().take_while(|id| self.settings.is_pinned(id)).count();
         let (pinned, rest) = ids.split_at(pinned_n);
@@ -1306,8 +1317,28 @@ impl LauncherUi {
         }
         // The card only leads to the Extensions page, so it shows where that page does (`EXTENSIONS`).
         let bridge = self.flags.extensions && self.origin_filter == Some(AppKind::Community) && self.search.is_empty();
-        self.grid_block(ui, rest, bridge);
+        if self.grouped_grid()
+            && let Some(first) = rest.first()
+        {
+            let installed = self.is_installed(first);
+            let split = rest.iter().take_while(|id| self.is_installed(id) == installed).count();
+            let (top, bottom) = rest.split_at(split);
+            self.installation_section(ui, top, installed, bridge && bottom.is_empty());
+            if !bottom.is_empty() {
+                ui.add_space(28.0);
+                self.installation_section(ui, bottom, !installed, bridge);
+            }
+        } else {
+            self.grid_block(ui, rest, bridge);
+        }
         ui.add_space(24.0);
+    }
+
+    fn installation_section(&mut self, ui: &mut Ui, ids: &[&'static str], installed: bool, bridge: bool) {
+        let heading = if installed { tl!("Installed") } else { tl!("Not installed") };
+        widgets::hud(ui, heading, Tokens::get(ui.ctx()).faint);
+        ui.add_space(12.0);
+        self.grid_block(ui, ids, bridge);
     }
 
     fn grid_block(&mut self, ui: &mut Ui, ids: &[&'static str], bridge: bool) {

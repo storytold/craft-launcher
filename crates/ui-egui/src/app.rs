@@ -1745,8 +1745,11 @@ impl LauncherUi {
         self.search = needle.to_string();
     }
 
-    /// The ids to show, filtered and sorted. Pinned apps stay first in the user's pin order;
-    /// the active sort applies only to the rest, installed or not, in one list (Jeremy, 03/12).
+    pub(crate) fn grouped_grid(&self) -> bool {
+        self.caps.manage_apps && !self.nightly.active && self.settings.view == ViewMode::Grid && self.settings.group_by_installation
+    }
+
+    /// The ids to show, filtered and sorted. Pinned apps stay first in the user's pin order.
     pub(crate) fn visible_ids(&self) -> Vec<&'static str> {
         // A query scoped to another section this build offers (`fonts: …`) does not filter the
         // app cards.
@@ -1828,6 +1831,11 @@ impl LauncherUi {
             // Ties keep suite order.
             ord.then(ia.cmp(ib))
         });
+        // Stable so each section keeps the chosen order. Installation already groups in either direction.
+        if self.grouped_grid() && sort != SortKey::Installation {
+            let not_installed_first = sort == SortKey::Custom && self.settings.sort_descending;
+            rest.sort_by_key(|(_, e)| e.status(platform, manage).is_installed() == not_installed_first);
+        }
         list = pinned;
         list.append(&mut rest);
         list.into_iter().map(|(_, e)| e.app.id).collect()

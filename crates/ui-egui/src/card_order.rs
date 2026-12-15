@@ -237,14 +237,22 @@ impl LauncherUi {
     /// The custom order takes over from the sort in force, starting from the order on screen.
     fn adopt_custom_order(&mut self) {
         let on_screen = self.cards_on_screen.clone();
+        // A drag in Not installed first must not flip both sections under the pointer.
+        let reversed_sections =
+            self.grouped_grid() && matches!(self.settings.sort, SortKey::Installation | SortKey::Custom) && self.settings.sort_descending;
         let Settings { card_order, sort, sort_descending, .. } = &mut self.settings;
         seed(card_order, &on_screen, *sort != SortKey::Custom);
-        (*sort, *sort_descending) = (SortKey::Custom, false);
+        (*sort, *sort_descending) = (SortKey::Custom, reversed_sections);
+    }
+
+    /// Drag, keyboard and menu moves all stay inside the same unpinned section.
+    fn order_peer(&self, id: &str, other: &str) -> bool {
+        !self.moves_as_pinned(other) && (!self.grouped_grid() || self.is_installed(id) == self.is_installed(other))
     }
 
     /// The card `delta` places from `id` on screen, among the cards `id` may trade places with.
     fn order_neighbour(&self, id: &str, delta: isize) -> Option<&'static str> {
-        let peers: Vec<&'static str> = self.cards_on_screen.iter().copied().filter(|c| !self.moves_as_pinned(c)).collect();
+        let peers: Vec<&'static str> = self.cards_on_screen.iter().copied().filter(|c| self.order_peer(id, c)).collect();
         let at = peers.iter().position(|c| *c == id)?;
         peers.get(at.checked_add_signed(delta)?).copied()
     }
@@ -329,7 +337,10 @@ impl LauncherUi {
                 self.pin_dragging = Some((id.to_string(), self.settings.pinned.clone()));
             } else {
                 let (order, sort) = (self.settings.card_order.clone(), (self.settings.sort, self.settings.sort_descending));
-                self.adopt_custom_order();
+                // A drop in another section must not replace a saved custom order.
+                if !self.grouped_grid() {
+                    self.adopt_custom_order();
+                }
                 self.order_dragging = Some(Drag { id, order, sort });
             }
         }
@@ -360,11 +371,14 @@ impl LauncherUi {
     /// card scrolled out of sight takes no drop.
     pub(crate) fn order_drop_target(&mut self, ui: &Ui, id: &str, rect: Rect, viewport: Rect) {
         let Some(from) = self.order_dragging.as_ref().map(|drag| drag.id) else { return };
-        if from == id || self.moves_as_pinned(id) {
+        if from == id || !self.order_peer(from, id) {
             return;
         }
         let Some(pos) = self.ghost_centre(ui, rect) else { return };
         if rect.contains(pos) && viewport.contains(pos) {
+            if self.grouped_grid() {
+                self.adopt_custom_order();
+            }
             let order = &mut self.settings.card_order;
             let before = rank(order, from) > rank(order, id);
             move_beside(order, from, id, before);
