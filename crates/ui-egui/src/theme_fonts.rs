@@ -1,6 +1,6 @@
-//! Installs the launcher's fonts: the bundled faces of the current palette
-//! ([`crate::theme_faces`]), egui's fallbacks and the system's CJK face. Desktop builds the stack
-//! with [`crate::ui_fonts`]; the web build with [`font_definitions`].
+//! Installs the launcher's fonts: the bundled faces ([`crate::theme_faces`]), egui's fallbacks and
+//! the system's CJK face. Desktop builds the stack with [`crate::ui_fonts`]; the web build with
+//! [`font_definitions`].
 
 use std::sync::Arc;
 
@@ -9,11 +9,9 @@ use egui::FontData;
 use egui::{FontDefinitions, FontFamily};
 
 use crate::i18n::Lang;
-#[cfg(any(target_arch = "wasm32", test))]
-use crate::theme::Palette;
 
-/// Installs the launcher's UI fonts in the palette [`crate::theme::set_palette`] last stored:
-/// its faces, then egui's Latin and symbol fallbacks and the monochrome emoji faces. On desktop
+/// Installs the launcher's UI fonts: the bundled faces, then egui's Latin and symbol fallbacks
+/// and the monochrome emoji faces. On desktop
 /// (`crate::ui_fonts`) the CJK face follows them, and a system font for any other script is loaded
 /// when text needs it; the web build has no system fonts (`font_definitions`).
 /// `cjk`: the CJK language to draw, whose system font is added behind everything else, or `None`
@@ -21,11 +19,10 @@ use crate::theme::Palette;
 pub fn install_fonts(ctx: &egui::Context, cjk: Option<Lang>) {
     let pct = ctx.data(|d| d.get_temp::<u16>(egui::Id::unique("launcher-text-size"))).unwrap_or(100);
     let scale = f32::from(pct) / 100.0;
-    let palette = crate::theme::palette(ctx);
     #[cfg(not(target_arch = "wasm32"))]
-    crate::ui_fonts::install(ctx, palette, scale, cjk);
+    crate::ui_fonts::install(ctx, scale, cjk);
     #[cfg(target_arch = "wasm32")]
-    ctx.set_fonts(font_definitions(palette, scale, cjk));
+    ctx.set_fonts(font_definitions(scale, cjk));
 }
 
 /// The font stack used by the web build and font-stack tests (the desktop build uses
@@ -37,7 +34,7 @@ pub fn install_fonts(ctx: &egui::Context, cjk: Option<Lang>) {
 /// [`crate::widgets::Glyph`]s rather than font glyphs. Neither a CJK face nor a system-font
 /// provider is bundled.
 #[cfg(any(target_arch = "wasm32", test))]
-fn font_definitions(palette: Palette, scale: f32, cjk: Option<Lang>) -> FontDefinitions {
+fn font_definitions(scale: f32, cjk: Option<Lang>) -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     if (scale - 1.0).abs() > f32::EPSILON {
         for font in fonts.font_data.values_mut() {
@@ -45,8 +42,8 @@ fn font_definitions(palette: Palette, scale: f32, cjk: Option<Lang>) -> FontDefi
         }
     }
     let fallback = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
-    for face in crate::theme_faces::faces(palette) {
-        fonts.font_data.insert(face.name.to_owned(), Arc::new(face.data(palette, scale)));
+    for face in crate::theme_faces::faces() {
+        fonts.font_data.insert(face.name.to_owned(), Arc::new(face.data(scale)));
         for fam in face.families {
             let family = fam.family();
             // egui's monospace keeps its own fallbacks (Hack first) behind our face.
@@ -174,31 +171,28 @@ mod tests {
     use super::*;
     use crate::theme::{bold, display, medium, mono, mono_bold, semibold};
 
-    /// The web build's bundled font set (`font_definitions`) is deliberate and bounded: the
-    /// palette's own faces (four Figtree weights, or Legacy's Inter, Archivo and Geist Mono), egui's
-    /// Latin fallbacks, its small monochrome icon face and the two attributed monochrome emoji faces. The desktop stack (`ui_fonts`) has the same faces and adds system fonts
-    /// on demand; its order is tested in `ui_fonts::tests`.
+    /// The web build's bundled font set (`font_definitions`) is deliberate and bounded: the four
+    /// Figtree weights, egui's Latin fallbacks, its small monochrome icon face and the two attributed
+    /// monochrome emoji faces. The desktop stack (`ui_fonts`) has the same faces and adds system
+    /// fonts on demand; its order is tested in `ui_fonts::tests`.
     #[test]
     fn production_fonts_are_latin_plus_attributed_monochrome_fallbacks() {
-        for palette in Palette::ALL {
-            let fonts = font_definitions(palette, 1.0, None);
-            let own = crate::theme_faces::faces(palette);
-            for expected in own.iter().map(|face| face.name) {
-                assert!(fonts.font_data.contains_key(expected), "missing bundled face {expected}: {:?}", fonts.font_data.keys().collect::<Vec<_>>());
-            }
-            for fallback in ["Ubuntu-Light", "Hack", "egui-icons", "NotoEmoji-Regular", "emoji-icon-font"] {
-                assert!(fonts.font_data.contains_key(fallback), "missing egui fallback {fallback}");
-            }
-            assert_eq!(fonts.font_data.len(), own.len() + 5, "unexpected extra faces: {:?}", fonts.font_data.keys().collect::<Vec<_>>());
-            for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace, medium(), semibold(), bold(), display(), mono(), mono_bold()]
-            {
-                let stack = fonts.families.get(&family).unwrap_or_else(|| panic!("family {family:?} missing"));
-                assert_eq!(
-                    stack.last().map(String::as_str),
-                    Some("emoji-icon-font"),
-                    "{family:?} must end at the bundled monochrome emoji fallback, without system fonts: {stack:?}"
-                );
-            }
+        let fonts = font_definitions(1.0, None);
+        let own = crate::theme_faces::faces();
+        for expected in own.iter().map(|face| face.name) {
+            assert!(fonts.font_data.contains_key(expected), "missing bundled face {expected}: {:?}", fonts.font_data.keys().collect::<Vec<_>>());
+        }
+        for fallback in ["Ubuntu-Light", "Hack", "egui-icons", "NotoEmoji-Regular", "emoji-icon-font"] {
+            assert!(fonts.font_data.contains_key(fallback), "missing egui fallback {fallback}");
+        }
+        assert_eq!(fonts.font_data.len(), own.len() + 5, "unexpected extra faces: {:?}", fonts.font_data.keys().collect::<Vec<_>>());
+        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace, medium(), semibold(), bold(), display(), mono(), mono_bold()] {
+            let stack = fonts.families.get(&family).unwrap_or_else(|| panic!("family {family:?} missing"));
+            assert_eq!(
+                stack.last().map(String::as_str),
+                Some("emoji-icon-font"),
+                "{family:?} must end at the bundled monochrome emoji fallback, without system fonts: {stack:?}"
+            );
         }
     }
 
@@ -215,27 +209,24 @@ mod tests {
             "What's Changed: Faster exports 🚀 and fewer bugs 🐛 — New templates 🎨, ",
             "warnings ⚠ and a celebration 🎉 — ArtCraft news: ✨ ✅ ❌ 💡 🔒"
         );
-        for palette in Palette::ALL {
-            let fonts = font_definitions(palette, 1.0, None);
-            assert_eq!(
-                fonts.font_data.len(),
-                crate::theme_faces::faces(palette).len() + 5,
-                "the coverage test is only meaningful for the bundled stack: {:?}",
-                fonts.font_data.keys().collect::<Vec<_>>()
-            );
-            let ctx = egui::Context::default();
-            crate::theme::set_palette(&ctx, palette);
-            install_fonts(&ctx, None);
-            let mut output = ctx.run_ui(egui::RawInput::default(), |_| {});
-            output.textures_delta.clear();
-            for family in [FontFamily::Proportional, FontFamily::Monospace, medium(), semibold(), bold(), display(), mono(), mono_bold()] {
-                ctx.fonts_mut(|fonts| {
-                    assert!(
-                        fonts.has_glyphs(&FontId::new(14.0, family.clone()), DYNAMIC_TEXT),
-                        "{palette:?} {family:?} lacks a glyph in the representative dynamic notes/feed fixture"
-                    );
-                });
-            }
+        let fonts = font_definitions(1.0, None);
+        assert_eq!(
+            fonts.font_data.len(),
+            crate::theme_faces::faces().len() + 5,
+            "the coverage test is only meaningful for the bundled stack: {:?}",
+            fonts.font_data.keys().collect::<Vec<_>>()
+        );
+        let ctx = egui::Context::default();
+        install_fonts(&ctx, None);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |_| {});
+        output.textures_delta.clear();
+        for family in [FontFamily::Proportional, FontFamily::Monospace, medium(), semibold(), bold(), display(), mono(), mono_bold()] {
+            ctx.fonts_mut(|fonts| {
+                assert!(
+                    fonts.has_glyphs(&FontId::new(14.0, family.clone()), DYNAMIC_TEXT),
+                    "{family:?} lacks a glyph in the representative dynamic notes/feed fixture"
+                );
+            });
         }
     }
 }

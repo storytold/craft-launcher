@@ -521,14 +521,10 @@ pub enum Kind {
 }
 
 /// A button's label, laid out: [`button`] paints it, [`button_width`] measures it.
-/// The palette's [`theme::Skin`] sets its type: ArtCraft's sentence-case Figtree, or Legacy's
-/// upper-case Geist Mono.
+/// [`theme::Skin`] sets its type: sentence-case Figtree, in every theme.
 pub(crate) fn button_label(ui: &Ui, text: &str) -> Arc<Galley> {
     let t = Tokens::get(ui.ctx());
     let skin = t.skin();
-    if skin.button_caps {
-        return caps(ui, text, skin.button_size, skin.button_family(), skin.button_spacing, t.ink);
-    }
     ui.painter().layout_no_wrap(text.to_owned(), egui::FontId::new(skin.button_size, skin.button_family()), t.ink)
 }
 
@@ -561,10 +557,7 @@ pub(crate) fn sized_button(ui: &mut Ui, text: &str, label: &str, kind: Kind, min
     let enabled = ui.is_enabled();
     let hovered = resp.hovered() && enabled;
     let pressed = enabled && resp.is_pointer_button_down_on();
-    let (fill, border, color) = match t.skin().solid_button(&t, kind, hovered || pressed) {
-        Some((fill, stroke, ink)) => (fill, stroke.color, ink),
-        None => button_look(&t, kind, hovered, pressed),
-    };
+    let (fill, border, color) = button_look(&t, kind, hovered, pressed);
     ui.painter().rect(rect, CornerRadius::ZERO, fill, Stroke::new(1.0, border), egui::StrokeKind::Inside);
     paint_centred(ui, rect, galley, color);
     paint_focus(ui, &resp, &t);
@@ -572,7 +565,7 @@ pub(crate) fn sized_button(ui: &mut Ui, text: &str, label: &str, kind: Kind, min
     if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
 }
 
-/// ArtCraft's look for a button of `kind`: fill, edge, text.
+/// The look of a button of `kind`: fill, edge, text.
 fn button_look(t: &Tokens, kind: Kind, hovered: bool, pressed: bool) -> (Color32, Color32, Color32) {
     match kind {
         Kind::Danger if hovered || pressed => (t.danger_hover, t.danger_border, t.bad),
@@ -799,10 +792,7 @@ fn paint_cell<T: PartialEq + Copy>(
 ) -> (Rect, bool) {
     let mut changed = false;
     let on = *value == *opt;
-    let label = if t.skin().button_caps {
-        // Legacy's cells are HUD labels, as they were before the design system.
-        hud_galley(ui, cell.label, if on { t.ink } else { t.muted })
-    } else if minimum.is_some() && !on {
+    let label = if minimum.is_some() && !on {
         ui.painter().layout_no_wrap(cell.label.to_owned(), egui::FontId::proportional(theme::BUTTON_SIZE), t.muted)
     } else {
         button_label(ui, cell.label)

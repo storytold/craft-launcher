@@ -1,5 +1,6 @@
-//! Launcher colours and square controls, in the palette Settings > Appearance > Theme picks.
-//! Type and control shape per palette: [`crate::skin`]; fonts: [`crate::theme_faces`].
+//! Launcher colours and square controls, in the palette Settings > Appearance > Theme picks. A
+//! theme changes only colours: type and control shape ([`crate::skin`]) and fonts
+//! ([`crate::theme_faces`]) are the same in every theme.
 
 use egui::{Color32, CornerRadius, FontFamily, FontId, Stroke, TextStyle, Visuals};
 use serde::{Deserialize, Serialize};
@@ -31,6 +32,7 @@ impl ThemeChoice {
 }
 
 /// The colour palette, drawn in the appearance [`ThemeChoice`] picks. Settings > Appearance > Theme.
+/// Type and button style ([`Skin`]) are the same in every palette.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Palette {
     /// The launcher design system palette.
@@ -61,8 +63,7 @@ pub(crate) fn palette(ctx: &egui::Context) -> Palette {
     ctx.data(|data| data.get_temp::<Palette>(palette_id())).unwrap_or_default()
 }
 
-/// Stores `palette` for [`Tokens::get`], [`Skin::get`] and [`install_fonts`], which reads it to
-/// pick the faces: store it before installing fonts.
+/// Stores `palette` for [`Tokens::get`], whose colours it gives before a look is applied.
 pub(crate) fn set_palette(ctx: &egui::Context, palette: Palette) {
     ctx.data_mut(|data| data.insert_temp(palette_id(), palette));
 }
@@ -227,9 +228,9 @@ impl Tokens {
         Self::of(palette(ctx), ctx.theme() == egui::Theme::Dark)
     }
 
-    /// How this palette shapes type and controls.
+    /// How type and controls are shaped: the same in every palette ([`Skin`]).
     pub const fn skin(&self) -> Skin {
-        Skin::of(self.palette)
+        Skin::LAUNCHER
     }
 
     pub fn hairline(&self) -> Stroke {
@@ -332,7 +333,7 @@ pub fn apply(ctx: &egui::Context, choice: ThemeChoice) {
 /// Applies both appearances of `palette`; [`Tokens::get`] reads it from then on.
 pub fn apply_palette(ctx: &egui::Context, choice: ThemeChoice, palette: Palette) {
     set_palette(ctx, palette);
-    let skin = Skin::of(palette);
+    let skin = Skin::LAUNCHER;
     ctx.set_visuals_of(egui::Theme::Dark, visuals(&Tokens::of(palette, true)));
     ctx.set_visuals_of(egui::Theme::Light, visuals(&Tokens::of(palette, false)));
     ctx.set_theme(match choice {
@@ -362,14 +363,14 @@ pub fn apply_palette(ctx: &egui::Context, choice: ThemeChoice, palette: Palette)
 }
 
 // Control heights and box padding follow the Density setting: see `density.rs`. Type and
-// control shape follow the palette: see `skin.rs`. Fonts: `theme_faces.rs` and `theme_fonts.rs`.
+// control shape: `skin.rs`. Fonts: `theme_faces.rs` and `theme_fonts.rs`.
 
 pub use crate::theme_faces::{bold, display, medium, mono, mono_bold, semibold};
 #[cfg(test)]
 pub(crate) use crate::theme_fonts::CjkFontOverride;
 pub use crate::theme_fonts::{cjk_font, cjk_font_available, cjk_font_loaded, install_fonts};
 
-/// The size of ArtCraft's button labels; [`Skin::button_size`] has each palette's.
+/// The size of button labels ([`Skin::button_size`]).
 pub const BUTTON_SIZE: f32 = 13.0;
 
 // ---- layout ------------------------------------------------------------------------------------

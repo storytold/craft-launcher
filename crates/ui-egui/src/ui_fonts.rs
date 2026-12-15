@@ -1,4 +1,4 @@
-//! The desktop UI font stack: the palette's faces (`theme_faces`), egui's default fallbacks, optional CJK/Georgian
+//! The desktop UI font stack: the bundled faces (`theme_faces`), egui's default fallbacks, optional CJK/Georgian
 //! system face, and `craft_ui`'s on-demand loader (`SystemCandidates`) for Indic and all other
 //! scripts.
 //!
@@ -15,7 +15,6 @@ use craft_ui::fonts::{
 };
 
 use crate::i18n::Lang;
-use crate::theme::Palette;
 use crate::theme_faces::{FAMILIES, Fam, faces, weight};
 
 /// Script registry for `UiFonts`.
@@ -24,12 +23,11 @@ static SCRIPTS: I18nScripts = I18nScripts;
 fn font_ref(fam: Fam) -> FontRef {
     match fam {
         Fam::Proportional => FontRef::proportional(),
-        Fam::Monospace => FontRef::monospace(),
         Fam::Named(name) => FontRef::named(name),
     }
 }
 
-/// The families that start with one of the palette's own faces, egui's monospace aside.
+/// The families that start with one of our faces, egui's monospace aside.
 fn app_families() -> Vec<FontRef> {
     FAMILIES.into_iter().map(font_ref).collect()
 }
@@ -41,25 +39,19 @@ fn all_families() -> Vec<FontRef> {
     families
 }
 
-/// Builds the launcher's `UiFonts` configuration for `palette` on desktop (on-demand
-/// `SystemCandidates` loading is installed separately by [`install`]).
-pub(crate) fn ui_fonts(palette: Palette, scale: f32, ui_language: &str) -> UiFonts<'static> {
+/// Builds the launcher's `UiFonts` configuration on desktop (on-demand `SystemCandidates`
+/// loading is installed separately by [`install`]).
+pub(crate) fn ui_fonts(scale: f32, ui_language: &str) -> UiFonts<'static> {
     let mut fonts = UiFonts::new(&SCRIPTS);
-    for face in faces(palette) {
+    for face in faces() {
         let families: Vec<FontRef> = face.families.iter().copied().map(font_ref).collect();
-        fonts = fonts.app_face(face.name, face.data(palette, scale), &families);
+        fonts = fonts.app_face(face.name, face.data(scale), &families);
     }
     fonts = fonts.family(Family::monospace());
     for fam in FAMILIES {
-        if let (Fam::Named(name), Some(w)) = (fam, weight(palette, fam)) {
+        if let (Fam::Named(name), Some(w)) = (fam, weight(fam)) {
             fonts = fonts.family(Family::named(name).weight(w));
         }
-    }
-    if faces(palette).iter().any(|face| face.families.contains(&Fam::Monospace)) {
-        // A monospace led by our face loses egui's: Hack and Ubuntu-Light follow it, as they lead
-        // the monospace family that has none of ours.
-        let mono = [FontRef::monospace()];
-        fonts = fonts.egui_face("Hack", &mono).egui_face("Ubuntu-Light", &mono).egui_face("egui-icons", &mono);
     }
     let families = app_families();
     // egui's faces go right behind the app's face, ahead of the emoji faces and the CJK face
@@ -69,9 +61,9 @@ pub(crate) fn ui_fonts(palette: Palette, scale: f32, ui_language: &str) -> UiFon
 
 /// The desktop font stack: `ui_fonts`, the text-size `scale` on egui's own faces, and then the
 /// `emoji-icon-font` and the CJK/Georgian face of `cjk` at the end of every chain.
-fn stack(palette: Palette, scale: f32, cjk: Option<Lang>) -> Stack {
+fn stack(scale: f32, cjk: Option<Lang>) -> Stack {
     let ui_lang = cjk.map_or("en", Lang::code);
-    let mut stack = ui_fonts(palette, scale, ui_lang).stack();
+    let mut stack = ui_fonts(scale, ui_lang).stack();
     if (scale - 1.0).abs() > f32::EPSILON {
         let defaults = deflated_default_definitions();
         for name in ["Ubuntu-Light", "Hack", "egui-icons", "NotoEmoji-Regular"] {
@@ -105,8 +97,8 @@ fn stack(palette: Palette, scale: f32, cjk: Option<Lang>) -> Stack {
 
 /// Installs the desktop font stack on `ctx`, keeping `cjk` when a CJK/Georgian language is active
 /// and registering `SystemCandidates` on demand for all other scripts.
-pub(crate) fn install(ctx: &egui::Context, palette: Palette, scale: f32, cjk: Option<Lang>) {
-    stack(palette, scale, cjk).install(ctx);
+pub(crate) fn install(ctx: &egui::Context, scale: f32, cjk: Option<Lang>) {
+    stack(scale, cjk).install(ctx);
     let ui_lang = cjk.map_or("en", Lang::code);
     OnDemandFonts::new(Arc::new(SystemCandidates), han_for_locale(ui_lang, None)).install(ctx);
 }
@@ -119,7 +111,6 @@ mod tests {
     use super::{app_families, stack};
     use crate::i18n::Lang;
     use crate::theme::CjkFontOverride;
-    use crate::theme::Palette;
 
     fn position(chain: &[String], name: &str) -> usize {
         chain.iter().position(|n| n == name).unwrap_or_else(|| panic!("{name} missing from {chain:?}"))
@@ -130,13 +121,13 @@ mod tests {
     #[test]
     fn fallback_order_puts_egui_faces_before_emoji_icons_and_cjk() {
         let _cjk = CjkFontOverride::available(Lang::JA);
-        for (palette, scale) in Palette::ALL.into_iter().flat_map(|palette| [(palette, 1.0), (palette, 1.25)]) {
-            let stack = stack(palette, scale, Some(Lang::JA));
+        for scale in [1.0, 1.25] {
+            let stack = stack(scale, Some(Lang::JA));
             for family in app_families() {
                 let chain = stack.chain(&family);
                 let order = ["Ubuntu-Light", "egui-icons", "NotoEmoji-Regular", "emoji-icon-font", "CJK"].map(|name| position(chain, name));
-                assert!(order.windows(2).all(|w| w[0] < w[1]), "{palette:?} {family:?} at {scale}: {chain:?}");
-                assert!(position(chain, "Ubuntu-Light") > 0, "the palette's face leads {family:?}: {chain:?}");
+                assert!(order.windows(2).all(|w| w[0] < w[1]), "{family:?} at {scale}: {chain:?}");
+                assert!(position(chain, "Ubuntu-Light") > 0, "our face leads {family:?}: {chain:?}");
             }
             let mono = stack.chain(&FontRef::monospace());
             assert!(position(mono, "Hack") < position(mono, "Ubuntu-Light"), "{mono:?}");

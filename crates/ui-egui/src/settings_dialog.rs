@@ -85,7 +85,7 @@ fn window_scale(width: f32) -> f32 {
 /// row heights and column widths all follow the one number, and a `ui` outside Settings (a
 /// dialog that shares these helpers) keeps the scale 1.
 pub(crate) fn scaled(ui: &Ui, points: f32) -> f32 {
-    points * egui::TextStyle::Body.resolve(ui.style()).size / theme::Skin::get(ui.ctx()).body_size
+    points * egui::TextStyle::Body.resolve(ui.style()).size / theme::Skin::LAUNCHER.body_size
 }
 
 /// The size of one cell of a segmented choice in a Settings row, `width` wide.
