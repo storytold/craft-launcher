@@ -22,7 +22,7 @@ use craft_theme::{
     AppDefaults, AppId, AppOverrides, ComponentSet, Contrast, Mode, ModeChoice, Size, SuiteChoice, SystemAppearance, TextSize, ThemeDef, ThemeId,
     ThemePair, format, resolve_selection,
 };
-use craft_theme_store::{FileStamp, SuiteClient, SuiteWatch};
+use craft_theme_store::{FileStamp, SuiteClient};
 use serde::{Deserialize, Serialize};
 
 use crate::theme::{Palette, Tokens};
@@ -321,7 +321,7 @@ impl SuiteTheme {
     pub fn open(&mut self, wake: impl Fn() + Send + Sync + 'static) {
         use craft_theme_store::{StoreOptions, SuiteDir};
         let options = StoreOptions::new(concat!("artcraft-launcher ", env!("CARGO_PKG_VERSION")));
-        self.client = SuiteClient::new(SuiteWatch::open(&SuiteDir::resolve(false), options, wake));
+        self.client = SuiteClient::new(craft_theme_store::SuiteWatch::open(&SuiteDir::resolve(false), options, wake));
         self.resolved = None;
         self.saving = None;
     }
@@ -416,7 +416,7 @@ impl SuiteTheme {
 
     /// The watch, to change the suite in tests.
     #[cfg(test)]
-    pub(crate) fn watch(&self) -> &SuiteWatch {
+    pub(crate) fn watch(&self) -> &craft_theme_store::SuiteWatch {
         self.client.watch()
     }
 }
