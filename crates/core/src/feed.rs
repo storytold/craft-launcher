@@ -963,4 +963,33 @@ sha256 = "{HASH}"
         assert!(Feed::parse_signed_catalog_with_key(toml.as_bytes(), sig.as_bytes(), &wrong_key.verifying_key()).is_err());
         assert!(Feed::parse_signed_catalog_with_key(format!("{toml}\n").as_bytes(), sig.as_bytes(), &key.verifying_key()).is_err());
     }
+
+    #[test]
+    fn nightly_only_catalog_entry_reports_no_stable_release_and_fresh_nightly() {
+        const HASH: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let toml = format!(
+            r#"generated_at = "2026-10-09T13:00:00Z"
+
+[[apps]]
+id = "soundcraft"
+repo = "storytold/soundcraft"
+[apps.releases.nightly]
+tag = "v0.1.0-nightly.20261009.1.1"
+version = "0.1.0-nightly.20261009.1.1"
+html_url = "https://github.com/storytold/soundcraft/releases/tag/v0.1.0-nightly.20261009.1.1"
+prerelease = true
+[[apps.releases.nightly.assets]]
+name = "soundcraft-0.1.0-nightly.20261009.1.1-linux-x86_64.AppImage"
+download_url = "https://github.com/storytold/soundcraft/releases/download/v0.1.0-nightly.20261009.1.1/soundcraft-0.1.0-nightly.20261009.1.1-linux-x86_64.AppImage"
+sha256 = "{HASH}"
+"#
+        );
+        let feed = Feed::parse_catalog_toml(&toml).unwrap();
+        let sound = app("soundcraft");
+        assert_eq!(feed.answer(sound, NOW), FeedAnswer::Fresh(None));
+        let FeedAnswer::Fresh(Some(nightly)) = feed.answer_nightly(sound, NOW) else {
+            panic!("expected fresh nightly release");
+        };
+        assert_eq!(nightly.tag, "v0.1.0-nightly.20261009.1.1");
+    }
 }

@@ -195,6 +195,21 @@ pub(super) fn owned(prefix: &Path, app_id: &str, owner: u32) -> Result<HashSet<P
     Ok(out)
 }
 
+/// The migration removes the protected list last. If pkg already owns the app and
+/// the list is gone, only the desktop install record still needs to catch up.
+pub(super) fn migration_paths(prefix: &Path, app_id: &str, owner: u32, package_registered: impl FnOnce() -> bool) -> Result<Vec<PathBuf>, String> {
+    let list = prefix.join(relative(app_id));
+    if std::fs::symlink_metadata(&list).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) && package_registered() {
+        return Ok(Vec::new());
+    }
+    let mut paths = owned(prefix, app_id, owner)?;
+    if let Some(path) = paths.iter().find(|p| has_symlink_ancestor(prefix, p)) {
+        return Err(format!("refusing to migrate a file behind a symbolic link: {}", path.display()));
+    }
+    paths.remove(&list);
+    Ok(paths.into_iter().chain(std::iter::once(list)).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,6 +245,20 @@ mod tests {
         assert_eq!(owned, expected);
         // Another app's files, or a protected file the app never installed, are not in it.
         assert!(!owned.contains(&prefix.join("bin/sudo")));
+    }
+
+    #[test]
+    fn package_migration_retries_cleanup_until_the_list_is_removed() {
+        let (dir, prefix) = installed(&["bin/wordcraft"]);
+        let owner = me(dir.path());
+        let list = prefix.join(relative("wordcraft"));
+        let paths = || migration_paths(&prefix, "wordcraft", owner, || true);
+        assert_eq!(paths().unwrap(), [prefix.join("bin/wordcraft"), list.clone()]);
+        std::fs::write(&list, b"").unwrap();
+        assert!(paths().is_err());
+        std::fs::remove_file(&list).unwrap();
+        assert!(paths().unwrap().is_empty());
+        assert!(migration_paths(&prefix, "wordcraft", owner, || false).is_err());
     }
 
     fn run(args: &[std::ffi::OsString]) -> bool {

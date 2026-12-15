@@ -277,7 +277,7 @@ pub(crate) fn probe_host_package(adapter: Adapter, record: &Record) -> HostPacka
     let timeout = Duration::from_secs(10);
     if record.kind == PackageKind::Flatpak {
         return match crate::process::capture_flatpak(&["list", "--user", "--app", "--arch=x86_64", "--columns=application,version"], timeout) {
-            Some(list) => classify_flatpak_inventory(&list, adapter.package_id(), record),
+            Some(list) => classify_flatpak_inventory(&list, &adapter.flatpak_id(), record),
             None => HostPackagePresence::ProbeFailed("Could not read the user-scope Flatpak inventory.".into()),
         };
     }
@@ -412,7 +412,8 @@ pub(crate) fn reveal(app: &CraftApp, record: &Record, paths: &Paths, platform: P
         let adapter = nightly_profile::for_app(app, platform)?;
         adapter.validate_record(paths, record)?;
         require_owned_host_package(probe_host_package(adapter, record))?;
-        let output = crate::process::capture_flatpak(&["info", "--user", "--show-location", adapter.package_id()], std::time::Duration::from_secs(5))
+        let id = adapter.flatpak_id();
+        let output = crate::process::capture_flatpak(&["info", "--user", "--show-location", &id], std::time::Duration::from_secs(5))
             .ok_or("Could not determine the nightly Flatpak deployment folder.")?;
         let location = parse_flatpak_location(&output).ok_or("The nightly Flatpak deployment folder is unavailable.")?;
         return crate::process::open(location.as_os_str());
@@ -423,12 +424,12 @@ pub(crate) fn reveal(app: &CraftApp, record: &Record, paths: &Paths, platform: P
 
 #[cfg(target_os = "linux")]
 fn installed_from_flatpak(adapter: Adapter, record: &Record) -> Installed {
-    let id = adapter.package_id();
+    let id = adapter.flatpak_id();
     Installed {
         version: artcraft_launcher_core::version::parse(&record.version),
         source: InstallSource::Flatpak,
-        location: id.to_owned(),
-        package: Some(id.to_owned()),
+        location: id.clone(),
+        package: Some(id),
         externally_managed: false,
         origin: None,
         installation: Some("user".into()),
@@ -462,7 +463,7 @@ fn flatpak_run_args(adapter: Adapter, paths: &Paths, profile: &std::path::Path, 
     {
         args.push(format!("--filesystem={profile_str}"));
     }
-    args.push(adapter.package_id().into());
+    args.push(adapter.flatpak_id());
     args.extend(adapter.launch_arguments(paths, files)?);
     Ok(args)
 }
@@ -558,7 +559,7 @@ pub(crate) fn launch(
     crate::nightly_unix::approve(adapter, paths, record)?;
     #[cfg(windows)]
     let _authenticated = {
-        let root = crate::nightly_transaction::record_root(record, &paths.apps().join(app.id), adapter.executable())?.to_path_buf();
+        let root = crate::nightly_transaction::record_root(record, &paths.apps().join(app.id), &adapter.executable())?.to_path_buf();
         let files = record
             .files
             .iter()
@@ -633,9 +634,9 @@ pub(crate) fn remove(
             &mut |rec| probe_host_package(adapter, rec),
             &mut || match record.kind {
                 PackageKind::Flatpak => {
-                    let id = adapter.package_id();
+                    let id = adapter.flatpak_id();
                     let output = crate::process::flatpak_command()
-                        .args(["uninstall", "--user", "-y", "--noninteractive", id])
+                        .args(["uninstall", "--user", "-y", "--noninteractive", &id])
                         .output()
                         .map_err(|e| format!("couldn't start Flatpak ({e})"))?;
                     if !output.status.success() {
@@ -902,6 +903,37 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn craft_anything_flatpak_run_args_uses_sanitized_flatpak_id() {
+        use super::*;
+        use artcraft_launcher_core::Arch;
+        let platform = Platform { os: Os::Linux, arch: Arch::X64 };
+        let ca = nightly_profile::for_app(CraftApp::by_id("craft-anything").unwrap(), platform).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let paths = Paths::under(&root).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+        let version = "1.0.0-nightly.20261120.10.1.gabcdefabcdef";
+        let ca_rec = Record {
+            version: version.into(),
+            kind: PackageKind::Flatpak,
+            path: std::path::PathBuf::from(ca.flatpak_id()),
+            installed_at: 1,
+            files: Vec::new(),
+            needs_root: false,
+        };
+        let ca_inst = installed_from_flatpak(ca, &ca_rec);
+        assert_eq!(ca_inst.location, "ai.storyteller.craft_anything.nightly");
+        assert_eq!(ca_inst.package.as_deref(), Some("ai.storyteller.craft_anything.nightly"));
+        let ca_profile = ca.profile_root(&paths).unwrap();
+        let ca_args = flatpak_run_args(ca, &paths, &ca_profile, &[]).unwrap();
+        assert!(ca_args.iter().any(|arg| arg == "ai.storyteller.craft_anything.nightly"));
+        assert_eq!(
+            classify_flatpak_inventory(&format!("ai.storyteller.craft_anything.nightly\t{version}"), &ca.flatpak_id(), &ca_rec),
+            HostPackagePresence::Present
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn linux_pending_package_op_reconciles_interrupted_installs_and_upgrades() {
         use super::*;
         use artcraft_launcher_core::Arch;
@@ -921,12 +953,11 @@ mod tests {
             needs_root: false,
         };
 
-        assert_eq!(classify_flatpak_inventory("", adapter.package_id(), &fp_rec), HostPackagePresence::Absent);
-        assert_eq!(
-            classify_flatpak_inventory(&format!("{}\t{version}", adapter.package_id()), adapter.package_id(), &fp_rec),
-            HostPackagePresence::Present
-        );
-        assert!(matches!(classify_flatpak_inventory(adapter.package_id(), adapter.package_id(), &fp_rec), HostPackagePresence::ProbeFailed(_)));
+        let id = adapter.flatpak_id();
+        assert_eq!(classify_flatpak_inventory("", &id, &fp_rec), HostPackagePresence::Absent);
+        assert_eq!(classify_flatpak_inventory(&format!("{id}\t{version}"), &id, &fp_rec), HostPackagePresence::Present);
+        assert!(matches!(classify_flatpak_inventory(&id, &id, &fp_rec), HostPackagePresence::ProbeFailed(_)));
+
         let deb_rec = Record { kind: PackageKind::Deb, ..fp_rec.clone() };
         assert_eq!(classify_dpkg_inventory("", "photocraft-nightly", &deb_rec), HostPackagePresence::Absent);
         assert_eq!(classify_dpkg_inventory("photocraft-nightly|config-files|1.0.0", "photocraft-nightly", &deb_rec), HostPackagePresence::Absent);

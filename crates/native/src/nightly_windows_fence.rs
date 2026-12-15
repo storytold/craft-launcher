@@ -20,13 +20,14 @@ const PORTABLE_FOLDER: [&str; 2] = ["Programs", "ArtCraft"];
 /// its display name (`PhotoCraft`) and its catalog id (`photocraft`). The local app data folder
 /// holds both those names and the portable program default.
 pub(crate) fn windows_stable_paths(adapter: Adapter, appdata: &Path, local_appdata: &Path) -> Vec<PathBuf> {
+    let display = adapter.display();
     let mut paths = Vec::new();
     for base in [appdata, local_appdata] {
-        for name in [adapter.display(), adapter.app()] {
+        for name in [display.as_str(), adapter.app()] {
             paths.push(base.join(name));
         }
     }
-    paths.push(PORTABLE_FOLDER.iter().fold(local_appdata.to_path_buf(), |path, part| path.join(part)).join(adapter.display()));
+    paths.push(PORTABLE_FOLDER.iter().fold(local_appdata.to_path_buf(), |path, part| path.join(part)).join(&display));
     paths.sort();
     paths.dedup();
     paths

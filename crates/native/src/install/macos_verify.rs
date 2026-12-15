@@ -18,10 +18,33 @@ pub(crate) fn verify_with(
     app: &CraftApp,
     bundle: &Path,
     team: &str,
-    mut run: impl FnMut(&str, &[&str], Duration) -> Result<crate::process::RunOutput, String>,
+    run: impl FnMut(&str, &[&str], Duration) -> Result<crate::process::RunOutput, String>,
 ) -> Result<(), String> {
+    verify_identifiers_with(app.bundle_ids(), bundle, team, run)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn verify_bundle_id_with(
+    bundle_id: &str,
+    bundle: &Path,
+    team: &str,
+    run: impl FnMut(&str, &[&str], Duration) -> Result<crate::process::RunOutput, String>,
+) -> Result<(), String> {
+    verify_identifiers_with(std::iter::once(bundle_id), bundle, team, run)
+}
+
+fn verify_identifiers_with<I>(
+    bundle_ids: I,
+    bundle: &Path,
+    team: &str,
+    mut run: impl FnMut(&str, &[&str], Duration) -> Result<crate::process::RunOutput, String>,
+) -> Result<(), String>
+where
+    I: IntoIterator,
+    I::Item: AsRef<str>,
+{
     let path = bundle.to_str().ok_or("couldn't check the app's unusual path, so it wasn't installed")?;
-    let requirement = identity_requirement(app, team)?;
+    let requirement = identity_requirement_for(bundle_ids, team)?;
     for (check, program, args) in [
         // Do not apply the outer app's team or identifier requirement to its nested code.
         ("signature integrity", CODESIGN, vec!["--verify", "--all-architectures", "--deep", "--strict", path]),
@@ -87,14 +110,24 @@ fn assessment_status(output: &crate::process::RunOutput) -> Result<AssessmentSta
     Err("macOS returned an unknown Gatekeeper status, so the app wasn't installed".into())
 }
 
+#[cfg(test)]
 fn identity_requirement(app: &CraftApp, team: &str) -> Result<String, String> {
+    identity_requirement_for(app.bundle_ids(), team)
+}
+
+fn identity_requirement_for<I>(bundle_ids: I, team: &str) -> Result<String, String>
+where
+    I: IntoIterator,
+    I::Item: AsRef<str>,
+{
     if team.is_empty() || !team.bytes().all(|b| b.is_ascii_alphanumeric()) {
         return Err("no valid macOS signing team is configured, so the app wasn't installed".into());
     }
     let mut identifiers = Vec::new();
     // Catalog data only, never an identifier supplied by the downloaded app. Keep approved
     // former IDs so detecting/updating an older bundle still agrees with the catalog.
-    for id in app.bundle_ids() {
+    for id in bundle_ids {
+        let id = id.as_ref();
         if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_')) {
             return Err("no valid macOS bundle identity is configured, so the app wasn't installed".into());
         }

@@ -38,7 +38,7 @@ impl ReleaseSource for Published {
 #[test]
 fn shared_selection_legacy_native_follow_and_pin_keep_main_tag_checksums_and_publication_order() {
     // Apps without their own Nightly channel keep main's publication-time ordering.
-    for id in ["solidcraft", "pdfcraft"] {
+    for id in ["solidcraft", "mailcraft"] {
         let app = CraftApp::by_id(id).unwrap();
         assert!(!app.has_separate_nightly_channel(), "{id} must stay an app without its own Nightly channel here");
         for prefix in ["v1.0.0-dev.nightly.1", "v1.0.0-nightly.1"] {
