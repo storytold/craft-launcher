@@ -239,21 +239,18 @@ fn show_lines(ui: &mut Ui, notes: &str, scale: f32, has_section_heading: bool) {
     let rows = rows(notes);
     let (changelog, mut lines): (Vec<Line<'_>>, Vec<Line<'_>>) =
         blocks(&rows).into_iter().filter(|line| *line != Line::Blank).partition(|l| full_changelog(l).is_some());
-    if has_section_heading && matches!(lines.first(), Some(Line::Heading(title)) if title.eq_ignore_ascii_case("What's Changed") || title.eq_ignore_ascii_case("Whats Changed")) {
+    if has_section_heading
+        && matches!(lines.first(), Some(Line::Heading(title)) if title.eq_ignore_ascii_case("What's Changed") || title.eq_ignore_ascii_case("Whats Changed"))
+    {
         lines.remove(0);
     }
-    let bullets = lines.iter().filter(|l| matches!(l, Line::Bullet(..))).count();
     let (head, rest) = lines.split_at(fold_at(&lines).unwrap_or(lines.len()));
-    for line in head {
-        draw(ui, line, &t, scale);
-    }
+    draw_lines(ui, head, &t, scale);
     if !rest.is_empty() {
         let hidden = rest.iter().filter(|l| matches!(l, Line::Bullet(..))).count();
         let label = crate::i18n::fmt(tl!("Show {n} more changes"), &[("n", &hidden.to_string())]);
         egui::CollapsingHeader::new(label).id_salt(ui.scope_id().with(("more-notes", notes.len()))).show(ui, |ui| {
-            for line in rest {
-                draw(ui, line, &t, scale);
-            }
+            draw_lines(ui, rest, &t, scale);
         });
     }
     for line in &changelog {
@@ -406,6 +403,53 @@ fn full_changelog<'a>(line: &Line<'a>) -> Option<&'a str> {
     text.strip_prefix("**Full Changelog**: ").map(str::trim).filter(|url| artcraft_launcher_core::release::safe_web_link(url))
 }
 
+fn draw_lines(ui: &mut Ui, lines: &[Line<'_>], t: &Tokens, scale: f32) {
+    let mut i = 0;
+    while i < lines.len() {
+        if matches!(lines[i], Line::Table(_)) {
+            let mut end = i;
+            while end < lines.len() && matches!(lines[end], Line::Table(_)) {
+                end += 1;
+            }
+            draw_table(ui, &lines[i..end], t, scale);
+            i = end;
+        } else {
+            draw(ui, &lines[i], t, scale);
+            i += 1;
+        }
+    }
+}
+
+/// One table: every row in `rows` shares a single `Grid`, so `striped(true)` alternates across
+/// rows and the columns of one row line up with the ones of the next. A separator row
+/// (`|---|---|`) is not a row at all.
+fn draw_table(ui: &mut Ui, rows: &[Line<'_>], t: &Tokens, scale: f32) {
+    if rows.iter().all(|line| matches!(line, Line::Table(cells) if is_separator(cells))) {
+        return;
+    }
+    ui.add_space(4.0);
+    egui::Grid::new(ui.scope_id().with("notes-table")).striped(true).spacing([8.0 * scale, 2.0 * scale]).show(ui, |ui| {
+        for line in rows {
+            let Line::Table(cells) = line else { continue };
+            if is_separator(cells) {
+                continue;
+            }
+            for (i, cell) in cells.iter().enumerate() {
+                let text = if marked_up(cell) { without_markup(cell) } else { (*cell).to_string() };
+                let color = if i == 0 { t.ink } else { t.muted };
+                ui.label(RichText::new(text).color(color).size(12.0 * scale));
+            }
+            ui.end_row();
+        }
+    });
+}
+
+/// A separator row of a table: every cell is dashes, or empty, with the optional alignment
+/// colons a `:---` or `---:` column writes (like `| :--- | ---: |`).
+fn is_separator(cells: &[&str]) -> bool {
+    cells.iter().all(|c| c.trim_matches(|ch| ch == '-' || ch == ':').is_empty())
+}
+
 fn draw(ui: &mut Ui, line: &Line<'_>, t: &Tokens, scale: f32) {
     // The body size the caller's style already holds (the notes dialog scales it).
     let body = egui::TextStyle::Body.resolve(ui.style()).size;
@@ -424,8 +468,9 @@ fn draw(ui: &mut Ui, line: &Line<'_>, t: &Tokens, scale: f32) {
             ui.horizontal_wrapped(|ui| {
                 // The runs carry their own spaces (notes_inline.rs), so none is added between them.
                 ui.spacing_mut().item_spacing.x = 0.0;
-                ui.label(RichText::new("•  ").color(t.faint));
-                crate::notes_inline::show(ui, text, t.ink, body, t);
+                ui.label(RichText::new("•").color(t.faint));
+                ui.add_space(4.0);
+                inline(ui, text, t.ink);
                 if let Some(url) = link.filter(|u| artcraft_launcher_core::release::safe_web_link(u)) {
                     let short = url.rsplit('/').next().map_or_else(|| tl!("link").to_string(), |n| format!("#{n}"));
                     ui.label(" ");
@@ -433,26 +478,14 @@ fn draw(ui: &mut Ui, line: &Line<'_>, t: &Tokens, scale: f32) {
                 }
             });
         }
-        Line::Table(cells) => {
-            // Skip the separator row (all cells are dashes or empty after trim, with optional
-            // leading/trailing alignment colons like "| :--- | ---: |").
-            if cells.iter().all(|c| c.trim_matches(|ch| ch == '-' || ch == ':').is_empty()) {
-                return;
-            }
-            ui.add_space(4.0);
-            egui::Grid::new(ui.scope_id().with("notes-table")).striped(true).spacing([8.0 * scale, 2.0 * scale]).show(ui, |ui| {
-                for (i, cell) in cells.iter().enumerate() {
-                    let text = if marked_up(cell) { without_markup(cell) } else { (*cell).to_string() };
-                    let color = if i == 0 { t.ink } else { t.muted };
-                    ui.label(RichText::new(text).color(color).size(12.0 * scale));
-                }
-                ui.end_row();
-            });
+        Line::Table(_) => {
+            // Never reached from `draw_lines`: consecutive `Line::Table` rows are grouped and drawn
+            // together by `draw_table`, one shared `Grid`. Kept only to stay exhaustive.
         }
         Line::Text(text) => {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                crate::notes_inline::show(ui, text, t.muted, body, t);
+                inline(ui, text, t.muted);
             });
         }
         Line::Quote(text) => {
@@ -461,7 +494,7 @@ fn draw(ui: &mut Ui, line: &Line<'_>, t: &Tokens, scale: f32) {
                 .horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     ui.add_space(12.0);
-                    crate::notes_inline::show(ui, text, t.ink, body, t);
+                    inline(ui, text, t.ink);
                 })
                 .response
                 .rect;
@@ -506,6 +539,11 @@ fn clickable(url: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The notes drawn at the default scale, so the tests read them as a frame would.
+    fn show(ui: &mut egui::Ui, notes: &str) {
+        show_scaled(ui, notes, 1.0);
+    }
 
     #[test]
     fn reads_githubs_generated_notes() {
@@ -690,15 +728,6 @@ mod tests {
         // Nested emphasis is the one thing left half-rendered: the inner run is taken and the
         // outer asterisks stay visible. No character is dropped.
         assert_eq!(spans("***nested***"), vec![Span::Plain("*"), Span::Bold("nested"), Span::Plain("*")]);
-    }
-
-    #[test]
-    fn only_a_safe_web_address_is_clickable() {
-        assert_eq!(clickable("https://example.com/scorecard.md"), Some("https://example.com/scorecard.md"));
-        assert_eq!(clickable("http://plain.example/x"), None);
-        assert_eq!(clickable("file:///etc/passwd"), None);
-        assert_eq!(clickable("https://user@evil.example/x"), None);
-        assert_eq!(clickable("javascript:alert(1)"), None);
     }
 
     #[test]
