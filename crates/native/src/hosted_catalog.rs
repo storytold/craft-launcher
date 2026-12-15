@@ -57,33 +57,42 @@ pub fn load_once(http: Option<&Http>, paths: &Paths) {
                 if artcraft_launcher_core::catalog::app_icon_png(id).is_some_and(|b| valid_icon(b, digest)) {
                     continue;
                 }
-                let saved = cache.with_file_name(format!("catalog-icon-{digest}.png"));
-                let icon = read_capped(&saved, MAX_ICON_BYTES).filter(|b| valid_icon(b, digest)).or_else(|| {
-                    if !network_available {
-                        return None;
-                    }
-                    let bytes = match http?.get_catalog_bytes(url, MAX_ICON_BYTES) {
-                        Ok(bytes) => bytes?,
-                        Err(_) => {
-                            network_available = false;
-                            return None;
-                        }
-                    };
-                    if !valid_icon(&bytes, digest) {
-                        return None;
-                    }
-                    if let Err(why) = write_atomic(&saved, &bytes) {
-                        log::warn!("could not cache catalog icon: {why}");
-                    }
-                    Some(bytes)
-                });
-                if let Some(icon) = icon {
+                if let Some(icon) = fetch_cached_icon(http, &cache, "catalog-icon", url, digest, &mut network_available) {
                     icons.insert(id.to_string(), icon);
                 }
             }
-            catalog.activate(icons);
+            let mut nightly_icons = HashMap::new();
+            for (id, url, digest) in catalog.nightly_icons() {
+                if let Some(icon) = fetch_cached_icon(http, &cache, "catalog-nightly-icon", url, digest, &mut network_available) {
+                    nightly_icons.insert(id.to_string(), icon);
+                }
+            }
+            catalog.activate_with_nightly_icons(icons, nightly_icons);
         }
     });
+}
+
+fn fetch_cached_icon(http: Option<&Http>, cache: &Path, prefix: &str, url: &str, digest: &str, network_available: &mut bool) -> Option<Vec<u8>> {
+    let saved = cache.with_file_name(format!("{prefix}-{digest}.png"));
+    read_capped(&saved, MAX_ICON_BYTES).filter(|b| valid_icon(b, digest)).or_else(|| {
+        if !*network_available {
+            return None;
+        }
+        let bytes = match http?.get_catalog_bytes(url, MAX_ICON_BYTES) {
+            Ok(bytes) => bytes?,
+            Err(_) => {
+                *network_available = false;
+                return None;
+            }
+        };
+        if !valid_icon(&bytes, digest) {
+            return None;
+        }
+        if let Err(why) = write_atomic(&saved, &bytes) {
+            log::warn!("could not cache {prefix}: {why}");
+        }
+        Some(bytes)
+    })
 }
 
 fn saved_catalog(path: &Path) -> Option<VerifiedCatalog> {
@@ -93,7 +102,7 @@ fn saved_catalog(path: &Path) -> Option<VerifiedCatalog> {
     VerifiedCatalog::verify(saved.catalog.as_bytes(), saved.signature.as_bytes()).ok()
 }
 
-fn read_capped(path: &Path, max: usize) -> Option<Vec<u8>> {
+pub(crate) fn read_capped(path: &Path, max: usize) -> Option<Vec<u8>> {
     let file = std::fs::File::open(path).ok()?;
     if file.metadata().ok()?.len() > max as u64 {
         return None;
@@ -108,6 +117,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn fetch_cached_icon_reads_valid_disk_cache_and_rejects_tampered_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("launcher-catalog.json");
+        let png = artcraft_launcher_core::catalog::app_icon_png("photocraft").unwrap();
+        let digest = {
+            use sha2::{Digest, Sha256};
+            format!("{:x}", Sha256::digest(png))
+        };
+        let saved = cache.with_file_name(format!("catalog-nightly-icon-{digest}.png"));
+        std::fs::write(&saved, png).unwrap();
+
+        let mut net = true;
+        let hit = fetch_cached_icon(None, &cache, "catalog-nightly-icon", "https://getartcraft.com/unused.png", &digest, &mut net);
+        assert_eq!(hit.as_deref(), Some(png));
+
+        std::fs::write(&saved, b"not a png").unwrap();
+        let miss = fetch_cached_icon(None, &cache, "catalog-nightly-icon", "https://getartcraft.com/unused.png", &digest, &mut net);
+        assert!(miss.is_none());
+
+        net = false;
+        let offline = fetch_cached_icon(None, &cache, "catalog-nightly-icon", "https://getartcraft.com/unused.png", &digest, &mut net);
+        assert!(offline.is_none());
+    }
+
+    #[test]
     #[ignore = "requires the live signed catalog at getartcraft.com"]
     fn live_catalog_is_verified_cached_and_activated() {
         let dir = tempfile::tempdir().unwrap();
@@ -117,6 +151,24 @@ mod tests {
         let cache = paths.feed_cache().with_file_name("launcher-catalog.json");
         let verified = saved_catalog(&cache).expect("live catalog must be cached and verify with the pinned key");
         assert_eq!(verified.rejected_entries, 0);
+        // Exercise the actual release-feed parser against the same signed bytes the native
+        // startup path just fetched, not only the app and icon metadata.
+        use artcraft_launcher_core::catalog::LAUNCHER;
+        use artcraft_launcher_core::feed::{Feed, FeedAnswer};
+        let saved: Saved = serde_json::from_slice(&std::fs::read(&cache).unwrap()).unwrap();
+        let feed = Feed::parse_signed_catalog(saved.catalog.as_bytes(), saved.signature.as_bytes()).unwrap();
+        let now = crate::now();
+        assert!(matches!(feed.answer(&LAUNCHER, now), FeedAnswer::Fresh(Some(release)) if !release.assets.is_empty()));
+        for app in artcraft_launcher_core::hosted_catalog::apps() {
+            if feed.apps.get(app.id).is_some_and(|entry| entry.release.is_some()) {
+                assert!(
+                    matches!(feed.answer(app, now), FeedAnswer::Fresh(Some(release)) if !release.assets.is_empty()),
+                    "invalid live stable release for {}",
+                    app.id
+                );
+            }
+        }
+        assert!(feed.apps.get("photocraft").is_some_and(|entry| entry.release.is_some()));
         let icons: Vec<_> = verified.icons().collect();
         assert!(!icons.is_empty());
         for (id, _, digest) in icons {
@@ -131,8 +183,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("catalog.json");
         let mut saved = Saved {
-            catalog: include_str!("../../core/tests/fixtures/hosted-catalog.toml").into(),
-            signature: include_str!("../../core/tests/fixtures/hosted-catalog.toml.sig").into(),
+            catalog: std::str::from_utf8(artcraft_launcher_core::hosted_catalog::BUILD_CATALOG_TOML).unwrap().into(),
+            signature: std::str::from_utf8(artcraft_launcher_core::hosted_catalog::BUILD_CATALOG_SIG).unwrap().into(),
         };
         write_atomic(&path, &serde_json::to_vec(&saved).unwrap()).unwrap();
         assert!(saved_catalog(&path).is_some());
