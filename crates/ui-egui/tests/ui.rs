@@ -7124,6 +7124,8 @@ fn search_results_close_when_tab_leaves_the_last_result() {
     h.run_steps(2);
     h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text("craft");
     h.run_steps(4);
+    // Font hits that join during the Down presses below would leave the focus short of the last result.
+    wait_for_fonts(&mut h);
     assert!(search_results(&h).is_some(), "the results must be open");
     for _ in 0..40 {
         h.key_press(egui::Key::ArrowDown);
