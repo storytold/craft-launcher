@@ -461,7 +461,7 @@ fn verify_content(adapter: Adapter, root: &Path, files: &[PathBuf]) -> Result<()
                 return Err("The nightly CLI is not executable.".into());
             }
             #[cfg(target_os = "linux")]
-            elf_x86_64(&path)?;
+            elf_x86_64_for(&path, "CLI")?;
             continue;
         }
         if file != &executable
@@ -477,10 +477,15 @@ fn verify_content(adapter: Adapter, root: &Path, files: &[PathBuf]) -> Result<()
 /// The x86_64 Linux header every app's GUI program must still carry.
 #[cfg(any(target_os = "linux", test))]
 fn elf_x86_64(path: &Path) -> Result<(), String> {
+    elf_x86_64_for(path, "GUI")
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn elf_x86_64_for(path: &Path, program: &str) -> Result<(), String> {
     let mut header = [0u8; 20];
     std::fs::File::open(path).and_then(|mut file| file.read_exact(&mut header)).map_err(|e| e.to_string())?;
     if &header[..7] != b"\x7fELF\x02\x01\x01" || header[18..20] != [62, 0] || !matches!(header[16..18], [2, 0] | [3, 0]) {
-        return Err("The nightly GUI is not an x86_64 Linux ELF executable.".into());
+        return Err(format!("The nightly {program} is not an x86_64 Linux ELF executable."));
     }
     Ok(())
 }

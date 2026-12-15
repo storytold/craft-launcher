@@ -631,7 +631,7 @@ fn mac_nightly_requires_the_pinned_team_its_own_identifier_and_notarization() {
 }
 
 /// cadcraft's Linux flavor is its launcher script, the program beside it, its badge and notices:
-/// every required file is required, nothing else may join them, and PhotoCraft's badge is not its own.
+/// the matching CLI is optional, and PhotoCraft's badge is not its own.
 #[test]
 fn cadcraft_linux_layout_requires_its_script_and_binary_and_refuses_other_content() {
     let cadcraft = cadcraft_linux();
@@ -669,7 +669,7 @@ fn cadcraft_linux_layout_requires_its_script_and_binary_and_refuses_other_conten
     assert!(validate_layout(Adapter::PhotoCraftWindowsV1, &[PathBuf::from("photocraft.exe")]).is_err());
 }
 
-/// Only the entrypoint and the row's binary may be executable in another app's program folder.
+/// Only the entrypoint, its GUI binary, and the matching CLI may be executable.
 #[test]
 fn cadcraft_linux_content_refuses_a_second_executable() {
     let temp = tempfile::tempdir().unwrap();
