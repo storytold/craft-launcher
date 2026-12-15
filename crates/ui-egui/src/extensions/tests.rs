@@ -172,6 +172,74 @@ fn shown(list: bool, installed_only: bool) -> egui_kittest::Harness<'static, Ext
 }
 
 #[test]
+fn the_details_dialog_installs_the_offer_for_its_hub_project() {
+    use artcraft_launcher_core::extensions::{PackageAction, PackageOffer, PackageReply};
+    use std::cell::Cell;
+
+    const PROJECT: &str = "project_0123456789abcdefghjkmnpqrs";
+    const DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    struct SignedBackend(Cell<bool>);
+    impl Backend for SignedBackend {
+        fn send(&mut self, _command: Command) {}
+        fn poll(&mut self) -> Vec<Event> {
+            Vec::new()
+        }
+        fn capabilities(&self) -> Capabilities {
+            NoBackend.capabilities()
+        }
+        fn platform(&self) -> Option<artcraft_launcher_core::Platform> {
+            None
+        }
+        fn now(&self) -> i64 {
+            0
+        }
+        fn extension_packages_available(&self) -> bool {
+            true
+        }
+        fn extension_package(&self, public_id: &str, action: PackageAction) -> Result<PackageReply, String> {
+            assert_eq!(public_id, PROJECT);
+            match action {
+                PackageAction::Inspect => {}
+                PackageAction::Install { sha256 } => {
+                    assert_eq!(sha256, DIGEST);
+                    self.0.set(true);
+                }
+                PackageAction::SetEnabled { .. } => panic!("unexpected enable request"),
+            }
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            tx.send(Ok(Some(PackageOffer {
+                name: "Ink Swatches".into(),
+                extension_id: "org.storytold.ink-swatches".into(),
+                version: "1.2.0".into(),
+                kind: "resource".into(),
+                sha256: DIGEST.into(),
+                size: 1024,
+                installed: self.0.get(),
+                apps: Vec::new(),
+            })))
+            .map_err(|error| error.to_string())?;
+            Ok(rx)
+        }
+    }
+
+    let mut item = listing("Ink Brush", "ink-brush");
+    item.details.public_id = Some(PROJECT.into());
+    let mut extensions = Extensions { detail: Some(("studio".into(), "ink-brush".into())), ..Default::default() };
+    extensions.fixture(CatalogPage { items: vec![item], next_offset: None, total: Some(1) }, Vec::new());
+    let mut harness = egui_kittest::Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(720.0, 700.0))
+        .allow_missing_glyphs()
+        .build_ui_state(|ui, (extensions, backend)| extensions.body(ui, backend), (extensions, SignedBackend(Cell::new(false))));
+    harness.run_steps(3);
+    harness.get_by_label("Install · Ink Swatches").click_accesskit();
+    harness.run_steps(3);
+    assert!(harness.state().1.0.get());
+    assert!(harness.query_by_label("Install · Ink Swatches").is_none());
+    assert!(harness.query_by_label("Installed").is_some());
+}
+
+#[test]
 fn list_and_installed_rows_link_to_the_project_page_like_cards() {
     for (list, installed_only) in [(false, false), (true, false), (false, true)] {
         let mut harness = shown(list, installed_only);
