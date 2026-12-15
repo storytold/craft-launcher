@@ -407,6 +407,7 @@ dependencies = [
  "craft-host",
  "craft-i18n",
  "craft-theme",
+ "craft-theme-store",
  "craft-ui",
  "craft-window",
  "egui",
@@ -1531,6 +1532,18 @@ dependencies = [
  "serde",
  "serde_json",
  "smallvec",
+]
+
+[[package]]
+name = "craft-theme-store"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=d0ea46b9fdd364de1115451629550eed2e03afcd#d0ea46b9fdd364de1115451629550eed2e03afcd"
+dependencies = [
+ "craft-atomic",
+ "craft-theme",
+ "dirs 7.0.0",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

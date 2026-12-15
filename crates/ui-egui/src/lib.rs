@@ -81,6 +81,8 @@ pub mod theme;
 mod theme_faces;
 mod theme_fonts;
 mod theme_legacy;
+mod theme_map;
+pub mod theme_suite;
 mod toggle;
 #[cfg(not(target_arch = "wasm32"))]
 mod ui_fonts;

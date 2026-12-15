@@ -1,0 +1,167 @@
+//! Builds the launcher's colour [`Tokens`] from a resolved suite theme (`craft_theme::resolve`).
+//!
+//! Most launcher tokens read one suite token each ([`MAP`]); the launcher's own theme files pin
+//! exactly those, so they resolve to the launcher's palettes. The rest (table, menu and nav
+//! colours) have no suite token: the launcher's own themes keep their tuned values, and any other
+//! theme derives them from the nearest suite token.
+//!
+//! Invariants: every colour is opaque (a translucent suite colour is laid over `surface.panel`,
+//! where the suite measures it), and [`fit`] holds the launcher's own contrast minimums whatever
+//! the theme, without moving a colour that already meets them.
+
+use craft_theme::{ColorTokens, Rgba, ensure_contrast};
+use egui::Color32;
+
+use crate::theme::{Palette, Tokens};
+
+/// A suite colour as the launcher paints it: opaque, over `on`.
+fn paint(c: Rgba, on: Rgba) -> Color32 {
+    let [r, g, b, _] = craft_theme::over(c, on).0;
+    Color32::from_rgb(r, g, b)
+}
+
+fn rgba(c: Color32) -> Rgba {
+    Rgba::from(c)
+}
+
+/// The suite token each mapped launcher token reads, by path. The launcher's theme files pin these
+/// paths, so this list and `themes/*.json` change together; a test holds the files to it.
+#[cfg(test)]
+pub(crate) const MAP: [&str; 30] = [
+    "surface.background",
+    "surface.sunken",
+    "surface.panel",
+    "surface.chrome",
+    "surface.control",
+    "surface.raised",
+    "surface.knob",
+    "surface.inverse",
+    "text.normal",
+    "text.muted",
+    "text.faint",
+    "text.on_inverse",
+    "line.border",
+    "line.control_edge",
+    "line.divider",
+    "line.outline",
+    "line.focus",
+    "accent.solid",
+    "accent.text",
+    "accent.strong",
+    "accent.soft",
+    "accent.border",
+    "state.hover",
+    "state.pressed",
+    "state.selected",
+    "status.good.fg",
+    "status.warn.fg",
+    "status.bad.fg",
+    "status.bad.bg",
+    "status.bad.border",
+];
+
+/// The launcher tokens of one appearance from the suite colours `c`. `tuned` is the launcher's own
+/// palette in this appearance when the theme is one of its own (in Standard contrast): its values
+/// stand in for the tokens the suite has no name for. `skin` is the palette that fills the rest.
+pub(crate) fn tokens(c: &ColorTokens, dark: bool, tuned: Option<&Tokens>, skin: Palette) -> Tokens {
+    let panel = c.surface.panel;
+    let p = |color: Rgba| paint(color, panel);
+    let (bg, sunken, surface, control, popover) =
+        (p(c.surface.background), p(c.surface.sunken), p(c.surface.panel), p(c.surface.control), p(c.surface.raised));
+    let (ink, muted, faint) = (p(c.text.normal), p(c.text.muted), p(c.text.faint));
+    let (line, line_strong, divider, outline) = (p(c.line.border), p(c.line.control_edge), p(c.line.divider), p(c.line.outline));
+    let (hover, selected) = (p(c.state.hover), p(c.state.selected));
+    let (accent, accent_ink, bad) = (p(c.accent.solid), p(c.accent.text), p(c.status.bad.fg));
+    // Tokens without a suite name: the tuned palette's, else the nearest suite token.
+    let derived = Tokens {
+        ink_strong: ink,
+        table_header: sunken,
+        table_action: control,
+        table_action_border: line_strong,
+        table_outline: line,
+        context_surface: surface,
+        action_menu: popover,
+        segment_selected: selected,
+        border_top_bar_edge: divider,
+        border_nav: line,
+        border_popover: line_strong,
+        table_row_hover: hover,
+        menu_item_hover: hover,
+        surface_button_hover: hover,
+        toggle_track_off: line_strong,
+        card_hover_border: outline,
+        transfer_active: accent_ink,
+        transfer_paused: faint,
+        transfer_interrupted: bad,
+        ..Tokens::of(skin, dark)
+    };
+    let extra = tuned.unwrap_or(&derived);
+    let t = Tokens {
+        palette: skin,
+        dark,
+        bg,
+        sunken,
+        ink,
+        muted,
+        faint,
+        line,
+        line_strong,
+        table_divider: divider,
+        consent_action: p(c.accent.strong),
+        accent,
+        accent_ink,
+        invert_bg: p(c.surface.inverse),
+        invert_fg: paint(c.text.on_inverse, c.surface.inverse),
+        surface,
+        top_bar: p(c.surface.chrome),
+        control,
+        popover,
+        hover,
+        hover_border: outline,
+        pressed: p(c.state.pressed),
+        focus: p(c.line.focus),
+        selected,
+        table_update: p(c.accent.soft),
+        table_update_border: p(c.accent.border),
+        toggle_track_on: accent,
+        toggle_knob: p(c.surface.knob),
+        danger_hover: p(c.status.bad.bg),
+        danger_border: p(c.status.bad.border),
+        good: p(c.status.good.fg),
+        warn: p(c.status.warn.fg),
+        bad,
+        ..*extra
+    };
+    fit(t)
+}
+
+/// `fg`, moved along its lightness only as far as it needs to reach `min` on each of `on`.
+fn reach(fg: Color32, on: &[Color32], min: f64) -> Color32 {
+    let mut fg = rgba(fg);
+    // Moving away from one surface can bring it nearer another; a second pass settles it.
+    for _ in 0..2 {
+        for &bg in on {
+            fg = ensure_contrast(fg, rgba(bg), min);
+        }
+    }
+    let [r, g, b, _] = fg.0;
+    Color32::from_rgb(r, g, b)
+}
+
+/// Holds the launcher's contrast minimums whatever the theme: text 4.5:1 (WCAG AA) and the
+/// switch's parts 3:1. A colour that already meets them is left as it is, so the
+/// launcher's own palettes pass through unchanged.
+fn fit(mut t: Tokens) -> Tokens {
+    t.muted = reach(t.muted, &[t.table_header, t.context_surface, t.bg, t.surface], 4.5);
+    t.consent_action = reach(t.consent_action, &[Color32::WHITE], 4.5);
+    // The knob stays light (the suite's `surface.knob`); the tracks move away from it. In light
+    // mode the knob is edged in muted text, so it first moves away from that.
+    if !t.dark {
+        t.toggle_knob = reach(t.toggle_knob, &[t.muted], 3.0);
+        t.toggle_track_off = reach(t.toggle_track_off, &[t.muted], 3.0);
+    } else {
+        t.toggle_track_off = reach(t.toggle_track_off, &[t.toggle_knob], 3.0);
+    }
+    t.toggle_track_on = reach(t.toggle_track_on, &[t.toggle_knob], 3.0);
+    t
+}
