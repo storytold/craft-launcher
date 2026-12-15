@@ -152,7 +152,8 @@ pub(crate) fn nav_icon_joined(
     selected: bool,
 ) -> Response {
     let t = Tokens::get(ui.ctx());
-    if ui.ctx().content_rect().width() >= 1200.0 && height == 40.0 {
+    // Every header width keeps the shared square, so a narrower window doesn't fall back to bare dividers.
+    if height >= 36.0 {
         // Joined: the shared icon square, as in the toolbar.
         if joined_left {
             ui.add_space(-JOINED_OVERLAP);

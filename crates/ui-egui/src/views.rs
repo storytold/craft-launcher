@@ -190,12 +190,20 @@ fn header_page_choices(nightly_visible: bool, extensions: bool) -> Vec<(Option<P
     choices
 }
 
-fn header_page_sizes(choices: &[(Option<Page>, widgets::Cell<'static>)], nightly_visible: bool, wide_tabs: bool) -> Vec<egui::Vec2> {
+/// How far the header is into its wide layout: 0 at 1024 points and below, 1 from 1200, linear
+/// between, so the brand column and tab widths ease in instead of jumping at one width.
+fn header_wide_ramp(width: f32) -> f32 {
+    ((width - 1024.0) / (1200.0 - 1024.0)).clamp(0.0, 1.0)
+}
+
+/// Each tab's size; `ramp` ([`header_wide_ramp`]) scales the wide layout's minimum widths, which
+/// never go below the label's own width plus padding ([`header_pages_width`]).
+fn header_page_sizes(choices: &[(Option<Page>, widgets::Cell<'static>)], nightly_visible: bool, ramp: f32) -> Vec<egui::Vec2> {
     choices
         .iter()
         .map(|(page, _)| {
-            let min_w = if wide_tabs {
-                match (page, nightly_visible) {
+            let min_w = ramp
+                * match (page, nightly_visible) {
                     (Some(Page::Apps), true) => 78.0,
                     (None, true) => 85.0,
                     (Some(Page::Fonts), true) => 76.0,
@@ -204,10 +212,7 @@ fn header_page_sizes(choices: &[(Option<Page>, widgets::Cell<'static>)], nightly
                     (Some(Page::Fonts), false) => 89.0,
                     (Some(Page::Extensions), false) => 154.0,
                     (None, false) => 85.0,
-                }
-            } else {
-                0.0
-            };
+                };
             vec2(min_w, 38.0)
         })
         .collect()
@@ -235,11 +240,12 @@ impl LauncherUi {
         let wide_desktop = width >= 1200.0;
         let nightly_visible = self.nightly_tab_visible();
         let choices = header_page_choices(nightly_visible, self.flags.extensions);
-        let tab_sizes = header_page_sizes(&choices, nightly_visible, wide_desktop);
+        let ramp = header_wide_ramp(width);
+        let tab_sizes = header_page_sizes(&choices, nightly_visible, ramp);
         let tabs_w = header_pages_width(ui, &choices, &tab_sizes);
         let logo_style = self.settings.logo;
         let logo = crate::brand::size(logo_style, false);
-        let side_pad = if bar == TitleBar::MacOs {
+        let side_pad: f32 = if bar == TitleBar::MacOs {
             8.0
         } else if width >= 1024.0 {
             40.0
@@ -254,11 +260,14 @@ impl LauncherUi {
             (width - crate::catalog_layout::CatalogLayout::new(width, self.settings.icon_size).rail) / 2.0
         };
         let utility = 40.0;
-        let win_gap = if wide_desktop { 16.0 } else { 8.0 };
-        let utility_w = if wide_desktop { 36.0 * 2.0 - widgets::JOINED_OVERLAP } else { utility * 2.0 };
+        let win_gap = 8.0 + 8.0 * ramp;
+        let utility_w = 36.0 * 2.0 - widgets::JOINED_OVERLAP;
         let right_w = right_inset + utility_w + if bar == TitleBar::Custom { widgets::window_buttons_width() + win_gap } else { 0.0 };
         let mac_w = if bar == TitleBar::MacOs { TRAFFIC_LIGHTS_W } else { 0.0 };
-        let full_brand_w = if wide_desktop { 258.0 } else { side_pad + logo.x + 16.0 };
+        // The logo's inset and the brand column grow with `ramp` to the wide layout's 40 and 258.
+        let logo_pad = side_pad + (40.0 - side_pad).max(0.0) * ramp;
+        let narrow_brand_w = side_pad + logo.x + 16.0;
+        let full_brand_w = narrow_brand_w + (258.0 - narrow_brand_w).max(0.0) * ramp;
         let compact_brand = !wide_desktop && mac_w + full_brand_w + tabs_w + 12.0 + right_w > width;
         let brand_w = if compact_brand { 48.0 } else { full_brand_w };
         if bar != TitleBar::Native {
@@ -275,11 +284,7 @@ impl LauncherUi {
             let logo_rect = if compact_brand {
                 Rect::from_center_size(cell.center(), crate::brand::size(logo_style, true))
             } else {
-                let logo_center = if wide_desktop {
-                    egui::pos2(cell.left() + 40.0 + logo.x / 2.0, cell.center().y)
-                } else {
-                    egui::pos2(cell.left() + side_pad + logo.x / 2.0, cell.center().y)
-                };
+                let logo_center = egui::pos2(cell.left() + logo_pad + logo.x / 2.0, cell.center().y);
                 Rect::from_center_size(logo_center, logo)
             };
             crate::brand::paint(ui, logo_style, compact_brand, logo_rect, &t);
@@ -313,7 +318,8 @@ impl LauncherUi {
                     }
                     let remaining = ui.available_width();
                     let gap = ((remaining - 480.0) * 0.5).max(12.0);
-                    let field_width = (remaining - gap).min(480.0);
+                    // The same gap on its right, so the field never runs up against the bell.
+                    let field_width = (remaining - 2.0 * gap).min(480.0);
                     if field_width >= MIN_HEADER_SEARCH_W {
                         ui.add_space(gap);
                         self.apps_search(ui, field_width);
@@ -529,9 +535,10 @@ impl LauncherUi {
         // The field moves between header and page body as the window narrows.
         let field_id = egui::Id::unique("apps-search");
         // Any modal in front (a dialog, the details drawer, a Nightly prompt, Extension Details)
-        // keeps the shortcut and the results away from the page behind it.
+        // keeps the shortcut and the results away from the page behind it. Settings is a page in
+        // the window, not a modal, so the search works there and a result leaves it.
         let can_search = self.detail.is_none()
-            && self.dialog.is_none()
+            && self.dialog.as_ref().is_none_or(|d| matches!(d, Dialog::Settings))
             && !self.nightly.consent_open
             && !self.nightly.uninstall_open()
             && !(self.page == Page::Extensions && self.extensions.detail_open())
@@ -1013,6 +1020,8 @@ impl LauncherUi {
         }
         if selected.is_some() {
             self.nightly.active = false;
+            // Only Settings can be open here (`can_search`); the result's page replaces it.
+            self.dialog = None;
         }
         match selected {
             Some(Hit::App(id)) => {
@@ -1291,22 +1300,34 @@ impl LauncherUi {
     // ---- grid ----------------------------------------------------------------------------
 
     /// Pinned apps first (user order), then every other app in one block in the chosen order,
-    /// installed or not (Jeremy, 03/12: no separate "Not installed" section).
+    /// installed or not (Jeremy, 03/12: no separate "Not installed" section). With "Group apps
+    /// not installed" on (Settings > Appearance), those apps follow under a heading of their own.
     pub(crate) fn grid(&mut self, ui: &mut Ui, ids: &[&'static str]) {
-        let pinned_n = ids.iter().take_while(|id| self.settings.is_pinned(id)).count();
-        let (pinned, rest) = ids.split_at(pinned_n);
-        if !pinned.is_empty() {
-            let t = Tokens::get(ui.ctx());
-            widgets::hud(ui, tl!("Pinned"), t.faint);
-            ui.add_space(12.0);
-            self.grid_block(ui, pinned, false);
-            if !rest.is_empty() {
+        let [pinned, installed, missing] = self.catalog_sections(ids);
+        // The card only leads to the Extensions page, so it shows where that page does (`EXTENSIONS`).
+        // It ends the last section after Pinned.
+        let bridge = self.flags.extensions && self.origin_filter == Some(AppKind::Community) && self.search.is_empty();
+        let t = Tokens::get(ui.ctx());
+        let sections = [
+            (Some(tl!("Pinned")), pinned, false),
+            (None, installed, bridge && missing.is_empty()),
+            (Some(tl!("Not installed")), missing, bridge && !missing.is_empty()),
+        ];
+        let mut first = true;
+        for (heading, ids, bridge) in sections {
+            if ids.is_empty() && !bridge {
+                continue;
+            }
+            if !first {
                 ui.add_space(28.0);
             }
+            first = false;
+            if let Some(heading) = heading {
+                widgets::hud(ui, heading, t.muted);
+                ui.add_space(12.0);
+            }
+            self.grid_block(ui, ids, bridge);
         }
-        // The card only leads to the Extensions page, so it shows where that page does (`EXTENSIONS`).
-        let bridge = self.flags.extensions && self.origin_filter == Some(AppKind::Community) && self.search.is_empty();
-        self.grid_block(ui, rest, bridge);
         ui.add_space(24.0);
     }
 
@@ -1377,6 +1398,10 @@ impl LauncherUi {
         let content = geometry.content;
         let t = Tokens::get(ui.ctx());
         let status = entry.status(self.platform, self.caps.manage_apps);
+        // An app not installed is greyed out: its icon, name and version lose the app's colour.
+        // Its Install button keeps its look (Jeremy, 15/12).
+        let in_colour = status.is_installed();
+        let version_ink = if in_colour { t.app_ink(app) } else { t.ink };
         // The whole card takes clicks: a click opens the details where the app has them, and a
         // right-click (or Shift+F10 with the card focused) opens the same menu as the "…" button,
         // so either way reaches it (Jeremy, 05/12). The buttons drawn later lie above the card.
@@ -1409,7 +1434,7 @@ impl LauncherUi {
         // No transfer edge on cards: the card's own progress bar already shows the transfer, and a
         // second bar along the bottom said the same thing twice (Jeremy, 03/12). Table rows keep it.
         let icon_rect = geometry.icon;
-        if let Some(icon) = crate::icons::app_image(ui.ctx(), id, true) {
+        if let Some(icon) = crate::icons::app_image(ui.ctx(), id, in_colour) {
             icon.corner_radius((icon_size * 0.21).round() as u8).paint_at(ui, icon_rect);
         }
         let icon = ui.interact(icon_rect, ui.scope_id().with(("card-icon", id)), Sense::hover());
@@ -1420,7 +1445,7 @@ impl LauncherUi {
             ui.new_child(egui::UiBuilder::new().id_salt(("identity", id)).max_rect(info).layout(egui::Layout::top_down(egui::Align::Min)));
         identity.spacing_mut().item_spacing.y = 8.0;
         identity.spacing_mut().interact_size.y = 0.0;
-        widgets::wordmark(&mut identity, app, geometry.name_size());
+        widgets::wordmark_in(&mut identity, app, geometry.name_size(), in_colour);
         // One line of description and the publisher's line at one place on every card, installed
         // or not, so every card has the same height and spacing (`card_row_height`).
         crate::card_parts::blurb(&mut identity, tr_ctx(current(), app.id, app.tagline), t.muted, 1);
@@ -1439,7 +1464,7 @@ impl LauncherUi {
                     if let Some(newer) = self.out_of_reach(&entry) {
                         let style = ui.style().clone();
                         let mut job = egui::text::LayoutJob::default();
-                        RichText::new(version.to_string()).size(12.0).color(t.app_ink(app)).append_to(
+                        RichText::new(version.to_string()).size(12.0).color(version_ink).append_to(
                             &mut job,
                             &style,
                             egui::FontSelection::Default,
@@ -1456,7 +1481,7 @@ impl LauncherUi {
                             resp.on_hover_text(tip);
                         }
                     } else {
-                        crate::card_parts::version_note(ui, tl!("Current Version"), &version.to_string(), t.app_ink(app), t.muted);
+                        crate::card_parts::version_note(ui, tl!("Current Version"), &version.to_string(), version_ink, t.muted);
                     }
                 }
                 self.version_lock(ui, id);
@@ -1468,7 +1493,7 @@ impl LauncherUi {
             let version = crate::card_parts::strip_version(&entry, &status, behind.as_deref());
             meta.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let spans: Vec<_> =
-                    version.iter().map(|(text, highlighted)| (text.as_str(), if *highlighted { t.app_ink(app) } else { t.muted })).collect();
+                    version.iter().map(|(text, highlighted)| (text.as_str(), if *highlighted { version_ink } else { t.muted })).collect();
                 let r = widgets::hud_elided_spans(ui, &spans, (ui.available_width() - 24.0).max(0.0));
                 if let Some(tip) = out_of_reach_tip(self.out_of_reach(&entry)).or_else(|| crate::card_parts::last_updated(&entry)) {
                     r.on_hover_text(tip);
@@ -1479,7 +1504,7 @@ impl LauncherUi {
             // Not installed: the version Install would fetch, written like an installed card's
             // "Current Version" (Jeremy, 05/12). Nothing when no release is known.
             meta.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                crate::card_parts::version_note(ui, tl!("Available Version"), &latest, t.app_ink(app), t.muted);
+                crate::card_parts::version_note(ui, tl!("Available Version"), &latest, version_ink, t.muted);
             });
         }
         let transfer = entry.job.is_some() || entry.paused.is_some();
@@ -1589,21 +1614,35 @@ impl LauncherUi {
 
     // ---- table ---------------------------------------------------------------------------
 
+    /// One table, installed or not, in the order `visible_ids` gives (Jeremy, 03/12: no separate
+    /// "Not installed" section; clickable data headers choose the order). With "Group apps not
+    /// installed" on, those apps follow in a second table under their own heading, as in the grid.
     pub(crate) fn table(&mut self, ui: &mut Ui, ids: &[&'static str]) {
-        self.catalog_table(ui, ids);
+        let [pinned, installed, missing] = self.catalog_sections(ids);
+        let top = &ids[..pinned.len() + installed.len()];
+        self.catalog_table(ui, ids, top, "table-section");
+        if !missing.is_empty() {
+            if !top.is_empty() {
+                // The grid's gap between sections, less the space the table above ends with.
+                ui.add_space(28.0 - 7.0);
+            }
+            widgets::hud(ui, tl!("Not installed"), Tokens::get(ui.ctx()).muted);
+            ui.add_space(12.0);
+            self.catalog_table(ui, ids, missing, "table-section-not-installed");
+        }
     }
 
-    fn catalog_table(&mut self, ui: &mut Ui, ids: &[&'static str]) {
+    /// A table of the rows `group`. Its columns are sized for every row on the page (`all`), so
+    /// the two tables of a grouped page line up.
+    fn catalog_table(&mut self, ui: &mut Ui, all: &[&'static str], group: &[&'static str], salt: &str) {
         use egui_extras::{Column, TableBuilder};
         let t = Tokens::get(ui.ctx());
-        // One table, installed or not, in the order `visible_ids` gives (Jeremy, 03/12: no separate
-        // "Not installed" section; clickable data headers choose the order).
         {
-            let group = ids.to_vec();
+            let group = group.to_vec();
             if group.is_empty() {
                 return;
             }
-            ui.push_id("table-section", |ui| {
+            ui.push_id(salt, |ui| {
                 // The frame, heading row and dividers every table shares (`table.rs`).
                 let side = f32::from(crate::table::SIDE);
                 crate::table::frame(ui, crate::table::SIDE, |ui| {
@@ -1615,7 +1654,7 @@ impl LauncherUi {
                     let update_w = widgets::button_width(ui, tl!("Update"), 132.0);
                     let pin_slot = crate::density::control_h(ui) + 8.0;
                     // A pinned row leads its actions with the drag mark, unless the lock holds the order (`order_held`).
-                    let marks = !self.order_held() && ids.iter().any(|id| self.settings.is_pinned(id));
+                    let marks = !self.order_held() && all.iter().any(|id| self.settings.is_pinned(id));
                     let grip_slot = if marks { crate::card_order::MARK_SLOT_W + 8.0 } else { 0.0 };
                     // Whole points, so no column edge falls between pixels (button widths follow the text).
                     let controls_w = (update_w + open_w + 16.0 + crate::density::table_control_h(ui) + pin_slot + grip_slot).ceil();
@@ -1712,14 +1751,18 @@ impl LauncherUi {
                                                 self.detail = Some(id.to_string());
                                             }
                                         }
-                                        if let Some(icon) = crate::icons::app_image(ui.ctx(), id, true) {
+                                        if let Some(icon) = crate::icons::app_image(ui.ctx(), id, status.is_installed()) {
                                             ui.add(icon.fit_to_exact_size(vec2(32.0, 32.0)));
                                             ui.add_space(12.0);
                                         }
-                                        ui.add(egui::Label::new(widgets::wordmark_text(ui, entry.app, 15.0, true)).selectable(false));
+                                        ui.add(
+                                            egui::Label::new(widgets::wordmark_text(ui, entry.app, 15.0, status.is_installed())).selectable(false),
+                                        );
                                     });
                                     if show_description {
                                         row.col(|ui| {
+                                            // Stop short of the Publisher column, so a cut line reads apart from it.
+                                            ui.set_max_width((ui.available_width() - 32.0).max(0.0));
                                             ui.add(
                                                 egui::Label::new(RichText::new(tr_ctx(current(), id, entry.app.tagline)).color(t.muted)).truncate(),
                                             );

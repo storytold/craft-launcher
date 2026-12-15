@@ -1,5 +1,6 @@
-//! Settings > Appearance: mode, theme, logo, density, text size and icon size, the custom app icons,
-//! and the live preview beside them (Jeremy's design, 05/12).
+//! Settings > Appearance, in three pages (`settings_nav`): Theme (mode, palette, logo), Layout
+//! (density, text size, icon size, grouping the apps not installed) and App icons (the custom app
+//! icons), and the live preview beside all three (Jeremy's design, 05/12).
 //!
 //! Invariants: every value is written live to `settings`, so the preview and the window behind
 //! follow each click. The preview draws real values only (the installed version, the chosen
@@ -119,10 +120,10 @@ fn cell(label: &str) -> Cell<'_> {
 }
 
 impl LauncherUi {
-    pub(crate) fn settings_appearance(&mut self, ui: &mut Ui) {
+    /// Appearance > Theme: mode, palette and the header's logo.
+    pub(crate) fn settings_appearance_theme(&mut self, ui: &mut Ui) {
         let mut theme_choice = self.settings.theme;
         let modes = ThemeChoice::ALL.map(|c| (c, cell(c.label())));
-        let previous_scale = self.settings.text_scale_pct;
         rows_card(ui, |ui| {
             setting_row(ui, tl!("Mode"), tl!("Follow the system or choose a mode."), |ui, _| {
                 widgets::cells_filled(ui, &mut theme_choice, &modes, &[crate::settings_dialog::choice(ui, THIRD); 3]);
@@ -138,6 +139,15 @@ impl LauncherUi {
             crate::settings_dialog::stacked_row(ui, tl!("Logo"), tl!("The ArtCraft logo in the header."), 10.0, |ui, _| {
                 logo_grid(ui, &mut self.settings.logo);
             });
+        });
+        ui.add_space(14.0);
+        self.settings.theme = theme_choice;
+    }
+
+    /// Appearance > Layout: how much room controls, text and icons take, and how Apps is grouped.
+    pub(crate) fn settings_appearance_layout(&mut self, ui: &mut Ui) {
+        let previous_scale = self.settings.text_scale_pct;
+        rows_card(ui, |ui| {
             setting_row(ui, tl!("Density"), tl!("Comfortable gives controls more room."), |ui, _| {
                 let options = [(true, cell(tl!("Compact"))), (false, cell(tl!("Comfortable")))];
                 let previous = self.settings.compact_density;
@@ -163,12 +173,17 @@ impl LauncherUi {
                 let sizes = [IconSize::Small, IconSize::Medium, IconSize::Large].map(|size| (size, cell(icon_size_label(size))));
                 widgets::cells_filled(ui, &mut self.settings.icon_size, &sizes, &[crate::settings_dialog::choice(ui, THIRD); 3]);
             });
+            switch_row(
+                ui,
+                &mut self.settings.group_not_installed,
+                tl!("Group apps not installed"),
+                tl!("Lists apps you have not installed in their own section at the bottom of Apps."),
+            );
         });
         ui.add_space(14.0);
         if self.settings.text_scale_pct != previous_scale {
             self.apply_text_scale(ui.ctx());
         }
-        self.settings.theme = theme_choice;
     }
 
     /// Puts each custom icon on its app's shortcuts once, while "Update app shortcuts" is on. An
@@ -230,7 +245,6 @@ impl LauncherUi {
     /// that set, change or reset it. Community apps keep the icons they ship.
     pub(crate) fn settings_app_icons(&mut self, ui: &mut Ui, host: &mut dyn Host) {
         let t = Tokens::get(ui.ctx());
-        ui.add_space(10.0);
         ui.horizontal(|ui| {
             ui.label(widgets::heading(tl!("Custom app icons"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

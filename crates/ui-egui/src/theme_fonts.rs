@@ -20,9 +20,25 @@ pub fn install_fonts(ctx: &egui::Context, cjk: Option<Lang>) {
     let pct = ctx.data(|d| d.get_temp::<u16>(egui::Id::unique("launcher-text-size"))).unwrap_or(100);
     let scale = f32::from(pct) / 100.0;
     #[cfg(not(target_arch = "wasm32"))]
-    crate::ui_fonts::install(ctx, scale, cjk);
+    {
+        crate::ui_fonts::install(ctx, scale, cjk);
+        let pass = ctx.cumulative_pass_nr();
+        ctx.data_mut(|d| d.insert_temp(fonts_installed_id(), pass));
+    }
     #[cfg(target_arch = "wasm32")]
     ctx.set_fonts(font_definitions(scale, cjk));
+}
+
+/// The pass the app last replaced its font set. Preview eviction must wait until the next
+/// pass so it does not overwrite the new set with its copy of the old one.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn fonts_installed_on(ctx: &egui::Context) -> Option<u64> {
+    ctx.data(|d| d.get_temp(fonts_installed_id()))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn fonts_installed_id() -> egui::Id {
+    egui::Id::unique("launcher-fonts-installed-pass")
 }
 
 /// The font stack used by the web build and font-stack tests (the desktop build uses
