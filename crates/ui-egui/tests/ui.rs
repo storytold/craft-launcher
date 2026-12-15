@@ -6014,13 +6014,14 @@ fn an_occupied_folder_asks_before_replacing_it() {
 }
 
 #[test]
-fn available_apps_keep_their_brand_icon_before_and_after_hover() {
+fn an_app_not_installed_has_a_grey_icon_before_and_after_hover() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1180.0, 1100.0));
     h.run_steps(8);
-    let icon = h.get_by_label("CADCraft icon").rect();
-    // The most colourful pixel in the icon: how far apart its red, green and blue are.
-    let colour = |h: &mut Harness<'_, Option<LauncherUi>>| {
+    let installed = h.get_by_label("PhotoCraft icon").rect();
+    let missing = h.get_by_label("CADCraft icon").rect();
+    // The most colourful pixel in an icon: how far apart its red, green and blue are.
+    let colour = |h: &mut Harness<'_, Option<LauncherUi>>, icon: egui::Rect| {
         let image = h.render().unwrap();
         let mut most = 0_i32;
         for y in icon.top() as u32..icon.bottom() as u32 {
@@ -6032,13 +6033,12 @@ fn available_apps_keep_their_brand_icon_before_and_after_hover() {
         }
         most
     };
-    assert!(colour(&mut h) > 40, "the available app has its brand colours");
-    h.hover_at(icon.center());
+    let brand = colour(&mut h, installed);
+    assert!(brand > 40, "the installed app has its brand colours");
+    assert!(colour(&mut h, missing) * 4 < brand, "the app not installed is grey");
+    h.hover_at(missing.center());
     h.run_steps(8);
-    assert!(colour(&mut h) > 40);
-    h.hover_at(egui::pos2(5.0, 400.0));
-    h.run_steps(8);
-    assert!(colour(&mut h) > 40);
+    assert!(colour(&mut h, missing) * 4 < brand, "hovering does not bring the colours back");
 }
 
 /// Whether `text` is painted inside `area` (a combo box's caption has no node of its own).
