@@ -1153,10 +1153,7 @@ impl LauncherUi {
                     }
                     if can_group {
                         ui.separator();
-                        if ui.checkbox(&mut self.settings.group_by_installation, tl!("Group by install status")).changed() {
-                            // The toolbar follows the calculation of this frame's visible ids.
-                            ui.ctx().request_discard("the Apps sections changed");
-                        }
+                        ui.checkbox(&mut self.settings.group_by_installation, tl!("Group by install status"));
                     }
                 })
                 .response;
@@ -1308,7 +1305,7 @@ impl LauncherUi {
         let (pinned, rest) = ids.split_at(pinned_n);
         if !pinned.is_empty() {
             let t = Tokens::get(ui.ctx());
-            widgets::hud(ui, tl!("Pinned"), t.faint);
+            widgets::hud(ui, tl!("Pinned"), t.muted);
             ui.add_space(12.0);
             self.grid_block(ui, pinned, false);
             if !rest.is_empty() {
@@ -1336,7 +1333,7 @@ impl LauncherUi {
 
     fn installation_section(&mut self, ui: &mut Ui, ids: &[&'static str], installed: bool, bridge: bool) {
         let heading = if installed { tl!("Installed") } else { tl!("Not installed") };
-        widgets::hud(ui, heading, Tokens::get(ui.ctx()).faint);
+        widgets::hud(ui, heading, Tokens::get(ui.ctx()).muted);
         ui.add_space(12.0);
         self.grid_block(ui, ids, bridge);
     }

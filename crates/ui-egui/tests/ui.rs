@@ -6152,6 +6152,13 @@ fn grouping_the_apps_grid_keeps_pins_and_the_custom_order() {
     h.run_steps(4);
     assert_eq!(h.state().as_ref().unwrap().visible_ids_for_test(), before);
     assert!(h.query_by_label("Group by install status").is_none());
+
+    // Inspect the release frame itself, before a second frame can correct stale table ordering.
+    h.get_by_label("View").click();
+    h.step();
+    let divider = h.get_by_label("Not installed").rect();
+    assert!(h.get_by_role_and_label(Role::Label, "PhotoCraft").rect().bottom() < divider.top());
+    assert!(h.get_by_role_and_label(Role::Label, "VectorCraft").rect().top() > divider.bottom());
 }
 
 #[test]

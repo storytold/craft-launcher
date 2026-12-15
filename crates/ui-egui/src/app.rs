@@ -1503,15 +1503,13 @@ impl LauncherUi {
 
     /// The Craft App Suite as cards or a table, below the toolbar.
     fn apps_page(&mut self, ui: &mut egui::Ui, room: egui::Rect, rail: egui::Rect, header_has_search: bool) {
-        let ids = self.visible_ids();
-        self.cards_on_screen.clone_from(&ids);
         // The table is wider than a narrow window: let it scroll sideways too.
         let scroll = match self.settings.view {
             ViewMode::Grid => egui::ScrollArea::vertical(),
             ViewMode::Table => egui::ScrollArea::both(),
         };
         let place = PagePlace { room, rail, header_has_search };
-        self.scrolling_page(ui, place, scroll, "apps-page", Self::toolbar, |this, ui| this.apps_page_body(ui, &ids));
+        self.scrolling_page(ui, place, scroll, "apps-page", Self::toolbar, Self::apps_page_body);
     }
 
     /// The Nightly channel's page, in the same shell as the Apps page.
@@ -1602,15 +1600,18 @@ impl LauncherUi {
     }
 
     /// The cards or the table, and what ends a pin drag, inside the page's scroll area.
-    fn apps_page_body(&mut self, ui: &mut egui::Ui, ids: &[&'static str]) {
+    fn apps_page_body(&mut self, ui: &mut egui::Ui) {
+        // The toolbar can change the view, grouping or sort on this very frame.
+        let ids = self.visible_ids();
+        self.cards_on_screen.clone_from(&ids);
         // Escape must run even when search/filter leaves no rows (grid/table skipped).
         self.clear_pin_drag_on_escape(ui);
         if ids.is_empty() {
             crate::page_parts::empty(ui, tl!("No apps match"));
         } else {
             match self.settings.view {
-                ViewMode::Grid => self.grid(ui, ids),
-                ViewMode::Table => self.table(ui, ids),
+                ViewMode::Grid => self.grid(ui, &ids),
+                ViewMode::Table => self.table(ui, &ids),
             }
         }
         ui.add_space(16.0);
