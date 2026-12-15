@@ -292,13 +292,16 @@ impl FontGrid {
     /// again and their bytes count afresh. The preview pool and its clock stay, and so do the
     /// previews it is still fetching: they register when they arrive, and are not asked for twice.
     pub(crate) fn fonts_replaced(&mut self) {
-        self.registered_bytes = 0;
-        self.requested = self.pending_previews.values().cloned().collect();
+        self.preview_fonts.clear();
+        self.to_drop.clear();
+        for key in self.pending_previews.values() {
+            self.preview_fonts.ask(key);
+        }
     }
 
     #[cfg(test)]
     pub(crate) fn has_registrations_for_test(&self) -> bool {
-        self.registered_bytes > 0 || !self.requested.is_empty()
+        !self.preview_fonts.is_empty()
     }
 
     #[cfg(test)]
