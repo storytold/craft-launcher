@@ -2356,6 +2356,9 @@ fn run_install(
         last_emit = Instant::now();
         shared.emit(Event::Progress { app: app.id.to_string(), phase: p });
     };
+    // Before the job takes the place in an "Update all": when this fails, the place is still
+    // `batch`'s to give up, and the other updates do not wait for this one.
+    let guard = guard_folder(shared, paths, record)?;
     let mut job = Job {
         http,
         paths,
@@ -2370,7 +2373,6 @@ fn run_install(
         put_back: None,
     };
     let mut commit_record = |record: &crate::manifest::Record| commit_record(app, shared, paths, record);
-    let guard = guard_folder(shared, paths, record)?;
     let new_record = match install::install_at(app, &release, &asset, kind, existing, record, &mut job, Some(&mut commit_record)) {
         Ok(new_record) => new_record,
         Err(e) => {
@@ -2435,17 +2437,18 @@ fn commit_record(app: &CraftApp, shared: &Shared, paths: &Paths, record: &crate:
     update_manifest(shared, paths, |manifest| {
         manifest.apps.insert(app.id.to_string(), record.clone());
     })
+    .map(drop)
 }
 
 /// Saves the launcher's records with `change` made, in one write. The copy in memory changes
-/// only once the file is written.
-fn update_manifest(shared: &Shared, paths: &Paths, change: impl FnOnce(&mut Manifest)) -> Result<(), String> {
+/// only once the file is written. Says whether the saved file is sure to outlast a power cut.
+fn update_manifest(shared: &Shared, paths: &Paths, change: impl FnOnce(&mut Manifest)) -> Result<crate::paths::Saved, String> {
     let mut manifest = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner);
     let mut updated = manifest.clone();
     change(&mut updated);
-    updated.save(&paths.manifest())?;
+    let saved = updated.save_lasting(&paths.manifest())?;
     *manifest = updated;
-    Ok(())
+    Ok(saved)
 }
 
 /// Before an update of a portable copy whose program is there: marks the copy's folder, and
@@ -2562,19 +2565,22 @@ fn run_move(
         })
     };
     let moved = crate::relocate::move_install(app, &installed.location, record, std::path::Path::new(folder), &paths.cache, stop, &mut commit)?;
-    // An old copy that was removed is no longer held. Files that could not be removed are no
-    // app: the folder is free. A save that fails leaves it held, which refuses more, not less.
-    if let Some(old) = old.filter(|_| moved.old_copy == crate::relocate::OldCopy::Removed)
-        && let Err(e) = update_manifest(shared, paths, |manifest| {
-            crate::relocate::release(manifest, old);
-        })
+    // An old copy that was removed is no longer held, and one that stayed is held where it is.
+    if let Some(old) = old
+        && let Err(e) = update_manifest(shared, paths, |manifest| crate::relocate::settle_old_copy(manifest, old, &moved))
     {
-        log::warn!("couldn't save that {} is free again: {e}", old.display());
+        log::warn!("couldn't save what became of the old copy in {}: {e}", old.display());
     }
     let place = moved.record.path.parent().map_or_else(|| folder.to_string(), crate::relocate::shown);
     // What the old copy saves from now on, when it quits for one, is in the old folder only.
     let recover = "copy anything it saved since into the new folder before you remove the old one";
-    let kept = if moved.old_copy == crate::relocate::OldCopy::Running {
+    let kept = if let Some(at) = moved.old_at.as_deref().map(crate::relocate::shown) {
+        let what = if moved.old_copy == crate::relocate::OldCopy::Removed { "Some files of the old copy were" } else { "The old copy was" };
+        format!(
+            "{} was moved to {place}. {what} left in {at}, because another folder took the old one's name. Quit the old copy if it is open, then {recover}.",
+            app.name
+        )
+    } else if moved.old_copy == crate::relocate::OldCopy::Running {
         format!(
             "{} was moved to {place}. It was running from the old folder, so the old copy was left there whole. Quit it, then {recover}.",
             app.name

@@ -1,4 +1,5 @@
 use super::*;
+use crate::paths::Saved;
 
 fn record(kind: PackageKind, path: PathBuf, files: Vec<PathBuf>) -> Record {
     Record { version: "0.5.0".into(), kind, path, installed_at: 1, files, needs_root: false }
@@ -158,17 +159,24 @@ fn an_appimage_moves_with_its_menu_entry_and_a_failed_switch_puts_both_back() {
     assert!(both.starts_with("disk full") && both.contains(&new.display().to_string()), "{both}");
     std::fs::remove_file(&new).unwrap();
 
-    let moved = move_file(&before, &to, &Stop::default(), &mut integrate, &mut |_| Ok(())).unwrap();
+    let moved = move_file(&before, &to, &Stop::default(), &mut integrate, &mut |_| Ok(Saved::Lasting)).unwrap();
     assert_eq!((moved.record.path.clone(), moved.left_behind), (new.clone(), 0));
     assert_eq!(moved.record.files, [PathBuf::from("menu-entry")]);
     assert_eq!(std::fs::read(&new).unwrap(), b"program");
     assert!(!old.exists());
     assert_eq!(std::fs::read_dir(&to).unwrap().count(), 1, "no temporary file is left");
 
+    // The record was replaced but may not outlast a power cut: the copy the old record names stays.
+    std::fs::remove_file(&new).unwrap();
+    std::fs::write(&old, b"program").unwrap();
+    let unsure = move_file(&before, &to, &Stop::default(), &mut integrate, &mut |_| Ok(Saved::MayRevert)).unwrap();
+    assert_eq!((unsure.record.path, unsure.left_behind), (new.clone(), 1));
+    assert!(old.exists() && new.exists());
+
     // Never over a file that is already there, and never to where it is.
     std::fs::write(&old, b"program").unwrap();
-    assert!(move_file(&before, &to, &Stop::default(), &mut integrate, &mut |_| Ok(())).is_err());
-    assert!(move_file(&before, &from, &Stop::default(), &mut integrate, &mut |_| Ok(())).is_err());
+    assert!(move_file(&before, &to, &Stop::default(), &mut integrate, &mut |_| Ok(Saved::Lasting)).is_err());
+    assert!(move_file(&before, &from, &Stop::default(), &mut integrate, &mut |_| Ok(Saved::Lasting)).is_err());
     assert_eq!(std::fs::read(&new).unwrap(), b"program");
 }
 
@@ -176,6 +184,7 @@ fn an_appimage_moves_with_its_menu_entry_and_a_failed_switch_puts_both_back() {
 mod portable {
     use super::super::old_copy::*;
     use super::super::*;
+    use crate::paths::Saved;
 
     struct Fixture {
         _root: tempfile::TempDir,
@@ -207,7 +216,7 @@ mod portable {
         let moved = move_portable(app, &f.record, &f.picked, &Stop::default(), &mut || Some(false), &mut |record| {
             assert!(f.record.path.exists() && record.path.exists(), "both copies are complete when the record switches");
             committed = Some(record.clone());
-            Ok(())
+            Ok(Saved::Lasting)
         })
         .unwrap();
         let new_root = f.picked.join("photocraft");
@@ -233,7 +242,7 @@ mod portable {
         let old_settings = f.paths.apps().join("photocraft").join("data").join("deep").join("settings.json");
         // The old copy, started from a shortcut, saves between the copy and the removal.
         let moved = move_portable(app, &f.record, &f.picked, &Stop::default(), &mut || Some(false), &mut |_| {
-            std::fs::write(&old_settings, b"personal, and changed since").map_err(|e| e.to_string())
+            std::fs::write(&old_settings, b"personal, and changed since").map(|()| Saved::Lasting).map_err(|e| e.to_string())
         })
         .unwrap();
         assert_eq!(moved.left_behind, 1);
@@ -314,7 +323,7 @@ mod portable {
             let mut manifest = Manifest::default();
             manifest.apps.insert(app.id.to_string(), record.clone());
             keep(&mut manifest, &old_root);
-            manifest.save(&saved)
+            manifest.save_lasting(&saved)
         })
         .unwrap();
         assert!(asked_after_the_switch.get(), "the running copy is looked for once the record names the new one");
@@ -342,7 +351,7 @@ mod portable {
     fn an_old_copy_the_system_gives_no_answer_about_stays_whole_too() {
         let (f, app) = fixture();
         // The list of processes did not come: that is not "it has quit".
-        let moved = move_portable(app, &f.record, &f.picked, &Stop::default(), &mut || None, &mut |_| Ok(())).unwrap();
+        let moved = move_portable(app, &f.record, &f.picked, &Stop::default(), &mut || None, &mut |_| Ok(Saved::Lasting)).unwrap();
         assert!(moved.old_copy == OldCopy::Unconfirmed && moved.left_behind > 0);
         assert_eq!(std::fs::read(&f.record.path).unwrap(), b"program");
         assert_eq!(std::fs::read(&moved.record.path).unwrap(), b"program");
@@ -371,7 +380,7 @@ mod portable {
         read_only.set_readonly(true);
         std::fs::set_permissions(&old_library, read_only).unwrap();
 
-        let moved = move_portable(app, &f.record, &f.picked, &Stop::default(), &mut || Some(false), &mut |_| Ok(())).unwrap();
+        let moved = move_portable(app, &f.record, &f.picked, &Stop::default(), &mut || Some(false), &mut |_| Ok(Saved::Lasting)).unwrap();
         let new_library = f.picked.join("photocraft").join("lib").join("runtime.dll");
         let meta = std::fs::metadata(&new_library).unwrap();
         assert_eq!(meta.modified().unwrap(), long_ago, "the date the file was last written, not the date of the move");
@@ -411,7 +420,7 @@ mod portable {
             held = std::fs::File::options().read(true).share_mode(7).open(old_root.join("lib").join("runtime.dll")).ok();
             Some(false)
         };
-        let moved = move_portable(app, &f.record, &f.picked, &Stop::default(), &mut not_running_yet, &mut |_| Ok(())).unwrap();
+        let moved = move_portable(app, &f.record, &f.picked, &Stop::default(), &mut not_running_yet, &mut |_| Ok(Saved::Lasting)).unwrap();
         assert!(held.is_some());
         assert!(moved.old_copy == OldCopy::InUse && moved.left_behind > 0, "the person is told the old copy stayed");
         assert_eq!(whole(&old_root), before, "no file of the started copy is gone or renamed");
@@ -436,7 +445,7 @@ mod portable {
             before = Some(whole(&old_root));
             Some(false)
         };
-        let moved = move_portable(app, &f.record, &f.picked, &Stop::default(), &mut not_running_yet, &mut |_| Ok(()));
+        let moved = move_portable(app, &f.record, &f.picked, &Stop::default(), &mut not_running_yet, &mut |_| Ok(Saved::Lasting));
         let after = whole(&old_root);
         let mut started = started.unwrap();
         started.kill().unwrap();
@@ -467,13 +476,55 @@ mod portable {
         // The program changed after its copy, so it is not the file that was moved: it stays,
         // and an old copy that still has its program keeps everything the program needs.
         let moved = move_portable(app, &f.record, &f.picked, &Stop::default(), &mut || Some(false), &mut |_| {
-            std::fs::write(&f.record.path, b"program, patched").map_err(|e| e.to_string())
+            std::fs::write(&f.record.path, b"program, patched").map(|()| Saved::Lasting).map_err(|e| e.to_string())
         })
         .unwrap();
         assert!(moved.old_copy == OldCopy::InUse);
         assert_eq!(std::fs::read(&f.record.path).unwrap(), b"program, patched");
         assert_eq!(whole(&old_root).1, before.1);
         assert_eq!(whole(&old_root).0[1..], before.0[1..], "its library and its settings are there");
+    }
+
+    #[test]
+    fn an_old_copy_whose_name_was_taken_is_reported_and_held_where_it_is() {
+        let (f, app) = fixture();
+        let old_root = f.paths.apps().join("photocraft");
+        let before = whole(&old_root);
+        let files: Vec<PathBuf> = ["photocraft.exe", "lib/runtime.dll", "data/deep/settings.json"].map(PathBuf::from).to_vec();
+        // Another program makes a folder of the old name while the copy is set aside. The
+        // program is not the one copied, so the copy stays whole.
+        let mut taken_meanwhile = || std::fs::create_dir(&old_root).unwrap();
+        let retired = retire_with(&old_root, Path::new("photocraft.exe"), &[], &files, &[None, None, None], &mut taken_meanwhile);
+        assert_eq!(retired.left, None);
+        let at = retired.at.expect("the person is told where the old copy is");
+        assert_eq!(whole(&at), before);
+        assert_eq!(std::fs::read_dir(&old_root).unwrap().count(), 0, "the other program's folder is as it made it");
+
+        // No other app is moved into the copy where it is, and the other folder is free.
+        let moved = Moved { record: f.record.clone(), left_behind: files.len(), old_copy: OldCopy::InUse, old_at: Some(at.clone()) };
+        let mut manifest = Manifest::default();
+        keep(&mut manifest, &old_root);
+        settle_old_copy(&mut manifest, &old_root, &moved);
+        let held = |folder: &Path| taken(&manifest, app.id, folder, |_, _| false);
+        assert_eq!((held(&at), held(&old_root)), (Some(Taken::Kept), None));
+    }
+
+    #[test]
+    fn an_old_copy_that_stays_is_held_though_a_save_dropped_its_mark_meanwhile() {
+        let (f, app) = fixture();
+        let old_root = f.paths.apps().join("photocraft");
+        let mut manifest = Manifest::default();
+        keep(&mut manifest, &old_root);
+        // While the copy is set aside its folder is not there, and another job marks its own.
+        let aside = old_root.with_file_name("aside");
+        std::fs::rename(&old_root, &aside).unwrap();
+        keep(&mut manifest, &f.picked);
+        std::fs::rename(&aside, &old_root).unwrap();
+        let moved = |old_copy| Moved { record: f.record.clone(), left_behind: 0, old_copy, old_at: None };
+        settle_old_copy(&mut manifest, &old_root, &moved(OldCopy::InUse));
+        assert_eq!(taken(&manifest, app.id, &old_root, |_, _| false), Some(Taken::Kept));
+        settle_old_copy(&mut manifest, &old_root, &moved(OldCopy::Removed));
+        assert_eq!(taken(&manifest, app.id, &old_root, |_, _| false), None);
     }
 
     #[test]
@@ -493,7 +544,7 @@ mod portable {
         let mut committed = false;
         let stopped = move_portable(app, &f.record, &f.picked, &stop, &mut || Some(false), &mut |_| {
             committed = true;
-            Ok(())
+            Ok(Saved::Lasting)
         });
         assert_eq!(stopped, Err(STOPPED.into()));
         assert!(!committed && f.record.path.exists() && !f.picked.join("photocraft").exists());
@@ -503,7 +554,7 @@ mod portable {
     fn a_move_never_writes_into_a_folder_that_is_there_or_inside_the_app() {
         let (f, app) = fixture();
         let old_root = f.paths.apps().join("photocraft");
-        let mut commit = |_: &Record| -> Result<(), String> { panic!("nothing may be switched") };
+        let mut commit = |_: &Record| -> Result<Saved, String> { panic!("nothing may be switched") };
         // Their own folder of the same name, with a file in it.
         std::fs::create_dir_all(f.picked.join("photocraft")).unwrap();
         std::fs::write(f.picked.join("photocraft").join("notes.txt"), b"theirs").unwrap();
@@ -533,7 +584,7 @@ mod portable {
         let link = f.paths.apps().join("photocraft").join("data").join("documents");
         let made = std::process::Command::new("cmd.exe").args(["/C", "mklink", "/J"]).arg(&link).arg(&elsewhere).status().unwrap();
         assert!(made.success());
-        let error = move_portable(app, &f.record, &f.picked, &Stop::default(), &mut || Some(false), &mut |_| Ok(())).unwrap_err();
+        let error = move_portable(app, &f.record, &f.picked, &Stop::default(), &mut || Some(false), &mut |_| Ok(Saved::Lasting)).unwrap_err();
         assert!(error.contains("is a link"), "{error}");
         assert!(!f.picked.join("photocraft").exists() && f.record.path.exists());
         assert_eq!(std::fs::read(elsewhere.join("thesis.txt")).unwrap(), b"theirs");

@@ -126,7 +126,14 @@ pub struct Moved {
     pub left_behind: usize,
     /// What became of the old copy.
     pub old_copy: OldCopy,
+    /// Where what is left of the old copy is, when that is not its own folder: another program
+    /// made a folder of that name while the copy was set aside.
+    pub old_at: Option<PathBuf>,
 }
+
+/// Saves the record of the copy in its new place, and says whether that is sure to last: the old
+/// copy is removed on the strength of it.
+pub type Commit<'a> = dyn FnMut(&Record) -> Result<crate::paths::Saved, String> + 'a;
 
 /// What a finished move did with the old copy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -152,7 +159,7 @@ pub fn move_install(
     folder: &Path,
     scratch: &Path,
     stop: &Stop,
-    commit: &mut dyn FnMut(&Record) -> Result<(), String>,
+    commit: &mut Commit<'_>,
 ) -> Result<Moved, String> {
     let record = match (support(app, location, record), record) {
         (Support::Movable, Some(record)) => record,
@@ -168,9 +175,9 @@ pub fn move_install(
         // shortcuts follow the app: no shortcut names a program that is gone.
         let mut changed = 0;
         let mut switch = |moved: &Record| {
-            commit(moved)?;
+            let saved = commit(moved)?;
             changed = crate::shortcut_icons::retarget(app, &record.path, &moved.path, scratch);
-            Ok(())
+            Ok(saved)
         };
         let mut running = || crate::process::is_running_checked(&record.path);
         let moved = move_portable(app, record, folder, stop, &mut running, &mut switch)?;
@@ -272,6 +279,17 @@ pub fn overlaps_kept(manifest: &Manifest, folder: &Path) -> bool {
     manifest.kept.iter().any(|old| old.is_dir() && (within(folder, old) || within(old, folder)))
 }
 
+/// Once a move that [`keep`] marked `old` for is over: the mark goes when the old copy was
+/// removed, and otherwise stands for the folder the copy is in. It is made again, not only left:
+/// while the copy was set aside its folder was not there, so another save in that time dropped
+/// the mark. Files that could not be removed are no app, so their folder is free.
+pub fn settle_old_copy(manifest: &mut Manifest, old: &Path, moved: &Moved) {
+    release(manifest, old);
+    if moved.old_copy != OldCopy::Removed {
+        keep(manifest, moved.old_at.as_deref().unwrap_or(old));
+    }
+}
+
 /// Takes back [`keep`]: the move removed the old copy. Says whether the list changed.
 pub fn release(manifest: &mut Manifest, old: &Path) -> bool {
     let before = manifest.kept.len();
@@ -350,7 +368,7 @@ pub(crate) fn move_file(
     new_dir: &Path,
     stop: &Stop,
     integrate: &mut Integrate<'_>,
-    commit: &mut dyn FnMut(&Record) -> Result<(), String>,
+    commit: &mut Commit<'_>,
 ) -> Result<Moved, String> {
     let old = &record.path;
     let meta = std::fs::symlink_metadata(old).map_err(|e| format!("couldn't read {} ({e})", old.display()))?;
@@ -390,14 +408,7 @@ pub(crate) fn move_file(
     // the name may not outlast a power cut, and by then the old file is gone.
     #[cfg(unix)]
     {
-        // A disk that does not flush folders at all (some network and FUSE disks) says so; the
-        // file itself is on the disk, so that answer does not stop the move.
-        let unsupported = |e: &std::io::Error| {
-            use rustix::io::Errno;
-            e.kind() == std::io::ErrorKind::Unsupported
-                || Errno::from_io_error(e).is_some_and(|n| n == Errno::INVAL || n == Errno::NOTSUP || n == Errno::OPNOTSUPP)
-        };
-        if let Err(e) = std::fs::File::open(&dir).and_then(|folder| folder.sync_all()).or_else(|e| if unsupported(&e) { Ok(()) } else { Err(e) }) {
+        if let Err(e) = crate::paths::flush_folder(&dir) {
             // A new file that cannot be taken away again is in the way of the next try, so the
             // person is told where it is.
             return Err(match std::fs::remove_file(&to) {
@@ -410,10 +421,14 @@ pub(crate) fn move_file(
     }
     let switched = integrate(&to, old).and_then(|files| {
         let moved = Record { path: to.clone(), files, ..record.clone() };
-        commit(&moved).map(|()| moved)
+        commit(&moved).map(|saved| (moved, saved))
     });
     match switched {
-        Ok(moved) => Ok(Moved { record: moved, left_behind: usize::from(std::fs::remove_file(old).is_err()), old_copy: OldCopy::Removed }),
+        Ok((moved, saved)) => {
+            // After a power cut the old record may be back, so the copy it names must be there.
+            let removed = saved == crate::paths::Saved::Lasting && std::fs::remove_file(old).is_ok();
+            Ok(Moved { record: moved, left_behind: usize::from(!removed), old_copy: OldCopy::Removed, old_at: None })
+        }
         Err(error) => {
             // The old copy stays in use: whatever was written for the new one names it again.
             // Only then does the new copy go. An entry that may still run it keeps it.

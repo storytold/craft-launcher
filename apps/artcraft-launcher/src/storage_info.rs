@@ -189,10 +189,11 @@ fn move_downloads(paths: &Paths, to_parent: Option<&Path>) -> Result<(), String>
     if manifest.apps.values().any(|record| relocate::overlaps(record, &to)) {
         return Err("that folder belongs to an installed app".into());
     }
-    // An old copy a move left whole is one the person was told to remove: downloads put inside
-    // it would go with it, and clearing downloads that hold it would remove it.
+    // A folder a move or an update left an app's files in: downloads put inside it would go with
+    // it, and clearing downloads that hold it would remove it. The app may still be repaired
+    // there, so the text does not call the files ones to remove.
     if relocate::overlaps_kept(&manifest, &to) {
-        return Err("that folder holds an old copy of an app that is waiting to be removed".into());
+        return Err("that folder still holds an app's files after a move or an update. Choose another folder".into());
     }
     // Checked before a file is copied: a folder the launcher will not adopt (a link) must not
     // be left holding copies of the downloads.

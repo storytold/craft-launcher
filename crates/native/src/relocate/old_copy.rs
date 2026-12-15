@@ -82,8 +82,16 @@ pub(super) fn remove_unchanged_with(
     false
 }
 
-/// Retires the old copy as one unit. Returns how many of its files stayed, or `None` when it was
-/// left whole, under its own names.
+/// What [`retire`] left of the old copy.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Retired {
+    /// How many of its files stayed, or `None` when it was left whole.
+    pub(super) left: Option<usize>,
+    /// The folder what stayed is in, when it could not get its own name back.
+    pub(super) at: Option<PathBuf>,
+}
+
+/// Retires the old copy as one unit, or leaves it whole.
 ///
 /// A look at the list of processes cannot say the copy stays stopped: one can start right after
 /// it. So the folder itself is asked, in two steps. It first gets a name of this move's own
@@ -91,24 +99,36 @@ pub(super) fn remove_unchanged_with(
 /// shortcut finds the app at its path. A program that already runs does not hold its file open,
 /// so each file is then asked whether it is loaded ([`idle`]). Only when none is are the files
 /// removed, the program first: when it cannot go, nothing else has gone. A folder that stays
-/// whole, or keeps files, gets its name back.
-pub(super) fn retire(root: &Path, program: &Path, folders: &[PathBuf], files: &[PathBuf], copied: &[Option<Stamp>]) -> Option<usize> {
-    let aside = set_aside(root)?;
-    let back = |what: &str| {
-        if !put_back(&aside, root) {
-            log::warn!("{what} of {} stays as {}: its own name is taken", root.display(), aside.display());
+/// whole, or keeps files, gets its name back, unless another program made a folder of that name
+/// meanwhile: that one is never replaced, and the answer says where the old copy is.
+pub(super) fn retire(root: &Path, program: &Path, folders: &[PathBuf], files: &[PathBuf], copied: &[Option<Stamp>]) -> Retired {
+    retire_with(root, program, folders, files, copied, &mut || ())
+}
+
+/// [`retire`], with `renamed` called once the folder has its other name.
+pub(super) fn retire_with(
+    root: &Path,
+    program: &Path,
+    folders: &[PathBuf],
+    files: &[PathBuf],
+    copied: &[Option<Stamp>],
+    renamed: &mut dyn FnMut(),
+) -> Retired {
+    let Some(aside) = set_aside(root) else { return Retired { left: None, at: None } };
+    renamed();
+    let back = || {
+        if put_back(&aside, root) {
+            return None;
         }
+        log::warn!("the old copy of {} stays as {}: its own name is taken", root.display(), aside.display());
+        Some(aside.clone())
     };
     let at_copy = files.iter().zip(copied).find(|(file, _)| file.as_path() == program).and_then(|(_, at_copy)| *at_copy);
     if !files.iter().all(|file| idle(&aside.join(file))) || !remove_unchanged(&aside.join(program), at_copy) {
-        back("the old copy");
-        return None;
+        return Retired { left: None, at: back() };
     }
     let left = remove_listed(&aside, folders, files, copied);
-    if left > 0 {
-        back("what stayed");
-    }
-    Some(left)
+    Retired { left: Some(left), at: if left > 0 { back() } else { None } }
 }
 
 /// Whether no program has `file` loaded. Windows refuses to open for writing a file that runs as

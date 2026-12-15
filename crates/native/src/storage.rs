@@ -127,15 +127,19 @@ pub fn disk_space(path: &Path) -> Option<(u64, u64)> {
 ///
 /// A disk is known by where Windows says it is mounted, so a disk mounted as a folder of another
 /// (`C:\Mount\Data`) is told from the disk around it. Windows gives no answer for a disk that is
-/// not there, or a path too long for the call. Such a path is on no known disk, so it is never
+/// not there, or a path too long for the call, and for a network share it names only the share,
+/// which can hold folders of several disks. Such a path is on no known disk, so it is never
 /// taken to share one: the caller then checks the free space as for two disks.
 #[cfg(windows)]
 pub fn same_disk(a: &Path, b: &Path) -> bool {
     fn disk(path: &Path) -> Option<String> {
         let real = existing_folder(path).and_then(|folder| dunce::canonicalize(folder).ok()).unwrap_or_else(|| path.to_path_buf());
         // Asked only about a path that names its disk: Windows reads any other from the folder
-        // the launcher happens to run in.
-        let std::path::Component::Prefix(_) = real.components().next()? else { return None };
+        // the launcher happens to run in. A drive letter mapped to a share reads as the share here.
+        let std::path::Component::Prefix(prefix) = real.components().next()? else { return None };
+        if !matches!(prefix.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)) {
+            return None;
+        }
         let mounted = winsafe::GetVolumePathName(real.to_str()?).ok()?;
         Some(mounted.trim_end_matches('\\').to_uppercase())
     }
@@ -270,13 +274,15 @@ mod tests {
         let (app, picked) = (root.path().join("app"), root.path().join("picked"));
         std::fs::create_dir_all(&app).unwrap();
         assert!(same_disk(&app, &picked.join("not there yet")), "a folder that is not there yet is on its parent's disk");
-        // Another drive letter, in either case, and a network share.
-        let here = dunce::canonicalize(root.path()).unwrap().to_string_lossy().chars().next().unwrap().to_ascii_uppercase();
-        let other = if here == 'Q' { 'R' } else { 'Q' };
+        // A drive letter this machine does not use, in either case, and a network share.
+        let used = winsafe::GetLogicalDrives();
+        let other = ('A'..='Z').zip(0..).find(|(_, bit)| used & (1 << bit) == 0).unwrap().0;
         assert!(!same_disk(&app, Path::new(&format!(r"{other}:\Apps"))));
         // Windows gives no answer about a disk that is not there: not known to be one disk.
         assert!(!same_disk(Path::new(&format!(r"{other}:\Apps")), Path::new(&format!(r"{}:\Else", other.to_ascii_lowercase()))));
         assert!(!same_disk(&app, Path::new(r"\\server\share\Apps")));
+        let share = Path::new(r"\\server\share\Apps");
+        assert!(!same_disk(share, share), "one share can hold folders of several disks");
         assert!(!same_disk(Path::new("relative"), Path::new("relative")), "a path with no disk is on none");
     }
 

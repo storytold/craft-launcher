@@ -55,8 +55,13 @@ impl Manifest {
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
+        self.save_lasting(path).map(drop)
+    }
+
+    /// [`Self::save`], saying whether the saved file is sure to outlast a power cut.
+    pub fn save_lasting(&self, path: &Path) -> Result<crate::paths::Saved, String> {
         let bytes = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
-        crate::paths::write_atomic(path, &bytes)
+        crate::paths::write_atomic_saved(path, &bytes)
     }
 }
 

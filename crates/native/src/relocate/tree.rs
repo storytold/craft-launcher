@@ -166,7 +166,7 @@ pub(crate) fn move_portable(
     new_parent: &Path,
     stop: &Stop,
     running: &mut dyn FnMut() -> Option<bool>,
-    commit: &mut dyn FnMut(&Record) -> Result<(), String>,
+    commit: &mut super::Commit<'_>,
 ) -> Result<Moved, String> {
     use crate::portable::{recorded_files, resolve_missing, same_windows_path, validate_directory};
     let (root, _) = recorded_files(app, record)?;
@@ -201,19 +201,25 @@ pub(crate) fn move_portable(
     let switched = copy_tree(root, &to, &folders, &files, stop, &mut written, &mut copied)
         .and_then(program_came)
         .and_then(|()| stop.check().map_err(|_| STOPPED.to_string()))
-        .and_then(|()| commit(&moved));
+        // Windows has no flush of a folder to fail, so a record saved here always lasts.
+        .and_then(|()| commit(&moved).map(drop));
     if let Err(error) = switched {
         written.undo();
         return Err(error);
     }
+    let mut old_at = None;
     let old_copy = match running() {
         // "Not running" is true of one moment only, so the folder itself is asked next.
-        Some(false) => match retire(root, record.path.strip_prefix(root).unwrap_or(&record.path), &folders, &files, &copied) {
-            Some(left_behind) => return Ok(Moved { record: moved, left_behind, old_copy: OldCopy::Removed }),
-            None => OldCopy::InUse,
-        },
+        Some(false) => {
+            let retired = retire(root, record.path.strip_prefix(root).unwrap_or(&record.path), &folders, &files, &copied);
+            old_at = retired.at;
+            match retired.left {
+                Some(left_behind) => return Ok(Moved { record: moved, left_behind, old_copy: OldCopy::Removed, old_at }),
+                None => OldCopy::InUse,
+            }
+        }
         Some(true) => OldCopy::Running,
         None => OldCopy::Unconfirmed,
     };
-    Ok(Moved { record: moved, left_behind: files.len(), old_copy })
+    Ok(Moved { record: moved, left_behind: files.len(), old_copy, old_at })
 }

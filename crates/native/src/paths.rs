@@ -202,21 +202,48 @@ pub(crate) fn linked(meta: &std::fs::Metadata) -> bool {
 /// Writes `bytes` to `path` via a temporary file and a rename, so a crash never leaves half a file.
 /// The file is flushed to the disk before the rename, so a power cut after it returns finds the
 /// new file whole, not an empty one: a move removes the old copy of an app only once the record
-/// naming the new one is written. On Unix the folder is flushed too, so the rename itself lasts.
+/// naming the new one is written. On Unix the folder is flushed too, so the rename itself lasts;
+/// a caller that removes something on the strength of that asks [`write_atomic_saved`].
 pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    write_atomic_saved(path, bytes).map(drop)
+}
+
+/// Whether a file that was replaced is sure to outlast a power cut.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Saved {
+    Lasting,
+    /// The new file is in place, but the disk failed to flush its folder: after a power cut the
+    /// old file may be back. Not an error, since the file has been replaced.
+    MayRevert,
+}
+
+/// [`write_atomic`], saying whether the replacement is sure to last.
+pub fn write_atomic_saved(path: &std::path::Path, bytes: &[u8]) -> Result<Saved, String> {
     let dir = path.parent().ok_or("no parent folder")?;
     std::fs::create_dir_all(dir).map_err(|e| format!("couldn't create {} ({e})", dir.display()))?;
     let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| format!("couldn't create a temporary file in {} ({e})", dir.display()))?;
     tmp.write_all(bytes).map_err(|e| format!("couldn't write {} ({e})", tmp.path().display()))?;
     tmp.as_file().sync_all().map_err(|e| format!("couldn't write {} ({e})", tmp.path().display()))?;
     tmp.persist(path).map_err(|e| format!("couldn't replace {} ({e})", path.display()))?;
-    // The file is already whole; a folder that cannot be flushed (some network and FUSE disks
-    // refuse it) costs only the rename's durability, so it is not an error.
+    // The file is already whole; a failed flush costs only the rename's durability.
     #[cfg(unix)]
-    if let Err(e) = std::fs::File::open(dir).and_then(|folder| folder.sync_all()) {
-        log::debug!("couldn't flush {} ({e})", dir.display());
+    if let Err(e) = flush_folder(dir) {
+        log::warn!("couldn't flush {} ({e})", dir.display());
+        return Ok(Saved::MayRevert);
     }
-    Ok(())
+    Ok(Saved::Lasting)
+}
+
+/// Flushes the names in `dir` to the disk. A disk that does not flush folders at all (some
+/// network and FUSE disks) says so, and that answer is not an error: there is nothing to wait for.
+#[cfg(unix)]
+pub(crate) fn flush_folder(dir: &std::path::Path) -> std::io::Result<()> {
+    use rustix::io::Errno;
+    let unsupported = |e: &std::io::Error| {
+        e.kind() == std::io::ErrorKind::Unsupported
+            || Errno::from_io_error(e).is_some_and(|n| n == Errno::INVAL || n == Errno::NOTSUP || n == Errno::OPNOTSUPP)
+    };
+    std::fs::File::open(dir).and_then(|folder| folder.sync_all()).or_else(|e| if unsupported(&e) { Ok(()) } else { Err(e) })
 }
 
 /// `path` with the aliases in its longest existing ancestor resolved and the missing rest
