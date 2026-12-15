@@ -6067,6 +6067,43 @@ fn the_sort_offers_name_both_ways_recently_updated_and_frequently_used() {
 }
 
 #[test]
+/// "Group apps not installed" (Settings > Appearance) puts the apps not installed after the rest
+/// under a heading of their own, in the grid and the table alike, even under a sort that would put
+/// them first. A pinned app stays first, installed or not. Off, the page is one list again.
+fn grouping_puts_the_apps_not_installed_last_under_their_own_heading() {
+    use artcraft_launcher_ui_egui::settings::SortKey;
+    for view in [ViewMode::Grid, ViewMode::Table] {
+        let (mut h, _) = harness(view, egui::Theme::Dark, true);
+        h.set_size(egui::vec2(1600.0, 3000.0));
+        h.run_steps(6);
+        let ui = h.state().as_ref().unwrap();
+        let ids = ui.visible_ids_for_test();
+        let missing = ids.iter().copied().filter(|id| !ui.is_installed_for_test(id)).collect::<Vec<_>>();
+        assert!(missing.len() >= 2 && missing.len() < ids.len(), "{view:?}: the fixture has both kinds: {ids:?}");
+        let pinned = missing[0];
+        {
+            let settings = &mut h.state_mut().as_mut().unwrap().settings;
+            (settings.sort, settings.sort_descending) = (SortKey::Installation, true);
+            settings.pin_app(pinned);
+            settings.group_not_installed = true;
+        }
+        h.run_steps(4);
+        let ui = h.state().as_ref().unwrap();
+        let ids = ui.visible_ids_for_test();
+        assert_eq!(ids[0], pinned, "{view:?}: the pinned app leads: {ids:?}");
+        let installed: Vec<bool> = ids[1..].iter().map(|id| ui.is_installed_for_test(id)).collect();
+        assert_eq!(installed.windows(2).filter(|w| w[0] != w[1]).count(), 1, "{view:?}: installed, then not installed: {ids:?}");
+        assert!(installed[0], "{view:?}: the installed apps come before the rest: {ids:?}");
+        assert!(h.query_by_label("Not installed").is_some(), "{view:?}: the apps not installed have a heading");
+        h.state_mut().as_mut().unwrap().settings.group_not_installed = false;
+        h.run_steps(4);
+        let ui = h.state().as_ref().unwrap();
+        assert!(!ui.is_installed_for_test(ui.visible_ids_for_test()[1]), "{view:?}: off, the sort puts them first again");
+        assert!(h.query_by_label("Not installed").is_none(), "{view:?}: off, no heading");
+    }
+}
+
+#[test]
 /// The Sort button names the visible order before "Sort", with the order also as its value. "Not installed" and
 /// "Installed" put that group first, in one list with no section headings, in the grid and the
 /// table alike. Only card views show the Sort picker; saved table orders still apply.
@@ -8373,6 +8410,36 @@ fn arrow_keys_on_a_drag_mark_move_the_card_and_make_the_order_custom() {
     h.key_press(egui::Key::ArrowLeft);
     h.run_steps(4);
     assert_eq!(h.state().as_ref().unwrap().visible_ids_for_test(), before);
+}
+
+/// With "Group apps not installed" on, a card moves only within its own section: the arrow that
+/// would take the first app not installed across its heading moves nothing and leaves the sort as
+/// it was, and the other arrow moves it among the apps not installed.
+#[test]
+fn with_grouping_on_a_card_moves_only_within_its_section() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1600.0, 3000.0));
+    unlock_card_order(&mut h);
+    h.state_mut().as_mut().unwrap().settings.group_not_installed = true;
+    h.run_steps(6);
+    let ui = h.state().as_ref().unwrap();
+    let before = ui.visible_ids_for_test();
+    let sort = ui.settings.sort;
+    let at = before.iter().position(|id| !ui.is_installed_for_test(id)).expect("the fixture has apps not installed");
+    assert!(at > 0 && before.get(at + 1).is_some_and(|id| !ui.is_installed_for_test(id)), "installed apps, then two not installed: {before:?}");
+    let marks = drag_marks(&h);
+    assert_eq!(marks.len(), before.len(), "every card is on screen with its mark");
+    h.query_all_by_label_contains("Reorder ").find(|n| n.rect() == marks[at]).unwrap().focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowLeft);
+    h.run_steps(4);
+    let ui = h.state().as_ref().unwrap();
+    assert_eq!(ui.visible_ids_for_test(), before, "no card crossed the heading");
+    assert_eq!(ui.settings.sort, sort, "a move that cannot happen leaves the sort as it was");
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(4);
+    let after = h.state().as_ref().unwrap().visible_ids_for_test();
+    assert_eq!((after[at], after[at + 1]), (before[at + 1], before[at]), "it moves among the apps not installed");
 }
 
 /// Dragging a card by its mark moves it to the slot under the middle of the lifted card. Escape

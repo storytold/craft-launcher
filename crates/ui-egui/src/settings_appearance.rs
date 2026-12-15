@@ -1,4 +1,5 @@
-//! Settings > Appearance: mode, theme, logo, density, text size and icon size, the custom app icons,
+//! Settings > Appearance: mode, theme, logo, density, text size, icon size and grouping the apps
+//! not installed, the custom app icons,
 //! and the live preview beside them (Jeremy's design, 05/12).
 //!
 //! Invariants: every value is written live to `settings`, so the preview and the window behind
@@ -165,6 +166,12 @@ impl LauncherUi {
                 let sizes = [IconSize::Small, IconSize::Medium, IconSize::Large].map(|size| (size, cell(icon_size_label(size))));
                 widgets::cells_filled(ui, &mut self.settings.icon_size, &sizes, &[crate::settings_dialog::choice(ui, THIRD); 3]);
             });
+            switch_row(
+                ui,
+                &mut self.settings.group_not_installed,
+                tl!("Group apps not installed"),
+                tl!("Lists apps you have not installed in their own section at the bottom of Apps."),
+            );
         });
         ui.add_space(14.0);
         if self.settings.text_scale_pct != previous_scale {

@@ -1746,7 +1746,8 @@ impl LauncherUi {
     }
 
     /// The ids to show, filtered and sorted. Pinned apps stay first in the user's pin order;
-    /// the active sort applies only to the rest, installed or not, in one list (Jeremy, 03/12).
+    /// the active sort applies only to the rest, installed or not, in one list (Jeremy, 03/12),
+    /// unless "Group apps not installed" puts the apps not installed after the installed ones.
     pub(crate) fn visible_ids(&self) -> Vec<&'static str> {
         // A query scoped to another section this build offers (`fonts: …`) does not filter the
         // app cards.
@@ -1828,9 +1829,25 @@ impl LauncherUi {
             // Ties keep suite order.
             ord.then(ia.cmp(ib))
         });
+        if self.settings.group_not_installed {
+            // A stable partition, so each section keeps the sort in force.
+            let (installed, mut missing): (Vec<_>, Vec<_>) = rest.into_iter().partition(|(_, e)| e.status(platform, manage).is_installed());
+            rest = installed;
+            rest.append(&mut missing);
+        }
         list = pinned;
         list.append(&mut rest);
         list.into_iter().map(|(_, e)| e.app.id).collect()
+    }
+
+    /// Splits `ids` (as [`Self::visible_ids`] orders them) into the Apps page's sections: pinned,
+    /// then the rest, then, with "Group apps not installed" on, the apps not installed.
+    pub(crate) fn catalog_sections<'a>(&self, ids: &'a [&'static str]) -> [&'a [&'static str]; 3] {
+        let pinned_n = ids.iter().take_while(|id| self.settings.is_pinned(id)).count();
+        let (pinned, rest) = ids.split_at(pinned_n);
+        let installed_n = if self.settings.group_not_installed { rest.iter().take_while(|id| self.is_installed(id)).count() } else { rest.len() };
+        let (installed, missing) = rest.split_at(installed_n);
+        [pinned, installed, missing]
     }
 
     /// Opens an app with its launch flags, and counts it for "Frequently used".
