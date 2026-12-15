@@ -161,7 +161,7 @@ impl CatalogPage {
                 continue;
             };
             listing.details.featured = true;
-            if entry.thumbnail_url.as_deref().is_some_and(|named| hosted_picture(named, true).is_some()) {
+            if entry.thumbnail_url.as_deref().is_some_and(|named| hosted_picture(named).is_some()) {
                 listing.details.cover_url.clone_from(&entry.thumbnail_url);
             }
         }
@@ -213,24 +213,24 @@ impl Listing {
     /// Where the launcher fetches this listing's thumbnail (its square icon), or `None` when it
     /// shows no picture.
     ///
-    /// Only a PNG, JPEG or WebP that craft.ing serves itself is fetched: a path on craft.ing, or a
-    /// full craft.ing address. A picture on any other host is not fetched, because a listing must
-    /// not be able to point the launcher at a server of its publisher's choosing.
+    /// Only a PNG, JPEG or WebP, or one of craft.ing's project images, that craft.ing serves itself
+    /// is fetched: a path on craft.ing, or a full craft.ing address. A picture on any other host is
+    /// not fetched, because a listing must not be able to point the launcher at a server of its
+    /// publisher's choosing.
     pub fn thumbnail_url(&self) -> Option<String> {
-        hosted_picture(self.details.icon_url.as_deref()?, false)
+        hosted_picture(self.details.icon_url.as_deref()?)
     }
 
     /// Where the launcher fetches this listing's cover (the wide picture on craft.ing's cards), by
-    /// the same rule as [`Listing::thumbnail_url`]. A cover may also be one of craft.ing's own
-    /// project images, which have no file ending.
+    /// the same rule as [`Listing::thumbnail_url`].
     pub fn cover_url(&self) -> Option<String> {
-        hosted_picture(self.details.cover_url.as_deref()?, true)
+        hosted_picture(self.details.cover_url.as_deref()?)
     }
 }
 
 /// The craft.ing address of the picture a catalog names, or `None` when it is not a plain path on
-/// craft.ing to a PNG, JPEG or WebP (or, with `project_image`, to one of craft.ing's project images).
-fn hosted_picture(named: &str, project_image: bool) -> Option<String> {
+/// craft.ing to a PNG, JPEG or WebP, or to one of craft.ing's project images (which have no file ending).
+fn hosted_picture(named: &str) -> Option<String> {
     let path = named.strip_prefix(MARKETPLACE).unwrap_or(named);
     let plain = path.len() <= 256
         && path.starts_with('/')
@@ -239,7 +239,7 @@ fn hosted_picture(named: &str, project_image: bool) -> Option<String> {
         && path.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/'));
     let kind = path.rsplit_once('.').map(|(_, kind)| kind.to_ascii_lowercase());
     let picture = matches!(kind.as_deref(), Some("png" | "jpg" | "jpeg" | "webp"))
-        || (project_image && path.strip_prefix("/api/v1/project-images/").is_some_and(|id| !id.is_empty() && !id.contains(['/', '.'])));
+        || path.strip_prefix("/api/v1/project-images/").is_some_and(|id| !id.is_empty() && !id.contains(['/', '.']));
     (plain && picture).then(|| format!("{MARKETPLACE}{path}"))
 }
 
@@ -279,6 +279,10 @@ mod tests {
             ("/a.png?next=https://example.org", None),
             ("/craft-apps/artcraft.svg", None),
             ("/craft-apps/photocraft", None),
+            ("/api/v1/project-images/image_1", Some("https://craft.ing/api/v1/project-images/image_1")),
+            ("https://example.org/api/v1/project-images/image_1", None),
+            ("/api/v1/project-images/", None),
+            ("/api/v1/project-images/image_1/edit", None),
         ] {
             listing.details.icon_url = Some(named.to_owned());
             assert_eq!(listing.thumbnail_url().as_deref(), fetched, "{named}");
@@ -325,8 +329,6 @@ mod tests {
             assert!(kept.details.featured);
             assert_eq!(kept.cover_url().as_deref(), Some("https://craft.ing/api/v1/project-images/own"), "a listing keeps its own cover");
         }
-        page.items[0].details.icon_url = Some("/api/v1/project-images/image_1".into());
-        assert_eq!(page.items[0].thumbnail_url(), None, "only a cover may be a project image");
     }
 
     #[test]
