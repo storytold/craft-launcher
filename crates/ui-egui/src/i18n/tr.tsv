@@ -571,3 +571,56 @@ stencilcraft	Vinyl, stencil and laser cut studio	Vinil, şablon ve lazer kesim s
 @plural	Announcements, {n} unread|Announcements, {n} unread	Duyurular, {n} okunmamış|Duyurular, {n} okunmamış
 loopcraft	Pattern-based music workstation	Örüntü tabanlı müzik iş istasyonu
 notecraft	Notes, notebooks and canvas pages	Notlar, defterler ve tuval sayfaları
+	API & Local Models	API ve Yerel Modeller
+	Active	Etkin
+	All users	Tüm kullanıcılar
+	Automatic	Otomatik
+	Available Version	Kullanılabilir sürüm
+	Back up important files. Files saved in Nightly may not open in Stable.	Önemli dosyaları yedekleyin. Nightly içinde kaydedilen dosyalar Stable'da açılmayabilir.
+	Build {id}	Derleme {id}
+	Config & logs	Yapılandırma ve günlükler
+	Copy path	Yolu kopyala
+	Couldn't open the folder: {e}	Klasör açılamadı: {e}
+	Custom	Özel
+	Download canceled	İndirme iptal edildi
+	Each Nightly installs alongside its Stable app, with separate settings and data.	Her Nightly sürümü, ayrı ayarlar ve verilerle Stable uygulamasının yanında kurulur.
+	Enable Nightly builds	Nightly sürümlerini etkinleştir
+	Enable Nightly builds?	Nightly sürümleri etkinleştirilsin mi?
+	Enabling discovery does not install any apps.	Keşfi etkinleştirmek herhangi bir uygulama kurmaz.
+	Experimental builds may crash or lose unsaved work.	Deneysel sürümler çökebilir veya kaydedilmemiş işleri kaybedebilir.
+	Gallery	Galeri
+	Install canceled	Kurulum iptal edildi
+	Install canceled. The download is kept for the next try.	Kurulum iptal edildi. İndirme bir sonraki deneme için saklanır.
+	Install scope	Kurulum kapsamı
+	Installed with	Kurulum yöntemi
+	Keep running in the tray	Sistem tepsisinde çalışmayı sürdür
+	Launch options	Başlatma seçenekleri
+	Loading…	Yükleniyor…
+	Location	Konum
+	MCP connections	MCP bağlantıları
+	Moving…	Taşınıyor…
+	Nightly settings	Nightly ayarları
+	Off	Kapalı
+	On	Açık
+	Only show apps made by the Craft team.	Yalnızca Craft ekibi tarafından yapılan uygulamaları göster.
+	Open Discord	Discord'u aç
+	Open config	Yapılandırmayı aç
+	Open logs	Günlükleri aç
+	Open on the current desktop	Geçerli masaüstünde aç
+	Opens ArtCraft Launcher when you sign in.	Oturum açtığınızda ArtCraft Launcher'ı açar.
+	Per user	Kullanıcı başına
+	Pinned to {version}	{version} sürümüne sabitlendi
+	Program folder	Program klasörü
+	Results: {count}	Sonuçlar: {count}
+	Runtime & folders	Çalışma zamanı ve klasörler
+	Search apps, fonts	Uygulama, yazı tipi ara
+	Shows the window on the desktop you are using.	Pencereyi kullandığınız masaüstünde gösterir.
+	Start at login	Oturum açılışında başlat
+	Start with Windows	Windows ile başlat
+	The launcher follows your system language unless you pick one.	Bir dil seçmediğiniz sürece başlatıcı sistem dilinizi izler.
+	Tray status	Tepsi durumu
+	Uninstall canceled	Kaldırma iptal edildi
+	Update canceled	Güncelleme iptal edildi
+	When you close the window. Open or quit it from the tray icon.	Pencereyi kapattığınızda. Tepsi simgesinden açabilir veya çıkabilirsiniz.
+	FreeBSD package (.pkg)	FreeBSD paketi (.pkg)
+@plural	{count} download|{count} downloads	{count} indirme|{count} indirme

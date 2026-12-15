@@ -76,6 +76,26 @@ pub fn artcraft_logo(dark_background: bool) -> ImageSource<'static> {
     }
 }
 
+/// A part of the ArtCraft logo in white, for tinting (`assets/logo-parts/README.md`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogoPart {
+    /// The "A" alone, in the mark's square view box.
+    A,
+    /// The wordmark's "A", in the wordmark's view box.
+    WordmarkA,
+    /// The wordmark's letters, in the wordmark's view box.
+    WordmarkLetters,
+}
+
+/// The picture of `part`. ArtCraft trademarks, like [`artcraft_logo`].
+pub fn logo_part(part: LogoPart) -> ImageSource<'static> {
+    match part {
+        LogoPart::A => egui::include_image!("../../../assets/logo-parts/a.svg"),
+        LogoPart::WordmarkA => egui::include_image!("../../../assets/logo-parts/wordmark-a.svg"),
+        LogoPart::WordmarkLetters => egui::include_image!("../../../assets/logo-parts/wordmark-letters.svg"),
+    }
+}
+
 /// The ArtCraft wordmark's width / height (its SVG view box: 1038.05 × 108).
 pub const ARTCRAFT_LOGO_ASPECT: f32 = 1038.05 / 108.0;
 
@@ -98,6 +118,7 @@ pub fn social(service: &str) -> Option<ImageSource<'static>> {
 pub fn glyph(name: &str) -> Option<ImageSource<'static>> {
     Some(match name {
         "arrow-right" => egui::include_image!("../../../assets/ui-icons/arrow-right.svg"),
+        "arrow-up" => egui::include_image!("../../../assets/ui-icons/arrow-up.svg"),
         "arrow-up-right" => egui::include_image!("../../../assets/ui-icons/arrow-up-right.svg"),
         "bell" => egui::include_image!("../../../assets/ui-icons/bell.svg"),
         "boxes" => egui::include_image!("../../../assets/ui-icons/boxes.svg"),
@@ -120,6 +141,7 @@ pub fn glyph(name: &str) -> Option<ImageSource<'static>> {
         "sliders-horizontal" => egui::include_image!("../../../assets/ui-icons/sliders-horizontal.svg"),
         "square" => egui::include_image!("../../../assets/ui-icons/square.svg"),
         "star" => egui::include_image!("../../../assets/ui-icons/star.svg"),
+        "star-filled" => egui::include_image!("../../../assets/ui-icons/star-filled.svg"),
         "x" => egui::include_image!("../../../assets/ui-icons/x.svg"),
         _ => return None,
     })

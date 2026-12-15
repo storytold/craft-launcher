@@ -54,11 +54,11 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/artcraft-launcher-grid.png" alt="ArtCraft Launcher in dark mode showing installed and available apps in a grid" width="900">
+  <img src="docs/screenshots/artcraft-launcher-design-grid-dark.png" alt="Design mock-up of ArtCraft Launcher in dark mode: installed and available apps as cards in a grid, each with its icon, description, publisher, version and an Open, Update or Install button" width="900">
 </p>
 <p align="center">
-  <img src="docs/screenshots/artcraft-launcher-table.png" alt="ArtCraft Launcher in light mode showing app descriptions, publishers, versions and actions in a table" width="900"><br>
-  <sub>Grid and list views of the design preview catalog.</sub>
+  <img src="docs/screenshots/artcraft-launcher-design-list-light.png" alt="Design mock-up of ArtCraft Launcher in light mode: the same apps in a table with columns for description, publisher, version and actions" width="900"><br>
+  <sub>Design mock-ups of the grid and list views. The current build doesn't match them yet.</sub>
 </p>
 
 ## What it does
@@ -137,13 +137,13 @@ installed by hand (and the launcher finds apps you installed yourself):
 | Windows | `C:\Program Files\ArtCraft\<App>` (`Program Files (x86)` for a 32-bit build) | The release MSI, through Windows Installer, for everyone on the computer (with Start menu entry and Apps & features entry). Windows asks for administrator permission for each new install. An app already installed for your account only (`%LOCALAPPDATA%\Programs\ArtCraft\<App>`) keeps its folder and scope when updated; to move it, uninstall it and install it again |
 | Linux | `/usr/bin`, `/usr/share/applications` | The release `.deb` (apt) or `.rpm` (dnf, zypper), with your system's password prompt. Without those, a Flatpak, or an AppImage in `~/Applications` |
 | Linux, inside the launcher's Flatpak, with no Flatpak on the host | `~/.var/app/ai.storyteller.artcraft-launcher/data/artcraft-launcher/apps/<app>` | The release tarball, unpacked into the launcher's own folder and run inside the same sandbox, with its settings in a `home/` folder beside it. Nothing is installed on the host, and each app's configuration stays in the sandbox |
-| FreeBSD | `/usr/local` | The release tree, with a password prompt (polkit); `~/.local` when polkit isn't installed |
+| FreeBSD | `/usr/local` | The native `.pkg` for your architecture, with dependencies installed by `pkg`. Older tarball-only releases use the release tree. Without polkit, tarballs install under `~/.local`. |
 
 ArtCraft Launcher keeps itself current too: when a new version is out, **Update and restart**
 downloads it, verifies it, puts it where this copy is installed (the `.app`, the Windows Installer
 package or portable folder, the AppImage, or the `.deb`/`.rpm`) and reopens it.
 
-Updates use the same format an app was installed with. Every download is checked against the
+On FreeBSD, the launcher also upgrades its tarball installs to native packages when a release offers one. Other platforms keep the installed format. Every download is checked against the
 release's published SHA-256 before it is installed, and a running app is never replaced.
 
 The launcher writes its log to `logs/artcraft-launcher.log` in its data folder
@@ -169,7 +169,9 @@ Download the build for your computer from the [latest release](https://github.co
 
 | File | What it is |
 |---|---|
-| `artcraft-launcher-<ver>-macos-universal.dmg` | Universal app for Apple silicon and Intel Macs, signed and notarized. Drag ArtCraft Launcher to Applications |
+| `artcraft-launcher-<ver>-macos-aarch64.dmg` | Apple silicon Macs. Drag ArtCraft Launcher to Applications |
+| `artcraft-launcher-<ver>-macos-x86_64.dmg` | Intel Macs. Drag ArtCraft Launcher to Applications |
+| `artcraft-launcher-<ver>-macos-universal.dmg` | Both architectures during the transition |
 
 **Linux** (x86_64 and aarch64; glibc 2.35 or newer, e.g. Ubuntu 22.04+, Debian 12+, Fedora 36+)
 
@@ -185,14 +187,27 @@ RISC-V (riscv64): `artcraft-launcher-<ver>-linux-riscv64.{deb,rpm,tar.gz}`, buil
 
 The tray icon uses the StatusNotifierItem standard: KDE, Xfce, Cinnamon and most other desktops show it; on GNOME install the AppIndicator extension.
 
-**FreeBSD** (14, x86_64)
+**FreeBSD** (15.1+, x86_64 and aarch64)
+
+Prebuilt FreeBSD archives require FreeBSD 15.1 or later. They are built against
+FreeBSD 15.1-STABLE; older FreeBSD releases are not supported by these binaries.
+
+When a release includes a native FreeBSD package, install it with
+`pkg install ./artcraft-launcher-<ver>-freebsd-<arch>.pkg`. This installs the
+graphics libraries, `pkexec` for system-wide app installs, and `xdg-open` for
+Show in Files. Password prompts use the polkit authentication agent running in
+your desktop session. If your desktop has no agent, install one and enable it
+in your session startup before using system-wide installs.
+
+For a tarball, install the dependencies before unpacking it:
 
 | File | What it is |
 |---|---|
 | `artcraft-launcher-<ver>-freebsd-x86_64.tar.gz` | A tree laid out like `/usr/local` |
+| `artcraft-launcher-<ver>-freebsd-aarch64.tar.gz` | A tree laid out like `/usr/local` (ARM64) |
 
 ```sh
-pkg install libxkbcommon wayland libX11 libXcursor libXrandr libXi libxcb mesa-libs vulkan-loader fontconfig freetype2
+pkg install libxkbcommon wayland libX11 libXcursor libXrandr libXi libxcb mesa-libs vulkan-loader fontconfig freetype2 polkit xdg-utils
 tar -xzf artcraft-launcher-<ver>-freebsd-x86_64.tar.gz --strip-components 1 -C /usr/local
 artcraft-launcher
 ```
@@ -268,9 +283,9 @@ New contributors and AI agents: start with [`AGENTS.md`](AGENTS.md). Release pac
 
 ## The Craft App Suite
 
-ArtCraft Launcher installs the **Craft App Suite**: free, open-source creative tools from the
+Explore the **Craft App Suite**: free, open-source creative tools from the
 [ArtCraft](https://getartcraft.com/) team, each written from scratch in Rust and each able to
-stand on its own.
+stand on its own. App and download availability varies by project.
 
 |                                                                                                                                                                                            | App                 | What it's for                                         | Code                                                  | Learn more                                                 |
 |:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------:|:--------------------|:------------------------------------------------------|:------------------------------------------------------|:-----------------------------------------------------------|
@@ -294,6 +309,10 @@ stand on its own.
 | <img src="https://raw.githubusercontent.com/tangency-labs/solidcraft/main/assets/icons/app/linux/exports/hicolor/64x64/apps/io.tangencylabs.solidcraft.png" alt="" width="32" height="32"> | **SolidCraft**      | Parametric 3D CAD by Tangency Labs (community app)    | [GitHub](https://github.com/tangency-labs/solidcraft) |                                                            |
 | <img src="https://raw.githubusercontent.com/UCS-Care-Group/mailcraft/main/assets/app-icon/hicolor/64x64/apps/io.github.billsecond.mailcraft.png" alt="" width="32" height="32"> | **MailCraft** | Mail, calendar and contacts by UCS Labs (community app) | [GitHub](https://github.com/UCS-Care-Group/mailcraft) | [Website](https://mailcraft.work) |
 | <img src="https://getartcraft.com/launcher-app-icons/notecraft-d0f570ddb8d9509760631a429bd14b2fa9ebc71bbfeb8321d6d11747cf4676c9.png" alt="" width="32" height="32"> | **NoteCraft** | Local-first notes with canvas pages and OneNote import by AlienTech Software (community app; macOS: open-only until Developer ID signed) | [GitHub](https://github.com/AlienTechSoftware/notecraft) | |
+|  | **ArtCraft** | AI-assisted image and video creation | [GitHub: ArtCraft](https://github.com/storytold/artcraft) | [Website](https://getartcraft.com/) |
+| <img src="https://raw.githubusercontent.com/storytold/fontcraft/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.fontcraft.png" alt="" width="32" height="32"> | **FontCraft** | Browse, compare and manage fonts | [GitHub: FontCraft](https://github.com/storytold/fontcraft) |  |
+| <img src="https://raw.githubusercontent.com/storytold/loopcraft/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.loopcraft.png" alt="" width="32" height="32"> | **LoopCraft** | Beats, patterns and songs | [GitHub: LoopCraft](https://github.com/storytold/loopcraft) |  |
+| <img src="https://raw.githubusercontent.com/storytold/stencilcraft/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.stencilcraft.png" alt="" width="32" height="32"> | **StencilCraft** | Stencil design and cutting preparation | [GitHub: StencilCraft](https://github.com/storytold/stencilcraft) |  |
 
 <br>
 

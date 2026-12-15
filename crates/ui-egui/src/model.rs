@@ -23,6 +23,8 @@ pub enum TransferState {
 pub struct AppEntry {
     pub app: &'static CraftApp,
     pub(crate) downloads_label: Option<String>,
+    /// Lifetime downloads of every release of the app's own repo, once the backend has sent it.
+    pub(crate) downloads: Option<u64>,
     pub latest: Option<LatestRelease>,
     pub installed: Option<Installed>,
     /// Detection has answered at least once.
@@ -45,7 +47,7 @@ pub struct AppEntry {
 impl AppEntry {
     pub fn transfer_state(&self) -> TransferState {
         match self.job {
-            Some(JobPhase::Installing | JobPhase::Verifying | JobPhase::Waiting | JobPhase::Removing) => TransferState::Installing,
+            Some(JobPhase::Installing | JobPhase::Verifying | JobPhase::Waiting | JobPhase::Removing | JobPhase::Moving) => TransferState::Installing,
             Some(_) => TransferState::Downloading,
             None if self.interrupted => TransferState::Interrupted,
             None if self.paused.is_some() => TransferState::Paused,
@@ -66,6 +68,7 @@ impl AppEntry {
         Self {
             app,
             downloads_label: None,
+            downloads: None,
             latest: None,
             installed: None,
             detected: false,

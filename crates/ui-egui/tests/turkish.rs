@@ -113,8 +113,6 @@ fn harness(view: ViewMode) -> Harness<'static, Option<LauncherUi>> {
 fn turkish_ui_translates_labels_dates_and_messages() {
     let mut h = harness(ViewMode::Grid);
     h.run_steps(8);
-    // Product and suite names stay in English.
-    h.get_by_label("Craft App Suite");
     h.get_by_label("Görsel düzenleme");
     h.get_by_label("0.5.0 sürümüne güncelle");
     h.get_by_label_contains("Sağlama toplamı doğrulanıyor…");
@@ -123,6 +121,8 @@ fn turkish_ui_translates_labels_dates_and_messages() {
 
     let mut table = harness(ViewMode::Table);
     table.run_steps(8);
-    table.get_by_label("Yüklü");
+    table.get_by_label("Sürüm");
+    table.get_by_label("PhotoCraft ayrıntıları").click();
+    table.run_steps(8);
     assert!(table.query_all_by_label_contains("Ağu 2026").count() >= 1);
 }
