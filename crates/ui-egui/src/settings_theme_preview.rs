@@ -149,7 +149,8 @@ impl LauncherUi {
         menu_picture(ui, t);
         ui.add_space(crate::density::block_gap(ui));
         let mode = if t.dark { Mode::Dark } else { Mode::Light };
-        let shown = self.suite.draft().cloned().or_else(|| self.suite.look().themes[usize::from(t.dark)].as_deref().cloned());
+        let shown =
+            self.suite.draft().cloned().or_else(|| self.suite.look().themes[usize::from(ui.ctx().theme() == egui::Theme::Dark)].as_deref().cloned());
         let info = shown.and_then(|theme| crate::theme_draft::drawn_color(&theme, mode, "status.info.fg")).map(|c| {
             let [r, g, b, _] = c.0;
             egui::Color32::from_rgb(r, g, b)

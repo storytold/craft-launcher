@@ -7,9 +7,10 @@
 //!
 //! Invariants: every colour is opaque (a translucent suite colour is laid over `surface.panel`,
 //! where the suite measures it), and [`fit`] holds the launcher's own contrast minimums whatever
-//! the theme, without moving a colour that already meets them.
+//! the theme, without moving a colour that already meets them. One text colour serves every page
+//! surface, so surfaces too far apart for any text colour are brought nearer the panel.
 
-use craft_theme::{ColorTokens, Rgba, ensure_contrast};
+use craft_theme::{ColorTokens, Rgba, contrast_ratio, ensure_contrast};
 use egui::Color32;
 
 use crate::theme::{Palette, Tokens};
@@ -151,11 +152,39 @@ fn reach(fg: Color32, on: &[Color32], min: f64) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
+/// Whether `fg` has at least `min` contrast on each of `on`.
+fn reads(fg: Color32, on: &[Color32], min: f64) -> bool {
+    on.iter().all(|&bg| contrast_ratio(rgba(fg), rgba(bg)) >= min)
+}
+
+/// Holds muted text to 4.5:1 on every page surface. A theme can pin surfaces no one colour reads
+/// on (white, black and a mid grey): then the panel keeps its colour, the muted text is fitted to
+/// it, and the other surfaces move until that text reads on them. Body text has to read on the
+/// moved surfaces too; it falls back to the muted colour when it cannot.
+fn fit_page_text(t: &mut Tokens) {
+    let surfaces = |t: &Tokens| [t.table_header, t.sunken, t.context_surface, t.bg, t.surface];
+    let muted = reach(t.muted, &surfaces(t), 4.5);
+    if reads(muted, &surfaces(t), 4.5) {
+        t.muted = muted;
+        return;
+    }
+    t.muted = reach(t.muted, &[t.surface], 4.5);
+    let text = t.muted;
+    for surface in [&mut t.table_header, &mut t.sunken, &mut t.context_surface, &mut t.bg] {
+        *surface = reach(*surface, &[text], 4.5);
+    }
+    let on = surfaces(t);
+    for ink in [&mut t.ink, &mut t.ink_strong] {
+        let fitted = reach(*ink, &on, 4.5);
+        *ink = if reads(fitted, &on, 4.5) { fitted } else { text };
+    }
+}
+
 /// Holds the launcher's contrast minimums whatever the theme: text 4.5:1 (WCAG AA) and the
 /// switch's parts 3:1. A colour that already meets them is left as it is, so the
 /// launcher's own palettes pass through unchanged.
 fn fit(mut t: Tokens) -> Tokens {
-    t.muted = reach(t.muted, &[t.table_header, t.context_surface, t.bg, t.surface], 4.5);
+    fit_page_text(&mut t);
     t.consent_action = reach(t.consent_action, &[Color32::WHITE], 4.5);
     // The knob stays light (the suite's `surface.knob`); the tracks move away from it. In light
     // mode the knob is edged in muted text, so it first moves away from that.

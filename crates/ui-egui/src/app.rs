@@ -1401,7 +1401,7 @@ impl LauncherUi {
         if self.applied_theme != Some(look) {
             theme::apply_look(&ctx, look.0, self.suite.look());
             #[cfg(not(target_arch = "wasm32"))]
-            self.framework.set_themes(&self.suite.look().themes);
+            self.framework.set_look(self.suite.look());
             self.applied_theme = Some(look);
         }
         crate::density::apply(ui, self.settings.compact_density, self.settings.spacing_pct);

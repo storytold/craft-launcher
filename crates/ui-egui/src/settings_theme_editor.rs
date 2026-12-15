@@ -104,7 +104,8 @@ fn hex_field(ui: &mut Ui, swatch: Swatch, current: Rgba, label: egui::Id) -> Opt
 }
 
 impl LauncherUi {
-    /// The theme the editor works on: the draft, or the theme shown in this mode.
+    /// The theme the editor works on: the draft, or the theme shown in the launcher's mode (`dark`),
+    /// which is not `Tokens::dark` for a theme of one variant.
     fn theme_to_edit(&self, dark: bool) -> Option<ThemeDef> {
         if let Some(draft) = self.suite.draft() {
             return Some(draft.clone());
@@ -161,7 +162,7 @@ impl LauncherUi {
         section_heading(ui, "ThemeCraft", "");
         let t = Tokens::get(ui.ctx());
         let mode = if t.dark { Mode::Dark } else { Mode::Light };
-        let Some(shown) = self.theme_to_edit(t.dark) else {
+        let Some(shown) = self.theme_to_edit(ui.ctx().theme() == egui::Theme::Dark) else {
             rows_card(ui, |ui| {
                 stacked_row(ui, tl!("Theme"), tl!("The theme shown has no file to edit. Choose another theme above."), 10.0, |_, _| {})
             });
