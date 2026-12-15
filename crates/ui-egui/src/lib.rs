@@ -75,8 +75,12 @@ mod settings_nav;
 mod settings_storage;
 mod settings_updates;
 mod sheet;
+pub mod skin;
 mod table;
 pub mod theme;
+mod theme_faces;
+mod theme_fonts;
+mod theme_legacy;
 mod toggle;
 #[cfg(not(target_arch = "wasm32"))]
 mod ui_fonts;

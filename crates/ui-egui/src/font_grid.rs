@@ -287,6 +287,23 @@ impl FontGrid {
         self.check_preview_after = 0.0;
     }
 
+    /// Forgets the preview faces registered in the context's fonts, after the launcher installed a
+    /// new font stack (Theme, Text size or a CJK face) that no longer holds them, so they register
+    /// again and their bytes count afresh. The preview pool and its clock stay, and so do the
+    /// previews it is still fetching: they register when they arrive, and are not asked for twice.
+    pub(crate) fn fonts_replaced(&mut self) {
+        self.preview_fonts.clear();
+        self.to_drop.clear();
+        for key in self.pending_previews.values() {
+            self.preview_fonts.ask(key);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_registrations_for_test(&self) -> bool {
+        !self.preview_fonts.is_empty()
+    }
+
     #[cfg(test)]
     pub(crate) fn seed_context_state_for_test(&mut self) {
         self.preview_fonts.seed_for_test();
@@ -377,7 +394,7 @@ impl FontGrid {
         if self.to_drop.is_empty() {
             return;
         }
-        if crate::theme::fonts_installed_on(ctx) == Some(pass) {
+        if crate::theme_fonts::fonts_installed_on(ctx) == Some(pass) {
             ctx.request_repaint();
             return;
         }

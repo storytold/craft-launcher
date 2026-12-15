@@ -335,7 +335,7 @@ pub struct LauncherUi {
     /// The details pictures the backend has sent (or been asked for), by app and picture key.
     pub(crate) pictures: std::collections::HashMap<(String, String), crate::details::Picture>,
     started: bool,
-    applied_theme: Option<theme::ThemeChoice>,
+    applied_theme: Option<(theme::ThemeChoice, theme::Palette)>,
     /// The OS asks for fewer animations: what the host last said, and the context's time to ask
     /// it again at.
     pub(crate) reduce_motion: bool,
@@ -446,6 +446,7 @@ impl LauncherUi {
         let lang = effective_lang(&settings.language);
         let cjk_font = lang.needs_cjk_font().then_some(lang);
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("launcher-text-size"), settings.text_scale_pct.unwrap_or(100).clamp(90, 125)));
+        theme::set_palette(ctx, settings.palette);
         theme::install_fonts(ctx, cjk_font);
         egui_extras::install_image_loaders(ctx);
         let caps = backend.capabilities();
@@ -664,7 +665,15 @@ impl LauncherUi {
     pub(crate) fn apply_text_scale(&mut self, ctx: &egui::Context) {
         let percent = self.settings.text_scale_pct.unwrap_or(100).clamp(90, 125);
         ctx.data_mut(|data| data.insert_temp(egui::Id::unique("launcher-text-size"), percent));
-        theme::install_fonts(ctx, self.cjk_font);
+        self.install_fonts(ctx, self.cjk_font);
+    }
+
+    /// Installs the font stack and lets the Fonts page register its preview faces again, as a new
+    /// stack replaces every family it added.
+    fn install_fonts(&mut self, ctx: &egui::Context, cjk: Option<crate::i18n::Lang>) {
+        theme::install_fonts(ctx, cjk);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.fonts.fonts_replaced();
     }
 
     pub(crate) fn zoom(&self, ctx: &egui::Context) -> f32 {
@@ -1356,7 +1365,7 @@ impl LauncherUi {
         // that face now, and draw nothing until the context has switched to it.
         let lang = effective_lang(&self.settings.language);
         if lang.needs_cjk_font() && self.cjk_font != Some(lang) {
-            theme::install_fonts(&ctx, Some(lang));
+            self.install_fonts(&ctx, Some(lang));
             self.cjk_font = Some(lang);
             self.fonts_ready = false;
         }
@@ -1372,9 +1381,10 @@ impl LauncherUi {
         // becomes active next pass, so drawing with it in the pass that installed it would panic.
         set_current(drawable_lang(&self.settings.language, self.cjk_font));
         self.zoom_input(&ctx);
-        if self.applied_theme != Some(self.settings.theme) {
-            theme::apply(&ctx, self.settings.theme);
-            self.applied_theme = Some(self.settings.theme);
+        let look = (self.settings.theme, self.settings.palette);
+        if self.applied_theme != Some(look) {
+            theme::apply_palette(&ctx, look.0, look.1);
+            self.applied_theme = Some(look);
         }
         crate::density::apply(ui, self.settings.compact_density);
         let now = ctx.input(|i| i.time);
@@ -2358,6 +2368,25 @@ mod tests {
         assert!(!launcher.extensions.has_context_state_for_test(), "extension textures and stage timer must reset for the new context");
         #[cfg(not(target_arch = "wasm32"))]
         assert!(!launcher.fonts.has_context_state_for_test(), "font previews, watch, and clock must reset for the new context");
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    /// A Theme changes only colours: it keeps the font stack, so the Fonts page's preview faces
+    /// stay registered instead of loading again.
+    fn a_theme_change_keeps_the_font_previews() {
+        let (mut launcher, _sent, ctx) = launcher();
+        // The first pass stops at the font gate, before it applies a theme.
+        frame(&mut launcher, &ctx, 0.0);
+        frame(&mut launcher, &ctx, 0.1);
+        let applied = |launcher: &LauncherUi| launcher.applied_theme.map(|(_, palette)| palette);
+        assert!(applied(&launcher) == Some(theme::Palette::ArtCraft), "the first theme was never applied");
+        launcher.fonts.seed_context_state_for_test(&ctx);
+        assert!(launcher.fonts.has_preview_registrations_for_test());
+        launcher.settings.palette = theme::Palette::Legacy;
+        frame(&mut launcher, &ctx, 0.2);
+        assert!(applied(&launcher) == Some(theme::Palette::Legacy), "the Theme change was never applied");
+        assert!(launcher.fonts.has_preview_registrations_for_test(), "a Theme change dropped the font previews");
     }
 
     /// A UI driven through the real toolbar → Settings → language picker path, with the test-only

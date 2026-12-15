@@ -7705,10 +7705,11 @@ fn feature_flags_default_off_hide_their_pages_on_stable() {
     assert!(h.query_by_label("Extensions").is_none(), "Settings -> Extensions must stay hidden when flag is off");
     assert!(h.query_by_label("API & Local Models").is_none(), "Settings -> API & Local Models must stay hidden when flag is off");
 
-    // Appearance keeps static "ArtCraft" theme and hides the ThemeCraft "Open Extensions" button.
+    // Appearance offers the built-in palettes (ArtCraft, Legacy) without the flag, and hides the
+    // ThemeCraft "Open Extensions" button.
     h.get_by_label("Appearance").click();
     h.run_steps(4);
-    assert!(h.query_by_role_and_label(egui::accesskit::Role::ComboBox, "Theme").is_none(), "Theme dropdown stays gated off");
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::ComboBox, "Theme").is_some(), "the built-in palettes need no flag");
     assert!(h.query_by_label("Open Extensions").is_none(), "Appearance ThemeCraft CTA stays hidden when Extensions flag is off");
 }
 
