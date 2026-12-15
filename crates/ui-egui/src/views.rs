@@ -529,9 +529,10 @@ impl LauncherUi {
         // The field moves between header and page body as the window narrows.
         let field_id = egui::Id::unique("apps-search");
         // Any modal in front (a dialog, the details drawer, a Nightly prompt, Extension Details)
-        // keeps the shortcut and the results away from the page behind it.
+        // keeps the shortcut and the results away from the page behind it. Settings is a page in
+        // the window, not a modal, so the search works there and a result leaves it.
         let can_search = self.detail.is_none()
-            && self.dialog.is_none()
+            && self.dialog.as_ref().is_none_or(|d| matches!(d, Dialog::Settings))
             && !self.nightly.consent_open
             && !self.nightly.uninstall_open()
             && !(self.page == Page::Extensions && self.extensions.detail_open())
@@ -1013,6 +1014,8 @@ impl LauncherUi {
         }
         if selected.is_some() {
             self.nightly.active = false;
+            // Only Settings can be open here (`can_search`); the result's page replaces it.
+            self.dialog = None;
         }
         match selected {
             Some(Hit::App(id)) => {

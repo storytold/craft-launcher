@@ -2577,6 +2577,51 @@ mod tests {
     }
 
     #[test]
+    /// The header search works on the Settings page, and opening a result leaves Settings.
+    fn search_from_settings_opens_the_result() {
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let mut backend = Some(Recorder { sent });
+        let settings = Settings { language: "en".into(), notify: false, ..Settings::default() };
+        let mut h = Harness::builder()
+            .with_context_setup(crate::framework::install_headless)
+            .with_size(egui::vec2(1180.0, 900.0))
+            .allow_missing_glyphs()
+            .build_ui_state(
+                move |ui, state: &mut Option<LauncherUi>| {
+                    if state.is_none()
+                        && let Some(backend) = backend.take()
+                    {
+                        *state = Some(LauncherUi::new(ui.ctx(), Box::new(backend), settings.clone()));
+                    }
+                    if let Some(launcher) = state.as_mut() {
+                        launcher.logic(&ui.ctx().clone(), &mut NoHost);
+                        launcher.ui(ui, &mut NoHost);
+                    }
+                },
+                None,
+            );
+        h.run_steps(2);
+        {
+            let launcher = h.state_mut().as_mut().expect("harness state");
+            #[cfg(not(target_arch = "wasm32"))]
+            launcher.preview_font_library(Vec::new());
+            launcher.dialog = Some(Dialog::Settings);
+        }
+        h.run_steps(2);
+        use egui_kittest::kittest::Queryable;
+        h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").focus();
+        h.run_steps(2);
+        h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text("craft");
+        h.run_steps(2);
+        assert!(h.state().as_ref().expect("harness state").search_open, "typing in Settings opens the results");
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+        let launcher = h.state().as_ref().expect("harness state");
+        assert!(launcher.dialog.is_none(), "a result leaves Settings");
+        assert!(launcher.detail.is_some(), "Enter opens the selected app");
+    }
+
+    #[test]
     /// An arrow key moves the keyboard focus to the selected search hit once. Tab then moves the
     /// focus on to the next control and the hit does not take it back on the following frames.
     fn tab_moves_focus_off_the_selected_search_hit() {
