@@ -615,7 +615,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студія вінілу, тр
 	General	Загальні
 	Storage	Сховище
 	Overview	Огляд
-	Gallery	Gallery
+	Gallery	Галерея
 	Manage	Керування
 	Discover	Огляд
 	View	Вигляд
@@ -656,313 +656,313 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студія вінілу, тр
 	{count} downloads · {size}	Завантажень: {count} · {size}
 	All categories	Усі категорії
 	Close matches for “{query}”	Схожі результати для «{query}»
-	Works with	Works with
-	Mode	Mode
+	Works with	Працює з
+	Mode	Режим
 	Themes and presets	Themes and presets
 	Show less	Show less
-	View all	View all
+	View all	Показати всі
 	Update all	Оновити всі
 	Sort available: {order}	Sort available: {order}
-	No stable release	No stable release
-	Featured	Featured
-	Follow the system or choose a mode.	Follow the system or choose a mode.
-	Launcher color palette.	Launcher color palette.
-	Logo	Logo
-	The ArtCraft logo in the header.	The ArtCraft logo in the header.
-	Wordmark	Wordmark
-	Wordmark, accent A	Wordmark, accent A
-	Accent wordmark	Accent wordmark
-	A mark	A mark
-	Accent A mark	Accent A mark
-	A mark on accent	A mark on accent
-	Comfortable gives controls more room.	Comfortable gives controls more room.
+	No stable release	Немає стабільного випуску
+	Featured	Рекомендовані
+	Follow the system or choose a mode.	Використовуйте системний режим або оберіть власний.
+	Launcher color palette.	Колірна палітра лаунчера.
+	Logo	Логотип
+	The ArtCraft logo in the header.	Логотип ArtCraft у заголовку.
+	Wordmark	Словесний знак
+	Wordmark, accent A	Словесний знак, акцентна A
+	Accent wordmark	Акцентний словесний знак
+	A mark	Знак A
+	Accent A mark	Акцентний знак A
+	A mark on accent	Знак A на акценті
+	Comfortable gives controls more room.	Комфортний режим дає елементам керування більше простору.
 	Scales interface text.	Scales interface text.
 	Sets the app icon size on catalog cards.	Sets the app icon size on catalog cards.
-	{count} styles	{count} styles
-	View details	View details
+	{count} styles	{count} стилів
+	View details	Переглянути деталі
 	Catalog source	Catalog source
-	App access	App access
-	Reset filters	Reset filters
-	Script	Script
-	Any script	Any script
-	Any language	Any language
-	Source	Source
-	All sources	All sources
-	Catalog order	Catalog order
-	Styles	Styles
-	Category	Category
-	All types	All types
-	{count} extensions	{count} extensions
+	App access	Доступ застосунків
+	Reset filters	Скинути фільтри
+	Script	Писемність
+	Any script	Будь-яка писемність
+	Any language	Будь-яка мова
+	Source	Джерело
+	All sources	Усі джерела
+	Catalog order	Порядок каталогу
+	Styles	Стилі
+	Category	Категорія
+	All types	Усі типи
+	{count} extensions	{count} розширень
 	By {name}	Від {name}
 	Current Version	Встановлена версія
-	Available Version	Available Version
-	Search apps, fonts	Search apps, fonts
-	AI connections	AI connections
+	Available Version	Доступна версія
+	Search apps, fonts	Пошук застосунків і шрифтів
+	AI connections	З’єднання ШІ
 	AI provider connections are not configurable in this build yet.	AI provider connections are not configurable in this build yet.
-	Release	Release
-	App size	App size
-	Beta	Beta
-	Support	Support
-	Source code	Source code
-	App website	App website
-	Release history	Release history
-	What's new in {version}	What's new in {version}
-	Released {date} · {channel}	Released {date} · {channel}
-	Installing {version} keeps it pinned.	Installing {version} keeps it pinned.
-	Files saved by a newer version may not open in an older one.	Files saved by a newer version may not open in an older one.
-	Pause	Pause
-	Downloading {name} {version}	Downloading {name} {version}
+	Release	Випуск
+	App size	Розмір застосунку
+	Beta	Бета
+	Support	Підтримка
+	Source code	Вихідний код
+	App website	Вебсайт застосунку
+	Release history	Історія випусків
+	What's new in {version}	Що нового у {version}
+	Released {date} · {channel}	Випущено {date} · {channel}
+	Installing {version} keeps it pinned.	Встановлення {version} залишить її закріпленою.
+	Files saved by a newer version may not open in an older one.	Файли, збережені в новішій версії, можуть не відкриватися у старішій.
+	Pause	Призупинити
+	Downloading {name} {version}	Завантаження {name} {version}
 	Nightly settings	Налаштування нічних збірок
 	Build {id}	Збірка {id}
-	Custom	Custom
-	Lock card order	Lock card order
-	Unlock card order	Unlock card order
-	Back to top	Back to top
-	Installed with	Installed with
-	Pinned to {version}	Pinned to {version}
-	Location	Location
-	Copy path	Copy path
-	Launch options	Launch options
-	Keep running in the tray	Keep running in the tray
-	When you close the window. Open or quit it from the tray icon.	When you close the window. Open or quit it from the tray icon.
-	Open on the current desktop	Open on the current desktop
-	Shows the window on the desktop you are using.	Shows the window on the desktop you are using.
-	Opens ArtCraft Launcher when you sign in.	Opens ArtCraft Launcher when you sign in.
-	Start with Windows	Start with Windows
-	Start at login	Start at login
-	Only show apps made by the Craft team.	Only show apps made by the Craft team.
-	Open Discord	Open Discord
-	The launcher follows your system language unless you pick one.	The launcher follows your system language unless you pick one.
-	Automatic	Automatic
-	Runtime & folders	Runtime & folders
-	Tray status	Tray status
-	Active	Active
-	On	On
-	Off	Off
-	Install scope	Install scope
-	Per user	Per user
-	All users	All users
-	Program folder	Program folder
-	Config & logs	Config & logs
-	Open config	Open config
-	Open logs	Open logs
-	Couldn't open the folder: {e}	Couldn't open the folder: {e}
-	How often the launcher looks for new versions.	How often the launcher looks for new versions.
-	Install updates automatically	Install updates automatically
-	Downloads and installs app updates in the background.	Downloads and installs app updates in the background.
-	Notify me when an update is ready	Notify me when an update is ready
-	Shows a notification when an installed app has an update.	Shows a notification when an installed app has an update.
-	Ask for permission once	Ask for permission once
-	One prompt covers every app when you update them all.	One prompt covers every app when you update them all.
-	Release channel	Release channel
-	Beta gets features early and can replace your stable installation. Each app can override this.	Beta gets features early and can replace your stable installation. Each app can override this.
-	Default channel	Default channel
-	Check now	Check now
-	Stay on the newest version, or keep one you choose.	Stay on the newest version, or keep one you choose.
-	Version {version} is available	Version {version} is available
-	Up to date · checked {ago}	Up to date · checked {ago}
-	Full release notes	Full release notes
-	Scales text only. Controls and icons stay the same size.	Scales text only. Controls and icons stay the same size.
-	Sets app icon size on cards in Apps and Nightly.	Sets app icon size on cards in Apps and Nightly.
-	Group apps not installed	Group apps not installed
-	Lists apps you have not installed in their own section at the bottom of Apps.	Lists apps you have not installed in their own section at the bottom of Apps.
-	Layout	Layout
-	App icons	App icons
-	ArtCraft apps only · Community apps keep their own icons	ArtCraft apps only · Community apps keep their own icons
-	Custom icon	Custom icon
-	Default icon	Default icon
-	Change	Change
-	Reset	Reset
-	Live preview	Live preview
-	Mode, Density, Text size and Icon size change this preview as you choose them. Text size scales text only; Icon size scales app icons.	Mode, Density, Text size and Icon size change this preview as you choose them. Text size scales text only; Icon size scales app icons.
-	Update app shortcuts	Update app shortcuts
-	Also update desktop and Start menu shortcut icons when you set a custom app icon	Also update desktop and Start menu shortcut icons when you set a custom app icon
-	Also update the app's menu icon when you set a custom app icon	Also update the app's menu icon when you set a custom app icon
-	Shortcut updated	Shortcut updated
-	Shortcut is shared by all users	Shortcut is shared by all users
-	No shortcut to update	No shortcut to update
-	Shortcut not updated	Shortcut not updated
-	Measuring…	Measuring…
-	{size} of paused and unfinished downloads. They are removed after 30 days.	{size} of paused and unfinished downloads. They are removed after 30 days.
-	Downloads cache	Downloads cache
-	Clear cache	Clear cache
-	Finish or cancel downloads before clearing the cache	Finish or cancel downloads before clearing the cache
-	Couldn't clear the cache: {e}	Couldn't clear the cache: {e}
-	Storage locations	Storage locations
-	Installed apps	Installed apps
-	Installer cache	Installer cache
-	Downloads cache cleared	Downloads cache cleared
-	Space used by apps	Space used by apps
-	{size} in total	{size} in total
-	{count} installed	{count} installed
-	Disk & folders	Disk & folders
-	Disk	Disk
-	Drive {name}	Drive {name}
-	{size} free	{size} free
-	{used} used of {total}	{used} used of {total}
-	Open apps	Open apps
-	Open cache	Open cache
-	Couldn't move the downloads: {e}	Couldn't move the downloads: {e}
-	Moving downloads…	Moving downloads…
-	Change moves the downloads there, into a folder of the launcher's own.	Change moves the downloads there, into a folder of the launcher's own.
-	Moving…	Moving…
-	Installed for all users. Moving it needs the launcher's signed helper, which is not available yet.	Installed for all users. Moving it needs the launcher's signed helper, which is not available yet.
-	The system's installer keeps this copy, so the launcher can't move it.	The system's installer keeps this copy, so the launcher can't move it.
-	Wait until this app's current job has finished.	Wait until this app's current job has finished.
-	Move {name}	Move {name}
-	Move	Move
-	Open {name}	Open {name}
+	Custom	Власний
+	Lock card order	Зафіксувати порядок карток
+	Unlock card order	Розблокувати порядок карток
+	Back to top	Нагору
+	Installed with	Встановлено через
+	Pinned to {version}	Закріплено на {version}
+	Location	Розташування
+	Copy path	Копіювати шлях
+	Launch options	Параметри запуску
+	Keep running in the tray	Продовжувати працювати в треї
+	When you close the window. Open or quit it from the tray icon.	Коли ви закриваєте вікно. Відкрийте або завершіть його з піктограми в треї.
+	Open on the current desktop	Відкривати на поточному робочому столі
+	Shows the window on the desktop you are using.	Показує вікно на робочому столі, який ви зараз використовуєте.
+	Opens ArtCraft Launcher when you sign in.	Відкриває ArtCraft Launcher, коли ви входите в систему.
+	Start with Windows	Запускати разом із Windows
+	Start at login	Запускати під час входу
+	Only show apps made by the Craft team.	Показувати лише застосунки, створені командою Craft.
+	Open Discord	Відкрити Discord
+	The launcher follows your system language unless you pick one.	Лаунчер використовує мову системи, якщо ви не оберете іншу.
+	Automatic	Автоматично
+	Runtime & folders	Середовище виконання та папки
+	Tray status	Стан трея
+	Active	Активний
+	On	Увімкнено
+	Off	Вимкнено
+	Install scope	Область встановлення
+	Per user	Для поточного користувача
+	All users	Для всіх користувачів
+	Program folder	Папка програми
+	Config & logs	Конфігурація та журнали
+	Open config	Відкрити конфігурацію
+	Open logs	Відкрити журнали
+	Couldn't open the folder: {e}	Не вдалося відкрити папку: {e}
+	How often the launcher looks for new versions.	Як часто лаунчер перевіряє наявність нових версій.
+	Install updates automatically	Встановлювати оновлення автоматично
+	Downloads and installs app updates in the background.	Завантажує та встановлює оновлення застосунків у фоновому режимі.
+	Notify me when an update is ready	Сповіщати, коли оновлення готове
+	Shows a notification when an installed app has an update.	Показує сповіщення, коли для встановленого застосунку є оновлення.
+	Ask for permission once	Запитувати дозвіл один раз
+	One prompt covers every app when you update them all.	Один запит стосується всіх застосунків, коли ви оновлюєте їх разом.
+	Release channel	Канал випусків
+	Beta gets features early and can replace your stable installation. Each app can override this.	Бета-канал дає ранній доступ до функцій і може замінити стабільне встановлення. Кожен застосунок може змінити це налаштування.
+	Default channel	Типовий канал
+	Check now	Перевірити зараз
+	Stay on the newest version, or keep one you choose.	Залишайтеся на найновішій версії або збережіть обрану.
+	Version {version} is available	Доступна версія {version}
+	Up to date · checked {ago}	Актуально · перевірено {ago}
+	Full release notes	Повні примітки до випуску
+	Scales text only. Controls and icons stay the same size.	Масштабує лише текст. Елементи керування та піктограми залишаються того самого розміру.
+	Sets app icon size on cards in Apps and Nightly.	Задає розмір піктограм застосунків на картках у розділах «Застосунки» та «Нічні».
+	Group apps not installed	Групувати невстановлені застосунки
+	Lists apps you have not installed in their own section at the bottom of Apps.	Показує невстановлені застосунки в окремому розділі внизу сторінки «Застосунки».
+	Layout	Макет
+	App icons	Піктограми застосунків
+	ArtCraft apps only · Community apps keep their own icons	Лише застосунки ArtCraft · Застосунки спільноти зберігають власні піктограми
+	Custom icon	Власна піктограма
+	Default icon	Типова піктограма
+	Change	Змінити
+	Reset	Скинути
+	Live preview	Попередній перегляд наживо
+	Mode, Density, Text size and Icon size change this preview as you choose them. Text size scales text only; Icon size scales app icons.	Режим, щільність, розмір тексту та розмір піктограм змінюють цей попередній перегляд. Розмір тексту масштабує лише текст; розмір піктограм масштабує піктограми застосунків.
+	Update app shortcuts	Оновлювати ярлики застосунків
+	Also update desktop and Start menu shortcut icons when you set a custom app icon	Також оновлювати піктограми ярликів на робочому столі та в меню «Пуск», коли ви встановлюєте власну піктограму застосунку
+	Also update the app's menu icon when you set a custom app icon	Також оновлювати піктограму застосунку в меню, коли ви встановлюєте власну піктограму застосунку
+	Shortcut updated	Ярлик оновлено
+	Shortcut is shared by all users	Ярлик спільний для всіх користувачів
+	No shortcut to update	Немає ярлика для оновлення
+	Shortcut not updated	Ярлик не оновлено
+	Measuring…	Вимірювання…
+	{size} of paused and unfinished downloads. They are removed after 30 days.	{size} призупинених і незавершених завантажень. Їх буде видалено через 30 днів.
+	Downloads cache	Кеш завантажень
+	Clear cache	Очистити кеш
+	Finish or cancel downloads before clearing the cache	Завершіть або скасуйте завантаження перед очищенням кешу
+	Couldn't clear the cache: {e}	Не вдалося очистити кеш: {e}
+	Storage locations	Місця зберігання
+	Installed apps	Встановлені застосунки
+	Installer cache	Кеш інсталятора
+	Downloads cache cleared	Кеш завантажень очищено
+	Space used by apps	Місце, зайняте застосунками
+	{size} in total	{size} загалом
+	{count} installed	{count} встановлено
+	Disk & folders	Диск і папки
+	Disk	Диск
+	Drive {name}	Диск {name}
+	{size} free	{size} вільно
+	{used} used of {total}	Використано {used} з {total}
+	Open apps	Відкрити застосунки
+	Open cache	Відкрити кеш
+	Couldn't move the downloads: {e}	Не вдалося перемістити завантаження: {e}
+	Moving downloads…	Переміщення завантажень…
+	Change moves the downloads there, into a folder of the launcher's own.	Зміна перемістить завантаження туди, до окремої папки лаунчера.
+	Moving…	Переміщення…
+	Installed for all users. Moving it needs the launcher's signed helper, which is not available yet.	Встановлено для всіх користувачів. Для переміщення потрібен підписаний помічник лаунчера, який поки недоступний.
+	The system's installer keeps this copy, so the launcher can't move it.	Цю копію керує системний інсталятор, тому лаунчер не може її перемістити.
+	Wait until this app's current job has finished.	Зачекайте, поки завершиться поточне завдання цього застосунку.
+	Move {name}	Перемістити {name}
+	Move	Перемістити
+	Open {name}	Відкрити {name}
 	Agent apps	Agent apps
-	MCP config preview	MCP config preview
-	Snippet copied by Copy JSON	Snippet copied by Copy JSON
-	No supported AI app was found on this computer.	No supported AI app was found on this computer.
-	The configuration shows here while the Craft gateway is installed.	The configuration shows here while the Craft gateway is installed.
-	Fonts download from their sources only when you install one. Every Craft app shares this setting.	Fonts download from their sources only when you install one. Every Craft app shares this setting.
-	Fonts you haven't installed show a preview from the font server.	Fonts you haven't installed show a preview from the font server.
-	Off: installing also copies fonts to your system's fonts folder, for all apps. Fonts already installed keep their own setting.	Off: installing also copies fonts to your system's fonts folder, for all apps. Fonts already installed keep their own setting.
-	Keep fonts in Craft apps only	Keep fonts in Craft apps only
-	Couldn't change where new fonts go: {e}	Couldn't change where new fonts go: {e}
-	Empty uses the default server. Installs try it first.	Empty uses the default server. Installs try it first.
-	Default	Default
-	Shared fonts	Shared fonts
-	This computer has no shared font folder.	This computer has no shared font folder.
-	Shared folder	Shared folder
-	Every Craft app reads its fonts from this folder.	Every Craft app reads its fonts from this folder.
-	Open fonts folder	Open fonts folder
-	Font sources	Font sources
-	Built-in index	Built-in index
-	Remove {source}	Remove {source}
-	Not curated	Not curated
-	Changed since added	Changed since added
-	The index at this address isn't the one first downloaded from it. Check the source before installing from it.	The index at this address isn't the one first downloaded from it. Check the source before installing from it.
-	Add a source	Add a source
-	Index address	Index address
-	A source you add isn't reviewed: add only indexes you trust. Every font is still checked against its index before it is used.	A source you add isn't reviewed: add only indexes you trust. Every font is still checked against its index before it is used.
-	Downloading the sources…	Downloading the sources…
-	Update sources	Update sources
-	Allow downloads to update	Allow downloads to update
-	Added. It downloads once downloads are allowed.	Added. It downloads once downloads are allowed.
-	The source couldn't be added: {error}	The source couldn't be added: {error}
-	The source couldn't be removed: {error}	The source couldn't be removed: {error}
-	{families} across {sources}	{families} across {sources}
-	Update extensions automatically	Update extensions automatically
-	Coming later. The launcher does not install or update extensions yet.	Coming later. The launcher does not install or update extensions yet.
-	Extra plugin folder	Extra plugin folder
-	Coming later. The launcher does not load plugins from a folder yet.	Coming later. The launcher does not load plugins from a folder yet.
-	Safety	Safety
-	Extensions from other makers	Extensions from other makers
-	Coming later, once review and signing are in place.	Coming later, once review and signing are in place.
-	The launcher lists extensions from craft.ing. It does not install or track them yet.	The launcher lists extensions from craft.ing. It does not install or track them yet.
-	Network	Network
-	Proxy	Proxy
-	System	System
-	Uses the proxy environment variables, then the system proxy. Automatic configuration is not supported.	Uses the proxy environment variables, then the system proxy. Automatic configuration is not supported.
-	Reset the launcher	Reset the launcher
-	Reset…	Reset…
-	This cannot be undone.	This cannot be undone.
+	MCP config preview	Попередній перегляд конфігурації MCP
+	Snippet copied by Copy JSON	Фрагмент, який копіює кнопка «Копіювати JSON»
+	No supported AI app was found on this computer.	На цьому комп’ютері не знайдено підтримуваного ШІ-застосунку.
+	The configuration shows here while the Craft gateway is installed.	Конфігурація відображається тут, поки встановлено шлюз Craft.
+	Fonts download from their sources only when you install one. Every Craft app shares this setting.	Шрифти завантажуються зі своїх джерел лише тоді, коли ви їх встановлюєте. Це налаштування спільне для всіх застосунків Craft.
+	Fonts you haven't installed show a preview from the font server.	Для шрифтів, які ви не встановили, попередній перегляд завантажується з сервера шрифтів.
+	Off: installing also copies fonts to your system's fonts folder, for all apps. Fonts already installed keep their own setting.	Вимкнено: під час встановлення шрифти також копіюються до системної папки шрифтів для всіх застосунків. Уже встановлені шрифти зберігають власне налаштування.
+	Keep fonts in Craft apps only	Зберігати шрифти лише в застосунках Craft
+	Couldn't change where new fonts go: {e}	Не вдалося змінити розташування для нових шрифтів: {e}
+	Empty uses the default server. Installs try it first.	Якщо поле порожнє, використовується типовий сервер. Встановлення спершу звертаються до нього.
+	Default	Типово
+	Shared fonts	Спільні шрифти
+	This computer has no shared font folder.	На цьому комп’ютері немає спільної папки шрифтів.
+	Shared folder	Спільна папка
+	Every Craft app reads its fonts from this folder.	Кожен застосунок Craft читає шрифти з цієї папки.
+	Open fonts folder	Відкрити папку шрифтів
+	Font sources	Джерела шрифтів
+	Built-in index	Вбудований індекс
+	Remove {source}	Видалити {source}
+	Not curated	Не перевірено
+	Changed since added	Змінено після додавання
+	The index at this address isn't the one first downloaded from it. Check the source before installing from it.	Індекс за цією адресою не збігається з тим, який було завантажено звідси вперше. Перевірте джерело, перш ніж встановлювати з нього.
+	Add a source	Додати джерело
+	Index address	Адреса індексу
+	A source you add isn't reviewed: add only indexes you trust. Every font is still checked against its index before it is used.	Додані вами джерела не перевіряються: додавайте лише індекси, яким довіряєте. Кожен шрифт усе одно перевіряється за його індексом перед використанням.
+	Downloading the sources…	Завантаження джерел…
+	Update sources	Оновити джерела
+	Allow downloads to update	Дозволити завантаження для оновлення
+	Added. It downloads once downloads are allowed.	Додано. Завантаження почнеться, щойно його буде дозволено.
+	The source couldn't be added: {error}	Не вдалося додати джерело: {error}
+	The source couldn't be removed: {error}	Не вдалося видалити джерело: {error}
+	{families} across {sources}	{families} у {sources}
+	Update extensions automatically	Автоматично оновлювати розширення
+	Coming later. The launcher does not install or update extensions yet.	З’явиться пізніше. Лаунчер поки не встановлює й не оновлює розширення.
+	Extra plugin folder	Додаткова папка плагінів
+	Coming later. The launcher does not load plugins from a folder yet.	З’явиться пізніше. Лаунчер поки не завантажує плагіни з папки.
+	Safety	Безпека
+	Extensions from other makers	Розширення від інших авторів
+	Coming later, once review and signing are in place.	З’явиться пізніше, коли буде впроваджено перевірку та підписування.
+	The launcher lists extensions from craft.ing. It does not install or track them yet.	Лаунчер показує розширення з craft.ing. Він поки не встановлює їх і не відстежує.
+	Network	Мережа
+	Proxy	Проксі
+	System	Система
+	Uses the proxy environment variables, then the system proxy. Automatic configuration is not supported.	Використовує змінні середовища проксі, а потім системний проксі. Автоматичне налаштування не підтримується.
+	Reset the launcher	Скинути лаунчер
+	Reset…	Скинути…
+	This cannot be undone.	Цю дію неможливо скасувати.
 	Puts every setting back to its default and clears the download cache. Installed apps and your files stay.	Puts every setting back to its default and clears the download cache. Installed apps and your files stay.
-	Settings were reset.	Settings were reset.
-	Settings were reset. The download cache was not cleared: {e}	Settings were reset. The download cache was not cleared: {e}
-	Diagnostics	Diagnostics
-	Platform	Platform
-	Unknown	Unknown
+	Settings were reset.	Налаштування скинуто.
+	Settings were reset. The download cache was not cleared: {e}	Налаштування скинуто. Кеш завантажень не очищено: {e}
+	Diagnostics	Діагностика
+	Platform	Платформа
+	Unknown	Невідомо
 	Before you reset, copy the settings file from the config folder.	Before you reset, copy the settings file from the config folder.
-	Copy diagnostics	Copy diagnostics
-	Diagnostics copied.	Diagnostics copied.
-	Coming later. The launcher shows the connections saved for the Craft apps. It cannot add, change or test one yet.	Coming later. The launcher shows the connections saved for the Craft apps. It cannot add, change or test one yet.
-	On this computer	On this computer
-	Online	Online
-	Key saved	Key saved
-	Manage {name}	Manage {name}
-	No AI connection is saved yet.	No AI connection is saved yet.
-	Add connection	Add connection
-	Which app uses which	Which app uses which
-	No app has chosen a connection of its own.	No app has chosen a connection of its own.
-	Apps without a choice of their own use the default connection.	Apps without a choice of their own use the default connection.
-	Credentials & routing	Credentials & routing
-	Saved keys	Saved keys
-	Local connections	Local connections
-	Feature flag	Feature flag
-	Flag key	Flag key
-	Hidden (off)	Hidden (off)
-	This page shows only while the flag is on.	This page shows only while the flag is on.
-	Test all connections	Test all connections
-	All {count} installed apps. An app you install later is included.	All {count} installed apps. An app you install later is included.
-	{count} of {total} installed apps. New apps stay off until you turn them on.	{count} of {total} installed apps. New apps stay off until you turn them on.
+	Copy diagnostics	Копіювати діагностику
+	Diagnostics copied.	Діагностику скопійовано.
+	Coming later. The launcher shows the connections saved for the Craft apps. It cannot add, change or test one yet.	З’явиться пізніше. Лаунчер показує з’єднання, збережені для застосунків Craft. Він поки не може додавати, змінювати або перевіряти їх.
+	On this computer	На цьому комп’ютері
+	Online	Онлайн
+	Key saved	Ключ збережено
+	Manage {name}	Керувати {name}
+	No AI connection is saved yet.	Ще не збережено жодного з’єднання ШІ.
+	Add connection	Додати з’єднання
+	Which app uses which	Який застосунок що використовує
+	No app has chosen a connection of its own.	Жоден застосунок не обрав власного з’єднання.
+	Apps without a choice of their own use the default connection.	Застосунки без власного вибору використовують типове з’єднання.
+	Credentials & routing	Облікові дані та маршрутизація
+	Saved keys	Збережені ключі
+	Local connections	Локальні з’єднання
+	Feature flag	Прапорець функції
+	Flag key	Ключ прапорця
+	Hidden (off)	Приховано (вимкнено)
+	This page shows only while the flag is on.	Ця сторінка відображається лише тоді, коли прапорець увімкнено.
+	Test all connections	Перевірити всі з’єднання
+	All {count} installed apps. An app you install later is included.	Усі {count} встановлені застосунки. Застосунок, який ви встановите пізніше, також буде враховано.
+	{count} of {total} installed apps. New apps stay off until you turn them on.	{count} з {total} встановлених застосунків. Нові застосунки залишатимуться вимкненими, доки ви їх не ввімкнете.
 	Apps agents can use	Apps agents can use
-	Change app access	Change app access
-	Changing this comes later.	Changing this comes later.
+	Change app access	Змінити доступ застосунків
+	Changing this comes later.	Можливість змінити це з’явиться пізніше.
 	Choose which Craft apps AI agents can use.	Choose which Craft apps AI agents can use.
-	All installed apps	All installed apps
-	Includes apps you install later.	Includes apps you install later.
-	Only apps I choose	Only apps I choose
-	New apps stay off until you turn them on.	New apps stay off until you turn them on.
-	Search installed apps	Search installed apps
+	All installed apps	Усі встановлені застосунки
+	Includes apps you install later.	Включає застосунки, які ви встановите пізніше.
+	Only apps I choose	Лише застосунки, які я оберу
+	New apps stay off until you turn them on.	Нові застосунки залишатимуться вимкненими, доки ви їх не ввімкнете.
+	Search installed apps	Пошук встановлених застосунків
 	No installed Craft app works with agents yet.	No installed Craft app works with agents yet.
-	No app matches the search.	No app matches the search.
-	{count} of {total} apps	{count} of {total} apps
-	MCP connections	MCP connections
-	Allow MCP connections to Craft apps	Allow MCP connections to Craft apps
-	MCP clients	MCP clients
-	Apps MCP clients can use	Apps MCP clients can use
-	Choose which Craft apps MCP clients can use.	Choose which Craft apps MCP clients can use.
-	No installed Craft app works with MCP yet.	No installed Craft app works with MCP yet.
-	While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no MCP client can reach them, and the entries added here are removed.	While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no MCP client can reach them, and the entries added here are removed.
-	Nightly builds are on	Nightly builds are on
-	Nightly builds are off	Nightly builds are off
-	Experimental apps with separate installations, settings and data.	Experimental apps with separate installations, settings and data.
-	Turning this off keeps installed Nightly copies and their data.	Turning this off keeps installed Nightly copies and their data.
-	Turn off Nightly builds	Turn off Nightly builds
-	Enable Nightly builds…	Enable Nightly builds…
-	Nightly apps don't take MCP connections yet.	Nightly apps don't take MCP connections yet.
-	Enable Nightly builds first. Stays off by default even when Nightly builds are enabled.	Enable Nightly builds first. Stays off by default even when Nightly builds are enabled.
-	Allow MCP connections for Nightly apps	Allow MCP connections for Nightly apps
-	Uses the Windows setting unless you set one.	Uses the Windows setting unless you set one.
-	Clears settings and caches. Installed apps and your files stay.	Clears settings and caches. Installed apps and your files stay.
-	Diagnostics & backup	Diagnostics & backup
-	UI engine	UI engine
-	Config file	Config file
-	Before resetting	Before resetting
-	Export a copy of app.ron or grab diagnostics before resetting launcher state.	Export a copy of app.ron or grab diagnostics before resetting launcher state.
-	Export settings…	Export settings…
-	Settings exported.	Settings exported.
-	Couldn't export the settings: {e}	Couldn't export the settings: {e}
-	Enable Nightly builds?	Enable Nightly builds?
-	Experimental builds may crash or lose unsaved work.	Experimental builds may crash or lose unsaved work.
-	Each Nightly installs alongside its Stable app, with separate settings and data.	Each Nightly installs alongside its Stable app, with separate settings and data.
-	Back up important files. Files saved in Nightly may not open in Stable.	Back up important files. Files saved in Nightly may not open in Stable.
-	Enabling discovery does not install any apps.	Enabling discovery does not install any apps.
-	Enable Nightly builds	Enable Nightly builds
-	API & Local Models	API & Local Models
-	A change applies the next time an AI app connects. One that is running keeps the apps it started with.	A change applies the next time an AI app connects. One that is running keeps the apps it started with.
-	Windows removes this app, then installs it again in the folder you pick. That needs a connection.	Windows removes this app, then installs it again in the folder you pick. That needs a connection.
-	Works with app	Works with app
-	Publisher (craft.ing)	Publisher (craft.ing)
-	Official	Official
-	{count} matching on craft.ing	{count} matching on craft.ing
-	List	List
-	Font	Font
-	Styles & source	Styles & source
-	Clear all	Clear all
-	{matched} of {total} fonts	{matched} of {total} fonts
-	Shared AI models	Shared AI models
-	Model files the Craft apps share. Change the folder in an app's AI settings.	Model files the Craft apps share. Change the folder in an app's AI settings.
-	Open models	Open models
-	Browse by type	Browse by type
-	Type	Type
-	Not rated yet	Not rated yet
-	Rating	Rating
-	Sort by	Sort by
-	Listed	Listed
-	Tags	Tags
-	Links	Links
-	License	License
-	Wiki	Wiki
-	Partner	Partner
-	Games	Games
-	Plugins	Plugins
-	Mods	Mods
-	Themes	Themes
-	Show	Show
-	Hide	Hide
-	Legacy	Legacy
+	No app matches the search.	Жоден застосунок не відповідає пошуку.
+	{count} of {total} apps	{count} з {total} застосунків
+	MCP connections	З’єднання MCP
+	Allow MCP connections to Craft apps	Дозволити з’єднання MCP до застосунків Craft
+	MCP clients	Клієнти MCP
+	Apps MCP clients can use	Застосунки, доступні клієнтам MCP
+	Choose which Craft apps MCP clients can use.	Виберіть, які застосунки Craft можуть використовувати клієнти MCP.
+	No installed Craft app works with MCP yet.	Жоден встановлений застосунок Craft ще не працює з MCP.
+	While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no MCP client can reach them, and the entries added here are removed.	Коли це ввімкнено, ШІ-застосунки з підтримкою MCP, як-от Claude, Cursor чи LM Studio, можуть працювати з кожним встановленим застосунком Craft через один запис. Коли це вимкнено, жоден клієнт MCP не має до них доступу, а додані тут записи видаляються.
+	Nightly builds are on	Нічні збірки увімкнено
+	Nightly builds are off	Нічні збірки вимкнено
+	Experimental apps with separate installations, settings and data.	Експериментальні застосунки з окремими встановленнями, налаштуваннями та даними.
+	Turning this off keeps installed Nightly copies and their data.	Вимкнення не видаляє встановлені нічні копії та їхні дані.
+	Turn off Nightly builds	Вимкнути нічні збірки
+	Enable Nightly builds…	Увімкнути нічні збірки…
+	Nightly apps don't take MCP connections yet.	Нічні застосунки ще не підтримують з’єднання MCP.
+	Enable Nightly builds first. Stays off by default even when Nightly builds are enabled.	Спершу ввімкніть нічні збірки. Типово це залишається вимкненим навіть після ввімкнення нічних збірок.
+	Allow MCP connections for Nightly apps	Дозволити з’єднання MCP для нічних застосунків
+	Uses the Windows setting unless you set one.	Використовує налаштування Windows, якщо ви не задасте власне.
+	Clears settings and caches. Installed apps and your files stay.	Очищає налаштування та кеші. Встановлені застосунки й ваші файли залишаються.
+	Diagnostics & backup	Діагностика та резервна копія
+	UI engine	Рушій інтерфейсу
+	Config file	Файл конфігурації
+	Before resetting	Перед скиданням
+	Export a copy of app.ron or grab diagnostics before resetting launcher state.	Експортуйте копію app.ron або збережіть діагностику перед скиданням стану лаунчера.
+	Export settings…	Експортувати налаштування…
+	Settings exported.	Налаштування експортовано.
+	Couldn't export the settings: {e}	Не вдалося експортувати налаштування: {e}
+	Enable Nightly builds?	Увімкнути нічні збірки?
+	Experimental builds may crash or lose unsaved work.	Експериментальні збірки можуть аварійно завершуватися або призводити до втрати незбереженої роботи.
+	Each Nightly installs alongside its Stable app, with separate settings and data.	Кожна нічна збірка встановлюється поруч зі стабільним застосунком і має окремі налаштування та дані.
+	Back up important files. Files saved in Nightly may not open in Stable.	Створіть резервні копії важливих файлів. Файли, збережені в нічній збірці, можуть не відкриватися у стабільній.
+	Enabling discovery does not install any apps.	Увімкнення пошуку не встановлює жодних застосунків.
+	Enable Nightly builds	Увімкнути нічні збірки
+	API & Local Models	API та локальні моделі
+	A change applies the next time an AI app connects. One that is running keeps the apps it started with.	Зміна набуде чинності під час наступного підключення ШІ-застосунку. Запущений застосунок зберігає набір застосунків, з яким він стартував.
+	Windows removes this app, then installs it again in the folder you pick. That needs a connection.	Windows видалить цей застосунок, а потім встановить його знову у вибрану вами папку. Для цього потрібне з’єднання.
+	Works with app	Працює із застосунком
+	Publisher (craft.ing)	Видавець (craft.ing)
+	Official	Офіційне
+	{count} matching on craft.ing	{count} збігів на craft.ing
+	List	Список
+	Font	Шрифт
+	Styles & source	Стилі та джерело
+	Clear all	Очистити все
+	{matched} of {total} fonts	{matched} з {total} шрифтів
+	Shared AI models	Спільні моделі ШІ
+	Model files the Craft apps share. Change the folder in an app's AI settings.	Файли моделей, спільні для застосунків Craft. Змініть папку в налаштуваннях ШІ застосунку.
+	Open models	Відкрити моделі
+	Browse by type	Перегляд за типом
+	Type	Тип
+	Not rated yet	Ще не оцінено
+	Rating	Оцінка
+	Sort by	Сортувати за
+	Listed	Додано до списку
+	Tags	Теги
+	Links	Посилання
+	License	Ліцензія
+	Wiki	Вікі
+	Partner	Партнер
+	Games	Ігри
+	Plugins	Плагіни
+	Mods	Моди
+	Themes	Теми
+	Show	Показати
+	Hide	Сховати
+	Legacy	Застаріле
