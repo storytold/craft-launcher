@@ -82,7 +82,7 @@ pub(crate) fn show_in_details(ui: &mut Ui, notes: &str) {
 }
 
 /// The notes at `scale` times their usual size (the notes dialog's own zoom).
-pub(crate) fn show_scaled(ui: &mut Ui, notes: &str, scale: f32) {
+pub fn show_scaled(ui: &mut Ui, notes: &str, scale: f32) {
     ui.scope(|ui| {
         for font in ui.style_mut().text_styles.values_mut() {
             font.size *= scale;
