@@ -6,8 +6,8 @@
 //! down to [`REFILL`], so egui rebuilds its fonts once rather than once per card. A dropped family
 //! is asked for again when its card comes back into view.
 //!
-//! A font that cannot fit (every held font was drawn on the last pass) is not lost: its key waits,
-//! still asked for, and is let go as soon as a held font goes idle, so its card asks again.
+//! A font that cannot fit (too little of the budget is free or idle) is not lost: its key waits
+//! with its size, still asked for, and is let go once that size would fit, so its card asks again.
 //!
 //! Invariants: `bytes` is the sum of the held sizes. A key is held or asked for, never both. A held
 //! key is registered with the context, or queued to be from the pass it was added on.
@@ -31,8 +31,9 @@ pub(super) struct PreviewFonts {
     held: HashMap<String, Held>,
     bytes: usize,
     asked: BTreeSet<String>,
-    /// Keys whose font came while nothing could make room. They stay in `asked` until a font goes idle.
-    waiting: BTreeSet<String>,
+    /// Keys whose font came while nothing could make room, with its size. They stay in `asked`
+    /// until that size fits.
+    waiting: HashMap<String, usize>,
 }
 
 impl PreviewFonts {
@@ -73,11 +74,22 @@ impl PreviewFonts {
         self.asked.insert(key.to_owned());
     }
 
-    /// Lets the waiting keys be asked for again once a held font has gone idle. Run once a pass.
+    /// Lets each waiting key be asked for again once its font would fit, in free bytes and those
+    /// of idle fonts. A key that still would not fit keeps waiting, so its font is not loaded
+    /// again only to be refused. Run once a pass.
     pub(super) fn tick(&mut self, pass: u64) {
-        if !self.waiting.is_empty() && self.any_idle(pass) {
-            self.release_waiting();
+        if self.waiting.is_empty() {
+            return;
         }
+        let on_screen: usize = self.held.values().filter(|h| !is_idle(h, pass)).map(|h| h.bytes).sum();
+        let asked = &mut self.asked;
+        self.waiting.retain(|key, len| {
+            let waits = on_screen + *len > BUDGET;
+            if !waits {
+                asked.remove(key);
+            }
+            waits
+        });
     }
 
     /// Makes room for a font of `len` bytes under `key`, to be added on `pass`. Returns the keys
@@ -103,14 +115,13 @@ impl PreviewFonts {
             dropped.push(k);
         }
         if bytes + len > BUDGET {
-            self.waiting.insert(key.to_owned());
+            self.waiting.insert(key.to_owned(), len);
             return None;
         }
         for k in &dropped {
             self.held.remove(k);
         }
         self.bytes = bytes;
-        self.release_waiting();
         Some(dropped)
     }
 
@@ -126,12 +137,6 @@ impl PreviewFonts {
 
     fn any_idle(&self, pass: u64) -> bool {
         self.held.values().any(|h| is_idle(h, pass))
-    }
-
-    fn release_waiting(&mut self) {
-        for key in std::mem::take(&mut self.waiting) {
-            self.asked.remove(&key);
-        }
     }
 }
 
@@ -181,6 +186,44 @@ mod tests {
         assert!(!fonts.may_ask("e", 2), "a waiting font was asked for again while nothing could make room");
         fonts.tick(5);
         assert!(fonts.may_ask("e", 5), "a waiting font was never asked for again");
+    }
+
+    #[test]
+    fn a_waiting_font_is_not_asked_for_while_the_idle_fonts_are_too_small_for_it() {
+        let mut fonts = PreviewFonts::default();
+        hold(&mut fonts, "small", MB, 1);
+        for key in ["a", "b", "c"] {
+            hold(&mut fonts, key, 5 * MB, 1);
+        }
+        fonts.ask("big");
+        assert!(fonts.make_room("big", 4 * MB, 2).is_none());
+        // "small" scrolls away; the rest stay on screen, so there is still no room for "big".
+        for key in ["a", "b", "c"] {
+            fonts.drawn(key, 4, true);
+        }
+        fonts.tick(5);
+        assert!(!fonts.may_ask("big", 5), "a font that still cannot fit would be loaded again every pass");
+        for key in ["a", "b"] {
+            fonts.drawn(key, 8, true);
+        }
+        fonts.tick(9);
+        assert!(fonts.may_ask("big", 9), "a font that now fits was never asked for again");
+    }
+
+    #[test]
+    fn a_waiting_font_is_asked_for_again_when_the_context_loses_the_held_ones() {
+        let mut fonts = PreviewFonts::default();
+        for key in ["a", "b", "c", "d"] {
+            hold(&mut fonts, key, 4 * MB, 1);
+        }
+        fonts.ask("e");
+        assert!(fonts.make_room("e", 4 * MB, 2).is_none());
+        // A new font set replaced every font: bytes are free, and no held font is idle.
+        for key in ["a", "b", "c", "d"] {
+            fonts.drawn(key, 3, false);
+        }
+        fonts.tick(4);
+        assert!(fonts.may_ask("e", 4), "a waiting font stayed missing with the budget free");
     }
 
     #[test]
