@@ -20,6 +20,7 @@ pub mod detect;
 mod download_counts;
 pub mod downloads;
 mod extension_cache;
+mod extension_install;
 pub mod feed_throttle;
 pub mod flags;
 mod github_budget;
