@@ -2517,9 +2517,11 @@ fn run_move(
     }
     // Another portable app's folder moves whole too, and would take this app with it. Held to
     // the end of the move, so a move started meanwhile sees this one's folder before any record
-    // names it.
+    // names it. The folder the app leaves is held with it: the old copy can be out of its place
+    // for a while, and may then stay there whole.
     let picked = std::path::Path::new(job.folder);
-    let own = record.filter(|record| record.kind == artcraft_launcher_core::PackageKind::PortableZip).map(|_| picked.join(app.id));
+    let old = record.filter(|record| record.kind == PackageKind::PortableZip).and_then(|record| record.path.parent());
+    let own = old.map(|_| picked.join(app.id));
     let held = || {
         let ask = |busy: &std::collections::HashSet<String>| {
             let manifest = shared.manifest.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -2534,12 +2536,14 @@ fn run_move(
             ask(&busy)
         })
     };
-    let _place = crate::relocate::reserve(picked, own, held).map_err(|taken| match taken {
+    let _place = crate::relocate::reserve(picked, own, old.map(std::path::Path::to_path_buf), held).map_err(|taken| match taken {
         crate::relocate::Taken::Held(holder) => {
             let name = CraftApp::by_id(holder.strip_prefix("nightly:").unwrap_or(&holder)).map_or("another app", |other| other.name);
             format!("That folder is inside {name}'s own folder, which moves as a whole. Choose another folder.")
         }
-        crate::relocate::Taken::Coming => "Another app is being moved there right now. Try again when that move has finished.".to_string(),
+        crate::relocate::Taken::Coming => {
+            "Another app is being moved into or out of that folder right now. Try again when that move has finished.".to_string()
+        }
         // Not "remove it first": what that copy saved since its move is in that folder only, and
         // the move's own notice says how to keep it. A copy an update left without its program
         // is repaired in that folder.
@@ -2555,7 +2559,6 @@ fn run_move(
     // A portable copy's old folder may be left whole, with no record to name it. It is marked in
     // the write that switches the record, so it is held across that switch and after the
     // launcher starts again.
-    let old = record.filter(|record| record.kind == PackageKind::PortableZip).and_then(|record| record.path.parent());
     let mut commit = |moved: &crate::manifest::Record| {
         update_manifest(shared, paths, |manifest| {
             manifest.apps.insert(app.id.to_string(), moved.clone());
@@ -2575,6 +2578,9 @@ fn run_move(
     // What the old copy saves from now on, when it quits for one, is in the old folder only.
     let recover = "copy anything it saved since into the new folder before you remove the old one";
     let kept = if let Some(at) = moved.old_at.as_deref().map(crate::relocate::shown) {
+        if moved.left_behind == 0 {
+            return Ok(format!("{} was moved to {place}. An empty folder of the old copy was left in {at}.", app.name));
+        }
         let what = if moved.old_copy == crate::relocate::OldCopy::Removed { "Some files of the old copy were" } else { "The old copy was" };
         format!(
             "{} was moved to {place}. {what} left in {at}, because another folder took the old one's name. Quit the old copy if it is open, then {recover}.",
@@ -2593,6 +2599,11 @@ fn run_move(
     } else if moved.old_copy == crate::relocate::OldCopy::InUse {
         format!(
             "{} was moved to {place}. Something in the old folder was in use or could not be checked, so the old copy was left there whole. Quit it if it is open, then {recover}.",
+            app.name
+        )
+    } else if moved.old_copy == crate::relocate::OldCopy::RecordUnsure {
+        format!(
+            "{} was moved to {place}. The disk didn't confirm that the launcher's record of the move is saved for good, so the old copy was left in the old folder whole. Quit it if it is open, then {recover}.",
             app.name
         )
     } else if moved.left_behind == 0 {

@@ -10,6 +10,7 @@ use super::old_copy::{Stamp, retire, stamp};
 use super::{Moved, OldCopy, STOPPED};
 use crate::http::Stop;
 use crate::manifest::Record;
+use crate::paths::Saved;
 
 /// A walk gives up after this many files and folders. An app has a few thousand.
 const MAX_ENTRIES: usize = 100_000;
@@ -159,7 +160,8 @@ fn carry_attributes(from: &Path, to: &Path) {
 /// is asked once the record has switched and before anything of the old copy is removed: the
 /// copy took a while, and the app can have been started from a shortcut meanwhile. Only an old
 /// copy that is known not to run, and whose folder then has nothing open or loaded in it
-/// ([`super::old_copy::retire`]), is removed; any other stays whole, under its own names.
+/// ([`super::old_copy::retire`]), is removed; any other stays whole, under its own names. So does
+/// one whose new record is not sure to last: after a power cut the old record may name it again.
 pub(crate) fn move_portable(
     app: &CraftApp,
     record: &Record,
@@ -201,14 +203,17 @@ pub(crate) fn move_portable(
     let switched = copy_tree(root, &to, &folders, &files, stop, &mut written, &mut copied)
         .and_then(program_came)
         .and_then(|()| stop.check().map_err(|_| STOPPED.to_string()))
-        // Windows has no flush of a folder to fail, so a record saved here always lasts.
-        .and_then(|()| commit(&moved).map(drop));
-    if let Err(error) = switched {
-        written.undo();
-        return Err(error);
-    }
+        .and_then(|()| commit(&moved));
+    let saved = match switched {
+        Ok(saved) => saved,
+        Err(error) => {
+            written.undo();
+            return Err(error);
+        }
+    };
     let mut old_at = None;
     let old_copy = match running() {
+        Some(false) if saved == Saved::MayRevert => OldCopy::RecordUnsure,
         // "Not running" is true of one moment only, so the folder itself is asked next.
         Some(false) => {
             let retired = retire(root, record.path.strip_prefix(root).unwrap_or(&record.path), &folders, &files, &copied);

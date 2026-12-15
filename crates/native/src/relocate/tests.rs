@@ -85,24 +85,28 @@ fn a_folder_a_running_move_is_making_an_apps_own_is_taken_in_either_order() {
     let nobody = || None;
 
     // FilmCraft's move is running: its folder is not in any record yet.
-    let film = reserve(&picked, Some(picked.join("filmcraft")), nobody).unwrap();
-    assert_eq!(reserve(&picked.join("filmcraft"), Some(picked.join("filmcraft").join("photocraft")), nobody).unwrap_err(), Taken::Coming);
-    assert_eq!(reserve(&picked.join("filmcraft").join("data"), None, nobody).unwrap_err(), Taken::Coming, "an app with no folder of its own too");
+    let film = reserve(&picked, Some(picked.join("filmcraft")), None, nobody).unwrap();
+    assert_eq!(reserve(&picked.join("filmcraft"), Some(picked.join("filmcraft").join("photocraft")), None, nobody).unwrap_err(), Taken::Coming);
+    assert_eq!(
+        reserve(&picked.join("filmcraft").join("data"), None, None, nobody).unwrap_err(),
+        Taken::Coming,
+        "an app with no folder of its own too"
+    );
     // Beside it is free, and both moves can run.
-    let photo = reserve(&picked, Some(picked.join("photocraft")), nobody).unwrap();
+    let photo = reserve(&picked, Some(picked.join("photocraft")), None, nobody).unwrap();
     drop(photo);
 
     // The other order: the move started first would land inside the one started second.
     let outer = root.path().join("outer");
-    let inner = reserve(&outer.join("wordcraft").join("deep"), Some(outer.join("wordcraft").join("deep").join("filmcraft")), nobody);
+    let inner = reserve(&outer.join("wordcraft").join("deep"), Some(outer.join("wordcraft").join("deep").join("filmcraft")), None, nobody);
     drop(film);
     let inner = inner.unwrap();
-    assert_eq!(reserve(&outer, Some(outer.join("wordcraft")), nobody).unwrap_err(), Taken::Coming);
+    assert_eq!(reserve(&outer, Some(outer.join("wordcraft")), None, nobody).unwrap_err(), Taken::Coming);
     drop(inner);
 
     // Over, and so free again. A record that holds the folder is asked under the same lock.
-    assert!(reserve(&picked.join("filmcraft"), None, nobody).is_ok());
-    assert_eq!(reserve(&picked, None, || Some(Taken::Held("filmcraft".into()))).unwrap_err(), Taken::Held("filmcraft".into()));
+    assert!(reserve(&picked.join("filmcraft"), None, None, nobody).is_ok());
+    assert_eq!(reserve(&picked, None, None, || Some(Taken::Held("filmcraft".into()))).unwrap_err(), Taken::Held("filmcraft".into()));
 }
 
 #[test]
@@ -340,11 +344,11 @@ mod portable {
         let restarted = Manifest::load(&saved);
         let live = |_: &str, record: &Record| record.path.is_file();
         let inside = old_root.join("data");
-        let refused = reserve(&inside, Some(inside.join("filmcraft")), || taken(&restarted, "filmcraft", &inside, live));
+        let refused = reserve(&inside, Some(inside.join("filmcraft")), None, || taken(&restarted, "filmcraft", &inside, live));
         assert_eq!(refused.unwrap_err(), Taken::Kept);
-        assert!(reserve(&f.picked, None, || taken(&restarted, "filmcraft", &f.picked, live)).is_ok(), "a folder beside it is free");
+        assert!(reserve(&f.picked, None, None, || taken(&restarted, "filmcraft", &f.picked, live)).is_ok(), "a folder beside it is free");
         std::fs::remove_dir_all(&old_root).unwrap();
-        assert!(reserve(&inside, None, || taken(&restarted, "filmcraft", &inside, live)).is_ok());
+        assert!(reserve(&inside, None, None, || taken(&restarted, "filmcraft", &inside, live)).is_ok());
     }
 
     #[test]
@@ -510,21 +514,61 @@ mod portable {
     }
 
     #[test]
-    fn an_old_copy_that_stays_is_held_though_a_save_dropped_its_mark_meanwhile() {
+    fn an_old_copy_is_held_from_before_it_is_set_aside_until_it_is_settled() {
         let (f, app) = fixture();
         let old_root = f.paths.apps().join("photocraft");
+        let inside = old_root.join("data");
         let mut manifest = Manifest::default();
+        let ask =
+            |manifest: &Manifest| reserve(&inside, Some(inside.join("filmcraft")), None, || taken(manifest, "filmcraft", &inside, |_, _| false));
+        let place = reserve(&f.picked, Some(f.picked.join(app.id)), Some(old_root.clone()), || None).unwrap();
         keep(&mut manifest, &old_root);
         // While the copy is set aside its folder is not there, and another job marks its own.
         let aside = old_root.with_file_name("aside");
         std::fs::rename(&old_root, &aside).unwrap();
         keep(&mut manifest, &f.picked);
+        assert!(manifest.kept.contains(&old_root), "set aside is not removed");
+        assert_eq!(ask(&manifest).unwrap_err(), Taken::Coming, "nothing is at the old path, and it is refused all the same");
         std::fs::rename(&aside, &old_root).unwrap();
+        // Back, and not settled: the running move holds it, whatever the list says.
+        assert_eq!(ask(&Manifest::default()).unwrap_err(), Taken::Coming);
         let moved = |old_copy| Moved { record: f.record.clone(), left_behind: 0, old_copy, old_at: None };
         settle_old_copy(&mut manifest, &old_root, &moved(OldCopy::InUse));
-        assert_eq!(taken(&manifest, app.id, &old_root, |_, _| false), Some(Taken::Kept));
+        drop(place);
+        assert_eq!(ask(&manifest).unwrap_err(), Taken::Kept);
         settle_old_copy(&mut manifest, &old_root, &moved(OldCopy::Removed));
-        assert_eq!(taken(&manifest, app.id, &old_root, |_, _| false), None);
+        assert!(ask(&manifest).is_ok());
+    }
+
+    #[test]
+    fn an_old_copy_stays_whole_when_its_new_record_may_not_last() {
+        let (f, app) = fixture();
+        let old_root = f.paths.apps().join("photocraft");
+        let before = whole(&old_root);
+        let moved = move_portable(app, &f.record, &f.picked, &Stop::default(), &mut || Some(false), &mut |_| Ok(Saved::MayRevert)).unwrap();
+        assert_eq!(moved.old_copy, OldCopy::RecordUnsure);
+        assert_eq!(whole(&old_root), before, "after a power cut the old record may name it again");
+        assert!(moved.record.path.is_file());
+    }
+
+    #[test]
+    fn an_empty_folder_that_stays_gets_the_old_name_back() {
+        let root = tempfile::tempdir().unwrap();
+        let old_root = root.path().join("photocraft");
+        std::fs::create_dir(&old_root).unwrap();
+        let program = old_root.join("photocraft.exe");
+        std::fs::write(&program, b"program").unwrap();
+        let copied = [stamp(&std::fs::metadata(&program).unwrap())];
+        let files = [PathBuf::from("photocraft.exe")];
+        // The app made a folder after the listing.
+        let mut arrives = || {
+            let aside = std::fs::read_dir(root.path()).unwrap().next().unwrap().unwrap().path();
+            std::fs::create_dir(aside.join("cache")).unwrap();
+        };
+        let retired = retire_with(&old_root, &files[0], &[], &files, &copied, &mut arrives);
+        assert_eq!(retired, Retired { left: Some(0), at: None });
+        assert!(old_root.join("cache").is_dir());
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1, "nothing is left under a name of the move's own");
     }
 
     #[test]

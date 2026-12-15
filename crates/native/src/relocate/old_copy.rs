@@ -85,7 +85,8 @@ pub(super) fn remove_unchanged_with(
 /// What [`retire`] left of the old copy.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Retired {
-    /// How many of its files stayed, or `None` when it was left whole.
+    /// How many of its files stayed, or `None` when it was left whole. With none, its folder can
+    /// still be there: an empty folder that arrived in it after the listing is not removed.
     pub(super) left: Option<usize>,
     /// The folder what stayed is in, when it could not get its own name back.
     pub(super) at: Option<PathBuf>,
@@ -99,7 +100,7 @@ pub(super) struct Retired {
 /// shortcut finds the app at its path. A program that already runs does not hold its file open,
 /// so each file is then asked whether it is loaded ([`idle`]). Only when none is are the files
 /// removed, the program first: when it cannot go, nothing else has gone. A folder that stays
-/// whole, or keeps files, gets its name back, unless another program made a folder of that name
+/// whole, or keeps anything, gets its name back, unless another program made a folder of that name
 /// meanwhile: that one is never replaced, and the answer says where the old copy is.
 pub(super) fn retire(root: &Path, program: &Path, folders: &[PathBuf], files: &[PathBuf], copied: &[Option<Stamp>]) -> Retired {
     retire_with(root, program, folders, files, copied, &mut || ())
@@ -128,7 +129,9 @@ pub(super) fn retire_with(
         return Retired { left: None, at: back() };
     }
     let left = remove_listed(&aside, folders, files, copied);
-    Retired { left: Some(left), at: if left > 0 { back() } else { None } }
+    // Asked of the folder itself: it can stay with no file in it.
+    let stays = left > 0 || std::fs::symlink_metadata(&aside).is_ok();
+    Retired { left: Some(left), at: if stays { back() } else { None } }
 }
 
 /// Whether no program has `file` loaded. Windows refuses to open for writing a file that runs as

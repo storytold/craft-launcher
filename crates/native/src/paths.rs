@@ -202,7 +202,7 @@ pub(crate) fn linked(meta: &std::fs::Metadata) -> bool {
 /// Writes `bytes` to `path` via a temporary file and a rename, so a crash never leaves half a file.
 /// The file is flushed to the disk before the rename, so a power cut after it returns finds the
 /// new file whole, not an empty one: a move removes the old copy of an app only once the record
-/// naming the new one is written. On Unix the folder is flushed too, so the rename itself lasts;
+/// naming the new one is written. The folder is flushed too, so the rename itself lasts;
 /// a caller that removes something on the strength of that asks [`write_atomic_saved`].
 pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
     write_atomic_saved(path, bytes).map(drop)
@@ -226,7 +226,7 @@ pub fn write_atomic_saved(path: &std::path::Path, bytes: &[u8]) -> Result<Saved,
     tmp.as_file().sync_all().map_err(|e| format!("couldn't write {} ({e})", tmp.path().display()))?;
     tmp.persist(path).map_err(|e| format!("couldn't replace {} ({e})", path.display()))?;
     // The file is already whole; a failed flush costs only the rename's durability.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     if let Err(e) = flush_folder(dir) {
         log::warn!("couldn't flush {} ({e})", dir.display());
         return Ok(Saved::MayRevert);
@@ -244,6 +244,17 @@ pub(crate) fn flush_folder(dir: &std::path::Path) -> std::io::Result<()> {
             || Errno::from_io_error(e).is_some_and(|n| n == Errno::INVAL || n == Errno::NOTSUP || n == Errno::OPNOTSUPP)
     };
     std::fs::File::open(dir).and_then(|folder| folder.sync_all()).or_else(|e| if unsupported(&e) { Ok(()) } else { Err(e) })
+}
+
+/// Flushes the names in `dir` to the disk. The rename that replaces a file does not wait for the
+/// disk on Windows, and flushing the file before it does not cover its new name. A folder opens
+/// for that only with the right to write and the flag for folders. Any error counts: a disk that
+/// cannot do this has not said that the name lasts.
+#[cfg(windows)]
+pub(crate) fn flush_folder(dir: &std::path::Path) -> std::io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    std::fs::File::options().write(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(dir)?.sync_all()
 }
 
 /// `path` with the aliases in its longest existing ancestor resolved and the missing rest
@@ -306,6 +317,19 @@ mod tests {
         assert_eq!(paths.downloads(), paths.default_downloads(), "an edited file can't point at the person's own folder");
         assert_eq!(paths.choose_downloads(None).unwrap(), paths.default_downloads());
         assert_eq!(paths.downloads(), paths.default_downloads());
+    }
+
+    /// A folder flush that always failed would make every move keep its old copy.
+    #[cfg(any(windows, unix))]
+    #[test]
+    fn a_replaced_file_lasts_on_a_disk_that_flushes_folders() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("installed.json");
+        for text in ["first", "second"] {
+            assert_eq!(write_atomic_saved(&path, text.as_bytes()), Ok(Saved::Lasting));
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        }
+        assert!(flush_folder(&root.path().join("missing")).is_err());
     }
 
     #[cfg(any(windows, unix))]

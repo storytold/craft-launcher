@@ -9,7 +9,8 @@
 //!   from then on, and its files are removed only when none of them is open or loaded by a
 //!   program. A copy that starts during the cleanup finds either its whole folder or none.
 //! - A folder inside another portable app's own folder is refused: that app's next move would
-//!   carry this one off. That holds for a folder a running move is still making too ([`reserve`]).
+//!   carry this one off. That holds for a folder a running move is still making too, and for the
+//!   folder it is moving the app out of, until it has settled what stays there ([`reserve`]).
 //!   A folder inside an old copy that a move left whole is refused as well: the person is told
 //!   to remove that copy. That list is saved with the records ([`keep`]), in the same write
 //!   that switches the record, so it holds after the launcher starts again.
@@ -147,6 +148,9 @@ pub enum OldCopy {
     /// A file in its folder was open or loaded by a program after the record had switched, or
     /// its program was not the one copied, so none of it was removed.
     InUse,
+    /// The new record is in place but not sure to outlast a power cut, after which the old record
+    /// may name this copy again, so none of it was removed.
+    RecordUnsure,
 }
 
 /// Moves the launcher's own copy of `app` into `folder`: a portable app into `<folder>/<app id>`,
@@ -254,6 +258,18 @@ fn coming() -> std::sync::MutexGuard<'static, Vec<PathBuf>> {
     COMING.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// The folders that portable moves running now take their apps out of. Such a folder has another
+/// name for a while as the old copy is retired, so neither the disk nor the saved list can speak
+/// for it until the move is over.
+///
+/// Its own lock, and always the last one taken: [`reserve`] takes it under [`COMING`], and
+/// [`keep`] under the lock of the records, which [`reserve`] asks under [`COMING`] too.
+static LEAVING: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+fn leaving() -> std::sync::MutexGuard<'static, Vec<PathBuf>> {
+    LEAVING.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Marks `old` in `manifest` as a folder that holds an app's files with no record to stand for
 /// it: the old copy a move may leave whole, where the person is told to remove it and an app put
 /// inside would go with it, or the folder of a copy an update left without its program.
@@ -261,9 +277,11 @@ fn coming() -> std::sync::MutexGuard<'static, Vec<PathBuf>> {
 ///
 /// A move calls this on the manifest it is about to save with the switched record, so the folder
 /// is held by the record or by this list at every moment, on the disk too. A folder the person
-/// has removed since is dropped here; one on a disk that is not there now stays marked.
+/// has removed since is dropped here; one on a disk that is not there now stays marked, and so
+/// does one a running move has set aside.
 pub fn keep(manifest: &mut Manifest, old: &Path) {
-    manifest.kept.retain(|folder| !removed(folder) && folder != old);
+    let leaving = leaving();
+    manifest.kept.retain(|folder| folder != old && (leaving.contains(folder) || !removed(folder)));
     manifest.kept.push(old.to_path_buf());
 }
 
@@ -280,9 +298,9 @@ pub fn overlaps_kept(manifest: &Manifest, folder: &Path) -> bool {
 }
 
 /// Once a move that [`keep`] marked `old` for is over: the mark goes when the old copy was
-/// removed, and otherwise stands for the folder the copy is in. It is made again, not only left:
-/// while the copy was set aside its folder was not there, so another save in that time dropped
-/// the mark. Files that could not be removed are no app, so their folder is free.
+/// removed, and otherwise stands for the folder the copy is in. Files that could not be removed
+/// are no app, so their folder is free. Called while the move still has its place ([`reserve`]),
+/// so no other move gets into the folder before this is saved.
 pub fn settle_old_copy(manifest: &mut Manifest, old: &Path, moved: &Moved) {
     release(manifest, old);
     if moved.old_copy != OldCopy::Removed {
@@ -311,7 +329,8 @@ pub fn taken(manifest: &Manifest, moving: &str, folder: &Path, live: impl Fn(&st
 pub enum Taken {
     /// It is inside the own folder of the installed app with this id.
     Held(String),
-    /// Another move that is running makes a folder there an app's own, or goes inside this one's.
+    /// Another move that is running makes a folder there an app's own, goes inside this one's, or
+    /// takes its app out of it.
     Coming,
     /// It is inside a folder [`keep`] marked: an old copy that a move left whole and told the
     /// person to remove, or a copy an update left without its program.
@@ -320,28 +339,37 @@ pub enum Taken {
 
 /// A place among the running moves, given up when the move is over.
 #[derive(Debug)]
-pub struct Reserved(Option<PathBuf>);
+pub struct Reserved {
+    own: Option<PathBuf>,
+    source: Option<PathBuf>,
+}
 
 impl Drop for Reserved {
     fn drop(&mut self) {
-        if let Some(own) = self.0.take() {
-            let mut coming = coming();
-            if let Some(at) = coming.iter().position(|folder| *folder == own) {
-                coming.swap_remove(at);
+        fn forget(folders: &mut Vec<PathBuf>, folder: Option<PathBuf>) {
+            if let Some(at) = folder.and_then(|folder| folders.iter().position(|theirs| *theirs == folder)) {
+                folders.swap_remove(at);
             }
         }
+        // Both under the one lock, as they were added.
+        let mut coming = coming();
+        forget(&mut coming, self.own.take());
+        forget(&mut leaving(), self.source.take());
     }
 }
 
 /// Checks that a move into `folder` lands in no other app's own folder, and holds its place
-/// until the returned value is dropped, which must be after the move has committed.
+/// until the returned value is dropped, which must be after the move has committed and what became
+/// of its old copy is saved ([`settle_old_copy`]).
 ///
 /// `held` asks the records ([`taken`]) and `own` is the folder this move will make its app's own
-/// (a portable app's `<folder>/<app id>`; `None` for an app that carries no folder). The records
+/// (a portable app's `<folder>/<app id>`; `None` for an app that carries no folder). `source` is the
+/// folder a portable app is moved out of: it is refused to other moves the whole time, also while
+/// the old copy is set aside and so is not at that path. The records
 /// and the running moves are read, and this move is added, under one lock: of two moves started
 /// together one sees the other here, and one that has just committed is seen in the records,
 /// since it leaves here only after that. So the rule holds whichever move starts first.
-pub fn reserve(folder: &Path, own: Option<PathBuf>, held: impl FnOnce() -> Option<Taken>) -> Result<Reserved, Taken> {
+pub fn reserve(folder: &Path, own: Option<PathBuf>, source: Option<PathBuf>, held: impl FnOnce() -> Option<Taken>) -> Result<Reserved, Taken> {
     let mut coming = coming();
     if let Some(taken) = held() {
         return Err(taken);
@@ -349,8 +377,13 @@ pub fn reserve(folder: &Path, own: Option<PathBuf>, held: impl FnOnce() -> Optio
     if coming.iter().any(|theirs| within(folder, theirs) || own.as_deref().is_some_and(|own| within(theirs, own))) {
         return Err(Taken::Coming);
     }
+    let mut leaving = leaving();
+    if leaving.iter().any(|theirs| within(folder, theirs)) {
+        return Err(Taken::Coming);
+    }
     coming.extend(own.clone());
-    Ok(Reserved(own))
+    leaving.extend(source.clone());
+    Ok(Reserved { own, source })
 }
 
 /// Writes the menu entry for the copy at the first path in place of the one at the second.
