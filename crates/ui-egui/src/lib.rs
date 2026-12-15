@@ -71,6 +71,7 @@ mod settings_extensions;
 #[cfg(not(target_arch = "wasm32"))]
 mod settings_fonts;
 mod settings_general;
+mod settings_nav;
 mod settings_storage;
 mod settings_updates;
 mod sheet;

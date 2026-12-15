@@ -323,6 +323,8 @@ pub struct LauncherUi {
     /// Which screenshot the drawer shows.
     pub(crate) detail_shot: usize,
     pub(crate) settings_category: crate::settings_dialog::Category,
+    /// The open page of a Settings category that has pages (`settings_nav`).
+    pub(crate) settings_page: crate::settings_nav::SubPage,
     /// The screenshot is enlarged over the whole window.
     pub(crate) detail_zoom: bool,
     /// The gallery tile that enlarged the screenshot: focus goes back to it when the picture closes.
@@ -500,6 +502,7 @@ impl LauncherUi {
             detail_shown: None,
             detail_shot: 0,
             settings_category: Default::default(),
+            settings_page: Default::default(),
             detail_zoom: false,
             detail_zoom_from: None,
             detail_zoom_focus: false,
@@ -595,7 +598,7 @@ impl LauncherUi {
             }
             "/settings/appearance" | "/settings/ai-agents" | "/settings/advanced?modal=nightly-opt-in" => {
                 self.dialog = Some(Dialog::Settings);
-                self.settings_category = if route.ends_with("appearance") {
+                let category = if route.ends_with("appearance") {
                     Category::Appearance
                 } else if route.ends_with("ai-agents") {
                     Category::Agents
@@ -603,6 +606,7 @@ impl LauncherUi {
                     self.open_nightly_consent(egui::Id::unique("preview-nightly"));
                     Category::Advanced
                 };
+                self.open_settings_category(category);
             }
             "/fonts?view=grid" | "/fonts?view=list" => {
                 self.set_page(Page::Fonts);

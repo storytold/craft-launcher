@@ -426,6 +426,18 @@ fn open_settings_category(h: &mut Harness<'_, Option<LauncherUi>>, category: &st
     }
 }
 
+/// Opens Settings on `category`, then on its page `page` in the side menu (`settings_nav`).
+fn open_settings_page(h: &mut Harness<'_, Option<LauncherUi>>, category: &str, page: &str) {
+    open_settings_category(h, category);
+    settings_menu_tile(h, page).unwrap_or_else(|| panic!("settings page {page} not found")).click();
+    h.run_steps(4);
+}
+
+/// A button of the Settings side menu, below the header.
+fn settings_menu_tile<'a>(h: &'a Harness<'_, Option<LauncherUi>>, label: &'a str) -> Option<egui_kittest::Node<'a>> {
+    h.query_all_by_role_and_label(egui::accesskit::Role::Button, label).find(|node| node.rect().top() > 62.0)
+}
+
 #[test]
 fn app_and_launcher_offer_version_choices_without_starting_an_install() {
     let (mut h, sent) = harness(ViewMode::Grid, egui::Theme::Dark, true);
@@ -8671,6 +8683,47 @@ fn compact_density_makes_table_controls_and_rows_shorter() {
     assert!(compact_row < comfortable_row, "Compact rows are shorter: {compact_row} against {comfortable_row}");
 }
 
+/// Appearance opens like a dropdown in the Settings side menu: while it is open its pages (Theme,
+/// Layout, App icons) show under it and it reports itself expanded. It opens on Theme, each page
+/// shows only its own rows, and opening it again after another category starts on Theme again.
+#[test]
+fn appearance_opens_its_pages_under_it_in_the_settings_menu() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(4);
+    open_settings_category(&mut h, "Appearance");
+    let expanded =
+        |h: &Harness<'_, Option<LauncherUi>>| settings_menu_tile(h, "Appearance").expect("Appearance").accesskit_node().data().is_expanded();
+    assert_eq!(expanded(&h), Some(true), "open, Appearance reports its pages shown");
+    let (mode, density, icons) = ("Follow the system or choose a mode.", "Comfortable gives controls more room.", "Custom app icons");
+    let tile = settings_menu_tile(&h, "Theme").expect("the Theme page").rect();
+    assert!(tile.top() > settings_menu_tile(&h, "Appearance").unwrap().rect().bottom() - 0.5, "the pages hang under Appearance");
+    assert!(h.query_by_label(mode).is_some() && h.query_by_label(density).is_none(), "Appearance opens on Theme");
+    for (page, shown, hidden) in [("Layout", density, mode), ("App icons", icons, density)] {
+        settings_menu_tile(&h, page).unwrap_or_else(|| panic!("the {page} page")).click();
+        h.run_steps(4);
+        assert!(h.query_by_label(shown).is_some() && h.query_by_label(hidden).is_none(), "{page} shows its own rows only");
+    }
+    settings_menu_tile(&h, "Updates").expect("Updates").click();
+    h.run_steps(4);
+    assert!(settings_menu_tile(&h, "Layout").is_none(), "closed, Appearance shows no pages");
+    assert_eq!(expanded(&h), Some(false));
+    settings_menu_tile(&h, "Appearance").expect("Appearance").click();
+    h.run_steps(4);
+    assert!(h.query_by_label(mode).is_some(), "opened again, Appearance starts on Theme");
+    // By keyboard: the pages are the focus stops right after their category, and Enter opens one.
+    settings_menu_tile(&h, "Appearance").expect("Appearance").focus();
+    h.run_steps(2);
+    for page in ["Theme", "Layout"] {
+        h.key_press(egui::Key::Tab);
+        h.run_steps(2);
+        assert!(settings_menu_tile(&h, page).is_some_and(|tile| tile.is_focused()), "Tab reaches {page}");
+    }
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!(h.query_by_label(density).is_some() && h.query_by_label(mode).is_none(), "Enter opens Layout");
+}
+
 /// Choosing Compact in Settings > Appearance changes the page it is on at once: the Density
 /// control itself is shorter, and choosing Comfortable gives it its room back.
 #[test]
@@ -8678,7 +8731,7 @@ fn choosing_compact_in_settings_makes_its_own_control_shorter() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1280.0, 820.0));
     h.run_steps(4);
-    open_settings_category(&mut h, "Appearance");
+    open_settings_page(&mut h, "Appearance", "Layout");
     let height = |h: &Harness<'_, Option<LauncherUi>>, label: &str| h.get_by_label(label).rect().height();
     let comfortable = height(&h, "Compact");
     h.get_by_label("Compact").click();
@@ -8699,26 +8752,35 @@ fn appearance_controls_never_cover_their_rows_text() {
     h.set_size(egui::vec2(1280.0, 900.0));
     h.run_steps(4);
     open_settings_category(&mut h, "Appearance");
-    // The help under each row's name: the widest part of the row's text.
-    let helps = [
-        "Follow the system or choose a mode.",
-        "Comfortable gives controls more room.",
-        "Scales text only. Controls and icons stay the same size.",
-        "Sets app icon size on cards in Apps and Nightly.",
+    // The help under each row's name, the widest part of the row's text, page by page.
+    let pages: [(&str, &[&str]); 2] = [
+        ("Theme", &["Follow the system or choose a mode.", "Launcher color palette."]),
+        (
+            "Layout",
+            &[
+                "Comfortable gives controls more room.",
+                "Scales text only. Controls and icons stay the same size.",
+                "Sets app icon size on cards in Apps and Nightly.",
+            ],
+        ),
     ];
-    // Both Settings layouts: two columns (from 640 points of page) and three (from 1040).
-    for width in (660..=1200).step_by(20) {
-        h.set_size(egui::vec2(width as f32, 900.0));
+    for (page, helps) in pages {
+        settings_menu_tile(&h, page).expect("the Appearance page").click();
         h.run_steps(4);
-        let controls: Vec<egui::Rect> = h
-            .query_all_by_role(egui::accesskit::Role::Button)
-            .chain(h.query_all_by_role(egui::accesskit::Role::ComboBox))
-            .map(|node| node.rect())
-            .collect();
-        for help in helps {
-            let text = h.get_by_label(help).rect();
-            for control in &controls {
-                assert!(!control.shrink(0.5).intersects(text), "at {width} points a control {control:?} covers {help:?} {text:?}");
+        // Both Settings layouts: two columns (from 640 points of page) and three (from 1040).
+        for width in (660..=1200).step_by(20) {
+            h.set_size(egui::vec2(width as f32, 900.0));
+            h.run_steps(4);
+            let controls: Vec<egui::Rect> = h
+                .query_all_by_role(egui::accesskit::Role::Button)
+                .chain(h.query_all_by_role(egui::accesskit::Role::ComboBox))
+                .map(|node| node.rect())
+                .collect();
+            for help in helps {
+                let text = h.get_by_label(help).rect();
+                for control in &controls {
+                    assert!(!control.shrink(0.5).intersects(text), "{page}: at {width} points a control {control:?} covers {help:?} {text:?}");
+                }
             }
         }
     }
@@ -8737,7 +8799,7 @@ fn a_compact_settings_row_grows_to_hold_help_that_wraps() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1280.0, 820.0));
     h.run_steps(4);
-    open_settings_category(&mut h, "Appearance");
+    open_settings_page(&mut h, "Appearance", "Layout");
     h.get_by_label("Compact").click();
     h.run_steps(4);
     h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Text size").click();
@@ -8745,17 +8807,18 @@ fn a_compact_settings_row_grows_to_hold_help_that_wraps() {
     h.get_by_label("125%").click();
     h.run_steps(4);
     assert_eq!(h.state().as_ref().unwrap().settings.text_scale_pct, Some(125));
-    let mut wrapped = false;
+    // The help's height at each width: the least is one line, and a wrapped help is taller.
+    let mut heights = Vec::new();
     for width in (760..=1280).step_by(20) {
         h.set_size(egui::vec2(width as f32, 820.0));
         h.run_steps(4);
         let help = h.get_by_label("Scales text only. Controls and icons stay the same size.").rect();
-        let one_line = h.get_by_label("Launcher color palette.").rect().height();
         let next = h.get_by_label("Icon size").rect();
         assert!(help.bottom() <= next.top(), "at {width} wide the help ends at {} and the next row starts at {}", help.bottom(), next.top());
-        wrapped |= help.height() > one_line * 1.5;
+        heights.push(help.height());
     }
-    assert!(wrapped, "no width made the help wrap, so the rows were never under test");
+    let one_line = heights.iter().copied().fold(f32::INFINITY, f32::min);
+    assert!(heights.iter().any(|height| *height > one_line * 1.5), "no width made the help wrap, so the rows were never under test");
 }
 
 /// A "Storage locations" row is as tall as its name and folder need. Its buttons are in the
@@ -8767,7 +8830,7 @@ fn a_compact_storage_location_holds_its_folder_at_the_largest_text_size() {
     let (mut h, _) = folder_harness(picked);
     h.set_size(egui::vec2(1280.0, 820.0));
     h.run_steps(8);
-    open_settings_category(&mut h, "Appearance");
+    open_settings_page(&mut h, "Appearance", "Layout");
     h.get_by_label("Compact").click();
     h.run_steps(4);
     h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Text size").click();
@@ -8801,7 +8864,7 @@ fn the_frame_that_chooses_compact_is_drawn_compact() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1280.0, 820.0));
     h.run_steps(4);
-    open_settings_category(&mut h, "Appearance");
+    open_settings_page(&mut h, "Appearance", "Layout");
     let comfortable = h.get_by_label("Compact").rect().height();
     h.get_by_label("Compact").click();
     for _ in 0..4 {
@@ -8822,7 +8885,7 @@ fn escape_in_settings_dropdown_closes_only_the_dropdown() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1280.0, 820.0));
     h.run_steps(4);
-    open_settings_category(&mut h, "Appearance");
+    open_settings_page(&mut h, "Appearance", "Layout");
     h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Text size").click();
     h.run_steps(4);
     h.get_by_label("125%");
