@@ -426,6 +426,18 @@ fn open_settings_category(h: &mut Harness<'_, Option<LauncherUi>>, category: &st
     }
 }
 
+/// Opens Settings on `category`, then on its page `page` in the side menu (`settings_nav`).
+fn open_settings_page(h: &mut Harness<'_, Option<LauncherUi>>, category: &str, page: &str) {
+    open_settings_category(h, category);
+    settings_menu_tile(h, page).unwrap_or_else(|| panic!("settings page {page} not found")).click();
+    h.run_steps(4);
+}
+
+/// A button of the Settings side menu, below the header.
+fn settings_menu_tile<'a>(h: &'a Harness<'_, Option<LauncherUi>>, label: &'a str) -> Option<egui_kittest::Node<'a>> {
+    h.query_all_by_role_and_label(egui::accesskit::Role::Button, label).find(|node| node.rect().top() > 62.0)
+}
+
 #[test]
 fn app_and_launcher_offer_version_choices_without_starting_an_install() {
     let (mut h, sent) = harness(ViewMode::Grid, egui::Theme::Dark, true);
@@ -6002,13 +6014,14 @@ fn an_occupied_folder_asks_before_replacing_it() {
 }
 
 #[test]
-fn available_apps_keep_their_brand_icon_before_and_after_hover() {
+fn an_app_not_installed_has_a_grey_icon_before_and_after_hover() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1180.0, 1100.0));
     h.run_steps(8);
-    let icon = h.get_by_label("CADCraft icon").rect();
-    // The most colourful pixel in the icon: how far apart its red, green and blue are.
-    let colour = |h: &mut Harness<'_, Option<LauncherUi>>| {
+    let installed = h.get_by_label("PhotoCraft icon").rect();
+    let missing = h.get_by_label("CADCraft icon").rect();
+    // The most colourful pixel in an icon: how far apart its red, green and blue are.
+    let colour = |h: &mut Harness<'_, Option<LauncherUi>>, icon: egui::Rect| {
         let image = h.render().unwrap();
         let mut most = 0_i32;
         for y in icon.top() as u32..icon.bottom() as u32 {
@@ -6020,13 +6033,12 @@ fn available_apps_keep_their_brand_icon_before_and_after_hover() {
         }
         most
     };
-    assert!(colour(&mut h) > 40, "the available app has its brand colours");
-    h.hover_at(icon.center());
+    let brand = colour(&mut h, installed);
+    assert!(brand > 40, "the installed app has its brand colours");
+    assert!(colour(&mut h, missing) * 4 < brand, "the app not installed is grey");
+    h.hover_at(missing.center());
     h.run_steps(8);
-    assert!(colour(&mut h) > 40);
-    h.hover_at(egui::pos2(5.0, 400.0));
-    h.run_steps(8);
-    assert!(colour(&mut h) > 40);
+    assert!(colour(&mut h, missing) * 4 < brand, "hovering does not bring the colours back");
 }
 
 /// Whether `text` is painted inside `area` (a combo box's caption has no node of its own).
@@ -6064,6 +6076,43 @@ fn the_sort_offers_name_both_ways_recently_updated_and_frequently_used() {
     let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Frequently used, Sort").rect();
     assert!(painted_text_in(&h, sort, "Frequently used"), "the button follows the new order");
     assert!((sort.width() - width).abs() < 0.5, "the button keeps its width: {width} vs {}", sort.width());
+}
+
+#[test]
+/// "Group apps not installed" (Settings > Appearance) puts the apps not installed after the rest
+/// under a heading of their own, in the grid and the table alike, even under a sort that would put
+/// them first. A pinned app stays first, installed or not. Off, the page is one list again.
+fn grouping_puts_the_apps_not_installed_last_under_their_own_heading() {
+    use artcraft_launcher_ui_egui::settings::SortKey;
+    for view in [ViewMode::Grid, ViewMode::Table] {
+        let (mut h, _) = harness(view, egui::Theme::Dark, true);
+        h.set_size(egui::vec2(1600.0, 3000.0));
+        h.run_steps(6);
+        let ui = h.state().as_ref().unwrap();
+        let ids = ui.visible_ids_for_test();
+        let missing = ids.iter().copied().filter(|id| !ui.is_installed_for_test(id)).collect::<Vec<_>>();
+        assert!(missing.len() >= 2 && missing.len() < ids.len(), "{view:?}: the fixture has both kinds: {ids:?}");
+        let pinned = missing[0];
+        {
+            let settings = &mut h.state_mut().as_mut().unwrap().settings;
+            (settings.sort, settings.sort_descending) = (SortKey::Installation, true);
+            settings.pin_app(pinned);
+            settings.group_not_installed = true;
+        }
+        h.run_steps(4);
+        let ui = h.state().as_ref().unwrap();
+        let ids = ui.visible_ids_for_test();
+        assert_eq!(ids[0], pinned, "{view:?}: the pinned app leads: {ids:?}");
+        let installed: Vec<bool> = ids[1..].iter().map(|id| ui.is_installed_for_test(id)).collect();
+        assert_eq!(installed.windows(2).filter(|w| w[0] != w[1]).count(), 1, "{view:?}: installed, then not installed: {ids:?}");
+        assert!(installed[0], "{view:?}: the installed apps come before the rest: {ids:?}");
+        assert!(h.query_by_label("Not installed").is_some(), "{view:?}: the apps not installed have a heading");
+        h.state_mut().as_mut().unwrap().settings.group_not_installed = false;
+        h.run_steps(4);
+        let ui = h.state().as_ref().unwrap();
+        assert!(!ui.is_installed_for_test(ui.visible_ids_for_test()[1]), "{view:?}: off, the sort puts them first again");
+        assert!(h.query_by_label("Not installed").is_none(), "{view:?}: off, no heading");
+    }
 }
 
 #[test]
@@ -8384,6 +8433,36 @@ fn arrow_keys_on_a_drag_mark_move_the_card_and_make_the_order_custom() {
     assert_eq!(h.state().as_ref().unwrap().visible_ids_for_test(), before);
 }
 
+/// With "Group apps not installed" on, a card moves only within its own section: the arrow that
+/// would take the first app not installed across its heading moves nothing and leaves the sort as
+/// it was, and the other arrow moves it among the apps not installed.
+#[test]
+fn with_grouping_on_a_card_moves_only_within_its_section() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1600.0, 3000.0));
+    unlock_card_order(&mut h);
+    h.state_mut().as_mut().unwrap().settings.group_not_installed = true;
+    h.run_steps(6);
+    let ui = h.state().as_ref().unwrap();
+    let before = ui.visible_ids_for_test();
+    let sort = ui.settings.sort;
+    let at = before.iter().position(|id| !ui.is_installed_for_test(id)).expect("the fixture has apps not installed");
+    assert!(at > 0 && before.get(at + 1).is_some_and(|id| !ui.is_installed_for_test(id)), "installed apps, then two not installed: {before:?}");
+    let marks = drag_marks(&h);
+    assert_eq!(marks.len(), before.len(), "every card is on screen with its mark");
+    h.query_all_by_label_contains("Reorder ").find(|n| n.rect() == marks[at]).unwrap().focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowLeft);
+    h.run_steps(4);
+    let ui = h.state().as_ref().unwrap();
+    assert_eq!(ui.visible_ids_for_test(), before, "no card crossed the heading");
+    assert_eq!(ui.settings.sort, sort, "a move that cannot happen leaves the sort as it was");
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(4);
+    let after = h.state().as_ref().unwrap().visible_ids_for_test();
+    assert_eq!((after[at], after[at + 1]), (before[at + 1], before[at]), "it moves among the apps not installed");
+}
+
 /// Dragging a card by its mark moves it to the slot under the middle of the lifted card. Escape
 /// during the drag puts back both the order and the sort it started from; a release keeps them.
 #[test]
@@ -8613,6 +8692,54 @@ fn compact_density_makes_table_controls_and_rows_shorter() {
     assert!(compact_row < comfortable_row, "Compact rows are shorter: {compact_row} against {comfortable_row}");
 }
 
+/// Appearance opens like a dropdown in the Settings side menu: while it is open its pages (Theme,
+/// Layout, App icons) show under it and it reports itself expanded. It opens on Theme, each page
+/// shows only its own rows, and opening it again after another category starts on Theme again.
+#[test]
+fn appearance_opens_its_pages_under_it_in_the_settings_menu() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(4);
+    open_settings_category(&mut h, "Appearance");
+    let expanded =
+        |h: &Harness<'_, Option<LauncherUi>>| settings_menu_tile(h, "Appearance").expect("Appearance").accesskit_node().data().is_expanded();
+    assert_eq!(expanded(&h), Some(true), "open, Appearance reports its pages shown");
+    let (mode, density, icons) = ("Follow the system or choose a mode.", "Comfortable gives controls more room.", "Custom app icons");
+    let tile = settings_menu_tile(&h, "Theme").expect("the Theme page").rect();
+    assert!(tile.top() > settings_menu_tile(&h, "Appearance").unwrap().rect().bottom() - 0.5, "the pages hang under Appearance");
+    assert!(h.query_by_label(mode).is_some() && h.query_by_label(density).is_none(), "Appearance opens on Theme");
+    for (page, shown, hidden) in [("Layout", density, mode), ("App icons", icons, density)] {
+        settings_menu_tile(&h, page).unwrap_or_else(|| panic!("the {page} page")).click();
+        h.run_steps(4);
+        assert!(h.query_by_label(shown).is_some() && h.query_by_label(hidden).is_none(), "{page} shows its own rows only");
+    }
+    settings_menu_tile(&h, "Updates").expect("Updates").click();
+    h.run_steps(4);
+    assert!(settings_menu_tile(&h, "Layout").is_none(), "closed, Appearance shows no pages");
+    assert_eq!(expanded(&h), Some(false));
+    settings_menu_tile(&h, "Appearance").expect("Appearance").click();
+    h.run_steps(4);
+    assert!(h.query_by_label(mode).is_some(), "opened again, Appearance starts on Theme");
+    // By keyboard: the pages are the focus stops right after their category, and Enter opens one.
+    settings_menu_tile(&h, "Appearance").expect("Appearance").focus();
+    h.run_steps(2);
+    for page in ["Theme", "Layout"] {
+        h.key_press(egui::Key::Tab);
+        h.run_steps(2);
+        assert!(settings_menu_tile(&h, page).is_some_and(|tile| tile.is_focused()), "Tab reaches {page}");
+    }
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!(h.query_by_label(density).is_some() && h.query_by_label(mode).is_none(), "Enter opens Layout");
+    // Opening a category below takes the pages away above it. It keeps the focus all the same.
+    settings_menu_tile(&h, "Storage").expect("Storage").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!(settings_menu_tile(&h, "Layout").is_none(), "Enter opens Storage");
+    assert!(settings_menu_tile(&h, "Storage").is_some_and(|tile| tile.is_focused()), "Storage keeps the focus");
+}
+
 /// Choosing Compact in Settings > Appearance changes the page it is on at once: the Density
 /// control itself is shorter, and choosing Comfortable gives it its room back.
 #[test]
@@ -8620,7 +8747,7 @@ fn choosing_compact_in_settings_makes_its_own_control_shorter() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1280.0, 820.0));
     h.run_steps(4);
-    open_settings_category(&mut h, "Appearance");
+    open_settings_page(&mut h, "Appearance", "Layout");
     let height = |h: &Harness<'_, Option<LauncherUi>>, label: &str| h.get_by_label(label).rect().height();
     let comfortable = height(&h, "Compact");
     h.get_by_label("Compact").click();
@@ -8641,26 +8768,35 @@ fn appearance_controls_never_cover_their_rows_text() {
     h.set_size(egui::vec2(1280.0, 900.0));
     h.run_steps(4);
     open_settings_category(&mut h, "Appearance");
-    // The help under each row's name: the widest part of the row's text.
-    let helps = [
-        "Follow the system or choose a mode.",
-        "Comfortable gives controls more room.",
-        "Scales text only. Controls and icons stay the same size.",
-        "Sets app icon size on cards in Apps and Nightly.",
+    // The help under each row's name, the widest part of the row's text, page by page.
+    let pages: [(&str, &[&str]); 2] = [
+        ("Theme", &["Follow the system or choose a mode.", "Launcher color palette."]),
+        (
+            "Layout",
+            &[
+                "Comfortable gives controls more room.",
+                "Scales text only. Controls and icons stay the same size.",
+                "Sets app icon size on cards in Apps and Nightly.",
+            ],
+        ),
     ];
-    // Both Settings layouts: two columns (from 640 points of page) and three (from 1040).
-    for width in (660..=1200).step_by(20) {
-        h.set_size(egui::vec2(width as f32, 900.0));
+    for (page, helps) in pages {
+        settings_menu_tile(&h, page).expect("the Appearance page").click();
         h.run_steps(4);
-        let controls: Vec<egui::Rect> = h
-            .query_all_by_role(egui::accesskit::Role::Button)
-            .chain(h.query_all_by_role(egui::accesskit::Role::ComboBox))
-            .map(|node| node.rect())
-            .collect();
-        for help in helps {
-            let text = h.get_by_label(help).rect();
-            for control in &controls {
-                assert!(!control.shrink(0.5).intersects(text), "at {width} points a control {control:?} covers {help:?} {text:?}");
+        // Both Settings layouts: two columns (from 640 points of page) and three (from 1040).
+        for width in (660..=1200).step_by(20) {
+            h.set_size(egui::vec2(width as f32, 900.0));
+            h.run_steps(4);
+            let controls: Vec<egui::Rect> = h
+                .query_all_by_role(egui::accesskit::Role::Button)
+                .chain(h.query_all_by_role(egui::accesskit::Role::ComboBox))
+                .map(|node| node.rect())
+                .collect();
+            for help in helps {
+                let text = h.get_by_label(help).rect();
+                for control in &controls {
+                    assert!(!control.shrink(0.5).intersects(text), "{page}: at {width} points a control {control:?} covers {help:?} {text:?}");
+                }
             }
         }
     }
@@ -8679,7 +8815,7 @@ fn a_compact_settings_row_grows_to_hold_help_that_wraps() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1280.0, 820.0));
     h.run_steps(4);
-    open_settings_category(&mut h, "Appearance");
+    open_settings_page(&mut h, "Appearance", "Layout");
     h.get_by_label("Compact").click();
     h.run_steps(4);
     h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Text size").click();
@@ -8687,17 +8823,18 @@ fn a_compact_settings_row_grows_to_hold_help_that_wraps() {
     h.get_by_label("125%").click();
     h.run_steps(4);
     assert_eq!(h.state().as_ref().unwrap().settings.text_scale_pct, Some(125));
-    let mut wrapped = false;
+    // The help's height at each width: the least is one line, and a wrapped help is taller.
+    let mut heights = Vec::new();
     for width in (760..=1280).step_by(20) {
         h.set_size(egui::vec2(width as f32, 820.0));
         h.run_steps(4);
         let help = h.get_by_label("Scales text only. Controls and icons stay the same size.").rect();
-        let one_line = h.get_by_label("Launcher color palette.").rect().height();
         let next = h.get_by_label("Icon size").rect();
         assert!(help.bottom() <= next.top(), "at {width} wide the help ends at {} and the next row starts at {}", help.bottom(), next.top());
-        wrapped |= help.height() > one_line * 1.5;
+        heights.push(help.height());
     }
-    assert!(wrapped, "no width made the help wrap, so the rows were never under test");
+    let one_line = heights.iter().copied().fold(f32::INFINITY, f32::min);
+    assert!(heights.iter().any(|height| *height > one_line * 1.5), "no width made the help wrap, so the rows were never under test");
 }
 
 /// A "Storage locations" row is as tall as its name and folder need. Its buttons are in the
@@ -8709,7 +8846,7 @@ fn a_compact_storage_location_holds_its_folder_at_the_largest_text_size() {
     let (mut h, _) = folder_harness(picked);
     h.set_size(egui::vec2(1280.0, 820.0));
     h.run_steps(8);
-    open_settings_category(&mut h, "Appearance");
+    open_settings_page(&mut h, "Appearance", "Layout");
     h.get_by_label("Compact").click();
     h.run_steps(4);
     h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Text size").click();
@@ -8743,7 +8880,7 @@ fn the_frame_that_chooses_compact_is_drawn_compact() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1280.0, 820.0));
     h.run_steps(4);
-    open_settings_category(&mut h, "Appearance");
+    open_settings_page(&mut h, "Appearance", "Layout");
     let comfortable = h.get_by_label("Compact").rect().height();
     h.get_by_label("Compact").click();
     for _ in 0..4 {
@@ -8764,7 +8901,7 @@ fn escape_in_settings_dropdown_closes_only_the_dropdown() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1280.0, 820.0));
     h.run_steps(4);
-    open_settings_category(&mut h, "Appearance");
+    open_settings_page(&mut h, "Appearance", "Layout");
     h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Text size").click();
     h.run_steps(4);
     h.get_by_label("125%");
