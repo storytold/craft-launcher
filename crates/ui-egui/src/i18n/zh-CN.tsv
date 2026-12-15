@@ -936,3 +936,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	贴纸、镂空模板与激光�
 	Themes	Themes
 	Show	Show
 	Hide	Hide
+
+# App sort directions (explicit English fallback; translations are maintained in craft-i18n).
+	Installed first	Installed first
+	Not installed first	Not installed first
