@@ -78,7 +78,7 @@ async fn load_index(root: &[u8], base: &Url, datastore: &Path, transport: impl T
     let previous = TrustedVersions::read(&version_path)?;
     let metadata = base.join("metadata/").map_err(|error| error.to_string())?;
     let targets = base.join("targets/").map_err(|error| error.to_string())?;
-    let repository = RepositoryLoader::new(root, metadata, targets)
+    let repository = RepositoryLoader::new(&root, metadata, targets)
         .transport(transport)
         .limits(Limits { max_root_updates: 32, ..Limits::default() })
         .datastore(datastore)
