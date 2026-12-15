@@ -1314,7 +1314,7 @@ impl LauncherUi {
             }
             first = false;
             if let Some(heading) = heading {
-                widgets::hud(ui, heading, t.faint);
+                widgets::hud(ui, heading, t.muted);
                 ui.add_space(12.0);
             }
             self.grid_block(ui, ids, bridge);
@@ -1617,7 +1617,7 @@ impl LauncherUi {
                 // The grid's gap between sections, less the space the table above ends with.
                 ui.add_space(28.0 - 7.0);
             }
-            widgets::hud(ui, tl!("Not installed"), Tokens::get(ui.ctx()).faint);
+            widgets::hud(ui, tl!("Not installed"), Tokens::get(ui.ctx()).muted);
             ui.add_space(12.0);
             self.catalog_table(ui, ids, missing, "table-section-not-installed");
         }

@@ -6,6 +6,8 @@
 //! - A category with pages always has one of them open, and opening the category opens its first.
 //! - The pages are focus stops right after their category, so Tab walks the menu in the order it
 //!   is drawn. The category's button reports whether its pages show (expanded).
+//! - Every button's id comes from its category or page, not from its place in the menu: opening
+//!   another category takes the pages away, and the focus must stay on the button pressed.
 //! - A narrow dialog, whose categories wrap as a row of buttons, shows the pages as a second row.
 
 use egui::{Ui, vec2};
@@ -44,9 +46,11 @@ const PAGE_INDENT: f32 = 14.0;
 const GUIDE_INSET: f32 = 6.0;
 
 /// A category's tile: framed, and filled while it is open or hovered.
-fn category_tile(ui: &mut Ui, label: &str, size: egui::Vec2, active: bool) -> egui::Response {
+fn category_tile(ui: &mut Ui, section: Category, size: egui::Vec2, active: bool) -> egui::Response {
     let t = Tokens::get(ui.ctx());
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let label = section.label();
+    let (_, rect) = ui.allocate_space(size);
+    let response = ui.interact(rect, egui::Id::unique(("settings-nav-category", section as u8)), egui::Sense::click());
     let fill = if active {
         t.segment_selected
     } else if response.hovered() {
@@ -72,9 +76,11 @@ fn category_tile(ui: &mut Ui, label: &str, size: egui::Vec2, active: bool) -> eg
 /// category; `settings_page_buttons` draws the guide they hang on. In the narrow dialog's second
 /// row it is plain text, and the open page takes the house mark for a choice, an accent rule
 /// along its bottom. Hovering lifts its text to full ink.
-fn page_row(ui: &mut Ui, label: &str, size: egui::Vec2, active: bool, in_menu: bool) -> egui::Response {
+fn page_row(ui: &mut Ui, page: SubPage, size: egui::Vec2, active: bool, in_menu: bool) -> egui::Response {
     let t = Tokens::get(ui.ctx());
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let label = page.label();
+    let (_, rect) = ui.allocate_space(size);
+    let response = ui.interact(rect, egui::Id::unique(("settings-nav-page", page as u8)), egui::Sense::click());
     let painter = ui.painter();
     if in_menu {
         let edge = t.hairline();
@@ -138,7 +144,7 @@ impl LauncherUi {
     /// while the category is open, and reports whether its pages show.
     pub(crate) fn settings_nav_button(&mut self, ui: &mut Ui, section: Category, size: egui::Vec2) {
         let active = self.settings_category == section;
-        let response = category_tile(ui, section.label(), size, active);
+        let response = category_tile(ui, section, size, active);
         if !self.settings_pages(section).is_empty() {
             ui.ctx().accesskit_node_builder(response.id, |node| node.set_expanded(active));
             if size.x >= WIDE_TILE
@@ -173,7 +179,7 @@ impl LauncherUi {
                 size
             };
             let open = self.settings_page == page;
-            let response = page_row(ui, page.label(), size, open, !fit);
+            let response = page_row(ui, page, size, open, !fit);
             if response.clicked() {
                 self.settings_page = page;
             }

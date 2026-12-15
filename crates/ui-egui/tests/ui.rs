@@ -8722,6 +8722,13 @@ fn appearance_opens_its_pages_under_it_in_the_settings_menu() {
     h.key_press(egui::Key::Enter);
     h.run_steps(4);
     assert!(h.query_by_label(density).is_some() && h.query_by_label(mode).is_none(), "Enter opens Layout");
+    // Opening a category below takes the pages away above it. It keeps the focus all the same.
+    settings_menu_tile(&h, "Storage").expect("Storage").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!(settings_menu_tile(&h, "Layout").is_none(), "Enter opens Storage");
+    assert!(settings_menu_tile(&h, "Storage").is_some_and(|tile| tile.is_focused()), "Storage keeps the focus");
 }
 
 /// Choosing Compact in Settings > Appearance changes the page it is on at once: the Density
