@@ -43,6 +43,11 @@
   <true/>
   <key>NSRequiresAquaSystemAppearance</key>
   <false/>
+  <!-- Required before the first Bluetooth call. The Craft apps it launches (StencilCraft)
+       use CoreBluetooth, and macOS checks the launcher's Info.plist when it is their
+       responsible process; without this key macOS ends the app with a TCC abort. -->
+  <key>NSBluetoothAlwaysUsageDescription</key>
+  <string>ArtCraft Launcher starts Craft apps that find and connect to Bluetooth cutting machines.</string>
   <key>NSHumanReadableCopyright</key>
   <string>Copyright © 2026 ArtCraft Team and the ArtCraft Launcher contributors. MIT OR Apache-2.0.</string>
 </dict>
