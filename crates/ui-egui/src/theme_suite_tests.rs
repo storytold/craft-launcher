@@ -128,7 +128,8 @@ fn the_suites_contrast_reaches_the_fonts_page() {
 }
 
 /// A theme can pin page surfaces no one text colour reads on. The panel keeps its colour and the
-/// others come nearer it, so text still reads on all of them.
+/// others come nearer it, so text still reads on all of them, and on the controls and menus that
+/// share its colour.
 #[test]
 fn text_reads_on_surfaces_pinned_far_apart() {
     let Some(theme) = builtin(&ThemeId::suite_default()) else { panic!("no suite default") };
@@ -138,13 +139,20 @@ fn text_reads_on_surfaces_pinned_far_apart() {
         let mut color = craft_theme::resolve(&theme, appearance, None).tokens.color;
         color.surface.sunken = craft_theme::Rgba([0xff, 0xff, 0xff, 0xff]);
         color.surface.panel = craft_theme::Rgba([0x00, 0x00, 0x00, 0xff]);
-        color.surface.background = craft_theme::Rgba([0x95, 0x95, 0x95, 0xff]);
-        let t = crate::theme_map::tokens(&color, mode == Mode::Dark, None, Palette::ArtCraft);
+        let grey = craft_theme::Rgba([0x95, 0x95, 0x95, 0xff]);
+        (color.surface.background, color.surface.control, color.surface.raised) = (grey, grey, grey);
+        let black = craft_theme::Rgba([0x00, 0x00, 0x00, 0xff]);
+        (color.text.normal, color.text.muted) = (black, black);
+        let mut t = crate::theme_map::tokens(&color, mode == Mode::Dark, None, Palette::ArtCraft);
         assert_eq!(t.surface, egui::Color32::BLACK, "the panel keeps its colour");
-        for (name, text) in [("ink", t.ink), ("ink_strong", t.ink_strong), ("muted", t.muted)] {
-            for on in [t.table_header, t.sunken, t.context_surface, t.bg, t.surface] {
+        let mut backgrounds = vec![t.surface, t.danger_hover];
+        backgrounds.extend(crate::theme_map::text_backgrounds(&mut t).map(|on| *on));
+        let mut texts = vec![t.muted];
+        texts.extend(crate::theme_map::text_colors(&mut t).map(|text| *text));
+        for text in texts {
+            for &on in &backgrounds {
                 let ratio = craft_theme::contrast_ratio(text.into(), on.into());
-                assert!(ratio >= 4.5, "{mode:?} {name} {text:?} on {on:?}: {ratio:.2}");
+                assert!(ratio >= 4.5, "{mode:?} {text:?} on {on:?}: {ratio:.2}");
             }
         }
     }

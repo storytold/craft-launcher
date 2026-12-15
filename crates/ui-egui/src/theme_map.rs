@@ -154,26 +154,71 @@ fn reads(fg: Color32, on: &[Color32], min: f64) -> bool {
     on.iter().all(|&bg| contrast_ratio(rgba(fg), rgba(bg)) >= min)
 }
 
+/// Every background but the panel that the launcher draws its text colours on: the other page
+/// surfaces, then controls, menus and their hovered, pressed and chosen states.
+pub(crate) fn text_backgrounds(t: &mut Tokens) -> [&mut Color32; 17] {
+    [
+        &mut t.table_header,
+        &mut t.sunken,
+        &mut t.context_surface,
+        &mut t.bg,
+        &mut t.top_bar,
+        &mut t.control,
+        &mut t.popover,
+        &mut t.action_menu,
+        &mut t.table_action,
+        &mut t.table_update,
+        &mut t.hover,
+        &mut t.table_row_hover,
+        &mut t.menu_item_hover,
+        &mut t.surface_button_hover,
+        &mut t.pressed,
+        &mut t.selected,
+        &mut t.segment_selected,
+    ]
+}
+
+/// The text colours that share those backgrounds with the muted text.
+pub(crate) fn text_colors(t: &mut Tokens) -> [&mut Color32; 10] {
+    [
+        &mut t.ink,
+        &mut t.ink_strong,
+        &mut t.faint,
+        &mut t.accent_ink,
+        &mut t.good,
+        &mut t.warn,
+        &mut t.bad,
+        &mut t.transfer_active,
+        &mut t.transfer_paused,
+        &mut t.transfer_interrupted,
+    ]
+}
+
 /// Holds muted text to 4.5:1 on every page surface. A theme can pin surfaces no one colour reads
 /// on (white, black and a mid grey): then the panel keeps its colour, the muted text is fitted to
-/// it, and the other surfaces move until that text reads on them. Body text has to read on the
-/// moved surfaces too; it falls back to the muted colour when it cannot.
+/// it, and every other background text is drawn on moves until that text reads on it. The other
+/// text colours are fitted to the moved backgrounds too; one that cannot read on them all becomes
+/// the muted colour.
 fn fit_page_text(t: &mut Tokens) {
-    let surfaces = |t: &Tokens| [t.table_header, t.sunken, t.context_surface, t.bg, t.surface];
-    let muted = reach(t.muted, &surfaces(t), 4.5);
-    if reads(muted, &surfaces(t), 4.5) {
+    let page = [t.table_header, t.context_surface, t.bg, t.surface];
+    let muted = reach(t.muted, &page, 4.5);
+    if reads(muted, &page, 4.5) {
         t.muted = muted;
         return;
     }
-    t.muted = reach(t.muted, &[t.surface], 4.5);
-    let text = t.muted;
-    for surface in [&mut t.table_header, &mut t.sunken, &mut t.context_surface, &mut t.bg] {
-        *surface = reach(*surface, &[text], 4.5);
+    let (panel, text) = (t.surface, reach(t.muted, &[t.surface], 4.5));
+    t.muted = text;
+    let mut on = vec![panel];
+    for background in text_backgrounds(t) {
+        *background = reach(*background, &[text], 4.5);
+        on.push(*background);
     }
-    let on = surfaces(t);
-    for ink in [&mut t.ink, &mut t.ink_strong] {
-        let fitted = reach(*ink, &on, 4.5);
-        *ink = if reads(fitted, &on, 4.5) { fitted } else { text };
+    // Behind the danger button's text only.
+    t.danger_hover = reach(t.danger_hover, &[text], 4.5);
+    on.push(t.danger_hover);
+    for color in text_colors(t) {
+        let fitted = reach(*color, &on, 4.5);
+        *color = if reads(fitted, &on, 4.5) { fitted } else { text };
     }
 }
 
