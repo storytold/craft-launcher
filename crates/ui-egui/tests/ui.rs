@@ -8562,6 +8562,75 @@ fn reset_leaves_the_cache_alone_while_a_download_needs_it() {
     assert_eq!(CACHE_CLEARS.get(), 0, "the cache is not cleared under a paused download");
 }
 
+#[test]
+fn appearance_preview_opens_updates_and_tracks_the_download() {
+    let (mut h, sent, queue) = versions_harness(Machine::default(), None, vec![]);
+    h.set_size(egui::vec2(1440.0, 900.0));
+    h.run_steps(4);
+    open_settings_category(&mut h, "Appearance");
+    h.check_accessibility();
+    snapshot(&mut h, "preview-update");
+    h.get_by_label(KEEP_PHOTOCRAFT).focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert_eq!(launches_and_installs(&sent, "photocraft"), (1, 0));
+    h.get_by_label("Update to 0.5.0").click();
+    h.run_steps(3);
+    assert_eq!(launches_and_installs(&sent, "photocraft"), (1, 1));
+
+    queue.borrow_mut().push(Event::Progress { app: "photocraft".into(), phase: JobPhase::Downloading { done: 48 << 20, total: 131 << 20 } });
+    h.run_steps(4);
+    h.get_by_label("Live preview");
+    h.check_accessibility();
+    assert_eq!(h.get_by_label("Pause download").rect().top(), h.get_by_label("Cancel download").rect().top());
+    snapshot(&mut h, "preview-progress");
+    h.get_by_label("Pause download").click();
+    h.run_steps(3);
+    assert!(sent.borrow().contains(&Command::Pause { app: "photocraft".into() }));
+
+    queue.borrow_mut().extend([
+        Event::Paused { app: "photocraft".into(), download: Some(PausedDownload { done: 48 << 20, total: 131 << 20 }) },
+        Event::JobFinished { app: "photocraft".into(), result: Err(artcraft_launcher_core::protocol::PAUSED.into()) },
+    ]);
+    h.run_steps(4);
+    h.check_accessibility();
+    snapshot(&mut h, "preview-paused");
+    h.get_by_label("Resume").click();
+    h.run_steps(3);
+    assert_eq!(launches_and_installs(&sent, "photocraft"), (1, 2));
+}
+
+#[test]
+fn appearance_preview_uses_the_normal_install_prompt_for_a_new_app() {
+    let (mut h, sent) = folder_harness(Rc::default());
+    h.set_size(egui::vec2(1440.0, 900.0));
+    h.run_steps(4);
+    open_settings_category(&mut h, "Appearance");
+    h.check_accessibility();
+    snapshot(&mut h, "preview-install");
+    h.get_by_label("Install").click();
+    h.run_steps(4);
+    h.get_by_label("Apps are placed inside this folder.");
+    assert!(!asks_to_install_photocraft(&sent));
+    h.get_all_by_role_and_label(egui::accesskit::Role::Button, "Install").last().unwrap().click();
+    h.run_steps(3);
+    assert_eq!(launches_and_installs(&sent, "photocraft"), (0, 1));
+}
+
+#[test]
+fn appearance_preview_offers_the_asset_on_a_download_only_host() {
+    let mut ev = events();
+    ev.push(photocraft_not_installed());
+    let (mut h, _) = harness_with(ev, ViewMode::Grid, egui::Theme::Dark, false, 1.0);
+    h.set_size(egui::vec2(1440.0, 900.0));
+    h.run_steps(4);
+    open_settings_category(&mut h, "Appearance");
+    h.check_accessibility();
+    snapshot(&mut h, "preview-download");
+    assert!(click_opens(&mut h, "Download for macOS").is_some_and(|url| url.contains("/photocraft/")));
+}
+
 /// Settings > Appearance offers the header's logo styles as a grid of tiles: a click on a tile
 /// chooses its style.
 #[test]

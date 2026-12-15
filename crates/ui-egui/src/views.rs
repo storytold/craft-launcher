@@ -95,6 +95,8 @@ enum Primary {
 pub(crate) enum Place {
     /// A grid card, at a fixed height.
     Card,
+    /// The Appearance card can grow taller and has no overflow menu.
+    Preview,
     /// A table row, which grows to stack an update's split where it can't sit side by side.
     Row,
     /// The details page, which shows the website and repository links as buttons of its own.
@@ -144,10 +146,10 @@ fn open_labels(entry: &AppEntry, status: &AppStatus) -> Option<(String, String)>
 }
 
 /// How Open (`open`, then plain "Open") and an update (`update`) share `main_w` in `place`: side
-/// by side, stacked in a table row, or `None` for the update alone.
+/// by side, stacked in a table row or the preview, or `None` for the update alone.
 fn update_split<'a>(ui: &Ui, place: Place, main_w: f32, open: &'a str, update: &'a UpdateLabels) -> Option<widgets::Split<'a>> {
     let rights: Vec<&str> = std::iter::once(update.label.as_str()).chain(update.shorter.iter().copied()).collect();
-    if place == Place::Card {
+    if matches!(place, Place::Card | Place::Preview) {
         let half = (main_w - 12.0) * 0.5;
         if let Some(&right) = rights.iter().find(|label| widgets::button_width(ui, label, 0.0) <= half)
             && widgets::button_width(ui, tl!("Open"), 0.0) <= half
@@ -155,7 +157,7 @@ fn update_split<'a>(ui: &Ui, place: Place, main_w: f32, open: &'a str, update: &
             return Some(widgets::Split::Side(widgets::SplitFit { left: tl!("Open"), right, left_w: half, right_w: half, gap: 12.0 }));
         }
     }
-    widgets::split_layout(ui, main_w, &[open, tl!("Open")], &rights, place == Place::Row)
+    widgets::split_layout(ui, main_w, &[open, tl!("Open")], &rights, matches!(place, Place::Row | Place::Preview))
 }
 
 /// Why a newer release noted beside an installed copy isn't offered as an update: `newer` from
@@ -1958,19 +1960,32 @@ impl LauncherUi {
             width -= crate::card_order::MARK_SLOT_W + gap;
         }
         let squares = 1.0 + if show_pin { 1.0 } else { 0.0 };
-        let main_w = (width - squares * (crate::density::control_h(ui) + gap)).max(120.0);
+        let square = crate::density::control_h(ui) + gap;
+        let main_w = width - squares * square;
         if entry.job.is_some() {
-            self.job_actions(ui, entry, &id, main_w, width);
+            // Two square buttons (pause, cancel) beside the bar while downloading.
+            self.job_actions(ui, entry, &id, main_w.max(120.0), (width - 2.0 * square - 4.0).max(100.0));
             return;
         }
-        if self.paused_actions(ui, entry, status, width, place.links_in_menu(), place.allows_reorder()) {
-            return;
+        if !self.paused_actions(ui, entry, main_w) {
+            self.primary_button(ui, entry, &id, status, main_w.max(120.0), place);
         }
-        self.primary_button(ui, entry, &id, status, main_w, place);
         if show_pin {
             self.pin_toggle_button(ui, entry);
         }
         self.menu(ui, entry, status, place.links_in_menu(), place.allows_reorder());
+    }
+
+    /// The Appearance preview has room for the card's main action or its transfer controls.
+    pub(crate) fn preview_actions(&mut self, ui: &mut Ui, entry: &AppEntry) {
+        let status = entry.status(self.platform, self.caps.manage_apps);
+        let width = ui.available_width();
+        if entry.job.is_some() {
+            // The preview is narrow. Give the bar a full line so Pause and Cancel wrap together.
+            self.job_actions(ui, entry, entry.app.id, width, width);
+        } else if !self.paused_actions(ui, entry, width) {
+            self.primary_button(ui, entry, entry.app.id, &status, width, Place::Preview);
+        }
     }
 
     /// The wide details header's actions (Jeremy's mockup, 03/12), in a right-to-left `ui`: plain
@@ -2087,12 +2102,9 @@ impl LauncherUi {
 
     /// A running job's row: one progress bar, with pause and cancel while its download is under
     /// way, or only a cancel while the job waits for another app's installer.
-    fn job_actions(&mut self, ui: &mut Ui, entry: &AppEntry, id: &str, main_w: f32, width: f32) {
+    fn job_actions(&mut self, ui: &mut Ui, entry: &AppEntry, id: &str, main_w: f32, bar_w: f32) {
         let t = Tokens::get(ui.ctx());
-        let gap = ui.spacing().item_spacing.x;
         let Some(phase) = entry.job else { return };
-        // Two square buttons (pause, cancel) beside the bar while downloading.
-        let bar_w = (width - 2.0 * (crate::density::control_h(ui) + gap) - 4.0).max(100.0);
         let short = bar_w < 200.0;
         let amount = |done: u64, total: u64| {
             if total > 0 {
@@ -2147,10 +2159,9 @@ impl LauncherUi {
         }
     }
 
-    /// A paused download's row (where the launcher manages installs here): resume, then discard
-    /// and the `⋯` menu — two squares and a main button. Returns `false` otherwise, so the main
-    /// button shows instead.
-    fn paused_actions(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, width: f32, links_in_menu: bool, allow_reorder: bool) -> bool {
+    /// Resume and discard share the space left for the main action. Returns false when the
+    /// normal button should be shown instead.
+    fn paused_actions(&mut self, ui: &mut Ui, entry: &AppEntry, width: f32) -> bool {
         let gap = ui.spacing().item_spacing.x;
         let Some(p) = entry.paused else { return false };
         if !self.caps.manage_apps {
@@ -2158,11 +2169,7 @@ impl LauncherUi {
         }
         let id = entry.app.id;
         let pct = if p.total > 0 { format!(" · {:.0}%", p.done as f32 / p.total as f32 * 100.0) } else { String::new() };
-        // Resume, discard, pin toggle (unless hidden), and the menu. The reorder grip — if any —
-        // was already drawn and subtracted by `actions_in`; do not reserve or draw it again.
-        let show_pin = !self.settings.hidden.contains(entry.app.id);
-        let squares = 2.0 + if show_pin { 1.0 } else { 0.0 };
-        let resume_w = (width - squares * (crate::density::control_h(ui) + gap)).max(90.0);
+        let resume_w = (width - crate::density::control_h(ui) - gap).max(90.0);
         // Narrow (the table): just tl!("Resume"); the tooltip says how far it got.
         let label = match resume_w {
             _ if entry.interrupted => tl!("Retry").to_owned(),
@@ -2183,10 +2190,6 @@ impl LauncherUi {
             self.chosen_installs.remove(id);
             self.act_command(Command::Cancel { app: id.to_string() });
         }
-        if show_pin {
-            self.pin_toggle_button(ui, entry);
-        }
-        self.menu(ui, entry, status, links_in_menu, allow_reorder);
         true
     }
 
@@ -2225,7 +2228,9 @@ impl LauncherUi {
                     self.update_button(ui, entry, status, &labels, main_w, place);
                 }
             }
-            Primary::SelectedVersion { tag, checked } if entry.installed.is_some() => self.chosen_beside_open(ui, entry, &tag, checked, main_w),
+            Primary::SelectedVersion { tag, checked } if entry.installed.is_some() => {
+                self.chosen_beside_open(ui, entry, &tag, checked, main_w, place)
+            }
             Primary::SelectedVersion { tag, checked } => {
                 let label = fmt(tl!("Install version {version}"), &[("version", &tag)]);
                 let resp = ui.add_enabled_ui(checked, |ui| widgets::button(ui, &label, Kind::Primary, main_w)).inner;
@@ -2257,10 +2262,10 @@ impl LauncherUi {
 
     /// A chosen version that isn't the installed copy: Open stays the main action, with "Install
     /// version X" beside it, as for an update, disabled with the reason on hover while it can't go
-    /// ahead (#1616). Where the two don't fit side by side, an install that would go ahead shows
+    /// ahead (#1616). The preview can stack them. In fixed space an install that would go ahead shows
     /// alone, as an update does, and one that wouldn't leaves Open alone: a refused install never
     /// takes the place of Open. Open is in the `⋯` menu either way.
-    fn chosen_beside_open(&mut self, ui: &mut Ui, entry: &AppEntry, tag: &str, checked: bool, main_w: f32) {
+    fn chosen_beside_open(&mut self, ui: &mut Ui, entry: &AppEntry, tag: &str, checked: bool, main_w: f32, place: Place) {
         let id = entry.app.id;
         let install = fmt(tl!("Install version {version}"), &[("version", tag)]);
         let open = entry.installed_label().map_or_else(|| tl!("Open").to_string(), |v| fmt(tl!("Open {version}"), &[("version", &v)]));
@@ -2269,7 +2274,7 @@ impl LauncherUi {
             Some(why) => resp.on_disabled_hover_text(why),
             None => resp,
         };
-        if let Some(split) = widgets::split_layout(ui, main_w, &[&open, tl!("Open")], &[&install, tl!("Install")], false) {
+        if let Some(split) = widgets::split_layout(ui, main_w, &[&open, tl!("Open")], &[&install, tl!("Install")], place == Place::Preview) {
             let (opened, installed) = widgets::split_button(
                 ui,
                 widgets::Half { label: &open, kind: Kind::Secondary, enabled: true },

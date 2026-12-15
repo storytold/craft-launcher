@@ -338,7 +338,8 @@ impl LauncherUi {
     /// The cards beside Appearance: a sample app card that follows the choices, then ThemeCraft.
     pub(crate) fn settings_appearance_cards(&mut self, ui: &mut Ui) {
         context_card(ui, tl!("Live preview"), 0.0, |ui| {
-            let Some(app) = artcraft_launcher_core::CraftApp::by_id("photocraft") else { return };
+            let Some(entry) = self.entry("photocraft").cloned() else { return };
+            let app = entry.app;
             let t = Tokens::get(ui.ctx());
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
@@ -354,8 +355,6 @@ impl LauncherUi {
             ui.add_space(10.0);
             // Half the catalogue's icon for this setting: the sample is a small card.
             let icon = crate::catalog_layout::CatalogLayout::new(1280.0, self.settings.icon_size).icon / 2.0;
-            let version = self.entry(app.id).and_then(|entry| entry.installed_label());
-            let mut open = false;
             egui::Frame::new().fill(t.top_bar).stroke(t.hairline()).inner_margin(12).show(ui, |ui| {
                 // The header's logo, as chosen, on the header's own background.
                 let logo = crate::brand::size(self.settings.logo, false);
@@ -371,7 +370,7 @@ impl LauncherUi {
                         }
                         ui.vertical(|ui| {
                             widgets::wordmark(ui, app, 16.0);
-                            if let Some(version) = version {
+                            if let Some(version) = entry.installed_label() {
                                 ui.label(RichText::new(version).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted));
                             }
                         });
@@ -379,20 +378,9 @@ impl LauncherUi {
                     ui.add_space(crate::density::block_gap(ui));
                     ui.add(egui::Label::new(crate::i18n::tr_ctx(crate::i18n::current(), app.id, app.tagline)).truncate());
                     ui.add_space(crate::density::block_gap(ui));
-                    ui.horizontal(|ui| {
-                        // Both sample buttons lead to the app's own card, where the real actions are.
-                        let width = ((ui.available_width() - ui.spacing().item_spacing.x) / 2.0).floor();
-                        let tip = tl!("App details");
-                        open |= widgets::button(ui, tl!("Open"), Kind::Secondary, width).on_hover_text(tip).clicked();
-                        open |= widgets::button(ui, tl!("Update"), Kind::TableUpdate, width).on_hover_text(tip).clicked();
-                    });
+                    ui.horizontal_wrapped(|ui| self.preview_actions(ui, &entry));
                 });
             });
-            if open {
-                self.dialog = None;
-                self.detail_catalog_navigation = false;
-                self.detail = Some(app.id.to_owned());
-            }
             ui.add_space(12.0);
             ui.separator();
             ui.add_space(6.0);
