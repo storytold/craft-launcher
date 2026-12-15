@@ -237,8 +237,10 @@ fn german_switches_persists_and_keeps_install_actions() {
     preview.get_by_role_and_label(egui::accesskit::Role::Button, "Erscheinungsbild").click();
     preview.run_steps(4);
     preview.get_by_label("Live preview");
-    preview.get_by_label("0.4.1 ohne Aktualisierung öffnen. 0.5.0 bleibt verfügbar.");
-    preview.get_by_label("Auf 0.5.0 aktualisieren");
+    let open = preview.get_by_label("0.4.1 ohne Aktualisierung öffnen. 0.5.0 bleibt verfügbar.").rect();
+    let update = preview.get_by_label("Auf 0.5.0 aktualisieren").rect();
+    assert!(open.bottom() <= update.top(), "Open should stack above Update in the narrow preview: {open:?} {update:?}");
+    assert!(preview.ctx.content_rect().contains_rect(open.union(update)), "both actions must stay on screen");
     snapshot(&mut preview, "preview-de-dark");
 }
 
