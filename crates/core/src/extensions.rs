@@ -8,6 +8,31 @@ pub use meta::{Link, Trust};
 
 pub const MARKETPLACE: &str = "https://craft.ing";
 pub type CatalogReply = std::sync::mpsc::Receiver<Result<CatalogPage, String>>;
+pub type PackageReply = std::sync::mpsc::Receiver<Result<Option<PackageOffer>, String>>;
+
+/// The native backend checks the confirmed digest against a fresh signed offer before acting.
+pub enum PackageAction {
+    Inspect,
+    Install { sha256: String },
+    SetEnabled { sha256: String, app: String, enabled: bool },
+}
+
+/// Display data returned by the native backend after checking the signed catalogue.
+pub struct PackageOffer {
+    pub name: String,
+    pub extension_id: String,
+    pub version: String,
+    pub kind: String,
+    pub sha256: String,
+    pub size: u64,
+    pub installed: bool,
+    pub apps: Vec<PackageApp>,
+}
+
+pub struct PackageApp {
+    pub id: String,
+    pub enabled: bool,
+}
 
 #[derive(Deserialize, Serialize)]
 pub struct CatalogPage {

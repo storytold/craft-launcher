@@ -1,4 +1,4 @@
-//! Read-only project discovery. All platform-specific transport belongs to the backend.
+//! Project discovery and package actions. All platform-specific transport belongs to the backend.
 use artcraft_launcher_core::extensions::{CatalogPage, CatalogReply, MARKETPLACE};
 use artcraft_launcher_core::protocol::Backend;
 use egui::Ui;
@@ -15,13 +15,13 @@ mod hero;
 mod load;
 mod market;
 mod orbit;
+mod package;
 mod parts;
 mod sort;
 mod thumbs;
 mod turn;
 
-/// The page's three views. Only Discover has a source today: the launcher does not install or
-/// track extensions, so Installed and Updates say so instead of showing a count.
+/// The page's three views. A signed package can be managed from its Discover details.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Tab {
     #[default]
@@ -53,6 +53,7 @@ pub(crate) struct Extensions {
     /// in `Settings::hide_featured_extensions`.
     pub(crate) featured_hidden: bool,
     detail: Option<(String, String)>,
+    package: Option<package::PackagePanel>,
     installed: Option<Vec<String>>,
     pub(crate) tab: Tab,
     /// When the first catalog request and the latest one were sent (`perf::now_ms`), for the frame log.
@@ -280,7 +281,12 @@ impl Extensions {
         }
         let t = Tokens::get(ui.ctx());
         if self.untracked() {
-            ui.label(egui::RichText::new(tl!("The launcher lists extensions from craft.ing. It does not install or track them yet.")).color(t.muted));
+            let message = if backend.extension_packages_available() {
+                tl!("Manage extensions from their details in Discover.")
+            } else {
+                tl!("The launcher lists extensions from craft.ing. It does not install or track them yet.")
+            };
+            ui.label(egui::RichText::new(message).color(t.muted));
             return;
         }
         self.load(ui.ctx(), backend);
@@ -415,7 +421,7 @@ impl Extensions {
         }
         // A later page failed: the listings above stay, and Retry asks for that page again.
         let retry = self.failure.is_some() && crate::page_parts::error(ui, self.failure.as_deref());
-        Self::detail_dialog(ui, &page.items, &self.thumbs, &mut self.detail);
+        Self::detail_dialog(ui, &page.items, &self.thumbs, &mut self.detail, &mut self.package, backend);
         let next = page.next_offset.filter(|n| *n > self.offset);
         ui.horizontal(|ui| {
             if !self.earlier.is_empty() && widgets::button(ui, tl!("Previous"), widgets::Kind::Secondary, 0.0).clicked() {
