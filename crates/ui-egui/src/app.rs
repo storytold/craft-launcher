@@ -2355,10 +2355,16 @@ mod tests {
     /// stay registered instead of loading again.
     fn a_theme_change_keeps_the_font_previews() {
         let (mut launcher, _sent, ctx) = launcher();
+        // The first pass stops at the font gate, before it applies a theme.
+        frame(&mut launcher, &ctx, 0.0);
+        frame(&mut launcher, &ctx, 0.1);
+        let applied = |launcher: &LauncherUi| launcher.applied_theme.map(|(_, palette)| palette);
+        assert!(applied(&launcher) == Some(theme::Palette::ArtCraft), "the first theme was never applied");
         launcher.fonts.seed_context_state_for_test(&ctx);
         assert!(launcher.fonts.has_preview_registrations_for_test());
         launcher.settings.palette = theme::Palette::Legacy;
-        frame(&mut launcher, &ctx, 0.0);
+        frame(&mut launcher, &ctx, 0.2);
+        assert!(applied(&launcher) == Some(theme::Palette::Legacy), "the Theme change was never applied");
         assert!(launcher.fonts.has_preview_registrations_for_test(), "a Theme change dropped the font previews");
     }
 
