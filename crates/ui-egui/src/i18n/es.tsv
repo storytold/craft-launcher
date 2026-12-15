@@ -164,10 +164,10 @@
 	Cancel update	Cancelar la actualización
 	Stop waiting; the update can be started again later	Dejar de esperar; la actualización se puede volver a iniciar más tarde
 	Download again	Volver a descargar
-	Install cancelled	Instalación cancelada
-	Install cancelled. The download is kept for the next try.	Instalación cancelada. La descarga se guarda para el próximo intento.
-	Update cancelled	Actualización cancelada
-	Uninstall cancelled	Desinstalación cancelada
+	Install canceled	Instalación cancelada
+	Install canceled. The download is kept for the next try.	Instalación cancelada. La descarga se guarda para el próximo intento.
+	Update canceled	Actualización cancelada
+	Uninstall canceled	Desinstalación cancelada
 	Retry install	Reintentar la instalación
 	Retry update	Reintentar la actualización
 	Retry update to {version}	Reintentar la actualización a {version}
@@ -227,7 +227,7 @@ month	Dec	dic.
 	Join the ArtCraft community on Discord	Únete a la comunidad de ArtCraft en Discord
 	ArtCraft on {name}	ArtCraft en {name}
 	Couldn't open {name}: {e}	No se pudo abrir {name}: {e}
-	Download cancelled	Descarga cancelada
+	Download canceled	Descarga cancelada
 	Available to install	Disponible para instalar
 	Available	Disponible
 	Installed · up to date	Instalada · al día
@@ -608,7 +608,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Estudio de vinilo, plantillas y
 	Discover	Descubrir
 	View	Vista
 	All fonts	Todas las fuentes
-	Favourites	Favoritas
+	Favorites	Favoritas
 	Filters	Filtros
 	Search fonts	Buscar fuentes
 	Preview	Vista previa
@@ -619,6 +619,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Estudio de vinilo, plantillas y
 	Publisher	Editor
 	Actions	Acciones
 	Search apps, fonts, extensions	Buscar aplicaciones, fuentes y extensiones
+	Loading…	Cargando…
+	Results: {count}	Resultados: {count}
 	About this app	Acerca de esta aplicación
 	Installation	Instalación
 	Top rated	Mejor valoradas
@@ -642,7 +644,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	Estudio de vinilo, plantillas y
 	{count} downloads · {size}	{count} descargas · {size}
 	All categories	Todas las categorías
 	Close matches for “{query}”	Coincidencias cercanas a «{query}»
-	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Mover   Intro Abrir   Esc Cerrar
 	Works with	Works with
 	Mode	Mode
 	Themes and presets	Themes and presets
@@ -654,6 +655,14 @@ stencilcraft	Vinyl, stencil and laser cut studio	Estudio de vinilo, plantillas y
 	Featured	Featured
 	Follow the system or choose a mode.	Follow the system or choose a mode.
 	Launcher color palette.	Launcher color palette.
+	Logo	Logo
+	The ArtCraft logo in the header.	The ArtCraft logo in the header.
+	Wordmark	Wordmark
+	Wordmark, accent A	Wordmark, accent A
+	Accent wordmark	Accent wordmark
+	A mark	A mark
+	Accent A mark	Accent A mark
+	A mark on accent	A mark on accent
 	Comfortable gives controls more room.	Comfortable gives controls more room.
 	Scales interface text.	Scales interface text.
 	Sets the app icon size on catalog cards.	Sets the app icon size on catalog cards.

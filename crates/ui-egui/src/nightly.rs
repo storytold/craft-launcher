@@ -379,6 +379,11 @@ impl NightlyState {
         self.available
     }
 
+    /// The "Uninstall developer build?" prompt is open.
+    pub(crate) fn uninstall_open(&self) -> bool {
+        self.uninstall.is_some()
+    }
+
     pub fn busy(&self) -> bool {
         self.backend.as_ref().is_some_and(|backend| backend.has_active_jobs()) || self.entries.iter().any(|entry| entry.job.is_some())
     }
@@ -734,6 +739,7 @@ impl LauncherUi {
     fn nightly_settings_button(&mut self, ui: &mut Ui) {
         // The toolbar's hairline, as on Update all beside it (Jeremy, 05/12).
         if crate::bar::text_button(ui, tl!("Nightly settings")).clicked() {
+            self.settings_category = crate::settings_dialog::Category::Advanced;
             self.dialog = Some(crate::app::Dialog::Settings);
         }
     }
@@ -1007,6 +1013,7 @@ impl LauncherUi {
                     );
                     // Only Settings may enable the channel; this page only manages retained copies.
                     if crate::widgets::button(ui, tl!("Settings"), crate::widgets::Kind::Secondary, 0.0).clicked() {
+                        self.settings_category = crate::settings_dialog::Category::Advanced;
                         self.dialog = Some(crate::app::Dialog::Settings);
                     }
                 });
@@ -1204,6 +1211,8 @@ impl LauncherUi {
         let tagline = crate::i18n::tr_ctx(crate::i18n::current(), entry.app.id, entry.app.tagline);
         if list {
             const GAP: f32 = 14.0;
+            // Between the name and the tagline under it.
+            const LINES_GAP: f32 = 2.0;
             // The footer sits beside the identity while the row has room for its actions there.
             // A narrower row (the web build and the preview go below the desktop's minimum width)
             // puts it on a line of its own, below: the buttons do not shrink, so beside the
@@ -1213,13 +1222,25 @@ impl LauncherUi {
                 let (install, open) = (entry.job.is_none() && can_install, installed);
                 ui.available_width() - icon_size - identity_w - GAP * 2.0 >= list_actions_width(ui, install, open, GAP)
             };
-            ui.horizontal(|ui| {
+            // The line's height is known before its first part is placed, so the icon, the name
+            // over the tagline, the build line and the buttons are all centred in the same
+            // height, as in an Apps row. A line that grows as its parts arrive leaves the icon
+            // where the shorter line put it, above the middle of the text.
+            let name_h = ui.painter().layout_job(crate::widgets::wordmark_text(ui, entry.app, 15.0, true)).size().y;
+            let name_h = if nightly_only { name_h.max(crate::widgets::BADGE_H) } else { name_h };
+            let tagline_h = ui.painter().layout_no_wrap(tagline.to_string(), egui::FontId::proportional(13.0), tokens.muted).size().y;
+            let identity_h = name_h + LINES_GAP + tagline_h;
+            let line_h = identity_h.max(icon_size).max(crate::density::control_h(ui));
+            ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), line_h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = GAP;
                 crate::icons::nightly_icon(ui, entry.app.id, entry.app.name, icon_size);
                 let identity_w = if beside { (ui.available_width() * 0.38).max(160.0) } else { ui.available_width() };
-                ui.allocate_ui_with_layout(egui::vec2(identity_w, icon_size), egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.allocate_ui_with_layout(egui::vec2(identity_w, identity_h), egui::Layout::top_down(egui::Align::Min), |ui| {
                     ui.set_width(identity_w);
-                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.spacing_mut().item_spacing.y = LINES_GAP;
+                    // The name's line is as tall as its text, not as a control: a wrapping line
+                    // starts at the control height, which made this block taller than `identity_h`.
+                    ui.spacing_mut().interact_size.y = name_h;
                     name(ui, 15.0);
                     crate::card_parts::blurb(ui, tagline, tokens.muted, 1);
                 });
@@ -3103,6 +3124,22 @@ mod polish_tests {
         let wide = table(1180.0);
         let (update, open) = (wide.get_by_label("Update").rect(), wide.get_by_label("Open").rect());
         assert!((update.top() - open.top()).abs() <= 1.0 && open.right() <= update.left(), "a wide row keeps one line: {open:?} {update:?}");
+    }
+
+    #[test]
+    fn a_table_row_centres_its_icon_on_its_text_and_its_buttons() {
+        // The icon was placed before the row knew how tall its text was, so it sat above the
+        // middle of the name and tagline, and above the middle of the buttons.
+        let mut harness = page(1180.0, ThemeChoice::Light, current(), Rc::default());
+        harness.state_mut().as_mut().unwrap().settings.view = crate::settings::ViewMode::Table;
+        harness.run_steps(5);
+        let icon = harness.get_by_label("PhotoCraft · Developer Build icon").rect();
+        let open = harness.get_by_label("Open").rect();
+        let name = harness.query_all_by_label("PhotoCraft").next().expect("the row shows the app's name").rect();
+        let tagline = harness.get_by_label("Image editing").rect();
+        let text = (name.top() + tagline.bottom()) / 2.0;
+        assert!((icon.center().y - text).abs() <= 1.5, "the icon {icon:?} is level with the name {name:?} over the tagline {tagline:?}");
+        assert!((icon.center().y - open.center().y).abs() <= 1.5, "the icon {icon:?} is level with Open {open:?}");
     }
 
     /// The headings' rects by label, with `labels` drawn in a heading row `width` wide whose build

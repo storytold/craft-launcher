@@ -167,10 +167,10 @@
 	Cancel update	更新をキャンセル
 	Stop waiting; the update can be started again later	待機を中止します。更新は後で再開できます
 	Download again	再ダウンロード
-	Install cancelled	インストールをキャンセルしました
-	Install cancelled. The download is kept for the next try.	インストールをキャンセルしました。ダウンロードしたファイルは次回のために保持されます。
-	Update cancelled	更新をキャンセルしました
-	Uninstall cancelled	アンインストールをキャンセルしました
+	Install canceled	インストールをキャンセルしました
+	Install canceled. The download is kept for the next try.	インストールをキャンセルしました。ダウンロードしたファイルは次回のために保持されます。
+	Update canceled	更新をキャンセルしました
+	Uninstall canceled	アンインストールをキャンセルしました
 	Retry install	インストールを再試行
 	Retry update	更新を再試行
 	Retry update to {version}	{version} への更新を再試行
@@ -236,7 +236,7 @@ month	Dec	12月
 	Join the ArtCraft community on Discord	Discord で ArtCraft コミュニティに参加
 	ArtCraft on {name}	{name} の ArtCraft
 	Couldn't open {name}: {e}	{name} を開けませんでした: {e}
-	Download cancelled	ダウンロードをキャンセルしました
+	Download canceled	ダウンロードをキャンセルしました
 	Available to install	インストール可能
 	Available	利用可能
 	Installed · up to date	インストール済み · 最新
@@ -630,7 +630,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	ビニール・ステンシル�
 	Discover	見つける
 	View	表示
 	All fonts	すべてのフォント
-	Favourites	お気に入り
+	Favorites	お気に入り
 	Filters	フィルター
 	Search fonts	フォントを検索
 	Preview	プレビュー
@@ -641,6 +641,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	ビニール・ステンシル�
 	Publisher	公開元
 	Actions	操作
 	Search apps, fonts, extensions	アプリ、フォント、拡張機能を検索
+	Loading…	読み込み中…
+	Results: {count}	結果: {count}
 	About this app	このアプリについて
 	Installation	インストール
 	Top rated	評価の高い順
@@ -664,7 +666,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	ビニール・ステンシル�
 	{count} downloads · {size}	{count} ダウンロード · {size}
 	All categories	すべてのカテゴリ
 	Close matches for “{query}”	「{query}」に近い検索結果
-	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ 移動   Enter 開く   Esc 閉じる
 	Works with	Works with
 	Mode	Mode
 	Themes and presets	Themes and presets
@@ -676,6 +677,14 @@ stencilcraft	Vinyl, stencil and laser cut studio	ビニール・ステンシル�
 	Featured	Featured
 	Follow the system or choose a mode.	Follow the system or choose a mode.
 	Launcher color palette.	Launcher color palette.
+	Logo	Logo
+	The ArtCraft logo in the header.	The ArtCraft logo in the header.
+	Wordmark	Wordmark
+	Wordmark, accent A	Wordmark, accent A
+	Accent wordmark	Accent wordmark
+	A mark	A mark
+	Accent A mark	Accent A mark
+	A mark on accent	A mark on accent
 	Comfortable gives controls more room.	Comfortable gives controls more room.
 	Scales interface text.	Scales interface text.
 	Sets the app icon size on catalog cards.	Sets the app icon size on catalog cards.

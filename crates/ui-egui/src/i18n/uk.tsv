@@ -164,10 +164,10 @@
 	Cancel update	Скасувати оновлення
 	Stop waiting; the update can be started again later	Припинити чекати; оновлення можна буде запустити знову пізніше
 	Download again	Завантажити ще раз
-	Install cancelled	Встановлення скасовано
-	Install cancelled. The download is kept for the next try.	Встановлення скасовано. Завантажений файл збережено для наступної спроби.
-	Update cancelled	Оновлення скасовано
-	Uninstall cancelled	Видалення скасовано
+	Install canceled	Встановлення скасовано
+	Install canceled. The download is kept for the next try.	Встановлення скасовано. Завантажений файл збережено для наступної спроби.
+	Update canceled	Оновлення скасовано
+	Uninstall canceled	Видалення скасовано
 	Retry install	Повторити встановлення
 	Retry update to {version}	Повторити оновлення до {version}
 	Retry update	Повторити оновлення
@@ -228,7 +228,7 @@ month	Dec	груд.
 	Join the ArtCraft community on Discord	Приєднатися до спільноти ArtCraft у Discord
 	ArtCraft on {name}	ArtCraft на {name}
 	Couldn't open {name}: {e}	Не вдалося відкрити {name}: {e}
-	Download cancelled	Завантаження скасовано
+	Download canceled	Завантаження скасовано
 	Available to install	Доступно для встановлення
 	Available	Доступно
 	Installed · up to date	Встановлено · актуально
@@ -613,7 +613,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студія вінілу, тр
 	Discover	Огляд
 	View	Вигляд
 	All fonts	Усі шрифти
-	Favourites	Обрані
+	Favorites	Обрані
 	Filters	Фільтри
 	Search fonts	Пошук шрифтів
 	Preview	Зразок
@@ -624,6 +624,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студія вінілу, тр
 	Publisher	Видавець
 	Actions	Дії
 	Search apps, fonts, extensions	Пошук програм, шрифтів і розширень
+	Loading…	Завантаження…
+	Results: {count}	Результати: {count}
 	About this app	Про цю програму
 	Installation	Встановлення
 	Top rated	Найвищі оцінки
@@ -647,7 +649,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студія вінілу, тр
 	{count} downloads · {size}	Завантажень: {count} · {size}
 	All categories	Усі категорії
 	Close matches for “{query}”	Схожі результати для «{query}»
-	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Вибір   Enter Відкрити   Esc Закрити
 	Works with	Works with
 	Mode	Mode
 	Themes and presets	Themes and presets
@@ -659,6 +660,14 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студія вінілу, тр
 	Featured	Featured
 	Follow the system or choose a mode.	Follow the system or choose a mode.
 	Launcher color palette.	Launcher color palette.
+	Logo	Logo
+	The ArtCraft logo in the header.	The ArtCraft logo in the header.
+	Wordmark	Wordmark
+	Wordmark, accent A	Wordmark, accent A
+	Accent wordmark	Accent wordmark
+	A mark	A mark
+	Accent A mark	Accent A mark
+	A mark on accent	A mark on accent
 	Comfortable gives controls more room.	Comfortable gives controls more room.
 	Scales interface text.	Scales interface text.
 	Sets the app icon size on catalog cards.	Sets the app icon size on catalog cards.

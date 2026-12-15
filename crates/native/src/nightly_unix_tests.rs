@@ -94,6 +94,32 @@ pub(crate) fn package<'a>(file: &'a Path, paths: &'a Paths, previous: Option<&'a
 
 #[cfg(target_os = "linux")]
 #[test]
+fn installing_updating_and_removing_the_nightly_cli_preserves_the_stable_cli() {
+    let temp = tempfile::tempdir().unwrap();
+    let stable_root = Paths::under(temp.path()).apps().join("photocraft");
+    std::fs::create_dir_all(&stable_root).unwrap();
+    let stable_cli = stable_root.join("photocraft-cli");
+    std::fs::write(&stable_cli, b"stable CLI").unwrap();
+
+    let paths = paths(temp.path());
+    let file = temp.path().join("nightly.tar.gz");
+    let mut cli = program();
+    archive(&file, &[("photocraft", &program(), 0o755), ("photocraft-cli", &cli, 0o755)]);
+    let first = install(package(&file, &paths, None), &mut |_| Ok(())).unwrap();
+    let nightly_cli = paths.apps().join("photocraft/photocraft-cli");
+    assert!(first.files.contains(&nightly_cli));
+    assert_eq!(std::fs::read(&nightly_cli).unwrap(), cli);
+    cli.extend_from_slice(b"new build");
+    archive(&file, &[("photocraft", &program(), 0o755), ("photocraft-cli", &cli, 0o755)]);
+    let updated = install(package(&file, &paths, Some(&first)), &mut |_| Ok(())).unwrap();
+    assert_eq!(std::fs::read(&nightly_cli).unwrap(), cli);
+    remove(Adapter::PhotoCraftLinuxV1, &updated, &paths).unwrap();
+    assert!(!nightly_cli.exists());
+    assert_eq!(std::fs::read(stable_cli).unwrap(), b"stable CLI");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn root_replacement_before_first_copy_is_refused() {
     let temp = tempfile::tempdir().unwrap();
     let paths = paths(temp.path());
@@ -605,7 +631,7 @@ fn mac_nightly_requires_the_pinned_team_its_own_identifier_and_notarization() {
 }
 
 /// cadcraft's Linux flavor is its launcher script, the program beside it, its badge and notices:
-/// every required file is required, nothing else may join them, and PhotoCraft's badge is not its own.
+/// the matching CLI is optional, and PhotoCraft's badge is not its own.
 #[test]
 fn cadcraft_linux_layout_requires_its_script_and_binary_and_refuses_other_content() {
     let cadcraft = cadcraft_linux();
@@ -617,6 +643,8 @@ fn cadcraft_linux_layout_requires_its_script_and_binary_and_refuses_other_conten
         files
     };
     assert_eq!(validate_layout(cadcraft, &files(&[])), Ok(()));
+    assert!(validate_layout(cadcraft, &files(&["cadcraft-cli"])).is_ok());
+    assert!(validate_layout(cadcraft, &files(&["photocraft-cli"])).is_err());
     let missing = |drop: &str| {
         let kept: Vec<PathBuf> = files(&[]).into_iter().filter(|file| file != Path::new(drop)).collect();
         validate_layout(cadcraft, &kept)
@@ -641,7 +669,7 @@ fn cadcraft_linux_layout_requires_its_script_and_binary_and_refuses_other_conten
     assert!(validate_layout(Adapter::PhotoCraftWindowsV1, &[PathBuf::from("photocraft.exe")]).is_err());
 }
 
-/// Only the entrypoint and the row's binary may be executable in another app's program folder.
+/// Only the entrypoint, its GUI binary, and the matching CLI may be executable.
 #[test]
 fn cadcraft_linux_content_refuses_a_second_executable() {
     let temp = tempfile::tempdir().unwrap();
