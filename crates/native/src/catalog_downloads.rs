@@ -1,21 +1,15 @@
 //! Managed downloads from the signed app catalog. The Hub records an attempt and returns the
-//! same GitHub asset already selected and authenticated by the signed app catalog.
+//! same GitHub asset already selected and authenticated by the signed app catalog. The Hub only
+//! counts: the launcher downloads and checks the asset itself, so no answer from the Hub (or none
+//! at all) stops an install.
 
 use std::path::{Path, PathBuf};
 
 use artcraft_launcher_core::CraftApp;
-use artcraft_launcher_core::feed::{Feed, FeedAnswer};
 use artcraft_launcher_core::release::{self, Asset, Release};
 use sha2::{Digest, Sha256};
 
 use crate::http::Http;
-
-pub(crate) fn stable_release(feed: &Feed, app: &CraftApp, now: i64) -> Option<Release> {
-    match feed.answer(app, now) {
-        FeedAnswer::Fresh(Some(release)) if !release.prerelease => Some(release),
-        _ => None,
-    }
-}
 
 fn gateway(app: &CraftApp, release: &Release, asset: &Asset) -> Option<String> {
     if !release::valid_tag(&release.tag) || !release::valid_file_name(&asset.name) {
@@ -66,10 +60,9 @@ impl Attempt {
         Some(Self { url, token, marker, active: false, downloaded: false })
     }
 
-    pub(crate) fn start(&mut self, http: &Http, signed_url: &str, cached: bool) -> Result<(), String> {
-        self.active = http.catalog_download_attempt(&self.url, &self.token, signed_url, cached)?;
+    pub(crate) fn start(&mut self, http: &Http, signed_url: &str, cached: bool) {
+        self.active = http.catalog_download_attempt(&self.url, &self.token, signed_url, cached);
         self.downloaded = !cached;
-        Ok(())
     }
 
     pub(crate) fn verified(&self, http: &Http) {
@@ -93,6 +86,7 @@ impl Attempt {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use artcraft_launcher_core::feed::{Feed, FeedAnswer};
 
     #[test]
     fn signed_identity_binds_the_app_release_and_exact_checksum() {
@@ -117,7 +111,7 @@ sha256 = "{sha}""#,
         ))
         .unwrap();
         let now = feed.last_fetched.unwrap();
-        let release = stable_release(&feed, app, now).unwrap();
+        let FeedAnswer::Fresh(Some(release)) = feed.answer(app, now) else { panic!("the catalog lists a fresh release") };
         let asset = &release.assets[0];
         let route = gateway(app, &release, asset).unwrap();
         assert!(route.contains(&format!("/solidcraft/{tag}/{name}/{sha}")));

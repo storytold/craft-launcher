@@ -645,9 +645,13 @@ impl Http {
         }
     }
 
-    pub(crate) fn catalog_download_attempt(&self, url: &str, token: &str, signed_url: &str, cached: bool) -> Result<bool, String> {
+    /// Tells the Hub a managed download starts. `true` when it enrolled the attempt for
+    /// `signed_url`; anything else leaves the download uncounted. It never refuses the download:
+    /// the caller fetches `signed_url` itself and checks it against its published checksum, and the
+    /// Hub answers 409 for a release that is merely newer there than in this launcher's catalog.
+    pub(crate) fn catalog_download_attempt(&self, url: &str, token: &str, signed_url: &str, cached: bool) -> bool {
         if self.intercept_test_request(url).is_err() {
-            return Ok(false);
+            return false;
         }
         let response = self
             .no_redirect
@@ -658,13 +662,13 @@ impl Http {
             .header("X-Craft-Download-Attempt", token)
             .header("X-Craft-Download-Cache", if cached { "1" } else { "0" })
             .call();
-        let Ok(response) = response else { return Ok(false) };
-        match response.status().as_u16() {
-            307 if response.headers().get("location").and_then(|v| v.to_str().ok()) == Some(signed_url) => Ok(true),
-            307 | 409 => Err("The signed installer changed. Check for updates and try again.".into()),
-            // The verified publisher download remains usable when the Hub is unavailable.
-            _ => Ok(false),
+        let Ok(response) = response else { return false };
+        let status = response.status().as_u16();
+        let enrolled = status == 307 && response.headers().get("location").and_then(|v| v.to_str().ok()) == Some(signed_url);
+        if !enrolled {
+            log::info!("the Hub did not enroll this download (HTTP {status}); it goes on uncounted");
         }
+        enrolled
     }
 
     pub(crate) fn catalog_download_stage(&self, url: &str, token: &str, stage: &str) {
@@ -689,7 +693,7 @@ impl Http {
     /// giving up. When the connection stays down, the download ends paused (`PAUSED`), never
     /// losing what it has. `stop` pauses or cancels it between reads.
     pub fn download(&self, url: &str, dest: &Path, size: u64, sha256: &str, stop: &Stop, progress: &mut dyn FnMut(Transfer)) -> Result<(), String> {
-        self.download_observed(url, dest, size, sha256, stop, progress, |_| Ok(()))
+        self.download_observed(url, dest, size, sha256, stop, progress, |_| ())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -701,7 +705,7 @@ impl Http {
         sha256: &str,
         stop: &Stop,
         progress: &mut dyn FnMut(Transfer),
-        observe: impl FnOnce(bool) -> Result<(), String>,
+        observe: impl FnOnce(bool),
     ) -> Result<(), String> {
         if let Some(dir) = dest.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("couldn't create {} ({e})", dir.display()))?;
@@ -709,14 +713,14 @@ impl Http {
         // A finished copy from an earlier attempt that never got installed. Marking it as just
         // used, before checking it, keeps `clean_downloads` away from it while it's installed.
         if dest.is_file() && touch(dest) && matches_published(dest, sha256) {
-            observe(true)?;
+            observe(true);
             progress(Transfer::Bytes { done: size, total: size });
             return Ok(());
         }
         // The partial file is named after the release file and its size; if it still turns out
         // to belong to something else, the checksum catches it and the download starts over.
         stop.check()?;
-        observe(false)?;
+        observe(false);
         let part = part_path(dest, size);
         let mut fresh_start_used = false;
         loop {
@@ -1658,8 +1662,8 @@ pub(crate) mod tests {
         let http = Http::new().unwrap();
         let token = "0123456789abcdef0123456789abcdef";
 
-        assert_eq!(http.catalog_download_attempt(&base, token, signed_url, false), Ok(true));
-        assert_eq!(http.catalog_download_attempt(&base, token, signed_url, true), Ok(true));
+        assert!(http.catalog_download_attempt(&base, token, signed_url, false));
+        assert!(http.catalog_download_attempt(&base, token, signed_url, true));
         http.catalog_download_stage(&base, token, "installed");
 
         let fresh = seen.recv_timeout(Duration::from_secs(2)).unwrap().to_ascii_lowercase();
@@ -1675,7 +1679,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn catalog_gateway_rejects_changed_builds_and_preserves_downloads_during_an_outage() {
+    fn catalog_gateway_enrolls_nothing_for_another_build_a_refusal_or_an_outage() {
         let signed_url = "https://github.com/storytold/photocraft/releases/download/v0.24.6/photocraft.msi";
         let (base, _seen, worker) = nightly_fixture(vec![
             (
@@ -1688,12 +1692,11 @@ pub(crate) mod tests {
         let http = Http::new().unwrap();
         let token = "0123456789abcdef0123456789abcdef";
 
-        for _ in 0..2 {
-            assert!(http.catalog_download_attempt(&base, token, signed_url, false).unwrap_err().contains("installer changed"));
+        for answer in ["another build's address", "409", "503"] {
+            assert!(!http.catalog_download_attempt(&base, token, signed_url, false), "{answer}");
         }
-        assert_eq!(http.catalog_download_attempt(&base, token, signed_url, false), Ok(false));
         worker.join().unwrap();
-        assert_eq!(http.catalog_download_attempt(&base, token, signed_url, false), Ok(false));
+        assert!(!http.catalog_download_attempt(&base, token, signed_url, false), "no Hub at all");
     }
 
     #[test]
