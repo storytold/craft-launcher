@@ -645,7 +645,7 @@ impl Http {
         }
     }
 
-    pub(crate) fn photo_craft_attempt(&self, url: &str, token: &str, signed_url: &str, cached: bool) -> Result<bool, String> {
+    pub(crate) fn catalog_download_attempt(&self, url: &str, token: &str, signed_url: &str, cached: bool) -> Result<bool, String> {
         if self.intercept_test_request(url).is_err() {
             return Ok(false);
         }
@@ -661,13 +661,13 @@ impl Http {
         let Ok(response) = response else { return Ok(false) };
         match response.status().as_u16() {
             307 if response.headers().get("location").and_then(|v| v.to_str().ok()) == Some(signed_url) => Ok(true),
-            307 | 409 => Err("PhotoCraft's signed installer changed. Check for updates and try again.".into()),
+            307 | 409 => Err("The signed installer changed. Check for updates and try again.".into()),
             // The verified publisher download remains usable when the Hub is unavailable.
             _ => Ok(false),
         }
     }
 
-    pub(crate) fn photo_craft_stage(&self, url: &str, token: &str, stage: &str) {
+    pub(crate) fn catalog_download_stage(&self, url: &str, token: &str, stage: &str) {
         if self.intercept_test_request(url).is_ok() {
             let _ = self
                 .no_redirect

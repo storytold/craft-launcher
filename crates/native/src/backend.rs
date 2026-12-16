@@ -2103,6 +2103,10 @@ fn run_nightly_install(
             Err("The selected Developer Build changed or is no longer current. Refresh before installing.".to_owned())
         }
     };
+    let mut tracking = local_mirror()
+        .is_none()
+        .then(|| crate::catalog_downloads::Attempt::for_signed_release(paths, app, verified.release(), &artifact.asset))
+        .flatten();
     let result = install::install_nightly_at(
         (&verified, &artifact),
         (existing.as_ref(), previous.as_ref()),
@@ -2110,6 +2114,7 @@ fn run_nightly_install(
         Some(&mut commit_record),
         &lease,
         &still_selected,
+        tracking.as_mut(),
     );
     // Even an error can follow a real atomic manifest replacement. Never report the old
     // in-memory record as authoritative after the transaction has classified that boundary.
@@ -2117,6 +2122,9 @@ fn run_nightly_install(
     let record = result?;
     if record.is_none() || !committed {
         return Err("The nightly transaction did not commit its private record.".into());
+    }
+    if let Some(attempt) = tracking {
+        attempt.installed(job.http);
     }
     Ok(installed_text(app, existing.is_some(), verified.release()))
 }
@@ -2369,19 +2377,12 @@ fn run_install(
         place,
         put_back: None,
     };
-    let mut pilot = if local_mirror().is_none()
-        && crate::photocraft_downloads::enabled(app, Some(platform), track, options.prereleases)
-        && load_signed_feed(paths)
-            .and_then(|feed| crate::photocraft_downloads::release(&feed, app, crate::now()))
-            .is_some_and(|signed| signed.tag == release.tag && signed.assets.contains(&asset))
-    {
-        crate::photocraft_downloads::Attempt::new(&release, &asset, kind, &install::download_path(paths, &asset))
-    } else {
-        None
-    };
+    let mut tracking =
+        local_mirror().is_none().then(|| crate::catalog_downloads::Attempt::for_signed_release(paths, app, &release, &asset)).flatten();
     let mut commit_record = |record: &crate::manifest::Record| commit_record(app, shared, paths, record);
     let new_record =
-        match install::install_at_pilot(app, &release, &asset, kind, existing, record, &mut job, Some(&mut commit_record), pilot.as_mut()) {
+        match install::install_at_with_tracking(app, &release, &asset, kind, existing, record, &mut job, Some(&mut commit_record), tracking.as_mut())
+        {
             Ok(new_record) => new_record,
             Err(e) => {
                 // A failed Windows Installer downgrade that put `previous` back reports which
@@ -2417,7 +2418,7 @@ fn run_install(
             log::warn!("couldn't save the install record: {e}");
         }
     }
-    if let Some(attempt) = pilot {
+    if let Some(attempt) = tracking {
         attempt.installed(http);
     }
     Ok(installed_text(app, existing.is_some(), &release))
@@ -2970,6 +2971,7 @@ fn sweep(
     http: Option<&Http>,
 ) -> Vec<Source> {
     let sources = Mutex::new(Vec::new());
+    let signed = mirror.is_none().then(|| load_signed_feed(paths)).flatten();
     std::thread::scope(|scope| {
         for _ in 0..WORKERS {
             scope.spawn(|| {
@@ -2988,12 +2990,11 @@ fn sweep(
                         Some(_) => mirror_chosen(app, feed, now, track),
                         None if *track != VersionTrack::Stable => track_answer(app, track, feed, source.as_ref(), shared, force, now),
                         None => {
-                            let signed = if crate::photocraft_downloads::enabled(app, platform, track, options.prereleases) {
-                                load_signed_feed(paths).and_then(|feed| crate::photocraft_downloads::release(&feed, app, now))
-                            } else {
-                                None
-                            };
-                            if let Some(release) = signed {
+                            let stable = signed
+                                .as_ref()
+                                .filter(|_| !options.prereleases)
+                                .and_then(|feed| crate::catalog_downloads::stable_release(feed, app, now));
+                            if let Some(release) = stable {
                                 (Some(LatestRelease::Found(release)), Origin::ArtCraftApi, Some(Source::Feed))
                             } else {
                                 latest_for(app, feed, fallback, source.as_ref(), shared, options.prereleases, force, now)
@@ -3336,6 +3337,18 @@ struct SignedFeedCache {
     signature: String,
 }
 
+impl SignedFeedCache {
+    fn parse(&self) -> Option<Feed> {
+        Feed::parse_signed_catalog(self.catalog.as_bytes(), self.signature.as_bytes()).ok()
+    }
+}
+
+/// Reverify the saved catalog before selecting or enrolling a managed download.
+pub(crate) fn load_signed_feed(paths: &Paths) -> Option<Feed> {
+    let body = std::fs::read_to_string(paths.feed_cache()).ok()?;
+    serde_json::from_str::<SignedFeedCache>(&body).ok()?.parse()
+}
+
 /// Fetch and verify both parts of a signed feed using the caller's catalog transport.
 fn signed_feed(url: &str, get: impl Fn(&str, usize) -> Result<Option<Vec<u8>>, FeedError>) -> Result<(Feed, SignedFeedCache), FeedError> {
     let sig_url = format!("{url}.sig");
@@ -3590,19 +3603,12 @@ fn mirror_chosen(app: &CraftApp, feed: Option<&Feed>, now: i64, track: &VersionT
     (chosen, origin, source)
 }
 
-/// The PhotoCraft pilot only enrolls assets from an independently reverified catalog.
-fn load_signed_feed(paths: &Paths) -> Option<Feed> {
-    let body = std::fs::read_to_string(paths.feed_cache()).ok()?;
-    let signed = serde_json::from_str::<SignedFeedCache>(&body).ok()?;
-    Feed::parse_signed_catalog(signed.catalog.as_bytes(), signed.signature.as_bytes()).ok()
-}
-
 /// The last saved feed answer, if any. Signed catalog caches are always reverified against the
 /// pinned Ed25519 key before parsing.
 fn load_feed(paths: &Paths) -> Option<Feed> {
     let body = std::fs::read_to_string(paths.feed_cache()).ok()?;
     if let Ok(signed) = serde_json::from_str::<SignedFeedCache>(&body) {
-        return Feed::parse_signed_catalog(signed.catalog.as_bytes(), signed.signature.as_bytes()).ok();
+        return signed.parse();
     }
     Feed::parse(&body)
 }

@@ -173,11 +173,11 @@ pub fn install_at(
     job: &mut Job<'_>,
     commit: RecordCommit<'_>,
 ) -> Result<Option<Record>, String> {
-    install_at_pilot(app, release, asset, kind, existing, previous, job, commit, None)
+    install_at_with_tracking(app, release, asset, kind, existing, previous, job, commit, None)
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn install_at_pilot(
+pub(crate) fn install_at_with_tracking(
     app: &CraftApp,
     release: &Release,
     asset: &Asset,
@@ -186,10 +186,10 @@ pub(crate) fn install_at_pilot(
     previous: Option<&Record>,
     job: &mut Job<'_>,
     commit: RecordCommit<'_>,
-    pilot: Option<&mut crate::photocraft_downloads::Attempt>,
+    tracking: Option<&mut crate::catalog_downloads::Attempt>,
 ) -> Result<Option<Record>, String> {
     install_at_with_profile(
-        InstallRequest { app, release, asset, kind, existing, previous, signature: None, still_selected: None, pilot },
+        InstallRequest { app, release, asset, kind, existing, previous, signature: None, still_selected: None, tracking },
         job,
         commit,
         None,
@@ -206,6 +206,7 @@ pub(crate) fn install_nightly_at(
     commit: RecordCommit<'_>,
     lease: &crate::nightly_transaction::Lease,
     still_selected: &dyn Fn() -> Result<(), String>,
+    tracking: Option<&mut crate::catalog_downloads::Attempt>,
 ) -> Result<Option<Record>, String> {
     let profile = verified.adapter();
     let app = CraftApp::by_id(profile.app()).ok_or("The nightly profile has no known app.")?;
@@ -218,7 +219,7 @@ pub(crate) fn install_nightly_at(
         previous,
         signature: artifact.signature.as_ref(),
         still_selected: Some(still_selected),
-        pilot: None,
+        tracking,
     };
     install_at_with_profile(request, job, commit, Some(profile), Some(lease))
 }
@@ -233,7 +234,7 @@ struct InstallRequest<'a> {
     signature: Option<&'a artcraft_launcher_core::nightly::Download>,
     /// Asked after the download turn, before any package request (Nightly only).
     still_selected: Option<&'a dyn Fn() -> Result<(), String>>,
-    pilot: Option<&'a mut crate::photocraft_downloads::Attempt>,
+    tracking: Option<&'a mut crate::catalog_downloads::Attempt>,
 }
 
 fn install_at_with_profile(
@@ -243,7 +244,7 @@ fn install_at_with_profile(
     profile: Option<crate::nightly_profile::Adapter>,
     #[allow(unused_variables)] lease: Option<&crate::nightly_transaction::Lease>,
 ) -> Result<Option<Record>, String> {
-    let InstallRequest { app, release, asset, kind, existing, previous, signature, still_selected, pilot } = request;
+    let InstallRequest { app, release, asset, kind, existing, previous, signature, still_selected, tracking } = request;
     if let Some(profile) = profile {
         // A typed caller cannot accidentally inherit stable destinations, package batches or
         // unrecorded-file replacement permission. Refuse before download or filesystem writes.
@@ -335,7 +336,7 @@ fn install_at_with_profile(
             Some(Downgrade::KeepOldCopy | Downgrade::WithoutWayBack) | None => None,
         };
         // The checksum is kept for the Windows all-users route, which checks the held package again.
-        let (file, sha256) = download_pilot(release, asset, job, pilot)?;
+        let (file, sha256) = download_with_tracking(release, asset, job, tracking)?;
         (rollback, file, sha256)
     };
     // Only this signed-v2 route can supply a Linux signature. No cache/feed/debug mode
@@ -1012,14 +1013,14 @@ fn download_turn(app: &CraftApp, asset: &Asset, job: &mut Job<'_>) -> Result<Opt
 /// refused before anything is fetched: a file nothing vouches for is never installed (#90).
 /// Returns the file and the checksum it was checked against.
 pub(crate) fn download(release: &Release, asset: &Asset, job: &mut Job<'_>) -> Result<(PathBuf, String), String> {
-    download_pilot(release, asset, job, None)
+    download_with_tracking(release, asset, job, None)
 }
 
-fn download_pilot(
+fn download_with_tracking(
     release: &Release,
     asset: &Asset,
     job: &mut Job<'_>,
-    mut pilot: Option<&mut crate::photocraft_downloads::Attempt>,
+    mut tracking: Option<&mut crate::catalog_downloads::Attempt>,
 ) -> Result<(PathBuf, String), String> {
     if !release::valid_file_name(&asset.name) {
         return Err("the release has an unexpected file name".into());
@@ -1047,13 +1048,13 @@ fn download_pilot(
             Transfer::Reconnecting { done, total } => phase(JobPhase::Reconnecting { done, total }),
         },
         |cached| {
-            if let Some(attempt) = pilot.as_deref_mut() {
+            if let Some(attempt) = tracking.as_deref_mut() {
                 attempt.start(job.http, &asset.url, cached)?;
             }
             Ok(())
         },
     );
-    if let Some(attempt) = pilot {
+    if let Some(attempt) = tracking {
         match &result {
             Ok(()) => attempt.verified(job.http),
             Err(error) if error == CANCELLED => attempt.clear(),
