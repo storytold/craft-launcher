@@ -1,10 +1,11 @@
 //! The details dialog of the Extensions page: one listing's facts, text, tags and links, as
-//! craft.ing's catalog gives them, under the header every large dialog shares. It only reads the
-//! listing; its actions open the project page on craft.ing or one of the publisher's own links
-//! in the browser (`Listing::links`).
+//! craft.ing's catalog gives them. Signed package actions are available on native builds with an
+//! approved root.
 use artcraft_launcher_core::extensions::{Link, Listing};
+use artcraft_launcher_core::protocol::Backend;
 use egui::Ui;
 
+use super::package::PackagePanel;
 use super::thumbs::Thumbs;
 use super::{Extensions, parts};
 use crate::i18n::fmt;
@@ -145,12 +146,32 @@ impl Extensions {
 
     /// Shows the dialog for the listing `detail` names, and forgets the name when the dialog
     /// closes or the listing is no longer in `items`.
-    pub(super) fn detail_dialog(ui: &mut Ui, items: &[Listing], thumbs: &Thumbs, detail: &mut Option<(String, String)>) {
-        let Some((publisher, slug)) = detail.as_ref() else { return };
-        let Some(item) = items.iter().find(|item| &item.path_slug == slug && &item.namespace.handle == publisher) else {
-            *detail = None;
+    pub(super) fn detail_dialog(
+        ui: &mut Ui,
+        items: &[Listing],
+        thumbs: &Thumbs,
+        detail: &mut Option<(String, String)>,
+        package: &mut Option<PackagePanel>,
+        backend: &dyn Backend,
+    ) {
+        let Some((publisher, slug)) = detail.as_ref() else {
+            *package = None;
             return;
         };
+        let Some(item) = items.iter().find(|item| &item.path_slug == slug && &item.namespace.handle == publisher) else {
+            *detail = None;
+            *package = None;
+            return;
+        };
+        if backend.extension_packages_available()
+            && let Some(project) = &item.details.public_id
+        {
+            if package.as_ref().is_none_or(|panel| panel.project != *project) {
+                *package = Some(PackagePanel::open(project, backend));
+            }
+        } else {
+            *package = None;
+        }
         let t = Tokens::get(ui.ctx());
         let dialog = crate::sheet::modal(egui::Id::unique("extension-details")).frame(crate::sheet::frame(&t)).show(ui.ctx(), |ui| {
             // No taller than the window: the listing's text and facts scroll between the header and
@@ -168,6 +189,9 @@ impl Extensions {
             egui::ScrollArea::vertical().id_salt("extension-details-body").max_height(body_h).auto_shrink([false, true]).show(ui, |ui| {
                 *ui.visuals_mut() = saved;
                 Self::detail_body(ui, item, &t);
+                if let Some(panel) = package {
+                    egui::Frame::new().inner_margin(egui::Margin::same(theme::PAD as i8)).show(ui, |ui| panel.show(ui, backend));
+                }
             });
             ui.painter().hline(ui.max_rect().x_range(), ui.cursor().top(), t.hairline());
             egui::Frame::new().inner_margin(egui::Margin::symmetric(theme::PAD as i8, 16)).show(ui, |ui| {
@@ -190,6 +214,7 @@ impl Extensions {
         dialog.response.clone().accessible_name(&item.name);
         if dialog.should_close() {
             *detail = None;
+            *package = None;
         }
     }
 }

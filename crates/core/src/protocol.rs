@@ -583,6 +583,16 @@ pub trait Backend {
     /// Keeps a whole catalog, read from the first page on, for the next launch. Must not block.
     fn save_extension_catalog(&self, _catalog: &crate::extensions::CatalogPage) {}
 
+    /// Whether a pinned root is configured for native extension management.
+    fn extension_packages_available(&self) -> bool {
+        false
+    }
+
+    /// Resolves a Hub project against the signed catalogue and runs a confirmed package action.
+    fn extension_package(&self, _public_id: &str, _action: crate::extensions::PackageAction) -> Result<crate::extensions::PackageReply, String> {
+        Err("Extension installation is unavailable.".into())
+    }
+
     /// Starts fetching craft.ing's featured list, which names the cover of each featured listing
     /// ([`crate::extensions::CatalogPage::apply_featured`]). `None` when this backend has none.
     /// Must not block.
