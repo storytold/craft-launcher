@@ -645,6 +645,41 @@ impl Http {
         }
     }
 
+    pub(crate) fn photo_craft_attempt(&self, url: &str, token: &str, signed_url: &str, cached: bool) -> Result<bool, String> {
+        if self.intercept_test_request(url).is_err() {
+            return Ok(false);
+        }
+        let response = self
+            .no_redirect
+            .get(url)
+            .config()
+            .timeout_global(Some(Duration::from_secs(3)))
+            .build()
+            .header("X-Craft-Download-Attempt", token)
+            .header("X-Craft-Download-Cache", if cached { "1" } else { "0" })
+            .call();
+        let Ok(response) = response else { return Ok(false) };
+        match response.status().as_u16() {
+            307 if response.headers().get("location").and_then(|v| v.to_str().ok()) == Some(signed_url) => Ok(true),
+            307 | 409 => Err("PhotoCraft's signed installer changed. Check for updates and try again.".into()),
+            // The verified publisher download remains usable when the Hub is unavailable.
+            _ => Ok(false),
+        }
+    }
+
+    pub(crate) fn photo_craft_stage(&self, url: &str, token: &str, stage: &str) {
+        if self.intercept_test_request(url).is_ok() {
+            let _ = self
+                .no_redirect
+                .post(url)
+                .config()
+                .timeout_global(Some(Duration::from_secs(3)))
+                .build()
+                .header("X-Craft-Download-Attempt", token)
+                .send(stage);
+        }
+    }
+
     /// Downloads `url` to `dest`, checking it against `sha256` when a checksum is published (and
     /// always against `size`, when known).
     ///
@@ -654,17 +689,34 @@ impl Http {
     /// giving up. When the connection stays down, the download ends paused (`PAUSED`), never
     /// losing what it has. `stop` pauses or cancels it between reads.
     pub fn download(&self, url: &str, dest: &Path, size: u64, sha256: &str, stop: &Stop, progress: &mut dyn FnMut(Transfer)) -> Result<(), String> {
+        self.download_observed(url, dest, size, sha256, stop, progress, |_| Ok(()))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn download_observed(
+        &self,
+        url: &str,
+        dest: &Path,
+        size: u64,
+        sha256: &str,
+        stop: &Stop,
+        progress: &mut dyn FnMut(Transfer),
+        observe: impl FnOnce(bool) -> Result<(), String>,
+    ) -> Result<(), String> {
         if let Some(dir) = dest.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("couldn't create {} ({e})", dir.display()))?;
         }
         // A finished copy from an earlier attempt that never got installed. Marking it as just
         // used, before checking it, keeps `clean_downloads` away from it while it's installed.
         if dest.is_file() && touch(dest) && matches_published(dest, sha256) {
+            observe(true)?;
             progress(Transfer::Bytes { done: size, total: size });
             return Ok(());
         }
         // The partial file is named after the release file and its size; if it still turns out
         // to belong to something else, the checksum catches it and the download starts over.
+        stop.check()?;
+        observe(false)?;
         let part = part_path(dest, size);
         let mut fresh_start_used = false;
         loop {

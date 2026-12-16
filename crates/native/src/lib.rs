@@ -46,6 +46,7 @@ mod nightly_windows_mechanics_tests;
 pub mod notices;
 pub mod packages;
 pub mod paths;
+mod photocraft_downloads;
 pub mod pins;
 #[cfg(windows)]
 pub mod portable;

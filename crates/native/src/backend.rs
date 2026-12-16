@@ -2369,20 +2369,31 @@ fn run_install(
         place,
         put_back: None,
     };
-    let mut commit_record = |record: &crate::manifest::Record| commit_record(app, shared, paths, record);
-    let new_record = match install::install_at(app, &release, &asset, kind, existing, record, &mut job, Some(&mut commit_record)) {
-        Ok(new_record) => new_record,
-        Err(e) => {
-            // A failed Windows Installer downgrade that put `previous` back reports which
-            // registration that package is in now; only then is a release recorded for it.
-            if let Some(put_back) = job.put_back.take()
-                && let Some(previous) = previous.as_ref()
-            {
-                remember_put_back(app, shared, paths, previous, &put_back);
-            }
-            return Err(e);
-        }
+    let mut pilot = if local_mirror().is_none()
+        && crate::photocraft_downloads::enabled(app, Some(platform), track, options.prereleases)
+        && load_signed_feed(paths)
+            .and_then(|feed| crate::photocraft_downloads::release(&feed, app, crate::now()))
+            .is_some_and(|signed| signed.tag == release.tag && signed.assets.contains(&asset))
+    {
+        crate::photocraft_downloads::Attempt::new(&release, &asset, kind, &install::download_path(paths, &asset))
+    } else {
+        None
     };
+    let mut commit_record = |record: &crate::manifest::Record| commit_record(app, shared, paths, record);
+    let new_record =
+        match install::install_at_pilot(app, &release, &asset, kind, existing, record, &mut job, Some(&mut commit_record), pilot.as_mut()) {
+            Ok(new_record) => new_record,
+            Err(e) => {
+                // A failed Windows Installer downgrade that put `previous` back reports which
+                // registration that package is in now; only then is a release recorded for it.
+                if let Some(put_back) = job.put_back.take()
+                    && let Some(previous) = previous.as_ref()
+                {
+                    remember_put_back(app, shared, paths, previous, &put_back);
+                }
+                return Err(e);
+            }
+        };
     // Windows Installer keeps only the numbers of the version: remember which release this was.
     let released =
         if new_record.is_none() && kind == PackageKind::Msi { installed_release(&release, shared.host.registered(app).as_ref()) } else { None };
@@ -2405,6 +2416,9 @@ fn run_install(
         {
             log::warn!("couldn't save the install record: {e}");
         }
+    }
+    if let Some(attempt) = pilot {
+        attempt.installed(http);
     }
     Ok(installed_text(app, existing.is_some(), &release))
 }
@@ -2973,7 +2987,18 @@ fn sweep(
                     let (latest, from, used) = match mirror {
                         Some(_) => mirror_chosen(app, feed, now, track),
                         None if *track != VersionTrack::Stable => track_answer(app, track, feed, source.as_ref(), shared, force, now),
-                        None => latest_for(app, feed, fallback, source.as_ref(), shared, options.prereleases, force, now),
+                        None => {
+                            let signed = if crate::photocraft_downloads::enabled(app, platform, track, options.prereleases) {
+                                load_signed_feed(paths).and_then(|feed| crate::photocraft_downloads::release(&feed, app, now))
+                            } else {
+                                None
+                            };
+                            if let Some(release) = signed {
+                                (Some(LatestRelease::Found(release)), Origin::ArtCraftApi, Some(Source::Feed))
+                            } else {
+                                latest_for(app, feed, fallback, source.as_ref(), shared, options.prereleases, force, now)
+                            }
+                        }
                     };
                     let latest = if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
                         latest.map(|answer| match (answer, http, platform) {
@@ -3563,6 +3588,13 @@ fn mirror_chosen(app: &CraftApp, feed: Option<&Feed>, now: i64, track: &VersionT
         _ => Some(LatestRelease::None),
     };
     (chosen, origin, source)
+}
+
+/// The PhotoCraft pilot only enrolls assets from an independently reverified catalog.
+fn load_signed_feed(paths: &Paths) -> Option<Feed> {
+    let body = std::fs::read_to_string(paths.feed_cache()).ok()?;
+    let signed = serde_json::from_str::<SignedFeedCache>(&body).ok()?;
+    Feed::parse_signed_catalog(signed.catalog.as_bytes(), signed.signature.as_bytes()).ok()
 }
 
 /// The last saved feed answer, if any. Signed catalog caches are always reverified against the
