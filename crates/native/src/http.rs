@@ -1647,6 +1647,56 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn catalog_gateway_accepts_the_signed_redirect_and_reports_with_the_same_attempt() {
+        let signed_url = "https://github.com/storytold/photocraft/releases/download/v0.24.6/photocraft.msi";
+        let redirect = format!("Location: {signed_url}\r\nContent-Length: 0\r\n");
+        let (base, seen, worker) = nightly_fixture(vec![
+            (Duration::ZERO, nightly_response("307 Temporary Redirect", &redirect, b"")),
+            (Duration::ZERO, nightly_response("307 Temporary Redirect", &redirect, b"")),
+            (Duration::ZERO, nightly_response("204 No Content", "Content-Length: 0\r\n", b"")),
+        ]);
+        let http = Http::new().unwrap();
+        let token = "0123456789abcdef0123456789abcdef";
+
+        assert_eq!(http.catalog_download_attempt(&base, token, signed_url, false), Ok(true));
+        assert_eq!(http.catalog_download_attempt(&base, token, signed_url, true), Ok(true));
+        http.catalog_download_stage(&base, token, "installed");
+
+        let fresh = seen.recv_timeout(Duration::from_secs(2)).unwrap().to_ascii_lowercase();
+        let cached = seen.recv_timeout(Duration::from_secs(2)).unwrap().to_ascii_lowercase();
+        let installed = seen.recv_timeout(Duration::from_secs(2)).unwrap().to_ascii_lowercase();
+        assert!(fresh.starts_with("get / "));
+        assert!(fresh.contains("x-craft-download-cache: 0"));
+        assert!(cached.starts_with("get / "));
+        assert!(cached.contains("x-craft-download-cache: 1"));
+        assert!(installed.starts_with("post / "));
+        assert!([fresh, cached, installed].iter().all(|request| request.contains(&format!("x-craft-download-attempt: {token}"))));
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn catalog_gateway_rejects_changed_builds_and_preserves_downloads_during_an_outage() {
+        let signed_url = "https://github.com/storytold/photocraft/releases/download/v0.24.6/photocraft.msi";
+        let (base, _seen, worker) = nightly_fixture(vec![
+            (
+                Duration::ZERO,
+                nightly_response("307 Temporary Redirect", "Location: http://127.0.0.1:9/different-build\r\nContent-Length: 0\r\n", b""),
+            ),
+            (Duration::ZERO, nightly_response("409 Conflict", "Content-Length: 0\r\n", b"")),
+            (Duration::ZERO, nightly_response("503 Service Unavailable", "Content-Length: 0\r\n", b"")),
+        ]);
+        let http = Http::new().unwrap();
+        let token = "0123456789abcdef0123456789abcdef";
+
+        for _ in 0..2 {
+            assert!(http.catalog_download_attempt(&base, token, signed_url, false).unwrap_err().contains("installer changed"));
+        }
+        assert_eq!(http.catalog_download_attempt(&base, token, signed_url, false), Ok(false));
+        worker.join().unwrap();
+        assert_eq!(http.catalog_download_attempt(&base, token, signed_url, false), Ok(false));
+    }
+
+    #[test]
     fn catalog_byte_transport_preserves_429_and_retry_after() {
         let (base, seen, worker) =
             nightly_fixture(vec![(Duration::ZERO, nightly_response("429 Too Many Requests", "Retry-After: 1800\r\nContent-Length: 0\r\n", b""))]);
