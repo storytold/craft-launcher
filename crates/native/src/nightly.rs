@@ -659,10 +659,21 @@ pub(crate) fn remove(
     }
     owned_installation(app, record, paths, platform)?;
     stop.check()?;
-    if crate::process::is_running(&record.path) {
+    let adapter = nightly_profile::for_app(app, platform)?;
+    if recorded_program_running(record, adapter, &mut crate::process::is_running) {
         return Err(format!("{} is running. Quit it, then try again.", app.name));
     }
     crate::nightly_transaction::remove(lease, record, commit, &mut |_| Ok(()))
+}
+
+/// Whether the recorded program, or on Windows its CLI beside it, is running. Windows lets the
+/// transaction move a running program into its backup folder but refuses to delete it there, so
+/// a running CLI (an MCP session, say) has to be caught before anything is moved.
+fn recorded_program_running(record: &Record, adapter: Adapter, running: &mut dyn FnMut(&std::path::Path) -> bool) -> bool {
+    if running(&record.path) {
+        return true;
+    }
+    adapter.os() == Os::Windows && adapter.cli().file_name().is_some_and(|name| running(&record.path.with_file_name(name)))
 }
 
 #[cfg(test)]
@@ -759,6 +770,38 @@ mod tests {
         let win_verified =
             VerifiedRelease { release: Release::default(), adapter: win_adapter, artifacts: vec![make(PackageKind::PortableZip, "photocraft.zip")] };
         assert_eq!(win_verified.select(&[], None, None, &empty_system).map(|a| a.kind), Some(PackageKind::PortableZip));
+    }
+
+    #[test]
+    fn removal_checks_the_recorded_windows_cli_but_not_other_platforms_cli() {
+        use super::*;
+        use artcraft_launcher_core::Arch;
+        let app = CraftApp::by_id("photocraft").unwrap();
+        let record = Record {
+            version: "1.0.0-nightly.20261120.1.1.gabcdefabcdef".into(),
+            kind: PackageKind::PortableZip,
+            path: std::path::PathBuf::from("apps").join("photocraft").join("photocraft.exe"),
+            installed_at: 0,
+            files: vec![],
+            needs_root: false,
+        };
+        let windows = nightly_profile::for_app(app, Platform { os: Os::Windows, arch: Arch::X64 }).unwrap();
+        let cli = record.path.with_file_name("photocraft-cli.exe");
+        let mut checked = Vec::new();
+        assert!(recorded_program_running(&record, windows, &mut |path| {
+            checked.push(path.to_path_buf());
+            path == cli
+        }));
+        assert_eq!(checked, [record.path.clone(), cli]);
+        assert!(!recorded_program_running(&record, windows, &mut |_| false));
+        assert!(recorded_program_running(&record, windows, &mut |path| path == record.path));
+        let macos = nightly_profile::for_app(app, Platform { os: Os::MacOs, arch: Arch::Arm64 }).unwrap();
+        let mut count = 0;
+        assert!(!recorded_program_running(&record, macos, &mut |_| {
+            count += 1;
+            false
+        }));
+        assert_eq!(count, 1);
     }
 
     #[test]
